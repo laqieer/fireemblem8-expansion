@@ -1590,6 +1590,7 @@ MODERN_DRY_RUN := $(findstring n,$(filter-out -%,$(firstword $(MAKEFLAGS))))
 MODERN_CLEAN_GOALS := clean clean_fast clean_tools distclean expansion-modern-clean assets-clean
 MODERN_TEXT_NONCONSUMER_GOALS := $(MODERN_CLEAN_GOALS) expansion-modern-toolchain-check \
 	expansion-modern-text-inputs $(MODERN_TEXT_COMPILE_CONTEXT) \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) \
 	game_localization_declarations.h $(ARCHIVAL_KNOWN_GOALS) $(ALL_OBJECTS)
 # Replay target scopes without starting recursive profile builds.
@@ -2580,6 +2581,19 @@ MODERN_TEXT_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-observat
 MODERN_TEXT_DATA_PRE_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.pre.c)
 MODERN_TEXT_C_LOGICAL_SOURCES := $(patsubst $(MODERN_OUTPUT_DIR)/%.o,%.c,$(filter-out $(MODERN_ALL_DATA_OBJECTS),$(MODERN_TEXT_OBSERVED_OBJECTS)))
 MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES),$(call modern_text_unit_source,$(f))))
+
+.PHONY: expansion-modern-text-observations
+expansion-modern-text-observations: \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$(MODERN_TEXT_C_SOURCE_FILES) \
+		$(MODERN_ALL_DATA_C_SOURCES) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
+	@mkdir -p "$(MODERN_OUTPUT_DIR)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-all \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--stamp "$(MODERN_TEXT_OBSERVATION_STAMP)" \
+		--depfile "$(MODERN_TEXT_OBSERVATION_STAMP_DEP)"
 
 $(MODERN_TEXT_OBSERVATION_STAMP): \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \

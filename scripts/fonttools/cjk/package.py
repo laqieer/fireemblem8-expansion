@@ -1690,14 +1690,27 @@ def refresh_compact_asset_inventory_provenance(root: Path) -> Dict[str, bytes]:
 
 
 def write_resource_index(
-    root: Path, index: str, *, packed: bool
+    root: Path,
+    index: str,
+    *,
+    packed: bool,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
 ) -> Dict[str, bytes]:
     paths = {"fehrr": FEHRR_SOURCES, "runtime-usage": RUNTIME_USAGE_PATH}
     if index not in paths:
         raise CjkFontError(f"unknown CJK resource index: {index}")
     relative = paths[index]
     check_compact_assets(root)
-    generated = check_generated_files(root) if index == "runtime-usage" else None
+    generated = (
+        check_generated_files(
+            root,
+            compile_context_path=compile_context_path,
+            observations_dir=observations_dir,
+        )
+        if index == "runtime-usage"
+        else None
+    )
     data = encode_like_index(
         decode_index(read_index_bytes(root / relative)), root / relative, packed=packed,
     )

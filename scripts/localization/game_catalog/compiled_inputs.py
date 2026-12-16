@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 58
+OBSERVATION_SCHEMA_VERSION = 59
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -1231,6 +1231,18 @@ def load_valid_portrait_ids(repo_root: Path) -> frozenset[int]:
     return ids
 
 
+_ARM_DIRECT_CALL_BRANCH_RELOC_TYPES: frozenset[int] = frozenset((
+    1,    # R_ARM_PC24
+    10,   # R_ARM_THM_CALL
+    28,   # R_ARM_CALL
+    29,   # R_ARM_JUMP24
+    30,   # R_ARM_THM_JUMP24
+    51,   # R_ARM_THM_JUMP19
+    102,  # R_ARM_THM_JUMP11
+    103,  # R_ARM_THM_JUMP8
+))
+
+
 def _parse_elf32(
     path: Path,
 ) -> tuple[
@@ -1238,6 +1250,7 @@ def _parse_elf32(
     dict[int, dict[int, tuple[int, str, int, int, int]]],
     list[dict[str, Any]],
     int | None,
+    dict[int, dict[int, int]],
 ]:
     data = Path(path).read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
@@ -1294,13 +1307,16 @@ def _parse_elf32(
                 })
 
     relocs: dict[int, dict[int, tuple[int, str, int, int, int]]] = {}
+    reloc_types: dict[int, dict[int, int]] = {}
     for sec in sections:
         if sec["type"] in (4, 9):  # SHT_RELA=4, SHT_REL=9
             entsz = sec["entsize"] or (12 if sec["type"] == 4 else 8)
             rmap = relocs.setdefault(sec["info"], {})
+            tmap = reloc_types.setdefault(sec["info"], {})
             for pos in range(0, sec["size"], entsz):
                 r_off, r_info = struct.unpack_from("<II", sec["data"], pos)
                 sym_idx = r_info >> 8
+                tmap[r_off] = r_info & 0xFF
                 if sym_idx < len(symbols):
                     sym = symbols[sym_idx]
                     rmap[r_off] = (
@@ -1309,7 +1325,7 @@ def _parse_elf32(
                 else:
                     rmap[r_off] = (sym_idx, "", 0, 0, 0)
 
-    return sections, relocs, symbols, debug_info_shndx
+    return sections, relocs, symbols, debug_info_shndx, reloc_types
 
 
 def _parse_dwarf_int(raw: str) -> int | None:
@@ -1815,6 +1831,7 @@ def _collect_struct_fields(
                                 entry["item_index"] = eff_idx
                             if item_attributes_value is not None:
                                 entry["item_attributes"] = item_attributes_value
+                            entry["array_path"] = array_path
                         elif struct_name == "ChoiceEntryInfo" and member_name == "msgid":
                             if array_index is not None:
                                 entry["array_index"] = array_index
@@ -4153,7 +4170,7 @@ _GETSTRING_SINGLE_RE = re.compile(r"\b(GetStringFromIndex)\s*\(")
 _SUBTITLE_HELP_CALL_RE = re.compile(r"\b(StartSubtitleHelp)\s*\(")
 _SET_EVENT_SLOT_C_RE = re.compile(r"\b(SetEventSlotC)\s*\(")
 _TU_FONT_RE = re.compile(
-    r"\b(InitTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
+    r"\b(InitTextFont|InitSpriteTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
 )
 _TEXT_ASSIGN_OP_RE = re.compile(r"^(<<=|>>=|[+\-*/%&|^]=|=(?!=))")
 
@@ -6304,7 +6321,7 @@ def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
         values.append(byte - 256 if (signed and byte >= 128) else byte)
     return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
+    r"\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
 )
 _C_KEYWORDS: frozenset[str] = frozenset((
     "auto", "break", "case", "char", "const", "continue", "default", "do",
@@ -6317,8 +6334,8 @@ _C_KEYWORDS: frozenset[str] = frozenset((
 # prefix/postfix ++/--, and taking the address of an element (&arr[idx]).
 _ARRAY_ELEM_MUTATE_RE = re.compile(
     r"(?:"
-    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*\["
-    r"|\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
+    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*\["
+    r"|\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
     r")"
 )
 
@@ -6872,7 +6889,7 @@ def _extract_ptr_target_entries(
 
 _PTR_DECL_ANY_RE = re.compile(
     r"^\s*(?P<ptype>(?:(?:const|volatile|register|static|restrict|unsigned|signed|short|long)\s+)*"
-    r"(?:(?:struct|union|enum)\s+)?[A-Za-z_]\w*(?:\s*(?:const|volatile|restrict)\s+)*(?:\s*\*+)+)\s*"
+    r"(?:(?:struct|union|enum)\s+)?[A-Za-z_]\w*(?:\s+(?:const|volatile|restrict))*(?:\s*\*)+)\s*"
     r"(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
 )
 _SCALAR_DECL_ANY_RE = re.compile(
@@ -6951,6 +6968,8 @@ def _parse_tree_original(
     getter_call_refs: list[dict[str, Any]] = []
     func_font_summaries: dict[str, dict[str, Any]] = {}
     func_cg_summaries: dict[str, dict[str, Any]] = {}
+    get_item_data_tables: list[dict[str, Any]] = []
+    get_item_data_unresolved = False
     cache_overwrite_helper_calls: list[dict[str, Any]] = []
     fixed_width_surface_allocations: dict[str, dict[str, Any]] = {}
     fixed_width_surface_resolvers: list[dict[str, Any]] = []
@@ -7175,7 +7194,7 @@ def _parse_tree_original(
             ):
                 tf_fn = tf_m.group(1)
                 tf_args = _split_top_level(_fb[tf_open + 1 : tf_close], ",")
-                if tf_fn == "InitTextFont":
+                if tf_fn in ("InitTextFont", "InitSpriteTextFont"):
                     fk = "__default__" if (not tf_args or _tu_is_null(tf_args[0])) else _tu_norm_font(tf_args[0])
                     _tu_cur_font = fk
                     tu_font_styles.setdefault(fk, set()).add("system")
@@ -9207,35 +9226,49 @@ def _parse_tree_original(
                     and choice_apath == ""
                     and vname in ident_decl_scopes
                 ):
-                    c_pkey = _resolve_ident_key(assign_pos, vname)
-                    c_edges = [
-                        (prhs, pdef)
-                        for (prhs, pdef) in raw_ptr_rhs_edges.get(c_pkey, ())
-                        if pdef < assign_pos and not _is_disjoint_if_else_early(pdef, assign_pos)
-                    ]
-                    if c_edges:
-                        resolved_ct: list[tuple[str, int | str | None, str | None]] = []
-                        saw_unres_edge = False
-                        def _strip_ptr_casts(expr_p: str) -> str:
-                            cur_p = expr_p.strip()
-                            while True:
-                                prev_p = cur_p
-                                if cur_p.startswith("("):
-                                    cp_p = _matching_paren(cur_p, 0)
-                                    if cp_p == len(cur_p) - 1:
-                                        cur_p = cur_p[1:-1].strip()
+                    def _strip_ptr_casts(expr_p: str) -> str:
+                        cur_p = expr_p.strip()
+                        while True:
+                            prev_p = cur_p
+                            if cur_p.startswith("("):
+                                cp_p = _matching_paren(cur_p, 0)
+                                if cp_p == len(cur_p) - 1:
+                                    cur_p = cur_p[1:-1].strip()
+                                    continue
+                                if cp_p is not None and cp_p + 1 < len(cur_p):
+                                    rest_p = cur_p[cp_p + 1 :].strip()
+                                    if rest_p and not re.match(
+                                        r"^(?:&&|\|\||[+\-*/%|^!<>=?:,;)])", rest_p
+                                    ):
+                                        cur_p = rest_p
                                         continue
-                                    if cp_p is not None and cp_p + 1 < len(cur_p):
-                                        rest_p = cur_p[cp_p + 1 :].strip()
-                                        if rest_p and not re.match(
-                                            r"^(?:&&|\|\||[+\-*/%|^!<>=?:,;)])", rest_p
-                                        ):
-                                            cur_p = rest_p
-                                            continue
-                                if cur_p == prev_p:
-                                    break
-                            return cur_p
+                            if cur_p == prev_p:
+                                break
+                        return cur_p
 
+                    resolved_ct: list[tuple[str, int | str | None, str | None]] = []
+                    saw_unres_edge = False
+                    ptr_work: list[tuple[str, int, int | str, int]] = [
+                        (vname, assign_pos, choice_aidx, 0)
+                    ]
+                    seen_ptr_nodes: set[tuple[tuple[int, int], str]] = set()
+                    while ptr_work:
+                        cur_pv, cur_ppos, cur_cidx, pdepth = ptr_work.pop(0)
+                        c_pkey = _resolve_ident_key(cur_ppos, cur_pv)
+                        if c_pkey in seen_ptr_nodes or pdepth > 6:
+                            continue
+                        seen_ptr_nodes.add(c_pkey)
+                        c_edges = [
+                            (prhs, pdef)
+                            for (prhs, pdef) in raw_ptr_rhs_edges.get(c_pkey, ())
+                            if pdef < cur_ppos and not _scalar_is_disjoint_if_else(pdef, cur_ppos)
+                        ]
+                        if not c_edges:
+                            if pdepth > 0:
+                                resolved_ct.append(
+                                    (_local_owner_sym(cur_pv, cur_ppos), cur_cidx, "")
+                                )
+                            continue
                         for prhs, pdef in c_edges:
                             p_clean = _strip_ptr_casts(prhs)
                             p_split = _split_top_level_additive_offset(p_clean)
@@ -9246,7 +9279,7 @@ def _parse_tree_original(
                             m_pb = re.fullmatch(
                                 r"([A-Za-z_]\w*)((?:\[[^\]]*\]|\.[A-Za-z_]\w*)*)", p_base_expr
                             )
-                            if m_pb is None or m_pb.group(1) == vname:
+                            if m_pb is None or m_pb.group(1) == cur_pv:
                                 saw_unres_edge = True
                                 continue
                             pb_var, pb_chain = m_pb.group(1), m_pb.group(2)
@@ -9276,18 +9309,27 @@ def _parse_tree_original(
                                 if (int(c_elem_sz) > 0 and p_byte_off % int(c_elem_sz) == 0)
                                 else "*"
                             )
-                            if base_idx == "*" or off_idx == "*" or choice_aidx == "*":
+                            if base_idx == "*" or off_idx == "*" or cur_cidx == "*":
                                 eff_cidx: int | str = "*"
                             else:
-                                sum_i = int(base_idx) + int(off_idx) + int(choice_aidx)
+                                sum_i = int(base_idx) + int(off_idx) + int(cur_cidx)
                                 eff_cidx = sum_i if sum_i >= 0 else "*"
-                            resolved_ct.append(
-                                (_local_owner_sym(pb_var, pdef), eff_cidx, base_path_s)
-                            )
-                        if resolved_ct:
-                            if saw_unres_edge:
-                                resolved_ct.append((owner_sym_label, choice_aidx, choice_apath))
-                            choice_targets = resolved_ct
+                            pb_key = _resolve_ident_key(pdef, pb_var)
+                            if (
+                                not base_path_s
+                                and pb_var in ident_decl_scopes
+                                and pb_key in raw_ptr_rhs_edges
+                                and pb_key not in seen_ptr_nodes
+                            ):
+                                ptr_work.append((pb_var, pdef, eff_cidx, pdepth + 1))
+                            else:
+                                resolved_ct.append(
+                                    (_local_owner_sym(pb_var, pdef), eff_cidx, base_path_s)
+                                )
+                    if resolved_ct:
+                        if saw_unres_edge:
+                            resolved_ct.append((owner_sym_label, choice_aidx, choice_apath))
+                        choice_targets = resolved_ct
                 for tgt_sym, tgt_aidx, tgt_apath in choice_targets:
                     if assign_op != "=":
                         rec_mut: dict[str, Any] = {
@@ -9313,6 +9355,147 @@ def _parse_tree_original(
                         array_index=tgt_aidx,
                         array_path=tgt_apath,
                     )
+
+        # Propagate whole-element ChoiceEntryInfo copies and compound-literal element
+        # assignments (`c[0] = (struct ChoiceEntryInfo){ 3, 0 };`, `c[0] = a;`, `p[1] = b;`,
+        # 4937538344) onto their destination ChoiceEntryInfo array slots so pair qualification
+        # never loses element/pair identity across compiler temporaries or struct copies.
+        _choice_scalar_lfields: dict[str, list[dict[str, Any]]] = {}
+        _choice_scalar_ftrefs: dict[str, list[dict[str, Any]]] = {}
+        for _clf in local_fields[_prev_local_fields_len:]:
+            if (
+                _clf.get("struct") == "ChoiceEntryInfo"
+                and _clf.get("field") == "msgid"
+                and _clf.get("array_index") is None
+            ):
+                _choice_scalar_lfields.setdefault(str(_clf["symbol"]), []).append(_clf)
+        for _cft in field_table_refs:
+            if (
+                _cft.get("caller") == caller_fn
+                and _cft.get("struct") == "ChoiceEntryInfo"
+                and _cft.get("field") == "msgid"
+                and _cft.get("array_index") is None
+            ):
+                _choice_scalar_ftrefs.setdefault(str(_cft["field_symbol"]), []).append(_cft)
+        if _choice_scalar_lfields or _choice_scalar_ftrefs:
+            def _parse_choice_elem_lhs(
+                lhs_txt: str, at_p: int
+            ) -> tuple[str, int | str, str] | None:
+                cur_l = lhs_txt.strip()
+                while cur_l.startswith("(") and cur_l.endswith(")"):
+                    if _matching_paren(cur_l, 0) == len(cur_l) - 1:
+                        cur_l = cur_l[1:-1].strip()
+                    else:
+                        break
+                if cur_l.startswith("*"):
+                    # `*(p + off)` or `*p` -> treat as `(p + off)->msgid` / `p->msgid`
+                    inner_d = cur_l[1:].strip()
+                    synth_stmt = f"{inner_d}->msgid = 0;"
+                    m_base = re.match(r"^\(?\s*([A-Za-z_]\w*)\b", inner_d)
+                    if m_base is None:
+                        return None
+                    bv = m_base.group(1)
+                    bkeys = _resolve_local_struct(at_p, bv)
+                    if not any(disp_map.get(k, k) == "ChoiceEntryInfo" for k in bkeys):
+                        return None
+                    c_esz = (
+                        (dwarf_ptr_byte_sizes or {}).get((caller_fn, bv))
+                        or (dwarf_ptr_byte_sizes or {}).get((None, bv))
+                        or 8
+                    )
+                    a_i, a_p = _extract_choice_array_access(bv, "->msgid", synth_stmt, int(c_esz))
+                    if a_i is None:
+                        return None
+                    return _local_owner_sym(bv, at_p), a_i, a_p or ""
+                m_lhs = re.fullmatch(
+                    r"([A-Za-z_]\w*)((?:\s*\[[^\]]*\]|\s*(?:\.|->)\s*[A-Za-z_]\w*)+)",
+                    cur_l,
+                )
+                if m_lhs is None:
+                    return None
+                bv, chain_l = m_lhs.group(1), re.sub(r"\s+", "", m_lhs.group(2))
+                bkeys = _resolve_local_struct(at_p, bv)
+                if not bkeys:
+                    return None
+                m_parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_l) if p]
+                is_choice = False
+                for init_k in bkeys:
+                    cur_s: str | None = init_k
+                    for mf in m_parts:
+                        minfo = nested_types.get((cur_s, mf)) if cur_s is not None else None
+                        cur_s = minfo[0] if minfo is not None else None
+                    if cur_s is not None and disp_map.get(cur_s, cur_s) == "ChoiceEntryInfo":
+                        is_choice = True
+                        break
+                if not is_choice:
+                    return None
+                c_esz = (
+                    (dwarf_ptr_byte_sizes or {}).get((caller_fn, bv))
+                    or (dwarf_ptr_byte_sizes or {}).get((None, bv))
+                    or 8
+                )
+                a_i, a_p = _extract_choice_array_access(
+                    bv, f"{chain_l}.msgid", f"{cur_l}.msgid = 0;", int(c_esz)
+                )
+                if a_i is None:
+                    return None
+                return _local_owner_sym(bv, at_p), a_i, a_p or ""
+
+            def _copy_choice_scalar_to_slot(
+                src_sym: str, dst_sym: str, dst_idx: int | str, dst_path: str
+            ) -> None:
+                for src_rec in _choice_scalar_lfields.get(src_sym, ()):
+                    copied = dict(src_rec)
+                    copied["symbol"] = dst_sym
+                    copied["array_index"] = dst_idx
+                    copied["array_path"] = dst_path
+                    local_fields.append(copied)
+                for src_ft in _choice_scalar_ftrefs.get(src_sym, ()):
+                    copied_ft = dict(src_ft)
+                    copied_ft["field_symbol"] = dst_sym
+                    copied_ft["array_index"] = dst_idx
+                    copied_ft["array_path"] = dst_path
+                    field_table_refs.append(copied_ft)
+
+            # (a) Compound literal assignments: `c[0] = <<< Unknown tree: compound_literal_expr ... struct ChoiceEntryInfo D.xxxx = { ... }; >>>;`
+            for _clm in re.finditer(r"<<<\s*Unknown tree:\s*compound_literal_expr\b", masked_block):
+                _cl_pos = _clm.start()
+                _cl_line_s = masked_block.rfind("\n", 0, _cl_pos) + 1
+                _cl_pre = masked_block[_cl_line_s:_cl_pos]
+                if "=" not in _cl_pre:
+                    continue
+                _cl_lhs_txt = _cl_pre.rsplit("=", 1)[0].strip()
+                _cl_end = masked_block.find(">>>", _clm.end())
+                if _cl_end == -1:
+                    continue
+                _cl_inner = masked_block[_clm.end() : _cl_end]
+                _cl_tmp = _LOCAL_STRUCT_INIT_RE.search(_cl_inner)
+                if _cl_tmp is None or _cl_tmp.group(1) != "ChoiceEntryInfo":
+                    continue
+                _tmp_name = _cl_tmp.group(2)
+                _dst = _parse_choice_elem_lhs(_cl_lhs_txt, _cl_pos)
+                if _dst is None:
+                    continue
+                _tmp_sym = _local_owner_sym(_tmp_name, _cl_pos)
+                _copy_choice_scalar_to_slot(_tmp_sym, _dst[0], _dst[1], _dst[2])
+
+            # (b) Whole-struct element copies: `c[0] = a;`, `tc.a[1] = b;`, `p[0] = a;`
+            _line_off_c = 0
+            for _raw_lc, _mask_lc in zip(
+                block.splitlines(keepends=True), masked_block.splitlines(keepends=True)
+            ):
+                _mlc = _mask_lc.strip()
+                if _mlc and not _mlc.startswith((";;", "struct ", "union ", "const ", "static ", "typedef ")):
+                    _m_copy = re.fullmatch(r"(.+?)\s*=(?!=)\s*([A-Za-z_]\w*)\s*;", _mlc)
+                    if _m_copy is not None:
+                        _rhs_v = _m_copy.group(2)
+                        if _rhs_v not in _C_KEYWORDS and _rhs_v in ident_decl_scopes:
+                            _src_sym = _local_owner_sym(_rhs_v, _line_off_c)
+                            if _src_sym in _choice_scalar_lfields or _src_sym in _choice_scalar_ftrefs:
+                                _dst = _parse_choice_elem_lhs(_m_copy.group(1), _line_off_c)
+                                if _dst is not None:
+                                    _copy_choice_scalar_to_slot(_src_sym, _dst[0], _dst[1], _dst[2])
+                _line_off_c += len(_raw_lc)
 
         # Finalize local finite arrays and file-scope/global table element writes:
         # always include reachable writes into initialized arrays and fail closed on
@@ -10006,13 +10189,13 @@ def _parse_tree_original(
             "Text_DrawCharacter", "Text_DrawCharacterAscii", "Text_InsertDrawNumberOrBlank",
             "GetStringTextLen", "GetStringTextCenteredPos", "GetStringTextBox", "strlen",
             "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
-            "InitTextFont", "ResetText", "SetTextFont",
+            "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
             "MakeBattlePopupTileMapFromTSA", "LZ77UnCompVram", "BG_SetPosition",
             "BG_EnableSyncByMask", "ResetIconGraphics_", "LoadIconPalette",
         ))
         _NON_FONT_CHANGING_CALLS = _NON_MSG_DECODING_CALLS - frozenset((
             "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
-            "InitTextFont", "ResetText", "SetTextFont",
+            "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
         ))
         _NON_FONT_CHANGING_CALLS = _NON_FONT_CHANGING_CALLS | frozenset((
             "GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit",
@@ -10045,7 +10228,7 @@ def _parse_tree_original(
                     cg_callee_calls.append((_cw.start(), _cw_name))
                 if _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
                     "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
-                    "InitTextFont", "ResetText", "SetTextFont",
+                    "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
                 ):
                     potential_font_helper_calls.append((_cw.start(), _cw_name))
 
@@ -10365,11 +10548,17 @@ def _parse_tree_original(
         text_alloc_events: list[tuple[int, str, int | str | tuple[Any, ...], bool, bool]] = []
         text_cursor_events: list[tuple[int, str, str, int | None, str | None, bool]] = []
         text_glyph_style_events: list[tuple[int, str]] = []
+        font_obj_style_events: list[tuple[int, str, str]] = []
+        font_switch_away_positions: list[int] = []
+        _cur_font_obj = "__default__"
+        _default_font_modified = False
+        _nondefault_font_seen = False
+        _first_nondefault_switch_pos: int | None = None
         known_text_handle_keys: set[str] = set()
         _TEXT_EVENT_RE = re.compile(
             r"\b("
             r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
-            r"SetTextFontGlyphs|InitTalkTextFont|InitSystemTextFont|InitTextFont|ResetText|SetTextFont|"
+            r"SetTextFontGlyphs|InitTalkTextFont|InitSystemTextFont|InitTextFont|InitSpriteTextFont|ResetText|SetTextFont|"
             r"Text_SetCursor|Text_SetParams|Text_Skip|"
             r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
             r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
@@ -10386,42 +10575,87 @@ def _parse_tree_original(
             th_fn = th_m.group(1)
             th_args = _split_top_level(block[th_open + 1 : th_close], ",")
             if th_fn == "InitTalkTextFont":
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, "talk"))
                 text_glyph_style_events.append((th_m.start(), "talk"))
                 continue
-            if th_fn in ("InitSystemTextFont", "InitTextFont", "ResetText"):
+            if th_fn == "InitSystemTextFont":
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, "system"))
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "ResetText":
+                _cur_font_obj = "__default__"
+                _default_font_modified = True
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn in ("InitTextFont", "InitSpriteTextFont"):
+                fk = (
+                    "__default__"
+                    if (not th_args or _is_null_text_handle(th_args[0]))
+                    else _norm_text_handle(th_args[0])
+                )
+                _cur_font_obj = fk
+                if fk == "__default__":
+                    _default_font_modified = True
+                else:
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
+                    font_obj_style_events.append((th_m.start(), fk, "system"))
                 text_glyph_style_events.append((th_m.start(), "system"))
                 continue
             if th_fn == "SetTextFont":
                 if not th_args:
+                    _cur_font_obj = "__unknown__"
+                    _default_font_modified = True
                     text_glyph_style_events.append((th_m.start(), "both"))
                 elif _is_null_text_handle(th_args[0]):
-                    def_styles = tu_font_styles.get("__default__", {"system"})
-                    if def_styles == {"talk"}:
-                        text_glyph_style_events.append((th_m.start(), "talk"))
-                    elif def_styles <= {"system"}:
-                        text_glyph_style_events.append((th_m.start(), "system"))
+                    _cur_font_obj = "__default__"
+                    if not _default_font_modified and _nondefault_font_seen:
+                        # Restoring gActiveFont = &gDefaultFont after operating strictly on a
+                        # non-default font object preserves the default font's pre-switch state.
+                        text_glyph_style_events.append(
+                            (th_m.start(), f"restore_default:{_first_nondefault_switch_pos}")
+                        )
                     else:
-                        text_glyph_style_events.append((th_m.start(), "both"))
+                        def_styles = tu_font_styles.get("__default__", {"system"})
+                        if def_styles == {"talk"}:
+                            text_glyph_style_events.append((th_m.start(), "talk"))
+                        elif def_styles <= {"system"}:
+                            text_glyph_style_events.append((th_m.start(), "system"))
+                        else:
+                            text_glyph_style_events.append((th_m.start(), "both"))
                 else:
                     fk = _norm_text_handle(th_args[0])
+                    _cur_font_obj = fk
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
                     f_styles = tu_font_styles.get(fk)
-                    if f_styles == {"system"}:
-                        text_glyph_style_events.append((th_m.start(), "system"))
-                    elif f_styles == {"talk"}:
-                        text_glyph_style_events.append((th_m.start(), "talk"))
-                    else:
-                        text_glyph_style_events.append((th_m.start(), "both"))
+                    fb_kind = (
+                        "system"
+                        if f_styles == {"system"}
+                        else ("talk" if f_styles == {"talk"} else "both")
+                    )
+                    text_glyph_style_events.append((th_m.start(), f"font_obj:{fk}:{fb_kind}"))
                 continue
             if not th_args:
                 continue
             if th_fn == "SetTextFontGlyphs":
                 gval = _parse_int_lit_simple(th_args[0])
-                if gval == 1:
-                    text_glyph_style_events.append((th_m.start(), "talk"))
-                elif gval == 0:
-                    text_glyph_style_events.append((th_m.start(), "system"))
-                else:
-                    text_glyph_style_events.append((th_m.start(), "both"))
+                gk = "talk" if gval == 1 else ("system" if gval == 0 else "both")
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, gk))
+                text_glyph_style_events.append((th_m.start(), gk))
                 continue
             if th_fn == "PutDrawText" and _is_null_text_handle(th_args[0]):
                 continue
@@ -11033,6 +11267,13 @@ def _parse_tree_original(
             """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
             return _scalar_is_disjoint_if_else(ev_pos, target_pos)
 
+        # Pre-index goto target positions once per function so `_event_dominates` can
+        # prove compiler-generated forward switch/break join labels (`<D.xxxx>:`) whose
+        # every `goto` originates strictly after `ev_pos` cannot bypass `ev_pos`.
+        _fn_goto_positions_by_label: dict[str, list[int]] = {}
+        for _gm_d in _LOOP_GOTO_RE.finditer(masked_block):
+            _fn_goto_positions_by_label.setdefault(_gm_d.group(1), []).append(_gm_d.start())
+
         def _event_dominates(ev_pos: int, target_pos: int) -> bool:
             """Return True only when ev_pos unconditionally executes on every path to target_pos."""
             if ev_pos >= target_pos:
@@ -11048,11 +11289,43 @@ def _parse_tree_original(
                 return False
             between = masked_block[ev_pos:target_pos]
             # Any label (C label or GCC <D.xxxx>:) between ev_pos and target_pos allows
-            # a jump (goto/switch/loop back-edge) to bypass ev_pos (4926577756).
-            if _DOM_LABEL_RE.search(between):
-                return False
-            if _DOM_CASE_DEFAULT_RE.search(between):
-                return False
+            # a jump (goto/switch/loop back-edge) to bypass ev_pos unless every `goto L`
+            # in the function is a pure forward join strictly within (ev_pos, L_pos) (4926577756).
+            for _lm_d in _LOOP_LABEL_RE.finditer(between):
+                _lbl_nm = _lm_d.group(1)
+                _lbl_abs = ev_pos + _lm_d.start(1)
+                _gotos = _fn_goto_positions_by_label.get(_lbl_nm)
+                if (
+                    not _gotos
+                    or _lbl_nm.startswith("<bb ")
+                    or f"&&{_lbl_nm}" in masked_block
+                    or not all(ev_pos < gp < _lbl_abs for gp in _gotos)
+                ):
+                    return False
+            for cm_cd in _DOM_CASE_DEFAULT_RE.finditer(between):
+                c_abs = ev_pos + cm_cd.start()
+                in_inner_switch = False
+                for sc_s, _sc_e in _enclosing_scopes(scopes, c_abs):
+                    if sc_s <= ev_pos:
+                        break
+                    hdr_pre = masked_block[:sc_s].rstrip()
+                    if hdr_pre.endswith(")"):
+                        depth_sw = 0
+                        op_p: int | None = None
+                        for p_i in range(len(hdr_pre) - 1, -1, -1):
+                            ch_sw = hdr_pre[p_i]
+                            if ch_sw == ")":
+                                depth_sw += 1
+                            elif ch_sw == "(":
+                                depth_sw -= 1
+                                if depth_sw == 0:
+                                    op_p = p_i
+                                    break
+                        if op_p is not None and re.search(r"\bswitch\s*$", hdr_pre[:op_p]):
+                            in_inner_switch = True
+                            break
+                if not in_inner_switch:
+                    return False
             if _DOM_CASE_DEFAULT_RE.search(prefix):
                 if _DOM_BREAK_EXIT_RE.search(between):
                     return False
@@ -11071,12 +11344,17 @@ def _parse_tree_original(
                     continue
                 if _is_disjoint_if_else(gpos, enc_pos):
                     continue
-                if gkind == "both":
+                eff_gk = gkind
+                if eff_gk.startswith("font_obj:"):
+                    eff_gk = eff_gk.rsplit(":", 1)[1]
+                elif eff_gk.startswith("restore_default:"):
+                    eff_gk = "system"
+                if eff_gk == "both":
                     styles = {"system", "talk"}
                 elif _event_dominates(gpos, enc_pos):
-                    styles = {gkind}
+                    styles = {eff_gk}
                 else:
-                    styles.add(gkind)
+                    styles.add(eff_gk)
             return tuple(sorted(styles))
 
         def _event_targets_handle(ev_hkey: str, hkey: str) -> bool:
@@ -11621,18 +11899,47 @@ def _parse_tree_original(
                 if gpos < at_pos and _event_dominates(gpos, at_pos) and gpos > last_dom_pos:
                     last_dom_pos = gpos
                     last_dom_kind = gkind
+
             base_inherits = last_dom_pos == -1
-            if last_dom_kind == "both":
-                base_styles: list[str] = ["system", "talk"]
+            base_styles: list[str] = []
+            base_font_obj: list[str] | None = None
+            raw_steps: list[tuple[int, int, list[Any]]] = []
+
+            if last_dom_kind is not None and last_dom_kind.startswith("restore_default:"):
+                sw_pos = int(last_dom_kind.split(":", 1)[1])
+                if _event_dominates(sw_pos, last_dom_pos):
+                    # Preserve any helper calls executed while gDefaultFont was still active
+                    # prior to the dominating switch to a non-default font object.
+                    base_inherits = True
+                    for fpos, fnm in potential_font_helper_calls:
+                        if fnm == "<indirect>":
+                            continue
+                        if fpos < sw_pos and not _is_disjoint_if_else(fpos, sw_pos):
+                            raw_steps.append((fpos, 1, ["call", fnm, _event_dominates(fpos, sw_pos)]))
+                else:
+                    def_s = tu_font_styles.get("__default__", {"system"})
+                    base_styles = sorted(def_s) if def_s else ["system"]
+            elif last_dom_kind is not None and last_dom_kind.startswith("font_obj:"):
+                _fo_rest = last_dom_kind[len("font_obj:") :]
+                _fo_fk, _fo_fb = _fo_rest.rsplit(":", 1)
+                base_font_obj = [_fo_fk, _fo_fb]
+            elif last_dom_kind == "both":
+                base_styles = ["system", "talk"]
             elif last_dom_kind is not None:
                 base_styles = [last_dom_kind]
-            else:
-                base_styles = []
 
-            raw_steps: list[tuple[int, int, list[Any]]] = []
+            def _direct_step_for(gk_val: str) -> list[Any]:
+                if gk_val.startswith("font_obj:"):
+                    _rest = gk_val[len("font_obj:") :]
+                    _fk_i, _fb_i = _rest.rsplit(":", 1)
+                    return ["font_obj", _fk_i, _fb_i]
+                if gk_val.startswith("restore_default:"):
+                    return ["restore_entry"]
+                return ["direct", gk_val]
+
             for gpos, gkind in text_glyph_style_events:
                 if last_dom_pos < gpos < at_pos and not _is_disjoint_if_else(gpos, at_pos):
-                    raw_steps.append((gpos, 0, ["direct", gkind]))
+                    raw_steps.append((gpos, 0, _direct_step_for(gkind)))
             for fpos, fnm in potential_font_helper_calls:
                 if fnm == "<indirect>":
                     continue
@@ -11644,7 +11951,7 @@ def _parse_tree_original(
                 if ls <= at_pos <= le and last_dom_pos < ls:
                     for gpos, gkind in text_glyph_style_events:
                         if at_pos < gpos <= le:
-                            raw_steps.append((ls, -2, ["direct", gkind]))
+                            raw_steps.append((ls, -2, _direct_step_for(gkind)))
                     for fpos, fnm in potential_font_helper_calls:
                         if fnm == "<indirect>":
                             continue
@@ -11659,12 +11966,14 @@ def _parse_tree_original(
             tl: dict[str, Any] = {"base_inherits": base_inherits}
             if base_styles:
                 tl["base_styles"] = base_styles
+            if base_font_obj is not None:
+                tl["base_font_obj"] = base_font_obj
             if steps:
                 tl["steps"] = steps
             return tl
 
-        # Record per-function multi-exit font timelines and call edges for cross-unit
-        # Talk <-> System propagation (4930225571, 4937538235).
+        # Record per-function multi-exit font timelines, per-font-object exit writes,
+        # and call edges for cross-unit Talk <-> System and ProcCmd propagation.
         _outer_fn_scope = max(scopes, key=lambda s: s[1] - s[0]) if scopes else None
         _fn_exit_pos = (
             _outer_fn_scope[1] - 1
@@ -11685,6 +11994,32 @@ def _parse_tree_original(
             _etl = _font_timeline_at(_ep)
             if _etl not in _exit_timelines:
                 _exit_timelines.append(_etl)
+        _font_obj_exits: dict[str, list[str]] = {}
+        if font_obj_style_events:
+            _touched_fobjs = sorted({fk_o for _, fk_o, _ in font_obj_style_events})
+            for _fk_o in _touched_fobjs:
+                _fobj_styles: set[str] = set()
+                for _ep in _font_exit_positions:
+                    _ld_p = -1
+                    _ld_k: str | None = None
+                    for _op, _ofk, _ok in font_obj_style_events:
+                        if _ofk == _fk_o and _op < _ep and _event_dominates(_op, _ep) and _op > _ld_p:
+                            _ld_p = _op
+                            _ld_k = _ok
+                    if _ld_p == -1:
+                        _fobj_styles.add("<entry>")
+                    elif _ld_k == "both":
+                        _fobj_styles.update(("system", "talk"))
+                    elif _ld_k is not None:
+                        _fobj_styles.add(_ld_k)
+                    for _op, _ofk, _ok in font_obj_style_events:
+                        if _ofk == _fk_o and _ld_p < _op < _ep and not _is_disjoint_if_else(_op, _ep):
+                            if _ok == "both":
+                                _fobj_styles.update(("system", "talk"))
+                            else:
+                                _fobj_styles.add(_ok)
+                if _fobj_styles:
+                    _font_obj_exits[_fk_o] = sorted(_fobj_styles)
         _fn_call_edges: list[dict[str, Any]] = []
         for _fpos, _fnm in potential_font_helper_calls:
             if _fnm == "<indirect>":
@@ -11695,10 +12030,13 @@ def _parse_tree_original(
             }
             if _edge_rec not in _fn_call_edges:
                 _fn_call_edges.append(_edge_rec)
-        func_font_summaries[caller_fn] = {
+        _fsum_rec: dict[str, Any] = {
             "exit_timelines": _exit_timelines,
             "call_edges": _fn_call_edges,
         }
+        if _font_obj_exits:
+            _fsum_rec["font_obj_exits"] = _font_obj_exits
+        func_font_summaries[caller_fn] = _fsum_rec
 
         def _eval_finite_int_expr(
             raw_expr: str,
@@ -14265,6 +14603,99 @@ def _parse_tree_original(
             ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
             if ret_expr:
                 _collect_getter_return(ret_expr, ret_pos)
+        if caller_fn == "GetItemData":
+            # Extract the exact ItemData table symbol(s) consumed by GetItemData so
+            # StartHelpBoxTextInit never joins unrelated ItemData tables by bare index (4938239613).
+            def _extract_item_table_expr(
+                expr_i: str,
+                at_p: int,
+                seen_pv: frozenset[tuple[tuple[int, int], str]] = frozenset(),
+            ) -> tuple[list[tuple[str, str]], bool]:
+                cur_i = _strip_outer_parens_balanced(expr_i.strip())
+                if not cur_i:
+                    return [], True
+                tern_i = _split_top_level_ternary(cur_i)
+                if tern_i is not None:
+                    t1, u1 = _extract_item_table_expr(tern_i[0], at_p, seen_pv)
+                    t2, u2 = _extract_item_table_expr(tern_i[1], at_p, seen_pv)
+                    return t1 + t2, (u1 or u2)
+                if cur_i in ("0", "0B", "0b", "NULL", "nullptr"):
+                    return [], False
+                add_i = _split_top_level_additive_any(cur_i)
+                if add_i is not None:
+                    return _extract_item_table_expr(add_i[0], at_p, seen_pv)
+                stripped_i, _ = _strip_outer_ptr_casts(
+                    cur_i,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                stripped_i = _strip_outer_parens_balanced(stripped_i)
+                if stripped_i != cur_i:
+                    return _extract_item_table_expr(stripped_i, at_p, seen_pv)
+                if cur_i.startswith("&"):
+                    return _extract_item_table_expr(cur_i[1:], at_p, seen_pv)
+                m_it = re.fullmatch(
+                    r"([A-Za-z_]\w*)((?:\[[^\]]*\]|\.[A-Za-z_]\w*)*)",
+                    re.sub(r"\s+", "", cur_i),
+                )
+                if m_it is None:
+                    return [], True
+                it_var, it_chain = m_it.group(1), m_it.group(2)
+                if it_var in _C_KEYWORDS:
+                    return [], True
+                if not it_chain and it_var in ident_decl_scopes:
+                    it_pk = _resolve_ident_key(at_p, it_var)
+                    if it_pk in seen_pv:
+                        return [], True
+                    edges_it = [
+                        (pr, pd)
+                        for (pr, pd) in raw_ptr_rhs_edges.get(it_pk, ())
+                        if pd < at_p and not _scalar_is_disjoint_if_else(pd, at_p)
+                    ]
+                    if edges_it:
+                        out_t: list[tuple[str, str]] = []
+                        any_u = False
+                        for pr, pd in edges_it:
+                            st_t, st_u = _extract_item_table_expr(pr, pd, seen_pv | {it_pk})
+                            out_t.extend(st_t)
+                            any_u = any_u or st_u
+                        return out_t, any_u
+                it_toks = re.findall(r"\[[^\]]*\]|\.[A-Za-z_]\w*", it_chain)
+                if it_toks and it_toks[-1].startswith("["):
+                    it_toks = it_toks[:-1]
+                ap_parts: list[str] = []
+                for tk_i in it_toks:
+                    if tk_i.startswith("["):
+                        ap_parts.append(tk_i)
+                    else:
+                        fn_part = tk_i[1:]
+                        ap_parts.append(f".{fn_part}" if ap_parts else fn_part)
+                return [(_local_owner_sym(it_var, at_p), "".join(ap_parts))], False
+
+            saw_get_item_ret = False
+            seen_item_tbl_sigs: set[tuple[str, str]] = set()
+            for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
+                ret_pos = ret_m.start()
+                ret_line_start = masked_block.rfind("\n", 0, ret_pos) + 1
+                if masked_block[ret_line_start:ret_pos].lstrip().startswith(";;"):
+                    continue
+                ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
+                if not ret_expr:
+                    continue
+                saw_get_item_ret = True
+                it_tables, it_unres = _extract_item_table_expr(ret_expr, ret_pos)
+                if it_unres:
+                    get_item_data_unresolved = True
+                for it_sym, it_ap in it_tables:
+                    sig_it = (it_sym, it_ap)
+                    if sig_it not in seen_item_tbl_sigs:
+                        seen_item_tbl_sigs.add(sig_it)
+                        get_item_data_tables.append({
+                            "symbol": it_sym,
+                            "array_path": it_ap,
+                        })
+            if not saw_get_item_ret:
+                get_item_data_unresolved = True
         if fn_ret_literals or fn_ret_arrays or fn_ret_fields:
             g_entry: dict[str, Any] = {
                 "literals": sorted(fn_ret_literals),
@@ -14355,6 +14786,8 @@ def _parse_tree_original(
         fixed_width_surface_resolvers,
         subtitle_help_calls,
         func_cg_summaries,
+        get_item_data_tables,
+        get_item_data_unresolved,
     )
 
 
@@ -14467,7 +14900,7 @@ def observe_compile_unit(
                 + compiled.stdout + compiled.stderr
             )
 
-        sections, relocs, symbols, debug_info_shndx = _parse_elf32(obj_path)
+        sections, relocs, symbols, debug_info_shndx, reloc_types = _parse_elf32(obj_path)
         dies, _ = _parse_dwarf_info(obj_path, readelf)
         (
             valid_struct_fields,
@@ -14675,6 +15108,8 @@ def observe_compile_unit(
             fixed_width_surface_resolvers,
             subtitle_help_calls,
             func_cg_summaries,
+            get_item_data_tables,
+            get_item_data_unresolved,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -14805,6 +15240,8 @@ def observe_compile_unit(
             retained_fields.append(lf_rec)
         for fref in field_table_refs:
             fref["owner_binding"] = _sym_owner_binding(str(fref["field_symbol"]))
+        for it_rec in get_item_data_tables:
+            it_rec["owner_binding"] = _sym_owner_binding(str(it_rec["symbol"]))
         for ref in array_call_refs:
             if str(ref.get("symbol", "")).startswith("<retained_field:"):
                 ref_owner = ref.get("owner_symbol")
@@ -14831,6 +15268,8 @@ def observe_compile_unit(
         proc_script_ranges: set[tuple[int, int, int]] = set()
         referenced_local_functions: set[str] = set()
         referenced_global_functions: set[str] = set()
+        address_taken_local_functions: set[str] = set()
+        address_taken_global_functions: set[str] = set()
         unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
         weak_global_event_ir_names: set[str] = set()
@@ -15392,9 +15831,12 @@ def observe_compile_unit(
                         else:
                             data_scalar_escaped_global.add(t_name)
 
-        # Collect non-ProcCmd function relocation targets across allocated code/data sections
-        # so CG proc lifetime analysis distinguishes ProcCmd-synchronized callbacks and
-        # unreferenced dead functions from arbitrary external/address-taken callbacks (4936580916).
+        # Collect function relocation targets across allocated code/data sections:
+        # - referenced_*_functions excludes ProcCmd ranges (for CG lifetime ProcCmd isolation)
+        # - address_taken_*_functions captures ALL non-direct-call/branch references across
+        #   data/rodata (including ProcCmd/Menu/ASMC callbacks) AND executable literal pools
+        #   (e.g. R_ARM_ABS32 for function pointers) so active-font propagation seeds ONLY
+        #   real entry/callback/escaping/external roots (4936580916, 4938239761).
         for fsec_idx, fsec_rmap in relocs.items():
             if not (0 < fsec_idx < len(sections)):
                 continue
@@ -15402,30 +15844,45 @@ def observe_compile_unit(
             if fsec["type"] != 1 or not (fsec["flags"] & 0x2):
                 continue
             fsec_data = fsec["data"]
+            fsec_is_exec = bool(fsec["flags"] & 0x4)
+            fsec_tmap = reloc_types.get(fsec_idx, {})
             fsec_proc_ranges = [
                 (ps_lo, ps_hi)
                 for (ps_sh, ps_lo, ps_hi) in proc_script_ranges
                 if ps_sh == fsec_idx
             ]
             for fr_off, (fr_sym_idx, fr_sym_name, fr_sym_type, fr_sym_shndx, _fr_sym_val) in fsec_rmap.items():
-                if any(ps_lo <= fr_off < ps_hi for ps_lo, ps_hi in fsec_proc_ranges):
-                    continue
+                in_proc_range = any(ps_lo <= fr_off < ps_hi for ps_lo, ps_hi in fsec_proc_ranges)
+                r_type = fsec_tmap.get(fr_off, 0)
+                is_addr_taken = (not fsec_is_exec) or (r_type not in _ARM_DIRECT_CALL_BRANCH_RELOC_TYPES)
                 if fr_sym_type == 3 and 0 < fr_sym_shndx < len(sections):
                     if fr_off + 4 <= len(fsec_data):
                         (f_addend,) = struct.unpack_from("<I", fsec_data, fr_off)
                         fsym = elf_func_by_loc.get((fr_sym_shndx, f_addend & ~1))
                         if fsym is not None:
                             if fsym["bind"] == 0:
-                                referenced_local_functions.add(fsym["name"])
+                                if not in_proc_range:
+                                    referenced_local_functions.add(fsym["name"])
+                                if is_addr_taken:
+                                    address_taken_local_functions.add(fsym["name"])
                             else:
-                                referenced_global_functions.add(fsym["name"])
+                                if not in_proc_range:
+                                    referenced_global_functions.add(fsym["name"])
+                                if is_addr_taken:
+                                    address_taken_global_functions.add(fsym["name"])
                 elif fr_sym_name and not fr_sym_name.startswith("$"):
                     fsym_rec = symbols[fr_sym_idx] if fr_sym_idx < len(symbols) else None
                     if fsym_rec is not None and fsym_rec["type"] in (0, 2):
                         if fsym_rec["bind"] == 0:
-                            referenced_local_functions.add(fr_sym_name)
+                            if not in_proc_range:
+                                referenced_local_functions.add(fr_sym_name)
+                            if is_addr_taken:
+                                address_taken_local_functions.add(fr_sym_name)
                         else:
-                            referenced_global_functions.add(fr_sym_name)
+                            if not in_proc_range:
+                                referenced_global_functions.add(fr_sym_name)
+                            if is_addr_taken:
+                                address_taken_global_functions.add(fr_sym_name)
 
         non_readonly_struct_holders: set[str] = set()
         for sh_name in struct_holder_names:
@@ -15550,6 +16007,10 @@ def observe_compile_unit(
         "cg_proc_scripts": cg_proc_scripts,
         "referenced_local_functions": sorted(referenced_local_functions),
         "referenced_global_functions": sorted(referenced_global_functions),
+        "address_taken_local_functions": sorted(address_taken_local_functions),
+        "address_taken_global_functions": sorted(address_taken_global_functions),
+        "get_item_data_tables": get_item_data_tables,
+        "get_item_data_unresolved": get_item_data_unresolved,
         "cache_overwrite_helper_calls": cache_overwrite_helper_calls,
         "fixed_width_surface_allocations": fixed_width_surface_allocations,
         "fixed_width_surface_resolvers": fixed_width_surface_resolvers,
@@ -17351,6 +17812,217 @@ def extract_renderer_observations(
                 continue
             _font_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, fsum))
 
+    # Compute flow-sensitive per-font-object styles for ProcCmd-only callbacks (e.g.
+    # ProcScr_HelpBoxIntro: HelpBoxSetupstringLines sets &gHelpBoxSt.font -> system before
+    # HelpBoxDrawstring draws MSG_535/MSG_538 [DashedLine] under &gHelpBoxSt.font).
+    _font_called_fns: set[tuple[int | None, str]] = set()
+    _font_addr_taken_fns: set[tuple[int | None, str]] = set()
+    _font_nonproc_reloc_fns: set[tuple[int | None, str]] = set()
+    _font_proc_script_fns: set[tuple[int | None, str]] = set()
+    _font_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
+    _font_proc_by_key: dict[tuple[int | None, str], int] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, fsum in obs.get("func_font_summaries", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, fn_nm):
+                continue
+            for edge in fsum.get("call_edges", ()):
+                _font_called_fns.add(_fn_key(oi, edge["callee"]))
+        for at_lfn in obs.get("address_taken_local_functions", ()):
+            _font_addr_taken_fns.add((oi, at_lfn))
+        for at_gfn in obs.get("address_taken_global_functions", ()):
+            _font_addr_taken_fns.add((None, at_gfn))
+        for r_lfn in obs.get("referenced_local_functions", ()):
+            _font_nonproc_reloc_fns.add((oi, r_lfn))
+        for r_gfn in obs.get("referenced_global_functions", ()):
+            _font_nonproc_reloc_fns.add((None, r_gfn))
+        for pscr in obs.get("cg_proc_scripts", ()):
+            p_sym = str(pscr["symbol"])
+            p_bind = str(pscr.get("binding", "global"))
+            if p_bind == "weak":
+                p_win = elf.elf_sym_winner.get(p_sym)
+                if p_win is not None and p_win[0] != oi:
+                    continue
+            p_ops = pscr.get("ops", ())
+            p_idx = len(_font_proc_scripts)
+            _font_proc_scripts.append((oi, p_sym, p_bind, p_ops))
+            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
+            _font_proc_by_key[p_key] = p_idx
+            for op in p_ops:
+                if op and op[0] == "call" and len(op) >= 4:
+                    op_fk = (
+                        (oi, op[2])
+                        if (op[3] or op[2] in _local_only_fns.get(oi, ()))
+                        else (None, op[2])
+                    )
+                    _font_addr_taken_fns.add(op_fk)
+                    _font_proc_script_fns.add(op_fk)
+
+    _proccmd_only_font_fns: frozenset[tuple[int | None, str]] = frozenset(
+        fk
+        for fk in _font_proc_script_fns
+        if fk not in _font_called_fns and fk not in _font_nonproc_reloc_fns
+    )
+    # Forward dataflow over live ProcCmd scripts tracking per-font-object styles:
+    # state dict maps font_obj_key -> frozenset[str] (absent means unconstrained/unknown).
+    _fn_font_obj_exits: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
+    for fk, entries in _font_summaries.items():
+        merged_fo: dict[str, set[str]] = {}
+        for _oi, fsum in entries:
+            for fok, fvals in fsum.get("font_obj_exits", {}).items():
+                merged_fo.setdefault(str(fok), set()).update(str(v) for v in fvals)
+        if merged_fo:
+            _fn_font_obj_exits[fk] = {k: frozenset(v) for k, v in merged_fo.items()}
+
+    _fobj_writers_by_key: dict[str, set[tuple[int | None, str]]] = {}
+    for fk, fomap in _fn_font_obj_exits.items():
+        for fok in fomap:
+            _fobj_writers_by_key.setdefault(fok, set()).add(fk)
+
+    # Interprocedural reachability for font-object writers so a ProcCmd callback whose
+    # transitive C callee writes `fok` never falsely keeps a stale `fok` style.
+    _font_direct_callees: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    for fk_fc, entries_fc in _font_summaries.items():
+        b_fc = _font_direct_callees.setdefault(fk_fc, set())
+        for oi_fc, fsum_fc in entries_fc:
+            for edge_fc in fsum_fc.get("call_edges", ()):
+                b_fc.add(_fn_key(oi_fc, edge_fc["callee"]))
+
+    def _callee_transitively_writes_fobj(
+        root_fk: tuple[int | None, str], fok: str
+    ) -> bool:
+        writers = _fobj_writers_by_key.get(fok)
+        if not writers:
+            return False
+        seen_w: set[tuple[int | None, str]] = {root_fk}
+        stack_w = list(_font_direct_callees.get(root_fk, ()))
+        while stack_w:
+            cur_w = stack_w.pop()
+            if cur_w in seen_w:
+                continue
+            seen_w.add(cur_w)
+            if cur_w in writers:
+                return True
+            stack_w.extend(_font_direct_callees.get(cur_w, ()))
+        return False
+
+    def _merge_fobj_state(
+        dst: dict[str, set[str]] | None,
+        src: Mapping[str, frozenset[str]],
+    ) -> tuple[dict[str, set[str]], bool]:
+        if dst is None:
+            return {k: set(v) for k, v in src.items()}, True
+        changed = False
+        for k in list(dst):
+            if k not in src:
+                del dst[k]
+                changed = True
+            else:
+                before = len(dst[k])
+                dst[k].update(src[k])
+                if len(dst[k]) > before:
+                    changed = True
+        return dst, changed
+
+    fn_entry_font_objs: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
+    if _font_proc_scripts and _proccmd_only_font_fns:
+        _ps_fobj_in: list[list[dict[str, set[str]] | None]] = [
+            [None for _ in p_ops] for _oi, _psym, _pbind, p_ops in _font_proc_scripts
+        ]
+        _ps_labels: list[dict[int, list[int]]] = []
+        for s_idx, (_oi, _psym, _pbind, p_ops) in enumerate(_font_proc_scripts):
+            if p_ops:
+                _ps_fobj_in[s_idx][0] = {}
+            lmap: dict[int, list[int]] = {}
+            for idx_op, op in enumerate(p_ops):
+                if op and op[0] == "label":
+                    lmap.setdefault(int(op[1]), []).append(idx_op)
+            _ps_labels.append(lmap)
+        _cb_entry_acc: dict[tuple[int | None, str], dict[str, set[str]] | None] = {}
+        _fobj_fp = True
+        while _fobj_fp:
+            _fobj_fp = False
+            for s_idx, (s_oi, _psym, _pbind, p_ops) in enumerate(_font_proc_scripts):
+                s_in = _ps_fobj_in[s_idx]
+                lmap = _ps_labels[s_idx]
+                n_ops = len(p_ops)
+                for idx_op, op in enumerate(p_ops):
+                    cur_state = s_in[idx_op]
+                    if not op or cur_state is None:
+                        continue
+                    cur_frozen = {k: frozenset(v) for k, v in cur_state.items()}
+                    kind = op[0]
+                    if kind in ("yield", "wait_cg", "label"):
+                        if idx_op + 1 < n_ops:
+                            new_st, ch = _merge_fobj_state(s_in[idx_op + 1], cur_frozen)
+                            s_in[idx_op + 1] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "goto":
+                        for ti in lmap.get(int(op[1]), ()):
+                            new_st, ch = _merge_fobj_state(s_in[ti], cur_frozen)
+                            s_in[ti] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "jump":
+                        jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                        j_idx = _font_proc_by_key.get(jk)
+                        if j_idx is not None and _font_proc_scripts[j_idx][3]:
+                            new_st, ch = _merge_fobj_state(_ps_fobj_in[j_idx][0], cur_frozen)
+                            _ps_fobj_in[j_idx][0] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "call":
+                        c_opcode, c_fn, c_is_loc = int(op[1]), str(op[2]), bool(op[3])
+                        cfk = (
+                            (s_oi, c_fn)
+                            if (c_is_loc or c_fn in _local_only_fns.get(s_oi, ()))
+                            else (None, c_fn)
+                        )
+                        if cfk in _proccmd_only_font_fns:
+                            acc_st, ch_cb = _merge_fobj_state(_cb_entry_acc.get(cfk), cur_frozen)
+                            _cb_entry_acc[cfk] = acc_st
+                            _fobj_fp = _fobj_fp or ch_cb
+                        out_state: dict[str, frozenset[str]] = dict(cur_frozen)
+                        cb_writes = _fn_font_obj_exits.get(cfk, {})
+                        for fok in list(out_state):
+                            if fok not in cb_writes and _callee_transitively_writes_fobj(cfk, fok):
+                                out_state.pop(fok, None)
+                        for fok, fvals in cb_writes.items():
+                            f_sets = fvals - {"<entry>"}
+                            if (
+                                "<entry>" not in fvals
+                                and f_sets
+                                and not _callee_transitively_writes_fobj(cfk, fok)
+                            ):
+                                out_state[fok] = f_sets
+                            elif (
+                                fok in out_state
+                                and f_sets
+                                and not _callee_transitively_writes_fobj(cfk, fok)
+                            ):
+                                out_state[fok] = out_state[fok] | f_sets
+                            else:
+                                out_state.pop(fok, None)
+                        if c_opcode == 0x03:  # PROC_REPEAT loops on itself
+                            new_self, ch_s = _merge_fobj_state(s_in[idx_op], out_state)
+                            s_in[idx_op] = new_self
+                            _fobj_fp = _fobj_fp or ch_s
+                        if idx_op + 1 < n_ops:
+                            new_nxt, ch_n = _merge_fobj_state(s_in[idx_op + 1], out_state)
+                            s_in[idx_op + 1] = new_nxt
+                            _fobj_fp = _fobj_fp or ch_n
+        for cfk, acc in _cb_entry_acc.items():
+            if acc:
+                fn_entry_font_objs[cfk] = {k: frozenset(v) for k, v in acc.items() if v}
+
+    def _resolve_font_obj_styles(
+        caller_fk: tuple[int | None, str] | None, fk_name: str, fb_kind: str
+    ) -> frozenset[str]:
+        if caller_fk is not None and caller_fk in fn_entry_font_objs:
+            known = fn_entry_font_objs[caller_fk].get(fk_name)
+            if known:
+                return known
+        if fb_kind == "both":
+            return frozenset(("system", "talk"))
+        return frozenset((fb_kind,))
+
     def _eval_font_timeline(
         oi: int | None,
         tl: Mapping[str, Any],
@@ -17358,12 +18030,15 @@ def extract_renderer_observations(
         exit_map: Mapping[tuple[int | None, str], frozenset[str]],
         *,
         finalize: bool = False,
+        caller_fk: tuple[int | None, str] | None = None,
     ) -> frozenset[str]:
-        styles: set[str] = (
-            set(entry_styles)
-            if tl.get("base_inherits", True)
-            else set(tl.get("base_styles", ()))
-        )
+        if "base_font_obj" in tl:
+            bfo = tl["base_font_obj"]
+            styles: set[str] = set(_resolve_font_obj_styles(caller_fk, str(bfo[0]), str(bfo[1])))
+        elif tl.get("base_inherits", True):
+            styles = set(entry_styles)
+        else:
+            styles = set(tl.get("base_styles", ()))
         for step in tl.get("steps", ()):
             kind = step[0]
             if kind == "direct":
@@ -17372,6 +18047,10 @@ def extract_renderer_observations(
                     styles.update(("system", "talk"))
                 else:
                     styles.add(gk)
+            elif kind == "restore_entry":
+                styles.update(entry_styles)
+            elif kind == "font_obj":
+                styles.update(_resolve_font_obj_styles(caller_fk, str(step[1]), str(step[2])))
             elif kind == "call":
                 callee_nm = str(step[1])
                 dominates = bool(step[2])
@@ -17392,77 +18071,113 @@ def extract_renderer_observations(
     callee_exit_out: dict[tuple[int | None, str], frozenset[str]] = {
         fk: frozenset() for fk in _font_summaries
     }
-    _fp_changed = True
-    while _fp_changed:
-        _fp_changed = False
-        for fk, entries in _font_summaries.items():
-            cur = set(callee_exit_out[fk])
-            for oi, fsum in entries:
-                if "exit_timelines" in fsum:
-                    for etl in fsum["exit_timelines"]:
-                        cur.update(
-                            _eval_font_timeline(
-                                oi, etl, frozenset(("<entry>",)), callee_exit_out
+
+    def _run_callee_exit_fp() -> None:
+        fp_changed = True
+        while fp_changed:
+            fp_changed = False
+            for fk, entries in _font_summaries.items():
+                cur = set(callee_exit_out[fk])
+                for oi, fsum in entries:
+                    if "exit_timelines" in fsum:
+                        for etl in fsum["exit_timelines"]:
+                            cur.update(
+                                _eval_font_timeline(
+                                    oi,
+                                    etl,
+                                    frozenset(("<entry>",)),
+                                    callee_exit_out,
+                                    caller_fk=fk,
+                                )
                             )
-                        )
-                else:
-                    # Backward compatibility with legacy synthetic summary fixtures.
-                    if fsum.get("sets_talk"):
-                        cur.add("talk")
-                    if fsum.get("sets_system"):
-                        cur.add("system")
-                    if fsum.get("inherits_entry_at_exit", True):
-                        cur.add("<entry>")
-                    for c_nm in fsum.get("exit_pre_callees", ()):
-                        c_out = callee_exit_out.get(_fn_key(oi, c_nm))
-                        if c_out:
-                            cur.update(c_out - {"<entry>"})
-            new_out = frozenset(cur)
-            if new_out != callee_exit_out[fk]:
-                callee_exit_out[fk] = new_out
-                _fp_changed = True
+                    else:
+                        # Backward compatibility with legacy synthetic summary fixtures.
+                        if fsum.get("sets_talk"):
+                            cur.add("talk")
+                        if fsum.get("sets_system"):
+                            cur.add("system")
+                        if fsum.get("inherits_entry_at_exit", True):
+                            cur.add("<entry>")
+                        for c_nm in fsum.get("exit_pre_callees", ()):
+                            c_out = callee_exit_out.get(_fn_key(oi, c_nm))
+                            if c_out:
+                                cur.update(c_out - {"<entry>"})
+                new_out = frozenset(cur)
+                if new_out != callee_exit_out[fk]:
+                    callee_exit_out[fk] = new_out
+                    fp_changed = True
+
+    _run_callee_exit_fp()
+    _patched_empty_exit = False
     for fk, out_val in list(callee_exit_out.items()):
         if not out_val:
             callee_exit_out[fk] = frozenset(("<entry>",))
+            _patched_empty_exit = True
+    if _patched_empty_exit:
+        _run_callee_exit_fp()
 
-    func_entry_styles: dict[tuple[int | None, str], frozenset[str]] = {
-        fk: frozenset(("system",)) for fk in _font_summaries
-    }
-    _fp_changed = True
-    while _fp_changed:
-        _fp_changed = False
-        for fk, entries in _font_summaries.items():
-            caller_entry = func_entry_styles[fk]
-            for oi, fsum in entries:
-                for edge in fsum.get("call_edges", ()):
-                    ck = _fn_key(oi, edge["callee"])
-                    if ck not in func_entry_styles:
-                        continue
-                    if "timeline" in edge:
-                        edge_styles = _eval_font_timeline(
-                            oi,
-                            edge["timeline"],
-                            caller_entry,
-                            callee_exit_out,
-                            finalize=True,
-                        )
-                    else:
-                        edge_styles_s: set[str] = set()
-                        if edge.get("local_talk"):
-                            edge_styles_s.add("talk")
-                        if edge.get("local_system"):
-                            edge_styles_s.add("system")
-                        if edge.get("inherits_entry"):
-                            edge_styles_s.update(caller_entry)
-                        for pc in edge.get("pre_callees", ()):
-                            c_out = callee_exit_out.get(_fn_key(oi, pc))
-                            if c_out:
-                                edge_styles_s.update(c_out - {"<entry>"})
-                        edge_styles = frozenset(edge_styles_s)
-                    merged = func_entry_styles[ck] | edge_styles
-                    if merged != func_entry_styles[ck]:
-                        func_entry_styles[ck] = merged
-                        _fp_changed = True
+    # Seed ONLY actual entry/callback/escaping/external/address-taken roots with System;
+    # non-escaping internal/static helpers derive their entry styles strictly from their
+    # observed callers' call-site timelines (4938239761).
+    func_entry_styles: dict[tuple[int | None, str], frozenset[str]] = {}
+    for fk in _font_summaries:
+        is_root = (
+            fk[0] is None
+            or fk in _font_addr_taken_fns
+            or fk not in _font_called_fns
+        )
+        func_entry_styles[fk] = frozenset(("system",)) if is_root else frozenset()
+
+    def _run_entry_style_fp() -> None:
+        fp_changed = True
+        while fp_changed:
+            fp_changed = False
+            for fk, entries in _font_summaries.items():
+                caller_entry = func_entry_styles[fk]
+                if not caller_entry:
+                    continue
+                for oi, fsum in entries:
+                    for edge in fsum.get("call_edges", ()):
+                        ck = _fn_key(oi, edge["callee"])
+                        if ck not in func_entry_styles:
+                            continue
+                        if "timeline" in edge:
+                            edge_styles = _eval_font_timeline(
+                                oi,
+                                edge["timeline"],
+                                caller_entry,
+                                callee_exit_out,
+                                finalize=True,
+                                caller_fk=fk,
+                            )
+                        else:
+                            edge_styles_s: set[str] = set()
+                            if edge.get("local_talk"):
+                                edge_styles_s.add("talk")
+                            if edge.get("local_system"):
+                                edge_styles_s.add("system")
+                            if edge.get("inherits_entry"):
+                                edge_styles_s.update(caller_entry)
+                            for pc in edge.get("pre_callees", ()):
+                                c_out = callee_exit_out.get(_fn_key(oi, pc))
+                                if c_out:
+                                    edge_styles_s.update(c_out - {"<entry>"})
+                            edge_styles = frozenset(edge_styles_s)
+                        merged = func_entry_styles[ck] | edge_styles
+                        if merged != func_entry_styles[ck]:
+                            func_entry_styles[ck] = merged
+                            fp_changed = True
+
+    _run_entry_style_fp()
+    # Unreachable dead static cycles (no path from any root) fall back to System so
+    # dead-code checks remain deterministic without polluting reachable Talk-only helpers.
+    _patched_dead_entry = False
+    for fk, est in list(func_entry_styles.items()):
+        if not est:
+            func_entry_styles[fk] = frozenset(("system",))
+            _patched_dead_entry = True
+    if _patched_dead_entry:
+        _run_entry_style_fp()
 
     # Interprocedural & ProcCmd CG proc retained-geometry analysis (src/cgtext.c:610-628, 4936580916):
     # When gProcScr_CgTextMain is already active, StartCgText replaces proc->str while retaining
@@ -17935,6 +18650,7 @@ def extract_renderer_observations(
                         caller_entry,
                         callee_exit_out,
                         finalize=True,
+                        caller_fk=c_fk,
                     )
                     if not eff_styles:
                         eff_styles = frozenset(("system",))
@@ -18068,13 +18784,18 @@ def extract_renderer_observations(
                             f"{'multi-line' if is_multiline_role else 'single-line'} "
                             f"Talk-font consumer in {src}"
                         )
-                        if dyn_tuple or is_strlen_role:
-                            direct_text_constraints.setdefault(tid, {}).setdefault(
-                                ("talk", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
-                            ).add(reason_tk)
                         if is_multiline_role:
-                            direct_talk.setdefault(tid, set()).add(reason_tk)
+                            # Preserve style="talk", renderer=TEXT with observed static/dynamic
+                            # buffer width and unrestricted row count (max_lines=None) instead
+                            # of collapsing to the 240px dialogue limit (4938239555).
+                            direct_text_constraints.setdefault(tid, {}).setdefault(
+                                ("talk", eff_px, None, is_strlen_role, dyn_tuple), set()
+                            ).add(reason_tk)
                         else:
+                            if dyn_tuple or is_strlen_role:
+                                direct_text_constraints.setdefault(tid, {}).setdefault(
+                                    ("talk", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
+                                ).add(reason_tk)
                             direct_talk_single_line.setdefault(tid, set()).add(reason_tk)
                             if eff_px is not None:
                                 prev_tk = direct_talk_single_line_widths.get(tid)
@@ -18146,8 +18867,10 @@ def extract_renderer_observations(
             for it in eff_items:
                 if it == 0xFFFE:  # HB_EXTINFO_SAVEINFO (pretext_lines = 1 -> 2 rows)
                     rows = 2
-                elif (it & 0xFF) in item_attrs_by_index:
-                    rows = _helpbox_rows_for_item_attributes(item_attrs_by_index[it & 0xFF])
+                elif item_data_table_unresolved:
+                    rows = 1
+                elif (it & 0xFF) in item_rows_by_index:
+                    rows = item_rows_by_index[it & 0xFF]
                 else:
                     rows = 3
                 prev_rows = helpbox_max_lines.get(tid)
@@ -18192,17 +18915,67 @@ def extract_renderer_observations(
                         cur_in_loop=bool(cg_context.get("in_loop", False)),
                     )
 
-    # First collect ItemData attributes by item index and finite message-ID getters by linkage.
-    item_attrs_by_index: dict[int, int] = {}
+    # Resolve ItemData attributes strictly from the selected table(s) consumed by
+    # GetItemData, preserving table ownership and linkage rather than merging unrelated
+    # struct ItemData tables by bare index in last-wins order (4938239613).
+    selected_item_tables: set[tuple[int | None, str, str]] = set()
+    has_live_get_item_data = False
+    item_data_table_unresolved = False
+    for oi_gid, obs in enumerate(observations):
+        if "GetItemData" not in obs.get("defined_functions", ()):
+            continue
+        if elf.is_overridden_weak_function(oi_gid, obs, "GetItemData"):
+            continue
+        has_live_get_item_data = True
+        if obs.get("get_item_data_unresolved"):
+            item_data_table_unresolved = True
+        for trec in obs.get("get_item_data_tables", ()):
+            t_sym = _base_elf_symbol(str(trec.get("symbol", "")))
+            if not t_sym:
+                continue
+            t_bind = trec.get("owner_binding")
+            t_scope = (
+                oi_gid
+                if (t_bind == "local" or str(trec.get("symbol", "")).startswith("<local:"))
+                else None
+            )
+            if t_scope is None and t_sym in elf.elf_sym_ambiguous:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: {elf.elf_sym_ambiguous[t_sym]} (consumed by GetItemData)"
+                )
+            selected_item_tables.add((t_scope, t_sym, str(trec.get("array_path", ""))))
+    if not has_live_get_item_data:
+        selected_item_tables.add((None, "gItemData", ""))
+
+    item_rows_by_index: dict[int, int] = {}
     for oi_attr, obs in enumerate(observations):
         for item in obs.get("retained_fields", ()):
             if elf.is_overridden_weak_retained_field(oi_attr, item, obs):
                 continue
             if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
+                raw_sym = str(item.get("symbol", ""))
+                item_sym = _base_elf_symbol(raw_sym)
+                item_bind = _entry_owner_binding(item, "symbol")
+                item_scope = (
+                    oi_attr
+                    if (item_bind == "local" or raw_sym.startswith("<local:"))
+                    else None
+                )
+                item_apath = str(item.get("array_path", ""))
+                if (item_scope, item_sym, item_apath) not in selected_item_tables:
+                    continue
+                if item_scope is None and item_sym in elf.elf_sym_ambiguous:
+                    raise CompiledInputError(
+                        f"{obs['selected_source']}: {elf.elf_sym_ambiguous[item_sym]}"
+                    )
                 idx = item.get("item_index")
                 attrs = item.get("item_attributes")
                 if isinstance(idx, int) and isinstance(attrs, int):
-                    item_attrs_by_index[idx] = attrs
+                    rows = _helpbox_rows_for_item_attributes(attrs)
+                    prev_rows = item_rows_by_index.get(idx)
+                    item_rows_by_index[idx] = (
+                        rows if prev_rows is None else min(prev_rows, rows)
+                    )
     unit_getters_by_idx, global_getters, global_defined_fns = _index_message_getters(
         observations, elf_program=elf
     )

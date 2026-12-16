@@ -2418,21 +2418,34 @@ class RendererQualificationTests(unittest.TestCase):
             validate_payload_width,
         )
 
-        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x05 AND 3-byte LoadFace 0x10 0x01 0x01!
+        # 1. English TextRenderer.TEXT routes through raw-byte Text_DrawStringASCII:
+        #    non-newline/non-NUL 3-byte controls (0x80 0x03 0x05, 0x10 0x02 0x02) draw all 3 bytes
+        #    (38*6 + 3*6 = 246px > 240px), while 0x10 0x01 0x01 breaks on the first raw 0x01 (234px, 4938239808)!
         ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
         ascii_6[0x1F] = 0
-        en_sys = WidthMetrics(
-            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
-        )
-        for three_byte_tok in (b"\x80\x03\x05", b"\x10\x01\x01"):
-            with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+        for is_native_en in (True, False):
+            en_sys = WidthMetrics(
+                locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=is_native_en
+            )
+            for three_byte_tok in (b"\x80\x03\x05", b"\x10\x02\x02"):
+                with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+                    validate_payload_width(
+                        b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
+                        metrics=en_sys,
+                        max_pixels=240,
+                        source_name=f"en-text-3byte-native={is_native_en}",
+                        renderer=TextRenderer.TEXT,
+                    )
+            self.assertEqual(
                 validate_payload_width(
-                    b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
+                    b"A" * 38 + b"\x10\x01\x01\x00",
                     metrics=en_sys,
                     max_pixels=240,
-                    source_name="native-text-3byte",
+                    source_name=f"en-text-loadface-raw-01-native={is_native_en}",
                     renderer=TextRenderer.TEXT,
-                )
+                ),
+                {"line_count": 1, "max_line_width": 234},
+            )
 
         compiler = shutil.which("arm-none-eabi-gcc")
         if compiler is None:
@@ -9070,6 +9083,424 @@ class RendererQualificationTests(unittest.TestCase):
                 locale="fr",
                 native_english=False,
             )
+
+    def test_pr531_review_6361875154_round56_all_findings(self) -> None:
+        """PR #531 Review 6361875154: multiline Talk static width (4938239555), ItemData table ownership (4938239613), missing visible glyph rejection (4938239676), helper entry root seeding + Talk->System (4938239761/4937538235), English raw-byte TEXT (4938239808), and ChoiceEntryInfo compound/copy/alias pairing (4937538344)."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            _wrap_one_line,
+            validate_payload_width,
+        )
+
+        # === 1. Findings 4938239676 & 4938239808: missing visible glyph rejection & English raw-byte TEXT ===
+        for is_native in (True, False):
+            # (1a) Missing visible glyph 'A' (0x41) while '?' (0x3F) is present MUST FAIL across
+            #      ordinary English TEXT, direct bytewise_ascii, English SUBTITLE, and _wrap_one_line!
+            no_a_widths = {c: 6 for c in range(0x20, 0x7F) if c != 0x41}
+            en_no_a = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=no_a_widths,
+                cjk_widths={},
+                native_english=is_native,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-text-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-ascii-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=None,
+                    source_name=f"en-sub-missing-A-native={is_native}",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                _wrap_one_line(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-wrap-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                )
+            # Intentional raw-control fallback (0x10 absent, '?' present) still succeeds when visible glyphs exist!
+            self.assertEqual(
+                validate_payload_width(
+                    b"B\x10\x01\x01\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-ctrl-fallback-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 12},
+            )
+            # Intentional spacing fallback (U+3000 in UTF-8, 0x81 0x40 in native English) still succeeds!
+            spacing_payload = b"B\x81\x40\x00" if is_native else ("B\u3000".encode("utf-8") + b"\x00")
+            sp_res = validate_payload_width(
+                spacing_payload,
+                metrics=en_no_a,
+                max_pixels=240,
+                source_name=f"en-spacing-fallback-native={is_native}",
+                renderer=TextRenderer.TEXT,
+            )
+            self.assertEqual(sp_res["max_line_width"], 18 if is_native else 22)
+
+            # (1b) Ordinary English TEXT routes through _validate_bytewise_ascii_bytes (including UTF-8 builds):
+            #      38 'A's + 10 01 01 00 stops line 1 at the first raw 0x01 -> 234px <= 240px!
+            full_6 = {c: 6 for c in range(0x20, 0x7F)}
+            en_full = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=full_6,
+                cjk_widths={},
+                native_english=is_native,
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 38 + b"\x10\x01\x01\x00",
+                    metrics=en_full,
+                    max_pixels=240,
+                    source_name=f"en-text-raw-01-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 234},
+            )
+            # Embedded 0x00 inside a control sequence terminates bytewise rendering cleanly (240px <= 240px)!
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x10\x00\x02" + b"B" * 20 + b"\x00",
+                    metrics=en_full,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name=f"en-text-raw-00-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r56-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r56_a.c"
+            src_b = work / "r56_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r56_a.c",
+                source_path=src_a,
+                object_path=work / "r56_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r56_b.c",
+                source_path=src_b,
+                object_path=work / "r56_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            def _apply_with_metrics(
+                robs: dict,
+                payloads: Sequence[bytes],
+                *,
+                fm: dict,
+                locale: str = "en",
+                native_english: bool = True,
+            ) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm,
+                    rewrite=False,
+                    native_english=native_english,
+                )
+
+            # === 2. Finding 4938239555: Multiline Talk-font Text preserves static buffer width ===
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawMultilineTalkStatic(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    char *s;\n"
+                "    int i;\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th, 2);\n"
+                "    s = GetStringFromIndex(1);\n"
+                "    for (i = 0; i < 2; i++) {\n"
+                "        Text_InsertDrawString(&th, 0, 0, s);\n"
+                "        PutDrawText(0, tm, 0, 0, 2, s);\n"
+                "        s = GetStringLineEnd(s);\n"
+                "        if (*s == 0) break;\n"
+                "        s++;\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ml = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertNotIn(1, robs_ml["direct_talk"])
+            self.assertIn(1, robs_ml["direct_text_constraints"])
+            ml_cs = robs_ml["direct_text_constraints"][1]
+            self.assertEqual(len(ml_cs), 1)
+            self.assertEqual(ml_cs[0].style, "talk")
+            self.assertEqual(ml_cs[0].max_pixels, 16)
+            self.assertIsNone(ml_cs[0].max_lines)
+            fm_6 = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 6 for c in range(0x20, 0x7F)},
+            )
+            # 18px line ("AAA") in 16px Talk multiline allocation MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"18px, exceeding 16px"):
+                _apply_with_metrics(robs_ml, (b"\x00", b"AAA\x00", b"\x00", b"\x00"), fm=fm_6)
+            # 2 lines of 12px each ("AA\x01AA") PASSES (unrestricted row count max_lines=None)!
+            _apply_with_metrics(robs_ml, (b"\x00", b"AA\x01AA\x00", b"\x00", b"\x00"), fm=fm_6)
+
+            # === 3. Finding 4938239613: ItemData table ownership consumed by GetItemData ===
+            # (3a) Auxiliary global ItemData table in a later TU MUST NOT overwrite gItemData[1] IA_WEAPON!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "helpbox.h"\n'
+                "struct ItemData gItemData[2] = {\n"
+                "    { .number = 0, .nameTextId = 0, .descTextId = 0, .attributes = 0 },\n"
+                "    { .number = 1, .nameTextId = 1, .descTextId = 2, .attributes = IA_WEAPON },\n"
+                "};\n"
+                "const struct ItemData *GetItemData(int itemIndex) {\n"
+                "    return gItemData + itemIndex;\n"
+                "}\n"
+                "void ShowWeaponHelp(void) { StartHelpBoxTextInit(1, 3); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gAuxItems[2] = {\n"
+                "    { .number = 0, .nameTextId = 0, .descTextId = 0, .attributes = 0 },\n"
+                "    { .number = 1, .nameTextId = 1, .descTextId = 4, .attributes = 0 },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_item = validate_compiled_references(
+                ctx_2, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_item["helpbox_max_lines"].get(3), 1)
+            # 2-row description on msg 3 MUST FAIL against the 1-row weapon help box!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 1-row capacity"):
+                _apply_with_metrics(
+                    robs_item,
+                    (b"\x00", b"Ok\x00", b"One\x00", b"Row1\x01Row2\x00", b"One\x00", b"\x00"),
+                    fm=fm_6,
+                )
+            _apply_with_metrics(
+                robs_item,
+                (b"\x00", b"Ok\x00", b"One\x00", b"OneRow\x00", b"One\x00", b"\x00"),
+                fm=fm_6,
+            )
+
+            # (3b) Custom GetItemData consuming a unit-local static ItemData table ignores same-named
+            #      static table in another TU!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "helpbox.h"\n'
+                "static const struct ItemData sItems[2] = {\n"
+                "    { .number = 0, .attributes = 0 },\n"
+                "    { .number = 1, .descTextId = 2, .attributes = IA_WEAPON },\n"
+                "};\n"
+                "const struct ItemData *GetItemData(int itemIndex) {\n"
+                "    return &sItems[itemIndex];\n"
+                "}\n"
+                "void ShowStaticWeaponHelp(void) { StartHelpBoxTextInit(1, 3); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "static const struct ItemData sItems[2] = {\n"
+                "    { .number = 0, .attributes = 0 },\n"
+                "    { .number = 1, .descTextId = 4, .attributes = 0 },\n"
+                "};\n"
+                "u16 KeepStaticAux(void) { return sItems[1].descTextId; }\n",
+                encoding="ascii",
+            )
+            _, _, robs_sitem = validate_compiled_references(
+                ctx_2, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sitem["helpbox_max_lines"].get(3), 1)
+
+            # === 4. Findings 4938239761 & 4937538235: Root-only System seeding & Talk->System helpers ===
+            # Talk glyphs = 4px, System glyphs = 8px, allocation = 16px (2 tiles):
+            # 3 glyphs = 12px in Talk (FITS) vs 24px in System (EXCEEDS 16px)!
+            fm_4_vs_8 = _synthetic_font_metrics(
+                ascii_system={c: 8 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 4 for c in range(0x20, 0x7F)},
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void RestoreSys(void) { SetTextFontGlyphs(0); }\n"
+                "static void TalkInner(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "static void TalkOnlyHelper(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    TalkInner();\n"
+                "}\n"
+                "static void EscapingCallback(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n"
+                "const void * const gCbTable[1] = { (const void *)EscapingCallback };\n"
+                "void EntryTalkFlow(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    TalkOnlyHelper();\n"
+                "    EscapingCallback();\n"
+                "    RestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(4));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_seed = validate_compiled_references(
+                ctx_1, target_count=6, return_renderer_observations=True
+            )
+            # Non-escaping static helpers called ONLY after SetTextFontGlyphs(1): Talk-only (16px)!
+            self.assertNotIn(1, robs_seed["direct_system"])
+            self.assertNotIn(2, robs_seed["direct_system"])
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(1), 16)
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(2), 16)
+            # Address-taken callback retains System AND Talk!
+            self.assertEqual(robs_seed["direct_system_widths"].get(3), 16)
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(3), 16)
+            # Draw after RestoreSys() helper is restored to System!
+            self.assertEqual(robs_seed["direct_system_widths"].get(4), 16)
+            self.assertNotIn(4, robs_seed["direct_talk_single_line"])
+            # 3 glyphs (12px Talk, 24px System) PASS on msg 1 & 2, FAIL on msg 3 & 4!
+            _apply_with_metrics(
+                robs_seed,
+                (b"\x00", b"AAA\x00", b"AAAA\x00", b"AA\x00", b"AA\x00", b"\x00"),
+                fm=fm_4_vs_8,
+            )
+            # 5 glyphs (20px Talk > 16px) on msg 1 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAAAA\x00", b"AAA\x00", b"AA\x00", b"AA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+            # 3 glyphs (24px System > 16px) on EscapingCallback msg 3 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAA\x00", b"AAA\x00", b"AAA\x00", b"AA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+            # 3 glyphs (24px System > 16px) after RestoreSys() on msg 4 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAA\x00", b"AAA\x00", b"AA\x00", b"AAA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+
+            # === 5. Finding 4937538344: ChoiceEntryInfo compound-literal, struct-copy, and multi-hop pointer pairs ===
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "extern void StartTalkChoice(const struct ChoiceEntryInfo *, struct Text *, u16 *, int, int, ProcPtr);\n"
+                "void CompoundAndCopyChoices(struct Text *th, u16 *tm) {\n"
+                "    struct ChoiceEntryInfo c1[2];\n"
+                "    struct ChoiceEntryInfo c2[2];\n"
+                "    struct ChoiceEntryInfo c3[2] = { { 5, 0 }, { 0, 0 } };\n"
+                "    struct ChoiceEntryInfo a = { 3, 0 };\n"
+                "    struct ChoiceEntryInfo b = { 4, 0 };\n"
+                "    struct ChoiceEntryInfo *p = c3;\n"
+                "    struct ChoiceEntryInfo *q = p;\n"
+                "    c1[0] = (struct ChoiceEntryInfo){ 1, 0 };\n"
+                "    c1[1] = (struct ChoiceEntryInfo){ 2, 0 };\n"
+                "    c2[0] = a;\n"
+                "    c2[1] = b;\n"
+                "    q[1].msgid = 6;\n"
+                "    StartTalkChoice(c1, th, tm, 0, 0, 0);\n"
+                "    StartTalkChoice(c2, th, tm, 0, 0, 0);\n"
+                "    StartTalkChoice(c3, th, tm, 0, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cc = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_cc["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_cc["choice_entry_pairs"])
+            self.assertIn((5, 6), robs_cc["choice_entry_pairs"])
+            # Combined 140 + 8 + 140 = 288px > 240px on compound-literal pair (1, 2) MUST FAIL!
+            fm_7 = _synthetic_font_metrics(
+                ascii_system={c: 7 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 7 for c in range(0x20, 0x7F)},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_with_metrics(
+                    robs_cc,
+                    (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00", b"Ok\x00", b"Ok\x00", b"Ok\x00", b"Ok\x00", b"\x00"),
+                    fm=fm_7,
+                )
 
 
 if __name__ == "__main__":

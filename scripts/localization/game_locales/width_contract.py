@@ -928,6 +928,19 @@ def _bytewise_ascii_token_width(
         # Shared-UTF-8 English (FE8_TEXT_UTF8_ENABLED) handles U+3000 atomically as a 16px space
         # in Text_DrawStringASCII / Text_DrawCharacterAscii / GetCharTextLenASCII / GetStringTextLenASCII.
         return 16
+    is_visible_authored = (
+        _visible_scalar(token)
+        and not (
+            token.scalar == LEGACY_SJIS_SPACE_SCALAR and metrics.is_native_english
+        )
+        and not (token.scalar == 0x3000 and not metrics.is_native_english)
+    )
+    if is_visible_authored:
+        assert token.scalar is not None
+        try:
+            _scalar_width(token.scalar, metrics, renderer=TextRenderer.TEXT)
+        except TextWidthContractError as error:
+            raise TextWidthContractError(f"{source_name}: {error}") from error
     total = 0
     for byte_val in token_bytes:
         if byte_val in metrics.ascii_widths:
@@ -1493,6 +1506,98 @@ def _tokens_to_raw_bytes(
     return b"".join(parts)
 
 
+def _tokens_to_raw_body_and_visible_scalars(
+    tokens: Sequence[StreamToken],
+    *,
+    raw_payload: bytes | None,
+    native_english: bool,
+) -> Tuple[bytes, Tuple[Tuple[int, int], ...]]:
+    """Return (pre-NUL raw body bytes, (offset, scalar) pairs for visible authored catalog glyphs).
+
+    Intentional raw-control tokens and native/UTF-8 spacing special cases (0x81 0x40 in
+    native English, U+3000 in UTF-8) are excluded from visible glyph coverage checks so
+    runtime fallback-width modeling never masks a missing authored visible glyph (4938239676).
+    """
+
+    def _is_checked_visible_scalar(tok: StreamToken) -> bool:
+        if not _visible_scalar(tok):
+            return False
+        if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+            return False
+        if tok.scalar == 0x3000 and not native_english:
+            return False
+        return True
+
+    visible_scalars: list[Tuple[int, int]] = []
+    if raw_payload is not None:
+        last_body_end = 0
+        for tok in tokens:
+            if tok.kind == "end":
+                break
+            tok_end = tok.offset + tok.length
+            last_body_end = max(last_body_end, tok_end)
+            if _is_checked_visible_scalar(tok):
+                assert tok.scalar is not None
+                visible_scalars.append((tok.offset, tok.scalar))
+        return raw_payload[:last_body_end], tuple(visible_scalars)
+
+    parts: list[bytes] = []
+    cur_off = 0
+    for tok in tokens:
+        if tok.kind == "end":
+            break
+        chunk = b""
+        if tok.kind == "scalar" and tok.scalar is not None:
+            if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+                chunk = b"\x81\x40"
+            else:
+                chunk = chr(tok.scalar).encode("utf-8")
+        elif tok.kind == "control" and tok.control is not None:
+            if tok.control == 0x10 and tok.argument is not None:
+                chunk = bytes((0x10, tok.argument & 0xFF, (tok.argument >> 8) & 0xFF))
+            else:
+                chunk = bytes((tok.control,))
+        elif tok.kind == "extended" and tok.scalar is not None:
+            if tok.argument is not None:
+                chunk = bytes((0x80, tok.scalar, tok.argument))
+            else:
+                chunk = bytes((0x80, tok.scalar))
+        if chunk:
+            if _is_checked_visible_scalar(tok):
+                assert tok.scalar is not None
+                visible_scalars.append((cur_off, tok.scalar))
+            parts.append(chunk)
+            cur_off += len(chunk)
+    return b"".join(parts), tuple(visible_scalars)
+
+
+def _check_visible_catalog_glyph_coverage(
+    visible_scalars: Sequence[Tuple[int, int]] | None,
+    *,
+    raw_body: bytes,
+    drawn_end: int,
+    metrics: WidthMetrics,
+    source_name: str,
+) -> None:
+    """Verify every rendered authored visible catalog glyph exists in the selected runtime font (4938239676)."""
+    if visible_scalars is not None:
+        for offset, scalar in visible_scalars:
+            if offset >= drawn_end:
+                break
+            try:
+                _scalar_width(scalar, metrics, renderer=TextRenderer.TEXT)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+        return
+    for pos in range(min(drawn_end, len(raw_body))):
+        raw_byte = raw_body[pos]
+        if 0x20 <= raw_byte <= 0x7E and raw_byte not in metrics.ascii_widths:
+            raise TextWidthContractError(
+                f"{source_name}: {metrics.locale}/{metrics.style}: "
+                f"ASCII U+{raw_byte:04X} is absent from the runtime font"
+            )
+
+
 def _validate_bytewise_ascii_bytes(
     raw_body: bytes,
     *,
@@ -1501,14 +1606,16 @@ def _validate_bytewise_ascii_bytes(
     max_lines: int | None,
     source_name: str,
     strict_ascii_glyphs: bool = False,
+    visible_scalars: Sequence[Tuple[int, int]] | None = None,
 ) -> Dict[str, int]:
     """Validate raw bytes with exact src/fontgrp.c:Text_DrawStringASCII semantics.
 
     Applies bytewise measurement consistently across scalars, controls, and
     substitution opcodes (no dialogue-control or substitution dispatch), terminates
     on NUL (0x00) and line-breaks on LF/CHAR_NEWLINE (0x01) even inside multi-byte
-    control sequences, and retains the atomic 16px U+3000 (E3 80 80) special case
-    when FE8_TEXT_UTF8_ENABLED is active (not native_english).
+    control sequences, retains the atomic 16px U+3000 (E3 80 80) special case when
+    FE8_TEXT_UTF8_ENABLED is active (not native_english), and separately rejects
+    missing authored visible catalog glyphs instead of silently admitting '?' (4938239676).
     """
     width = 0
     line_count = 0
@@ -1553,6 +1660,13 @@ def _validate_bytewise_ascii_bytes(
             elif 0x3F in metrics.ascii_widths:
                 glyph_w = metrics.ascii_widths[0x3F]
             else:
+                _check_visible_catalog_glyph_coverage(
+                    visible_scalars,
+                    raw_body=raw_body,
+                    drawn_end=idx + 1,
+                    metrics=metrics,
+                    source_name=source_name,
+                )
                 raise TextWidthContractError(
                     f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
                 )
@@ -1560,6 +1674,7 @@ def _validate_bytewise_ascii_bytes(
         width += glyph_w
         saw_visible = True
         max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+    drawn_end = idx
     if saw_visible:
         max_width = max(max_width, width)
         if max_pixels is not None and width > max_pixels:
@@ -1576,6 +1691,13 @@ def _validate_bytewise_ascii_bytes(
             f"{source_name}: rendered row {max_physical_row_used}, exceeding "
             f"{max_lines}-row capacity"
         )
+    _check_visible_catalog_glyph_coverage(
+        visible_scalars,
+        raw_body=raw_body,
+        drawn_end=drawn_end,
+        metrics=metrics,
+        source_name=source_name,
+    )
     return {
         "line_count": line_count,
         "max_line_width": max_width,
@@ -1590,6 +1712,7 @@ def _validate_english_subtitle_bytes(
     max_lines: int | None,
     source_name: str,
     strict_ascii_glyphs: bool = False,
+    visible_scalars: Sequence[Tuple[int, int]] | None = None,
 ) -> Dict[str, int]:
     """Validate English subtitles with exact src/bb.c:InitSubtitleHelpText + PutSubtitleHelpText semantics.
 
@@ -1599,7 +1722,7 @@ def _validate_english_subtitle_bytes(
     > 0x01 (including controls such as 0x02 [2NL], 0x03 [A], 0x10, 0x80 ...) draws its glyph
     or fallback '?' glyph, splitting across SubtitleHelpProc.text[0..1] when cursor > 0xE0
     (224px) and bounding total GetStringTextLenASCII width by PutSubtitleHelpText's 13-entry
-    lut[] (4937538425).
+    lut[] (4937538425), while separately rejecting missing authored visible glyphs (4938239676).
     """
 
     end = len(raw_body)
@@ -1624,6 +1747,13 @@ def _validate_english_subtitle_bytes(
             )
         if 0x3F in metrics.ascii_widths:
             return metrics.ascii_widths[0x3F], pos + 1
+        _check_visible_catalog_glyph_coverage(
+            visible_scalars,
+            raw_body=raw_body,
+            drawn_end=pos + 1,
+            metrics=metrics,
+            source_name=source_name,
+        )
         raise TextWidthContractError(
             f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
         )
@@ -1704,6 +1834,13 @@ def _validate_english_subtitle_bytes(
         raise TextWidthContractError(
             f"{source_name}: rendered row 1, exceeding {max_lines}-row capacity"
         )
+    _check_visible_catalog_glyph_coverage(
+        visible_scalars,
+        raw_body=raw_body,
+        drawn_end=pos,
+        metrics=metrics,
+        source_name=source_name,
+    )
     return {
         "line_count": 1 if saw_visible else 0,
         "max_line_width": total_width,
@@ -1723,22 +1860,19 @@ def validate_token_widths(
     strict_ascii_glyphs: bool = False,
     bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
-    if bytewise_ascii or (
+    use_bytewise_ascii = _uses_bytewise_ascii_system_renderer(
+        metrics, renderer, bytewise_ascii=bytewise_ascii
+    )
+    if use_bytewise_ascii or (
         renderer == TextRenderer.SUBTITLE
         and (metrics.is_native_english or metrics.locale == "en")
     ):
-        if raw_payload is not None:
-            last_body_end = 0
-            for tok in tokens:
-                if tok.kind == "end":
-                    break
-                last_body_end = max(last_body_end, tok.offset + tok.length)
-            raw_body = raw_payload[:last_body_end]
-        else:
-            raw_body = _tokens_to_raw_bytes(
-                tokens, native_english=metrics.is_native_english
-            )
-        if bytewise_ascii:
+        raw_body, visible_scalars = _tokens_to_raw_body_and_visible_scalars(
+            tokens,
+            raw_payload=raw_payload,
+            native_english=metrics.is_native_english,
+        )
+        if use_bytewise_ascii:
             return _validate_bytewise_ascii_bytes(
                 raw_body,
                 metrics=metrics,
@@ -1746,6 +1880,7 @@ def validate_token_widths(
                 max_lines=max_lines,
                 source_name=source_name,
                 strict_ascii_glyphs=strict_ascii_glyphs,
+                visible_scalars=visible_scalars,
             )
         return _validate_english_subtitle_bytes(
             raw_body,
@@ -1754,6 +1889,7 @@ def validate_token_widths(
             max_lines=max_lines,
             source_name=source_name,
             strict_ascii_glyphs=strict_ascii_glyphs,
+            visible_scalars=visible_scalars,
         )
     if renderer == TextRenderer.TALK:
         return _validate_talk_token_widths(
@@ -2210,8 +2346,8 @@ def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, 
     for path in sorted((repo_root / "src").glob("*.c")):
         source = path.read_text(encoding="utf-8")
         for value in re.findall(
-            r"\bStartTalkMsg(?:Ext)?\s*\([^;{}]*?,\s*"
-            r"(0x[0-9A-Fa-f]+|\d+)\s*(?:,|\))",
+            r"\bStartTalkMsg(?:Ext)?\s*\([^,;{}]+,[^,;{}]+,\s*"
+            r"(0[xX][0-9A-Fa-f]+|\d+)\s*(?:,|\))",
             source,
         ):
             add(int(value, 0), f"literal StartTalkMsg consumer in {path.name}")
@@ -2350,7 +2486,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
                         found[target] = f"MenuItemDef.helpMsgId help-box consumer in {path.name}"
-        if "HelpBoxProc" in source or "HelpBoxInfo" in source:
+        if "HelpBoxProc" in source or "HelpBoxInfo" in source or "DECL_INFO" in source:
             for token in re.findall(
                 r"(?:->|\.)mid\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
                 source,
@@ -2358,10 +2494,28 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 < target < target_count:
                     found[target] = f"HelpBoxProc.mid help-box consumer in {path.name}"
+            if target_count == 3414:
+                for hb_body in re.findall(
+                    r"\b(?:DECL_INFO|struct\s+HelpBoxInfo(?:\s+CONST_DATA)?)\s+[A-Za-z_]\w*\s*=\s*\{([^}]+)\}",
+                    source,
+                    re.DOTALL,
+                ):
+                    hb_fields = [p.strip() for p in hb_body.split(",") if p.strip()]
+                    if len(hb_fields) >= 7 and not hb_fields[6].startswith("."):
+                        tok = hb_fields[6]
+                        if re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", tok):
+                            target = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                            if target is not None and 0 < target < target_count:
+                                found[target] = f"HelpBoxInfo.mid help-box consumer in {path.name}"
         if "StartHelpBox" in source or "MenuFrozenHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)
-            for sym in ("gSupplyHelpTextIndexLookup", "msg_list"):
+            hb_syms = (
+                ("gSupplyHelpTextIndexLookup", "msg_list", "gHelpTextIds_PrepItemScreen", "gHelpTextIds_GMapItemScreen")
+                if target_count == 3414
+                else ("gSupplyHelpTextIndexLookup", "msg_list")
+            )
+            for sym in hb_syms:
                 for arr_match in re.finditer(
                     rf"\b{sym}\s*\[[^\]]*\]\s*=\s*\{{([^}}]+)\}}",
                     cleaned,
@@ -2804,10 +2958,14 @@ def classify_targets(
         for model in models:
             if compiled_models is None and is_dynamic_event_message(model.start_kind, target_id):
                 continue
-            try:
-                rel_src = Path(os.path.relpath(model.source_path, repo_root)).as_posix()
-            except ValueError:
-                rel_src = str(model.source_path)
+            src_path_obj = Path(model.source_path)
+            if not src_path_obj.is_absolute():
+                rel_src = src_path_obj.as_posix()
+            else:
+                try:
+                    rel_src = Path(os.path.relpath(src_path_obj, repo_root)).as_posix()
+                except ValueError:
+                    rel_src = str(model.source_path)
             source = f"event mode {model.text_mode.value}: {model.start_kind}@{rel_src}"
             if model.text_mode.value >= 3:
                 add(target_id, registry.box_context, TextRenderer.BOX, source)
@@ -3418,17 +3576,20 @@ def apply_width_contract(
                             and toks_fl[trim_len - 1].control == 0x1F
                         ):
                             trim_len -= 1
-                        eff_end = (
-                            toks_fl[trim_len - 1].offset + toks_fl[trim_len - 1].length
-                            if trim_len > 0
-                            else 0
+                        trimmed_toks = list(toks_fl[:trim_len])
+                        body_p, visible_scs = _tokens_to_raw_body_and_visible_scalars(
+                            trimmed_toks,
+                            raw_payload=raw_p,
+                            native_english=dyn_metrics.is_native_english,
                         )
-                        body_p = raw_p[:eff_end]
                         nul_i = body_p.find(b"\x00")
                         if nul_i != -1:
                             body_p = body_p[:nul_i]
                         nl_i = body_p.find(b"\x01")
                         line_bytes = body_p[:nl_i] if nl_i != -1 else body_p
+                        line_vis = tuple(
+                            (o, sc) for o, sc in visible_scs if o < len(line_bytes)
+                        )
                         st = _validate_bytewise_ascii_bytes(
                             line_bytes,
                             metrics=dyn_metrics,
@@ -3436,6 +3597,7 @@ def apply_width_contract(
                             max_lines=None,
                             source_name=label,
                             strict_ascii_glyphs=False,
+                            visible_scalars=line_vis,
                         )
                         px_v = st["max_line_width"]
                         return px_v, px_v

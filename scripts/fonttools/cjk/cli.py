@@ -201,8 +201,13 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _repack_index(args: argparse.Namespace) -> int:
+    selected = _inventory_selected_kwargs(args)
     outputs = write_resource_index(
-        args.root, args.index, packed=args.format == "packed",
+        args.root,
+        args.index,
+        packed=args.format == "packed",
+        compile_context_path=selected["compile_context_path"],
+        observations_dir=selected["observations_dir"],
     )
     print(f"stored CJK resource index: index={args.index} format={args.format} files={len(outputs)}")
     return 0
@@ -307,6 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     repack.add_argument("--index", choices=("fehrr", "runtime-usage"), required=True)
     repack.add_argument("--format", choices=("plain", "packed"), required=True)
+    _add_selected_input_args(repack)
     repack.set_defaults(handler=_repack_index)
 
     check = subparsers.add_parser(

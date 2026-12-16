@@ -75,12 +75,12 @@
       },
       "contributions": {
         "system": {
-          "non_ascii_scalar_count": 1182,
-          "record_count": 2481
+          "non_ascii_scalar_count": 1181,
+          "record_count": 2450
         },
         "talk": {
-          "non_ascii_scalar_count": 1743,
-          "record_count": 1895
+          "non_ascii_scalar_count": 1742,
+          "record_count": 1956
         }
       },
       "expansion": {
@@ -102,9 +102,9 @@
       "nonrendering_scalars": [],
       "runtime_usage": {
         "classifications": {
-          "both": 467,
-          "system": 1840,
-          "talk": 1254
+          "both": 495,
+          "system": 1780,
+          "talk": 1286
         },
         "expansion_key_count": 145,
         "game_target_count": 3414,
@@ -118,12 +118,12 @@
       "styles": {
         "system": {
           "corpus": "fonts/cjk/corpora/ja.system.txt",
-          "glyph_scalar_count": 1181,
+          "glyph_scalar_count": 1180,
           "runtime_contract": "system/item"
         },
         "talk": {
           "corpus": "fonts/cjk/corpora/ja.talk.txt",
-          "glyph_scalar_count": 1742,
+          "glyph_scalar_count": 1741,
           "runtime_contract": "talk/text"
         }
       }
@@ -136,12 +136,12 @@
       },
       "contributions": {
         "system": {
-          "non_ascii_scalar_count": 1481,
-          "record_count": 2481
+          "non_ascii_scalar_count": 1480,
+          "record_count": 2450
         },
         "talk": {
           "non_ascii_scalar_count": 2399,
-          "record_count": 1895
+          "record_count": 1956
         }
       },
       "expansion": {
@@ -163,9 +163,9 @@
       "nonrendering_scalars": [],
       "runtime_usage": {
         "classifications": {
-          "both": 467,
-          "system": 1840,
-          "talk": 1254
+          "both": 495,
+          "system": 1780,
+          "talk": 1286
         },
         "expansion_key_count": 145,
         "game_target_count": 3414,
@@ -179,7 +179,7 @@
       "styles": {
         "system": {
           "corpus": "fonts/cjk/corpora/zh-Hans.system.txt",
-          "glyph_scalar_count": 1480,
+          "glyph_scalar_count": 1479,
           "runtime_contract": "system/item"
         },
         "talk": {
@@ -193,20 +193,20 @@
   "normalization": "NFC",
   "outputs": {
     "fonts/cjk/corpora/ja.system.txt": {
-      "byte_count": 3542,
-      "sha256": "c5363d387f7402e060fe1b93f7eb47df52d3832cea645b2794c2deb5a2bed9c8"
+      "byte_count": 3539,
+      "sha256": "ee18f297f6dba3a91206f7471d1dbd68b7c46502f153933920d040aa2f16bb5c"
     },
     "fonts/cjk/corpora/ja.talk.txt": {
-      "byte_count": 5225,
-      "sha256": "5b6666987ceb5bf5a74121dd49906556e3d284c56e4b4b5f4fdab2d050ef57bb"
+      "byte_count": 5222,
+      "sha256": "a5dadd248809ebbb76b7d0e6e6f2cdd6ad991bf76ec2ed7d2cb82eedca5bd474"
     },
     "fonts/cjk/corpora/union.txt": {
       "byte_count": 9763,
       "sha256": "1cc85beec05e487680a34b1df921793b3ade4b0be24cd6fe360eab8240ae20d8"
     },
     "fonts/cjk/corpora/zh-Hans.system.txt": {
-      "byte_count": 4438,
-      "sha256": "5a2bcf344008975dc27ca48f668775b3862b74a86012902b56ef6e091a4c2265"
+      "byte_count": 4435,
+      "sha256": "5f90828f81d0770319e5da893222a887c14e43f08f2ac58e5874fc59d806faec"
     },
     "fonts/cjk/corpora/zh-Hans.talk.txt": {
       "byte_count": 7192,
@@ -214,7 +214,7 @@
     },
     "fonts/cjk/febuilder-manifest.json": {
       "byte_count": 5363,
-      "sha256": "dd384a1f5b00bf92a123552043a67b69ecdd2a0e479313f5efdcd10d6f3ae54a"
+      "sha256": "06fcfb75faaa7b297f748c589e2d4beb090e981378d93b0da8591aa93f123f7d"
     },
     "fonts/cjk/font-sources.json": {
       "byte_count": 2491,
@@ -233,8 +233,8 @@
       "sha256": "a58c41c11d3c387f9884b0c8539ba729bfdcc26bf6a0540bf3f38e74d6f991d6"
     },
     "fonts/cjk/runtime_usage.json": {
-      "byte_count": 16771,
-      "sha256": "c463c2ac2c3a19726082a8c76cf69c221a9673f0a6d4323b7028cfe220381a6a"
+      "byte_count": 19147,
+      "sha256": "2a58a03a60e30bbb874173032c7b6c0fcfeb1e2bb9fb573f41dd57f7301d69e6"
     }
   },
   "schema_version": 1,

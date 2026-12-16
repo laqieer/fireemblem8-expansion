@@ -1,6 +1,14 @@
 PYTHON ?= python3
 FEBUILDER_CLI ?= FEBuilderGBA.CLI
 CJK_BUILD_DIR ?= build/tmp/cjk-fonts
+CJK_OBSERVE_CONFIG ?= release
+CJK_OBSERVE_ABI ?= aapcs
+CJK_OBSERVE_BUILD_ROOT ?= build/expansion-modern
+CJK_OBSERVE_OUTPUT_DIR := $(CJK_OBSERVE_BUILD_ROOT)/$(CJK_OBSERVE_CONFIG)/$(CJK_OBSERVE_ABI)
+CJK_COMPILE_CONTEXT ?= $(CJK_OBSERVE_OUTPUT_DIR)/selected-text-inputs.json
+CJK_OBSERVATIONS_DIR ?=
+CJK_USE_DEFAULT_COMPILE_CONTEXT := $(filter $(CJK_OBSERVE_OUTPUT_DIR)/selected-text-inputs.json,$(CJK_COMPILE_CONTEXT))
+CJK_SELECTED_OBS_ARGS := --compile-context "$(CJK_COMPILE_CONTEXT)" $(if $(strip $(CJK_OBSERVATIONS_DIR)),--observations-dir "$(CJK_OBSERVATIONS_DIR)")
 CJK_PACKAGE_DIR := $(CJK_BUILD_DIR)/package
 CJK_MANIFEST := fonts/cjk/febuilder-manifest.json
 CJK_DRY_RUN_REPORT := $(CJK_BUILD_DIR)/dry-run-report.json
@@ -16,6 +24,7 @@ FEHRR_ROOT ?= ../FEHRR
 
 .NOTPARALLEL:
 
+.PHONY: cjk-fonts-prepare-observations
 .PHONY: cjk-fonts-check cjk-fonts-test cjk-fonts-generate-inventory
 .PHONY: cjk-fonts-refresh-provenance
 .PHONY: cjk-fonts-import-fehrr
@@ -24,14 +33,25 @@ FEHRR_ROOT ?= ../FEHRR
 .PHONY: cjk-fonts-febuilder-validate cjk-fonts-febuilder-roundtrip
 .PHONY: cjk-fonts-record-gates cjk-fonts-import cjk-fonts-febuilder-all
 
-cjk-fonts-check:
-	$(PYTHON) -m scripts.fonttools.cjk check
+cjk-fonts-prepare-observations:
+ifneq ($(strip $(CJK_USE_DEFAULT_COMPILE_CONTEXT)),)
+	@test -x tools/gbagfx/gbagfx || $(MAKE) -C tools/gbagfx
+	@test -x tools/bin2c/bin2c || $(MAKE) -C tools/bin2c
+	$(MAKE) -f Makefile expansion-modern-text-observations \
+		MODERN_CONFIG="$(CJK_OBSERVE_CONFIG)" \
+		MODERN_ABI="$(CJK_OBSERVE_ABI)" \
+		MODERN_BUILD_ROOT="$(CJK_OBSERVE_BUILD_ROOT)" \
+		EXPANSION_ENABLED_LOCALES=en
+endif
+
+cjk-fonts-check: cjk-fonts-prepare-observations
+	$(PYTHON) -m scripts.fonttools.cjk check $(CJK_SELECTED_OBS_ARGS)
 
 cjk-fonts-test:
 	$(PYTHON) -m unittest discover -s scripts/fonttools/cjk/tests -p 'test_*.py' -v
 
-cjk-fonts-generate-inventory:
-	$(PYTHON) -m scripts.fonttools.cjk generate-inventory
+cjk-fonts-generate-inventory: cjk-fonts-prepare-observations
+	$(PYTHON) -m scripts.fonttools.cjk generate-inventory $(CJK_SELECTED_OBS_ARGS)
 
 cjk-fonts-refresh-provenance: cjk-fonts-generate-inventory
 	$(PYTHON) -m scripts.fonttools.cjk refresh-provenance
@@ -39,8 +59,7 @@ cjk-fonts-refresh-provenance: cjk-fonts-generate-inventory
 cjk-fonts-import-fehrr:
 	$(MAKE) --no-print-directory cjk-fonts-split-runtime FEHRR_ROOT="$(FEHRR_ROOT)"
 
-cjk-fonts-split-runtime:
-	$(PYTHON) -m scripts.fonttools.cjk generate-inventory
+cjk-fonts-split-runtime: cjk-fonts-generate-inventory
 	$(PYTHON) -m scripts.fonttools.cjk split-runtime-corpora --fehrr-root "$(FEHRR_ROOT)"
 
 cjk-fonts-febuilder-dry-run: cjk-fonts-generate-inventory
@@ -84,9 +103,9 @@ cjk-fonts-import: cjk-fonts-record-gates
 	$(PYTHON) -m scripts.fonttools.cjk import-package \
 		--package $(CJK_PACKAGE_ARCHIVE) --report $(CJK_TEMP_GENERATION_REPORT)
 
-cjk-fonts-febuilder-all: cjk-fonts-import
+cjk-fonts-febuilder-all: cjk-fonts-import cjk-fonts-prepare-observations
 	cp fonts/cjk/febuilder-manifest.json fonts/cjk/febuilder-baseline-manifest.json
-	$(PYTHON) -m scripts.fonttools.cjk generate-inventory
+	$(PYTHON) -m scripts.fonttools.cjk generate-inventory $(CJK_SELECTED_OBS_ARGS)
 	$(PYTHON) -m scripts.fonttools.cjk split-runtime-corpora --fehrr-root "$(FEHRR_ROOT)"
-	$(PYTHON) -m scripts.fonttools.cjk check
+	$(PYTHON) -m scripts.fonttools.cjk check $(CJK_SELECTED_OBS_ARGS)
 	$(PYTHON) -m unittest discover -s scripts/fonttools/cjk/tests -p 'test_*.py' -v

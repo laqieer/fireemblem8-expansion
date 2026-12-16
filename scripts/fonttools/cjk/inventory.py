@@ -314,6 +314,21 @@ def _runtime_catalog_usage(
             if renderer_observations is not None
             else None
         ),
+        compiled_direct_single_line_system=(
+            renderer_observations.get("direct_single_line_system")
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_ascii_constraints=(
+            renderer_observations.get("direct_ascii_constraints")
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_text_constraints=(
+            renderer_observations.get("direct_text_constraints")
+            if renderer_observations is not None
+            else None
+        ),
         compiled_direct_talk=(
             renderer_observations["direct_talk"]
             if renderer_observations is not None
@@ -321,6 +336,11 @@ def _runtime_catalog_usage(
         ),
         compiled_direct_talk_single_line=(
             renderer_observations.get("direct_talk_single_line")
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_talk_single_line_widths=(
+            renderer_observations.get("direct_talk_single_line_widths")
             if renderer_observations is not None
             else None
         ),
@@ -344,6 +364,16 @@ def _runtime_catalog_usage(
             if renderer_observations is not None
             else None
         ),
+        compiled_direct_cg_auto_size=(
+            renderer_observations.get("direct_cg_auto_size")
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_cg_heights=(
+            renderer_observations.get("direct_cg_heights")
+            if renderer_observations is not None
+            else None
+        ),
         compiled_direct_subtitle=(
             renderer_observations["direct_subtitle"]
             if renderer_observations is not None
@@ -351,6 +381,16 @@ def _runtime_catalog_usage(
         ),
         compiled_ending_targets=(
             renderer_observations["ending_targets"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_ending_title_targets=(
+            renderer_observations.get("ending_title_targets")
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_ending_body_targets=(
+            renderer_observations.get("ending_body_targets")
             if renderer_observations is not None
             else None
         ),

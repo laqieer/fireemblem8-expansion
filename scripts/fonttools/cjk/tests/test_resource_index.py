@@ -470,6 +470,13 @@ class ResourceIndexTests(unittest.TestCase):
                     "fonts/cjk/inventory.json", "graphics/fonts/cjk/manifest.json",
                 )
             }
+            ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+            if not ctx_path.is_file():
+                subprocess.run(
+                    ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+                    cwd=ROOT,
+                    check=True,
+                )
             before_assets = check_compact_assets(root)
             for index, relative in (
                 ("fehrr", FEHRR_SOURCES),
@@ -495,6 +502,7 @@ class ResourceIndexTests(unittest.TestCase):
                                 sys.executable, "-B", "-m", "scripts.fonttools.cjk",
                                 "--root", str(root), "repack-index",
                                 "--index", index, "--format", representation,
+                                "--compile-context", str(ctx_path),
                             ],
                             cwd=ROOT, capture_output=True, text=True, timeout=180,
                         )
@@ -514,6 +522,7 @@ class ResourceIndexTests(unittest.TestCase):
                                     sys.executable, "-B", "-m", "scripts.fonttools.cjk",
                                     "--root", str(fresh_root), "repack-index",
                                     "--index", index, "--format", "packed",
+                                    "--compile-context", str(ctx_path),
                                 ],
                                 cwd=ROOT, capture_output=True, text=True, timeout=180,
                             )
@@ -551,6 +560,7 @@ class ResourceIndexTests(unittest.TestCase):
                                     sys.executable, "-B", "-m", "scripts.fonttools.cjk",
                                     "--root", str(root), "repack-index",
                                     "--index", "runtime-usage", "--format", "plain",
+                                    "--compile-context", str(ctx_path),
                                 ],
                                 cwd=ROOT, capture_output=True, text=True, timeout=180,
                             )
@@ -568,7 +578,9 @@ class ResourceIndexTests(unittest.TestCase):
                                 self.assertEqual(after_assets[path], data)
                         # The next runtime-usage repack checks the final FEHRR state.
                         if index != "fehrr" or representation != formats[-1]:
-                            generated = check_generated_files(root)
+                            generated = check_generated_files(
+                                root, compile_context_path=ctx_path
+                            )
                             self.assertEqual(
                                 generated["fonts/cjk/runtime_usage.json"],
                                 (root / "fonts/cjk/runtime_usage.json").read_bytes(),

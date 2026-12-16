@@ -41,8 +41,8 @@ class CjkFontTests(unittest.TestCase):
             source.mkdir()
             (source / "uiarena.c").write_text("StartArenaDialogue(2);\n")
             (source / "bmshop.c").write_text("[SHOP_TYPE_ARMORY] = 0;\n")
-            (source / "a.c").write_text("StartTalkMsg(0, 15);\nStartTalkMsg(0, 3);\n")
-            (source / "z.c").write_text("StartTalkMsgExt(0, 15, 0);\nStartTalkMsg(0, 4);\n")
+            (source / "a.c").write_text("StartTalkMsg(0, 0, 15);\nStartTalkMsg(0, 0, 3);\n")
+            (source / "z.c").write_text("StartTalkMsgExt(0, 0, 15, 0);\nStartTalkMsg(0, 0, 4);\n")
             original = Path.glob
             results = []
             for reverse in (False, True):
@@ -262,6 +262,13 @@ class CjkFontTests(unittest.TestCase):
                 self.assertTrue({"售", "周"} <= talk)
 
     def test_inventory_regeneration_is_byte_identical(self):
+        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        if not ctx_path.is_file():
+            subprocess.run(
+                ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+                cwd=ROOT,
+                check=True,
+            )
         original = Path.glob
         forward = None
         for reverse in (False, True):
@@ -271,7 +278,7 @@ class CjkFontTests(unittest.TestCase):
                     return iter(sorted(values, reverse=reverse))
                 return values
             with patch.object(Path, "glob", enumerate_paths):
-                generated = build_generated_files(ROOT)
+                generated = build_generated_files(ROOT, compile_context_path=ctx_path)
             with self.subTest(reverse=reverse):
                 if forward is None:
                     forward = generated
@@ -282,6 +289,159 @@ class CjkFontTests(unittest.TestCase):
                         expected,
                         relative_path,
                     )
+
+    def test_compiled_observations_include_symbolic_textshow_and_exclude_inactive_tutorial(self):
+        """PR #531 Review 6361875154 finding 4938239477: CJK inventory targets wire --compile-context."""
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled CJK inventory observation")
+
+        # 1. Verify normal cjk_fonts.mk producer/check targets wire --compile-context and
+        #    expansion-modern-text-observations without depending on measured catalogs.
+        for target in ("cjk-fonts-generate-inventory", "cjk-fonts-check"):
+            plan = subprocess.run(
+                ["make", "-f", "cjk_fonts.mk", "-n", target],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertIn("expansion-modern-text-observations", plan, target)
+            self.assertIn("--compile-context", plan, target)
+            self.assertIn("EXPANSION_ENABLED_LOCALES=en", plan, target)
+            self.assertNotIn("game_localization_catalog", plan, target)
+
+        # 2. Verify active symbolic TEXTSHOW(MSG_LINE) is included in the Talk glyph corpus
+        #    while an inactive #if 0 tutorial literal is excluded when compiled observations
+        #    are passed, whereas raw-source discovery omits the symbolic reference and includes
+        #    the inactive tutorial literal.
+        from scripts.fonttools.cjk.inventory import collect_inventory
+        from scripts.localization.game_catalog.tests.test_renderer_qualification import (
+            _write_minimal_fixture,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".obs_inv_", dir=self.SCRATCH) as tmp:
+            work = Path(tmp)
+            # Targets 0..3: filler; Target 4: active symbolic TEXTSHOW(MSG_LINE) with unique glyph '鶴'/'鹤';
+            # Target 5: inactive #if 0 tutorial literal with unique glyph '龜'/'龟'.
+            fix = _write_minimal_fixture(
+                work / "fix",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[X]"),
+                    ("MSG_002", "B[X]"),
+                    ("MSG_003", "C[X]"),
+                    ("MSG_004", "Active line[X]"),
+                    ("MSG_005", "Inactive tutorial[X]"),
+                ],
+                ja_texts=["あ", "い", "う", "え", "鶴", "龜"],
+            )
+            fix["zh_indexed"].write_text(
+                "#0x0000\n啊\n#0x0001\n一\n#0x0002\n二\n#0x0003\n三\n#0x0004\n鹤\n#0x0005\n龟\n",
+                encoding="utf-8",
+            )
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            ev_hdr = ev_dir / "sym-eventscript.h"
+            ev_hdr.write_text(
+                "CONST_DATA EventScr EvSymTalk[] = {\n"
+                "    TEXTSTART\n"
+                "    TEXTSHOW(MSG_LINE)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "#ifdef INACTIVE_TUTORIAL_GUARD\n"
+                "    TEXTSTART\n"
+                "    TEXTSHOW(0x0005)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "#endif\n"
+                "    NoFade\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ev_src = work / "sym_ev.c"
+            ev_src.write_text(
+                '#include "global.h"\n'
+                '#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n'
+                '#include "eventcall.h"\n'
+                "#define MSG_LINE 4\n"
+                '#include "events/sym-eventscript.h"\n',
+                encoding="ascii",
+            )
+            ctx_path = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sym_ev.c",
+                        source_path=ev_src,
+                        object_path=work / "sym_ev.o",
+                        extra_flags=("-O0", "-g2", f"-I{work}"),
+                    )
+                ],
+            )
+            overrides = {
+                "english_texts_path": fix["texts"],
+                "english_definitions_path": fix["defs"],
+                "ja_indexed_path": fix["ja_indexed"],
+                "ja_raw_path": fix["ja_raw"],
+                "zh_indexed_path": fix["zh_indexed"],
+                "zh_raw_path": fix["zh_raw"],
+                "mapping_path": fix["mapping"],
+                "target_header_path": fix["header"],
+                "authored_paths": {},
+                "ja_raw_expected_repository": None,
+                "ja_raw_expected_revision": None,
+            }
+            inv = collect_inventory(
+                ROOT,
+                compile_context_path=ctx_path,
+                observations_dir=work / "obs",
+                catalog_overrides=overrides,
+            )
+            ja_talk = set(inv["locale_glyphs"]["ja"]["talk"])
+            zh_talk = set(inv["locale_glyphs"]["zh-Hans"]["talk"])
+            # Active symbolic TEXTSHOW(MSG_LINE) MUST be in Talk corpus!
+            self.assertIn(ord("鶴"), ja_talk)
+            self.assertIn(ord("鹤"), zh_talk)
+            # Inactive #if 0 TEXTSHOW(5) MUST NOT be in Talk corpus!
+            self.assertNotIn(ord("龜"), ja_talk)
+            self.assertNotIn(ord("龟"), zh_talk)
+            # Confirm runtime usage records classify 0x0004 as talk and 0x0005 as system-only (not talk)!
+            ja_by_id = {
+                r["id"]: r for r in inv["runtime_usage"]["ja"]["records"]
+            }
+            self.assertIn("talk", ja_by_id["game:0x0004"]["styles"])
+            self.assertNotIn("talk", ja_by_id["game:0x0005"]["styles"])
+            # Contrast: raw-source event scan on the exact same header misses symbolic MSG_LINE
+            # and spuriously admits the inactive #if 0 TEXTSHOW(5) literal.
+            from scripts.localization.game_locales.width_contract import (
+                classify_targets,
+                load_width_registry,
+            )
+            raw_cls, _ = classify_targets(
+                ROOT,
+                target_count=6,
+                registry=load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json"),
+                event_root=ev_dir,
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+            )
+            self.assertFalse(any(r.style == "talk" for r in raw_cls[4]))
+            self.assertTrue(any(r.style == "talk" for r in raw_cls[5]))
 
     def test_font_identity_license_and_hash_pins(self):
         sources = json.loads((ROOT / "fonts/cjk/font-sources.json").read_text())
