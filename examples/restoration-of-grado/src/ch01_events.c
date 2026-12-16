@@ -627,10 +627,15 @@ void GradoCh01_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
 
-    if (boss != NULL && (boss->state & US_DEAD) == 0)
+    if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
     {
         boss->ai1 = AI_A_00;
         boss->ai2 = AI_B_00;
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
     }
     SetFlag(EVFLAG_TMP(15));
 }
@@ -643,7 +648,8 @@ void GradoCh01_CheckBossDamagedAggro(void)
     if (!CheckFlag(EVFLAG_TMP(15)))
     {
         boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
-        if (boss != NULL && (boss->state & US_DEAD) == 0 && boss->curHP < boss->maxHP)
+        if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0
+            && boss->curHP > 0 && boss->curHP < boss->maxHP)
             GradoCh01_SwitchBossToAggro();
     }
 
@@ -653,7 +659,7 @@ void GradoCh01_CheckBossDamagedAggro(void)
         && UNIT_FACTION(gActiveUnit) == FACTION_BLUE)
     {
         residue = GetUnitFromCharId(GRADO_CHAR_CH01_RESIDUE_SOLDIER);
-        if (residue != NULL && (residue->state & US_DEAD) == 0)
+        if (residue != NULL && (residue->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && residue->curHP > 0)
         {
             int dx = gActiveUnit->xPos - residue->xPos;
             int dy = gActiveUnit->yPos - residue->yPos;
@@ -811,10 +817,12 @@ static CONST_DATA EventScr EventScr_GradoCh01_Turn4R2[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh01_Turn5BossAggro[] = {
     ASMC(GradoCh01_SwitchBossToAggro)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_BOSS_AGGRO)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

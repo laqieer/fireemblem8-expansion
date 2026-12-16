@@ -660,6 +660,10 @@ static void RunCompiledEventScr(const EventScr * scr)
             else if (sub == EVSUBCMD_ENUF)
                 ClearFlag(arg0);
         }
+        else if (cmd == EV_CMD_EVCHECK && sub == EVSUBCMD_CHECK_EVENTID)
+        {
+            gEventSlots[EVT_SLOT_C] = CheckFlag(arg0) ? 1 : 0;
+        }
         else if (cmd == EV_CMD_GOTO)
         {
             const EventScr * target = FindEventLabel(scr, arg0);
@@ -784,6 +788,43 @@ static void RunChapterTurnEvents(int turnNumber, int faction)
                 RunCompiledEventScr((const EventScr *)(uintptr_t)scr[1]);
             }
             scr += 3;
+        }
+        else
+        {
+            scr += 3;
+        }
+    }
+}
+
+/* Mirrors src/eventinfo.c::EvCheck03_CHAR on compiled characterBasedEvents. */
+static void RunChapterCharEvent(u8 pidA, u8 pidB)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (grp == NULL || grp->characterBasedEvents == NULL)
+        return;
+
+    scr = grp->characterBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 entFlag = (u16)((scr[0] >> 16) & 0xFFFFu);
+
+        if (cmd == EVT_LIST_CMD_CHAR)
+        {
+            u8 evtPidA = (u8)(scr[2] & 0xFFu);
+            u8 evtPidB = (u8)((scr[2] >> 8) & 0xFFu);
+            if ((entFlag == 0 || !CheckFlag(entFlag))
+                && ((evtPidA == 0 || evtPidA == pidA) && evtPidB == pidB))
+            {
+                if (entFlag != 0)
+                    SetFlag(entFlag);
+                sLastCalledEvent = (const u16 *)(uintptr_t)scr[1];
+                RunCompiledEventScr((const EventScr *)(uintptr_t)scr[1]);
+                return;
+            }
+            scr += 4;
         }
         else
         {
@@ -3209,6 +3250,280 @@ static void RunTestRound4ReviewRegressions(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * Round-6 review regressions (6362321941):
+ *   1. 4938638598 (ch01_events.c): If Garr is killed/absent/undeployed before
+ *      Turn 5 while other enemies remain, Turn 5 skips GRADO_MSG_SCN_CH01_BOSS_AGGRO
+ *      (GradoCh01_SwitchBossToAggro sets EVT_SLOT_C = 0); when Garr is alive
+ *      and deployed, Turn 5 switches AI to aggro and displays his charge dialogue.
+ *   2. 4938638670 (ch03_events.c): If Baldric withdraws before Turn 2 (HP
+ *      threshold, lethal defeat event, or faction switch setting EVFLAG_TMP(19))
+ *      or is dead/absent, Turn 2 skips GRADO_MSG_SCN_CH03_REINFORCE_WARN and
+ *      does not set GRADO_FLAG_CH03_WARN; sibling Talk/Banner/PostAction events
+ *      likewise never replay GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW after he has
+ *      already withdrawn.
+ *   3. 4938638714 (ch04_events.c): If Hagen is defeated/absent/undeployed before
+ *      Turn 3, Turn 3 skips GRADO_MSG_SCN_CH04_BOSS_AGGRO (EVT_SLOT_C = 0) while
+ *      STILL spawning the independent R1 reinforcement wave (Normal and Hard);
+ *      when Hagen is alive and deployed, Turn 3 both spawns R1 and shows orders.
+ * ------------------------------------------------------------------------- */
+static void RunTestRound6ReviewRegressions(void)
+{
+    /* 1. 4938638598: CH-01 Turn 5 Garr aggro dialogue guarded by alive+deployed check. */
+    {
+        struct Unit * garr;
+
+        /* Positive control: Garr alive and deployed -> AI aggro + BOSS_AGGRO dialogue. */
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        garr = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
+        EXPECT(garr != NULL && garr->ai1 == AI_A_03 && garr->ai2 == AI_B_03);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(5, FACTION_RED);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 1);
+        EXPECT(CheckFlag(EVFLAG_TMP(15)));
+        EXPECT(garr->ai1 == AI_A_00 && garr->ai2 == AI_B_00);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_BOSS_AGGRO));
+
+        /* Early Garr defeat (cleared from map while other enemies remain) -> no dialogue. */
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        garr = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
+        EXPECT(garr != NULL);
+        ClearUnit(garr);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) > 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(5, FACTION_RED);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(CheckFlag(EVFLAG_TMP(15)));
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_BOSS_AGGRO));
+
+        /* Early Garr defeat (US_DEAD / 0 HP while other enemies remain) -> no AI mutation, no dialogue. */
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        garr = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
+        EXPECT(garr != NULL);
+        garr->curHP = 0;
+        garr->state |= US_DEAD;
+        EXPECT(CountFactionUnits(FACTION_RED, 0) > 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(5, FACTION_RED);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(garr->ai1 == AI_A_03 && garr->ai2 == AI_B_03);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_BOSS_AGGRO));
+
+        /* Undeployed Garr -> no AI mutation, no dialogue. */
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        garr = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
+        EXPECT(garr != NULL);
+        garr->state |= US_NOT_DEPLOYED;
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(5, FACTION_RED);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(garr->ai1 == AI_A_03 && garr->ai2 == AI_B_03);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_BOSS_AGGRO));
+    }
+
+    /* 2. 4938638670: CH-03 Turn 2 Baldric warning + sibling Talk/Banner/PostAction guards. */
+    {
+        struct Unit * baldric;
+        struct Unit * amelia;
+        u16 val = 0;
+
+        /* Positive control: Baldric active on Turn 2 -> sets WARN and displays REINFORCE_WARN. */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoCh03_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) != NULL);
+        EXPECT(!CheckFlag(EVFLAG_TMP(19)));
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_REINFORCE_WARN));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        /* Early withdrawal before Turn 2 via HP <= 10 threshold -> Turn 2 skips warning & flag. */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoCh03_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL);
+        baldric->curHP = 5;
+        GradoCh03_CheckBaldricWithdraw();
+        EXPECT(CheckFlag(EVFLAG_TMP(19)));
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_REINFORCE_WARN));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+
+        /* Sibling: Cormag talks to Kahn AFTER Baldric already withdrew -> switches squad,
+         * shows TALK_KAHN + FACTION_SWITCH_ALIVE, does NOT replay BALDRIC_WITHDRAW! */
+        sDisplayedMsgCount = 0;
+        RunChapterCharEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH03_KAHN);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_TALK_KAHN));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
+
+        /* Sibling: Capturing Command Banner (8,2) AFTER Cormag already switched the squad ->
+         * displays ONLY OMEN_BANNER, never replays FACTION_SWITCH_ALIVE or BALDRIC_WITHDRAW! */
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        amelia->xPos = 8;
+        amelia->yPos = 2;
+        gActiveUnit = amelia;
+        sDisplayedMsgCount = 0;
+        RunChapterWaitEvents();
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_OMEN_BANNER));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+
+        /* Early withdrawal before Turn 2 via lethal defeat event -> Turn 2 skips warning,
+         * and subsequent Banner capture switches squad without replaying BALDRIC_WITHDRAW! */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoCh03_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL);
+        baldric->curHP = 0;
+        sTestBattleEventActive = 1;
+        RunCompiledEventScr(EventScr_GradoCh03_BaldricWithdraw);
+        sTestBattleEventActive = 0;
+        ClearUnit(baldric);
+        EXPECT(CheckFlag(EVFLAG_TMP(19)));
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_REINFORCE_WARN));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        amelia->xPos = 8;
+        amelia->yPos = 2;
+        gActiveUnit = amelia;
+        sDisplayedMsgCount = 0;
+        RunChapterWaitEvents();
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_OMEN_BANNER));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
+
+        /* Early withdrawal before Turn 2 via Turn 1 Banner capture -> Turn 2 skips warning. */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoCh03_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        amelia->xPos = 8;
+        amelia->yPos = 2;
+        gActiveUnit = amelia;
+        sDisplayedMsgCount = 0;
+        RunChapterWaitEvents();
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+        EXPECT(CheckFlag(EVFLAG_TMP(19)));
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_REINFORCE_WARN));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+
+        /* Baldric absent/dead even without EVFLAG_TMP(19) -> Turn 2 skips warning & Turn 8 stays silent. */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoCh03_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL);
+        baldric->curHP = 0;
+        baldric->state |= US_DEAD;
+        EXPECT(!CheckFlag(EVFLAG_TMP(19)));
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_REINFORCE_WARN));
+        RunChapterTurnEvents(8, FACTION_BLUE);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+        EXPECT(CheckFlag(EVFLAG_TMP(19)));
+    }
+
+    /* 3. 4938638714: CH-04 Turn 3 Hagen orders guarded by alive+deployed check while
+     *    independent R1 reinforcements ALWAYS spawn on Normal and Hard. */
+    {
+        struct Unit * hagen;
+        int redBefore;
+
+        /* Positive control (Normal): Hagen alive -> spawns 2 R1 Revenants, AI aggro, shows BOSS_AGGRO. */
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL && hagen->ai1 == AI_A_03 && hagen->ai2 == AI_B_03);
+        redBefore = CountFactionUnits(FACTION_RED, 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redBefore + 2);
+        EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+        EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+        EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(CheckFlag(EVFLAG_TMP(15)));
+        EXPECT(gEventSlots[EVT_SLOT_C] == 1);
+        EXPECT(hagen->ai1 == AI_A_00 && hagen->ai2 == AI_B_00);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_BOSS_AGGRO));
+
+        /* Early Hagen defeat (ClearUnit / absent, Normal) -> STILL spawns 2 R1 Revenants, NO dialogue! */
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL);
+        ClearUnit(hagen);
+        redBefore = CountFactionUnits(FACTION_RED, 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redBefore + 2);
+        EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+        EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+        EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(CheckFlag(EVFLAG_TMP(15)));
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_BOSS_AGGRO));
+
+        /* Early Hagen defeat (US_DEAD / 0 HP, Hard) -> STILL spawns 3 Hard R1 monsters, NO AI mutation, NO dialogue! */
+        ResetTestWorld(CHAPTER_L_4, PLAY_FLAG_HARD);
+        GradoCh04_InitOpeningState();
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL);
+        hagen->curHP = 0;
+        hagen->state |= US_DEAD;
+        redBefore = CountFactionUnits(FACTION_RED, 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redBefore + 3);
+        EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 6));
+        EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 6));
+        EXPECT(HasRedUnitAt(17, 5, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_GARGOYLE, 6));
+        EXPECT(hagen->ai1 == AI_A_03 && hagen->ai2 == AI_B_03);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_BOSS_AGGRO));
+
+        /* Undeployed Hagen (Normal) -> STILL spawns 2 R1 Revenants, NO AI mutation, NO dialogue! */
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL);
+        hagen->state |= US_NOT_DEPLOYED;
+        redBefore = CountFactionUnits(FACTION_RED, 0);
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redBefore + 2);
+        EXPECT(hagen->ai1 == AI_A_03 && hagen->ai2 == AI_B_03);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_BOSS_AGGRO));
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -3221,6 +3536,7 @@ int main(void)
     RunTestCh04ReinforcementsAllDifficulties();
     RunTestRound3ReviewRegressions();
     RunTestRound4ReviewRegressions();
+    RunTestRound6ReviewRegressions();
 
     printf(
         "{\"status\":\"ok\","
@@ -3228,7 +3544,8 @@ int main(void)
         "\"TEST-RETREAT-ALL\",\"TEST-SOFTLOCK\"],"
         "\"regressions\":[\"CH04-EVAC-DEFEAT-ORDER\",\"VILLAGE-MAPCHANGES-PILLAGE\","
         "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\","
-        "\"ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST\"]}\n"
+        "\"ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST\","
+        "\"ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS\"]}\n"
     );
     return 0;
 }

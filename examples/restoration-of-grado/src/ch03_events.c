@@ -468,6 +468,25 @@ void GradoCh03_CanActiveBlueCaptureBanner(void)
     gEventSlots[EVT_SLOT_C] = 0;
 }
 
+static int GradoCh03_IsBaldricActive(void)
+{
+    struct Unit * baldric;
+
+    if (CheckFlag(EVFLAG_TMP(19)))
+        return FALSE;
+
+    baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+        return FALSE;
+
+    return TRUE;
+}
+
+static void GradoCh03_SlotCBaldricActive(void)
+{
+    gEventSlots[EVT_SLOT_C] = GradoCh03_IsBaldricActive() ? 1 : 0;
+}
+
 /*
  * Batch faction flip for the wavering wyvern squad {X3, X4, Kahn}.
  *   - Idempotent: repeat calls do NOT double-count GRADO_FLAG_CH03_WYVERN_KEPT.
@@ -475,12 +494,17 @@ void GradoCh03_CanActiveBlueCaptureBanner(void)
  *   - If Kahn is alive, converts surviving {X3, X4, Kahn} out of combat and writes exact
  *     cardinality (1..3) to GRADO_FLAG_CH03_WYVERN_KEPT, sets GRADO_FLAG_CH03_FACTION,
  *     and triggers Baldric's withdrawal condition (1).
+ *   - Slot outputs for event scripts:
+ *       EVT_SLOT_C = kept count (0..3, idempotent)
+ *       EVT_SLOT_7 = 1 if this call resolved the switch for the first time, 0 if already resolved
+ *       EVT_SLOT_8 = 1 if Baldric was still active on the map and withdrew during this call, 0 otherwise
  */
 int GradoCh03_ApplyFactionSwitch(void)
 {
     struct Unit * kahn;
     u16 alreadyFlipped = 0;
     u16 kept = 0;
+    int baldricWasActive;
     int i;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &alreadyFlipped)
@@ -490,18 +514,24 @@ int GradoCh03_ApplyFactionSwitch(void)
         if (GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &prevKept)
             == GRADO_STATE_VALUE_VALID)
             kept = prevKept;
+        gEventSlots[EVT_SLOT_7] = 0;
+        gEventSlots[EVT_SLOT_8] = 0;
         gEventSlots[EVT_SLOT_C] = kept;
         return (int)kept;
     }
 
     kahn = GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN);
-    if (kahn == NULL || (kahn->state & US_DEAD) != 0)
+    if (kahn == NULL || (kahn->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || kahn->curHP <= 0)
     {
         GradoState_WriteSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, 1);
         GradoState_WriteSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, 0);
+        gEventSlots[EVT_SLOT_7] = 1;
+        gEventSlots[EVT_SLOT_8] = 0;
         gEventSlots[EVT_SLOT_C] = 0;
         return 0;
     }
+
+    baldricWasActive = GradoCh03_IsBaldricActive();
 
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
@@ -520,6 +550,8 @@ int GradoCh03_ApplyFactionSwitch(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, kept);
     GradoCh03_WithdrawBaldric();
+    gEventSlots[EVT_SLOT_7] = 1;
+    gEventSlots[EVT_SLOT_8] = baldricWasActive ? 1 : 0;
     gEventSlots[EVT_SLOT_C] = kept;
     return (int)kept;
 }
@@ -564,9 +596,13 @@ void GradoCh03_CheckBaldricWithdraw(void)
         return;
 
     baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
-    if (baldric == NULL || (baldric->state & US_DEAD) != 0
-        || baldric->curHP <= threshold
-        || gPlaySt.chapterTurnNumber >= 8)
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+    {
+        GradoCh03_WithdrawBaldric();
+        return;
+    }
+
+    if (baldric->curHP <= threshold || gPlaySt.chapterTurnNumber >= 8)
     {
         GradoCh03_WithdrawBaldric();
         gEventSlots[EVT_SLOT_C] = 1;
@@ -581,7 +617,7 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     struct UnitDefinition wave[4];
     int n = 0;
 
-    if (CheckFlag(EVFLAG_TMP(19)))
+    if (!GradoCh03_IsBaldricActive())
         return;
 
     if (turnNumber == 3)      { waveIdx = 0; waveFlag = EVFLAG_TMP(22); }
@@ -708,14 +744,17 @@ static CONST_DATA EventScr EventScr_GradoCh03_TalkKahn[] = {
     TEXTEND
     REMA
     ASMC(GradoCh03_ApplyFactionSwitch)
+    BEQ(0x1, EVT_SLOT_7, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
     REMA
+    BEQ(0x1, EVT_SLOT_8, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -729,11 +768,13 @@ static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
     TEXTEND
     REMA
     ASMC(GradoCh03_ApplyFactionSwitch)
+    BEQ(0x2, EVT_SLOT_7, EVT_SLOT_0)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
     REMA
+    BEQ(0x2, EVT_SLOT_8, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
     TEXTEND
@@ -750,11 +791,16 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh03_Turn2Warn[] = {
+    CHECK_EVENTID(EVFLAG_TMP(19))
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh03_SlotCBaldricActive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordReinforceWarn)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

@@ -234,10 +234,15 @@ void GradoCh04_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
 
-    if (boss != NULL && (boss->state & US_DEAD) == 0)
+    if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
     {
         boss->ai1 = AI_A_00;
         boss->ai2 = AI_B_00;
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
     }
     SetFlag(EVFLAG_TMP(15));
 }
@@ -608,10 +613,12 @@ static CONST_DATA EventScr EventScr_GradoCh04_Turn2Warn[] = {
 static CONST_DATA EventScr EventScr_GradoCh04_Turn3BossAndR1[] = {
     ASMC(GradoCh04_SpawnT3)
     ASMC(GradoCh04_SwitchBossToAggro)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_BOSS_AGGRO)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
