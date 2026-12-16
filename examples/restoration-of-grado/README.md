@@ -971,3 +971,19 @@ screenshot helper, and explicit `.github/manual-testing-handoff.json` hardware
 / visual / audio / UX boundary in `TC-GRADO-M11-001`), see
 [`m11/README.md`](m11/README.md).
 
+## Milestone M12 Release-Candidate Packaging & Regression (`#340`)
+
+For release-candidate packaging and final regression qualification (exact
+byte-for-byte reproducible `primary` 32 MiB source builds across two
+independent `MODERN_BUILD_ROOT` directories + ELF `PT_LOAD` byte binding,
+`TEST-COPYRIGHT-PACKAGING` reusing `scripts/modernize/bps_patch.py` and
+`scripts/modernize/patch_release.py` with strict 5-file allowlist, BPS
+roundtrip + live `libmGBA` boot, all 4 fail-closed negative controls, and
+honest [`NOTICES.md`](NOTICES.md), `TEST-ROM-SPACE` & `TEST-SAVE-COMPAT`
+confirming `contingency_required=false` and live patched-ROM epoch-256 SRAM,
+integrated patched-ROM `TEST-REGRESSION-SUITE` across trilingual `CH-00`,
+mid-campaign, `CH-18` choice, all 4 parallel `CH-FINAL` endings, and M0B–M11
+zero-regression cross-validation, while honestly preserving unresolved Beta
+manual hardware/visual/audio/UX criteria in `TC-GRADO-M12-001`), see
+[`m12/README.md`](m12/README.md).
+

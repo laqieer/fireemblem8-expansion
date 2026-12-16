@@ -1,0 +1,236 @@
+# Restoration of Grado M12: Release-Candidate Packaging & Regression (`#340`)
+
+Tracks [issue #340](https://github.com/laqieer/fireemblem8-expansion/issues/340)
+(`TC-GRADO-M12-001`, umbrella `#311`), qualifying the **Restoration of Grado**
+release-candidate patch-only package (`FE8_PROJECT=restoration-of-grado`,
+`FE8_PROJECT_PROFILE=primary`, single trilingual 32 MiB release ROM) and its
+final automated regression suite across all four tester-facing M12 contracts:
+**`TEST-COPYRIGHT-PACKAGING`**, **`TEST-REGRESSION-SUITE`**,
+**`TEST-ROM-SPACE`**, and **`TEST-SAVE-COMPAT`**.
+
+> **Honest Beta Manual-Testing Boundary (Not Bypassed):**
+> - **Automated RC Qualification (`status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`):**
+>   Proves byte-for-byte deterministic builds across independent
+>   `MODERN_BUILD_ROOT` directories, ELF-to-ROM `PT_LOAD` binding, BPS patch
+>   creation and exact roundtrip via `scripts/modernize/bps_patch.py` and
+>   `scripts/modernize/patch_release.py`, strict 5-file package allowlist &
+>   copyright/secret/artifact guards, `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT`
+>   (epoch `256`), and full live ARM7TDMI `libmGBA` gameplay, 4-direction
+>   ending, and SRAM regressions directly on the roundtripped patched ROM.
+> - **Unresolved Beta Manual Criteria Explicitly Preserved:**
+>   1. **Physical GBA hardware / flashcart verification** (real-hardware boot,
+>      SRAM battery persistence, and real-hardware timing).
+>   2. **Subjective human visual, portrait, audio/BGM mixing, pacing, and UX
+>      judgment** (`visual`/`audio`/`ux` manual eligibility).
+>   Both remain explicitly open (`bypassed: false`, `recorded_by_owner: false`)
+>   under [`.github/manual-testing-handoff.json`](../../../.github/manual-testing-handoff.json)
+>   (`waiting-for-manual-testing`) unless recorded by `@laqieer`.
+> - **Linguistic QA Provenance (`#534`):** Full-corpus `TEST-I18N-LQA`
+>   (`1,003 × 3 = 3,009` strings, `S1 = 0, S2 = 0`) remains
+>   `#534`-authorized autonomous AI linguistic acceptance and is explicitly
+>   distinct from human native-speaker review (`human_native_lqa_claimed: false`).
+
+## Release Profile Decision (`contingency_required: false`)
+
+M11 (`#339`) and M12 ELF/ROM measurements prove the single trilingual 32 MiB
+**`primary`** profile (`en,ja,zh-Hans`; default `en`; title `GRADO RESTOR`;
+schema v1 `EXPANSION_SAVE_COMPAT_EPOCH=256`; `4,417` `gMsgTable` entries)
+retains **`14,179,792` bytes (`13.52 MiB`)** free in the upper `.locale_data`
+bank and **`254,116` bytes (`248.16 KiB`)** free in lower floating ROM.
+Therefore **`contingency_required: false`**: one single trilingual `primary`
+BPS patch is qualified as the RC distribution artifact (the three bilingual/EN
+backup profiles remain verified in M11 as retained fallback insurance).
+
+## Packaging Architecture & Copyright Controls (`TEST-COPYRIGHT-PACKAGING`)
+
+M12 reuses the repository's existing packaging and governance engines with zero
+duplicate patching engines:
+
+- **BPS producer/applier:** `scripts/modernize/bps_patch.py`
+  (`stdlib-bps-source-target-read-v1`)
+- **Base-ROM & canonical JSON validator:** `scripts/modernize/patch_release.py`
+  (`FE8U_REV0` contract: `16,777,216` B, SHA-256
+  `638cda9d9b72657220fbf7e7a500cd3b64d9686c36e8a56fca69d26d13886f2f`, SHA-1
+  `c25b145e37456171ada4b0d440bf88a19f4d509f`, header `FIREEMBLEM2E` / `BE8E` /
+  maker `01` / fixed `0x96` / rev `0` / checksum `0x9D`)
+- **ROM header & embedded metadata validator:** `scripts/modernize/verify_rom_header.py`
+- **Tracked Git & binary-magic guards:** `scripts/artifact_guard.py` and
+  `scripts/release_rehearsal/source_guard.py`
+
+### Allowed RC Package Contents (Exact 5-File Allowlist)
+
+No `.gba` ROM, GBA BIOS, `.elf`, `.sav`/`.srm`, savestate, private base URL,
+private workstation path, or credential may ever enter the package or Git.
+Every staged RC package directory contains **strictly** these five regular
+files:
+
+| File | Purpose & Verification |
+| --- | --- |
+| `restoration-of-grado-primary-trilingual-aapcs.bps` | Deterministic `BPS1` patch (`stdlib-bps-source-target-read-v1`); verified byte-for-byte via `bps_patch.apply_patch(...)` |
+| `manifest.json` | Canonical JSON binding `profile`, `locales`, `default_locale`, `rom_size_bytes`, `save_compat_epoch`, `msg_count`, `contingency_required`, `patch_sha256`, `target_rom_sha256`, `base_rom_sha256`, `git_commit`, `embedded_metadata`, `allowed_files`, and `beta_manual_criteria_status` |
+| `README.md` | Player patch-application guide and byte-identical build-from-source instructions |
+| `NOTICES.md` | Verbatim copy of [`../NOTICES.md`](../NOTICES.md) covering FEHRR-first + FEBuilderGBA/Noto CJK font provenance (`#326`), `#534`-authorized AI-assisted portraits & AI LQA, and explicit non-claims |
+| `SHA256SUMS.txt` | Sorted SHA-256 checksums covering the other four package files |
+
+### Reproducible Source Build & Local Patch Application
+
+```bash
+# 1. Build host tools and the byte-identical primary 32 MiB release ROM from source
+make -f make_tools.mk -j$(nproc)
+make expansion-modern-rom \
+  FE8_PROJECT=restoration-of-grado \
+  FE8_PROJECT_PROFILE=primary \
+  MODERN_CONFIG=release \
+  MODERN_ABI=aapcs -j$(nproc)
+
+# 2. Build the 16 MiB reference isolation control
+make expansion-modern-rom \
+  FE8_PROJECT=restoration-of-grado \
+  FE8_PROJECT_PROFILE=reference \
+  MODERN_CONFIG=release \
+  MODERN_ABI=aapcs -j$(nproc)
+
+# 3. Locally apply a staged .bps patch against an independently obtained legal FE8U rev-0 image
+sha256sum -c SHA256SUMS.txt
+python3 -m scripts.modernize.bps_patch apply \
+  --source /path/to/legal-fe8u-rev0.gba \
+  --patch restoration-of-grado-primary-trilingual-aapcs.bps \
+  --output /path/to/restoration-of-grado-primary.gba
+```
+
+When a legal local FE8U rev-0 base ROM is supplied (`--base-rom` or
+`PATCH_BASE_ROM`, never logged or copied), `verify_m12_slice.py` tests the
+real FE8U base-ROM roundtrip in memory/temp staging. Automated unit tests and
+CI without `baserom.gba` always execute the exact same `bps_patch` /
+`patch_release` staging and byte-exact roundtrip deterministically against a
+synthetic 16 MiB FE8U-header base image (whose filler bytes differ across the
+ROM, yielding a `33,680,537`-byte synthetic-control `.bps` that reconstructs
+the `33,554,432`-byte `primary` ROM bit-for-bit).
+
+## Measured Reproducibility, `TEST-ROM-SPACE` & `TEST-SAVE-COMPAT` Evidence
+
+### Byte-Exact Reproducibility (`check-repro --two-fresh-roots`)
+
+Building `primary` cleanly into two independent fresh `MODERN_BUILD_ROOT`
+directories produced byte-identical 32 MiB ROMs and byte-identical ELFs with
+verified `PT_LOAD` `PROGBITS` section binding:
+
+- **ROM A == ROM B (`33,554,432` B):** byte-identical (`byte_identical: true`,
+  both matching the default `primary` build)
+- **ELF `PT_LOAD` binding:** `1` ROM `PT_LOAD` segment, `2` `PROGBITS`
+  sections (`ROM` + `.locale_data`), `19,374,384` `PROGBITS` bytes bound
+  verbatim plus `256` B `--gap-fill=0xff` inter-section gap (`19,374,640` B
+  total ELF binary span), and `verify_rom_header` verifying the finalized
+  `0xA0..0xBD` GBA header slice.
+- **Compiled Save Epoch:** `gGradoCompiledSaveCompatEpoch == 256` read
+  directly from ROM bytes in both builds.
+
+### Measured `TEST-ROM-SPACE` & Capacity Budgets (`primary` vs `reference`)
+
+| Metric | `primary` (32 MiB RC) | `reference` (16 MiB Control) | Floor / Requirement |
+| --- | ---: | ---: | ---: |
+| ROM Size | `33,554,432 B` (`32 MiB`) | `16,777,216 B` (`16 MiB`) | Exact profile contract |
+| Compiled `gGradoCompiledSaveCompatEpoch` | `256` | `256` | `== 256` (fail-closed) |
+| `MSG_COUNT` (`gMsgTable` entries) | `4,417` | `3,414` | `>= 4,417` (`primary`) |
+| Lower Floating End / Headroom | `0x08BC1F5C` / `254,116 B` | `0x08B38BAC` / `816,212 B` | `>= 131,072 B` (`128 KiB`) |
+| Upper `.locale_data` Used / Headroom | `2,597,424 B` / `14,179,792 B` | `0 B` / `0 B` | `>= 6 MiB` free (`primary`) |
+| EWRAM Used / Headroom | `260,732 B` / `1,412 B` | `259,088 B` / `3,056 B` | `> 0 B` |
+| IWRAM Used / Static Stack Headroom | `27,888 B` / `4,368 B` | `26,608 B` / `5,648 B` | `>= 4,096 B` |
+| Saved Units (Blue / Red / Green) | `51` / `50` / `10` | `51` / `50` / `10` | Peaks `26` / `27` / `6` |
+| Saved World-Map (Nodes / Paths / Units) | `29` / `32` / `7` | `29` / `32` / `7` | Peaks `22` / `21` / `1` |
+| Saved Flags (Permanent / Chapter) | `25 B` / `7 B` | `25 B` / `7 B` | Peaks `25 B` / `5 B` |
+
+### Integrated Patched-ROM `TEST-REGRESSION-SUITE` & Live SRAM `TEST-SAVE-COMPAT`
+
+Executed directly on the **BPS-roundtripped patched `primary` ROM** in live
+ARM7TDMI `libmGBA`:
+
+- **Live Boot (`TEST-COPYRIGHT-PACKAGING`):** Patched ROM boots cleanly with
+  monotonic `gGameClock` (`+240` ticks / 240 frames) and activates
+  `ProcScr_ExpansionLanguageSelector` on unset SRAM.
+- **`CH-00` Trilingual New Game (`en` / `ja` / `zh-Hans`):** All 3 locales
+  boot live into `CH-00` Turn 1 (`16×12` map, 3 active blue squad units,
+  `sCurrentLocale == sActiveMsgLocale == loc_id`, valid decoded `sMsgString`).
+- **Mid-Campaign Checkpoints:** `CH-08` Vendor enabled (`14,500G`), `CH-15`
+  Chest `(14,2)` dispatch (`30,800G → 32,000G`), and `CH-16` localized title
+  banner (`"The Sout"` / `"The Southern Fissure"`, locking out the vanilla
+  `0x4C` Narube River regression).
+- **Endgame & All 4 Parallel Directions:** `CH-18` Turn 9 → Turn 10 →
+  `FourWayPrompt` (`CENTRAL`) → `MNC2` → `CH-18X` (`40,800G`), plus
+  `CH-FINAL → MNC4 → StartCharacterEndings` across all four directions:
+  - `CENTRAL` (`0x02`, paired `Amelia × Duessel` A-rank card `idx=0`)
+  - `AUTONOMY` (`0x04`, Duessel retired → solo card fallback `idx=44`)
+  - `FOREIGN` (`0x08`, Knoll retired → solo card `idx=44`)
+  - `RECKONING` (`0x10`, Cormag + Natasha retired → solo card `idx=44`)
+- **Live Patched-ROM SRAM (`TEST-SAVE-COMPAT`):** Valid epoch-256 `CH-16`
+  Suspend/Resume restores exact chapter (`17`), turn (`3`), and gold
+  (`32,800G`); out-of-epoch (`compat_epoch = 2`, `22,222G`) and corrupt
+  multi-bit `STATE-DIRECTION` (`flags 166 + 167`, `33,333G`) both fail closed
+  with `observed_live_gold == 0`.
+- **M0B–M11 Zero-Regression Cross-Validation:** All 13 prior Grado milestone
+  test modules present and green; live re-checks confirm M11 `TEST-I18N-LQA`
+  (`3,009` strings, `S1=0/S2=0`), M11 `TEST-TEXT-CJK-GLYPHS` (`0` missing
+  glyphs, `3,009` native C render probes, `max 231 px <= 240 px`), M11 native
+  Beta QA (`22/22` skip-safe chapters, `10/10` choice locks, `7/7` save checks,
+  `20/20` adversarial mandatory chapters, `6/6` AI transitions, `36/36`
+  `MapChange` entries), M10 integrated assets (`22` maps, `27` portraits, `44`
+  reciprocal supports, `74` endings), M9 economy (`22` chapters, `7` shops,
+  `26` roster, `9` tradeoff families), and M8 exhaustive state-space (`78,732`
+  combinations, `14` overlay domains).
+
+## Negative Controls Verified
+
+| Control | Contract | Expected Fail-Closed Outcome |
+| --- | --- | --- |
+| 1-byte `.bps` flip | `TEST-COPYRIGHT-PACKAGING` | `bps_patch.BpsError: BPS patch checksum mismatch` |
+| Wrong base ROM (1-byte flip) | `TEST-COPYRIGHT-PACKAGING` | `bps_patch.BpsError: BPS source checksum mismatch` |
+| Inject `.gba` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
+| Inject `.bios` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
+| Inject secret token into `README.md` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden content (github_pat_classic)`) |
+| Stage `.gba` (GBA header magic) & `.bps` in disposable Git repo | `TEST-COPYRIGHT-PACKAGING` | `scripts/artifact_guard.py --index` exits `1` with extension + magic findings |
+| 1-byte ROM drift across builds / `PT_LOAD` ROM tamper | Reproducible Build | Rejected (`reproducible build mismatch` / `PT_LOAD section ... disagrees with ELF`) |
+| Mutated `gGradoCompiledSaveCompatEpoch` in ROM bytes | `TEST-SAVE-COMPAT` | Rejected (`gGradoCompiledSaveCompatEpoch=2 != expected 256`) |
+| Out-of-epoch (`2`) & corrupt multi-bit (`166+167`) SRAM on patched ROM | `TEST-SAVE-COMPAT` | Rejected live on ARM7TDMI (`observed_live_gold == 0`) |
+| Missing primary/reference ROM or ELF | All contracts | Fails closed (`M12VerificationError`) |
+
+## Verification Commands
+
+```bash
+# Run complete M12 RC qualification checks (including two fresh MODERN_BUILD_ROOT builds)
+python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots
+
+# Run M12 unittest suite (runs live reproducibility, packaging, ROM-space, SRAM, and patched-ROM regression)
+python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v
+
+# Run all Grado suites, patch-release workflow tests, doc checker, and tracked-artifact guard
+python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v
+python3 -m unittest tests.workflows.test_patch_release_workflow -v
+python3 scripts/check_docs.py --check
+python3 -m unittest discover -s scripts/artifact_guard_tests -p 'test_*.py' -v
+```
+
+## Tester-Facing Case (`TC-GRADO-M12-001`)
+
+- **Case ID:** `TC-GRADO-M12-001` (Issue `#340`, Umbrella `#311`, Authorization `#534`)
+- **Tester-facing contract mapping:** `TEST-COPYRIGHT-PACKAGING`, `TEST-REGRESSION-SUITE`, `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT`.
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (single trilingual 32 MiB RC, `en,ja,zh-Hans`, default `en`, schema v1 epoch `256`, `contingency_required=false`); negative controls `FE8_PROJECT_PROFILE=reference` (16 MiB) and `FE8_PROJECT=default`.
+- **Prerequisites & clean state:** Clean checkout with modern `arm-none-eabi` toolchain, initialized `mgfembp` submodule, built host tools (`make -f make_tools.mk`), host `gcc`, and headless `libmGBA`; optional local legal FE8U rev-0 base ROM (never committed or logged); CI runs deterministically with a synthetic 16 MiB base image.
+- **Exact steps:**
+  1. Build `primary` (32 MiB) and `reference` (16 MiB) release ROMs cleanly.
+  2. Run `python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-repro --two-fresh-roots` to build `primary` into two independent fresh `MODERN_BUILD_ROOT` directories and verify byte-exact SHA-256 equality, ELF `PT_LOAD` binding, embedded metadata, epoch `256`, and 1-byte drift/tamper negative controls.
+  3. Run `python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-packaging` to stage and audit the 5-file RC package via `scripts/modernize/bps_patch.py` and `scripts/modernize/patch_release.py`, boot the roundtripped patched ROM live on `libmGBA`, verify `NOTICES.md`, and run all four fail-closed packaging/copyright/`artifact_guard` negative controls.
+  4. Run `python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-space-save` to inspect real `primary` & `reference` ELF/ROM symbols, `PT_LOAD` binding, direct ROM epoch `256`, saved-unit/world-map capacities, mutated-epoch negative control, and live patched-ROM SRAM `TEST-SAVE-COMPAT`.
+  5. Run `python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-regression` to run the full live ARM7TDMI patched-ROM regression (`CH-00` trilingual, mid-campaign shop/chest/`CH-16` title, `CH-18` choice, all 4 parallel `CH-FINAL` endings, live SRAM) and M0B–M11 zero-regression cross-validation.
+  6. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v`, all `test_grado_*.py` suites, `tests.workflows.test_patch_release_workflow`, `scripts/check_docs.py --check`, and `scripts/artifact_guard_tests`.
+- **Observable expected results:**
+  - Independent `MODERN_BUILD_ROOT` builds match byte-for-byte with verified ELF `PT_LOAD` `PROGBITS` binding and `gGradoCompiledSaveCompatEpoch == 256`.
+  - RC package contains strictly the 5 allowlisted files, reconstructs `primary` byte-for-byte via `bps_patch.apply_patch`, boots cleanly on `libmGBA`, and rejects all corrupted/wrong-base/forbidden-file/secret/git-artifact negative controls.
+  - `TEST-ROM-SPACE` confirms `254,116 B` lower floating headroom, `14,179,792 B` upper `.locale_data` headroom (`contingency_required=false`), `1,412 B` EWRAM headroom, `4,368 B` IWRAM stack headroom, and full unit/world-map/flag capacities.
+  - `TEST-SAVE-COMPAT` and `TEST-REGRESSION-SUITE` pass 100% live on the roundtripped patched ROM across all 3 locales, mid-campaign checkpoints, all 4 parallel endings, live SRAM roundtrip & fail-closed rejection, and M0B–M11 checks, while honestly preserving `beta_manual_criteria_status` (`bypassed: false`).
+- **Negative controls:** Every row in the Negative Controls Verified table above fails closed without silently passing or mutating live state.
+- **Dependencies & conflicts:** Stacked on M11 (`#339`), isolated under `examples/restoration-of-grado/`, reuses existing `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`, `scripts/artifact_guard.py`, and `scripts/release_rehearsal/source_guard.py` with zero changes to `FE8_PROJECT=default` or CI patch-release workflows.
+- **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m12/verify_m12_slice.py` and `scripts/localization/game_catalog/tests/test_grado_m12_rc_packaging.py`.
+- **Known limitations & manual-testing boundary:**
+  - Unresolved Beta manual criteria — physical GBA hardware / flashcart boot & SRAM battery persistence and subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment — remain open under `.github/manual-testing-handoff.json` (`waiting-for-manual-testing`) unless recorded by `@laqieer`.
+  - `#534`-authorized AI linguistic acceptance remains explicitly distinct from human native-speaker review.
+  - Real FE8U rev-0 base-ROM patch sizing requires an independently obtained local legal base image; CI exercises the exact same BPS producer/applier deterministically against a synthetic 16 MiB base image.
