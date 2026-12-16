@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 61
+OBSERVATION_SCHEMA_VERSION = 62
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -127,10 +127,27 @@ _DIRECT_SYSTEM_MAX_LINES: Mapping[str, int] = {
 _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "SaveMenuDrawSubSelBoxExt": 36,
 }
-_INDIRECT_CALL_RE = re.compile(
-    r"(?:->|\.)(?!(?:drawGlyph|get_draw_dest)\s*\()[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+_MEMBER_INDIRECT_CALL_RE = re.compile(
+    r"(?:->|\.)(?!(?:drawGlyph|get_draw_dest)\s*\()[A-Za-z_]\w*\s*\("
 )
-# GBA BIOS/handwritten assembly/VRAM blit/libc primitives proven never to touch gEventSlots.
+_UNKNOWN_TREE_CALL_RE = re.compile(r">>>\s*\(")
+_PARENS_DEREF_CALL_RE = re.compile(r"\(\s*\*[^()]+\)\s*\(")
+_DECL_BEFORE_FNPTR_RE = re.compile(
+    r"^\s*(?:(?:typedef|static|extern|const|volatile|register|auto|restrict|struct|union|enum|unsigned|signed|short|long)\s+)*"
+    r"[A-Za-z_]\w*(?:\s*\*)*\s*$"
+)
+_CAST_TYPE_BEFORE_FNPTR_RE = re.compile(
+    r"^(?:(?:const|volatile|restrict|struct|union|enum|unsigned|signed|short|long)\s+)*"
+    r"[A-Za-z_]\w*(?:\s*\*)*$"
+)
+_STMT_KW_BEFORE_FNPTR_RE = re.compile(
+    r"\b(?:return|if|else|while|for|switch|case|do|goto)\s*$"
+)
+_NULL_PTR_TOKENS: frozenset[str] = frozenset((
+    "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL", "NULL", "nullptr",
+))
+# GBA BIOS/handwritten assembly/VRAM blit/libc primitives proven never to touch gEventSlots
+# (consulted ONLY when the symbol has no selected C definition in the compiled program).
 _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "SetEventSlotC",
     "Decompress", "DrawGlyphRam",
@@ -140,6 +157,9 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "BitUnPack", "SoundBiasReset", "SoundBiasSet",
     "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
     "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
+    # Handwritten asm/arm.s routines copied into IRAM by StoreRoutinesToIRAM (verified
+    # free of gEventSlots/gEventSlotQueue accesses; still overridden if defined in C).
+    "DrawGlyph", "DecodeString", "PutOamHi", "PutOamLo", "MapFloodCoreStep", "MapFloodCore",
     "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
     "TrackStop",
     "memset", "memcpy", "__builtin_memcpy", "memmove", "memcmp",
@@ -148,51 +168,691 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "__aeabi_memcpy", "__aeabi_memset", "__aeabi_memclr",
     "__aeabi_memcpy4", "__aeabi_memset4", "__aeabi_memclr4",
 ))
-# Canonical stock C wrapper primitives whose ONLY non-provable step is a fixed
-# internal ROM/IRAM function-pointer dispatch. Selected definitions match ONLY
-# when they come from the unmodified canonical source path with global linkage
-# (never TU-local helpers shadowing a primitive name), have no direct Slot-C or
-# queue mutations, and all other callees are still resolved and traversed.
-_STOCK_C_RUNTIME_PRIMITIVE_DISPATCHES: Mapping[tuple[str, str], frozenset[str]] = {
-    ("src/bmlib.c", "Decompress"): frozenset(("func_lut",)),
-    ("src/ramfunc.c", "CallARM_DecompTextBounded"): frozenset(("ramFn",)),
-    ("src/ramfunc.c", "CallARM_DecompText"): frozenset(("DecodeStringRAMFunc",)),
-    ("src/ramfunc.c", "DrawGlyphRam"): frozenset(("gUnk_67",)),
-    ("src/ramfunc.c", "CallARM_PushToSecondaryOAM"): frozenset(("gUnk_66",)),
-    ("src/ramfunc.c", "CallARM_PushToPrimaryOAM"): frozenset(("gUnk_69",)),
-    ("src/ramfunc.c", "CallARM_Func5"): frozenset(("gUnk_70",)),
-}
-# Stock TU-internal helper in src/ramfunc.c whose BoundedDecodeRamFn local-var
-# declaration triggers _INDIRECT_CALL_RE in -fdump-tree-original while only
-# calling __builtin_memcpy.
-_STOCK_C_INTERNAL_HELPER_DISPATCHES: Mapping[tuple[str, str], frozenset[str]] = {
-    ("src/ramfunc.c", "ReadBoundedDecodeRamSlot"): frozenset(),
-}
 
 
-def _stock_c_primitive_dispatches(
-    obs: Mapping[str, Any],
-    fn_name: str,
-    *,
-    is_global: bool,
-) -> frozenset[str] | None:
-    """Return exempted internal dispatch callees iff (obs, fn_name) is a canonical stock C wrapper."""
-    selected = obs.get("selected_source")
-    logical = obs.get("logical_source")
-    if not isinstance(selected, str):
+def _match_close_paren(text: str, open_pos: int) -> int:
+    """Return index of matching `)` for `text[open_pos] == '('`, or -1 if unbalanced."""
+    if open_pos < 0 or open_pos >= len(text) or text[open_pos] != "(":
+        return -1
+    depth = 0
+    for i in range(open_pos, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _has_unproven_indirect_call(masked_block: str) -> bool:
+    """Return True iff `masked_block` contains a syntax-level indirect call (member fnptr,
+    GCC `<<< Unknown tree ... >>> (...)`, or `(*expr)(...)`), ignoring GCC `-fdump-tree-original`
+    function-pointer variable/typedef declarations and type casts.
+    """
+    if _MEMBER_INDIRECT_CALL_RE.search(masked_block) or _UNKNOWN_TREE_CALL_RE.search(masked_block):
+        return True
+    for m in _PARENS_DEREF_CALL_RE.finditer(masked_block):
+        param_close = _match_close_paren(masked_block, m.end() - 1)
+        if param_close < 0:
+            return True
+        line_start = masked_block.rfind("\n", 0, m.start()) + 1
+        before = masked_block[line_start : m.start()]
+        if before.lstrip().startswith(";;"):
+            continue
+        after = masked_block[param_close + 1 :].lstrip()
+        # Function-pointer variable / typedef declaration: `<ret_type> (*Tag) (params) ident...`
+        if (
+            after
+            and (after[0].isalpha() or after[0] == "_")
+            and not _STMT_KW_BEFORE_FNPTR_RE.search(before)
+            and _DECL_BEFORE_FNPTR_RE.match(before)
+        ):
+            continue
+        # Function-pointer type cast: `(<ret_type> (*Tag) (params)) expr`
+        if after.startswith(")"):
+            depth = 0
+            open_cast = -1
+            for idx in range(len(before) - 1, -1, -1):
+                ch = before[idx]
+                if ch == ")":
+                    depth += 1
+                elif ch == "(":
+                    if depth == 0:
+                        open_cast = idx
+                        break
+                    depth -= 1
+            if open_cast >= 0:
+                cast_ret = before[open_cast + 1 :].strip()
+                if cast_ret and _CAST_TYPE_BEFORE_FNPTR_RE.match(cast_ret):
+                    continue
+        return True
+    return False
+
+
+def _strip_fnptr_casts(expr: str) -> str:
+    """Strip outer parens and C type/function-pointer casts from a `-fdump-tree-original` expr."""
+    s = expr.strip()
+    while s:
+        if s.startswith("("):
+            close = _match_close_paren(s, 0)
+            if close < 0:
+                break
+            inner = s[1:close].strip()
+            rest = s[close + 1 :].strip()
+            if not rest:
+                s = inner
+                continue
+            # Leading cast `(<type>) <rest>` (including function-pointer cast `(void (*<T>) (...))`).
+            is_cast = (
+                "(*" in inner
+                or "( *" in inner
+                or bool(_CAST_TYPE_BEFORE_FNPTR_RE.match(inner))
+            )
+            if is_cast:
+                s = rest
+                continue
+        break
+    return s
+
+
+def _parse_c_int_macro_value(raw: str) -> int | None:
+    s = raw.strip()
+    while s.startswith("(") and s.endswith(")") and _match_close_paren(s, 0) == len(s) - 1:
+        s = s[1:-1].strip()
+    s = re.sub(r"[uUlL]+$", "", s)
+    if not s:
         return None
-    canonical = logical if isinstance(logical, str) else selected
-    table = (
-        _STOCK_C_RUNTIME_PRIMITIVE_DISPATCHES
-        if is_global
-        else _STOCK_C_INTERNAL_HELPER_DISPATCHES
-    )
-    dispatches = table.get((canonical, fn_name))
-    if dispatches is None:
+    try:
+        return int(s, 0)
+    except ValueError:
         return None
-    if obs.get("selected_source_is_canonical") is True or selected == canonical:
-        return dispatches
-    return None
+
+
+def _compiler_argv_enables_localized_font(argv: Sequence[str]) -> bool:
+    """Mirror `include/localized_font.h:8` from a compile unit's `-D`/`-U` flags.
+
+    Used ONLY as a fallback when no selected unit compiles `InitSpriteTextFont` itself
+    (e.g. focused single-file unit tests without `src/fontgrp.c`).
+    """
+    loc_font: bool | None = None
+    modern = False
+    locale_mask = 0
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = str(argv[i])
+        i += 1
+        if arg == "-D" and i < n:
+            spec = str(argv[i])
+            i += 1
+            is_undef = False
+        elif arg.startswith("-D"):
+            spec = arg[2:]
+            is_undef = False
+        elif arg == "-U" and i < n:
+            spec = str(argv[i])
+            i += 1
+            is_undef = True
+        elif arg.startswith("-U"):
+            spec = arg[2:]
+            is_undef = True
+        else:
+            continue
+        if is_undef:
+            name = spec.strip()
+            if name == "FE8_LOCALIZED_FONT_ENABLED":
+                loc_font = None
+            elif name == "MODERN":
+                modern = False
+            elif name == "FE8_EXPANSION_ENABLED_LOCALE_MASK":
+                locale_mask = 0
+            continue
+        if "=" in spec:
+            name, val = spec.split("=", 1)
+            name = name.strip()
+            parsed = _parse_c_int_macro_value(val)
+        else:
+            name = spec.strip()
+            parsed = 1
+        if name == "FE8_LOCALIZED_FONT_ENABLED":
+            loc_font = bool(parsed) if parsed is not None else True
+        elif name == "MODERN":
+            modern = True if parsed is None else bool(parsed)
+        elif name == "FE8_EXPANSION_ENABLED_LOCALE_MASK" and parsed is not None:
+            locale_mask = parsed
+    if loc_font is not None:
+        return loc_font
+    return bool(modern and (locale_mask & 0x7E) != 0)
+
+
+_MEMCPY_SLOT_READ_RE = re.compile(
+    r"^(?:__builtin_)?memcpy\s*\(\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)(?:\s*\+\s*(?:\([^()]+\)\s*)*(0[xX][0-9A-Fa-f]+|\d+))?\s*,\s*4\s*\)$"
+)
+_MEMCPY_SLOT_WRITE_RE = re.compile(
+    r"^(?:__builtin_)?memcpy\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)(?:\s*\+\s*(?:\([^()]+\)\s*)*(0[xX][0-9A-Fa-f]+|\d+))?\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*,\s*4\s*\)$"
+)
+_IRAM_REGION_OFFSET_RE = re.compile(
+    r"^&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?"
+    r"\(\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*-\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*\)$"
+)
+_IRAM_VAR_OFFSET_RE = re.compile(
+    r"^&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?([A-Za-z_]\w*)$"
+)
+_IRAM_REGION_COPY_RE = re.compile(
+    r"^(?:CpuSet|CpuFastSet)\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,"
+)
+_IRAM_OFFSET_COPY_RE = re.compile(
+    r"^(?:CpuSet|CpuFastSet)\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?([A-Za-z_]\w*)\s*,"
+)
+
+
+def _extract_local_fnptr_decls(
+    masked_block: str,
+) -> tuple[dict[str, str], dict[str, list[str]], set[str], set[int]]:
+    """Parse local function-pointer variable and `static` LUT declarations in `-fdump-tree-original`.
+
+    Returns `(static_arrays, scalar_inits, ambiguous_vars, decl_line_starts)` where:
+    - `static_arrays[name]` = brace initializer text `{ ... }` for `static ... (*...) name[...] = { ... };`
+    - `scalar_inits[name]` = deduplicated list of initializer RHS strings (empty list if uninitialized)
+    - `ambiguous_vars` = local fnptr names that are non-static arrays or redeclared incompatibly
+    - `decl_line_starts` = character offsets of parsed declaration lines
+    """
+    static_arrays: dict[str, str] = {}
+    scalar_inits: dict[str, list[str]] = {}
+    ambiguous: set[str] = set()
+    decl_line_starts: set[int] = set()
+    off = 0
+    for raw_line in masked_block.splitlines(keepends=True):
+        line_start = off
+        off += len(raw_line)
+        line = raw_line.rstrip("\r\n")
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith((";;", "# ", "typedef ")):
+            continue
+        star_idx = line.find("(*")
+        if star_idx < 0:
+            continue
+        before = line[:star_idx]
+        if _STMT_KW_BEFORE_FNPTR_RE.search(before) or not _DECL_BEFORE_FNPTR_RE.match(before):
+            continue
+        tag_close = _match_close_paren(line, star_idx)
+        if tag_close < 0:
+            continue
+        p_open = tag_close + 1
+        while p_open < len(line) and line[p_open].isspace():
+            p_open += 1
+        if p_open >= len(line) or line[p_open] != "(":
+            continue
+        p_close = _match_close_paren(line, p_open)
+        if p_close < 0:
+            continue
+        tail = line[p_close + 1 :].lstrip()
+        m_name = re.match(r"^(?:const\s+|volatile\s+)*([A-Za-z_]\w*)(.*)$", tail)
+        if not m_name:
+            continue
+        vname, rest = m_name.group(1), m_name.group(2).strip()
+        if vname in _C_KEYWORDS:
+            continue
+        decl_line_starts.add(line_start)
+        is_static = bool(re.match(r"^\s*static\b", line))
+        m_arr = re.match(r"^\[\s*\d*\s*\]\s*=\s*\{([^;{}]*)\}\s*;$", rest)
+        if m_arr:
+            if not is_static:
+                ambiguous.add(vname)
+                continue
+            init_body = m_arr.group(1).strip()
+            prev = static_arrays.get(vname)
+            if prev is not None and prev != init_body:
+                ambiguous.add(vname)
+            else:
+                static_arrays[vname] = init_body
+            continue
+        if rest.startswith("["):
+            ambiguous.add(vname)
+            continue
+        if rest == ";":
+            scalar_inits.setdefault(vname, [])
+            continue
+        m_init = re.match(r"^=\s*(.+);\s*$", rest)
+        if m_init:
+            rhs = m_init.group(1).strip()
+            bucket = scalar_inits.setdefault(vname, [])
+            if rhs not in bucket:
+                bucket.append(rhs)
+        else:
+            ambiguous.add(vname)
+    return static_arrays, scalar_inits, ambiguous, decl_line_starts
+
+
+def _resolve_static_fnptr_array(
+    vname: str,
+    init_body: str,
+    masked_block: str,
+    decl_line_starts: set[int],
+    local_var_names: set[str],
+) -> list[str] | None:
+    """Resolve a read-only local `static` function-pointer LUT to its exact target symbols."""
+    elems = [e.strip() for e in init_body.split(",") if e.strip()]
+    if not elems:
+        return None
+    targets: list[str] = []
+    for elem in elems:
+        cleaned = _strip_fnptr_casts(elem)
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if not m_sym:
+            return None
+        sym = m_sym.group(1)
+        if sym in _C_KEYWORDS or sym in local_var_names:
+            return None
+        if sym not in targets:
+            targets.append(sym)
+    # Verify `vname` is never mutated or address-escaped outside its declaration line(s).
+    pat = re.compile(rf"(?<![.\w>])\b{re.escape(vname)}\b")
+    for m in pat.finditer(masked_block):
+        ls = masked_block.rfind("\n", 0, m.start()) + 1
+        if ls in decl_line_starts or masked_block[ls : m.start()].lstrip().startswith((";;", "# ")):
+            continue
+        pre = masked_block[ls : m.start()].rstrip()
+        if pre.endswith(("&", "++", "--")):
+            return None
+        after = masked_block[m.end() :].lstrip()
+        if after.startswith("("):
+            continue
+        if after.startswith("["):
+            # Allow `vname[idx](...)` only when directly called and never mutated.
+            depth = 0
+            cpos = -1
+            for k in range(m.end(), len(masked_block)):
+                if masked_block[k] == "[":
+                    depth += 1
+                elif masked_block[k] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        cpos = k
+                        break
+            if cpos >= 0 and masked_block[cpos + 1 :].lstrip().startswith("("):
+                continue
+        return None
+    return targets
+
+
+def _resolve_local_fnptr_var(
+    vname: str,
+    init_rhss: Sequence[str],
+    masked_block: str,
+    decl_line_starts: set[int],
+    local_var_names: set[str],
+) -> tuple[list[str], list[list[Any]]] | None:
+    """Resolve all value sources for a local scalar function-pointer variable.
+
+    Returns `(direct_target_syms, dynamic_refs)` or `None` if any write/escape is unproven.
+    """
+    rhss: list[str] = list(init_rhss)
+    direct_syms: list[str] = []
+    dyn_refs: list[list[Any]] = []
+    saw_null = False
+    v_esc = re.escape(vname)
+    # Scan lines outside declarations for standalone assignments, compound mutations, and `&vname`.
+    off = 0
+    for raw_line in masked_block.splitlines(keepends=True):
+        ls = off
+        off += len(raw_line)
+        if ls in decl_line_starts:
+            continue
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith((";;", "# ")):
+            continue
+        if vname not in stripped:
+            continue
+        if re.search(
+            rf"(?:(?<![.\w>])\b{v_esc}\b\s*(?:[+\-*/%&|^]=|<<=|>>=|\+\+|--)|(?:\+\+|--)\s*\b{v_esc}\b)",
+            stripped,
+        ):
+            return None
+        # Require any assignment to `vname` to be a clean top-level `vname = rhs;` statement
+        # (reject nested assignments like `if ((vname = Evil) != 0B)` fail-closed).
+        if re.search(rf"(?<![=!<>.\w>])\b{v_esc}\s*=(?!=)", stripped):
+            m_top = re.fullmatch(rf"{v_esc}\s*=(?!=)\s*([^;]+);", stripped)
+            if not m_top:
+                return None
+            rhs_val = m_top.group(1).strip()
+            if rhs_val not in rhss:
+                rhss.append(rhs_val)
+        # Verify every `&vname` is strictly a standalone 4-byte memcpy read from `&Buf + ConstOff`.
+        if re.search(rf"&\s*(?:\(\s*)*\b{v_esc}\b", stripped):
+            if stripped.count(";") > 1:
+                return None
+            stmt = stripped.rstrip(";").strip()
+            mm = _MEMCPY_SLOT_READ_RE.match(stmt)
+            if mm is None or mm.group(1) != vname:
+                return None
+            buf_sym = mm.group(2)
+            off_val = int(mm.group(3), 0) if mm.group(3) else 0
+            if buf_sym in _C_KEYWORDS or buf_sym in local_var_names:
+                return None
+            ref = ["buf_slot", buf_sym, off_val]
+            if ref not in dyn_refs:
+                dyn_refs.append(ref)
+    for rhs in rhss:
+        cleaned = _strip_fnptr_casts(rhs)
+        if cleaned in _NULL_PTR_TOKENS:
+            saw_null = True
+            continue
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if m_sym:
+            sym = m_sym.group(1)
+            if sym in _C_KEYWORDS or sym in local_var_names:
+                return None
+            if sym not in direct_syms:
+                direct_syms.append(sym)
+            continue
+        m_call = re.match(r"^([A-Za-z_]\w*)\s*\(", cleaned)
+        if m_call and _match_close_paren(cleaned, m_call.end() - 1) == len(cleaned) - 1:
+            callee = m_call.group(1)
+            if callee in _C_KEYWORDS or callee in local_var_names:
+                return None
+            ref = ["ret_of", callee]
+            if ref not in dyn_refs:
+                dyn_refs.append(ref)
+            continue
+        return None
+    if not direct_syms and not dyn_refs and not saw_null:
+        return None
+    return direct_syms, dyn_refs
+
+
+def _analyze_unit_iram_and_global_fnptrs(
+    func_blocks_parsed: Sequence[tuple[str, str, set[str]]],
+    tu_defined_functions: frozenset[str],
+    local_def_fns: frozenset[str],
+    per_fn_local_fnptr_res: Mapping[str, Mapping[str, tuple[list[str], list[list[Any]]]]],
+    per_fn_fnptr_call_refs: Mapping[str, Sequence[Sequence[Any]]],
+    global_scalar_writes_by_fn: Sequence[tuple[str, str, str]],
+    global_scalar_mutated_or_escaped: set[str],
+    all_function_callees: set[str],
+) -> tuple[
+    dict[str, list[list[Any]]],
+    dict[str, list[list[Any]]],
+    dict[str, list[str]],
+    dict[str, list[list[Any]]],
+]:
+    """Compute unit-level function-pointer return targets, global fnptr writes, and IRAM buffer proofs.
+
+    Returns `(fnptr_return_targets, global_fnptr_writes, iram_clean_buffer_writers, iram_slot_targets)`
+    where `iram_clean_buffer_writers[buf]` lists static slot-writer helpers that must remain
+    non-address-taken in ELF for `buf` to qualify as clean.
+    """
+    fn_block_map: dict[str, tuple[str, set[str]]] = {
+        fn: (mb, lvars) for fn, mb, lvars in func_blocks_parsed
+    }
+    ret_of_targets_needed: set[str] = {
+        str(ref[1])
+        for refs in per_fn_fnptr_call_refs.values()
+        for ref in refs
+        if ref and ref[0] == "ret_of" and len(ref) >= 2
+    }
+
+    # 1. Function-pointer return targets (`ReadBoundedDecodeRamSlot`, etc.).
+    fnptr_return_targets: dict[str, list[list[Any]]] = {}
+    for fn, mb, lvars in func_blocks_parsed:
+        local_res = per_fn_local_fnptr_res.get(fn, {})
+        if not local_res and fn not in ret_of_targets_needed:
+            # Also capture simple `return FuncSym;` helpers returning a TU-defined function.
+            if not any(
+                m.group(1) in tu_defined_functions
+                for m in re.finditer(r"\breturn\s+(?:\([^;]*\)\s*)*&?\s*([A-Za-z_]\w*)\s*;", mb)
+            ):
+                continue
+        ret_exprs = [
+            m.group(1).strip()
+            for m in re.finditer(r"\breturn\b([^;]*);", mb)
+            if not mb[mb.rfind("\n", 0, m.start()) + 1 : m.start()].lstrip().startswith((";;", "# "))
+        ]
+        if not ret_exprs:
+            continue
+        out_refs: list[list[Any]] = []
+        valid = True
+        saw_null_ret = False
+        for rexpr in ret_exprs:
+            if not rexpr:
+                valid = False
+                break
+            cleaned = _strip_fnptr_casts(rexpr)
+            if cleaned in _NULL_PTR_TOKENS:
+                saw_null_ret = True
+                continue
+            if cleaned in local_res:
+                d_syms, d_refs = local_res[cleaned]
+                for s in d_syms:
+                    item = ["sym", s]
+                    if item not in out_refs:
+                        out_refs.append(item)
+                for r in d_refs:
+                    if r not in out_refs:
+                        out_refs.append(list(r))
+                continue
+            m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+            if m_sym:
+                sym = m_sym.group(1)
+                if sym in _C_KEYWORDS or sym in lvars:
+                    valid = False
+                    break
+                item = ["sym", sym]
+                if item not in out_refs:
+                    out_refs.append(item)
+                continue
+            m_call = re.match(r"^([A-Za-z_]\w*)\s*\(", cleaned)
+            if m_call and _match_close_paren(cleaned, m_call.end() - 1) == len(cleaned) - 1:
+                callee = m_call.group(1)
+                if callee in _C_KEYWORDS or callee in lvars:
+                    valid = False
+                    break
+                item = ["ret_of", callee]
+                if item not in out_refs:
+                    out_refs.append(item)
+                continue
+            valid = False
+            break
+        if valid and (out_refs or saw_null_ret):
+            fnptr_return_targets[fn] = out_refs
+
+    # 2. Per-function IRAM region copies (`CpuSet(&RegionStart, &Buf, ...)`).
+    fn_region_copies: dict[str, set[tuple[str, str]]] = {}
+    for fn, mb, lvars in func_blocks_parsed:
+        for raw_line in mb.splitlines():
+            stmt = raw_line.strip().rstrip(";").strip()
+            if not stmt or stmt.startswith((";;", "# ")):
+                continue
+            mc = _IRAM_REGION_COPY_RE.match(stmt)
+            if mc:
+                src_s, dst_b = mc.group(1), mc.group(2)
+                if src_s not in lvars and dst_b not in lvars:
+                    fn_region_copies.setdefault(fn, set()).add((dst_b, src_s))
+
+    # 3. Proven global function-pointer writes (`gUnk_67 = ...`, `DecodeStringRAMFunc = ...`, etc.).
+    cand_global_writes: dict[str, list[list[Any]]] = {}
+    unproven_global_writes: set[str] = set(global_scalar_mutated_or_escaped)
+    for caller_fn, gname, rhs in global_scalar_writes_by_fn:
+        if gname in unproven_global_writes:
+            continue
+        _mb, lvars = fn_block_map.get(caller_fn, ("", set()))
+        cleaned = _strip_fnptr_casts(rhs)
+        if cleaned in _NULL_PTR_TOKENS:
+            cand_global_writes.setdefault(gname, [])
+            continue
+        m_iram = _IRAM_REGION_OFFSET_RE.match(cleaned)
+        if m_iram:
+            buf_s, target_s, region_s = m_iram.group(1), m_iram.group(2), m_iram.group(3)
+            if (
+                buf_s not in lvars
+                and target_s not in lvars
+                and region_s not in lvars
+                and buf_s not in _C_KEYWORDS
+                and target_s not in _C_KEYWORDS
+                and region_s not in _C_KEYWORDS
+                and (buf_s, region_s) in fn_region_copies.get(caller_fn, ())
+                and (region_s == target_s or region_s == "ARMCodeToCopy_Start")
+            ):
+                item = ["iram_sym", buf_s, target_s]
+                bucket = cand_global_writes.setdefault(gname, [])
+                if item not in bucket:
+                    bucket.append(item)
+                continue
+            unproven_global_writes.add(gname)
+            continue
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if m_sym:
+            sym = m_sym.group(1)
+            if sym not in _C_KEYWORDS and sym not in lvars and (
+                sym in tu_defined_functions
+                or "(*" in rhs
+                or gname in all_function_callees
+                or gname in cand_global_writes
+            ):
+                item = ["sym", sym]
+                bucket = cand_global_writes.setdefault(gname, [])
+                if item not in bucket:
+                    bucket.append(item)
+                continue
+        unproven_global_writes.add(gname)
+
+    global_fnptr_writes: dict[str, list[list[Any]]] = {
+        gname: entries
+        for gname, entries in cand_global_writes.items()
+        if gname not in unproven_global_writes and entries
+    }
+
+    # 4. IRAM code buffer cleanliness & slot targets (`gUnk_68`, slot 2556 -> `DecodeStringBoundedCore`).
+    candidate_buffers: set[str] = set()
+    for refs in (*per_fn_fnptr_call_refs.values(), *fnptr_return_targets.values()):
+        for r in refs:
+            if r and r[0] == "buf_slot" and len(r) >= 3:
+                candidate_buffers.add(str(r[1]))
+    for entries in global_fnptr_writes.values():
+        for e in entries:
+            if e and e[0] == "iram_sym" and len(e) >= 3:
+                candidate_buffers.add(str(e[1]))
+
+    iram_clean_buffer_writers: dict[str, list[str]] = {}
+    iram_slot_targets: dict[str, list[list[Any]]] = {}
+    for buf in sorted(candidate_buffers):
+        buf_pat = re.compile(rf"(?<![.\w>])\b{re.escape(buf)}\b")
+        # Identify private static slot-writer helpers `W(fn)` for `buf`.
+        slot_writers: dict[str, tuple[int, str]] = {}
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn not in local_def_fns or not buf_pat.search(mb):
+                continue
+            stmts = [
+                ln.strip().rstrip(";").strip()
+                for ln in mb.splitlines()[1:]
+                if ln.strip()
+                and not ln.lstrip().startswith((";;", "# ", "{", "}"))
+            ]
+            if len(stmts) == 1:
+                mw = _MEMCPY_SLOT_WRITE_RE.match(stmts[0])
+                if mw and mw.group(1) == buf and mw.group(3) in lvars:
+                    off_v = int(mw.group(2), 0) if mw.group(2) else 0
+                    slot_writers[fn] = (off_v, mw.group(3))
+
+        buf_clean = True
+        copied_at_var: dict[tuple[str, str], set[str]] = {}
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn in slot_writers or not buf_pat.search(mb):
+                continue
+            for raw_line in mb.splitlines():
+                stmt = raw_line.strip().rstrip(";").strip()
+                if not stmt or stmt.startswith((";;", "# ", "{", "}")):
+                    continue
+                moc = _IRAM_OFFSET_COPY_RE.match(stmt)
+                if moc and moc.group(2) == buf:
+                    src_fn, off_var = moc.group(1), moc.group(3)
+                    if src_fn not in _C_KEYWORDS and src_fn not in lvars and off_var in lvars:
+                        copied_at_var.setdefault((fn, off_var), set()).add(src_fn)
+
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn in slot_writers:
+                continue
+            if buf_pat.search(mb):
+                for raw_line in mb.splitlines():
+                    stmt = raw_line.strip().rstrip(";").strip()
+                    if not stmt or stmt.startswith((";;", "# ", "{", "}")) or not buf_pat.search(stmt):
+                        continue
+                    mr = _MEMCPY_SLOT_READ_RE.match(stmt)
+                    if mr and mr.group(2) == buf and mr.group(1) in lvars:
+                        continue
+                    mrc = _IRAM_REGION_COPY_RE.match(stmt)
+                    if mrc and mrc.group(2) == buf and mrc.group(1) == "ARMCodeToCopy_Start":
+                        continue
+                    moc = _IRAM_OFFSET_COPY_RE.match(stmt)
+                    if moc and moc.group(2) == buf and moc.group(1) not in lvars and moc.group(3) in lvars:
+                        continue
+                    # Direct assignment to a verified global fnptr `G = ... &buf + ...`.
+                    m_ga = re.match(r"^([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$", stmt)
+                    if m_ga and m_ga.group(1) in global_fnptr_writes and m_ga.group(1) not in lvars:
+                        continue
+                    # Call to a verified slot-writer helper `W(arg)`.
+                    m_wc = re.match(r"^([A-Za-z_]\w*)\s*\((.*)\)$", stmt)
+                    if m_wc and m_wc.group(1) in slot_writers:
+                        continue
+                    buf_clean = False
+                    break
+            if not buf_clean:
+                break
+            # Inspect EVERY call to any slot_writer helper (including `W(0B)` or `W(EvilFn)`).
+            for w_fn, (w_off, _w_param) in slot_writers.items():
+                for wm in re.finditer(rf"(?<![.\w>])\b{re.escape(w_fn)}\s*\(", mb):
+                    ls = mb.rfind("\n", 0, wm.start()) + 1
+                    if mb[ls : wm.start()].lstrip().startswith((";;", "# ")):
+                        continue
+                    w_close = _match_close_paren(mb, wm.end() - 1)
+                    if w_close < 0:
+                        buf_clean = False
+                        break
+                    arg_txt = _strip_fnptr_casts(mb[wm.end() : w_close])
+                    slot_key = f"{buf}:{w_off}"
+                    if arg_txt in _NULL_PTR_TOKENS:
+                        continue
+                    m_vo = _IRAM_VAR_OFFSET_RE.match(arg_txt)
+                    if m_vo and m_vo.group(1) == buf:
+                        off_var = m_vo.group(2)
+                        copied_srcs = copied_at_var.get((fn, off_var))
+                        if not copied_srcs:
+                            buf_clean = False
+                            break
+                        bucket = iram_slot_targets.setdefault(slot_key, [])
+                        for src_fn in sorted(copied_srcs):
+                            item = ["sym", src_fn]
+                            if item not in bucket:
+                                bucket.append(item)
+                        continue
+                    m_psym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", arg_txt)
+                    if m_psym and m_psym.group(1) not in _C_KEYWORDS and m_psym.group(1) not in lvars:
+                        bucket = iram_slot_targets.setdefault(slot_key, [])
+                        item = ["sym", m_psym.group(1)]
+                        if item not in bucket:
+                            bucket.append(item)
+                        continue
+                    buf_clean = False
+                    break
+                if not buf_clean:
+                    break
+            if not buf_clean:
+                break
+        if buf_clean:
+            iram_clean_buffer_writers[buf] = sorted(slot_writers)
+
+    return fnptr_return_targets, global_fnptr_writes, iram_clean_buffer_writers, iram_slot_targets
+
+
 _QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b")
 _EVENT_SLOTS_REF_RE = re.compile(
     r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
@@ -243,16 +903,15 @@ def _is_lvalue_prefix(prefix: str) -> bool:
 
 def _classify_event_slot_mutations(
     masked_block: str,
-) -> tuple[bool, bool, bool, bool, bool, bool, bool]:
+) -> tuple[bool, bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
-    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c,
-    has_indirect, direct_mutates_queue, direct_mutates_slot_c).
+    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c, has_indirect).
     Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`, `flag && gEventSlots[12]`,
     `mask & gEventSlots[12]`) are NOT treated as writes; any store, increment/decrement,
     or unary address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`) is classified conservatively.
     """
-    has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
+    has_indirect = _has_unproven_indirect_call(masked_block)
     direct_mut_queue = bool(_QUEUE_API_RE.search(masked_block))
     has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
     mut_raw_slot_c = False
@@ -310,8 +969,6 @@ def _classify_event_slot_mutations(
         mut_raw_slot_c,
         uncond_slot_c,
         has_indirect,
-        direct_mut_queue,
-        direct_mut_slot_c,
     )
 _CALLBACK_TABLE_DISPATCH_RE = re.compile(
     r"\b(StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
@@ -7102,6 +7759,7 @@ def _parse_tree_original(
     logical_source: str | None = None,
     static_defined_symbols: frozenset[str] | set[str] | None = None,
     external_var_names: frozenset[str] | set[str] | None = None,
+    default_sprite_font_resets_system: bool = False,
 ) -> tuple[Any, ...]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -7117,18 +7775,22 @@ def _parse_tree_original(
     event_slot_c_calls: list[dict[str, Any]] = []
     defined_functions: list[str] = []
     function_calls: dict[str, list[str]] = {}
+    fnptr_call_refs: dict[str, list[list[Any]]] = {}
     queue_mutating_functions: set[str] = set()
     slot_c_mutating_functions: set[str] = set()
     raw_slot_c_mutating_functions: set[str] = set()
-    direct_queue_mutating_functions: set[str] = set()
-    direct_slot_c_mutating_functions: set[str] = set()
     unconditional_slot_c_functions: set[str] = set()
     indirect_call_functions: set[str] = set()
     callback_table_refs: dict[str, list[tuple[str, str]]] = {}
     message_getters: dict[str, dict[str, Any]] = {}
     getter_call_refs: list[dict[str, Any]] = []
     func_font_summaries: dict[str, dict[str, Any]] = {}
+    font_initializer_behaviors: dict[str, str] = {}
     func_cg_summaries: dict[str, dict[str, Any]] = {}
+    func_blocks_parsed: list[tuple[str, str, set[str]]] = []
+    per_fn_local_fnptr_res: dict[str, dict[str, tuple[list[str], list[list[Any]]]]] = {}
+    global_scalar_writes_by_fn: list[tuple[str, str, str]] = []
+    global_scalar_mutated_or_escaped: set[str] = set()
     get_item_data_tables: list[dict[str, Any]] = []
     get_item_data_unresolved = False
     cache_overwrite_helper_calls: list[dict[str, Any]] = []
@@ -7468,7 +8130,7 @@ def _parse_tree_original(
             ):
                 tf_fn = tf_m.group(1)
                 tf_args = _split_top_level(_fb[tf_open + 1 : tf_close], ",")
-                if tf_fn in ("InitTextFont", "InitSpriteTextFont"):
+                if tf_fn == "InitTextFont":
                     fk = (
                         "__default__"
                         if (not tf_args or _tu_is_null(tf_args[0]))
@@ -7476,6 +8138,13 @@ def _parse_tree_original(
                     )
                     _tu_cur_font = fk
                     tu_font_styles.setdefault(fk, set()).add("system")
+                elif tf_fn == "InitSpriteTextFont":
+                    fk = (
+                        "__default__"
+                        if (not tf_args or _tu_is_null(tf_args[0]))
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
+                    _tu_cur_font = fk
                 elif tf_fn == "ResetText":
                     _tu_cur_font = "__default__"
                     tu_font_styles.setdefault("__default__", set()).add("system")
@@ -7491,12 +8160,18 @@ def _parse_tree_original(
                     tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
                 elif tf_fn == "SetTextFontGlyphs" and tf_args:
                     gv = _tu_parse_int(tf_args[0])
-                    if gv == 1:
-                        tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
-                    elif gv == 0:
+                    if gv == 0:
                         tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                    elif gv is not None:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
                     else:
                         tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
+
+    tu_defined_functions: frozenset[str] = frozenset(
+        fm.group(1)
+        for _fb0 in func_blocks[1:]
+        if (fm := re.match(r"([A-Za-z_]\w*)", _fb0.split("\n", 1)[0])) is not None
+    )
 
     for block in func_blocks[1:]:
         _prev_local_fields_len = len(local_fields)
@@ -7524,8 +8199,6 @@ def _parse_tree_original(
                 mut_raw_sc,
                 uncond_sc,
                 has_ind,
-                direct_mut_q,
-                direct_mut_sc,
             ) = _classify_event_slot_mutations(masked_block)
             if mut_q:
                 queue_mutating_functions.add(caller_fn)
@@ -7533,10 +8206,6 @@ def _parse_tree_original(
                 slot_c_mutating_functions.add(caller_fn)
             if mut_raw_sc:
                 raw_slot_c_mutating_functions.add(caller_fn)
-            if direct_mut_q:
-                direct_queue_mutating_functions.add(caller_fn)
-            if direct_mut_sc:
-                direct_slot_c_mutating_functions.add(caller_fn)
             if uncond_sc:
                 unconditional_slot_c_functions.add(caller_fn)
             if has_ind:
@@ -7808,8 +8477,8 @@ def _parse_tree_original(
                                     _record_local_var_binding(s_span, vname, offset)
             offset += len(raw_line)
 
-        def _is_callee_shadowed(pos: int, name: str) -> bool:
-            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+        def _is_local_var_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter or local variable."""
             for enc in _enclosing_scopes(scopes, pos):
                 ext_pos = scope_extern_func_decls.get((enc, name))
                 var_pos = scope_var_decl_pos.get((enc, name))
@@ -7821,11 +8490,13 @@ def _parse_tree_original(
                     return True
                 if ext_active and var_active:
                     return var_pos > ext_pos
-            if (default_scope, name) in scope_var_decl_pos:
+            return (default_scope, name) in scope_var_decl_pos
+
+        def _is_callee_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+            if _is_local_var_shadowed(pos, name):
                 return True
-            if name in file_scope_vars:
-                return True
-            return False
+            return name in file_scope_vars
 
         def _resolve_ident_key(pos: int, name: str) -> tuple[tuple[int, int], str]:
             """Resolve variable `name` at `pos` to its innermost enclosing lexical declaration scope (4924688618)."""
@@ -9862,6 +10533,98 @@ def _parse_tree_original(
         ):
             if _m_vn not in ident_decl_scopes and _m_vn not in _C_KEYWORDS:
                 unresolved_local_arrays.add(f"<scalar_global>::{_m_vn}")
+                global_scalar_mutated_or_escaped.add(_m_vn)
+
+        if caller_fn != "<anon>":
+            for _sap, (_ssc, _svname), _srhs in scalar_assign_stmts:
+                if _svname not in ident_decl_scopes and _svname not in _C_KEYWORDS:
+                    global_scalar_writes_by_fn.append((caller_fn, _svname, _srhs))
+            # Resolve local function-pointer variables & static LUT dispatches (e.g.
+            # `Decompress`'s `func_lut`, `CallARM_DecompTextBounded`'s `ramFn`) directly
+            # from the selected compiled AST rather than exempting wrappers by pathname.
+            _fp_static_arrs, _fp_scalar_inits, _fp_ambig, _fp_decl_lines = (
+                _extract_local_fnptr_decls(masked_block)
+            )
+            _fn_params = set((func_param_names or {}).get(caller_fn, ()))
+            _all_local_names = (
+                set(ident_decl_scopes)
+                | _fn_params
+                | set(_fp_static_arrs)
+                | set(_fp_scalar_inits)
+                | _fp_ambig
+                | {vn for (_sc, vn) in scope_var_decl_pos}
+            )
+            func_blocks_parsed.append((caller_fn, masked_block, _all_local_names))
+            _resolved_static_arrs: dict[str, list[str]] = {}
+            for _aname, _abody in _fp_static_arrs.items():
+                if _aname in _fp_ambig or _aname in _fn_params:
+                    continue
+                _atargets = _resolve_static_fnptr_array(
+                    _aname, _abody, masked_block, _fp_decl_lines, _all_local_names
+                )
+                if _atargets is not None:
+                    _resolved_static_arrs[_aname] = _atargets
+            _resolved_local_fnptrs: dict[str, tuple[list[str], list[list[Any]]]] = {}
+            for _vname, _vinits in _fp_scalar_inits.items():
+                if _vname in _fp_ambig or _vname in _fn_params:
+                    continue
+                _vres = _resolve_local_fnptr_var(
+                    _vname, _vinits, masked_block, _fp_decl_lines, _all_local_names
+                )
+                if _vres is not None:
+                    _resolved_local_fnptrs[_vname] = _vres
+            if _resolved_local_fnptrs:
+                per_fn_local_fnptr_res[caller_fn] = _resolved_local_fnptrs
+
+            _refined_callees: set[str] = set()
+            _refined_fnptr_refs: list[list[Any]] = []
+            _unresolved_local_fnptr_call = False
+            for _cm in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\s*\(", masked_block):
+                _cname = _cm.group(1)
+                if _cname in _C_CALL_KEYWORDS or _cname == caller_fn:
+                    continue
+                _cls = masked_block.rfind("\n", 0, _cm.start()) + 1
+                _cpre = masked_block[_cls : _cm.start()]
+                if (_cls in _fp_decl_lines and "=" not in _cpre) or _cpre.lstrip().startswith((";;", "# ")):
+                    continue
+                _is_loc = (
+                    _is_local_var_shadowed(_cm.start(), _cname)
+                    or _cname in _fp_static_arrs
+                    or _cname in _fp_scalar_inits
+                    or _cname in _fp_ambig
+                )
+                if _is_loc:
+                    if _cname in _resolved_static_arrs:
+                        for _ts in _resolved_static_arrs[_cname]:
+                            if _ts != caller_fn:
+                                _refined_callees.add(_ts)
+                    elif _cname in _resolved_local_fnptrs:
+                        _dsyms, _drefs = _resolved_local_fnptrs[_cname]
+                        for _ts in _dsyms:
+                            if _ts != caller_fn:
+                                _refined_callees.add(_ts)
+                        for _dr in _drefs:
+                            if _dr not in _refined_fnptr_refs:
+                                _refined_fnptr_refs.append(list(_dr))
+                    else:
+                        _unresolved_local_fnptr_call = True
+                elif _cname in file_scope_vars and _cname not in tu_defined_functions:
+                    _gref = ["global_fnptr", _cname]
+                    if _gref not in _refined_fnptr_refs:
+                        _refined_fnptr_refs.append(_gref)
+                else:
+                    _refined_callees.add(_cname)
+            if _refined_callees:
+                function_calls[caller_fn] = sorted(_refined_callees)
+            elif caller_fn in function_calls:
+                del function_calls[caller_fn]
+            if _refined_fnptr_refs:
+                fnptr_call_refs[caller_fn] = _refined_fnptr_refs
+            if _unresolved_local_fnptr_call:
+                indirect_call_functions.add(caller_fn)
+                queue_mutating_functions.add(caller_fn)
+                slot_c_mutating_functions.add(caller_fn)
+                unconditional_slot_c_functions.discard(caller_fn)
 
         # Pre-compute per-Text-handle tile-width allocations (`InitText` / `InitTextDb`)
         # and cursor advances (`Text_SetCursor` / `Text_Skip`) plus enclosing renderer call spans
@@ -10843,6 +11606,7 @@ def _parse_tree_original(
         text_cursor_events: list[tuple[int, str, str, int | None, str | None, bool]] = []
         text_glyph_style_events: list[tuple[int, str]] = []
         font_obj_style_events: list[tuple[int, str, str]] = []
+        font_obj_style_events_localized: list[tuple[int, str, str]] = []
         font_switch_away_positions: list[int] = []
         _fn_font_local_pos, _fn_font_ext_pos = _collect_font_var_scopes(
             block, masked_block, caller_fn, scopes
@@ -10903,7 +11667,7 @@ def _parse_tree_original(
                 _default_font_modified = True
                 text_glyph_style_events.append((th_m.start(), "system"))
                 continue
-            if th_fn in ("InitTextFont", "InitSpriteTextFont"):
+            if th_fn == "InitTextFont":
                 fk = (
                     "__default__"
                     if (not th_args or _is_null_text_handle(th_args[0]))
@@ -10919,6 +11683,47 @@ def _parse_tree_original(
                     font_switch_away_positions.append(th_m.start())
                     font_obj_style_events.append((th_m.start(), fk, "system"))
                 text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "InitSpriteTextFont":
+                # In src/fontgrp.c:1279-1291, InitSpriteTextFont calls SetTextFont(font)
+                # unconditionally and only calls SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM) under
+                # FE8_LOCALIZED_FONT_ENABLED; native-English builds preserve font->glyphs.
+                fk = (
+                    "__default__"
+                    if (not th_args or _is_null_text_handle(th_args[0]))
+                    else _fn_qualify_font(th_args[0], th_m.start())
+                )
+                _cur_font_obj = fk
+                if fk == "__default__":
+                    if not _default_font_modified and _nondefault_font_seen:
+                        pres_spec = f"restore_default:{_first_nondefault_switch_pos}"
+                    else:
+                        def_styles = tu_font_styles.get("__default__", {"system"})
+                        pres_spec = (
+                            "talk"
+                            if def_styles == {"talk"}
+                            else ("system" if def_styles <= {"system"} else "both")
+                        )
+                    text_glyph_style_events.append(
+                        (th_m.start(), f"sprite_init_default:{pres_spec}")
+                    )
+                else:
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
+                    font_obj_style_events_localized.append((th_m.start(), fk, "system"))
+                    f_styles = tu_font_styles.get(fk)
+                    fb_kind = (
+                        "unwritten"
+                        if not f_styles
+                        else (
+                            "system"
+                            if f_styles == {"system"}
+                            else ("talk" if f_styles == {"talk"} else "both")
+                        )
+                    )
+                    text_glyph_style_events.append((th_m.start(), f"sprite_init:{fk}:{fb_kind}"))
                 continue
             if th_fn == "SetTextFont":
                 if not th_args:
@@ -10950,9 +11755,13 @@ def _parse_tree_original(
                     font_switch_away_positions.append(th_m.start())
                     f_styles = tu_font_styles.get(fk)
                     fb_kind = (
-                        "system"
-                        if f_styles == {"system"}
-                        else ("talk" if f_styles == {"talk"} else "both")
+                        "unwritten"
+                        if not f_styles
+                        else (
+                            "system"
+                            if f_styles == {"system"}
+                            else ("talk" if f_styles == {"talk"} else "both")
+                        )
                     )
                     text_glyph_style_events.append((th_m.start(), f"font_obj:{fk}:{fb_kind}"))
                 continue
@@ -10960,7 +11769,7 @@ def _parse_tree_original(
                 continue
             if th_fn == "SetTextFontGlyphs":
                 gval = _parse_int_lit_simple(th_args[0])
-                gk = "talk" if gval == 1 else ("system" if gval == 0 else "both")
+                gk = "system" if gval == 0 else ("talk" if gval is not None else "both")
                 if _cur_font_obj == "__default__":
                     _default_font_modified = True
                 elif _cur_font_obj != "__unknown__":
@@ -11647,6 +12456,36 @@ def _parse_tree_original(
         _UNKNOWN_TEXT_ALLOC_SENTINEL = -3000000
         _STRLEN_SIZED_SENTINEL = -4000000
 
+        def _intra_dominating_font_obj_style(fk: str, at_pos: int) -> str | None:
+            """Return `fk`'s exact intra-procedural glyph style reaching `at_pos` if dominated by a
+            local write with no intervening helper call or loop back-edge; otherwise `None`."""
+            ld_p = -1
+            ld_k: str | None = None
+            for op, ofk, ok in font_obj_style_events:
+                if ofk == fk and op < at_pos and _event_dominates(op, at_pos) and op > ld_p:
+                    ld_p = op
+                    ld_k = ok
+            if ld_p < 0 or ld_k is None:
+                return None
+            for fpos, _fnm in potential_font_helper_calls:
+                if ld_p < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
+                    return None
+            for ls, le in loop_intervals:
+                if ls <= at_pos <= le and ld_p < ls:
+                    return None
+            styles_loc: set[str] = {"system", "talk"} if ld_k == "both" else {ld_k}
+            for op, ofk, ok in font_obj_style_events:
+                if ofk == fk and ld_p < op < at_pos and not _is_disjoint_if_else(op, at_pos):
+                    if ok == "both":
+                        styles_loc.update(("system", "talk"))
+                    else:
+                        styles_loc.add(ok)
+            if styles_loc == {"system"}:
+                return "system"
+            if styles_loc == {"talk"}:
+                return "talk"
+            return "both"
+
         def _reaching_glyph_styles(enc_pos: int) -> tuple[str, ...]:
             styles: set[str] = {"system"}
             for gpos, gkind in text_glyph_style_events:
@@ -11655,8 +12494,31 @@ def _parse_tree_original(
                 if _is_disjoint_if_else(gpos, enc_pos):
                     continue
                 eff_gk = gkind
-                if eff_gk.startswith("font_obj:"):
-                    eff_gk = eff_gk.rsplit(":", 1)[1]
+                if eff_gk.startswith("sprite_init_default:"):
+                    if default_sprite_font_resets_system:
+                        eff_gk = "system"
+                    else:
+                        ps = eff_gk[len("sprite_init_default:") :]
+                        eff_gk = "system" if ps.startswith("restore_default:") else ps
+                elif eff_gk.startswith("sprite_init:"):
+                    if default_sprite_font_resets_system:
+                        eff_gk = "system"
+                    else:
+                        _si_fk, _si_fb = eff_gk[len("sprite_init:") :].rsplit(":", 1)
+                        _si_loc = _intra_dominating_font_obj_style(_si_fk, gpos)
+                        eff_gk = (
+                            _si_loc
+                            if _si_loc is not None
+                            else ("both" if _si_fb == "unwritten" else _si_fb)
+                        )
+                elif eff_gk.startswith("font_obj:"):
+                    _fo_fk, _fo_fb = eff_gk[len("font_obj:") :].rsplit(":", 1)
+                    _fo_loc = _intra_dominating_font_obj_style(_fo_fk, gpos)
+                    eff_gk = (
+                        _fo_loc
+                        if _fo_loc is not None
+                        else ("both" if _fo_fb == "unwritten" else _fo_fb)
+                    )
                 elif eff_gk.startswith("restore_default:"):
                     eff_gk = "system"
                 if eff_gk == "both":
@@ -12213,6 +13075,8 @@ def _parse_tree_original(
             base_inherits = last_dom_pos == -1
             base_styles: list[str] = []
             base_font_obj: list[str] | None = None
+            base_sprite_init: list[Any] | None = None
+            base_sprite_init_default: str | None = None
             raw_steps: list[tuple[int, int, list[Any]]] = []
 
             if last_dom_kind is not None and last_dom_kind.startswith("restore_default:"):
@@ -12229,19 +13093,62 @@ def _parse_tree_original(
                 else:
                     def_s = tu_font_styles.get("__default__", {"system"})
                     base_styles = sorted(def_s) if def_s else ["system"]
+            elif last_dom_kind is not None and last_dom_kind.startswith("sprite_init_default:"):
+                _ps = last_dom_kind[len("sprite_init_default:") :]
+                if _ps.startswith("restore_default:"):
+                    sw_pos = int(_ps.split(":", 1)[1])
+                    if _event_dominates(sw_pos, last_dom_pos):
+                        base_sprite_init_default = "restore_entry"
+                    else:
+                        def_s = tu_font_styles.get("__default__", {"system"})
+                        base_sprite_init_default = (
+                            "talk"
+                            if def_s == {"talk"}
+                            else ("system" if def_s <= {"system"} else "both")
+                        )
+                else:
+                    base_sprite_init_default = _ps
+            elif last_dom_kind is not None and last_dom_kind.startswith("sprite_init:"):
+                _si_rest = last_dom_kind[len("sprite_init:") :]
+                _si_fk, _si_fb = _si_rest.rsplit(":", 1)
+                _si_loc = _intra_dominating_font_obj_style(_si_fk, last_dom_pos)
+                if _si_loc is not None:
+                    base_sprite_init = [_si_fk, _si_loc, True]
+                else:
+                    base_sprite_init = [_si_fk, _si_fb, False]
             elif last_dom_kind is not None and last_dom_kind.startswith("font_obj:"):
                 _fo_rest = last_dom_kind[len("font_obj:") :]
                 _fo_fk, _fo_fb = _fo_rest.rsplit(":", 1)
-                base_font_obj = [_fo_fk, _fo_fb]
+                _fo_loc = _intra_dominating_font_obj_style(_fo_fk, last_dom_pos)
+                if _fo_loc is not None:
+                    base_styles = ["system", "talk"] if _fo_loc == "both" else [_fo_loc]
+                else:
+                    base_font_obj = [_fo_fk, _fo_fb]
             elif last_dom_kind == "both":
                 base_styles = ["system", "talk"]
             elif last_dom_kind is not None:
                 base_styles = [last_dom_kind]
 
-            def _direct_step_for(gk_val: str) -> list[Any]:
+            def _direct_step_for(gk_val: str, g_at: int) -> list[Any]:
+                if gk_val.startswith("sprite_init_default:"):
+                    _ps = gk_val[len("sprite_init_default:") :]
+                    return [
+                        "sprite_init_default",
+                        "restore_entry" if _ps.startswith("restore_default:") else _ps,
+                    ]
+                if gk_val.startswith("sprite_init:"):
+                    _rest = gk_val[len("sprite_init:") :]
+                    _fk_i, _fb_i = _rest.rsplit(":", 1)
+                    _loc_i = _intra_dominating_font_obj_style(_fk_i, g_at)
+                    if _loc_i is not None:
+                        return ["sprite_init", _fk_i, _loc_i, True]
+                    return ["sprite_init", _fk_i, _fb_i, False]
                 if gk_val.startswith("font_obj:"):
                     _rest = gk_val[len("font_obj:") :]
                     _fk_i, _fb_i = _rest.rsplit(":", 1)
+                    _loc_i = _intra_dominating_font_obj_style(_fk_i, g_at)
+                    if _loc_i is not None:
+                        return ["direct", _loc_i]
                     return ["font_obj", _fk_i, _fb_i]
                 if gk_val.startswith("restore_default:"):
                     return ["restore_entry"]
@@ -12249,7 +13156,7 @@ def _parse_tree_original(
 
             for gpos, gkind in text_glyph_style_events:
                 if last_dom_pos < gpos < at_pos and not _is_disjoint_if_else(gpos, at_pos):
-                    raw_steps.append((gpos, 0, _direct_step_for(gkind)))
+                    raw_steps.append((gpos, 0, _direct_step_for(gkind, gpos)))
             for fpos, fnm in potential_font_helper_calls:
                 if fnm == "<indirect>":
                     continue
@@ -12261,7 +13168,7 @@ def _parse_tree_original(
                 if ls <= at_pos <= le and last_dom_pos < ls:
                     for gpos, gkind in text_glyph_style_events:
                         if at_pos < gpos <= le:
-                            raw_steps.append((ls, -2, _direct_step_for(gkind)))
+                            raw_steps.append((ls, -2, _direct_step_for(gkind, gpos)))
                     for fpos, fnm in potential_font_helper_calls:
                         if fnm == "<indirect>":
                             continue
@@ -12278,6 +13185,10 @@ def _parse_tree_original(
                 tl["base_styles"] = base_styles
             if base_font_obj is not None:
                 tl["base_font_obj"] = base_font_obj
+            if base_sprite_init is not None:
+                tl["base_sprite_init"] = base_sprite_init
+            if base_sprite_init_default is not None:
+                tl["base_sprite_init_default"] = base_sprite_init_default
             if steps:
                 tl["steps"] = steps
             return tl
@@ -12304,15 +13215,19 @@ def _parse_tree_original(
             _etl = _font_timeline_at(_ep)
             if _etl not in _exit_timelines:
                 _exit_timelines.append(_etl)
-        _font_obj_exits: dict[str, list[str]] = {}
-        if font_obj_style_events:
-            _touched_fobjs = sorted({fk_o for _, fk_o, _ in font_obj_style_events})
-            for _fk_o in _touched_fobjs:
+
+        def _compute_font_obj_exits(
+            events_src: Sequence[tuple[int, str, str]],
+        ) -> dict[str, list[str]]:
+            out_ex: dict[str, list[str]] = {}
+            if not events_src:
+                return out_ex
+            for _fk_o in sorted({fk_o for _, fk_o, _ in events_src}):
                 _fobj_styles: set[str] = set()
                 for _ep in _font_exit_positions:
                     _ld_p = -1
                     _ld_k: str | None = None
-                    for _op, _ofk, _ok in font_obj_style_events:
+                    for _op, _ofk, _ok in events_src:
                         if _ofk == _fk_o and _op < _ep and _event_dominates(_op, _ep) and _op > _ld_p:
                             _ld_p = _op
                             _ld_k = _ok
@@ -12322,14 +13237,24 @@ def _parse_tree_original(
                         _fobj_styles.update(("system", "talk"))
                     elif _ld_k is not None:
                         _fobj_styles.add(_ld_k)
-                    for _op, _ofk, _ok in font_obj_style_events:
+                    for _op, _ofk, _ok in events_src:
                         if _ofk == _fk_o and _ld_p < _op < _ep and not _is_disjoint_if_else(_op, _ep):
                             if _ok == "both":
                                 _fobj_styles.update(("system", "talk"))
                             else:
                                 _fobj_styles.add(_ok)
                 if _fobj_styles:
-                    _font_obj_exits[_fk_o] = sorted(_fobj_styles)
+                    out_ex[_fk_o] = sorted(_fobj_styles)
+            return out_ex
+
+        _font_obj_exits = _compute_font_obj_exits(font_obj_style_events)
+        _font_obj_exits_localized = (
+            _compute_font_obj_exits(
+                sorted((*font_obj_style_events, *font_obj_style_events_localized))
+            )
+            if font_obj_style_events_localized
+            else {}
+        )
         _fn_call_edges: list[dict[str, Any]] = []
         for _fpos, _fnm in potential_font_helper_calls:
             if _fnm == "<indirect>":
@@ -12346,7 +13271,72 @@ def _parse_tree_original(
         }
         if _font_obj_exits:
             _fsum_rec["font_obj_exits"] = _font_obj_exits
+        if _font_obj_exits_localized and _font_obj_exits_localized != _font_obj_exits:
+            _fsum_rec["font_obj_exits_localized"] = _font_obj_exits_localized
         func_font_summaries[caller_fn] = _fsum_rec
+
+        # Observe actual compiled glyph-reset behavior of font initializers (InitSpriteTextFont
+        # and InitTextFont) directly from the selected definition so native-English builds
+        # preserve font->glyphs across InitSpriteTextFont while FE8_LOCALIZED_FONT_ENABLED
+        # resets to System (finding 4942330205).
+        if caller_fn in ("InitSpriteTextFont", "InitTextFont"):
+            _init_glyph_events: list[tuple[int, str]] = [
+                (gp, gk)
+                for gp, gk in text_glyph_style_events
+                if gk in ("system", "talk", "both")
+            ]
+            for _gm in re.finditer(r"->\s*glyphs\s*=(?!=)\s*([^;]+);", masked_block):
+                _gls = masked_block.rfind("\n", 0, _gm.start()) + 1
+                if masked_block[_gls : _gm.start()].lstrip().startswith((";;", "# ")):
+                    continue
+                _grhs = _gm.group(1)
+                if re.search(r"\b(?:TextGlyphs_System|gGlyphs_System|gFontGlyphs_System)\b", _grhs):
+                    _init_glyph_events.append((_gm.start(), "system"))
+                elif re.search(r"\b(?:TextGlyphs_Talk|gGlyphs_Talk|gFontGlyphs_Talk)\b", _grhs):
+                    _init_glyph_events.append((_gm.start(), "talk"))
+                else:
+                    _init_glyph_events.append((_gm.start(), "both"))
+            _init_glyph_events.sort(key=lambda item: item[0])
+            _init_other_helpers = [
+                fnm
+                for _fp, fnm in potential_font_helper_calls
+                if fnm != "GetLang"
+            ]
+            if _init_other_helpers:
+                font_initializer_behaviors[caller_fn] = "both"
+            elif not _init_glyph_events:
+                font_initializer_behaviors[caller_fn] = "preserve"
+            else:
+                _exit_outcomes: set[str] = set()
+                for _ep in _font_exit_positions:
+                    _ld_p = -1
+                    _ld_k: str | None = None
+                    for _gp, _gk in _init_glyph_events:
+                        if _gp < _ep and _event_dominates(_gp, _ep) and _gp > _ld_p:
+                            _ld_p = _gp
+                            _ld_k = _gk
+                    if _ld_p == -1:
+                        _exit_outcomes.add("<preserve>")
+                    elif _ld_k == "both":
+                        _exit_outcomes.update(("system", "talk"))
+                    elif _ld_k is not None:
+                        _exit_outcomes.add(_ld_k)
+                    for _gp, _gk in _init_glyph_events:
+                        if _ld_p < _gp < _ep and not _is_disjoint_if_else(_gp, _ep):
+                            if _gk == "both":
+                                _exit_outcomes.update(("system", "talk"))
+                            else:
+                                _exit_outcomes.add(_gk)
+                if _exit_outcomes == {"system"}:
+                    font_initializer_behaviors[caller_fn] = "system"
+                elif _exit_outcomes == {"talk"}:
+                    font_initializer_behaviors[caller_fn] = "talk"
+                elif _exit_outcomes == {"<preserve>"}:
+                    font_initializer_behaviors[caller_fn] = "preserve"
+                elif _exit_outcomes == {"<preserve>", "system"}:
+                    font_initializer_behaviors[caller_fn] = "conditional_system"
+                else:
+                    font_initializer_behaviors[caller_fn] = "both"
 
         def _eval_finite_int_expr(
             raw_expr: str,
@@ -15068,6 +16058,29 @@ def _parse_tree_original(
             seen_ftrefs.add(fsig)
             dedup_field_table_refs.append(fref)
 
+    _all_callees: set[str] = {
+        c for cs in function_calls.values() for c in cs
+    }
+    for _refs in fnptr_call_refs.values():
+        for _r in _refs:
+            if _r and _r[0] == "global_fnptr" and len(_r) >= 2:
+                _all_callees.add(str(_r[1]))
+    (
+        fnptr_return_targets,
+        global_fnptr_writes,
+        iram_clean_buffer_writers,
+        iram_slot_targets,
+    ) = _analyze_unit_iram_and_global_fnptrs(
+        func_blocks_parsed,
+        tu_defined_functions,
+        local_def_fns,
+        per_fn_local_fnptr_res,
+        fnptr_call_refs,
+        global_scalar_writes_by_fn,
+        global_scalar_mutated_or_escaped,
+        _all_callees,
+    )
+
     return (
         direct_calls,
         shop_calls,
@@ -15098,8 +16111,12 @@ def _parse_tree_original(
         func_cg_summaries,
         get_item_data_tables,
         get_item_data_unresolved,
-        sorted(direct_queue_mutating_functions),
-        sorted(direct_slot_c_mutating_functions),
+        fnptr_call_refs,
+        fnptr_return_targets,
+        global_fnptr_writes,
+        iram_clean_buffer_writers,
+        iram_slot_targets,
+        font_initializer_behaviors,
     )
 
 
@@ -15443,8 +16460,12 @@ def observe_compile_unit(
             func_cg_summaries,
             get_item_data_tables,
             get_item_data_unresolved,
-            direct_queue_mutating_functions,
-            direct_slot_c_mutating_functions,
+            fnptr_call_refs,
+            fnptr_return_targets,
+            global_fnptr_writes,
+            iram_clean_buffer_writers,
+            iram_slot_targets,
+            font_initializer_behaviors,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -15478,6 +16499,9 @@ def observe_compile_unit(
                 | (file_scope_static_var_names - (elf_external_names | file_scope_external_var_names))
             ),
             external_var_names=elf_external_names | file_scope_external_var_names,
+            default_sprite_font_resets_system=_compiler_argv_enables_localized_font(
+                unit.get("compiler_argv", ())
+            ),
         )
         defined_functions |= set(tree_defined_functions)
         referenced_arrays = (
@@ -16294,6 +17318,71 @@ def observe_compile_unit(
         )
         data_escaped_globals = sorted(data_scalar_escaped_global - unit_static_defined_names)
 
+        # Record external global function-pointer or writable-buffer ELF .data initializers
+        # so static load-time initializers (e.g. `void (*gUnk_67)(...) = EvilHelper;`) are
+        # always observed alongside runtime C writes.
+        elf_fnptr_data_inits: dict[str, list[str]] = {}
+        for _esym_name, _esym_rec in elf_by_exact_name.items():
+            if _esym_rec["bind"] == 0 or _esym_rec["type"] not in (0, 1):
+                continue
+            _eshndx = _esym_rec["shndx"]
+            if not (0 < _eshndx < len(sections)):
+                continue
+            _esec = sections[_eshndx]
+            if _esec["type"] != 1 or not (_esec["flags"] & 0x2) or (_esec["flags"] & 0x4):
+                continue
+            _eoff = _esym_rec["value"]
+            _esz = _esym_rec["size"]
+            _ermap = relocs.get(_eshndx, {})
+            _edata = _esec["data"]
+            if _esz == 4 and _eoff + 4 <= len(_edata):
+                if _eoff in _ermap:
+                    _ri, _rn, _rt, _rsh, _rv = _ermap[_eoff]
+                    _tfn: str | None = None
+                    if _rt == 3 and 0 < _rsh < len(sections):
+                        (_radd,) = struct.unpack_from("<I", _edata, _eoff)
+                        _fs = elf_func_by_loc.get((_rsh, _radd & ~1))
+                        if _fs is not None and _fs["name"]:
+                            _tfn = _fs["name"]
+                    elif _rn and not _rn.startswith("$"):
+                        _rs = symbols[_ri] if _ri < len(symbols) else None
+                        if _rs is not None and _rs["type"] in (0, 2):
+                            _tfn = _rn
+                    elf_fnptr_data_inits[_esym_name] = [_tfn] if _tfn else ["<unproven>"]
+                elif _esec["flags"] & 0x1:
+                    (_eword,) = struct.unpack_from("<I", _edata, _eoff)
+                    if _eword != 0:
+                        elf_fnptr_data_inits[_esym_name] = ["<unproven>"]
+            elif (_esec["flags"] & 0x1) and _esz > 4 and _eoff + _esz <= len(_edata):
+                if any(_eoff <= _ro < _eoff + _esz for _ro in _ermap) or any(
+                    _edata[_eoff : _eoff + _esz]
+                ):
+                    elf_fnptr_data_inits[_esym_name] = ["<unproven>"]
+
+        # Finalize IRAM clean buffers & external global fnptr writes against ELF data escapes
+        # and address-taken static slot-writer helpers (finding 4942330122).
+        _data_escaped_any = data_escaped_local | data_escaped_global
+        iram_clean_buffers = sorted(
+            buf
+            for buf, writers in iram_clean_buffer_writers.items()
+            if buf not in unit_static_defined_names
+            and buf not in _data_escaped_any
+            and not any(w in address_taken_local_functions for w in writers)
+        )
+        _clean_buf_set = set(iram_clean_buffers)
+        iram_slot_targets = {
+            sk: vals
+            for sk, vals in iram_slot_targets.items()
+            if sk.split(":", 1)[0] in _clean_buf_set and vals
+        }
+        global_fnptr_writes = {
+            gname: vals
+            for gname, vals in global_fnptr_writes.items()
+            if gname not in unit_static_defined_names
+            and gname not in _data_escaped_any
+            and vals
+        }
+
     effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
     selected_source_file = (
         source_override
@@ -16322,9 +17411,6 @@ def observe_compile_unit(
         "kind": OBSERVATION_KIND,
         "logical_source": unit["logical_source"],
         "selected_source": unit["selected_source"],
-        "selected_source_is_canonical": (
-            selected_source_file.resolve() == (source_root / unit["logical_source"]).resolve()
-        ),
         "compiler_input": unit["compiler_input"],
         "compiler_argv": list(unit["compiler_argv"]),
         "preprocessor_argv": list(unit["preprocessor_argv"]),
@@ -16346,7 +17432,14 @@ def observe_compile_unit(
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
+        "fnptr_call_refs": fnptr_call_refs,
+        "fnptr_return_targets": fnptr_return_targets,
+        "global_fnptr_writes": global_fnptr_writes,
+        "iram_clean_buffers": iram_clean_buffers,
+        "iram_slot_targets": iram_slot_targets,
+        "elf_fnptr_data_inits": elf_fnptr_data_inits,
         "func_font_summaries": func_font_summaries,
+        "font_initializer_behaviors": font_initializer_behaviors,
         "func_cg_summaries": func_cg_summaries,
         "cg_proc_scripts": cg_proc_scripts,
         "referenced_local_functions": sorted(referenced_local_functions),
@@ -16361,8 +17454,6 @@ def observe_compile_unit(
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
         "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
-        "direct_queue_mutating_functions": direct_queue_mutating_functions,
-        "direct_slot_c_mutating_functions": direct_slot_c_mutating_functions,
         "unconditional_slot_c_functions": unconditional_slot_c_functions,
         "indirect_call_functions": indirect_call_functions,
         "defined_functions": sorted(defined_functions),
@@ -17484,6 +18575,191 @@ def _resolve_program_elf_symbols(
     )
 
 
+def _build_program_fnptr_resolver(
+    observations: Sequence[Mapping[str, Any]],
+    elf: _ResolvedElfProgram,
+    unit_local_fns: Mapping[int, set[str]],
+    unit_global_fns: Mapping[int, set[str]],
+    global_fn_def_units: Mapping[str, list[int]],
+):
+    """Build a program-wide compiler-observed function-pointer & IRAM slot target resolver.
+
+    Never exempts any wrapper by pathname: every global function pointer and IRAM buffer slot
+    must have all writes across all selected units proven cleanly, and every resolved target
+    carries its `(origin_oi, symbol)` so even cross-TU static helpers are traversed.
+    """
+    unit_touched_globals: list[set[str]] = []
+    unit_buf_touched: list[set[str]] = []
+    candidate_buffers: set[str] = set()
+    candidate_globals: set[str] = set()
+
+    for obs in observations:
+        touched_g: set[str] = set(obs.get("data_escaped_globals", ()))
+        for k in obs.get("unresolved_local_arrays", ()):
+            if k.startswith("<scalar_global>::"):
+                touched_g.add(k[len("<scalar_global>::") :])
+            elif k.startswith("<global>::"):
+                touched_g.add(k[len("<global>::") :])
+        for k in obs.get("local_integer_arrays", {}):
+            if k.startswith("<scalar_global>::"):
+                touched_g.add(k[len("<scalar_global>::") :])
+            elif k.startswith("<global>::"):
+                touched_g.add(k[len("<global>::") :])
+        for gname in obs.get("global_fnptr_writes", {}):
+            touched_g.add(gname)
+            candidate_globals.add(gname)
+        for gname in obs.get("elf_fnptr_data_inits", {}):
+            candidate_globals.add(gname)
+        unit_touched_globals.append(touched_g)
+
+        buf_t = set(touched_g) | set(obs.get("escaped_globals", ())) | set(
+            obs.get("elf_fnptr_data_inits", {})
+        )
+        unit_buf_touched.append(buf_t)
+        candidate_buffers.update(obs.get("iram_clean_buffers", ()))
+
+    # 1. Verify IRAM code buffers across all units.
+    program_clean_buffers: set[str] = set()
+    program_slot_targets: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    for buf in candidate_buffers:
+        all_clean = True
+        for oi, obs in enumerate(observations):
+            clean_here = buf in obs.get("iram_clean_buffers", ())
+            if buf in obs.get("elf_fnptr_data_inits", {}):
+                all_clean = False
+                break
+            if buf in unit_buf_touched[oi] and not clean_here:
+                all_clean = False
+                break
+        if not all_clean:
+            continue
+        program_clean_buffers.add(buf)
+        for oi, obs in enumerate(observations):
+            for sk, vals in obs.get("iram_slot_targets", {}).items():
+                if not sk.startswith(f"{buf}:"):
+                    continue
+                try:
+                    off_i = int(sk.split(":", 1)[1], 0)
+                except ValueError:
+                    continue
+                bucket = program_slot_targets.setdefault((buf, off_i), [])
+                for v in vals:
+                    if v and v[0] == "sym" and len(v) >= 2:
+                        item = (oi, str(v[1]))
+                        if item not in bucket:
+                            bucket.append(item)
+
+    # 2. Resolve global function-pointer variables across all units.
+    resolved_global_fnptrs: dict[str, list[tuple[int, str]]] = {}
+    for gname in candidate_globals:
+        targets: list[tuple[int, str]] = []
+        ok = True
+        for oi, obs in enumerate(observations):
+            elf_inits = obs.get("elf_fnptr_data_inits", {}).get(gname)
+            if elf_inits is not None:
+                for et in elf_inits:
+                    if et == "<unproven>":
+                        ok = False
+                        break
+                    item = (oi, str(et))
+                    if item not in targets:
+                        targets.append(item)
+                if not ok:
+                    break
+            if gname in unit_touched_globals[oi]:
+                gw = obs.get("global_fnptr_writes", {}).get(gname)
+                if gw is None:
+                    ok = False
+                    break
+                for entry in gw:
+                    if not entry:
+                        ok = False
+                        break
+                    if entry[0] == "sym" and len(entry) >= 2:
+                        item = (oi, str(entry[1]))
+                        if item not in targets:
+                            targets.append(item)
+                    elif entry[0] == "iram_sym" and len(entry) >= 3:
+                        buf_s, target_s = str(entry[1]), str(entry[2])
+                        if buf_s not in program_clean_buffers:
+                            ok = False
+                            break
+                        item = (oi, target_s)
+                        if item not in targets:
+                            targets.append(item)
+                    else:
+                        ok = False
+                        break
+                if not ok:
+                    break
+        if ok and targets:
+            resolved_global_fnptrs[gname] = targets
+
+    def _expand_refs(
+        origin_oi: int,
+        refs: Sequence[Sequence[Any]],
+        seen_ret: set[tuple[int, str]] | None = None,
+    ) -> list[tuple[int, str]] | None:
+        if seen_ret is None:
+            seen_ret = set()
+        out: list[tuple[int, str]] = []
+        for ref in refs:
+            if not ref:
+                return None
+            kind = ref[0]
+            if kind == "sym" and len(ref) >= 2:
+                item = (origin_oi, str(ref[1]))
+                if item not in out:
+                    out.append(item)
+            elif kind == "global_fnptr" and len(ref) >= 2:
+                g_t = resolved_global_fnptrs.get(str(ref[1]))
+                if not g_t:
+                    return None
+                for item in g_t:
+                    if item not in out:
+                        out.append(item)
+            elif kind == "buf_slot" and len(ref) >= 3:
+                buf_s, off_i = str(ref[1]), int(ref[2])
+                if buf_s not in program_clean_buffers:
+                    return None
+                slot_t = program_slot_targets.get((buf_s, off_i))
+                if not slot_t:
+                    return None
+                for item in slot_t:
+                    if item not in out:
+                        out.append(item)
+            elif kind == "ret_of" and len(ref) >= 2:
+                helper = str(ref[1])
+                if helper in unit_local_fns[origin_oi]:
+                    h_units = [origin_oi]
+                elif helper in elf.ambiguous_global_functions:
+                    return None
+                elif helper in unit_global_fns[origin_oi]:
+                    h_units = [origin_oi]
+                elif helper in global_fn_def_units:
+                    h_units = list(global_fn_def_units[helper])
+                else:
+                    return None
+                for h_oi in h_units:
+                    if (h_oi, helper) in seen_ret:
+                        continue
+                    seen_ret.add((h_oi, helper))
+                    h_rets = observations[h_oi].get("fnptr_return_targets", {}).get(helper)
+                    if h_rets is None:
+                        return None
+                    sub = _expand_refs(h_oi, h_rets, seen_ret)
+                    if sub is None:
+                        return None
+                    for item in sub:
+                        if item not in out:
+                            out.append(item)
+            else:
+                return None
+        return out
+
+    return resolved_global_fnptrs, _expand_refs
+
+
 def _build_slot_c_callback_resolver(
     observations: Sequence[Mapping[str, Any]],
     *,
@@ -17633,6 +18909,9 @@ def _build_slot_c_callback_resolver(
         oi: set(obs.get("indirect_call_functions", ()))
         for oi, obs in enumerate(observations)
     }
+    resolved_global_fnptrs, expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations, elf, unit_local_fns, unit_global_fns, global_fn_def_units
+    )
 
     def _collect_reachable_recs(
         start_nodes: Sequence[tuple[int, str, bool]],
@@ -17641,43 +18920,56 @@ def _build_slot_c_callback_resolver(
         queue_fns: list[tuple[int, str, bool]] = list(start_nodes)
         collected: list[tuple[int, Mapping[str, Any]]] = []
         while queue_fns:
-            cur_oi, cur_fn, cur_is_global = queue_fns.pop()
+            cur_oi, cur_fn, _cur_is_global = queue_fns.pop()
             if (cur_oi, cur_fn) in visited_fns:
                 continue
             visited_fns.add((cur_oi, cur_fn))
-            stock_dispatches = _stock_c_primitive_dispatches(
-                observations[cur_oi], cur_fn, is_global=cur_is_global
-            )
             if cur_fn in unit_raw_slot_c_mutators[cur_oi]:
                 raise CompiledInputError(
                     f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
                     "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
                 )
-            if stock_dispatches is None and cur_fn in unit_indirect_callers[cur_oi]:
+            if cur_fn in unit_indirect_callers[cur_oi]:
                 raise CompiledInputError(
                     f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
                     "an indirect call that may overwrite EVT_SLOT_C and cannot be statically admitted"
                 )
             collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
-            callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
-            for callee in callees:
-                if stock_dispatches is not None and callee in stock_dispatches:
-                    continue
-                if callee in unit_local_fns[cur_oi]:
-                    if (cur_oi, callee) not in visited_fns:
-                        queue_fns.append((cur_oi, callee, False))
+            pending_callees: list[tuple[int, str]] = [
+                (cur_oi, c)
+                for c in observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
+            ]
+            f_refs = observations[cur_oi].get("fnptr_call_refs", {}).get(cur_fn)
+            if f_refs:
+                resolved_refs = expand_fnptr_refs(cur_oi, f_refs)
+                if resolved_refs is None:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
+                        "an unproven function-pointer dispatch that may overwrite EVT_SLOT_C"
+                    )
+                pending_callees.extend(resolved_refs)
+            expanded_gfnptrs: set[str] = set()
+            while pending_callees:
+                c_oi, callee = pending_callees.pop()
+                if callee in unit_local_fns[c_oi]:
+                    if (c_oi, callee) not in visited_fns:
+                        queue_fns.append((c_oi, callee, False))
                 elif callee in elf.ambiguous_global_functions:
                     raise CompiledInputError(
                         f"{observations[cur_oi]['selected_source']}: "
                         f"{elf.ambiguous_global_functions[callee]} (called from callback {cur_fn})"
                     )
-                elif callee in unit_global_fns[cur_oi]:
-                    if (cur_oi, callee) not in visited_fns:
-                        queue_fns.append((cur_oi, callee, True))
+                elif callee in unit_global_fns[c_oi]:
+                    if (c_oi, callee) not in visited_fns:
+                        queue_fns.append((c_oi, callee, True))
                 elif callee in global_fn_def_units:
                     for g_oi in global_fn_def_units[callee]:
                         if (g_oi, callee) not in visited_fns:
                             queue_fns.append((g_oi, callee, True))
+                elif callee in resolved_global_fnptrs:
+                    if callee not in expanded_gfnptrs:
+                        expanded_gfnptrs.add(callee)
+                        pending_callees.extend(resolved_global_fnptrs[callee])
                 elif callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
                     # Uncompiled BIOS/assembly/libc primitive with no selected C definition.
                     continue
@@ -17698,7 +18990,12 @@ def _build_slot_c_callback_resolver(
                 f"{observations[consumer_obs_idx]['selected_source']}: "
                 f"{elf.ambiguous_global_functions[asmc]} (called as event Slot-C callback {asmc})"
             )
-        if not all_recs and not any(unit_raw_slot_c_mutators.values()):
+        if (
+            not all_recs
+            and not any(unit_raw_slot_c_mutators.values())
+            and not any(unit_indirect_callers.values())
+            and not any(obs.get("fnptr_call_refs") for obs in observations)
+        ):
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
@@ -18259,11 +19556,67 @@ def extract_renderer_observations(
                 return f"static:{src_id}:{norm}"
         return f"extern:{norm}"
 
+    # Resolve InitSpriteTextFont's actual glyph-reset behavior from the selected compiled
+    # definition (src/fontgrp.c:1279-1291); fall back to each unit's compile profile only
+    # when InitSpriteTextFont is not compiled in the context (finding 4942330205).
+    _program_sprite_font_behavior: str | None = None
+    if "InitSpriteTextFont" in elf.ambiguous_global_functions:
+        _program_sprite_font_behavior = "both"
+    else:
+        _observed_sprite_behaviors: set[str] = set()
+        for _oi_sb, _obs_sb in enumerate(observations):
+            if elf.is_overridden_weak_function(_oi_sb, _obs_sb, "InitSpriteTextFont"):
+                continue
+            _sb_val = _obs_sb.get("font_initializer_behaviors", {}).get("InitSpriteTextFont")
+            if isinstance(_sb_val, str) and "InitSpriteTextFont" in _obs_sb.get(
+                "global_defined_functions", ()
+            ):
+                _observed_sprite_behaviors.add(_sb_val)
+        if len(_observed_sprite_behaviors) == 1:
+            _program_sprite_font_behavior = next(iter(_observed_sprite_behaviors))
+        elif len(_observed_sprite_behaviors) > 1:
+            _program_sprite_font_behavior = "both"
+
+    def _sprite_font_behavior_for(oi: int | None) -> str:
+        if _program_sprite_font_behavior is not None:
+            return _program_sprite_font_behavior
+        if oi is not None and 0 <= oi < len(observations):
+            if _compiler_argv_enables_localized_font(observations[oi].get("compiler_argv", ())):
+                return "system"
+        return "preserve"
+
     _fn_font_obj_exits: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
     for fk, entries in _font_summaries.items():
         merged_fo: dict[str, set[str]] = {}
         for _oi, fsum in entries:
-            for fok, fvals in fsum.get("font_obj_exits", {}).items():
+            _sb = _sprite_font_behavior_for(_oi)
+            base_fo = fsum.get("font_obj_exits", {})
+            loc_fo = fsum.get("font_obj_exits_localized")
+            if _sb == "system" and loc_fo is not None:
+                eff_fo = loc_fo
+            elif _sb == "conditional_system" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok, fvals in loc_fo.items():
+                    cur_s = set(eff_fo.get(fok, ()))
+                    if fok not in base_fo:
+                        cur_s.add("<entry>")
+                    cur_s.update(fvals)
+                    eff_fo[fok] = sorted(cur_s)
+            elif _sb == "talk" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok, fvals in loc_fo.items():
+                    cur_s = set(eff_fo.get(fok, ()))
+                    cur_s.update("talk" if v == "system" else v for v in fvals)
+                    eff_fo[fok] = sorted(cur_s)
+            elif _sb == "both" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok in loc_fo:
+                    cur_s = set(eff_fo.get(fok, ()))
+                    cur_s.update(("system", "talk"))
+                    eff_fo[fok] = sorted(cur_s)
+            else:
+                eff_fo = base_fo
+            for fok, fvals in eff_fo.items():
                 q_fok = _qualify_obs_font_obj_key(_oi, str(fok))
                 merged_fo.setdefault(q_fok, set()).update(str(v) for v in fvals)
         if merged_fo:
@@ -18421,12 +19774,65 @@ def extract_renderer_observations(
             known = fn_entry_font_objs[caller_fk].get(q_fk)
             if known:
                 return known
+        if fb_kind == "unwritten":
+            written = _fobj_all_written_styles.get(q_fk)
+            if written:
+                return frozenset(written)
+            return frozenset(("system", "talk"))
         fb_set = {"system", "talk"} if fb_kind == "both" else {fb_kind}
         if q_fk.startswith("extern:"):
             cross_styles = _fobj_all_written_styles.get(q_fk)
             if cross_styles:
                 fb_set |= cross_styles
         return frozenset(fb_set)
+
+    def _resolve_sprite_init_styles(
+        caller_fk: tuple[int | None, str] | None,
+        oi: int | None,
+        fk_name: str,
+        fb_kind: str,
+        is_local_exact: bool,
+    ) -> frozenset[str]:
+        sb = _sprite_font_behavior_for(oi)
+        if sb == "system":
+            return frozenset(("system",))
+        if sb == "talk":
+            return frozenset(("talk",))
+        if sb == "both":
+            return frozenset(("system", "talk"))
+        if is_local_exact:
+            preserved = (
+                frozenset(("system", "talk"))
+                if fb_kind in ("both", "unwritten")
+                else frozenset((fb_kind,))
+            )
+        else:
+            preserved = _resolve_font_obj_styles(caller_fk, oi, fk_name, fb_kind)
+        if sb == "conditional_system":
+            return preserved | frozenset(("system",))
+        return preserved
+
+    def _resolve_sprite_init_default_styles(
+        oi: int | None,
+        pres_spec: str,
+        entry_styles: frozenset[str],
+    ) -> frozenset[str]:
+        sb = _sprite_font_behavior_for(oi)
+        if sb == "system":
+            return frozenset(("system",))
+        if sb == "talk":
+            return frozenset(("talk",))
+        if sb == "both":
+            return frozenset(("system", "talk"))
+        if pres_spec == "restore_entry":
+            preserved = frozenset(entry_styles)
+        elif pres_spec == "both":
+            preserved = frozenset(("system", "talk"))
+        else:
+            preserved = frozenset((pres_spec,))
+        if sb == "conditional_system":
+            return preserved | frozenset(("system",))
+        return preserved
 
     def _eval_font_timeline(
         oi: int | None,
@@ -18437,9 +19843,22 @@ def extract_renderer_observations(
         finalize: bool = False,
         caller_fk: tuple[int | None, str] | None = None,
     ) -> frozenset[str]:
-        if "base_font_obj" in tl:
-            bfo = tl["base_font_obj"]
+        if "base_sprite_init" in tl:
+            bsi = tl["base_sprite_init"]
             styles: set[str] = set(
+                _resolve_sprite_init_styles(
+                    caller_fk, oi, str(bsi[0]), str(bsi[1]), bool(bsi[2]) if len(bsi) >= 3 else False
+                )
+            )
+        elif "base_sprite_init_default" in tl:
+            styles = set(
+                _resolve_sprite_init_default_styles(
+                    oi, str(tl["base_sprite_init_default"]), entry_styles
+                )
+            )
+        elif "base_font_obj" in tl:
+            bfo = tl["base_font_obj"]
+            styles = set(
                 _resolve_font_obj_styles(caller_fk, oi, str(bfo[0]), str(bfo[1]))
             )
         elif tl.get("base_inherits", True):
@@ -18456,6 +19875,20 @@ def extract_renderer_observations(
                     styles.add(gk)
             elif kind == "restore_entry":
                 styles.update(entry_styles)
+            elif kind == "sprite_init":
+                styles.update(
+                    _resolve_sprite_init_styles(
+                        caller_fk,
+                        oi,
+                        str(step[1]),
+                        str(step[2]),
+                        bool(step[3]) if len(step) >= 4 else False,
+                    )
+                )
+            elif kind == "sprite_init_default":
+                styles.update(
+                    _resolve_sprite_init_default_styles(oi, str(step[1]), entry_styles)
+                )
             elif kind == "font_obj":
                 styles.update(
                     _resolve_font_obj_styles(caller_fk, oi, str(step[1]), str(step[2]))
@@ -20091,16 +21524,10 @@ def _build_asmc_safe_checker(
         if mutating_field == "queue_mutating_functions"
         else _SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS
     )
-    direct_mutating_field = (
-        "direct_queue_mutating_functions"
-        if mutating_field == "queue_mutating_functions"
-        else "direct_slot_c_mutating_functions"
-    )
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_units: dict[str, list[int]] = {}
     unit_mutators: dict[int, set[str]] = {}
-    unit_direct_mutators: dict[int, set[str]] = {}
     for oi, obs in enumerate(observations):
         l_fns = set(obs.get("local_defined_functions", ()))
         g_fns = {
@@ -20113,9 +21540,10 @@ def _build_asmc_safe_checker(
         unit_global_fns[oi] = g_fns
         for fn in g_fns:
             global_fn_units.setdefault(fn, []).append(oi)
-        mutators = set(obs.get(mutating_field, ()))
-        unit_mutators[oi] = mutators
-        unit_direct_mutators[oi] = set(obs.get(direct_mutating_field, mutators))
+        unit_mutators[oi] = set(obs.get(mutating_field, ()))
+    resolved_global_fnptrs, expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations, elf, unit_local_fns, unit_global_fns, global_fn_units
+    )
     cache: dict[tuple[int, str], bool] = {}
 
     def _is_safe(consumer_oi: int, fn_name: str | None) -> bool:
@@ -20140,36 +21568,44 @@ def _build_asmc_safe_checker(
         visited: set[tuple[int, str]] = set()
         stack = list(starts)
         while stack:
-            cur_oi, cur_fn, cur_is_global = stack.pop()
+            cur_oi, cur_fn, _cur_is_global = stack.pop()
             if (cur_oi, cur_fn) in visited:
                 continue
             visited.add((cur_oi, cur_fn))
-            stock_dispatches = _stock_c_primitive_dispatches(
-                observations[cur_oi], cur_fn, is_global=cur_is_global
-            )
-            if stock_dispatches is not None:
-                if cur_fn in unit_direct_mutators[cur_oi]:
-                    cache[key] = False
-                    return False
-            elif cur_fn in unit_mutators[cur_oi]:
+            if cur_fn in unit_mutators[cur_oi]:
                 cache[key] = False
                 return False
-            for callee in observations[cur_oi].get("function_calls", {}).get(cur_fn, ()):
-                if stock_dispatches is not None and callee in stock_dispatches:
-                    continue
-                if callee in unit_local_fns[cur_oi]:
-                    if (cur_oi, callee) not in visited:
-                        stack.append((cur_oi, callee, False))
+            pending_callees: list[tuple[int, str]] = [
+                (cur_oi, c)
+                for c in observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
+            ]
+            f_refs = observations[cur_oi].get("fnptr_call_refs", {}).get(cur_fn)
+            if f_refs:
+                resolved_refs = expand_fnptr_refs(cur_oi, f_refs)
+                if resolved_refs is None:
+                    cache[key] = False
+                    return False
+                pending_callees.extend(resolved_refs)
+            expanded_gfnptrs: set[str] = set()
+            while pending_callees:
+                c_oi, callee = pending_callees.pop()
+                if callee in unit_local_fns[c_oi]:
+                    if (c_oi, callee) not in visited:
+                        stack.append((c_oi, callee, False))
                 elif callee in elf.ambiguous_global_functions:
                     cache[key] = False
                     return False
-                elif callee in unit_global_fns[cur_oi]:
-                    if (cur_oi, callee) not in visited:
-                        stack.append((cur_oi, callee, True))
+                elif callee in unit_global_fns[c_oi]:
+                    if (c_oi, callee) not in visited:
+                        stack.append((c_oi, callee, True))
                 elif callee in global_fn_units:
                     for g_oi in global_fn_units[callee]:
                         if (g_oi, callee) not in visited:
                             stack.append((g_oi, callee, True))
+                elif callee in resolved_global_fnptrs:
+                    if callee not in expanded_gfnptrs:
+                        expanded_gfnptrs.add(callee)
+                        pending_callees.extend(resolved_global_fnptrs[callee])
                 elif callee in safe_runtime_callees:
                     # Proven BIOS/assembly/libc primitive with no selected C definition; any
                     # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.

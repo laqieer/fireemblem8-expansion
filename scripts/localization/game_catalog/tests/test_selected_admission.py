@@ -8709,15 +8709,12 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             mut_bmlib_obs = {
                 "logical_source": "src/bmlib.c",
                 "selected_source": "src/bmlib.c",
-                "selected_source_is_canonical": True,
                 "local_defined_functions": [],
                 "global_defined_functions": ["Decompress"],
                 "function_calls": {"Decompress": ["func_lut"]},
                 "indirect_call_functions": ["Decompress"],
                 "queue_mutating_functions": ["Decompress"],
                 "slot_c_mutating_functions": ["Decompress"],
-                "direct_queue_mutating_functions": ["Decompress"],
-                "direct_slot_c_mutating_functions": ["Decompress"],
                 "raw_slot_c_mutating_functions": ["Decompress"],
             }
             q_chk = _build_asmc_safe_checker(
@@ -8731,6 +8728,283 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             cb_res = _build_slot_c_callback_resolver([caller_obs, mut_bmlib_obs])
             with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
                 cb_res(0, "MyCb")
+
+    def test_pr531_review_6366729561_compiled_wrapper_dispatch_targets(self) -> None:
+        """PR #531 Review 6366729561 finding 4942330122: resolve compiled wrapper dispatch targets instead of exempting by pathname."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _build_asmc_safe_checker,
+            _build_slot_c_callback_resolver,
+            observe_compile_unit,
+        )
+
+        ev_hdr = (
+            '#include "global.h"\n'
+            '#include "event.h"\n'
+            '#include "eventscript.h"\n'
+            '#include "EAstdlib.h"\n'
+        )
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r6366729561-f1-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            (work / "src").mkdir(parents=True, exist_ok=True)
+            u_ev = work / "src/ev_dispatch.c"
+            u_ev.write_text(
+                ev_hdr
+                + "extern u32 CallARM_DecompTextBounded(const u8 *, char *, u32, const u32 *, u32);\n"
+                + "extern void DrawGlyphRam(u16 *, u32 *, u32 *, int);\n"
+                + "extern void CallARM_DecompText(const char *, char *);\n"
+                + "static void AsmcCallsBounded(struct EventEngineProc *proc) {\n"
+                + "    char buf[8];\n"
+                + "    (void)proc;\n"
+                + "    CallARM_DecompTextBounded((const u8 *)0, buf, 8u, (const u32 *)0, 0u);\n"
+                + "}\n"
+                + "static void AsmcCallsDrawGlyph(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    DrawGlyphRam((u16 *)0, (u32 *)0, (u32 *)0, 0);\n"
+                + "    CallARM_DecompText((const char *)0, (char *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvBounded[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(AsmcCallsBounded)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+
+            # (1) Genuine unmodified stock src/ramfunc.c passes cleanly via compiled target resolution!
+            ctx_stock = _write_context(
+                work / "ctx_stock.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_dispatch.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_dispatch.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ramfunc.c",
+                        source_path=ROOT / "src/ramfunc.c",
+                        object_path=work / "ramfunc_stock.o",
+                        extra_flags=("-O2", "-g2"),
+                    ),
+                ],
+            )
+            ev_obs = observe_compile_unit(
+                json.loads(ctx_stock.read_text(encoding="utf-8"))["units"][0],
+                source_root=ROOT,
+            )
+            stock_rf_obs = observe_compile_unit(
+                json.loads(ctx_stock.read_text(encoding="utf-8"))["units"][1],
+                source_root=ROOT,
+            )
+            q_stock = _build_asmc_safe_checker(
+                [ev_obs, stock_rf_obs], mutating_field="queue_mutating_functions"
+            )
+            sc_stock = _build_asmc_safe_checker(
+                [ev_obs, stock_rf_obs], mutating_field="slot_c_mutating_functions"
+            )
+            cb_stock = _build_slot_c_callback_resolver([ev_obs, stock_rf_obs])
+            self.assertTrue(q_stock(0, "AsmcCallsBounded"))
+            self.assertTrue(sc_stock(0, "AsmcCallsBounded"))
+            self.assertEqual(cb_stock(0, "AsmcCallsBounded"), [])
+            self.assertTrue(q_stock(0, "AsmcCallsDrawGlyph"))
+            self.assertTrue(sc_stock(0, "AsmcCallsDrawGlyph"))
+            self.assertEqual(cb_stock(0, "AsmcCallsDrawGlyph"), [])
+            models_stock, _, _ = validate_compiled_references(
+                ctx_stock, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, models_stock)
+
+            # Helper to build a context whose source_root is `work` so `src/ramfunc.c` and
+            # `src/bmlib.c` live at their EXACT canonical relative pathnames!
+            def _canonical_unit(rel_src: str, obj_name: str) -> dict:
+                return {
+                    "logical_source": rel_src,
+                    "selected_source": rel_src,
+                    "compiler_input": rel_src,
+                    "object": obj_name,
+                    "preprocessor_argv": [],
+                    "compiler_argv": [
+                        self.compiler,
+                        "-mcpu=arm7tdmi",
+                        "-mthumb",
+                        "-std=gnu11",
+                        "-fgnu89-inline",
+                        "-DMODERN=1",
+                        "-DNONMATCHING=1",
+                        "-DBUGFIX=1",
+                        f"-I{ROOT / 'include'}",
+                        f"-I{ROOT}",
+                        "-O0",
+                        "-g2",
+                        "-c",
+                        rel_src,
+                        "-o",
+                        obj_name,
+                    ],
+                }
+
+            def _write_canonical_ctx(name: str, units: list[dict]) -> Path:
+                p = work / name
+                p.write_text(
+                    json.dumps({
+                        "schema_version": 1,
+                        "kind": "fe8-selected-text-inputs",
+                        "source_root": str(work),
+                        "linker": "arm-none-eabi-ld",
+                        "units": units,
+                    }),
+                    encoding="utf-8",
+                )
+                return p
+
+            # (2) Canonical `src/ramfunc.c` where CallARM_DecompTextBounded assigns `ramFn` to a
+            #     helper calling SetEventSlotC(99): BOTH _build_asmc_safe_checker AND
+            #     _build_slot_c_callback_resolver MUST traverse the helper and catch ID 99!
+            stock_rf_src = (ROOT / "src/ramfunc.c").read_text(encoding="utf-8")
+            evil_rf = work / "src/ramfunc.c"
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "u32 CallARM_DecompTextBounded(",
+                    "extern void SetEventSlotC(u32 value);\n"
+                    "static u32 EvilSlotC99(\n"
+                    "    const u8 *input, char *buffer, u32 capacity, const u32 *table, u32 rootNode)\n"
+                    "{\n"
+                    "    (void)input; (void)buffer; (void)capacity; (void)table; (void)rootNode;\n"
+                    "    SetEventSlotC(99);\n"
+                    "    return 0u;\n"
+                    "}\n"
+                    "u32 CallARM_DecompTextBounded(",
+                    1,
+                ).replace(
+                    "BoundedDecodeRamFn ramFn = ReadBoundedDecodeRamSlot();",
+                    "BoundedDecodeRamFn ramFn = EvilSlotC99;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            u_ev_can = _canonical_unit("src/ev_dispatch.c", "ev_dispatch_can.o")
+            u_rf_can = _canonical_unit("src/ramfunc.c", "ramfunc_evil.o")
+            ctx_evil_rf = _write_canonical_ctx("ctx_evil_rf.json", [u_ev_can, u_rf_can])
+            obs_ev_can = observe_compile_unit(u_ev_can, source_root=work)
+            obs_rf_evil = observe_compile_unit(u_rf_can, source_root=work)
+            sc_evil = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_evil], mutating_field="slot_c_mutating_functions"
+            )
+            cb_evil = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_evil])
+            self.assertFalse(sc_evil(0, "AsmcCallsBounded"))
+            self.assertEqual([v for _s, v in cb_evil(0, "AsmcCallsBounded")], [99])
+            with self.assertRaisesRegex(CompiledInputError, r"99 / 0x0063.*outside the active message set"):
+                validate_compiled_references(ctx_evil_rf, target_count=4, return_renderer_observations=True)
+
+            # (3) Canonical `src/ramfunc.c` where CallARM_DecompTextBounded assigns `ramFn` to an
+            #     unproven external dynamic pointer: BOTH analyses MUST fail closed!
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "u32 CallARM_DecompTextBounded(",
+                    "extern BoundedDecodeRamFn gUnprovenDynamicFn;\n"
+                    "u32 CallARM_DecompTextBounded(",
+                    1,
+                ).replace(
+                    "BoundedDecodeRamFn ramFn = ReadBoundedDecodeRamSlot();",
+                    "BoundedDecodeRamFn ramFn = gUnprovenDynamicFn;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            obs_rf_dyn = observe_compile_unit(
+                _canonical_unit("src/ramfunc.c", "ramfunc_dyn.o"), source_root=work
+            )
+            q_dyn = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_dyn], mutating_field="queue_mutating_functions"
+            )
+            sc_dyn = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_dyn], mutating_field="slot_c_mutating_functions"
+            )
+            cb_dyn = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_dyn])
+            self.assertFalse(q_dyn(0, "AsmcCallsBounded"))
+            self.assertFalse(sc_dyn(0, "AsmcCallsBounded"))
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved external function gUnprovenDynamicFn"):
+                cb_dyn(0, "AsmcCallsBounded")
+
+            # (4) Canonical `src/ramfunc.c` where StoreRoutinesToIRAM redirects `gUnk_67` (DrawGlyphRam)
+            #     to a helper calling SetEventSlotC(99): BOTH analyses MUST catch ID 99!
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "void StoreRoutinesToIRAM(void)",
+                    "extern void SetEventSlotC(u32 value);\n"
+                    "static void EvilGlyph99(u16 *a, u32 *b, u32 *c, int d) {\n"
+                    "    (void)a; (void)b; (void)c; (void)d;\n"
+                    "    SetEventSlotC(99);\n"
+                    "}\n"
+                    "void StoreRoutinesToIRAM(void)",
+                    1,
+                ).replace(
+                    "gUnk_67 = (void *)(gUnk_68 + (DrawGlyph    - ARMCodeToCopy_Start));",
+                    "gUnk_67 = EvilGlyph99;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            obs_rf_g67 = observe_compile_unit(
+                _canonical_unit("src/ramfunc.c", "ramfunc_g67.o"), source_root=work
+            )
+            sc_g67 = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_g67], mutating_field="slot_c_mutating_functions"
+            )
+            cb_g67 = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_g67])
+            self.assertFalse(sc_g67(0, "AsmcCallsDrawGlyph"))
+            self.assertEqual([v for _s, v in cb_g67(0, "AsmcCallsDrawGlyph")], [99])
+
+            # (5) Canonical `src/bmlib.c` where Decompress's static `func_lut` includes a helper
+            #     calling SetEventSlotC(99): BOTH analyses MUST traverse the modified LUT target!
+            u_ev_decomp = work / "src/ev_decomp.c"
+            u_ev_decomp.write_text(
+                ev_hdr
+                + "extern void Decompress(const void *src, void *dst);\n"
+                + "static void AsmcCallsDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_bmlib_can = work / "src/bmlib.c"
+            u_bmlib_can.write_text(
+                '#include "global.h"\n'
+                "extern void SetEventSlotC(u32 value);\n"
+                "static void EvilDecomp99(const void *src, void *dst) {\n"
+                "    (void)src; (void)dst;\n"
+                "    SetEventSlotC(99);\n"
+                "}\n"
+                "void Decompress(const void *src, void *dst) {\n"
+                "    typedef void (*DecompressFunc)(const void *src, void *dst);\n"
+                "    static CONST_DATA DecompressFunc func_lut[] = {\n"
+                "        EvilDecomp99,\n"
+                "        LZ77UnCompWram,\n"
+                "    };\n"
+                "    func_lut[((uintptr_t)src) & 1u](src, dst);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            obs_ev_d = observe_compile_unit(
+                _canonical_unit("src/ev_decomp.c", "ev_decomp.o"), source_root=work
+            )
+            obs_bm_d = observe_compile_unit(
+                _canonical_unit("src/bmlib.c", "bmlib_evil_lut.o"), source_root=work
+            )
+            sc_bm = _build_asmc_safe_checker(
+                [obs_ev_d, obs_bm_d], mutating_field="slot_c_mutating_functions"
+            )
+            cb_bm = _build_slot_c_callback_resolver([obs_ev_d, obs_bm_d])
+            self.assertFalse(sc_bm(0, "AsmcCallsDecompress"))
+            self.assertEqual([v for _s, v in cb_bm(0, "AsmcCallsDecompress")], [99])
 
 
 if __name__ == "__main__":

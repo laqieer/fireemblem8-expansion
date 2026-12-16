@@ -9797,6 +9797,269 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
                 _apply_r58(robs_ext, (b"\x00", b"AAAA\x00", b"AAA\x00", b"\x00"))
 
+    def test_pr531_review_6366729561_init_sprite_text_font_glyph_preservation(self) -> None:
+        """PR #531 Review 6366729561 finding 4942330205: InitSpriteTextFont preserves font->glyphs in native-English/en+qps and resets to System under FE8_LOCALIZED_FONT_ENABLED."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        # Asymmetric metrics where Talk is WIDER than System (System=4px, Talk=8px) AND
+        # glyph 'Z' exists ONLY in System (missing in Talk). Under a 2-tile (16px) Text:
+        # - "AAA" = 12px System (FITS) vs 24px Talk (OVERFLOWS 16px!)
+        # - "Z"   = 4px System (VALID) vs missing glyph in Talk (REJECTED!)
+        sys_widths = {c: 4 for c in range(0x20, 0x7F)}
+        talk_widths = {c: 8 for c in range(0x20, 0x7F)}
+        fm_sys4_talk8 = _synthetic_font_metrics(
+            ascii_system=sys_widths,
+            ascii_talk=talk_widths,
+        )
+        del fm_sys4_talk8["ascii"]["talk"][ord("Z")]
+
+        with tempfile.TemporaryDirectory(prefix="pr531-r6366729561-f2-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            # Mirrors src/fontgrp.c:363-375 and 1279-1291 using the real include/fontgrp.h ->
+            # include/localized_font.h FE8_LOCALIZED_FONT_ENABLED profile condition.
+            fontgrp_src = work / "fontgrp_lane.c"
+            fontgrp_src.write_text(
+                '#include "global.h"\n'
+                '#include "fontgrp.h"\n'
+                "void InitTextFont(struct Font *font, void *vramDest, int chr, int palid) {\n"
+                "    (void)vramDest; (void)chr; (void)palid;\n"
+                "    SetTextFont(font);\n"
+                "    InitSystemTextFont();\n"
+                "}\n"
+                "void InitSpriteTextFont(struct Font *font, void *vramDest, int c) {\n"
+                "    font->vramDest = vramDest;\n"
+                "    font->palid = (c & 0xF) + 16;\n"
+                "    font->chr_counter = 0;\n"
+                "    font->lang = GetLang();\n"
+                "    SetTextFont(font);\n"
+                "#ifdef FE8_LOCALIZED_FONT_ENABLED\n"
+                "    SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM);\n"
+                "#endif\n"
+                "}\n",
+                encoding="ascii",
+            )
+            caller_src = work / "sprite_caller.c"
+            caller_src.write_text(
+                '#include "global.h"\n'
+                '#include "fontgrp.h"\n'
+                '#include "proc.h"\n'
+                "static struct Font sSpriteFont;\n"
+                "static struct Font sProcSpriteFont;\n"
+                "void UnrelatedSysWriter(void) {\n"
+                "    InitTextFont(&sSpriteFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void SameFnTalkThenSpriteReinit(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sSpriteFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitSpriteTextFont(&sSpriteFont, (void *)0x06010000, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void ProcSetupTalk(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitSpriteTextFont(&sProcSpriteFont, (void *)0x06010000, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void ProcSpriteReinitAndDraw(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    InitSpriteTextFont(&sProcSpriteFont, (void *)0x06010000, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void SiblingInitTextFontResetsToSystem(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sSpriteFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitTextFont(&sSpriteFont, (void *)0x06001000, 0x80, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_SpriteReinit[] = {\n"
+                "    PROC_CALL(ProcSetupTalk),\n"
+                "    PROC_CALL(ProcSpriteReinitAndDraw),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+
+            def _apply_f2(robs: dict, payloads: Sequence[bytes]) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm_sys4_talk8,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (1) Native-English + en+qps lane (FE8_EXPANSION_ENABLED_LOCALE_MASK=0x81u ->
+            #     FE8_LOCALIZED_FONT_ENABLED is OFF): InitSpriteTextFont preserves Talk on msg 1
+            #     and msg 2, while sibling InitTextFont still resets msg 3 to System!
+            en_flags = ("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x81u")
+            ctx_en = _write_context(
+                work / "ctx_en.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/fontgrp.c",
+                        source_path=fontgrp_src,
+                        object_path=work / "fontgrp_en.o",
+                        extra_flags=en_flags,
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_en.o",
+                        extra_flags=en_flags,
+                    ),
+                ],
+            )
+            _, _, robs_en = validate_compiled_references(
+                ctx_en, target_count=4, return_renderer_observations=True
+            )
+            # msg 1 (same-fn) and msg 2 (ProcCmd) MUST stay Talk (16px) and NOT reset to System!
+            self.assertEqual(robs_en["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_en["direct_system"])
+            self.assertEqual(robs_en["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_en["direct_system"])
+            # msg 3 (sibling InitTextFont) MUST still reset to System (16px)!
+            self.assertEqual(robs_en["direct_system_widths"].get(3), 16)
+            self.assertNotIn(3, robs_en["direct_talk_single_line"])
+            # 2 Talk glyphs (16px) on msg 1 & 2 + 4 System glyphs / 'Z' (16px) on msg 3 PASS!
+            _apply_f2(robs_en, (b"\x00", b"AA\x00", b"AA\x00", b"AAAZ\x00"))
+            # 3 glyphs on msg 1 = 24px Talk > 16px MUST FAIL (12px System would have wrongly passed!).
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_f2(robs_en, (b"\x00", b"AAA\x00", b"AA\x00", b"AAAZ\x00"))
+            # 3 glyphs on msg 2 (ProcCmd) = 24px Talk > 16px MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_f2(robs_en, (b"\x00", b"AA\x00", b"AAA\x00", b"AAAZ\x00"))
+            # Missing Talk glyph 'Z' (U+005A) on msg 1 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+005A.*absent"):
+                _apply_f2(robs_en, (b"\x00", b"Z\x00", b"AA\x00", b"AAAZ\x00"))
+
+            # (2) Localized lane (FE8_EXPANSION_ENABLED_LOCALE_MASK=0x02u ->
+            #     FE8_LOCALIZED_FONT_ENABLED=1): compiled InitSpriteTextFont calls
+            #     SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM) and resets msg 1 & msg 2 to System!
+            loc_flags = ("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x02u")
+            ctx_loc = _write_context(
+                work / "ctx_loc.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/fontgrp.c",
+                        source_path=fontgrp_src,
+                        object_path=work / "fontgrp_loc.o",
+                        extra_flags=loc_flags,
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_loc.o",
+                        extra_flags=loc_flags,
+                    ),
+                ],
+            )
+            _, _, robs_loc = validate_compiled_references(
+                ctx_loc, target_count=4, return_renderer_observations=True
+            )
+            for mid in (1, 2, 3):
+                self.assertEqual(robs_loc["direct_system_widths"].get(mid), 16)
+                self.assertNotIn(mid, robs_loc["direct_talk_single_line"])
+            # Under localized System reset, "AAAZ" (16px System, 'Z' present in System) PASSES on all 3!
+            _apply_f2(robs_loc, (b"\x00", b"AAAZ\x00", b"AAAZ\x00", b"AAAZ\x00"))
+            # 5 System glyphs = 20px > 16px STILL FAILS!
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_f2(robs_loc, (b"\x00", b"AAAAA\x00", b"AAAZ\x00", b"AAAZ\x00"))
+
+            # (3) Single-file fallback (no src/fontgrp.c in context): respects compile profile flags!
+            ctx_single_en = _write_context(
+                work / "ctx_single_en.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_single_en.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            _, _, robs_single_en = validate_compiled_references(
+                ctx_single_en, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_single_en["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_single_en["direct_system"])
+            self.assertEqual(robs_single_en["direct_system_widths"].get(3), 16)
+
+            ctx_single_loc = _write_context(
+                work / "ctx_single_loc.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_single_loc.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_LOCALIZED_FONT_ENABLED=1"),
+                    ),
+                ],
+            )
+            _, _, robs_single_loc = validate_compiled_references(
+                ctx_single_loc, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_single_loc["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_single_loc["direct_talk_single_line"])
+
 
 if __name__ == "__main__":
     unittest.main()
