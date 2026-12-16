@@ -1515,6 +1515,12 @@ def validate_cjk_atlas_report_consistency(repo_root: Path) -> Dict[str, Any]:
     ending_path = root / "texts/locales/mapping/ending_layout_metrics.json"
     final_path = root / "texts/locales/mapping/final_mapping_report.json"
 
+    for required_path in (manifest_path, fixed_path, ending_path, final_path):
+        if not required_path.is_file():
+            raise GameCatalogError(
+                f"{required_path}: missing required CJK atlas/mapping report"
+            )
+
     manifest = _load_json(manifest_path)
     assets = manifest.get("assets")
     if not isinstance(assets, dict):
@@ -1565,25 +1571,24 @@ def validate_cjk_atlas_report_consistency(repo_root: Path) -> Dict[str, Any]:
                     f"widths={expected['widths'][:12]})"
                 )
 
-    if final_path.is_file():
-        final_report = _load_json(final_path)
-        inputs = final_report.get("inputs")
-        if not isinstance(inputs, dict):
-            raise GameCatalogError(f"{final_path}: missing inputs digest block")
-        fixed_sha = _canonical_json_sha256(fixed_report)
-        ending_sha = _canonical_json_sha256(ending_report)
-        if inputs.get("fixed_width_label_metrics_sha256") != fixed_sha:
-            raise GameCatalogError(
-                f"{final_path}: fixed_width_label_metrics_sha256 "
-                f"{inputs.get('fixed_width_label_metrics_sha256')!r} disagrees with "
-                f"{fixed_path} ({fixed_sha})"
-            )
-        if inputs.get("ending_layout_metrics_sha256") != ending_sha:
-            raise GameCatalogError(
-                f"{final_path}: ending_layout_metrics_sha256 "
-                f"{inputs.get('ending_layout_metrics_sha256')!r} disagrees with "
-                f"{ending_path} ({ending_sha})"
-            )
+    final_report = _load_json(final_path)
+    inputs = final_report.get("inputs")
+    if not isinstance(inputs, dict):
+        raise GameCatalogError(f"{final_path}: missing inputs digest block")
+    fixed_sha = _canonical_json_sha256(fixed_report)
+    ending_sha = _canonical_json_sha256(ending_report)
+    if inputs.get("fixed_width_label_metrics_sha256") != fixed_sha:
+        raise GameCatalogError(
+            f"{final_path}: fixed_width_label_metrics_sha256 "
+            f"{inputs.get('fixed_width_label_metrics_sha256')!r} disagrees with "
+            f"{fixed_path} ({fixed_sha})"
+        )
+    if inputs.get("ending_layout_metrics_sha256") != ending_sha:
+        raise GameCatalogError(
+            f"{final_path}: ending_layout_metrics_sha256 "
+            f"{inputs.get('ending_layout_metrics_sha256')!r} disagrees with "
+            f"{ending_path} ({ending_sha})"
+        )
 
     return observed
 

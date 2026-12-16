@@ -177,19 +177,15 @@ def _check(args: argparse.Namespace) -> int:
         args.root, **_inventory_selected_kwargs(args, require_compile_context=True)
     )
     assets = check_compact_assets(args.root)
-    if (
-        (args.root / "texts/locales/mapping/fixed_width_label_metrics.json").is_file()
-        and (args.root / "texts/locales/mapping/ending_layout_metrics.json").is_file()
-    ):
-        from scripts.localization.game_catalog.build import (
-            GameCatalogError,
-            validate_cjk_atlas_report_consistency,
-        )
+    from scripts.localization.game_catalog.build import (
+        GameCatalogError,
+        validate_cjk_atlas_report_consistency,
+    )
 
-        try:
-            validate_cjk_atlas_report_consistency(args.root)
-        except GameCatalogError as error:
-            raise CjkFontError(str(error)) from error
+    try:
+        validate_cjk_atlas_report_consistency(args.root)
+    except GameCatalogError as error:
+        raise CjkFontError(str(error)) from error
     inventory_document = json.loads(
         inventory["fonts/cjk/inventory.json"].decode("utf-8")
     )

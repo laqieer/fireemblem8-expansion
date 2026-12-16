@@ -236,6 +236,60 @@ class WidthContractTests(unittest.TestCase):
                 renderer=TextRenderer.TEXT,
                 bytewise_ascii=True,
             )
+        # Round-59 finding 4940283006: bytewise-ASCII consumers MUST reject visible multibyte
+        # characters (e.g. Japanese '日' U+65E5 or UTF-8 'é' U+00E9) even when present in
+        # localized cjk_widths (and even when max_pixels comfortably fits '???' = 18px),
+        # while localized Text_DrawString (bytewise_ascii=False) accepts them and explicit
+        # U+3000 remains allowed above.
+        ja_nichi_metrics = WidthMetrics(
+            locale="ja",
+            style="system",
+            ascii_widths=ascii_widths,
+            cjk_widths={ord("日"): 12},
+            native_english=False,
+        )
+        with self.assertRaisesRegex(
+            TextWidthContractError, r"U\+65E5.*Text_DrawStringASCII"
+        ):
+            validate_payload_width(
+                "日".encode("utf-8") + b"\x00",
+                metrics=ja_nichi_metrics,
+                max_pixels=240,
+                source_name="ascii-ja-nichi",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            )
+        self.assertEqual(
+            validate_payload_width(
+                "日".encode("utf-8") + b"\x00",
+                metrics=ja_nichi_metrics,
+                max_pixels=240,
+                source_name="localized-ja-nichi",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=False,
+            ),
+            {"line_count": 1, "max_line_width": 12},
+        )
+        fr_accent_ascii = dict(ascii_widths)
+        fr_accent_ascii[0xE9] = 6
+        fr_metrics = WidthMetrics(
+            locale="fr",
+            style="system",
+            ascii_widths=fr_accent_ascii,
+            cjk_widths={ord("é"): 6},
+            native_english=False,
+        )
+        with self.assertRaisesRegex(
+            TextWidthContractError, r"U\+00E9.*Text_DrawStringASCII"
+        ):
+            validate_payload_width(
+                "é".encode("utf-8") + b"\x00",
+                metrics=fr_metrics,
+                max_pixels=240,
+                source_name="ascii-fr-utf8-e-acute",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            )
 
     def test_talk_substitution_only_bubbles_and_empty_replacement_state(self):
         """PR #531 Review 6359930384 finding 4936581087: substitution-only Talk bubbles & empty state."""
@@ -695,6 +749,154 @@ class WidthContractTests(unittest.TestCase):
                 (b"\x00", b"B" * 11 + b"\x00", wrapped_overflow_msg),
                 text_c=prior_dyn,
                 direct_sys={1: ("prior-dyn",), 2: ("wrappable-ref",)},
+            )
+
+    def test_auto_div8_validates_every_reachable_correlated_and_minimum_allocation(self):
+        """PR #531 Round-59 finding 4940283035: short runtime sizing inputs must not overrun."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            DynamicTileAlloc,
+            RendererConstraint,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_6[ord("i")] = 5  # 5px narrow glyph to test exact mod-8 interior residue
+        font_metrics = {
+            "ascii": {"system": ascii_6, "talk": ascii_6},
+            "localized": {"fr": {"system": {}, "talk": {}}},
+        }
+
+        def _run_case(payloads, *, text_c, item_ids=(2, 3), direct_sys=None):
+            return apply_width_contract(
+                repo_root=ROOT,
+                locale="fr",
+                target_payloads=payloads,
+                fallback_payloads=tuple(b"\x00" for _ in payloads),
+                registry=registry,
+                font_metrics=font_metrics,
+                event_root=None,
+                compiled_models=(),
+                compiled_direct_text_constraints=text_c,
+                compiled_direct_ascii_constraints={},
+                compiled_direct_system=direct_sys or {1: ("dyn-case",)},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=frozenset(),
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+                character_name_targets=(),
+                item_name_targets=item_ids,
+                rewrite=False,
+                native_english=False,
+            )
+
+        # 1. Exact Round-59 counterexample: 6px glyphs, two-row message `A[NL]AAAAAAAAAA`
+        #    (6px line 1, 60px line 2) sized from its first line plus GetItemNameWithArticle(item)
+        #    with item names ranging from 1 char (6px) to 8 chars (48px).
+        #    Using max_tiles granted 88px ((6 + 48 + 30 + 7) // 8 * 8), admitting the 60px row;
+        #    using the guaranteed minimum contribution rejects the 60px second row!
+        indep_item_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=2,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(
+                            kind="auto_div8",
+                            terms=("self", "helper:GetItemNameWithArticle"),
+                            const_px=7,
+                        ),
+                    ),
+                    sources=("InitText(&th, (GetStringTextLen(s) + GetStringTextLen(GetItemNameWithArticle(item, 0)) + 7) / 8)",),
+                ),
+            ),
+        }
+        item_short = b"X\x00"          # 1 char = 6px
+        item_long = b"XXXXXXXX\x00"    # 8 chars = 48px
+        with self.assertRaisesRegex(TextWidthContractError, r"60px, exceeding 8px"):
+            _run_case(
+                (b"\x00", b"A\x01AAAAAAAAAA\x00", item_short, item_long),
+                text_c=indep_item_dyn,
+            )
+        # Positive control: both rows <= 8px (`A[NL]A`) fit even for the shortest runtime input.
+        _run_case(
+            (b"\x00", b"A\x01A\x00", item_short, item_long),
+            text_c=indep_item_dyn,
+        )
+
+        # 2. Correlated allocation + prior_terms (DrawBattlePopup `msg:3` pattern):
+        #    `terms=("msg:1", "helper:GetItemNameWithArticle")`, `const_px=27`, `cursor_px=20`,
+        #    `prior_terms=("helper:GetItemNameWithArticle",)`, `center_slack_px=3`.
+        #    Single-line `"broke!"` (36px) MUST pass (never mixes min_tiles with max prior!),
+        #    while a two-row message with 35px line 1 (`AAAAA` + `i`) and 36px line 2 (`AAAAAA`)
+        #    MUST fail because at interior item width X=1 (mod-8 worst residue), alloc_rem is 35px
+        #    (even though both X=0 -> 36px and X=max -> 38px endpoints look >= 36px!).
+        corr_item_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=2,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(
+                            kind="auto_div8",
+                            terms=("msg:1", "helper:GetItemNameWithArticle"),
+                            const_px=27,
+                            cursor_px=20,
+                            prior_terms=("helper:GetItemNameWithArticle",),
+                            center_slack_px=3,
+                        ),
+                    ),
+                    sources=("DrawBattlePopup correlated item prior + msg:1",),
+                ),
+            ),
+        }
+        _run_case(
+            (b"\x00", b"broke!\x00", item_short, item_long),
+            text_c=corr_item_dyn,
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"36px, exceeding 35px"):
+            _run_case(
+                (b"\x00", b"AAAAAi\x01AAAAAA\x00", item_short, item_long),
+                text_c=corr_item_dyn,
+            )
+
+        # 3. Correlated `self` substitution on Line 1: `A[Tact]` (6..66px) single-line passes
+        #    its own auto-sized allocation, while two-row `A[Tact][NL]AAAAAAAAAA` (60px row 2)
+        #    fails because an empty `[Tact]` only allocates 8px for row 2!
+        self_sub_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=2,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(
+                            kind="auto_div8",
+                            terms=("self",),
+                            const_px=7,
+                        ),
+                    ),
+                    sources=("self-sized [Tact] draw",),
+                ),
+            ),
+        }
+        _run_case(
+            (b"\x00", b"A\x80\x20\x00", item_short, item_long),
+            text_c=self_sub_dyn,
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"60px, exceeding 8px"):
+            _run_case(
+                (b"\x00", b"A\x80\x20\x01AAAAAAAAAA\x00", item_short, item_long),
+                text_c=self_sub_dyn,
             )
 
 

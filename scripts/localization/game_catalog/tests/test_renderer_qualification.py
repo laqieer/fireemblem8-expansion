@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -519,6 +520,24 @@ class RendererQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(GameCatalogError, digest_key):
                     validate_cjk_atlas_report_consistency(copy_root)
             final_path.write_bytes(original_final)
+
+            # Deleting any dependent report (fixed_width_label_metrics, ending_layout_metrics,
+            # or final_mapping_report) must fail loudly (Round-59 findings 4940282899 & 4940282958).
+            for rel_missing in (
+                "texts/locales/mapping/fixed_width_label_metrics.json",
+                "texts/locales/mapping/ending_layout_metrics.json",
+                "texts/locales/mapping/final_mapping_report.json",
+            ):
+                missing_p = copy_root / rel_missing
+                saved = missing_p.read_bytes()
+                missing_p.unlink()
+                try:
+                    with self.assertRaisesRegex(
+                        GameCatalogError, re.escape(Path(rel_missing).name)
+                    ):
+                        validate_cjk_atlas_report_consistency(copy_root)
+                finally:
+                    missing_p.write_bytes(saved)
 
             # Tamper on-disk atlas binary vs manifest.json
             widths_path = copy_root / "graphics/fonts/cjk/ja.system.widths.u8"
@@ -5678,26 +5697,28 @@ class RendererQualificationTests(unittest.TestCase):
 
             # PR #531 Round-50 regressions (4932018013, 4932018109):
             # (m) Shared message ID used by BOTH Text_DrawStringASCII (32px) AND Text_DrawString (16px)
-            #     preserves each consumer's (mode, style, allocation) independently: a Japanese glyph
-            #     measuring 18px bytewise and 12px localized PASSES when both fit, and FAILS if either
-            #     allocation is narrowed (ASCII -> 16px or localized -> 8px), for both System and Talk fonts!
+            #     preserves each consumer's (mode, style, allocation) independently: a shared
+            #     payload `A[.]A` measuring 18px bytewise (`A`+`?`+`A`) and 12px localized (`A`+`A`)
+            #     PASSES when both fit, and FAILS if either allocation is narrowed (ASCII -> 16px
+            #     or localized -> 8px), for both System and Talk fonts; meanwhile visible multibyte
+            #     CJK (`日`/`古`) is rejected for any bytewise-ASCII consumer even at 32px (4940283006).
             ja_shared_font_metrics = _synthetic_font_metrics(
                 ascii_system={c: 6 for c in range(0x20, 0x80)},
                 ascii_talk={c: 6 for c in range(0x20, 0x80)},
-                ja_system={ord("古"): 12},
-                ja_talk={ord("古"): 12},
+                ja_system={ord("古"): 12, ord("日"): 12},
+                ja_talk={ord("古"): 12, ord("日"): 12},
             )
             ja_shared_payloads = (
                 b"\x00",
-                "古".encode("utf-8") + b"\x00",
-                "古".encode("utf-8") + b"\x00",
+                b"A\x1fA\x00",
+                b"A\x1fA\x00",
             )
 
-            def _apply_from_robs(robs_cur: dict) -> None:
+            def _apply_from_robs(robs_cur: dict, payloads=ja_shared_payloads) -> None:
                 apply_width_contract(
                     repo_root=ROOT,
                     locale="ja",
-                    target_payloads=ja_shared_payloads,
+                    target_payloads=payloads,
                     registry=registry,
                     fallback_payloads=(b"\x00", b"ok\x00", b"ok\x00"),
                     compiled_models={},
@@ -5756,6 +5777,19 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].style, "talk")
             self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].max_pixels, 32)
             _apply_from_robs(robs_r50_ok)
+            # Round-59 (4940283006): visible multibyte Japanese '日' MUST fail qualification
+            # for a bytewise-ASCII consumer even when ASCII=32px >= 18px!
+            with self.assertRaisesRegex(
+                TextWidthContractError, r"U\+65E5.*Text_DrawStringASCII"
+            ):
+                _apply_from_robs(
+                    robs_r50_ok,
+                    payloads=(
+                        b"\x00",
+                        "日".encode("utf-8") + b"\x00",
+                        b"A\x1fA\x00",
+                    ),
+                )
             # Also exercise full build_game_catalog -> compiled_inputs -> build -> width_contract wiring!
             shared_fix = _write_minimal_fixture(
                 work / "r50_shared_fix",
@@ -5764,7 +5798,7 @@ class RendererQualificationTests(unittest.TestCase):
                     ("MSG_001", "Ok[X]"),
                     ("MSG_002", "Ok[X]"),
                 ],
-                ja_texts=["あ", "古", "古"],
+                ja_texts=["あ", "A[CTRL:001F]A", "A[CTRL:001F]A"],
             )
             r50_build = build_game_catalog(
                 english_texts_path=shared_fix["texts"],

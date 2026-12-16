@@ -905,6 +905,42 @@ def _native_raw_control_width(
     return 0
 
 
+def _validate_bytewise_ascii_visible_scalar(
+    scalar: int,
+    *,
+    metrics: WidthMetrics,
+    source_name: str,
+) -> None:
+    """Reject visible glyphs unsupported by bytewise Text_DrawStringASCII (src/fontgrp.c:1196).
+
+    Text_DrawStringASCII never consults localized CJK/EU atlases and never decodes UTF-8
+    multibyte characters except its explicit U+3000 (E3 80 80 -> 16px skip) under
+    FE8_TEXT_UTF8_ENABLED; any other multibyte scalar displays raw '?'/garbage bytes (4940283006).
+    """
+    if scalar < 0x20:
+        return
+    if scalar == 0x3000 and not metrics.is_native_english:
+        return
+    if scalar >= 0x80:
+        if metrics.is_native_english and scalar in metrics.ascii_widths:
+            return
+        if metrics.is_native_english:
+            raise TextWidthContractError(
+                f"{source_name}: {metrics.locale}/{metrics.style}: "
+                f"native glyph U+{scalar:04X} is absent from the runtime font"
+            )
+        raise TextWidthContractError(
+            f"{source_name}: {metrics.locale}/{metrics.style}: "
+            f"visible multibyte character U+{scalar:04X} is unsupported by bytewise "
+            "Text_DrawStringASCII"
+        )
+    if scalar not in metrics.ascii_widths:
+        raise TextWidthContractError(
+            f"{source_name}: {metrics.locale}/{metrics.style}: "
+            f"ASCII U+{scalar:04X} is absent from the runtime font"
+        )
+
+
 def _bytewise_ascii_token_width(
     token: Any,
     *,
@@ -937,10 +973,9 @@ def _bytewise_ascii_token_width(
     )
     if is_visible_authored:
         assert token.scalar is not None
-        try:
-            _scalar_width(token.scalar, metrics, renderer=TextRenderer.TEXT)
-        except TextWidthContractError as error:
-            raise TextWidthContractError(f"{source_name}: {error}") from error
+        _validate_bytewise_ascii_visible_scalar(
+            token.scalar, metrics=metrics, source_name=source_name
+        )
     total = 0
     for byte_val in token_bytes:
         if byte_val in metrics.ascii_widths:
@@ -1579,23 +1614,32 @@ def _check_visible_catalog_glyph_coverage(
     metrics: WidthMetrics,
     source_name: str,
 ) -> None:
-    """Verify every rendered authored visible catalog glyph exists in the selected runtime font (4938239676)."""
+    """Verify every rendered authored visible glyph is supported by bytewise Text_DrawStringASCII (4938239676, 4940283006)."""
     if visible_scalars is not None:
         for offset, scalar in visible_scalars:
             if offset >= drawn_end:
                 break
-            try:
-                _scalar_width(scalar, metrics, renderer=TextRenderer.TEXT)
-            except TextWidthContractError as error:
-                raise TextWidthContractError(f"{source_name}: {error}") from error
+            _validate_bytewise_ascii_visible_scalar(
+                scalar, metrics=metrics, source_name=source_name
+            )
         return
-    for pos in range(min(drawn_end, len(raw_body))):
+    pos = 0
+    limit = min(drawn_end, len(raw_body))
+    while pos < limit:
+        if (
+            not metrics.is_native_english
+            and pos + 3 <= limit
+            and raw_body[pos : pos + 3] == b"\xE3\x80\x80"
+        ):
+            pos += 3
+            continue
         raw_byte = raw_body[pos]
         if 0x20 <= raw_byte <= 0x7E and raw_byte not in metrics.ascii_widths:
             raise TextWidthContractError(
                 f"{source_name}: {metrics.locale}/{metrics.style}: "
                 f"ASCII U+{raw_byte:04X} is absent from the runtime font"
             )
+        pos += 1
 
 
 def _validate_bytewise_ascii_bytes(
@@ -3694,7 +3738,7 @@ def apply_width_contract(
                         art_max = max(
                             (
                                 sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
-                                for art in ("", "a ", "an ", "some ")
+                                for art in ("", "a ", "an ", "some ", "A ", "An ", "Some ")
                             ),
                             default=0,
                         )
@@ -3752,10 +3796,24 @@ def apply_width_contract(
                             avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
                         )
                     elif d_kind == "auto_div8":
+                        def _canon_dyn_term(raw_t: str) -> str:
+                            return f"msg:{target_id}" if raw_t == "self" else raw_t
+
+                        term_bounds: Dict[str, Tuple[int, int]] = {}
+
+                        def _bounds_for(raw_t: str) -> Tuple[int, int]:
+                            ck = _canon_dyn_term(raw_t)
+                            if ck not in term_bounds:
+                                term_bounds[ck] = _measure_dyn_term(raw_t)
+                            return term_bounds[ck]
+
+                        term_counts: Dict[str, int] = {}
                         total_min_px = 0
                         total_max_px = 0
                         for term in d_terms:
-                            t_min, t_max = _measure_dyn_term(term)
+                            t_min, t_max = _bounds_for(term)
+                            ck = _canon_dyn_term(term)
+                            term_counts[ck] = term_counts.get(ck, 0) + 1
                             total_min_px += t_min
                             total_max_px += t_max
                         min_tiles = (total_min_px + d_const_px) // 8
@@ -3770,20 +3828,87 @@ def apply_width_contract(
                                 f"{dyn_source}: dynamic Text cursor {d_cursor_px}px is outside "
                                 f"valid u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
                             )
+                        prior_slots: list[Tuple[str, ...]] = []
                         prior_max_px = 0
                         for p_term in d_prior_terms:
-                            if "|" in p_term:
-                                prior_max_px += max(
-                                    _measure_dyn_term(alt_t)[1] for alt_t in p_term.split("|")
-                                )
-                            else:
-                                prior_max_px += _measure_dyn_term(p_term)[1]
+                            raw_alts = p_term.split("|") if "|" in p_term else [p_term]
+                            slot_alts: list[str] = []
+                            slot_max = 0
+                            for alt_t in raw_alts:
+                                _, a_max = _bounds_for(alt_t)
+                                slot_max = max(slot_max, a_max)
+                                ck = _canon_dyn_term(alt_t)
+                                if ck not in slot_alts:
+                                    slot_alts.append(ck)
+                            prior_max_px += slot_max
+                            prior_slots.append(tuple(slot_alts))
+
+                        def _min_correlated_alloc_rem(
+                            p_counts: Mapping[str, int],
+                        ) -> int:
+                            # Exact global minimum of 8*((sum(a_k*x_k) + d_const_px)//8) - (d_cursor_px + sum(p_k*x_k))
+                            # over all reachable x_k in [lo_k, hi_k] via mod-8 remainder DP (4940283035).
+                            dp: list[int | None] = [None] * 8
+                            dp[d_const_px % 8] = d_const_px - d_cursor_px
+                            for ck in sorted(set(term_counts) | set(p_counts)):
+                                lo, hi = term_bounds[ck]
+                                a = term_counts.get(ck, 0)
+                                p = p_counts.get(ck, 0)
+                                if ck.startswith("helper:"):
+                                    shared = min(a, p)
+                                    pieces = (
+                                        ([(1, 1)] * shared)
+                                        + ([(1, 0)] * (a - shared))
+                                        + ([(0, 1)] * (p - shared))
+                                    )
+                                else:
+                                    pieces = [(a, p)]
+                                for pa, pp in pieces:
+                                    delta = pa - pp
+                                    if delta < 0:
+                                        cands = range(max(lo, hi - 7), hi + 1)
+                                    else:
+                                        cands = range(lo, min(hi, lo + 7) + 1)
+                                    next_dp: list[int | None] = [None] * 8
+                                    for rem, val in enumerate(dp):
+                                        if val is None:
+                                            continue
+                                        for x_val in cands:
+                                            nrem = (rem + pa * x_val) % 8
+                                            nval = val + delta * x_val
+                                            cur = next_dp[nrem]
+                                            if cur is None or nval < cur:
+                                                next_dp[nrem] = nval
+                                    dp = next_dp
+                            return min(
+                                val - rem for rem, val in enumerate(dp) if val is not None
+                            )
+
                         eff_cursor_px = d_cursor_px + prior_max_px
-                        alloc_rem = max_tiles * 8 - eff_cursor_px
+                        combo_count = 1
+                        for slot in prior_slots:
+                            combo_count *= len(slot)
+                        if combo_count <= 256:
+                            prior_combos: list[Dict[str, int]] = [{}]
+                            for slot in prior_slots:
+                                next_combos: list[Dict[str, int]] = []
+                                for combo in prior_combos:
+                                    for alt_ck in slot:
+                                        updated = dict(combo)
+                                        updated[alt_ck] = updated.get(alt_ck, 0) + 1
+                                        next_combos.append(updated)
+                                prior_combos = next_combos
+                            alloc_rem = min(
+                                _min_correlated_alloc_rem(pc) for pc in prior_combos
+                            )
+                        else:
+                            alloc_rem = min_tiles * 8 - eff_cursor_px
+                            prior_combos = []
+
                         if alloc_rem < 0:
                             raise TextWidthContractError(
-                                f"{dyn_source}: dynamic Text cursor {eff_cursor_px}px exceeds "
-                                f"allocated {max_tiles * 8}px"
+                                f"{dyn_source}: dynamic Text cursor exceeds allocated width "
+                                f"(minimum remaining {alloc_rem}px across reachable allocations)"
                             )
                         u8_cursor_px = eff_cursor_px + d_center_slack_px
                         if u8_cursor_px > _TEXT_CURSOR_MAX:
@@ -3791,10 +3916,70 @@ def apply_width_contract(
                                 f"{dyn_source}: dynamic Text cursor {u8_cursor_px}px exceeds "
                                 f"native u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
                             )
-                        avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px)
-                        eff_max_pixels = (
-                            avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
+                        self_key = f"msg:{target_id}"
+                        self_bounds = term_bounds.get(self_key)
+                        correlated_self_line1 = (
+                            self_bounds is not None
+                            and self_bounds[0] < self_bounds[1]
+                            and term_counts.get(self_key, 0) >= 1
+                            and not item.bytewise_ascii
+                            and not _uses_bytewise_ascii_system_renderer(
+                                dyn_metrics, item.renderer, bytewise_ascii=item.bytewise_ascii
+                            )
+                            and bool(prior_combos)
                         )
+                        if correlated_self_line1:
+                            line1_margin = min(
+                                _min_correlated_alloc_rem({
+                                    **pc,
+                                    self_key: pc.get(self_key, 0) + 1,
+                                })
+                                for pc in prior_combos
+                            )
+                            if line1_margin < 0:
+                                raise TextWidthContractError(
+                                    f"{dyn_source}: dynamic Text first line overflows "
+                                    f"correlated allocation by {-line1_margin}px"
+                                )
+                            if u8_cursor_px + self_bounds[1] > _TEXT_CURSOR_MAX:
+                                raise TextWidthContractError(
+                                    f"{dyn_source}: rendered line is {self_bounds[1]}px, "
+                                    f"exceeding {_TEXT_CURSOR_MAX - u8_cursor_px}px"
+                                )
+                            toks_sp = _tokenize_payload(
+                                eval_payload,
+                                source_name=dyn_source,
+                                native_english=dyn_metrics.is_native_english,
+                            )
+                            first_nl_end = None
+                            for tok_sp in toks_sp:
+                                if tok_sp.kind == "control" and tok_sp.control == 0x01:
+                                    first_nl_end = tok_sp.offset + tok_sp.length
+                                    break
+                            avail_after_line1 = min(
+                                alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px
+                            )
+                            if first_nl_end is not None and first_nl_end < len(eval_payload):
+                                validate_payload_width(
+                                    eval_payload[first_nl_end:],
+                                    metrics=dyn_metrics,
+                                    max_pixels=avail_after_line1,
+                                    source_name=dyn_source,
+                                    renderer=item.renderer,
+                                    substitution_bounds=dyn_sub,
+                                    max_lines=None,
+                                    cg_auto_size=item.cg_auto_size,
+                                    strict_ascii_glyphs=item.strict_ascii_glyphs,
+                                    cg_box_height=item.cg_box_height,
+                                    bytewise_ascii=item.bytewise_ascii,
+                                )
+                        else:
+                            avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px)
+                            eff_max_pixels = (
+                                avail_px
+                                if eff_max_pixels is None
+                                else min(eff_max_pixels, avail_px)
+                            )
                     else:
                         raise TextWidthContractError(
                             f"{dyn_source}: unsupported dynamic Text allocation kind {d_kind!r}"

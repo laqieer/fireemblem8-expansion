@@ -653,6 +653,81 @@ class CjkFontTests(unittest.TestCase):
                         chk_res.returncode, 0, chk_res.stdout + chk_res.stderr
                     )
 
+    def test_cjk_check_rejects_missing_dependent_metrics_or_final_report(self):
+        """PR #531 Round-59 findings 4940282899 & 4940282958: missing reports must fail `_check`."""
+        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        if not ctx_path.is_file():
+            subprocess.run(
+                ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+                cwd=ROOT,
+                check=True,
+            )
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".missing_rep_", dir=self.SCRATCH) as tmp:
+            root = Path(tmp)
+            for relative in (
+                "fonts/cjk", "graphics/fonts/cjk", "src", "include",
+                "texts", "assets", "reports",
+            ):
+                shutil.copytree(
+                    ROOT / relative,
+                    root / relative,
+                    ignore=shutil.ignore_patterns("*.o", "__pycache__"),
+                )
+            for git_args in (("init", "--quiet"), ("add", "--", "src", "include")):
+                subprocess.run(["git", "-C", str(root), *git_args], check=True)
+
+            check_cmd = [
+                sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                "--root", str(root), "check",
+                "--compile-context", str(ctx_path),
+            ]
+            # Baseline with all three dependent reports succeeds.
+            ok_res = subprocess.run(
+                check_cmd, cwd=ROOT, capture_output=True, text=True, timeout=180
+            )
+            self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+
+            fixed_path = root / "texts/locales/mapping/fixed_width_label_metrics.json"
+            ending_path = root / "texts/locales/mapping/ending_layout_metrics.json"
+            final_path = root / "texts/locales/mapping/final_mapping_report.json"
+            orig_fixed = fixed_path.read_bytes()
+            orig_ending = ending_path.read_bytes()
+            orig_final = final_path.read_bytes()
+
+            # Deleting fixed_width_label_metrics.json (even with a stale JA hash in
+            # ending_layout_metrics.json) must fail loudly instead of skipping consistency.
+            fixed_path.unlink()
+            stale_ending = json.loads(orig_ending)
+            stale_ending["font_inputs"]["ja"]["widths_sha256"] = "0" * 64
+            ending_path.write_text(json.dumps(stale_ending), encoding="utf-8")
+            res_no_fixed = subprocess.run(
+                check_cmd, cwd=ROOT, capture_output=True, text=True, timeout=180
+            )
+            self.assertEqual(res_no_fixed.returncode, 1)
+            self.assertIn("fixed_width_label_metrics.json", res_no_fixed.stderr)
+            fixed_path.write_bytes(orig_fixed)
+            ending_path.write_bytes(orig_ending)
+
+            # Deleting ending_layout_metrics.json must also fail loudly.
+            ending_path.unlink()
+            res_no_ending = subprocess.run(
+                check_cmd, cwd=ROOT, capture_output=True, text=True, timeout=180
+            )
+            self.assertEqual(res_no_ending.returncode, 1)
+            self.assertIn("ending_layout_metrics.json", res_no_ending.stderr)
+            ending_path.write_bytes(orig_ending)
+
+            # Deleting final_mapping_report.json must also fail loudly.
+            final_path.unlink()
+            res_no_final = subprocess.run(
+                check_cmd, cwd=ROOT, capture_output=True, text=True, timeout=180
+            )
+            self.assertEqual(res_no_final.returncode, 1)
+            self.assertIn("final_mapping_report.json", res_no_final.stderr)
+            final_path.write_bytes(orig_final)
+
     def test_font_identity_license_and_hash_pins(self):
         sources = json.loads((ROOT / "fonts/cjk/font-sources.json").read_text())
         self.assertEqual(sources["license"]["license_id"], "OFL-1.1")
