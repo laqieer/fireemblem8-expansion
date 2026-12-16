@@ -1662,7 +1662,9 @@ static void RunTestCh16SouthernFissure(void)
         EXPECT(((const u16 *)mc[0].data)[0] == 0x0050u && ((const u16 *)mc[0].data)[1] == 0x0050u);
         EXPECT(mc[1].id == 1 && mc[1].xOrigin == 8 && mc[1].yOrigin == 7 && mc[1].xSize == 2 && mc[1].ySize == 1);
         EXPECT(((const u16 *)mc[1].data)[0] == 0x0050u && ((const u16 *)mc[1].data)[1] == 0x0050u);
-        EXPECT(mc[2].id == -1);
+        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 16 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1);
+        EXPECT(((const u16 *)mc[2].data)[0] == 0x0004u);
+        EXPECT(mc[3].id == -1);
     }
 
     /* Execute REAL Turn 4 Quake & Phantom City Reveal EventScr bytecode! */
