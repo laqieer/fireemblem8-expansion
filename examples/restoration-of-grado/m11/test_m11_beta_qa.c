@@ -74,6 +74,7 @@ extern CONST_DATA struct ItemData gItemData[];
  * src/bmtrick.c, src/eventinfo.c (via native_flags.c), src/hardware.c, src/proc.c, src/uimenu.c */
 extern u8 Event02_EvBitAndIdMod(struct EventEngineProc * proc);
 extern u8 Event03_CheckEvBitOrId(struct EventEngineProc * proc);
+extern u8 Event0D_AsmCall(struct EventEngineProc * proc);
 extern u8 Event10_ModifyEvBit(struct EventEngineProc * proc);
 extern u8 Event27_MapChange(struct EventEngineProc * proc);
 extern void TriggerMapChanges(u16 id, s8 flag, ProcPtr parent);
@@ -890,6 +891,8 @@ static const EventScr * FindLabel(const EventScr * base, u16 labelId)
     return NULL;
 }
 
+static int sEvent0dAsmCallInvocations = 0;
+
 static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, struct EventEngineProc * evProc)
 {
     const EventScr * base = scr;
@@ -1024,22 +1027,37 @@ static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, str
         }
         else if (op == EV_CMD_ASMC)
         {
-            void (*fn)(ProcPtr) = (void (*)(ProcPtr))(uintptr_t)p[1];
-            EXPECT(fn != NULL);
-            /* Mirror production src/eventscr.c::Event0D_AsmCall exactly:
-             * subcommand 1 (ASMC2 / EvtAsmCallEnableSkip) is suppressed while EVENT_IS_SKIPPING(evProc). */
-            if (sub == 0x1 && EVENT_IS_SKIPPING(evProc))
-            {
-                tr->asmc2SkippedCount++;
-                p += words;
-                continue;
-            }
+            u16 encoded[4];
+            uintptr_t fnAddr = (uintptr_t)p[1];
+            u8 rc;
+            EXPECT(fnAddr != 0 && fnAddr <= (uintptr_t)0x7FFFFFFFu);
+            encoded[0] = w0;
+            encoded[1] = arg0;
+            encoded[2] = (u16)(fnAddr & 0xFFFFu);
+            encoded[3] = (u16)((fnAddr >> 16) & 0xFFFFu);
+            evProc->pEventCurrent = encoded;
+
             /* Simulate player holding A_BUTTON as the choice/confirm ASMC opens a menu so
              * real src/uimenu.c::StartMenuCore (newKeys = 0) + ProcessMenuSelectInput is
              * always exercised against held-A carry-over! */
             _UpdateKeyStatus(gKeyStatusPtr, A_BUTTON);
             sLastOpenedMenuProc = NULL;
-            fn(evProc);
+
+            /* Execute REAL production src/eventscr.c::Event0D_AsmCall on the GBA-encoded
+             * 4-halfword ASMC/ASMC2 command (ZERO copied suppression predicate!).
+             * Event0D_AsmCall returns EVC_ADVANCE_CONTINUE when subcommand 1 (ASMC2) is
+             * suppressed under EVENT_IS_SKIPPING(evProc), and invokes func(evProc) +
+             * returns EVC_ADVANCE_YIELD otherwise. */
+            sEvent0dAsmCallInvocations++;
+            rc = Event0D_AsmCall(evProc);
+            evProc->pEventCurrent = (const u16 *)p;
+            if (rc == EVC_ADVANCE_CONTINUE)
+            {
+                tr->asmc2SkippedCount++;
+                p += words;
+                continue;
+            }
+            EXPECT(rc == EVC_ADVANCE_YIELD);
             if (evProc->proc_lockCnt > 0)
                 DriveActiveMenuWithRealKeys(evProc, tr);
             p += words;
@@ -1314,10 +1332,11 @@ static int RunCharacterEndingsCount(int * outPaired, int * outSolo)
 /* =========================================================================
  * SUITE 1: TEST-SKIP-SAFE (All 22 Chapters + All 10 Irreversible Choices!)
  * Exercises REAL src/event.c (EventEngine_CanStartSkip / StartSkip), REAL
- * src/eventscr.c (Event10_ModifyEvBit / Event02 / Event03), REAL src/hardware.c
- * (_UpdateKeyStatus), and REAL src/uimenu.c (StartMenuCore newKeys=0, Menu_OnIdle,
- * ProcessMenuDpadInput, ProcessMenuSelectInput) — testing START during choices,
- * HELD A rejection, B-block on choice / B-cancel on confirm, and FRESH A confirm!
+ * src/eventscr.c (Event10_ModifyEvBit / Event0D_AsmCall / Event02 / Event03),
+ * REAL src/hardware.c (_UpdateKeyStatus), and REAL src/uimenu.c (StartMenuCore
+ * newKeys=0, Menu_OnIdle, ProcessMenuDpadInput, ProcessMenuSelectInput) — testing
+ * START during choices, HELD A rejection, B-block on choice / B-cancel on confirm,
+ * and FRESH A confirm!
  * (Direct endingSceneEvents calls here are scoped strictly to skip-safety &
  * ending-transition coverage; Suite 3 tests legal production objective triggers.)
  * ========================================================================= */
@@ -1518,11 +1537,13 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
            && val == GRADO_DIR_CENTRAL);
 
     /* Negative control: mutate production CH-03 mandatory clear/reward ASMC(GradoCh03_RecordClear)
-     * from subcommand 0 (ASMC) to subcommand 1 (ASMC2 / EvtAsmCallEnableSkip).
-     * Mirroring src/eventscr.c::Event0D_AsmCall:
-     *  - Without START-skip, ASMC2 still executes (sets clear flag + awards +1500G).
-     *  - Under active START-skip, Event0D_AsmCall suppresses subcommand 1 so clear flag & reward
-     *    are omitted even though MNC2 still advances — and CheckSkipSafeEndingCleared catches it! */
+     * from subcommand 0 (ASMC) to subcommand 1 (ASMC2 / EvtAsmCallEnableSkip) and execute via REAL
+     * production src/eventscr.c::Event0D_AsmCall:
+     *  - Subcommand 0 (ASMC): Event0D_AsmCall executes in BOTH normal and EV_STATE_SKIPPING modes.
+     *  - Subcommand 1 (ASMC2) without START-skip: Event0D_AsmCall executes (sets clear flag + awards +1500G).
+     *  - Subcommand 1 (ASMC2) under active START-skip: Event0D_AsmCall suppresses subcommand 1
+     *    (returning EVC_ADVANCE_CONTINUE) so clear flag & reward are omitted even though MNC2 still
+     *    advances — and CheckSkipSafeEndingCleared catches it! */
     {
         const EventScr * orig = GetChapterEventDataPointer(CHAPTER_L_3)->endingSceneEvents;
         EventScr mutated[256];
@@ -1554,7 +1575,21 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         }
         EXPECT(mutatedCount == 1);
 
-        /* Non-skipping control: ASMC2 executes normally when EVENT_IS_SKIPPING is false. */
+        /* Baseline non-skipping control for unmutated ASMC (subcmd 0): executes via Event0D_AsmCall. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        ClearNonBlueUnits();
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        goldBefore = gPlaySt.partyGoldAmount;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.startSkipArmed = 0;
+        RunEventScrEx(orig, &tr);
+        EXPECT(tr.asmc2SkippedCount == 0);
+        EXPECT(CheckSkipSafeEndingCleared(CHAPTER_L_3, GRADO_FLAG_CH03_CLEAR, &tr) == 1);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500u);
+
+        /* Non-skipping control for mutated ASMC2 (subcmd 1): Event0D_AsmCall executes normally when EVENT_IS_SKIPPING is false. */
         ResetCampaignStart();
         gPlaySt.chapterIndex = CHAPTER_L_3;
         ClearNonBlueUnits();
@@ -1568,7 +1603,7 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         EXPECT(CheckSkipSafeEndingCleared(CHAPTER_L_3, GRADO_FLAG_CH03_CLEAR, &tr) == 1);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500u);
 
-        /* Active START-skip negative control: ASMC2 is suppressed, omitting both clear flag & +1500G! */
+        /* Active START-skip negative control for mutated ASMC2 (subcmd 1): real Event0D_AsmCall suppresses it! */
         ResetCampaignStart();
         gPlaySt.chapterIndex = CHAPTER_L_3;
         ClearNonBlueUnits();
@@ -1585,6 +1620,7 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         EXPECT(gPlaySt.partyGoldAmount == goldBefore);
         sSkipAsmc2NegControlPassed = 1;
     }
+    EXPECT(sEvent0dAsmCallInvocations >= 40);
     EXPECT(sSkipAsmc2NegControlPassed == 1);
 }
 
@@ -2471,6 +2507,8 @@ int main(void)
     printf("  \"tests\": [\"TEST-REGRESSION-SUITE\", \"TEST-SKIP-SAFE\", \"TEST-SAVE-COMPAT\", \"TEST-SOFTLOCK\", \"TEST-AI\", \"TEST-MAPCHANGE\"],\n");
     printf("  \"skip_safe\": {\n");
     printf("    \"production_event_handlers_linked\": true,\n");
+    printf("    \"production_event0d_asmcall_linked\": true,\n");
+    printf("    \"event0d_asmcall_invocations\": %d,\n", sEvent0dAsmCallInvocations);
     printf("    \"chapters_verified\": %d,\n", sSkipChaptersVerified);
     printf("    \"irreversible_choice_locks_verified\": %d,\n", sSkipChoiceLocksVerified);
     printf("    \"text_boxes_skipped_safely\": %d,\n", sSkipTotalTextSkipped);

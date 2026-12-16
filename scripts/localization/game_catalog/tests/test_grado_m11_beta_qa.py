@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 
@@ -69,6 +73,13 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertEqual(rew["automated_lqa_status"], "ok")
         self.assertEqual(rew["ai_lqa_status"], "stale-review-required")
         self.assertIn("stale/review-required", rew["strict_error"])
+        # Mutating ONLY CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM's semantic condition (identical prose!)
+        # preserves automated structural checks while invalidating #534 acceptance to review-required!
+        cond_neg = neg["mutated_condition_invalidates_ai_acceptance"]
+        self.assertEqual(cond_neg["top_level_status"], "review-required")
+        self.assertEqual(cond_neg["automated_lqa_status"], "ok")
+        self.assertEqual(cond_neg["ai_lqa_status"], "stale-review-required")
+        self.assertIn("stale/review-required", cond_neg["strict_error"])
         # Non-zero or invalid S1/S2 counts with current digest MUST fail the acceptance predicate!
         for bkey in (
             "open_s1_blocker_rejected",
@@ -83,10 +94,11 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         build_dir = REPO_ROOT / "build"
         build_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-m11-cli-blocker-", dir=build_dir) as tmp:
+            tmp_p = pathlib.Path(tmp)
             for field in ("open_s1_defects", "open_s2_defects"):
                 bad_rec = dict(src_rec)
                 bad_rec[field] = 1
-                bad_path = pathlib.Path(tmp) / f"bad_{field}.json"
+                bad_path = tmp_p / f"bad_{field}.json"
                 bad_path.write_text(json.dumps(bad_rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 cp = subprocess.run(
                     [
@@ -103,6 +115,69 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
                 )
                 self.assertNotEqual(cp.returncode, 0, f"CLI check-lqa unexpectedly succeeded with {field}=1")
                 self.assertIn("open S1/S2 defects must both be 0", cp.stderr + cp.stdout)
+
+            # Custom --review-record override test: when the default committed record is stale
+            # against the active corpus while a supplied override record matches it, blocker
+            # controls MUST seed from the supplied record (not the hardcoded default)!
+            alt_tdir = tmp_p / "alt_text"
+            alt_tdir.mkdir()
+            src_tdir = REPO_ROOT / "examples/restoration-of-grado/text"
+            for item in ("bindings.json", "catalog.en.json", "catalog.ja.json", "catalog.zh-Hans.json", "textdefs.txt"):
+                shutil.copy2(src_tdir / item, alt_tdir / item)
+            en_doc = json.loads((alt_tdir / "catalog.en.json").read_text(encoding="utf-8"))
+            en_doc["strings"]["UI-TITLE-CH-00"] = "Funeral of the Empire[X]"
+            (alt_tdir / "catalog.en.json").write_text(json.dumps(en_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            alt_bdoc = json.loads((alt_tdir / "bindings.json").read_text(encoding="utf-8"))
+            alt_cats = {
+                loc: json.loads((alt_tdir / f"catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+                for loc in ("en", "ja", "zh-Hans")
+            }
+            alt_sha = self.verifier._compute_lqa_corpus_sha256(alt_bdoc, alt_cats)
+            self.assertNotEqual(alt_sha, src_rec["reviewed_corpus_sha256"])
+            alt_rec_path = tmp_p / "alt_valid_review_record.json"
+            alt_rec = dict(src_rec)
+            alt_rec["reviewed_corpus_sha256"] = alt_sha
+            alt_rec_path.write_text(json.dumps(alt_rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            # Without override, stale committed default fails blocker controls (review-required != blocked-open-defects).
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "did not report blocked-open-defects"):
+                self.verifier.check_m11_i18n_lqa_negative_controls(
+                    REPO_ROOT,
+                    text_dir=alt_tdir,
+                    review_record_path=None,
+                )
+            # With custom valid override, all negative + blocker controls seed from alt_rec_path and pass!
+            alt_neg = self.verifier.check_m11_i18n_lqa_negative_controls(
+                REPO_ROOT,
+                text_dir=alt_tdir,
+                review_record_path=alt_rec_path,
+            )
+            self.assertEqual(alt_neg["mutated_condition_invalidates_ai_acceptance"]["top_level_status"], "review-required")
+            for bkey in (
+                "open_s1_blocker_rejected",
+                "open_s2_blocker_rejected",
+                "negative_s2_blocker_rejected",
+                "bool_s1_blocker_rejected",
+            ):
+                self.assertIn("open S1/S2 defects must both be 0", alt_neg[bkey])
+
+            # CLI main(["check-lqa", "--review-record", <valid>]) MUST succeed even when default record is stale!
+            stale_default = tmp_p / "stale_default_record.json"
+            stale_rec = dict(src_rec)
+            stale_rec["reviewed_corpus_sha256"] = "0" * 64
+            stale_default.write_text(json.dumps(stale_rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            valid_override = tmp_p / "valid_override_record.json"
+            valid_override.write_text(json.dumps(src_rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            with mock.patch.object(self.verifier, "DEFAULT_LQA_REVIEW_RECORD_REL", stale_default):
+                with self.assertRaisesRegex(self.verifier.M11VerificationError, "stale/review-required"):
+                    self.verifier.main(["check-lqa"])
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = self.verifier.main(["check-lqa", "--review-record", str(valid_override)])
+                self.assertEqual(rc, 0)
+                cli_out = json.loads(buf.getvalue())
+                self.assertEqual(cli_out["lqa"]["status"], "ok")
+                self.assertIn("open S1/S2 defects must both be 0", cli_out["negative_controls"]["open_s1_blocker_rejected"])
 
     def test_m11_cjk_glyphs_huffman_render_probes_and_negative_controls(self) -> None:
         res = self.verifier.check_m11_cjk_glyphs(REPO_ROOT)
@@ -126,6 +201,8 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         res = self.verifier.check_m11_native(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
         self.assertTrue(res["skip_safe"]["production_event_handlers_linked"])
+        self.assertTrue(res["skip_safe"]["production_event0d_asmcall_linked"])
+        self.assertGreaterEqual(res["skip_safe"]["event0d_asmcall_invocations"], 40)
         self.assertEqual(res["skip_safe"]["chapters_verified"], 22)
         self.assertEqual(res["skip_safe"]["irreversible_choice_locks_verified"], 10)
         self.assertGreater(res["skip_safe"]["text_boxes_skipped_safely"], 50)
@@ -489,20 +566,30 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
                 )
             self.assertFalse((neg_wp_ctrl / "handoff_manifest.json").exists())
 
-            # (5) Non-release config_preset ROM
+            # (5) Non-release config_preset ROM (with matching ELF so rejection is strictly config_preset)
             p_bytes = p_rom.read_bytes()
+            p_elf_bytes = p_elf.read_bytes()
             moff = self.verifier.find_expansion_metadata(p_bytes)
             msize = self.verifier.EXPANSION_METADATA_STRUCT.size
             mblob = p_bytes[moff : moff + msize]
             self.assertEqual(mblob.count(b"release\x00"), 1)
+            debug_blob = mblob.replace(b"release\x00", b"debug\x00\x00\x00", 1)
+            eoff_dbg = p_elf_bytes.find(mblob)
+            self.assertGreaterEqual(eoff_dbg, 0)
             debug_ba = bytearray(p_bytes)
-            debug_ba[moff : moff + msize] = mblob.replace(b"release\x00", b"debug\x00\x00\x00", 1)
+            debug_ba[moff : moff + msize] = debug_blob
+            debug_elf_ba = bytearray(p_elf_bytes)
+            debug_elf_ba[eoff_dbg : eoff_dbg + msize] = debug_blob
             debug_rom = tmp_p / "debug_primary.gba"
+            debug_elf = tmp_p / "debug_primary.elf"
             debug_rom.write_bytes(bytes(debug_ba))
+            debug_elf.write_bytes(bytes(debug_elf_ba))
             neg_dbg_out = tmp_p / "neg_debug_cfg"
             with self.assertRaisesRegex(self.verifier.M11VerificationError, "'config_preset'"):
                 self.verifier.capture_handoff_evidence(
-                    neg_dbg_out, REPO_ROOT, primary_rom=debug_rom, reference_rom=r_rom, reference_elf=r_elf
+                    neg_dbg_out, REPO_ROOT,
+                    primary_rom=debug_rom, primary_elf=debug_elf,
+                    reference_rom=r_rom, reference_elf=r_elf,
                 )
             self.assertFalse((neg_dbg_out / "handoff_manifest.json").exists())
 
@@ -519,6 +606,53 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
                     reference_rom=r_rom, reference_elf=r_elf,
                 )
             self.assertFalse((neg_elf_out / "handoff_manifest.json").exists())
+
+            # (7) Overridden primary or reference ROM with NO sibling ELF MUST fail closed
+            # (ZERO fallback to header-only validation, even with valid header & metadata!).
+            orphan_primary_rom = tmp_p / "orphan_mutated_primary.gba"
+            orphan_primary_rom.write_bytes(bytes(mut_ba))
+            self.assertFalse(orphan_primary_rom.with_suffix(".elf").exists())
+            neg_noelf_pos = tmp_p / "neg_noelf_pos"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "missing matching ELF"):
+                self.verifier.capture_handoff_evidence(
+                    neg_noelf_pos, REPO_ROOT,
+                    primary_rom=orphan_primary_rom,
+                    reference_rom=r_rom, reference_elf=r_elf,
+                )
+            self.assertFalse((neg_noelf_pos / "handoff_manifest.json").exists())
+
+            orphan_ref_rom = tmp_p / "orphan_reference.gba"
+            orphan_ref_rom.write_bytes(r_rom.read_bytes())
+            self.assertFalse(orphan_ref_rom.with_suffix(".elf").exists())
+            neg_noelf_ctrl = tmp_p / "neg_noelf_ctrl"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "missing matching ELF"):
+                self.verifier.capture_handoff_evidence(
+                    neg_noelf_ctrl, REPO_ROOT,
+                    primary_rom=p_rom, primary_elf=p_elf,
+                    reference_rom=orphan_ref_rom,
+                )
+            self.assertFalse((neg_noelf_ctrl / "handoff_manifest.json").exists())
+
+            # Standalone CLI MUST also reject overridden ROMs with no sibling ELF!
+            neg_cli_noelf = tmp_p / "neg_cli_noelf"
+            cp_noelf = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "examples/restoration-of-grado/m11/verify_m11_slice.py"),
+                    "capture-handoff-evidence",
+                    "--out-dir", str(neg_cli_noelf),
+                    "--primary-rom", str(orphan_primary_rom),
+                    "--reference-rom", str(r_rom),
+                    "--reference-elf", str(r_elf),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(cp_noelf.returncode, 0)
+            self.assertIn("missing matching ELF", cp_noelf.stderr + cp_noelf.stdout)
+            self.assertFalse((neg_cli_noelf / "handoff_manifest.json").exists())
 
 
 if __name__ == "__main__":
