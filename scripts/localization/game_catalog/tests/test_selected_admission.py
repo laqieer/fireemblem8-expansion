@@ -7923,6 +7923,80 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                         [],
                     )
 
+    def test_step2_content_cache_parity_invalidation_and_corruption_recovery(self):
+        from scripts.localization.game_catalog import compiled_inputs as ci
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cache_dir = work / "step2_cache"
+            hdr = work / "local_val.h"
+            hdr.write_text("#define TEST_MSG_ID 1\n", encoding="ascii")
+            src = work / "cached_unit.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "local_val.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *Lookup(void) { return GetStringFromIndex(TEST_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            unit = _unit_dict(
+                self.compiler,
+                logical_source="src/cached_unit.c",
+                source_path=src,
+                object_path=work / "cached_unit.o",
+                extra_flags=[f"-I{work}", "-g3"],
+            )
+            # 1. Strip -g3 from preprocess command so debug builds never dump unused #defines.
+            pre_cmd = ci._observation_preprocess_command(
+                unit, preprocessed_output=work / "probe.i"
+            )
+            self.assertNotIn("-g3", pre_cmd)
+
+            # 2. Exact byte-for-byte parity across cache=off, cache=cold, and cache=warm.
+            old_env = os.environ.get("FE8_TEXTOBS_CACHE_DIR")
+            try:
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = "off"
+                obs_off = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertFalse(cache_dir.exists())
+
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = str(cache_dir)
+                obs_cold = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_cold, obs_off)
+                cached_files = list(cache_dir.rglob("*.json"))
+                self.assertEqual(len(cached_files), 1)
+
+                # Warm hit skips Step-2 compilation while returning identical observation.
+                orig_run = ci.subprocess.run
+                seen_compile = []
+
+                def guard_run(cmd, *a, **kw):
+                    if isinstance(cmd, (list, tuple)) and "-c" in cmd:
+                        seen_compile.append(cmd)
+                    return orig_run(cmd, *a, **kw)
+
+                ci.subprocess.run = guard_run
+                try:
+                    obs_warm = ci.observe_compile_unit(unit, source_root=ROOT)
+                finally:
+                    ci.subprocess.run = orig_run
+                self.assertEqual(seen_compile, [])
+                self.assertEqual(obs_warm, obs_off)
+
+                # 3. Corrupted cache entry fails closed and recomputes cleanly.
+                cached_files[0].write_text("{corrupt json", encoding="utf-8")
+                obs_repaired = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired, obs_off)
+
+                # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
+                hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
+                obs_updated = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_updated["direct_calls"][0]["value"], 2)
+            finally:
+                if old_env is None:
+                    os.environ.pop("FE8_TEXTOBS_CACHE_DIR", None)
+                else:
+                    os.environ["FE8_TEXTOBS_CACHE_DIR"] = old_env
+
 
 if __name__ == "__main__":
     unittest.main()
