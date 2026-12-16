@@ -3636,134 +3636,99 @@
       ]
     },
     {
-      "start": 21582,
-      "end": 21585,
+      "start": 21742,
+      "end": 21745,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21607,
-      "end": 21610,
+      "start": 21762,
+      "end": 21765,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21627,
-      "end": 21630,
+      "start": 21782,
+      "end": 21785,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21647,
-      "end": 21650,
+      "start": 21802,
+      "end": 21805,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21667,
-      "end": 21670,
+      "start": 21822,
+      "end": 21825,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21687,
-      "end": 21690,
+      "start": 21842,
+      "end": 21845,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21707,
-      "end": 21710,
+      "start": 21862,
+      "end": 21865,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21727,
-      "end": 21730,
+      "start": 21882,
+      "end": 21885,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21747,
-      "end": 21750,
+      "start": 21902,
+      "end": 21905,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 21767,
-      "end": 21770,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 21787,
-      "end": 21790,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 21807,
-      "end": 21810,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 21827,
-      "end": 21830,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 21847,
-      "end": 21850,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 21907,
-      "end": 21910,
+      "start": 21980,
+      "end": 21983,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 21932,
-      "end": 21935,
+      "start": 22005,
+      "end": 22008,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 22052,
-      "end": 22055,
+      "start": 22125,
+      "end": 22128,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 22102,
-      "end": 22105,
+      "start": 22175,
+      "end": 22178,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 22127,
-      "end": 22130,
+      "start": 22200,
+      "end": 22203,
       "keys": [
         "A"
       ]
@@ -3866,7 +3831,7 @@
     },
     {
       "name": "ch03_intro_grado_title",
-      "frame": 21606,
+      "frame": 21740,
       "framebuffer": false,
       "probes": [
         {
@@ -3886,14 +3851,18 @@
           "size": 4
         },
         {
-          "address": "0x06005150",
+          "address": "0x06005130",
+          "size": 4
+        },
+        {
+          "address": "0x0600519C",
           "size": 4
         }
       ]
     },
     {
       "name": "ch02_ending_cleared_to_ch03",
-      "frame": 22290,
+      "frame": 22363,
       "framebuffer": false,
       "probes": [
         {

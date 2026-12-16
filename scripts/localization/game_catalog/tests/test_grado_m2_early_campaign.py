@@ -242,8 +242,92 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         self.assertEqual(c3_res["gplayst+0x0e"], 3)
         self.assertEqual(c3_res["0x03005267"] & 0x40, 0x40)
         self.assertEqual(c4_intro["gplayst+0x0e"], 4)
-        self.assertEqual(c4_intro["0x06005000"], 0)
-        self.assertNotEqual(c4_intro["0x06005110"], 0)
+
+        mod = _load_verify_m2()
+        m1_fp_dir = ROOT / "examples/restoration-of-grado/m1/fingerprints"
+        ch01_fp = {
+            cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+            for cp in json.loads((m1_fp_dir / "grado-m1-ch00-clear-to-ch02-prep.json").read_text(encoding="utf-8"))[
+                "checkpoints"
+            ]
+        }
+        ch03_fp = {
+            cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+            for cp in json.loads(
+                (m1_fp_dir / "grado-m1-ch02-seize-ending-resume.json").read_text(encoding="utf-8")
+            )["checkpoints"]
+        }
+        mod.verify_chapter_title_vram_probes(
+            "CH-01 baseline",
+            ch01_fp["ch01_intro_grado_title"],
+            title_id=1,
+            fg_addrs=(0x06005110, 0x06005190),
+            repo_root=ROOT,
+        )
+        mod.verify_chapter_title_vram_probes(
+            "CH-02 baseline",
+            ch01_fp["ch02_intro_grado_title"],
+            title_id=2,
+            fg_addrs=(0x060050D0, 0x060050F0, 0x06005110, 0x06005150),
+            repo_root=ROOT,
+        )
+        mod.verify_chapter_title_vram_probes(
+            "CH-03 baseline",
+            ch03_fp["ch03_intro_grado_title"],
+            title_id=3,
+            fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+            repo_root=ROOT,
+        )
+        mod.verify_chapter_title_vram_probes(
+            "CH-04 baseline",
+            c4_intro,
+            title_id=4,
+            fg_addrs=(0x06005110, 0x06005150),
+            repo_root=ROOT,
+        )
+
+        # Negative controls (4938868727): reject pre-render/out-of-palette VRAM (0x8888effe),
+        # blank foreground (0x00000000), non-blank column 0, and wrong-chapter valid-palette pixels.
+        bad_palette = dict(ch03_fp["ch03_intro_grado_title"])
+        bad_palette["0x06005110"] = 0x8888EFFE
+        with self.assertRaisesRegex(mod.M2VerificationError, r"outside GradoChapterTitle_RemapRow"):
+            mod.verify_chapter_title_vram_probes(
+                "CH-03 bad palette",
+                bad_palette,
+                title_id=3,
+                fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+                repo_root=ROOT,
+            )
+        bad_zero = dict(ch03_fp["ch03_intro_grado_title"])
+        bad_zero["0x06005130"] = 0x00000000
+        with self.assertRaisesRegex(mod.M2VerificationError, r"no foreground nibble"):
+            mod.verify_chapter_title_vram_probes(
+                "CH-03 zero fg",
+                bad_zero,
+                title_id=3,
+                fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+                repo_root=ROOT,
+            )
+        bad_wrong_title = dict(ch03_fp["ch03_intro_grado_title"])
+        bad_wrong_title["0x06005110"] = ch01_fp["ch01_intro_grado_title"]["0x06005110"]
+        with self.assertRaisesRegex(mod.M2VerificationError, r"expected GradoChapterTitle_RenderToBuffer"):
+            mod.verify_chapter_title_vram_probes(
+                "CH-03 wrong chapter pixels",
+                bad_wrong_title,
+                title_id=3,
+                fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+                repo_root=ROOT,
+            )
+        bad_col0 = dict(ch03_fp["ch03_intro_grado_title"])
+        bad_col0["0x06005000"] = 0x00000006
+        with self.assertRaisesRegex(mod.M2VerificationError, r"column-0 tile"):
+            mod.verify_chapter_title_vram_probes(
+                "CH-03 non-blank col0",
+                bad_col0,
+                title_id=3,
+                fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+                repo_root=ROOT,
+            )
 
         c4_esc = loaded["grado-m2-ch04-play-suspend"]["ch04_after_green_ai_escape"]
         self.assertEqual(c4_esc["0x0300525a"] & 0x08, 0x08)

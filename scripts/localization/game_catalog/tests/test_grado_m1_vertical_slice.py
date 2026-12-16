@@ -279,6 +279,14 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         # 4. Target Suspend -> Resume -> Drus defeat -> Seize (14,1) -> EventScr_GradoCh02_Ending -> CH-03
         sz = loaded["grado-m1-ch02-seize-ending-resume"]
         self.assertEqual((sz["t8_duessel_on_dais_before_seize"]["gunitarrayred+0x178"] >> 24) & 0xFF, 0)
+        sz_ch03_title = sz["ch03_intro_grado_title"]
+        self.assertEqual(sz_ch03_title["gplayst+0x0e"], 3)
+        self.assertEqual(sz_ch03_title["0x0300525c"] & 0x70, 0x70)
+        self.assertEqual(sz_ch03_title["0x06005000"], 0)
+        for addr in ("0x06005110", "0x06005130", "0x0600519c"):
+            nibs = [(sz_ch03_title[addr] >> (px * 4)) & 0xF for px in range(8)]
+            self.assertTrue(all(n in (0, 1, 3, 6) for n in nibs), f"{addr}=0x{sz_ch03_title[addr]:08X}")
+            self.assertTrue(any(n in (1, 3, 6) for n in nibs), f"{addr}=0x{sz_ch03_title[addr]:08X}")
         self.assertEqual(sz["ch02_ending_cleared_to_ch03"]["gplayst+0x0e"], 3)
         self.assertEqual(sz["ch02_ending_cleared_to_ch03"]["0x0300525c"] & 0x50, 0x50)
 

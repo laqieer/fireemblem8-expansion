@@ -996,6 +996,187 @@ def _run_m2_scenario(
     }
 
 
+GRADO_TITLE_TEXT_TILES = 24
+GRADO_TITLE_VRAM_COLS = 32
+GRADO_TITLE_COL_OFFSET = 1
+GRADO_TITLE_VRAM_BASE = 0x06005000
+GRADO_TITLE_VRAM_WORDS = GRADO_TITLE_VRAM_COLS * 2 * 8
+GRADO_TITLE_REMAP_LUT = (0, 3, 1, 6)
+GRADO_TITLE_ALLOWED_PALETTE_INDICES = frozenset(GRADO_TITLE_REMAP_LUT)
+GRADO_TITLE_FOREGROUND_PALETTE_INDICES = frozenset((1, 3, 6))
+
+
+def _load_system_glyphs(repo_root: Path) -> list[tuple[int, list[int]] | None]:
+    src = (repo_root / "src/data/fonts/glyphs_1.h").read_text(encoding="utf-8")
+    glyphs: dict[str, tuple[int, list[int]]] = {}
+    for m in re.finditer(r"struct\s+Glyph\s+(\w+)\s*=\s*\{(.*?)\n\};", src, re.DOTALL):
+        name, body = m.group(1), m.group(2)
+        wm = re.search(r"\.width\s*=\s*(\d+)", body)
+        bm_m = re.search(r"\.bitmap\s*=\s*\{([^}]*)\}", body, re.DOTALL)
+        if wm is None or bm_m is None:
+            raise M2VerificationError(f"malformed struct Glyph {name} in src/data/fonts/glyphs_1.h")
+        bitmap = [int(tok, 0) for tok in re.findall(r"0x[0-9a-fA-F]+|\d+", bm_m.group(1))]
+        if len(bitmap) != 16:
+            raise M2VerificationError(f"glyph {name} has {len(bitmap)} bitmap rows (expected 16)")
+        glyphs[name] = (int(wm.group(1), 0), bitmap)
+
+    arr_m = re.search(r"struct\s+Glyph\s*\*\s*TextGlyphs_System\s*\[\s*\]\s*=\s*\{(.*?)\};", src, re.DOTALL)
+    if arr_m is None:
+        raise M2VerificationError("missing TextGlyphs_System table in src/data/fonts/glyphs_1.h")
+    table: list[tuple[int, list[int]] | None] = []
+    for tok in re.findall(r"NULL|&\w+", arr_m.group(1)):
+        if tok == "NULL":
+            table.append(None)
+        else:
+            sym = tok[1:]
+            if sym not in glyphs:
+                raise M2VerificationError(f"TextGlyphs_System references unknown glyph {sym}")
+            table.append(glyphs[sym])
+    if len(table) < 0x80:
+        raise M2VerificationError(f"TextGlyphs_System too short ({len(table)} entries)")
+    return table
+
+
+def _remap_chapter_title_row(src_row: int) -> int:
+    """Mirror providers/chapter_title.c::GradoChapterTitle_RemapRow exactly."""
+    out = 0
+    for px in range(8):
+        nib = (src_row >> (px * 4)) & 0xF
+        mapped = GRADO_TITLE_REMAP_LUT[nib] if nib < 4 else 0
+        out |= mapped << (px * 4)
+    return out
+
+
+def render_expected_chapter_title_vram(title_id: int, repo_root: Path = REPO_ROOT) -> list[int]:
+    """Compute the exact 64-tile (512 u32 words) VRAM buffer emitted by
+    providers/chapter_title.c::GradoChapterTitle_RenderToBuffer for title_id in 0..4 (en)."""
+    if not (0 <= title_id <= 4):
+        raise M2VerificationError(f"unsupported Grado chapter titleId {title_id} (expected 0..4)")
+    catalog = json.loads(
+        (repo_root / "examples/restoration-of-grado/text/catalog.en.json").read_text(encoding="utf-8")
+    )
+    seg_id = f"UI-TITLE-CH-0{title_id}"
+    raw_text = catalog.get("strings", {}).get(seg_id)
+    if not isinstance(raw_text, str):
+        raise M2VerificationError(f"missing {seg_id} in catalog.en.json")
+    text = raw_text[:-3] if raw_text.endswith("[X]") else raw_text
+    if "[" in text or "]" in text:
+        raise M2VerificationError(f"unexpected control tag in {seg_id}: {raw_text!r}")
+
+    table = _load_system_glyphs(repo_root)
+    total_width = 0
+    for ch in text:
+        code = ord(ch)
+        if code >= len(table) or table[code] is None:
+            raise M2VerificationError(f"{seg_id}: missing TextGlyphs_System entry for {ch!r}")
+        total_width += table[code][0]  # type: ignore[index]
+
+    max_px = GRADO_TITLE_TEXT_TILES * 8
+    if total_width > max_px:
+        raise M2VerificationError(f"{seg_id}: width {total_width}px exceeds {max_px}px")
+    x = (max_px - total_width) // 2
+
+    # 2-row interleaved scratch matching InitText(&titleText, 24) + DrawGlyphRam(gFontgrp_3).
+    scratch = [0] * ((GRADO_TITLE_TEXT_TILES + 2) * 16)
+    for ch in text:
+        glyph = table[ord(ch)]
+        assert glyph is not None
+        gw, bitmap = glyph
+        col = x // 8
+        subx = x & 7
+        for row in range(16):
+            ref = bitmap[row] << (subx * 2)
+            for chunk in range(3):
+                word2 = (ref >> (chunk * 16)) & 0xFFFF
+                word4 = 0
+                for px in range(8):
+                    word4 |= ((word2 >> (px * 2)) & 0x3) << (px * 4)
+                idx = (col + chunk) * 16 + row
+                if idx < len(scratch):
+                    scratch[idx] |= word4
+        x += gw
+
+    dst = [0] * GRADO_TITLE_VRAM_WORDS
+    for col in range(GRADO_TITLE_TEXT_TILES):
+        src_base = col * 16
+        dst_top = (GRADO_TITLE_COL_OFFSET + col) * 8
+        dst_bot = (GRADO_TITLE_VRAM_COLS + GRADO_TITLE_COL_OFFSET + col) * 8
+        for row in range(8):
+            dst[dst_top + row] = _remap_chapter_title_row(scratch[src_base + row])
+            dst[dst_bot + row] = _remap_chapter_title_row(scratch[src_base + 8 + row])
+    return dst
+
+
+def verify_chapter_title_vram_probes(
+    label: str,
+    probes: dict[str, int],
+    *,
+    title_id: int,
+    fg_addrs: Sequence[int],
+    base_addr: int = GRADO_TITLE_VRAM_BASE,
+    repo_root: Path = REPO_ROOT,
+) -> list[str]:
+    """Assert that every captured chapter-title VRAM word uses strictly the
+    GradoChapterTitle_RemapRow palette set {0, 1, 3, 6}, that every foreground
+    probe contains at least one non-zero foreground nibble {1, 3, 6}, that column 0
+    is blank, and that every probed word matches exact rendered output."""
+    if not fg_addrs:
+        raise M2VerificationError(f"{label}: fg_addrs must be non-empty")
+    norm_probes = {k.lower(): v for k, v in probes.items()}
+    expected = render_expected_chapter_title_vram(title_id, repo_root)
+    base_key = f"0x{base_addr:08x}"
+    if base_key not in norm_probes:
+        raise M2VerificationError(f"{label}: missing column-0 blank tile probe {base_key}")
+    if norm_probes[base_key] != 0 or expected[0] != 0:
+        raise M2VerificationError(
+            f"{label}: column-0 tile {base_key} = 0x{norm_probes[base_key]:08X} (expected 0x00000000)"
+        )
+
+    vram_end = base_addr + GRADO_TITLE_VRAM_WORDS * 4
+    checked_addrs: list[int] = []
+    for addr in fg_addrs:
+        if not (base_addr < addr < vram_end) or (addr - base_addr) % 4 != 0:
+            raise M2VerificationError(f"{label}: invalid foreground VRAM probe address 0x{addr:08X}")
+        key = f"0x{addr:08x}"
+        if key not in norm_probes:
+            raise M2VerificationError(f"{label}: missing foreground VRAM probe {key}")
+        checked_addrs.append(addr)
+
+    # Also validate every other probe inside the 64-tile title VRAM window so no
+    # out-of-palette or mismatched probe can go unchecked.
+    fg_set = set(checked_addrs)
+    all_window_addrs: set[int] = set(checked_addrs)
+    for key in norm_probes:
+        if re.fullmatch(r"0x[0-9a-f]{8}", key):
+            addr = int(key, 16)
+            if base_addr <= addr < vram_end:
+                if (addr - base_addr) % 4 != 0:
+                    raise M2VerificationError(f"{label}: unaligned chapter-title VRAM probe {key}")
+                all_window_addrs.add(addr)
+
+    for addr in sorted(all_window_addrs):
+        val = norm_probes[f"0x{addr:08x}"]
+        nibbles = [(val >> (px * 4)) & 0xF for px in range(8)]
+        bad_nibbles = sorted({n for n in nibbles if n not in GRADO_TITLE_ALLOWED_PALETTE_INDICES})
+        if bad_nibbles:
+            raise M2VerificationError(
+                f"{label}: VRAM 0x{addr:08X} = 0x{val:08X} contains palette index(es) {bad_nibbles} "
+                f"outside GradoChapterTitle_RemapRow output set {{0, 1, 3, 6}}"
+            )
+        if addr in fg_set and not any(n in GRADO_TITLE_FOREGROUND_PALETTE_INDICES for n in nibbles):
+            raise M2VerificationError(
+                f"{label}: foreground VRAM 0x{addr:08X} = 0x{val:08X} has no foreground nibble in {{1, 3, 6}}"
+            )
+        exp_word = expected[(addr - base_addr) // 4]
+        if val != exp_word:
+            raise M2VerificationError(
+                f"{label}: VRAM 0x{addr:08X} = 0x{val:08X} != expected GradoChapterTitle_RenderToBuffer "
+                f"output 0x{exp_word:08X} for titleId={title_id}"
+            )
+
+    return [f"0x{norm_probes[f'0x{addr:08x}']:08X}" for addr in fg_addrs]
+
+
 def check_m2_emulator(
     rom_path: Path,
     elf_path: Path,
@@ -1044,13 +1225,17 @@ def check_m2_emulator(
         if (
             ch01_intro["gplayst+0x0e"] != 1
             or (ch01_map_w, ch01_map_h) != (17, 12)
-            or ch01_intro["0x06005000"] != 0
-            or ch01_intro["0x06005110"] == 0
-            or ch01_intro["0x06005190"] == 0
             or ch01_reva["gplayst+0x08"] != 500
             or ch01_reva["gunitarrayblue+0xe0"] != 2
         ):
-            raise M2VerificationError("CH-01 live title VRAM / 17x12 map / Reva recruitment check failed")
+            raise M2VerificationError("CH-01 live 17x12 map / Reva recruitment check failed")
+        ch01_title_vram = verify_chapter_title_vram_probes(
+            "CH-01 intro title",
+            ch01_intro,
+            title_id=1,
+            fg_addrs=(0x06005110, 0x06005190),
+            repo_root=repo_root,
+        )
 
         # 2. CH-02 Seize -> CH-03 Intro VRAM -> CH-03 Prep Save
         ch02_sus_sav = td / "ch02_sus.sav"
@@ -1064,12 +1249,15 @@ def check_m2_emulator(
             "grado-m1-ch02-seize-ending-resume", sram_in=ch02_sus_sav, sram_out=ch03_prep_sav,
         )
         ch03_intro = cp_02["ch03_intro_grado_title"]
-        if (
-            ch03_intro["gplayst+0x0e"] != 3
-            or ch03_intro["0x06005000"] != 0
-            or ch03_intro["0x06005110"] == 0
-        ):
-            raise M2VerificationError("CH-03 live title VRAM check failed")
+        if ch03_intro["gplayst+0x0e"] != 3 or (ch03_intro["0x0300525c"] & 0x70) != 0x70:
+            raise M2VerificationError("CH-03 live chapter index / clear flags check failed")
+        ch03_title_vram = verify_chapter_title_vram_probes(
+            "CH-03 intro title",
+            ch03_intro,
+            title_id=3,
+            fg_addrs=(0x06005110, 0x06005130, 0x0600519C),
+            repo_root=repo_root,
+        )
 
         # 3. CH-03 Banner Capture -> Faction Switch + Baldric Withdrawal -> Suspend -> Resume -> CH-04 Prep Save
         ch03_sus_sav = td / "ch03_sus.sav"
@@ -1101,10 +1289,15 @@ def check_m2_emulator(
             or ch04_intro["gplayst+0x0e"] != 4
             or ch04_intro["gplayst+0x08"] != 3500
             or (ch04_intro["0x0300525c"] & 0xF0) != 0xF0
-            or ch04_intro["0x06005000"] != 0
-            or ch04_intro["0x06005110"] == 0
         ):
-            raise M2VerificationError("CH-03 Resume / Clear -> CH-04 Intro VRAM check failed")
+            raise M2VerificationError("CH-03 Resume / Clear -> CH-04 Intro state check failed")
+        ch04_title_vram = verify_chapter_title_vram_probes(
+            "CH-04 intro title",
+            ch04_intro,
+            title_id=4,
+            fg_addrs=(0x06005110, 0x06005150),
+            repo_root=repo_root,
+        )
 
         # 4. CH-04 Live Green AI_B_0C Civilian Escape -> Suspend -> Resume -> Amelia Escape -> CH-05!
         ch04_sus_sav = td / "ch04_sus.sav"
@@ -1141,19 +1334,19 @@ def check_m2_emulator(
             "live_chain": "blank_sram -> CH-00 -> CH-01 -> CH-02 -> CH-03 -> CH-04 -> CH-05",
             "ch01": {
                 "map_size": [ch01_map_w, ch01_map_h],
-                "title_vram": [f"0x{ch01_intro['0x06005110']:08X}", f"0x{ch01_intro['0x06005190']:08X}"],
+                "title_vram": ch01_title_vram,
                 "reva_level": ch01_reva["gunitarrayblue+0xe0"],
             },
             "ch03": {
                 "map_size": [17, 13],
-                "title_vram": f"0x{ch03_intro['0x06005110']:08X}",
+                "title_vram": ch03_title_vram,
                 "wyvern_kept": (c3_ban["0x0300525a"] >> 1) & 3,
                 "baldric_gone": 1,
                 "suspend_resume_verified": True,
             },
             "ch04": {
                 "map_size": [18, 13],
-                "title_vram": f"0x{ch04_intro['0x06005110']:08X}",
+                "title_vram": ch04_title_vram,
                 "green_ai_civ01_evacuated": 1,
                 "suspend_resume_verified": True,
                 "next_chapter_index": c4_clr["gplayst+0x0e"],

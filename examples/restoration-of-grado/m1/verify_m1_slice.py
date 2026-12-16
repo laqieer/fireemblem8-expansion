@@ -617,6 +617,11 @@ def _run_and_compare_scenario(
     }
 
 
+def _is_valid_grado_title_fg_word(word: int) -> bool:
+    nibbles = [(word >> (px * 4)) & 0xF for px in range(8)]
+    return all(n in (0, 1, 3, 6) for n in nibbles) and any(n in (1, 3, 6) for n in nibbles)
+
+
 def check_ch02_emulator(
     rom_path: Path,
     elf_path: Path,
@@ -660,14 +665,18 @@ def check_ch02_emulator(
             or ch01_intro["gbmmapsize"] != ((12 << 16) | 17)
             or (ch01_intro["0x0300525c"] & 0x10) != 0x10
             or ch01_intro["0x06005000"] != 0
-            or ch01_intro["0x06005110"] == 0
+            or not _is_valid_grado_title_fg_word(ch01_intro["0x06005110"])
+            or not _is_valid_grado_title_fg_word(ch01_intro["0x06005190"])
             or ch01_reva["gplayst+0x08"] != 500
             or ch01_reva["gunitarrayblue+0xe0"] != 2
             or intro["gplayst+0x0e"] != 2
             or (intro["0x0300525c"] & 0x30) != 0x30
             or (intro["0x0300525f"] & 0x04) != 0x04
             or intro["0x06005000"] != 0
-            or intro["0x060050d0"] == 0
+            or not _is_valid_grado_title_fg_word(intro["0x060050d0"])
+            or not _is_valid_grado_title_fg_word(intro["0x060050f0"])
+            or not _is_valid_grado_title_fg_word(intro["0x06005110"])
+            or not _is_valid_grado_title_fg_word(intro["0x06005150"])
             or prep_ent["gplayst+0x08"] != 2000
             or (prep_ent["gplayst+0x14"] & 0x10) != 0x10
             or (prep_ent["0x0300525c"] & 0x30) != 0x30
@@ -773,13 +782,20 @@ def check_ch02_emulator(
             "grado-m1-ch02-seize-ending-resume", sram_in=seize_sus,
         )
         sz_dais = cp_sz["t8_duessel_on_dais_before_seize"]
+        sz_ch03_title = cp_sz["ch03_intro_grado_title"]
         sz_end = cp_sz["ch02_ending_cleared_to_ch03"]
         if (
             ((sz_dais["gunitarrayred+0x178"] >> 24) & 0xFF) != 0
+            or sz_ch03_title["gplayst+0x0e"] != 3
+            or (sz_ch03_title["0x0300525c"] & 0x70) != 0x70
+            or sz_ch03_title["0x06005000"] != 0
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x06005110"])
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x06005130"])
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x0600519c"])
             or sz_end["gplayst+0x0e"] != 3
             or (sz_end["0x0300525c"] & 0x70) != 0x70
         ):
-            raise M1VerificationError("CH-02 Seize victory / EventScr_GradoCh02_Ending check failed")
+            raise M1VerificationError("CH-02 Seize victory / CH-03 title VRAM / EventScr_GradoCh02_Ending check failed")
 
     return {
         "status": "ok",
