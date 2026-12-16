@@ -8017,6 +8017,13 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 obs_repaired_digest = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_repaired_digest, obs_off)
 
+                # Non-JSON NaN payload inside step2 must fail closed without raising.
+                nan_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                nan_doc["step2"]["direct_calls"] = [float("nan")]
+                step2_files[0].write_text(json.dumps(nan_doc, allow_nan=True), encoding="utf-8")
+                obs_repaired_nan = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_nan, obs_off)
+
                 # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
                 hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
                 obs_updated = ci.observe_compile_unit(unit, source_root=ROOT)

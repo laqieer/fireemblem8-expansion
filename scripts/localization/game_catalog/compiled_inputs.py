@@ -9059,7 +9059,11 @@ def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
     for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
         if not isinstance(step2[field_name], expected_type):
             return None
-    if doc.get("step2_sha256") != _step2_body_digest(step2):
+    try:
+        actual_digest = _step2_body_digest(step2)
+    except (ValueError, TypeError):
+        return None
+    if doc.get("step2_sha256") != actual_digest:
         return None
     return step2
 
