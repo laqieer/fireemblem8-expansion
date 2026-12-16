@@ -2,14 +2,16 @@
 """Authoritative M9 (#337 / TC-GRADO-M9-001) Economy, Difficulty & No-Grind verifier:
   - check_m9_economy_and_anchors: data-driven audit of all 22 chapters' deployment
     slots & map walkability, chapterdata.c Easy/Normal/Hard level deltas, all 7
-    authored shops & item prices, all 9 free + purchasable promotion items, all 26
-    playable character join paths, finite reinforcement bounds, and 9-choice
-    resource tradeoff non-dominance against PROGRESSION_ECONOMY_AND_DIFFICULTY.md.
+    authored shops & item prices, exact obtainable free + purchasable promotion-item
+    quantities, all 26 playable character join paths, finite reinforcement bounds,
+    and 9-choice tradeoff documentation reference index against
+    PROGRESSION_ECONOMY_AND_DIFFICULTY.md.
   - check_native: compiles & links test_m9_economy_difficulty.c against ALL real
-    production Grado C sources + real src/bmitem.c + real src/bmitemuse.c + real
-    src/classchg-data.c + real data_items/classes/characters tables and executes
-    TEST-DIFFICULTY-ANCHORS, TEST-DIFF-CLEARABLE, TEST-DIFF-NOGRIND, TEST-ECONOMY,
-    TEST-SHOP, and TEST-PROMOTION.
+    production Grado C sources + real src/bmunit.c + real src/bmbattle.c + real
+    src/bmitem.c + real src/bmitemuse.c + real src/classchg-data.c + real
+    grado_ending_rules.h + real data_items/classes/characters/weapontriangle tables
+    and executes TEST-DIFFICULTY-ANCHORS, TEST-DIFF-CLEARABLE, TEST-DIFF-NOGRIND,
+    TEST-ECONOMY, TEST-SHOP, and TEST-PROMOTION.
   - check_m9_emulator: live ARM7TDMI libmGBA target-ROM verification on the real
     built 32 MiB primary release ROM exercising:
       1. Live Easy vs Normal vs Hard enemy stat scaling on CH-00 & CH-13
@@ -20,8 +22,8 @@
          accumulation (CH-07 clear +2,000G -> CH-08, BATTLEMAP_KIND_STORY)
       4. Live promotion item usability on booted ROM (Amelia Lv10 Recruit +
          Master Seal -> Use ENABLED & ProcScr_PromoMain opens; Amelia Lv10
-         Cavalier F + Knight Crest -> Use ENABLED; negative control Lv9 Recruit +
-         Master Seal -> Use NOT ENABLED!)
+         Cavalier F + Knight Crest -> Use ENABLED; negative controls Lv9 Recruit
+         and Lv20 Dancer + Master Seal -> exact Use MENU_DISABLED (2)!)
 """
 
 from __future__ import annotations
@@ -100,6 +102,20 @@ _PLAYABLE_26: tuple[tuple[str, str], ...] = (
     ("Dozla",     "GRADO_CHAR_DOZLA"),
 )
 
+_EXPECTED_FREE_PROMO_MIN_QUANTITIES: dict[str, int] = {
+    "ITEM_HEROCREST": 1,
+    "ITEM_KNIGHTCREST": 1,
+    "ITEM_ORIONSBOLT": 1,
+    "ITEM_ELYSIANWHIP": 1,
+    "ITEM_GUIDINGRING": 1,
+    "ITEM_OCEANSEAL": 1,
+    "ITEM_MASTERSEAL": 3,
+}
+
+# Documentation reference table for the 9 major choice families.
+# Nonempty text here NEVER proves production non-dominance by itself;
+# check_native() exercises every family's real C benefit + cost consumers
+# and cross-checks its observed results against these 9 family keys.
 _NINE_CHOICE_TRADEOFFS: dict[str, dict[str, tuple[str, str]]] = {
     "CH-02:STATE-LEGITIMACY": {
         "CENTRAL": ("early T1/T2 Armory + wavering allies", "reduced local rewards"),
@@ -180,8 +196,17 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     # 2. Verify all 22 chapters' deploy slot counts, unique coordinates, map bounds & walkability
     deploy_summary: dict[str, int] = {}
     all_shop_items: dict[str, list[str]] = {}
-    all_promo_occurrences: list[tuple[str, str]] = []
+    free_promo_occurrences: list[tuple[str, str, str]] = []
+    free_promo_quantities: dict[str, int] = {k: 0 for k in _EXPECTED_FREE_PROMO_MIN_QUANTITIES}
+    shop_promo_quantities: dict[str, int] = {}
     playable_found: dict[str, list[str]] = {name: [] for name, _ in _PLAYABLE_26}
+
+    promo_id_re = r"ITEM_(?:HEROCREST|KNIGHTCREST|ORIONSBOLT|ELYSIANWHIP|GUIDINGRING|OCEANSEAL|MASTERSEAL)"
+    items_field_re = re.compile(r"\.items\s*=\s*\{([^}]*)\}", re.S)
+    give_promo_re = re.compile(
+        rf"SVAL\s*\(\s*EVT_SLOT_3\s*,\s*({promo_id_re})\s*\)\s*GIVEITEMTO\s*\(",
+        re.S,
+    )
 
     for suffix, map_name, _ch_idx, min_deploy, _spec_gold, _is_opt in _CHAPTER_SPEC:
         p = src_dir / f"ch{suffix}_events.c"
@@ -227,11 +252,32 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 row = items_by_id[it]
                 if int(row.get("maxUses", 0)) <= 0 or int(row.get("costPerUse", 0)) <= 0:
                     raise M9VerificationError(f"{sname}: zero uses or cost for {it}")
+                if it in _EXPECTED_FREE_PROMO_MIN_QUANTITIES:
+                    shop_promo_quantities[it] = shop_promo_quantities.get(it, 0) + 1
             all_shop_items[sname] = sitems
 
-        # Audit promotion item occurrences (drops + chests)
-        for pm in re.finditer(r"\b(ITEM_(?:HEROCREST|KNIGHTCREST|ORIONSBOLT|ELYSIANWHIP|GUIDINGRING|OCEANSEAL|MASTERSEAL))\b", txt):
-            all_promo_occurrences.append((f"CH-{suffix.upper()}", pm.group(1)))
+        # Audit obtainable free promotion-item quantities separately from shop stock:
+        # (a) Enemy-held drops (.itemDrop = TRUE drops the last item slot via GetUnitLastItem;
+        #     parse each UnitDefinition block regardless of field order).
+        # Note: nested brace inside `.items = { ... }` means we match outer `{ ... }` allowing
+        # one level of braced initializer lists.
+        for um in re.finditer(r"\{((?:[^{}]|\{[^{}]*\})*)\}", txt, re.S):
+            ubody = um.group(1)
+            if not re.search(r"\.itemDrop\s*=\s*TRUE\b", ubody):
+                continue
+            im = items_field_re.search(ubody)
+            if not im:
+                continue
+            ditems = [tok.strip() for tok in im.group(1).split(",") if tok.strip() and tok.strip() not in ("0", "ITEM_NONE")]
+            if ditems and ditems[-1] in free_promo_quantities:
+                free_promo_quantities[ditems[-1]] += 1
+                free_promo_occurrences.append((f"CH-{suffix.upper()}", "enemy_drop", ditems[-1]))
+
+        # (b) Scripted chest/event rewards (SVAL(EVT_SLOT_3, ITEM_*) + GIVEITEMTO(...))
+        for gm in give_promo_re.finditer(txt):
+            item_id = gm.group(1)
+            free_promo_quantities[item_id] += 1
+            free_promo_occurrences.append((f"CH-{suffix.upper()}", "event_giveitem", item_id))
 
         # Audit playable character appearances
         for name, macro in _PLAYABLE_26:
@@ -246,13 +292,21 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if req_it not in flat_shop_items:
             raise M9VerificationError(f"required campaign shop item missing from all shops: {req_it}")
 
-    promo_types = {it for _, it in all_promo_occurrences}
-    expected_promo_types = {
-        "ITEM_HEROCREST", "ITEM_KNIGHTCREST", "ITEM_ORIONSBOLT",
-        "ITEM_ELYSIANWHIP", "ITEM_GUIDINGRING", "ITEM_OCEANSEAL", "ITEM_MASTERSEAL",
-    }
-    if promo_types != expected_promo_types:
-        raise M9VerificationError(f"missing promotion item types: {expected_promo_types - promo_types}")
+    for item_id, min_qty in _EXPECTED_FREE_PROMO_MIN_QUANTITIES.items():
+        obs_qty = free_promo_quantities.get(item_id, 0)
+        if obs_qty < min_qty:
+            raise M9VerificationError(
+                f"insufficient free promotion item supply for {item_id}: observed {obs_qty} < required {min_qty}"
+            )
+    free_promo_total = sum(free_promo_quantities.values())
+    if free_promo_total < sum(_EXPECTED_FREE_PROMO_MIN_QUANTITIES.values()):
+        raise M9VerificationError(
+            f"insufficient total free promotion items: observed {free_promo_total} < {sum(_EXPECTED_FREE_PROMO_MIN_QUANTITIES.values())}"
+        )
+    if shop_promo_quantities.get("ITEM_MASTERSEAL", 0) < 1:
+        raise M9VerificationError("missing purchasable ITEM_MASTERSEAL in campaign shop inventory")
+
+    promo_types = {k for k, v in free_promo_quantities.items() if v > 0}
 
     missing_playable = [name for name, chs in playable_found.items() if not chs]
     if missing_playable:
@@ -263,13 +317,10 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if "BATTLEMAP_KIND_STORY" not in wm_txt or "GRADO_CHAPTER_CHFINAL" not in wm_txt:
         raise M9VerificationError("worldmap_path.c missing BATTLEMAP_KIND_STORY cover across all 22 chapters")
 
-    # 4. Audit 9-choice tradeoff table completeness (every option has explicit gain AND explicit cost)
+    # 4. Keep 9-choice tradeoff table as documented reference index only;
+    # production benefit/cost non-dominance is proven by check_native().
     if len(_NINE_CHOICE_TRADEOFFS) != 9:
-        raise M9VerificationError("expected 9 choice tradeoff families")
-    for fam, opts in _NINE_CHOICE_TRADEOFFS.items():
-        for opt, (gain, cost) in opts.items():
-            if not gain.strip() or not cost.strip():
-                raise M9VerificationError(f"dominant/unbalanced option in {fam}:{opt}")
+        raise M9VerificationError("expected 9 documented choice tradeoff families")
 
     return {
         "status": "ok",
@@ -280,8 +331,13 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "shops_audited": len(all_shop_items),
         "shop_items_total": sum(len(v) for v in all_shop_items.values()),
         "promotion_item_types_present": sorted(promo_types),
+        "free_promotion_item_quantities": free_promo_quantities,
+        "free_promotion_items_total": free_promo_total,
+        "shop_promotion_item_quantities": shop_promo_quantities,
         "playable_roster_joined": len(_PLAYABLE_26),
+        "tradeoff_families_documented": len(_NINE_CHOICE_TRADEOFFS),
         "tradeoff_families_audited": len(_NINE_CHOICE_TRADEOFFS),
+        "tradeoff_non_dominance_authority": "check_native",
         "subjective_playtest_boundary": (
             "Automated M9 checks establish deterministic economy totals, anchor combat math "
             "(Hit >= 75%, positive damage, doubling, non-legendary BOSS-DREAM clearability), "
@@ -330,7 +386,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if cp_txt.returncode != 0:
             raise M9VerificationError(f"textprocess failed:\n{cp_txt.stderr}")
 
-        for tbl in ("supports", "characters", "movecost", "terrainstats"):
+        for tbl in ("supports", "characters", "movecost", "terrainstats", "weapontriangle"):
             cp_gen = subprocess.run(
                 [
                     sys.executable,
@@ -445,6 +501,9 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
             repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
             repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
+            repo_root / "src/bmunit.c",
+            repo_root / "src/bmbattle.c",
+            gen_dir / "data_weapontriangle.c",
             repo_root / "src/bmitem.c",
             repo_root / "src/bmitemuse.c",
             repo_root / "src/data_items.c",
@@ -476,7 +535,12 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         bin_path = td / "test_m9_economy_difficulty"
         cp_l = subprocess.run(
-            common + objs + ["-Wl,--gc-sections", "-Wl,--wrap=GetAvailableTileEventCommand", "-o", str(bin_path)],
+            common + objs + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=UnitApplyBonusLevels",
+                "-o", str(bin_path),
+            ],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -491,17 +555,32 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"M9 native C suite failed (exit {cp_r.returncode}):\n{cp_r.stderr or cp_r.stdout}"
             )
         res = json.loads(cp_r.stdout.strip())
+        tf = res.get("tradeoff_families", {})
+        missing_tf = [
+            fam for fam in _NINE_CHOICE_TRADEOFFS
+            if not isinstance(tf.get(fam), dict) or tf[fam].get("verified") is not True
+        ]
         if (
             res.get("status") != "ok"
             or res.get("anchors_verified") != 8
             or res.get("difficulty_chapter_runs") != 66
+            or res.get("easy_boss_bug_neg_controls_verified", 0) < 3
             or res.get("story_map_chapters_verified") != 22
             or res.get("linear_transitions_verified") != 22
+            or res.get("no_grind_sim_passed") is not True
+            or res.get("no_grind_anchor_bands_reached") != 8
+            or res.get("no_grind_strip_healing_neg_control_failed") is not True
+            or res.get("no_grind_strip_gold_neg_control_failed") is not True
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
-            or res.get("tradeoff_choices_verified") != 9
+            or res.get("free_promotion_items") != 9
+            or res.get("missing_promo_reward_neg_control_failed") is not True
+            or res.get("tradeoff_choices_verified") != len(_NINE_CHOICE_TRADEOFFS)
+            or bool(missing_tf)
         ):
-            raise M9VerificationError(f"M9 native C results failed contract assertions: {res}")
+            raise M9VerificationError(
+                f"M9 native C results failed contract assertions (missing_tradeoffs={missing_tf}): {res}"
+            )
         return res
 
 
@@ -677,6 +756,23 @@ def _emu_boot_frames(*, resume_suspend: bool = True, skip_opening_and_prep: bool
             {"start": 2200, "end": 2206, "keys": ["START"]},
         ])
     return frames
+
+
+def _validate_promo_use_availability(pname: str, use_avail: int | None, expect_usable: bool) -> None:
+    """Fail-closed validation for live Item SubMenu Use availability.
+
+    Positive promotion cases require exact MENU_ENABLED (1).
+    Negative promotion controls require exact MENU_DISABLED (2); missing proc
+    captures (None) or any other availability code fail closed.
+    """
+    if expect_usable:
+        if use_avail != 1:
+            raise M9VerificationError(f"live promo {pname}: expected Use MENU_ENABLED (1), got {use_avail}")
+    else:
+        if use_avail != 2:
+            raise M9VerificationError(
+                f"live promo negative control {pname}: expected Use MENU_DISABLED (2), got {use_avail}"
+            )
 
 
 def check_m9_emulator(
@@ -1029,16 +1125,13 @@ def check_m9_emulator(
                 cps_list.append({"name": "promo_screen", "frame": 1860, "framebuffer": False, "probes": menu_probes})
             cps_pr = _run_scen(td, f"m9-promo-{pname}", frames_pr, cps_list, sram_p)
             use_avail = _menu_def_avail(cps_pr["item_submenu"], use_def_addr)
+            _validate_promo_use_availability(pname, use_avail, expect_usable)
             if expect_usable:
-                if use_avail != 1:
-                    raise M9VerificationError(f"live promo {pname}: expected Use ENABLED (1), got {use_avail}")
                 promo_active = _has_proc(cps_pr["promo_screen"], promo_main_proc_addr)
                 if not promo_active:
                     raise M9VerificationError(f"live promo {pname}: ProcScr_PromoMain did not activate after Use!")
                 promo_results[pname] = {"use_availability": use_avail, "promo_proc_active": True}
             else:
-                if use_avail == 1:
-                    raise M9VerificationError(f"live promo negative control {pname}: Use must NOT be ENABLED (1)!")
                 promo_results[pname] = {"use_availability": use_avail, "rejected": True}
 
     return {

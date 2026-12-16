@@ -49,8 +49,12 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertEqual(res["shops_audited"], 7)
         self.assertGreaterEqual(res["shop_items_total"], 50)
         self.assertEqual(len(res["promotion_item_types_present"]), 7)
+        self.assertEqual(res["free_promotion_items_total"], 9)
+        self.assertEqual(res["free_promotion_item_quantities"]["ITEM_MASTERSEAL"], 3)
+        self.assertEqual(res["shop_promotion_item_quantities"]["ITEM_MASTERSEAL"], 1)
         self.assertEqual(res["playable_roster_joined"], 26)
         self.assertEqual(res["tradeoff_families_audited"], 9)
+        self.assertEqual(res["tradeoff_non_dominance_authority"], "check_native")
         self.assertEqual(res["deploy_slots"]["CH-18"], 12)
         self.assertEqual(res["deploy_slots"]["CH-FINAL"], 12)
         self.assertIn("subjective", res["subjective_playtest_boundary"].lower())
@@ -64,21 +68,46 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertGreaterEqual(res["boss_dream_non_legendary_min_hit"], 75)
         self.assertGreater(res["boss_dream_non_legendary_min_dmg"], 0)
         self.assertEqual(res["difficulty_chapter_runs"], 66)
+        self.assertEqual(res["easy_boss_bug_neg_controls_verified"], 3)
         self.assertEqual(res["reinforcement_spawners_verified"], 11)
         self.assertEqual(res["story_map_chapters_verified"], 22)
         self.assertEqual(res["linear_transitions_verified"], 22)
-        self.assertGreaterEqual(res["no_grind_exp_budget"], 9000)
+        self.assertTrue(res["no_grind_sim_passed"])
+        self.assertEqual(res["no_grind_anchor_bands_reached"], 8)
+        self.assertGreater(res["no_grind_combat_exp"], 0)
+        self.assertGreater(res["no_grind_staff_exp"], 0)
+        self.assertEqual(res["no_grind_exp_budget"], res["no_grind_combat_exp"] + res["no_grind_staff_exp"])
+        self.assertGreater(res["no_grind_heals_executed"], 0)
+        self.assertEqual(res["no_grind_staff_uses_consumed"], res["no_grind_heals_executed"])
+        self.assertEqual(
+            res["no_grind_gold_spent"] + res["no_grind_gold_remaining"],
+            res["mandatory_only_final_gold"],
+        )
+        self.assertTrue(res["no_grind_strip_healing_neg_control_failed"])
+        self.assertEqual(res["no_grind_strip_healing_fail_reason"], "healing_supply_exhausted")
+        self.assertTrue(res["no_grind_strip_gold_neg_control_failed"])
+        self.assertIn(
+            res["no_grind_strip_gold_fail_reason"],
+            ("weapon_supply_exhausted", "healing_supply_exhausted"),
+        )
         self.assertEqual(res["neutral_ch18_gold"], 40800)
         self.assertEqual(res["neutral_final_gold"], 42300)
         self.assertEqual(res["mandatory_only_final_gold"], 39800)
         self.assertGreater(res["high_choice_final_gold"], res["neutral_final_gold"])
         self.assertGreater(res["neutral_final_gold"], res["low_choice_final_gold"])
         self.assertEqual(res["tradeoff_choices_verified"], 9)
+        self.assertEqual(len(res["tradeoff_families"]), 9)
+        self.assertTrue(res["tradeoff_families"]["CH-14:STATE-VILLAGE"]["verified"])
+        for fam, info in res["tradeoff_families"].items():
+            self.assertTrue(info["verified"], f"tradeoff family not verified via production consumers: {fam}")
         self.assertEqual(res["shops_verified"], 7)
         self.assertGreaterEqual(res["shop_items_verified"], 50)
         self.assertEqual(res["promotable_roster_verified"], 20)
         self.assertGreaterEqual(res["promotion_neg_controls_verified"], 46)
         self.assertEqual(res["free_promotion_items"], 9)
+        self.assertEqual(res["free_promotion_items_by_type"]["ITEM_MASTERSEAL"], 3)
+        self.assertEqual(sum(res["free_promotion_items_by_type"].values()), 9)
+        self.assertTrue(res["missing_promo_reward_neg_control_failed"])
         for tid in (
             "TEST-DIFFICULTY-ANCHORS",
             "TEST-DIFF-CLEARABLE",
@@ -114,6 +143,50 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
             with self.assertRaisesRegex(self.verifier.M9VerificationError, "missing built primary ROM or ELF"):
                 self.verifier.check_m9_emulator(fake / "nope.gba", fake / "nope.elf", repo_root=REPO_ROOT)
 
+    def test_m9_negative_control_missing_chest_master_seal_fails_closed(self) -> None:
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m9-missing-promo-", dir=build_dir) as tmp:
+            overlay = pathlib.Path(tmp)
+            (overlay / "src/data").mkdir(parents=True, exist_ok=True)
+            (overlay / "src/data/items.json").symlink_to(REPO_ROOT / "src/data/items.json")
+            (overlay / "graphics/map/layout").mkdir(parents=True, exist_ok=True)
+            (overlay / "graphics/map/layout/grado").symlink_to(REPO_ROOT / "graphics/map/layout/grado")
+            ov_src = overlay / "examples/restoration-of-grado/src"
+            ov_src.mkdir(parents=True, exist_ok=True)
+            (overlay / "examples/restoration-of-grado/providers").symlink_to(
+                REPO_ROOT / "examples/restoration-of-grado/providers"
+            )
+            for p in (REPO_ROOT / "examples/restoration-of-grado/src").glob("ch*_events.c"):
+                if p.name == "ch12_events.c":
+                    orig = p.read_text(encoding="utf-8")
+                    needle = "SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)\n    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)"
+                    self.assertIn(needle, orig)
+                    mutated = orig.replace(
+                        needle,
+                        "/* chest Master Seal removed for negative control */",
+                        1,
+                    )
+                    (ov_src / p.name).write_text(mutated, encoding="utf-8")
+                else:
+                    (ov_src / p.name).symlink_to(p)
+            with self.assertRaisesRegex(
+                self.verifier.M9VerificationError,
+                "insufficient free promotion item supply for ITEM_MASTERSEAL",
+            ):
+                self.verifier.check_m9_economy_and_anchors(overlay)
+
+    def test_m9_negative_control_promo_use_availability_requires_exact_menu_disabled(self) -> None:
+        validate = self.verifier._validate_promo_use_availability
+        validate("neg_ok", 2, False)
+        for bad in (None, 0, 1, 3):
+            with self.assertRaisesRegex(self.verifier.M9VerificationError, "MENU_DISABLED \\(2\\)"):
+                validate("neg_bad", bad, False)
+        validate("pos_ok", 1, True)
+        for bad in (None, 0, 2, 3):
+            with self.assertRaisesRegex(self.verifier.M9VerificationError, "MENU_ENABLED \\(1\\)"):
+                validate("pos_bad", bad, True)
+
     def test_m9_target_rom_emulator_difficulty_shops_nogrind_and_promotions(self) -> None:
         rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
         elf_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
@@ -134,9 +207,13 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertIsNone(res["shop_gating"]["ch15_vendor_med_refuse_closed"]["vendor_availability"])
         self.assertEqual(res["nogrind_story_and_gold"]["chapter_after"], 9)
         self.assertEqual(res["nogrind_story_and_gold"]["clear_delta"], 2000)
+        self.assertEqual(res["promotion_usability"]["amelia_lv10_recruit_master_seal"]["use_availability"], 1)
         self.assertTrue(res["promotion_usability"]["amelia_lv10_recruit_master_seal"]["promo_proc_active"])
+        self.assertEqual(res["promotion_usability"]["amelia_lv10_cav_f_knight_crest"]["use_availability"], 1)
         self.assertTrue(res["promotion_usability"]["amelia_lv10_cav_f_knight_crest"]["promo_proc_active"])
+        self.assertEqual(res["promotion_usability"]["amelia_lv9_recruit_neg_control"]["use_availability"], 2)
         self.assertTrue(res["promotion_usability"]["amelia_lv9_recruit_neg_control"]["rejected"])
+        self.assertEqual(res["promotion_usability"]["tethys_lv20_dancer_neg_control"]["use_availability"], 2)
         self.assertTrue(res["promotion_usability"]["tethys_lv20_dancer_neg_control"]["rejected"])
 
 
