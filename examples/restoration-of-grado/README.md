@@ -927,3 +927,13 @@ continuation, width, storage, and build-pipeline validity of representative
 CH00/CH02 drafts (`lqa_status: draft-unreviewed`). Human target-language
 `TEST-I18N-LQA` prose acceptance, project CJK font generation (`#326`), and
 original portrait art (`#325`) remain explicitly separate.
+
+## Milestone M8 Endings & State-Space Qualification (`#336`)
+
+For full native national endings (4 parallel directions + 14 independent
+conditional overlay domains across `en`, `ja`, and `zh-Hans`), 26 solo + 44
+paired ending integration after `MNC4`, exhaustive `3^9 × 4 = 78,732`
+state-space qualification (`TEST-END-ALL`), missing-direction reopening,
+`EXILED` no-replay recovery, and live ARM7TDMI verification
+(`TC-GRADO-M8-001`), see [`m8/README.md`](m8/README.md).
+

@@ -621,5 +621,22 @@ void GradoCh18x_RecordClear(void);
 void GradoChFinal_InitOpeningState(void);
 void GradoChFinal_CheckDirectionSet(void);
 void GradoChFinal_RecordSealAndEnding(void);
+void GradoChFinal_ReadTransition(void);
+void GradoChFinal_ReadLegitimacy(void);
+void GradoChFinal_ReadRenais(void);
+void GradoChFinal_ReadWyvern(void);
+void GradoChFinal_ReadSaltroad(void);
+void GradoChFinal_ReadTruth(void);
+void GradoChFinal_ReadRation(void);
+void GradoChFinal_ReadVillage(void);
+void GradoChFinal_ReadRaustenMed(void);
+void GradoChFinal_ReadRaustenData(void);
+void GradoChFinal_ReadRoderich(void);
+void GradoChFinal_ReadLund(void);
+void GradoChFinal_ReadCh18xOpen(void);
+void GradoChFinal_ReadRetreatDuessel(void);
+void GradoChFinal_ReadRetreatKnoll(void);
+void GradoChFinal_ReadRetreatCormag(void);
+void GradoChFinal_ReadRetreatNatasha(void);
 
 #endif /* GUARD_GRADO_ROSTER_H */

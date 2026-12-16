@@ -1401,11 +1401,17 @@ static void RunTestCh18xMemoryShrine(void)
  * assertions across all 4 parallel endings, & REQ-STATE-SAFE unset-direction fallback! */
 static void RunTestChFinalDreamAndEndings(void)
 {
-    static const u16 kEndingMsgs[4] = {
-        GRADO_MSG_SCN_CHFINAL_END_CENTRAL,
-        GRADO_MSG_SCN_CHFINAL_END_AUTONOMY,
-        GRADO_MSG_SCN_CHFINAL_END_FOREIGN,
-        GRADO_MSG_SCN_CHFINAL_END_RECKONING,
+    static const u16 kEndingOpenMsgs[4] = {
+        GRADO_MSG_SCN_ENDING_CENTRAL_OPEN,
+        GRADO_MSG_SCN_ENDING_AUTONOMY_OPEN,
+        GRADO_MSG_SCN_ENDING_FOREIGN_OPEN,
+        GRADO_MSG_SCN_ENDING_RECKONING_OPEN,
+    };
+    static const u16 kEndingCloseMsgs[4] = {
+        GRADO_MSG_SCN_ENDING_CENTRAL_CLOSE,
+        GRADO_MSG_SCN_ENDING_AUTONOMY_CLOSE,
+        GRADO_MSG_SCN_ENDING_FOREIGN_CLOSE,
+        GRADO_MSG_SCN_ENDING_RECKONING_CLOSE,
     };
     u16 dir, val = 0;
     struct Unit * dream;
@@ -1520,9 +1526,13 @@ static void RunTestChFinalDreamAndEndings(void)
         memset(&tr, 0, sizeof(tr));
         RunEventScr(gGradoChFinalEvents.endingSceneEvents, &tr);
         EXPECT(tr.hitCredits == 1);
-        EXPECT(tr.textCount == 1 && tr.textShown[0] == kEndingMsgs[dir - 1]);
+        EXPECT(tr.textCount >= 6 && tr.textShown[0] == kEndingOpenMsgs[dir - 1]);
+        EXPECT(tr.textShown[tr.textCount - 1] == kEndingCloseMsgs[dir - 1]);
         for (other = 0; other < 4; other++)
-            EXPECT(CountTextShown(&tr, kEndingMsgs[other]) == (other == (int)(dir - 1) ? 1 : 0));
+        {
+            EXPECT(CountTextShown(&tr, kEndingOpenMsgs[other]) == (other == (int)(dir - 1) ? 1 : 0));
+            EXPECT(CountTextShown(&tr, kEndingCloseMsgs[other]) == (other == (int)(dir - 1) ? 1 : 0));
+        }
         WriteGameSave(SAVE_ID_GAME0);
         memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
         {
@@ -1546,7 +1556,10 @@ static void RunTestChFinalDreamAndEndings(void)
         RunEventScr(gGradoChFinalEvents.endingSceneEvents, &tr);
         EXPECT(tr.hitCredits == 1);
         for (other = 0; other < 4; other++)
-            EXPECT(CountTextShown(&tr, kEndingMsgs[other]) == (other == 3 ? 1 : 0));
+        {
+            EXPECT(CountTextShown(&tr, kEndingOpenMsgs[other]) == (other == 3 ? 1 : 0));
+            EXPECT(CountTextShown(&tr, kEndingCloseMsgs[other]) == (other == 3 ? 1 : 0));
+        }
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_DIR_RECKONING);
     }
 }

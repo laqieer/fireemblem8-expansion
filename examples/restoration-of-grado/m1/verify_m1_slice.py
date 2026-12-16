@@ -345,14 +345,17 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             )
         verified_descs[label] = actual_desc_id
 
-    # Verify all inherited vanilla FE8 supportData links are stripped until authored
-    # Grado supports (#322/#323) arrive so neither remapped slots (Reva/Odo/Perrin)
-    # nor returning allies (Amelia/Duessel/Natasha/Knoll) can trigger vanilla supports
-    # (such as Ross-Amelia 0x0CBF) or cause asymmetric supports[-1] writes in bmreliance.c.
+    # Verify only authored Grado M7 playable owners carry supportData (0 stale stock links).
+    sup_path = repo_root / "examples/restoration-of-grado/data/supports.json"
+    grado_sup_owners = (
+        {r["owner"]: r["symbol"] for r in json.loads(sup_path.read_text(encoding="utf-8"))["records"]}
+        if sup_path.is_file()
+        else {}
+    )
     remaining_supports = [
         row.get("character", row.get("characterId"))
         for row in committed["characters"]
-        if row.get("supportData") is not None
+        if row.get("supportData") != grado_sup_owners.get(row.get("character"))
     ]
     if remaining_supports:
         raise M1VerificationError(
@@ -430,6 +433,33 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if cp_chars.returncode != 0:
             raise M1VerificationError(
                 f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
+            )
+        cp_sups = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.generated_data",
+                "--message-header",
+                str(gen_inc / "constants/msg.h"),
+                "generate",
+                "--table",
+                "supports",
+                "--source",
+                str(repo_root / "examples/restoration-of-grado/data/supports.json"),
+                "--out-dir",
+                str(gen_data),
+                "--inventory",
+                str(gen_data / "supports_inventory.md"),
+                "--no-roundtrip",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_sups.returncode != 0:
+            raise M1VerificationError(
+                f"generated_data supports failed: {cp_sups.stdout}\n{cp_sups.stderr}"
             )
 
         # Generate a lightweight real gClassData[] table directly from src/data/classes.json
@@ -531,6 +561,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"),
             ("data_characters", gen_data / "data_characters.c"),
+            ("data_supports", gen_data / "data_supports.c"),
             ("test_classes", gen_classes_c),
             ("bmreliance", repo_root / "src/bmreliance.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),

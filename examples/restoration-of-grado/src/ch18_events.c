@@ -212,7 +212,10 @@ void GradoCh18_ApplyDirectionChoice(u16 choice)
         return;
     }
     if (choice < GRADO_DIR_CENTRAL || choice > GRADO_DIR_RECKONING)
-        choice = GRADO_DIR_AUTONOMY;
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
     GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, choice);
     gEventSlots[EVT_SLOT_C] = choice;
 }

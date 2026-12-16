@@ -2527,3 +2527,486 @@ The faithful retainer would never grip his[NL]axe again.[X]
 
 ## GRADO_MSG_END_SOLO_TANA_DEAD
 Frelia's princess could not finish this[NL]journey.[X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_OPEN
+The Dream of the Empire was sealed.[NL]Grado chose a strong central[A][NL2]government.[A][NL2]A single chain of command[NL]was established once more.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TALK
+[OpenMidLeft][LoadFace][FID_GradoIngrid]The border is secure.[NL]We can coordinate disaster relief again.[A][OpenMidRight][LoadFace][FID_Amelia]But for now, the provinces[NL]must surrender some authority.[A][NL2]This is not the old empire.[NL]We must prove that every day.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_INTRO
+Strength was its achievement,[NL]and the burden it would bear.[A][NL2]The paths taken before[NL]shaped this new Grado.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_SMOOTH
+A smooth transition brought[NL]little resistance to central rule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_MIXED
+An uneven transition met neither slight[NL]nor overwhelming resistance.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_CONFLICT
+A bitter transition left[NL]the provinces resentful for years.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_CENTRAL
+The regency's old decrees[NL]became the drafts of new laws.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_COUNCIL
+The council's signatures[NL]lent legitimacy to central rule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_LOCAL
+Old provincial grievances[NL]required years of suppression.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_FULL
+The debt to Renais[NL]was being repaid on schedule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_LIMITED
+The corridor remained open.[NL]Reparations remained unsettled.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_DECLINE
+Grado owed no foreign debt,[NL]but bore the border's burden alone.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_SHIELD
+The wyverns carried people to safety.[NL]The government had one less spear.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_STATE_ARMY
+The wyverns joined the standing army,[NL]adding a blade to central power.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_DISBAND_MIN
+The wyvern corps dispersed.[NL]The skies were left empty.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_SUPPRESS
+The salt road came under central rule.[NL]Some villages never forgave it.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_CONCEDE
+The salt-road bargain held,[NL]but left the stores diminished.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_AUTONOMY
+The salt road governed itself. Central[NL]commands stopped at its borders.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_FULL
+The truth was laid bare.[NL]The army's morale suffered first.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_LIMITED
+What had to be told was told.[NL]Knowledge that saved lives was[A][NL2]preserved.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_SEALED
+The lid was shut.[NL]What lay buried would surface someday.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_CAPITAL
+The capital was protected first.[NL]Border villages endured on their own.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_FRONTIER
+The disaster-stricken lands came first.[NL]The capital endured a lean season.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_EVEN
+Grain was divided evenly.[NL]Nowhere had enough.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_SELF_RULE
+Amelia's home governed itself,[NL]resisting the uniformity of central rule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_GARRISON
+A garrison protected her home,[NL]but felt like an occupying force.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_MEDIATE
+Mediation continued.[NL]Both sides slowly worked things out.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_FULL
+The white tents opened their doors.[NL]Relief came under outside oversight.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_LIMITED
+They faced one disaster together,[NL]then each guarded its own doors.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_REFUSE
+Grado sought its own medicine[NL]and bore its shortages alone.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_SURRENDER
+The dangerous texts were handed over[NL]and burned. Their answers were lost[A][NL2]too.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_JOINT
+Each side guarded its share.[NL]Neither could open the seal alone.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_RETAIN
+The records remained in Grado.[NL]So did their dangers.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RODERICH_CAPTURED
+He stood trial.[NL]His claim to legitimacy was exposed.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RODERICH_EXILED
+He went into exile,[NL]taking old followers and relics with him.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RETREAT_DUESSEL
+Without his steady hand in later years,[NL]central rule took a harsher course.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_RETREAT_NATASHA
+Without her in the medical network,[NL]famine and outside relief grew harder.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CENTRAL_CLOSE
+Under a strong central government,[NL]Grado bore its costs and moved[A][NL2]forward.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_OPEN
+The Dream of the Empire was sealed.[NL]Grado chose local self-rule.[A][NL2]Power returned to the provinces,[NL]no longer held by one person.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TALK
+[OpenMidLeft][LoadFace][FID_GradoIngrid]The towns have accepted it.[NL]People feel closer to their government.[A][OpenMidRight][LoadFace][FID_Amelia]But coordination is slow,[NL]and relief is uneven.[A][NL2]The army will protect people,[NL]not keep them under its heel.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_INTRO
+Closeness to the people was its gain.[NL]Division and delay were its cost.[A][NL2]The paths taken before[NL]shaped this new Grado.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_SMOOTH
+A smooth transition brought[NL]little resistance to devolving power.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_MIXED
+The transition was uneven.[NL]Coordination was neither easy nor dire.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_CONFLICT
+A bitter transition left[NL]the provinces in temporary disarray.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_CENTRAL
+The old regency's firm hand[NL]had to learn to let go.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_COUNCIL
+The council's compromises[NL]led naturally into self-rule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_LOCAL
+Power had returned to the provinces[NL]early. Self-rule was the natural next[A][NL2]step.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_FULL
+Foreign grain and foreign debts[NL]were shared among the provinces.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_LIMITED
+The corridor remained open. Each[NL]province negotiated its own accounts.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_DECLINE
+Without foreign aid,[NL]border towns guarded themselves.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_SHIELD
+The wyverns became[NL]the provinces' shield.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_STATE_ARMY
+The standing wyvern corps[NL]sat uneasily beside local self-rule.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_DISBAND_MIN
+The riders went home.[NL]Each town arranged its own defenses.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_SUPPRESS
+The suppression of the salt road[NL]left a scar within this union.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_CONCEDE
+The salt-road bargain[NL]eased its return to local control.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_AUTONOMY
+The salt road had governed itself[NL]early, heralding the path to come.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_FULL
+The truth became public. The provinces[NL]dared face their old debts.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_LIMITED
+Knowledge that saved lives remained.[NL]It was enough to carry on.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_SEALED
+The truth stayed buried, and old[NL]grudges lingered in every province.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_CAPITAL
+Border villages had once been[NL]abandoned. Self-rule grew from that[A][NL2]wound.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_FRONTIER
+The towns helped after the disaster[NL]were the first to stand again.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_EVEN
+The grain had been shared.[NL]No one place had been cast aside.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_SELF_RULE
+Amelia's self-governing home[NL]embodied the heart of this path.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_GARRISON
+Self-rule came awkwardly[NL]to her once-garrisoned home.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_MEDIATE
+Mediation gradually placed[NL]authority in local hands.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_FULL
+Foreign healers entered the villages.[NL]Local authorities yielded some control.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_LIMITED
+They had worked together once.[NL]Now each guarded its own doors.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_REFUSE
+Each province found its own medicine[NL]and bore its own shortages.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_SURRENDER
+The dangerous texts were surrendered.[NL]The provinces had one less hidden[A][NL2]threat.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_JOINT
+Each side guarded its share.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_RETAIN
+The records remained.[NL]The provinces had to keep them safe.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RODERICH_CAPTURED
+He stood trial, but could still use the[NL]stage to spread his false claim.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RODERICH_EXILED
+He took his old followers into exile,[NL]leaving a threat for the future.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RETREAT_DUESSEL
+Without his steady hand in later years,[NL]local coordination became harder.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_RETREAT_NATASHA
+Without her in the medical network,[NL]relief became still more uneven.[A][X]
+
+## GRADO_MSG_SCN_ENDING_AUTONOMY_CLOSE
+With local self-rule, Grado bore its[NL]costs and moved forward.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_OPEN
+The Dream of the Empire was sealed.[NL]Grado chose to rebuild with foreign aid.[A][NL2]Neighboring nations and the church[NL]held up the work of reconstruction.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TALK
+[OpenMidLeft][LoadFace][FID_GradoIngrid]The grain has arrived.[NL]Plague and famine are easing.[A][OpenMidRight][LoadFace][FID_Amelia]But we have yielded sovereignty,[NL]and we still owe debts.[A][NL2]There is no shame in bowing our heads.[NL]First, people must survive.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_INTRO
+The swiftest recovery was its[NL]achievement. Outside oversight was its[A][NL2]price.[A][NL2]The paths taken before[NL]shaped this new Grado.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_SMOOTH
+A smooth transition brought[NL]little resistance to cooperation.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_MIXED
+The transition was uneven. The terms[NL]were neither light nor severe.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_CONFLICT
+A bitter transition made[NL]negotiating concessions more painful.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_CENTRAL
+A strong regency negotiated the aid,[NL]keeping the terms in check.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_COUNCIL
+The council negotiated[NL]terms that preserved dignity.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_LOCAL
+The provinces negotiated separately.[NL]Aid entered through many channels.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_FULL
+With the full support of Renais,[NL]supplies were at their most plentiful.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_LIMITED
+The corridor served its purpose.[NL]The accounts were settled gradually.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_DECLINE
+Renais had once been turned away.[NL]Less foreign aid was available now.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_SHIELD
+The wyverns guarded[NL]the grain convoys.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_STATE_ARMY
+The standing wyvern corps[NL]kept the aid routes open.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_DISBAND_MIN
+The wyvern corps had dispersed.[NL]Transport relied on neighboring[A][NL2]nations.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_SUPPRESS
+Central control of the salt road[NL]made aid easier to coordinate.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_CONCEDE
+The salt-road bargain[NL]connected it to the aid routes.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_AUTONOMY
+The salt road governed itself.[NL]Aid arrived through separate channels.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_FULL
+Making the truth public[NL]earned greater trust.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_LIMITED
+Preserved medical knowledge[NL]made cooperation easier.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_SEALED
+The truth stayed buried.[NL]Outsiders remained doubtful.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RATION_CAPITAL
+The capital had been protected first.[NL]Aid now went to the border villages.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RATION_FRONTIER
+The disaster-stricken lands had been[NL]helped. Foreign aid built upon that[A][NL2]recovery.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RATION_EVEN
+Grain had been shared evenly.[NL]Foreign aid filled the gaps everywhere.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_SELF_RULE
+Amelia's self-governing home decided[NL]for itself whether to accept aid.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_GARRISON
+Aid entered her garrisoned home[NL]without difficulty.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_MEDIATE
+In her home, mediation brought[NL]shared management of foreign aid.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_FULL
+Rausten's healers remained.[NL]Loss of life was kept to a minimum.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_LIMITED
+One shared effort left room[NL]for trust to develop.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_REFUSE
+Refusing medical aid before[NL]made this path harder to follow.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_SURRENDER
+Surrendering and burning the texts[NL]earned Rausten's fullest trust.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_JOINT
+Each side guarded its share.[NL]The partnership was steady.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_RETAIN
+Grado kept the records,[NL]but received less help with the seal.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RODERICH_CAPTURED
+His trial exposed the fraud,[NL]but also stirred sympathy.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RODERICH_EXILED
+In exile, he stirred unrest with cries[NL]that Grado had been betrayed.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RETREAT_DUESSEL
+Without his steadying hand,[NL]the concessions weighed more heavily.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_RETREAT_NATASHA
+Without her in the medical network,[NL]foreign aid more often overlooked[A][NL2]individuals.[A][X]
+
+## GRADO_MSG_SCN_ENDING_FOREIGN_CLOSE
+Rebuilding with foreign aid, Grado bore[NL]its costs and moved forward.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_OPEN
+The Dream of the Empire was sealed.[NL]Grado chose an independent reckoning.[A][NL2]It would reveal the truth[NL]and bear its own reparations.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TALK
+[OpenMidLeft][LoadFace][FID_GradoIngrid]We owe no iron hand,[NL]nor any foreign patron.[A][OpenMidRight][LoadFace][FID_Amelia]But recovery will be slowest,[NL]and accountability most painful.[A][NL2]Facing our debts on our feet[NL]has more dignity than kneeling.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_INTRO
+Facing old wrongs was its[NL]achievement; the harshest trials and[A][NL2]peril, its cost.[A][NL2]The paths taken before[NL]shaped this new Grado.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_SMOOTH
+A smooth transition brought[NL]little resistance to the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_MIXED
+The transition was uneven.[NL]Accountability was neither light nor[A][NL2]severe.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_CONFLICT
+A bitter transition made[NL]the reckoning more painfully divisive.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_CENTRAL
+The strong regency's foundations[NL]kept order through the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_COUNCIL
+The council shared the burden.[NL]No one faced the reckoning alone.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_LOCAL
+Each province faced its own debts.[NL]The reckoning was more fragmented.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_FULL
+Past aid from Renais[NL]gave Grado firmer ground to stand on.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_LIMITED
+The corridor remained open.[NL]Reckoning need not mean starvation.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_DECLINE
+Without foreign aid,[NL]the reckoning was sterner and harder.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_SHIELD
+The wyverns protected[NL]those stricken by disaster.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_STATE_ARMY
+The standing wyvern corps[NL]kept order through the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_DISBAND_MIN
+The riders went home.[NL]Demilitarization went furthest here.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_SUPPRESS
+The salt road's suppression[NL]added old grudges to the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_CONCEDE
+The salt-road bargain left[NL]fewer opponents to the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_AUTONOMY
+The self-governing salt road[NL]shared this independent spirit.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_FULL
+Full disclosure of the truth gave the[NL]reckoning its firmest footing.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_LIMITED
+Only part of the truth was revealed.[NL]Reconciliation had less to draw upon.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_SEALED
+The truth had been buried.[NL]Accountability came late, and hurt[A][NL2]more.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RATION_CAPITAL
+Border villages had once been[NL]abandoned. The reckoning addressed[A][NL2]that debt first.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RATION_FRONTIER
+Past relief to the disaster-stricken[NL]lands won public support for the[A][NL2]reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RATION_EVEN
+Grain had been shared evenly.[NL]The reckoning faced one less enemy.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_SELF_RULE
+Amelia's self-governing home[NL]acknowledged and bore its own share.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_GARRISON
+In her once-garrisoned home, the[NL]reckoning first addressed old[A][NL2]resentment.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_MEDIATE
+In her home, mediation brought[NL]a patient discussion of accountability.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_FULL
+Past medical aid left a debt of[NL]gratitude amid the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_LIMITED
+They had worked together once.[NL]Authority remained in local hands.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_REFUSE
+Finding their own medicine meant the[NL]fullest self-reliance, and the most[A][NL2]strain.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_SURRENDER
+Surrendering the dangerous texts[NL]left less evidence for the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_JOINT
+Original and copy were kept apart.[NL]Opening them for inquiry required both[A][NL2]sides.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_RETAIN
+Grado kept the records, bearing their[NL]knowledge and danger alike.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RODERICH_CAPTURED
+His trial became[NL]part of the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RODERICH_EXILED
+He went into exile,[NL]leaving a threat for the future.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_DUESSEL
+Without his steadying hand, the[NL]reckoning grew starker and lonelier.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_NATASHA
+Without her in the medical network,[NL]relief grew scarcer amid the reckoning.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RECKONING_CLOSE
+Facing an independent reckoning,[NL]Grado bore its costs and moved[A][NL2]forward.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RODERICH_KILLED
+The coup was crushed.[NL]Its marshal became a martyr.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RODERICH_SHARED
+Whatever his fate,[NL]Grado still had to answer for its past.[A][X]
+
+## GRADO_MSG_SCN_ENDING_LUND_EXPOSED
+Lund stood trial; the forgery was[NL]exposed. The boy was no longer a royal[A][NL2]pawn.[A][X]
+
+## GRADO_MSG_SCN_ENDING_LUND_RESCUED
+The boy was rescued; Lund escaped.[A][NL2]A person had been saved,[NL]not an heir to the throne.[A][X]
+
+## GRADO_MSG_SCN_ENDING_LUND_ABANDONED
+Amid the chaos, the throne plot fell[NL]apart. The boy was no longer anyone's[A][NL2]pawn.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CH18X_OPEN
+That private reflection brought Lyon's[NL]legacy into clearer focus.[A][X]
+
+## GRADO_MSG_SCN_ENDING_CH18X_ABSENT
+Some private words[NL]went unspoken in this lifetime.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RETREAT_KNOLL
+Without his insight in later years,[NL]understanding the phantoms grew[A][NL2]harder.[A][X]
+
+## GRADO_MSG_SCN_ENDING_RETREAT_CORMAG
+He could no longer lead the flights[NL]himself. Carrying on their chosen[A][NL2]mission grew harder.[A][X]

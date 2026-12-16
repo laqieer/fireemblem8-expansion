@@ -70,7 +70,8 @@
       "grado-m4-crisis-arc",
       "grado-m5-late-campaign",
       "grado-m6-final-campaign",
-      "grado-m7-supports-endings"
+      "grado-m7-supports-endings",
+      "grado-m8-endings-statespace"
     ],
     "deferred_issues": []
   },
@@ -222,6 +223,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M7-001"
+      ]
+    },
+    {
+      "id": "grado-m8-endings-statespace",
+      "title": "Restoration of Grado M8 native endings (4 national + 14 overlay domains, 26 solo, 44 paired) and 78,732-combination state-space qualification",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/336"
+      ],
+      "reference": "examples/restoration-of-grado/m8/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M8-001"
       ]
     },
     {
@@ -6565,6 +6578,44 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m7_supports_endings -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m7_supports_endings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M8-001",
+      "title": "Verify Restoration of Grado M8 native 74-scene endings, 14 independent national overlay domains, 78,732 state-space reachability, EXILED no-replay recovery, and live ARM7TDMI execution",
+      "feature_id": "grado-m8-endings-statespace",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/336",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m8/README.md",
+      "anchor": "tester-facing-case-tc-grado-m8-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference (16M)"
+      ],
+      "purpose": "Prove Restoration of Grado M8 binds all 74 ending scenes (4 parallel national endings with all 14 independent overlay domains + 26 character solo + 44 paired endings) across en/ja/zh-Hans without a second persistent ending selector, exhaustively qualifies all 3^9 x 4 = 78,732 combinations (TEST-END-ALL), verifies 4,608 reachability vectors plus missing-direction reopening and EXILED/ABANDONED recovery without resource replay (TEST-STATE-REACHABILITY), validates all 14 overlay domains (TEST-STATE-OVERLAY) and 324 pairwise cross-chapter callbacks (TEST-STATE-PAIRWISE), and proves live ARM7TDMI execution through MNC4 and StartCharacterEndings (TEST-END-INENGINE).",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host gcc, and headless libmGBA; no persistent SRAM required.",
+      "actions": "Run python3 examples/restoration-of-grado/m8/verify_m8_slice.py check-all, build primary (32 MiB) and reference (16 MiB) release ROMs, run python3 examples/restoration-of-grado/m8/verify_m8_slice.py check-m8-emulator, and run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m8_endings_statespace -v.",
+      "expected_result": "All 161 M8 national segments and 74 ending scenes validate with 3,009/3,009 native C render probes (<= 192px box / <= 240px talk, 0 English leakage); all 78,732 combinations map 1:1 to STATE-DIRECTION with zero lockouts; all 4,608 reachability vectors pass; missing direction reopens EventScr_GradoCh18_FourWayPrompt without defaulting; post-resolve unset Roderich/Lund recover to EXILED/ABANDONED with zero inventory or gold replay; all 14 overlay domains and 324 pairwise callbacks pass; live ARM7TDMI libmGBA proves all 4 directions -> MNC4 -> StartCharacterEndings, live reopening, live EXILED no-replay load, and trilingual ja/zh-Hans CH-FINAL rendering.",
+      "negative_control": "Invalid directions 0/5 are rejected; unset direction never silently writes AUTONOMY or SEALED; pre-resolve unset Roderich/Lund stay unset; valid outcomes are never overwritten; corrupt multi-hot bits and unsupported epoch-2 saves fail closed; retired M8 segment IDs cannot be reactivated; default and reference profiles exclude all M8 providers.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado using existing chfinal_events.c, ch18_events.c, gamecontrol.c, and ending_details.c provider seams; no second persistent ending selector and no new core compile flags.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout or migration changes.",
+      "cleanup": "Host and emulator verification run in build-local temporary directories and leave the repository clean.",
+      "limitations": "Live check_m8_emulator requires the built primary release ROM and ELF under build/projects/restoration-of-grado/primary/release/aapcs/.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m8/verify_m8_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m8/verify_m8_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m8/verify_m8_slice.py check-m8-emulator",
+          "evidence": "examples/restoration-of-grado/m8/verify_m8_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m8_endings_statespace -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m8_endings_statespace.py"
         }
       ]
     }

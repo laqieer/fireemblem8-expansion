@@ -740,7 +740,8 @@ def check_m6_emulator(
             {"start": 1480, "end": 1485, "keys": ["A"]},
             {"start": 1520, "end": 1525, "keys": ["A"]},
             {"start": 1560, "end": 1565, "keys": ["A"]},
-        ] + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(1800, 3200, 80)]
+        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1850, 2600, 150)] \
+          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2650, 3250, 80)]
         fin_probes = [
             {"address": "gPlaySt+0x0E", "size": 1},
             {"address": "gPlaySt+0x14", "size": 1},
