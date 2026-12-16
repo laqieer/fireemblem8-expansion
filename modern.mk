@@ -3,6 +3,7 @@
 MODERN_GOALS := \
 	expansion-modern-toolchain-check \
 	expansion-modern-text-inputs \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations \
 	expansion-modern-cohort \
 	expansion-modern-all \

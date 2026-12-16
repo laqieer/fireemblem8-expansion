@@ -37,6 +37,7 @@ cjk-fonts-prepare-observations:
 ifneq ($(strip $(CJK_USE_DEFAULT_COMPILE_CONTEXT)),)
 	@test -x tools/gbagfx/gbagfx || $(MAKE) -C tools/gbagfx
 	@test -x tools/bin2c/bin2c || $(MAKE) -C tools/bin2c
+	@test -x tools/jsonproc/jsonproc || $(MAKE) -C tools/jsonproc
 	$(MAKE) -f Makefile expansion-modern-text-observations \
 		MODERN_CONFIG="$(CJK_OBSERVE_CONFIG)" \
 		MODERN_ABI="$(CJK_OBSERVE_ABI)" \

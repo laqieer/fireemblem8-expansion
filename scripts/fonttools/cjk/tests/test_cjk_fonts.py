@@ -443,6 +443,216 @@ class CjkFontTests(unittest.TestCase):
             self.assertFalse(any(r.style == "talk" for r in raw_cls[4]))
             self.assertTrue(any(r.style == "talk" for r in raw_cls[5]))
 
+    def test_missing_compile_context_fails_closed_for_inventory_and_runtime_usage_repack(self):
+        """PR #531 Round-57 finding 4939267332: never fall back to raw-source scanning."""
+        from scripts.fonttools.cjk.inventory import (
+            _runtime_catalog_usage,
+            check_generated_files,
+            collect_inventory,
+            write_generated_files,
+        )
+        from scripts.fonttools.cjk.package import write_resource_index
+
+        for call in (
+            lambda: _runtime_catalog_usage(ROOT, "ja"),
+            lambda: collect_inventory(ROOT),
+            lambda: build_generated_files(ROOT),
+            lambda: check_generated_files(ROOT),
+            lambda: write_generated_files(ROOT),
+            lambda: write_resource_index(ROOT, "runtime-usage", packed=True),
+        ):
+            with self.assertRaisesRegex(CjkFontError, "--compile-context"):
+                call()
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".fail_closed_", dir=self.SCRATCH) as tmp:
+            root = Path(tmp)
+            for relative in ("fonts/cjk", "graphics/fonts/cjk"):
+                shutil.copytree(ROOT / relative, root / relative)
+            tracked_paths = (
+                "fonts/cjk/runtime_usage.json",
+                "fonts/cjk/inventory.json",
+                "graphics/fonts/cjk/manifest.json",
+            )
+            before = {p: (root / p).read_bytes() for p in tracked_paths}
+
+            for argv in (
+                ["--root", str(root), "generate-inventory"],
+                ["--root", str(root), "check"],
+                [
+                    "--root", str(root), "repack-index",
+                    "--index", "runtime-usage", "--format", "plain",
+                ],
+            ):
+                with self.subTest(argv=argv):
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-m", "scripts.fonttools.cjk", *argv],
+                        cwd=ROOT,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("--compile-context", result.stderr)
+                    self.assertEqual(
+                        {p: (root / p).read_bytes() for p in tracked_paths},
+                        before,
+                    )
+
+            # FEHRR repacking does not classify runtime inventory and stays usable without --compile-context.
+            fehrr_result = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                    "--root", str(root), "repack-index",
+                    "--index", "fehrr", "--format", "packed",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(fehrr_result.returncode, 0, fehrr_result.stdout + fehrr_result.stderr)
+
+    def test_repack_runtime_usage_threads_selected_catalog_overrides(self):
+        """PR #531 Round-57 finding 4939267387: repack-index threads --english-texts/--target-header/--mapping/--authored."""
+        from scripts.fonttools.cjk.resource_index import ENVELOPE_KIND
+        from scripts.localization.game_catalog import build as catalog
+
+        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        if not ctx_path.is_file():
+            subprocess.run(
+                ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+                cwd=ROOT,
+                check=True,
+            )
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".repack_sel_", dir=self.SCRATCH) as tmp:
+            work = Path(tmp)
+            root = work / "root"
+            for relative in (
+                "fonts/cjk", "graphics/fonts/cjk", "src", "include",
+                "texts", "assets", "reports",
+            ):
+                shutil.copytree(
+                    ROOT / relative,
+                    root / relative,
+                    ignore=shutil.ignore_patterns("*.o", "__pycache__"),
+                )
+            for git_args in (("init", "--quiet"), ("add", "--", "src", "include")):
+                subprocess.run(["git", "-C", str(root), *git_args], check=True)
+
+            custom_dir = work / "custom"
+            custom_dir.mkdir()
+            custom_texts = custom_dir / "texts.txt"
+            shutil.copy2(root / catalog.DEFAULT_ENGLISH_TEXTS_PATH, custom_texts)
+            custom_header = custom_dir / "msg.h"
+            shutil.copy2(root / catalog.DEFAULT_TARGET_HEADER_PATH, custom_header)
+
+            mapping = json.loads((root / catalog.DEFAULT_MAPPING_PATH).read_bytes())
+            self.assertNotEqual(mapping["rows"][1]["source"].get("kind"), "authored")
+            mapping["rows"][1]["source"] = {
+                "kind": "authored",
+                "translation_key": "selected_repack_override",
+            }
+            custom_mapping = custom_dir / "mapping.json"
+            custom_mapping.write_text(json.dumps(mapping), encoding="utf-8")
+
+            custom_authored = {}
+            for locale in ("ja", "zh-Hans"):
+                doc = json.loads((root / catalog.DEFAULT_AUTHORED_PATHS[locale]).read_bytes())
+                doc["strings"]["selected_repack_override"] = "一一"
+                doc["target_count"] = len(doc["strings"])
+                dest = custom_dir / f"catalog.{locale}.json"
+                dest.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                custom_authored[locale] = dest
+
+            selected_flags = [
+                "--compile-context", str(ctx_path),
+                "--english-texts", str(custom_texts),
+                "--target-header", str(custom_header),
+                "--mapping", str(custom_mapping),
+                "--authored", f"ja={custom_authored['ja']}",
+                "--authored", f"zh-Hans={custom_authored['zh-Hans']}",
+            ]
+
+            gen_res = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                    "--root", str(root), "generate-inventory", *selected_flags,
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=180,
+            )
+            self.assertEqual(gen_res.returncode, 0, gen_res.stdout + gen_res.stderr)
+
+            ref_res = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                    "--root", str(root), "refresh-provenance",
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(ref_res.returncode, 0, ref_res.stdout + ref_res.stderr)
+
+            usage_path = root / "fonts/cjk/runtime_usage.json"
+            usage_doc = decode_index(usage_path.read_bytes())
+            self.assertEqual(
+                usage_doc["locales"]["ja"]["records"][1]["mapping_source_kind"],
+                "authored",
+            )
+
+            # Without selected catalog overrides, repack-index checks against the stock catalog and rejects.
+            owned = (
+                "fonts/cjk/runtime_usage.json",
+                "fonts/cjk/inventory.json",
+                "graphics/fonts/cjk/manifest.json",
+            )
+            before = {p: (root / p).read_bytes() for p in owned}
+            stock_repack = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                    "--root", str(root), "repack-index",
+                    "--index", "runtime-usage", "--format", "plain",
+                    "--compile-context", str(ctx_path),
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=180,
+            )
+            self.assertEqual(stock_repack.returncode, 1)
+            self.assertIn("error:", stock_repack.stderr)
+            self.assertEqual({p: (root / p).read_bytes() for p in owned}, before)
+
+            # With selected catalog overrides, repack-index succeeds for both plain and packed formats.
+            for fmt in ("plain", "packed"):
+                with self.subTest(format=fmt):
+                    repack_res = subprocess.run(
+                        [
+                            sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                            "--root", str(root), "repack-index",
+                            "--index", "runtime-usage", "--format", fmt,
+                            *selected_flags,
+                        ],
+                        cwd=ROOT, capture_output=True, text=True, timeout=180,
+                    )
+                    self.assertEqual(
+                        repack_res.returncode, 0, repack_res.stdout + repack_res.stderr
+                    )
+                    stored = usage_path.read_bytes()
+                    self.assertEqual(
+                        json.loads(stored).get("kind") == ENVELOPE_KIND,
+                        fmt == "packed",
+                    )
+                    self.assertEqual(decode_index(stored), usage_doc)
+                    chk_res = subprocess.run(
+                        [
+                            sys.executable, "-B", "-m", "scripts.fonttools.cjk",
+                            "--root", str(root), "check", *selected_flags,
+                        ],
+                        cwd=ROOT, capture_output=True, text=True, timeout=180,
+                    )
+                    self.assertEqual(
+                        chk_res.returncode, 0, chk_res.stdout + chk_res.stderr
+                    )
+
     def test_font_identity_license_and_hash_pins(self):
         sources = json.loads((ROOT / "fonts/cjk/font-sources.json").read_text())
         self.assertEqual(sources["license"]["license_id"], "OFL-1.1")

@@ -41,6 +41,17 @@ def copy_source_fixture(source, destination):
         subprocess.run(["git", "-C", str(destination), *arguments], check=True)
 
 
+def ensure_compile_context():
+    ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+    if not ctx_path.is_file():
+        subprocess.run(
+            ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+            cwd=ROOT,
+            check=True,
+        )
+    return ctx_path
+
+
 class ResourceIndexTests(unittest.TestCase):
     def test_fehrr_fresh_plain_roots_produce_identical_packed_outputs(self):
         outputs = []
@@ -107,8 +118,11 @@ class ResourceIndexTests(unittest.TestCase):
             authored = json.loads(authored_path.read_bytes())
             authored["strings"]["selected_root_zero"] = "一一"
             authored_path.write_text(json.dumps(authored, ensure_ascii=False), encoding="utf-8")
+            ctx_path = ensure_compile_context()
             cwd = Path.cwd()
-            strings, records, counts = _runtime_catalog_usage(root, "ja")
+            strings, records, counts = _runtime_catalog_usage(
+                root, "ja", compile_context_path=ctx_path
+            )
             self.assertEqual(Path.cwd(), cwd)
             self.assertEqual(strings["system"][0], "一一")
             self.assertEqual(len(records), sum(counts.values()))
@@ -117,10 +131,10 @@ class ResourceIndexTests(unittest.TestCase):
             try:
                 registry.unlink()
                 with self.assertRaises(ValueError):
-                    _runtime_catalog_usage(root, "ja")
+                    _runtime_catalog_usage(root, "ja", compile_context_path=ctx_path)
                 registry.write_text("{}", encoding="utf-8")
                 with self.assertRaises(ValueError):
-                    _runtime_catalog_usage(root, "ja")
+                    _runtime_catalog_usage(root, "ja", compile_context_path=ctx_path)
             finally:
                 registry.write_bytes(original)
             literal_source = next(
@@ -133,14 +147,14 @@ class ResourceIndexTests(unittest.TestCase):
             literal_bytes = literal_path.read_bytes()
             literal_path.unlink()
             with self.assertRaisesRegex(ValueError, "source_path"):
-                _runtime_catalog_usage(root, "ja")
+                _runtime_catalog_usage(root, "ja", compile_context_path=ctx_path)
             literal_path.write_bytes(literal_bytes)
             subprocess.run(
                 ["git", "-C", str(root), "rm", "--cached", "--quiet", "--", literal_source],
                 check=True,
             )
             with self.assertRaisesRegex(ValueError, "not committed"):
-                _runtime_catalog_usage(root, "ja")
+                _runtime_catalog_usage(root, "ja", compile_context_path=ctx_path)
 
     def test_schema2_repack_rejects_invalid_lock_provenance_without_writing(self):
         for field, value in (

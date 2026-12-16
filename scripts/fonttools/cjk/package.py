@@ -1696,10 +1696,17 @@ def write_resource_index(
     packed: bool,
     compile_context_path: Path | None = None,
     observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
 ) -> Dict[str, bytes]:
     paths = {"fehrr": FEHRR_SOURCES, "runtime-usage": RUNTIME_USAGE_PATH}
     if index not in paths:
         raise CjkFontError(f"unknown CJK resource index: {index}")
+    if index == "runtime-usage" and compile_context_path is None:
+        raise CjkFontError(
+            "compiler-selected observation context (--compile-context) is required "
+            "to repack runtime-usage; run 'make -f cjk_fonts.mk "
+            "cjk-fonts-prepare-observations' or pass compile_context_path"
+        )
     relative = paths[index]
     check_compact_assets(root)
     generated = (
@@ -1707,6 +1714,7 @@ def write_resource_index(
             root,
             compile_context_path=compile_context_path,
             observations_dir=observations_dir,
+            catalog_overrides=catalog_overrides,
         )
         if index == "runtime-usage"
         else None
