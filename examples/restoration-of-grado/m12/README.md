@@ -146,8 +146,12 @@ verified `PT_LOAD` `PROGBITS` section binding:
 - **ELF `PT_LOAD` binding:** `1` ROM `PT_LOAD` segment, `2` `PROGBITS`
   sections (`ROM` + `.locale_data`), `19,374,384` `PROGBITS` bytes bound
   verbatim plus `256` B `--gap-fill=0xff` inter-section gap (`19,374,640` B
-  total ELF binary span), and `verify_rom_header` verifying the finalized
-  `0xA0..0xBD` GBA header slice.
+  total ELF binary span), exempting **only** the exact post-`objcopy` bytes
+  rewritten by `scripts/modernize/finalize_rom_header.py` (`[0xA0, 0xB2)`
+  title/game/maker and `[0xBC, 0xBE)` revision/checksum) so unchanged header
+  bytes `[0xB2, 0xBC)` are compared byte-for-byte against the ELF, and
+  `verify_rom_header` binds `expected_revision` to `ident.rom_revision` /
+  `auth_meta["rom_revision"]`.
 - **Compiled Save Epoch:** `gGradoCompiledSaveCompatEpoch == 256` read
   directly from ROM bytes in both builds.
 
@@ -201,16 +205,47 @@ ARM7TDMI `libmGBA`:
   4-byte `0xA55AA55A` IWRAM stack canary + SP headroom (`>= 1,024 B`) bound to
   the exact roundtripped primary ROM SHA-256 before `check-regression` or
   `check-all` succeeds.
-- **M0B–M11 Zero-Regression Cross-Validation:** All 13 prior Grado milestone
-  test modules present and green; live re-checks confirm M11 `TEST-I18N-LQA`
-  (`3,009` strings, `S1=0/S2=0`), M11 `TEST-TEXT-CJK-GLYPHS` (`0` missing
-  glyphs, `3,009` native C render probes, `max 231 px <= 240 px`), M11 native
-  Beta QA (`22/22` skip-safe chapters, `10/10` choice locks, `7/7` save checks,
-  `20/20` adversarial mandatory chapters, `6/6` AI transitions, `36/36`
-  `MapChange` entries), M10 integrated assets (`22` maps, `27` portraits, `44`
-  reciprocal supports, `74` endings), M9 economy (`22` chapters, `7` shops,
-  `26` roster, `9` tradeoff families), and M8 exhaustive state-space (`78,732`
-  combinations, `14` overlay domains).
+- **Executed Retained Milestone Regressions (Zero File-Existence Proxies):**
+  Every retained artifact-dependent milestone regression that skips on the
+  artifact-less localization worker is executed directly against the
+  BPS-roundtripped `primary` RC ROM and its `PT_LOAD`-bound ELF and recorded
+  in `executed_retained_regressions` (bound to `patched_rom_sha256`,
+  `passed: true`, exact function identifier, elapsed time, and assertions):
+  - **M1:** Live blank-SRAM `CH-00 → CH-01 → CH-02 Prep` + cold-boot Prep reload
+    idempotency (`grado-m1-ch00-clear-to-ch02-prep` +
+    `grado-m1-ch02-prep-reload-idempotent`) and linked ROM `gProcScr_SALLYCURSOR`
+    → `InitPrepScreenCursorPosition` binding.
+  - **M2:** Linked ROM `CpPerform_PerformAction` → `AiEscapeAction` binding.
+  - **M5:** Live `m5.check_m5_emulator` (`CH-13` Baldric Spear B-rank equipability
+    with ROM C-rank preserved; `CH-15` dual-choice skip/held-A/B-cancel/confirm &
+    `MED=REFUSE` shop close).
+  - **M6:** Live `m6.check_m6_emulator` (`CH-17` live boot; target-written `CH-18`
+    Suspend → cold-boot Resume → `CHOICE-CONSTITUTION` skip/held-A/B-cancel/
+    `RECKONING` → `CH-18X`; `CH-FINAL` `BOSS-DREAM` / `FEAT-DREAM-READ` / `MNC4`
+    → `ProcScr_EndingCredits`).
+  - **M7:** Live `m7.check_rom_symbols` (29 ELF symbols, disassembly bindings,
+    zero `GradoNative_*` aliases, 26-entry `gCharacterEndingDefeatLut`).
+  - **M8:** Live `m8.check_m8_emulator` (4 national endings, missing-direction
+    `FourWayPrompt` reopening to `FOREIGN`, `EXILED` recovery with zero Silver
+    Lance replay, trilingual `en`/`ja`/`zh-Hans` `CH-FINAL` endings).
+  - **M9:** Live `m9.check_m9_emulator` (Easy/Normal/Hard enemy scaling on
+    `CH-00`/`CH-13`, `CH-02`/`CH-09`/`CH-15` shop gating, no-grind `CH-07` clear
+    → `MNC2` → `CH-08`, Master Seal / Knight Crest promotions + negative controls).
+  - **M10:** Live `CH-05 → CH-05X` Seize `MNC2` and `CH-18X → CH-FINAL` `MNC2`
+    transitions, `m10.check_m10_profiles_and_budgets`, and explicit 1-to-1
+    mapping of remaining Alpha emulator stages to M12 Stages 1–3 + M8.
+  - **M11:** Live `m11.check_m11_emulator_perf_and_save` (`TEST-PERF` dense
+    scenes + live target-ROM `CH-02` `TEST-SKIP-SAFE` + live SRAM
+    `TEST-SAVE-COMPAT`, `include_backup_profiles=False`).
+  - **Host M8–M11 Chain:** M11 `TEST-I18N-LQA` (`3,009` strings, `S1=0/S2=0`),
+    M11 `TEST-TEXT-CJK-GLYPHS` (`0` missing glyphs, `3,009` native C render
+    probes, `max 231 px <= 240 px`), M11 native Beta QA (`22/22` skip-safe
+    chapters, `10/10` choice locks, `7/7` save checks, `20/20` adversarial
+    mandatory chapters, `6/6` AI transitions, `36/36` `MapChange` entries), M10
+    integrated assets (`22` maps, `27` portraits, `44` reciprocal supports, `74`
+    endings), M9 economy (`22` chapters, `7` shops, `26` roster, `9` tradeoff
+    families), and M8 exhaustive state-space (`78,732` combinations, `14`
+    overlay domains).
 
 ## Negative Controls Verified
 
@@ -222,6 +257,10 @@ ARM7TDMI `libmGBA`:
 | Inject `.bios` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject secret token into `README.md` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden content (github_pat_classic)`) |
 | Embed nonempty BPS metadata (`create_patch(..., metadata=...)`) with refreshed `manifest.json`, `README.md`, and `SHA256SUMS.txt` | `TEST-COPYRIGHT-PACKAGING` | Rejected immediately during BPS1 header parse (`nonempty BPS metadata rejected`) |
+| Tiny valid-CRC32 BPS patch declaring oversized `target_size = 1 GiB` (`TargetCopy` expansion bomb) or wrong `source_size` | `TEST-COPYRIGHT-PACKAGING` | Rejected instantaneously in `_verify_bps_header` BEFORE `bps_patch.apply_patch` runs (zero expansion / zero OOM) |
+| Checksum-valid ROM header with `revision = 1` while embedded `ExpansionMetadata` declares `rom_revision = 0` | `TEST-COPYRIGHT-PACKAGING` / Reproducible Build / `TEST-ROM-SPACE` | Rejected by `stage_m12_rc_package`, `verify_m12_rc_package`, `check_m12_reproducible_build`, and `check_m12_rom_space_and_save_compat` |
+| Flip unchanged GBA header byte `0xB3` and recompute header checksum `0xBD` (`verify_rom_header` passes) | Reproducible Build (`PT_LOAD` binding) | Rejected by `_verify_elf_pt_load_rom_binding` because `[0xB2, 0xBC)` is compared verbatim against ELF |
+| Missing, failed, or stale-SHA entry in `executed_retained_regressions` | `TEST-REGRESSION-SUITE` | Rejected (`_validate_executed_retained_regressions` binds every required retained milestone execution to exact primary ROM SHA-256) |
 | Character-ending pointer is `NULL`, misaligned, `CHARACTER_ENDING_NONE` sentinel (`70`), or wrong card index | `TEST-REGRESSION-SUITE` | Rejected (`_verify_character_ending_card_pointer` enforces exact index `0` paired / `44` solo) |
 | Missing, failed, or stale-SHA `test_perf` evidence in `check-all` | `TEST-PERF` / `TEST-REGRESSION-SUITE` | Rejected (`verify_m12_cross_check_rom_hashes` requires live `TEST-PERF` bound to exact primary ROM SHA-256) |
 | Replace `README.md` with empty or unrelated text (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`staged README.md does not match deterministic RC package README renderer`) |

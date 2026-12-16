@@ -39,6 +39,7 @@ scripts/release_rehearsal/source_guard.py):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -50,6 +51,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -152,20 +154,26 @@ _REQUIRED_NOTICES_MARKERS: tuple[str, ...] = (
     "waiting-for-manual-testing",
 )
 
-_EXPECTED_MILESTONE_TESTS: tuple[str, ...] = (
-    "test_grado_narrative_bindings.py",
-    "test_grado_m0b_qualification.py",
-    "test_grado_m1_vertical_slice.py",
-    "test_grado_m2_early_campaign.py",
-    "test_grado_m3_mid_campaign.py",
-    "test_grado_m4_medical_truth_ration.py",
-    "test_grado_m5_late_campaign.py",
-    "test_grado_m6_endgame.py",
-    "test_grado_m7_supports_endings.py",
-    "test_grado_m8_endings_statespace.py",
-    "test_grado_m9_economy_difficulty.py",
-    "test_grado_m10_playable_alpha.py",
-    "test_grado_m11_beta_qa.py",
+# Exact ROM byte spans rewritten post-objcopy by scripts/modernize/finalize_rom_header.py:
+#   [0xA0, 0xB2) -> title (12 B) + game_code (4 B) + maker_code (2 B)
+#   [0xBC, 0xBE) -> revision (1 B) + header checksum (1 B)
+# Unchanged header bytes [0xB2, 0xBC) (fixed byte 0x96, unit code 0xB3, device type 0xB4,
+# reserved 0xB5..0xBB) MUST match the ELF verbatim so ELF-to-ROM binding rejects header drift.
+_FINALIZED_HEADER_SPANS: tuple[tuple[int, int], ...] = (
+    (vrh.HEADER_TITLE_OFFSET, vrh.HEADER_MAKER_CODE_OFFSET + vrh.HEADER_MAKER_CODE_SIZE),
+    (vrh.HEADER_SOFTWARE_VERSION_OFFSET, vrh.HEADER_CHECKSUM_OFFSET + 1),
+)
+
+REQUIRED_RETAINED_REGRESSION_KEYS: tuple[str, ...] = (
+    "m1_blank_sram_progression_and_prep_reload",
+    "m2_linked_escape_provider_binding",
+    "m5_ch13_equipability_and_ch15_dual_choice",
+    "m6_ch17_ch18_suspend_choice_chfinal_credits",
+    "m7_linked_elf_support_and_ending_bindings",
+    "m8_endings_reopen_exiled_and_trilingual",
+    "m9_difficulty_shops_nogrind_and_promotions",
+    "m10_optional_gaiden_transitions_and_profiles",
+    "m11_dense_scene_perf_skip_safe_and_sram",
 )
 
 _PT_LOAD_RE = re.compile(
@@ -231,6 +239,29 @@ def _read_elf_pt_load_segments(elf_path: Path, readelf: str) -> list[dict[str, A
     return segments
 
 
+def _slices_match_outside_finalized_header(
+    rom_slice: bytes,
+    elf_slice: bytes,
+    *,
+    rom_offset: int,
+) -> bool:
+    """Compare ELF and ROM byte slices verbatim outside the exact offsets rewritten
+    post-objcopy by scripts/modernize/finalize_rom_header.py ([0xA0, 0xB2) and [0xBC, 0xBE)).
+    Unchanged header bytes [0xB2, 0xBC) are compared byte-for-byte."""
+    if len(rom_slice) != len(elf_slice):
+        return False
+    size = len(rom_slice)
+    cur = 0
+    for span_start, span_end in _FINALIZED_HEADER_SPANS:
+        rel_start = max(0, span_start - rom_offset)
+        rel_end = min(size, span_end - rom_offset)
+        if rel_start < rel_end:
+            if rom_slice[cur:rel_start] != elf_slice[cur:rel_start]:
+                return False
+            cur = max(cur, rel_end)
+    return rom_slice[cur:] == elf_slice[cur:]
+
+
 def _verify_elf_pt_load_rom_binding(
     rom_path: Path,
     elf_path: Path,
@@ -283,16 +314,9 @@ def _verify_elf_pt_load_rom_binding(
             s_rom_off = rom_off + (s_foff - foff)
             seg_elf = elf_bytes[s_foff : s_foff + s_sz]
             seg_rom = rom_bytes[s_rom_off : s_rom_off + s_sz]
-            # modern_rom_header.py finalize stamps [0xA0, 0xBE) after objcopy; verify_rom_header
-            # validates that exact 30-byte window strictly. Every other byte MUST match verbatim!
-            if s_rom_off < 0xBE and s_rom_off + s_sz > 0xA0:
-                hdr_start = max(0, 0xA0 - s_rom_off)
-                hdr_end = min(s_sz, 0xBE - s_rom_off)
-                if seg_elf[:hdr_start] != seg_rom[:hdr_start] or seg_elf[hdr_end:] != seg_rom[hdr_end:]:
-                    raise M12VerificationError(
-                        f"{rom_path}: PT_LOAD section {sec['name']} (paddr=0x{paddr:08X}) disagrees with ELF {elf_path}"
-                    )
-            elif seg_elf != seg_rom:
+            # finalize_rom_header.py rewrites strictly [0xA0, 0xB2) (title/game/maker) and
+            # [0xBC, 0xBE) (revision/checksum). Every other byte, including [0xB2, 0xBC), MUST match ELF verbatim!
+            if not _slices_match_outside_finalized_header(seg_rom, seg_elf, rom_offset=s_rom_off):
                 raise M12VerificationError(
                     f"{rom_path}: PT_LOAD section {sec['name']} (paddr=0x{paddr:08X}) disagrees with ELF {elf_path}"
                 )
@@ -319,7 +343,7 @@ def _verify_elf_pt_load_rom_binding(
         elf_bin = elf_bin_path.read_bytes()
         if len(elf_bin) > rom_size:
             raise M12VerificationError(f"{elf_path}: objcopy image ({len(elf_bin)} B) > ROM size ({rom_size} B)")
-        if rom_bytes[:0xA0] != elf_bin[:0xA0] or rom_bytes[0xBE : len(elf_bin)] != elf_bin[0xBE:]:
+        if not _slices_match_outside_finalized_header(rom_bytes[: len(elf_bin)], elf_bin, rom_offset=0):
             raise M12VerificationError(
                 f"{rom_path}: full objcopy image disagrees with ELF {elf_path} (stale or tampered ROM/ELF pair)"
             )
@@ -472,10 +496,22 @@ def check_m12_reproducible_build(
         exp_meta.pop("build_commit", None)
         try:
             hdr_a = vrh.verify_rom_header(
-                pa_rom, expected_size=RC_ROM_SIZE_BYTES, expected_title=RC_ROM_TITLE, expected_metadata=exp_meta
+                pa_rom,
+                expected_size=RC_ROM_SIZE_BYTES,
+                expected_title=RC_ROM_TITLE,
+                expected_game_code=ident.rom_game_code,
+                expected_maker_code=ident.rom_maker_code,
+                expected_revision=ident.rom_revision,
+                expected_metadata=exp_meta,
             )
             hdr_b = vrh.verify_rom_header(
-                pb_rom, expected_size=RC_ROM_SIZE_BYTES, expected_title=RC_ROM_TITLE, expected_metadata=exp_meta
+                pb_rom,
+                expected_size=RC_ROM_SIZE_BYTES,
+                expected_title=RC_ROM_TITLE,
+                expected_game_code=ident.rom_game_code,
+                expected_maker_code=ident.rom_maker_code,
+                expected_revision=ident.rom_revision,
+                expected_metadata=exp_meta,
             )
         except (vrh.RomHeaderError, vrh.ExpansionMetadataError) as err:
             raise M12VerificationError(f"reproducible ROM header/metadata check failed: {err}") from err
@@ -549,6 +585,21 @@ def check_m12_reproducible_build_negative_controls(
             results["pt_load_rom_tamper"] = str(err)[:180]
         else:
             raise M12VerificationError("negative control pt_load_rom_tamper unexpectedly passed")
+
+        # Flip unchanged header byte 0xB3 (outside finalize_rom_header.py spans [0xA0,0xB2) & [0xBC,0xBE))
+        # and recompute header checksum 0xBD so verify_rom_header passes while ELF binding MUST reject!
+        hdr_b3_rom = td / "mutated_hdr_0xb3.gba"
+        hdr_b3 = bytearray(p_rom.read_bytes())
+        hdr_b3[0xB3] ^= 0x01
+        hdr_b3[vrh.HEADER_CHECKSUM_OFFSET] = vrh.compute_checksum(bytes(hdr_b3))
+        hdr_b3_rom.write_bytes(bytes(hdr_b3))
+        vrh.verify_rom_header(hdr_b3_rom, expected_size=RC_ROM_SIZE_BYTES, expected_title=RC_ROM_TITLE)
+        try:
+            _verify_elf_pt_load_rom_binding(hdr_b3_rom, p_elf, readelf=readelf, objcopy=objcopy, repo_root=repo_root)
+        except M12VerificationError as err:
+            results["unchanged_header_0xb3_tamper"] = str(err)[:180]
+        else:
+            raise M12VerificationError("negative control unchanged_header_0xb3_tamper unexpectedly passed")
 
     return results
 
@@ -817,6 +868,33 @@ def _with_embedded_build_commit(rom_bytes: bytes, new_commit: str) -> bytes:
     return _with_embedded_metadata_fields(rom_bytes, build_commit=new_commit)
 
 
+def _with_rom_header_revision(rom_bytes: bytes, new_revision: int) -> bytes:
+    """Return a checksum-valid copy of rom_bytes with GBA header byte 0xBC set to new_revision
+    while leaving embedded ExpansionMetadata.rom_revision untouched (negative control helper)."""
+    out = bytearray(rom_bytes)
+    out[vrh.HEADER_SOFTWARE_VERSION_OFFSET] = new_revision & 0xFF
+    out[vrh.HEADER_CHECKSUM_OFFSET] = vrh.compute_checksum(bytes(out))
+    return bytes(out)
+
+
+def _make_crafted_bps_patch(source_size: int, target_size: int, source_crc: int) -> bytes:
+    """Construct a tiny, valid-CRC32 BPS1 patch declaring arbitrary source_size/target_size
+    with a TargetRead(1) + TargetCopy(target_size - 1) expansion payload (negative control helper)."""
+    body = bytearray(bps_patch.MAGIC)
+    body += bps_patch.encode_number(source_size)
+    body += bps_patch.encode_number(target_size)
+    body += bps_patch.encode_number(0)  # empty metadata
+    if target_size >= 1:
+        body += bps_patch.encode_number(((1 - 1) << 2) | bps_patch.ACTION_TARGET_READ)
+        body += b"\x00"
+    if target_size > 1:
+        body += bps_patch.encode_number((((target_size - 1) - 1) << 2) | bps_patch.ACTION_TARGET_COPY)
+        body += bps_patch.encode_number(0)
+    body += struct.pack("<II", source_crc & 0xFFFFFFFF, 0)
+    body += struct.pack("<I", bps_patch.crc32(bytes(body)))
+    return bytes(body)
+
+
 def stage_m12_rc_package(
     base_bytes: bytes,
     target_bytes: bytes,
@@ -867,10 +945,11 @@ def stage_m12_rc_package(
     try:
         hdr = patch_release._header(target_bytes)
         if (
-            hdr["title"] != RC_ROM_TITLE
-            or hdr["game_code"] != patch_release.BASE_GAME_CODE
-            or hdr["maker_code"] != patch_release.BASE_MAKER_CODE
+            hdr["title"] != auth_meta["rom_title"]
+            or hdr["game_code"] != auth_meta["rom_game_code"]
+            or hdr["maker_code"] != auth_meta["rom_maker_code"]
             or hdr["fixed_byte"] != patch_release.BASE_FIXED_BYTE
+            or hdr["revision"] != auth_meta["rom_revision"]
             or hdr["checksum"] != hdr["computed_checksum"]
         ):
             raise M12VerificationError(f"RC target GBA header mismatch: {hdr}")
@@ -968,9 +1047,16 @@ def stage_m12_rc_package(
     return manifest
 
 
-def _verify_bps_header_has_no_metadata(patch_bytes: bytes) -> tuple[int, int]:
+def _verify_bps_header(
+    patch_bytes: bytes,
+    *,
+    expected_source_size: int,
+    expected_target_size: int = RC_ROM_SIZE_BYTES,
+) -> tuple[int, int]:
     """Parse the BPS1 header (magic, source_size, target_size, metadata_size VLQs matching
-    scripts/modernize/bps_patch.py) and immediately reject nonempty BPS metadata."""
+    scripts/modernize/bps_patch.py) and fail closed BEFORE bps_patch.apply_patch on any
+    source_size mismatch, target_size mismatch (blocking TargetCopy expansion bombs), or
+    nonempty BPS metadata."""
     if len(patch_bytes) < len(bps_patch.MAGIC) + 12 or patch_bytes[: len(bps_patch.MAGIC)] != bps_patch.MAGIC:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: patch missing BPS1 magic or truncated header")
     offset = len(bps_patch.MAGIC)
@@ -980,6 +1066,16 @@ def _verify_bps_header_has_no_metadata(patch_bytes: bytes) -> tuple[int, int]:
         metadata_size, offset = bps_patch.decode_number(patch_bytes, offset)
     except bps_patch.BpsError as err:
         raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: invalid BPS header VLQ: {err}") from err
+    if source_size != expected_source_size:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: BPS header source_size={source_size} "
+            f"!= expected {expected_source_size}"
+        )
+    if target_size != expected_target_size:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: BPS header target_size={target_size} "
+            f"!= expected {expected_target_size}"
+        )
     if metadata_size != 0:
         raise M12VerificationError(
             f"TEST-COPYRIGHT-PACKAGING: nonempty BPS metadata rejected (metadata_size={metadata_size})"
@@ -1122,9 +1218,14 @@ def verify_m12_rc_package(
     if manifest.get("base_rom_sha256") != verified_base_sha256 or manifest.get("base") != patch_release._base_record(base_bytes):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest base record mismatch")
 
-    # Verify BPS1 header, reject nonempty BPS metadata, verify digest, and execute REAL bps_patch.apply_patch roundtrip!
+    # Verify BPS1 header (exact source_size, exact target_size, and empty metadata) BEFORE
+    # calling bps_patch.apply_patch so malformed/expansion-bomb patches fail instantaneously!
     patch_bytes = (package_dir / RC_PATCH_FILENAME).read_bytes()
-    _verify_bps_header_has_no_metadata(patch_bytes)
+    _verify_bps_header(
+        patch_bytes,
+        expected_source_size=len(base_bytes),
+        expected_target_size=RC_ROM_SIZE_BYTES,
+    )
     verified_patch_sha256 = patch_release.sha256(patch_bytes)
     if manifest.get("patch_size_bytes") != len(patch_bytes) or manifest.get("patch_sha256") != verified_patch_sha256:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest patch digest/size mismatch")
@@ -1150,10 +1251,11 @@ def verify_m12_rc_package(
     try:
         hdr = patch_release._header(reconstructed)
         if (
-            hdr["title"] != RC_ROM_TITLE
-            or hdr["game_code"] != patch_release.BASE_GAME_CODE
-            or hdr["maker_code"] != patch_release.BASE_MAKER_CODE
+            hdr["title"] != auth_meta["rom_title"]
+            or hdr["game_code"] != auth_meta["rom_game_code"]
+            or hdr["maker_code"] != auth_meta["rom_maker_code"]
             or hdr["fixed_byte"] != patch_release.BASE_FIXED_BYTE
+            or hdr["revision"] != auth_meta["rom_revision"]
             or hdr["checksum"] != hdr["computed_checksum"]
         ):
             raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM header invalid: {hdr}")
@@ -1796,6 +1898,109 @@ def check_m12_patch_packaging_and_copyright(
         finally:
             shutil.rmtree(pkg_bps_meta, ignore_errors=True)
 
+        # 10e. Negative Control 3j: Tiny malformed BPS patches declaring oversized target_size (1 GiB
+        #      TargetCopy expansion bomb) or wrong source_size MUST be rejected in _verify_bps_header
+        #      BEFORE bps_patch.apply_patch runs!
+        syn_base_crc = bps_patch.crc32(syn_base)
+        for neg_key, crafted_bps in (
+            ("bps_header_oversized_target", _make_crafted_bps_patch(len(syn_base), 1 << 30, syn_base_crc)),
+            ("bps_header_wrong_source_size", _make_crafted_bps_patch(len(syn_base) - 1, RC_ROM_SIZE_BYTES, syn_base_crc)),
+        ):
+            pkg_bps_sz = td / f"neg-{neg_key}"
+            shutil.copytree(pkg_dir, pkg_bps_sz)
+            try:
+                crafted_sha = patch_release.sha256(crafted_bps)
+                crafted_manifest = {
+                    **manifest,
+                    "patch_size_bytes": len(crafted_bps),
+                    "patch_sha256": crafted_sha,
+                }
+                (pkg_bps_sz / RC_PATCH_FILENAME).write_bytes(crafted_bps)
+                (pkg_bps_sz / "manifest.json").write_bytes(patch_release.canonical_json(crafted_manifest))
+                (pkg_bps_sz / "README.md").write_bytes(
+                    _render_rc_readme(
+                        commit=commit,
+                        base_sha256=patch_release.sha256(syn_base),
+                        patch_sha256=crafted_sha,
+                        target_sha256=manifest["target_rom_sha256"],
+                        base_mode="synthetic-16m-ci-control",
+                        profile=RC_PROFILE_NAME,
+                        save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+                        msg_count=msg_count,
+                    )
+                )
+                (pkg_bps_sz / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_bps_sz))
+                try:
+                    verify_m12_rc_package(syn_base, pkg_bps_sz, repo_root=repo_root, contract=syn_contract)
+                except M12VerificationError as sz_err:
+                    negative_controls[neg_key] = str(sz_err)
+                else:
+                    raise M12VerificationError(f"negative control {neg_key} unexpectedly passed!")
+            finally:
+                shutil.rmtree(pkg_bps_sz, ignore_errors=True)
+
+        # 10f. Negative Control 3k: Checksum-valid ROM header with revision 1 while embedded
+        #      ExpansionMetadata still declares rom_revision=0 MUST be rejected by BOTH staging
+        #      and standalone package audit!
+        rev1_target = _with_rom_header_revision(target_bytes, 1)
+        pkg_stage_rev1 = td / "neg-stage-rev1"
+        try:
+            stage_m12_rc_package(
+                syn_base,
+                rev1_target,
+                pkg_stage_rev1,
+                repo_root=repo_root,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=commit,
+                msg_count=msg_count,
+                expected_metadata=None,
+            )
+        except M12VerificationError as rev_stage_err:
+            if pkg_stage_rev1.exists():
+                raise M12VerificationError("negative control header_revision_mismatch created staging dir!")
+            rev_stage_msg = str(rev_stage_err)
+        else:
+            raise M12VerificationError("stage_m12_rc_package unexpectedly accepted header revision 1!")
+
+        pkg_audit_rev1 = td / "neg-audit-rev1"
+        shutil.copytree(pkg_dir, pkg_audit_rev1)
+        try:
+            rev1_patch = bps_patch.create_patch(syn_base, rev1_target)
+            rev1_patch_sha = patch_release.sha256(rev1_patch)
+            rev1_target_sha = patch_release.sha256(rev1_target)
+            rev1_manifest = {
+                **manifest,
+                "patch_size_bytes": len(rev1_patch),
+                "patch_sha256": rev1_patch_sha,
+                "target_rom_sha256": rev1_target_sha,
+            }
+            (pkg_audit_rev1 / RC_PATCH_FILENAME).write_bytes(rev1_patch)
+            (pkg_audit_rev1 / "manifest.json").write_bytes(patch_release.canonical_json(rev1_manifest))
+            (pkg_audit_rev1 / "README.md").write_bytes(
+                _render_rc_readme(
+                    commit=commit,
+                    base_sha256=patch_release.sha256(syn_base),
+                    patch_sha256=rev1_patch_sha,
+                    target_sha256=rev1_target_sha,
+                    base_mode="synthetic-16m-ci-control",
+                    profile=RC_PROFILE_NAME,
+                    save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+                    msg_count=msg_count,
+                )
+            )
+            (pkg_audit_rev1 / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_audit_rev1))
+            try:
+                verify_m12_rc_package(syn_base, pkg_audit_rev1, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as rev_audit_err:
+                negative_controls["header_revision_mismatch_vs_metadata"] = (
+                    f"stage={rev_stage_msg}; audit={rev_audit_err}"
+                )
+            else:
+                raise M12VerificationError("verify_m12_rc_package unexpectedly accepted header revision 1!")
+        finally:
+            shutil.rmtree(pkg_audit_rev1, ignore_errors=True)
+
         # 11. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
         art_guard_report = _verify_artifact_guard_negative_control(repo_root)
 
@@ -1997,7 +2202,13 @@ def check_m12_rom_space_and_save_compat(
         )
         exp_meta = ident.to_dict()
         exp_meta.pop("build_commit", None)
-        hdr_kw: dict[str, Any] = {"expected_size": exp_size, "expected_metadata": exp_meta}
+        hdr_kw: dict[str, Any] = {
+            "expected_size": exp_size,
+            "expected_game_code": ident.rom_game_code,
+            "expected_maker_code": ident.rom_maker_code,
+            "expected_revision": ident.rom_revision,
+            "expected_metadata": exp_meta,
+        }
         if exp_title is not None:
             hdr_kw["expected_title"] = exp_title
         try:
@@ -2225,30 +2436,147 @@ def _validate_m12_test_perf_evidence(
     return perf_sha
 
 
+def _verify_linked_rom_provider_binding(
+    rom_bytes: bytes,
+    syms: Mapping[str, tuple[int, int]],
+    *,
+    container_sym: str,
+    expected_target_sym: str,
+    forbidden_target_sym: str,
+    label: str,
+) -> dict[str, Any]:
+    """Verify that a linked ROM table/function in the roundtripped primary ROM directly
+    references the overridden Grado Thumb symbol (and never its GradoNative_* alias)."""
+    for sym_name in (container_sym, expected_target_sym):
+        if sym_name not in syms:
+            raise M12VerificationError(f"{label}: missing required linked ELF symbol {sym_name}")
+    c_addr, c_size = syms[container_sym]
+    c_off = c_addr - 0x08000000
+    if c_size <= 0 or c_off < 0 or c_off + c_size > len(rom_bytes):
+        raise M12VerificationError(
+            f"{label}: invalid ROM span for {container_sym} (addr=0x{c_addr:08X}, size={c_size})"
+        )
+    container_bytes = rom_bytes[c_off : c_off + c_size]
+    exp_addr = syms[expected_target_sym][0] | 1
+    if struct.pack("<I", exp_addr) not in container_bytes:
+        raise M12VerificationError(
+            f"{label}: linked ROM symbol {container_sym} does not reference {expected_target_sym} "
+            f"(0x{exp_addr:08X})"
+        )
+    if forbidden_target_sym in syms:
+        forb_addr = syms[forbidden_target_sym][0] | 1
+        if struct.pack("<I", forb_addr) in container_bytes:
+            raise M12VerificationError(
+                f"{label}: linked ROM symbol {container_sym} still references forbidden alias "
+                f"{forbidden_target_sym} (0x{forb_addr:08X})"
+            )
+    return {
+        "container_symbol": container_sym,
+        "bound_target_symbol": expected_target_sym,
+        "bound_target_thumb_addr": f"0x{exp_addr:08X}",
+        "forbidden_alias_absent": forbidden_target_sym,
+    }
+
+
+def _validate_executed_retained_regressions(
+    executed: Any,
+    *,
+    expected_rom_sha256: str,
+    context: str,
+) -> int:
+    """Validate that EVERY required retained artifact-dependent milestone regression actually
+    executed and passed against the exact BPS-roundtripped primary ROM SHA-256 (zero file-existence proxies)."""
+    if not isinstance(executed, Mapping):
+        raise M12VerificationError(f"{context}: missing executed_retained_regressions evidence")
+    for key in REQUIRED_RETAINED_REGRESSION_KEYS:
+        entry = executed.get(key)
+        if not isinstance(entry, Mapping):
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions missing required executed check {key!r}"
+            )
+        if entry.get("passed") is not True:
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions[{key!r}].passed={entry.get('passed')!r} != True"
+            )
+        entry_sha = entry.get("patched_rom_sha256")
+        if entry_sha != expected_rom_sha256:
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions[{key!r}].patched_rom_sha256={entry_sha!r} "
+                f"!= expected {expected_rom_sha256}"
+            )
+        fn_name = entry.get("function")
+        if not isinstance(fn_name, str) or not fn_name.strip():
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions[{key!r}] missing function identifier"
+            )
+        elapsed = entry.get("elapsed_seconds")
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions[{key!r}] invalid elapsed_seconds={elapsed!r}"
+            )
+        assertions = entry.get("assertions")
+        if not isinstance(assertions, Mapping) or not assertions:
+            raise M12VerificationError(
+                f"{context}: executed_retained_regressions[{key!r}] missing executed assertions"
+            )
+    return len(REQUIRED_RETAINED_REGRESSION_KEYS)
+
+
 def check_m12_regression_suite(
     repo_root: Path = REPO_ROOT,
     *,
     primary_rom: Path | None = None,
     primary_elf: Path | None = None,
+    reference_rom: Path | None = None,
+    reference_elf: Path | None = None,
     include_milestone_chain: bool = True,
 ) -> dict[str, Any]:
     """Run integrated live ARM7TDMI libmGBA RC regression directly on the BPS-roundtripped
-    patched primary ROM (CH-00 trilingual en/ja/zh-Hans, mid-campaign shop/chest/gold/CH-16
-    title, CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> StartCharacterEndings across all 4 parallel
-    directions, and live SRAM TEST-SAVE-COMPAT) plus cross-validation of M0B-M11 contracts."""
+    patched primary ROM (CH-00 trilingual en/ja/zh-Hans, mid-campaign optional gaiden/shop/
+    chest/gold/CH-16 title, CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> StartCharacterEndings
+    across all 4 parallel directions, live SRAM TEST-SAVE-COMPAT, and ALL retained
+    artifact-dependent milestone regressions M1/M2/M5/M6/M7/M8/M9/M10/M11 executed directly
+    against the roundtripped primary ROM & PT_LOAD-bound ELF)."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PRIMARY_ROM_REL).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PRIMARY_ELF_REL).resolve()
+    r_rom = (reference_rom if reference_rom is not None else repo_root / REFERENCE_ROM_REL).resolve()
+    r_elf = (reference_elf if reference_elf is not None else repo_root / REFERENCE_ELF_REL).resolve()
     if not p_rom.is_file() or not p_elf.is_file():
         raise M12VerificationError(f"missing built primary ROM or ELF for M12 regression: {p_rom} / {p_elf}")
+    if (reference_rom is not None or reference_elf is not None) and not (r_rom.is_file() and r_elf.is_file()):
+        raise M12VerificationError(f"missing built reference ROM or ELF for M12 regression: {r_rom} / {r_elf}")
 
-    playtest_dir = repo_root / "tools/gba-playtest"
-    if str(playtest_dir) not in sys.path:
-        sys.path.insert(0, str(playtest_dir))
+    readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
+    nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
+    objcopy = shutil.which("arm-none-eabi-objcopy") or shutil.which("objcopy")
+    if not (readelf and nm and objcopy):
+        raise M12VerificationError("arm-none-eabi-{readelf,nm,objcopy} required for M12 regression suite")
+
+    for rel in (
+        "tools/gba-playtest",
+        "tools/gba-playtest/tests",
+        "scripts/modernize",
+        "scripts/modernize/tests",
+    ):
+        p_str = str(repo_root / rel)
+        if p_str not in sys.path:
+            sys.path.insert(0, p_str)
     import gba_playtest  # type: ignore[import-not-found]
     import probe_bindings  # type: ignore[import-not-found]
+    import save_format_tool  # noqa: F401  # type: ignore[import-not-found]
+    import sram_fixture  # noqa: F401  # type: ignore[import-not-found]
+    import test_save_format_tool  # noqa: F401  # type: ignore[import-not-found]
 
+    m0b = _load_py("grado_m0b_m12_reg", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    m1 = _load_py("grado_m1_m12_reg", "examples/restoration-of-grado/m1/verify_m1_slice.py", repo_root)
+    m5 = _load_py("grado_m5_m12_reg", "examples/restoration-of-grado/m5/verify_m5_slice.py", repo_root)
+    m6 = _load_py("grado_m6_m12_reg", "examples/restoration-of-grado/m6/verify_m6_slice.py", repo_root)
+    m7 = _load_py("grado_m7_m12_reg", "examples/restoration-of-grado/m7/verify_m7_slice.py", repo_root)
+    m8 = _load_py("grado_m8_m12_reg", "examples/restoration-of-grado/m8/verify_m8_slice.py", repo_root)
+    m9 = _load_py("grado_m9_m12_reg", "examples/restoration-of-grado/m9/verify_m9_slice.py", repo_root)
     m10 = _load_py("grado_m10_m12_reg", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
+    m11 = _load_py("grado_m11_m12_reg", "examples/restoration-of-grado/m11/verify_m11_slice.py", repo_root)
 
     # Reconstruct primary ROM strictly via REAL scripts/modernize/bps_patch.py roundtrip!
     syn_base, _ = make_synthetic_fe8u_base()
@@ -2257,8 +2585,10 @@ def check_m12_regression_suite(
     patched_bytes = bps_patch.apply_patch(syn_base, bps_bytes)
     if patched_bytes != raw_primary:
         raise M12VerificationError("M12 regression suite: BPS roundtrip did not reproduce primary ROM")
+    patched_rom_sha256 = patch_release.sha256(patched_bytes)
 
     resolver = probe_bindings.ElfSymbolResolver(p_elf)
+    primary_syms = m0b._read_elf_symbols(p_elf, nm, repo_root=repo_root)
     char_endings_script_addr = resolver("gProcScr_CharacterEndings")[0]
     char_endings_table_addr = resolver("gCharacterEndings_Eirika")[0]
     menu_item_proc_addr = resolver("sProc_MenuItem")[0]
@@ -2306,6 +2636,12 @@ def check_m12_regression_suite(
         td = Path(td_str)
         patched_rom_path = td / "patched_primary.gba"
         patched_rom_path.write_bytes(patched_bytes)
+        # Cryptographically bind p_elf to the exact BPS-roundtripped ROM before any ELF-assisted probe or check!
+        _verify_elf_pt_load_rom_binding(
+            patched_rom_path, p_elf, readelf=readelf, objcopy=objcopy, repo_root=repo_root
+        )
+        backend_bin = td / "gba-playtest-backend"
+        gba_playtest.build_backend(backend_bin)
 
         def _run(name: str, frames: list[dict[str, Any]], cps: list[dict[str, Any]], sram_p: Path) -> dict[str, dict[str, int]]:
             sp = td / f"{name}.json"
@@ -2314,6 +2650,8 @@ def check_m12_regression_suite(
                 patched_rom_path,
                 gba_playtest.load_scenario(sp, symbol_resolver=resolver),
                 sram_image=sram_p,
+                backend_path=backend_bin,
+                work_dir=td,
             )
             return {c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]} for c in cap["checkpoints"]}
 
@@ -2540,53 +2878,416 @@ def check_m12_regression_suite(
         sram_compat = _run_live_sram_compat_on_rom(patched_rom_path, p_elf, repo_root)
 
         # ------------------------------------------------------------------
-        # Stage 5: Live M11 TEST-PERF (dense-scene VBlank main-loop + IWRAM
-        #          stack watermark + CH-04/CH-13/CH-16/CH-17 heavy workloads)
-        #          directly on the BPS-roundtripped primary ROM!
+        # Stage 5: Execute ALL retained artifact-dependent milestone regressions
+        #          (M1, M2, M5, M6, M7, M8, M9, M10, M11 TEST-PERF/SKIP-SAFE)
+        #          directly against the BPS-roundtripped primary ROM & bound ELF
+        #          (zero file-existence proxies!).
         # ------------------------------------------------------------------
-        patched_rom_sha256 = patch_release.sha256(patched_bytes)
-        m11 = _load_py("grado_m11_m12_reg", "examples/restoration-of-grado/m11/verify_m11_slice.py", repo_root)
-        try:
-            m11_perf = m11.check_m11_emulator_perf_and_save(
-                repo_root,
-                primary_rom=patched_rom_path,
-                primary_elf=p_elf,
-                include_backup_profiles=False,
+        def _exec_m1_blank_sram_and_provider() -> dict[str, Any]:
+            t0 = time.monotonic()
+            m1_dir = repo_root / "examples/restoration-of-grado/m1"
+            sally_bind = _verify_linked_rom_provider_binding(
+                patched_bytes,
+                primary_syms,
+                container_sym="gProcScr_SALLYCURSOR",
+                expected_target_sym="InitPrepScreenCursorPosition",
+                forbidden_target_sym="GradoNative_InitPrepScreenCursorPosition",
+                label="M1 prep_sallycursor",
             )
-        except m11.M11VerificationError as err:
-            raise M12VerificationError(f"M12 patched-ROM TEST-PERF failed: {err}") from err
+            with tempfile.TemporaryDirectory(prefix="grado_m12_ret_m1_", dir=build_dir) as m1_td_str:
+                m1_td = Path(m1_td_str)
+                blank = m1_td / "blank.sav"
+                blank.write_bytes(b"\xFF" * 0x8000)
+                prep_sav = m1_td / "ch02_prep.sav"
+                cp_c0 = m1._run_and_compare_scenario(
+                    gba_playtest,
+                    patched_rom_path,
+                    resolver,
+                    m1_dir,
+                    "grado-m1-ch00-clear-to-ch02-prep",
+                    sram_in=blank,
+                    sram_out=prep_sav,
+                )
+                cp_pr = m1._run_and_compare_scenario(
+                    gba_playtest,
+                    patched_rom_path,
+                    resolver,
+                    m1_dir,
+                    "grado-m1-ch02-prep-reload-idempotent",
+                    sram_in=prep_sav,
+                )
+                prep_ent = cp_c0["ch02_prep_entered"]
+                pr_ok = cp_pr["after_prep_reload_no_double_gold"]
+                if prep_ent["gplayst+0x08"] != 2000 or pr_ok["gplayst+0x08"] != 2000 or pr_ok["gplayst+0x0e"] != 2:
+                    raise M12VerificationError(
+                        f"M1 blank-SRAM CH-00->CH-02 Prep/reload regression failed: prep={prep_ent} reload={pr_ok}"
+                    )
+            return {
+                "milestone": "M1",
+                "function": (
+                    "examples/restoration-of-grado/m1/verify_m1_slice.py::_run_and_compare_scenario "
+                    "(grado-m1-ch00-clear-to-ch02-prep + grado-m1-ch02-prep-reload-idempotent) "
+                    "+ gProcScr_SALLYCURSOR linked ROM binding"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "ch00_clear_to_ch02_prep_gold": prep_ent["gplayst+0x08"],
+                    "ch02_prep_reload_gold_idempotent": pr_ok["gplayst+0x08"],
+                    "ch02_prep_reload_chapter": pr_ok["gplayst+0x0e"],
+                    "sallycursor_provider_binding": sally_bind,
+                },
+            }
 
-        test_perf = {
-            "status": m11_perf.get("status"),
-            "contract": "TEST-PERF",
-            "rom_sha256": m11_perf.get("primary_rom_sha256"),
-            "build_commit": m11_perf.get("build_commit"),
-            "elf_rom_binding_verified": m11_perf.get("elf_rom_binding_verified"),
-            "stack_measurement_method": m11_perf.get("stack_measurement_method"),
-            "stack_measurement_bounds_note": m11_perf.get("stack_measurement_bounds_note"),
-            "main_loop_measurement_method": m11_perf.get("main_loop_measurement_method"),
-            "dense_scene_perf": m11_perf.get("dense_scene_perf"),
-            "live_target_rom_skip_safe": m11_perf.get("live_target_rom_skip_safe"),
-        }
-        _validate_m12_test_perf_evidence(
-            test_perf,
+        def _exec_m2_escape_provider() -> dict[str, Any]:
+            t0 = time.monotonic()
+            esc_bind = _verify_linked_rom_provider_binding(
+                patched_bytes,
+                primary_syms,
+                container_sym="CpPerform_PerformAction",
+                expected_target_sym="AiEscapeAction",
+                forbidden_target_sym="GradoNative_AiEscapeAction",
+                label="M2 cp_perform",
+            )
+            return {
+                "milestone": "M2",
+                "function": (
+                    "examples/restoration-of-grado/m12/verify_m12_slice.py::_verify_linked_rom_provider_binding "
+                    "(test_grado_m2_early_campaign.py::test_cp_perform_provider_binds_overridden_escape_action)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": esc_bind,
+            }
+
+        def _exec_m5_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m5 = m5.check_m5_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M5 patched-ROM regression failed: {err}") from err
+            if res_m5.get("status") != "ok":
+                raise M12VerificationError(f"retained M5 patched-ROM regression non-ok: {res_m5}")
+            return {
+                "milestone": "M5",
+                "function": "examples/restoration-of-grado/m5/verify_m5_slice.py::check_m5_emulator",
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "ch13_baldric_live_lance_rank": res_m5["ch13_baldric_live_lance_rank"],
+                    "ch15_dual_choice_full_retain": res_m5["ch15_dual_choice_full_retain"],
+                    "ch15_med_refuse_surrender": res_m5["ch15_med_refuse_surrender"],
+                },
+            }
+
+        def _exec_m6_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m6 = m6.check_m6_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M6 patched-ROM regression failed: {err}") from err
+            if (
+                res_m6.get("status") != "ok"
+                or not res_m6["ch18"].get("target_suspend_resume_preserved")
+                or not res_m6["ch18"].get("start_skip_and_held_a_blocked")
+                or not res_m6["ch18"].get("b_cancel_cleared_pending")
+                or res_m6["ch18"].get("committed_direction") != "RECKONING"
+                or not res_m6["chfinal"].get("ending_credits_proc_active")
+            ):
+                raise M12VerificationError(f"retained M6 patched-ROM assertions failed: {res_m6}")
+            return {
+                "milestone": "M6",
+                "function": (
+                    "examples/restoration-of-grado/m6/verify_m6_slice.py::check_m6_emulator "
+                    "(test_grado_m6_endgame.py::test_m6_target_rom_emulator_endgame_and_credits)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "ch17_map_size": res_m6["ch17"]["map_size"],
+                    "ch17_enemies_loaded": res_m6["ch17"]["enemies_loaded"],
+                    "ch18_target_suspend_resume_preserved": res_m6["ch18"]["target_suspend_resume_preserved"],
+                    "ch18_start_skip_and_held_a_blocked": res_m6["ch18"]["start_skip_and_held_a_blocked"],
+                    "ch18_b_cancel_cleared_pending": res_m6["ch18"]["b_cancel_cleared_pending"],
+                    "ch18_committed_direction": res_m6["ch18"]["committed_direction"],
+                    "ch18_mnc2_next_chapter": res_m6["ch18"]["mnc2_next_chapter"],
+                    "chfinal_boss_dream_hp": res_m6["chfinal"]["boss_dream_stats"]["hp"],
+                    "chfinal_med_npc_absent_on_refuse": res_m6["chfinal"]["med_npc_absent_on_refuse"],
+                    "chfinal_mnc4_play_flag_complete": res_m6["chfinal"]["mnc4_play_flag_complete"],
+                    "chfinal_ending_credits_proc_active": res_m6["chfinal"]["ending_credits_proc_active"],
+                },
+            }
+
+        def _exec_m7_rom_symbols() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m7 = m7.check_rom_symbols(repo_root, elf_path=p_elf)
+            except Exception as err:
+                raise M12VerificationError(f"retained M7 ELF symbol/disassembly check failed: {err}") from err
+            if res_m7.get("defeat_lut_entries") != 26:
+                raise M12VerificationError(f"retained M7 ELF symbol check unexpected result: {res_m7}")
+            return {
+                "milestone": "M7",
+                "function": "examples/restoration-of-grado/m7/verify_m7_slice.py::check_rom_symbols",
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": res_m7,
+            }
+
+        def _exec_m8_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m8 = m8.check_m8_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M8 patched-ROM regression failed: {err}") from err
+            if (
+                res_m8.get("status") != "ok"
+                or not res_m8["missing_direction_reopen"].get("reopened_prompt")
+                or res_m8["missing_direction_reopen"].get("committed_direction") != "FOREIGN"
+                or res_m8["exiled_no_replay"].get("recovered_roderich") != "EXILED"
+                or res_m8["exiled_no_replay"].get("silver_lance_replayed") is not False
+            ):
+                raise M12VerificationError(f"retained M8 patched-ROM assertions failed: {res_m8}")
+            return {
+                "milestone": "M8",
+                "function": (
+                    "examples/restoration-of-grado/m8/verify_m8_slice.py::check_m8_emulator "
+                    "(test_grado_m8_endings_statespace.py::test_m8_target_rom_emulator_endings_reopen_exiled_and_trilingual)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "four_directions": sorted(res_m8["four_directions"].keys()),
+                    "missing_direction_reopen": res_m8["missing_direction_reopen"],
+                    "exiled_no_replay": res_m8["exiled_no_replay"],
+                    "trilingual_endings": sorted(res_m8["trilingual"].keys()),
+                },
+            }
+
+        def _exec_m9_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m9 = m9.check_m9_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M9 patched-ROM regression failed: {err}") from err
+            if res_m9.get("status") != "ok":
+                raise M12VerificationError(f"retained M9 patched-ROM assertions failed: {res_m9}")
+            return {
+                "milestone": "M9",
+                "function": (
+                    "examples/restoration-of-grado/m9/verify_m9_slice.py::check_m9_emulator "
+                    "(test_grado_m9_economy_difficulty.py::test_m9_target_rom_emulator_difficulty_shops_nogrind_and_promotions)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "difficulty_chapters_monotonic": sorted(res_m9["difficulty_scaling"].keys()),
+                    "shop_gating_cases_verified": len(res_m9["shop_gating"]),
+                    "nogrind_ch07_clear_delta": res_m9["nogrind_story_and_gold"]["clear_delta"],
+                    "nogrind_ch07_next_chapter": res_m9["nogrind_story_and_gold"]["chapter_after"],
+                    "promotion_cases_verified": len(res_m9["promotion_usability"]),
+                },
+            }
+
+        def _exec_m10_optional_gaitens_and_profiles() -> dict[str, Any]:
+            t0 = time.monotonic()
+            with tempfile.TemporaryDirectory(prefix="grado_m12_ret_m10_", dir=build_dir) as m10_td_str:
+                m10_td = Path(m10_td_str)
+
+                def _run_m10(name: str, frames: list[dict[str, Any]], cps: list[dict[str, Any]], sram_p: Path) -> dict[str, dict[str, int]]:
+                    sp = m10_td / f"{name}.json"
+                    sp.write_text(
+                        json.dumps({"schema_version": 1, "name": name, "frames": frames, "checkpoints": cps}),
+                        encoding="utf-8",
+                    )
+                    cap = gba_playtest.capture(
+                        patched_rom_path,
+                        gba_playtest.load_scenario(sp, symbol_resolver=resolver),
+                        sram_image=sram_p,
+                        backend_path=backend_bin,
+                        work_dir=m10_td,
+                    )
+                    return {c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]} for c in cap["checkpoints"]}
+
+                # Distinct M10 live scenario 1: CH-05 Seize -> optional CH-05X (idx 6, 9,500G persisted)
+                s_c5 = m10_td / "ch05_to_ch05x.sav"
+                s_c5.write_bytes(m10._build_grado_m10_sram(
+                    repo_root, 5, party_gold=9500, perm_flags=(224,),
+                    suspend_spec={
+                        "turn": 2, "cx": 15, "cy": 5,
+                        "blue": [m10._pack_suspend_unit(0x12, 0x35, 10, 15, 5, 36, 36, 16, 16, 16, 14, 12, 14, slance, vuln)],
+                        "red": [m10._pack_suspend_unit(0x91, 0x05, 8, 3, 10, 26, 26, 10, 8, 8, 8, 4, 0, ilance, ai1=3, ai2=3)],
+                    },
+                ))
+                f_c5 = m10._emu_resume_frames() + [
+                    {"start": 1400, "end": 1405, "keys": ["A"]},
+                    {"start": 1460, "end": 1465, "keys": ["A"]},
+                    {"start": 1520, "end": 1525, "keys": ["A"]},
+                ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1720, 2600, 160)] \
+                  + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2680, 3250, 120)]
+                c5 = _run_m10("m12-m10-ch05-to-ch05x", f_c5, [
+                    {"name": "after_seize", "frame": 3450, "framebuffer": False, "probes": [
+                        {"address": "gPlaySt+0x08", "size": 4},
+                        {"address": "gPlaySt+0x0E", "size": 1},
+                    ]},
+                ], s_c5)["after_seize"]
+                if c5["gplayst+0x0e"] != 6 or c5["gplayst+0x08"] != 9500:
+                    raise M12VerificationError(f"retained M10 CH-05->CH-05X failed on patched ROM: {c5}")
+
+                # Distinct M10 live scenario 2: CH-18X Turn 8 -> Turn 9 -> CH-FINAL (idx 21, 42,300G persisted)
+                s_c18x = m10_td / "ch18x_to_chfinal.sav"
+                s_c18x.write_bytes(m10._build_grado_m10_sram(
+                    repo_root, 20, party_gold=42300, perm_flags=(166, 220, 247),
+                    suspend_spec={
+                        "turn": 8, "cx": 9, "cy": 6,
+                        "blue": [m10._pack_suspend_unit(0x12, 0x08, 20, 9, 6, 58, 58, 28, 28, 28, 26, 24, 24, slance, vuln)],
+                        "red": [m10._pack_suspend_unit(0xAB, 0x61, 14, 3, 2, 42, 42, 18, 16, 16, 14, 14, 0, naglfar, ai1=3, ai2=3)],
+                    },
+                ))
+                f_c18x = m10._emu_resume_frames() + [
+                    {"start": 1400, "end": 1405, "keys": ["UP"]},
+                    {"start": 1440, "end": 1445, "keys": ["A"]},
+                    {"start": 1480, "end": 1485, "keys": ["UP"]},
+                    {"start": 1520, "end": 1525, "keys": ["A"]},
+                ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1900, 2800, 160)] \
+                  + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2860, 3450, 120)]
+                c18x = _run_m10("m12-m10-ch18x-to-chfinal", f_c18x, [
+                    {"name": "after_ch18x", "frame": 3650, "framebuffer": False, "probes": [
+                        {"address": "gPlaySt+0x08", "size": 4},
+                        {"address": "gPlaySt+0x0E", "size": 1},
+                    ]},
+                ], s_c18x)["after_ch18x"]
+                if c18x["gplayst+0x0e"] != 21 or c18x["gplayst+0x08"] != 42300:
+                    raise M12VerificationError(f"retained M10 CH-18X->CH-FINAL failed on patched ROM: {c18x}")
+
+            profiles_verified = False
+            if r_rom.is_file() and r_elf.is_file():
+                try:
+                    m10_pb = m10.check_m10_profiles_and_budgets(
+                        repo_root,
+                        primary_rom=patched_rom_path,
+                        primary_elf=p_elf,
+                        reference_rom=r_rom,
+                        reference_elf=r_elf,
+                    )
+                except Exception as err:
+                    raise M12VerificationError(f"retained M10 profiles/budgets check failed: {err}") from err
+                if m10_pb.get("status") != "ok":
+                    raise M12VerificationError(f"retained M10 profiles/budgets non-ok: {m10_pb}")
+                profiles_verified = True
+
+            return {
+                "milestone": "M10",
+                "function": (
+                    "examples/restoration-of-grado/m10/verify_m10_slice.py::check_m10_profiles_and_budgets "
+                    "+ patched-ROM CH-05->CH-05X & CH-18X->CH-FINAL MNC2 "
+                    "(test_grado_m10_playable_alpha.py::test_m10_profiles_and_budgets + "
+                    "test_m10_target_rom_live_emulator_alpha_qualification)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "ch05_to_ch05x_mnc2": {"chapter_after": c5["gplayst+0x0e"], "gold_persisted": c5["gplayst+0x08"]},
+                    "ch18x_to_chfinal_mnc2": {"chapter_after": c18x["gplayst+0x0e"], "gold_persisted": c18x["gplayst+0x08"]},
+                    "profiles_and_budgets_verified": profiles_verified,
+                    "equivalent_executed_alpha_stages": {
+                        "stage1_ch00_trilingual": "patched_rom_emulator_regression.ch00_trilingual",
+                        "stage2_ch08_ch15_ch16": "patched_rom_emulator_regression.mid_campaign",
+                        "stage3_ch18_and_endings": "patched_rom_emulator_regression.four_directions_chfinal_endings + m8_endings_reopen_exiled_and_trilingual",
+                    },
+                },
+            }
+
+        def _exec_m11_perf_and_skip_safe() -> tuple[dict[str, Any], dict[str, Any]]:
+            t0 = time.monotonic()
+            try:
+                m11_perf_res = m11.check_m11_emulator_perf_and_save(
+                    repo_root,
+                    primary_rom=patched_rom_path,
+                    primary_elf=p_elf,
+                    include_backup_profiles=False,
+                )
+            except m11.M11VerificationError as err:
+                raise M12VerificationError(f"M12 patched-ROM TEST-PERF failed: {err}") from err
+            tp = {
+                "status": m11_perf_res.get("status"),
+                "contract": "TEST-PERF",
+                "rom_sha256": m11_perf_res.get("primary_rom_sha256"),
+                "build_commit": m11_perf_res.get("build_commit"),
+                "elf_rom_binding_verified": m11_perf_res.get("elf_rom_binding_verified"),
+                "stack_measurement_method": m11_perf_res.get("stack_measurement_method"),
+                "stack_measurement_bounds_note": m11_perf_res.get("stack_measurement_bounds_note"),
+                "main_loop_measurement_method": m11_perf_res.get("main_loop_measurement_method"),
+                "dense_scene_perf": m11_perf_res.get("dense_scene_perf"),
+                "live_target_rom_skip_safe": m11_perf_res.get("live_target_rom_skip_safe"),
+            }
+            _validate_m12_test_perf_evidence(
+                tp,
+                expected_rom_sha256=patched_rom_sha256,
+                context="M12 patched-ROM regression",
+            )
+            ret_entry = {
+                "milestone": "M11",
+                "function": (
+                    "examples/restoration-of-grado/m11/verify_m11_slice.py::check_m11_emulator_perf_and_save "
+                    "(primary profile; include_backup_profiles=False because contingency_required=False)"
+                ),
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "dense_scene_chapters_verified": sorted(tp["dense_scene_perf"].keys()),
+                    "live_target_rom_skip_safe": tp["live_target_rom_skip_safe"],
+                    "include_backup_profiles": False,
+                },
+            }
+            return tp, ret_entry
+
+        workers = min(4, max(1, os.cpu_count() or 2))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            fut_m1 = pool.submit(_exec_m1_blank_sram_and_provider)
+            fut_m2 = pool.submit(_exec_m2_escape_provider)
+            fut_m5 = pool.submit(_exec_m5_emulator)
+            fut_m6 = pool.submit(_exec_m6_emulator)
+            fut_m7 = pool.submit(_exec_m7_rom_symbols)
+            fut_m8 = pool.submit(_exec_m8_emulator)
+            fut_m9 = pool.submit(_exec_m9_emulator)
+            fut_m10 = pool.submit(_exec_m10_optional_gaitens_and_profiles)
+            fut_m11 = pool.submit(_exec_m11_perf_and_skip_safe)
+
+            test_perf, m11_retained = fut_m11.result()
+            executed_retained_regressions: dict[str, Any] = {
+                "m1_blank_sram_progression_and_prep_reload": fut_m1.result(),
+                "m2_linked_escape_provider_binding": fut_m2.result(),
+                "m5_ch13_equipability_and_ch15_dual_choice": fut_m5.result(),
+                "m6_ch17_ch18_suspend_choice_chfinal_credits": fut_m6.result(),
+                "m7_linked_elf_support_and_ending_bindings": fut_m7.result(),
+                "m8_endings_reopen_exiled_and_trilingual": fut_m8.result(),
+                "m9_difficulty_shops_nogrind_and_promotions": fut_m9.result(),
+                "m10_optional_gaiden_transitions_and_profiles": fut_m10.result(),
+                "m11_dense_scene_perf_skip_safe_and_sram": m11_retained,
+            }
+
+        _validate_executed_retained_regressions(
+            executed_retained_regressions,
             expected_rom_sha256=patched_rom_sha256,
             context="M12 patched-ROM regression",
         )
 
     # ------------------------------------------------------------------
-    # Stage 6: Cross-validate zero regressions across Grado M0B-M11 chain
+    # Stage 6: Cross-validate zero regressions across Grado M8-M11 host chain
+    #          (executed checks only — zero file-existence counting!)
     # ------------------------------------------------------------------
     milestone_chain: dict[str, Any] = {}
     if include_milestone_chain:
-        tests_dir = repo_root / "scripts/localization/game_catalog/tests"
-        missing_tests = [fn for fn in _EXPECTED_MILESTONE_TESTS if not (tests_dir / fn).is_file()]
-        if missing_tests:
-            raise M12VerificationError(f"missing prior milestone test modules: {missing_tests}")
-
-        m9 = _load_py("grado_m9_m12_reg", "examples/restoration-of-grado/m9/verify_m9_slice.py", repo_root)
-        m8 = _load_py("grado_m8_m12_reg", "examples/restoration-of-grado/m8/verify_m8_slice.py", repo_root)
-
         lqa = m11.check_m11_i18n_lqa(repo_root)
         if lqa.get("status") != "ok" or not lqa.get("ai_lqa_acceptance", {}).get("is_current"):
             raise M12VerificationError(f"M11 TEST-I18N-LQA acceptance not current/ok: {lqa}")
@@ -2597,7 +3298,6 @@ def check_m12_regression_suite(
         m8_nat = m8.check_native(repo_root)
 
         milestone_chain = {
-            "milestone_test_suites_present": len(_EXPECTED_MILESTONE_TESTS),
             "m11_lqa": {
                 "strings_audited": lqa["automated_lqa_checks"]["localized_strings_checked"],
                 "open_s1_defects": lqa["ai_lqa_acceptance"]["open_s1_defects"],
@@ -2644,6 +3344,7 @@ def check_m12_regression_suite(
         "patched_rom_sha256": patched_rom_sha256,
         "bps_patch_size_bytes": len(bps_bytes),
         "test_perf": test_perf,
+        "executed_retained_regressions": executed_retained_regressions,
         "patched_rom_emulator_regression": {
             "ch00_trilingual": ch00_trilingual,
             "mid_campaign": mid_campaign,
@@ -2749,6 +3450,11 @@ def verify_m12_cross_check_rom_hashes(
         expected_rom_sha256=repro_a,
         context="check-all TEST-PERF binding",
     )
+    retained_count = _validate_executed_retained_regressions(
+        regression_suite.get("executed_retained_regressions"),
+        expected_rom_sha256=repro_a,
+        context="check-all retained-regression binding",
+    )
 
     return {
         "bound_rom_sha256": repro_a,
@@ -2758,6 +3464,7 @@ def verify_m12_cross_check_rom_hashes(
         "rom_space_and_save_compat_primary_rom_sha256": cap_sha,
         "regression_suite_patched_rom_sha256": reg_sha,
         "regression_suite_test_perf_rom_sha256": test_perf_sha,
+        "executed_retained_regressions_bound": retained_count,
         "all_equal": True,
     }
 
@@ -2810,6 +3517,8 @@ def check_m12_all(
         repo_root,
         primary_rom=primary_rom,
         primary_elf=primary_elf,
+        reference_rom=reference_rom,
+        reference_elf=reference_elf,
     )
     rom_hash_binding = verify_m12_cross_check_rom_hashes(
         repro, packaging, space_save, regression

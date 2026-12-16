@@ -8,9 +8,11 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -102,6 +104,9 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "debug_rom_copied_to_manifest",
             "wrong_config_fingerprint_copied_to_manifest",
             "bps_nonempty_metadata",
+            "bps_header_oversized_target",
+            "bps_header_wrong_source_size",
+            "header_revision_mismatch_vs_metadata",
         ):
             self.assertIn(key, neg)
             self.assertTrue(neg[key])
@@ -171,6 +176,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         neg = self.verifier.check_m12_reproducible_build_negative_controls(REPO_ROOT)
         self.assertIn("reproducible build mismatch", neg["one_byte_rom_drift"])
         self.assertIn("disagrees with ELF", neg["pt_load_rom_tamper"])
+        self.assertIn("disagrees with ELF", neg["unchanged_header_0xb3_tamper"])
 
     def test_m12_rom_space_and_save_compat(self) -> None:
         for rel in (
@@ -217,10 +223,14 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         self.assertTrue(sram["corrupt_multibit_direction_fail_closed"]["rejected"])
 
     def test_m12_regression_suite_on_roundtripped_patched_rom(self) -> None:
-        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
-        p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
-        if not (p_rom.is_file() and p_elf.is_file()):
-            self._require_or_skip_artifact("primary ROM/ELF not built")
+        for rel in (
+            self.verifier.PRIMARY_ROM_REL,
+            self.verifier.PRIMARY_ELF_REL,
+            self.verifier.REFERENCE_ROM_REL,
+            self.verifier.REFERENCE_ELF_REL,
+        ):
+            if not (REPO_ROOT / rel).is_file():
+                self._require_or_skip_artifact(f"required ROM/ELF not built: {rel}")
 
         res = self.verifier.check_m12_regression_suite(REPO_ROOT, include_milestone_chain=True)
         self.assertEqual(res["status"], "ok")
@@ -268,8 +278,41 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertGreaterEqual(heavy["observed_stack_headroom_bytes"], 1024)
             self.assertEqual(heavy["stalls"], 0)
 
+        # Retained artifact-dependent milestone regressions executed directly against roundtripped RC ROM
+        retained = res["executed_retained_regressions"]
+        self.assertEqual(set(retained.keys()), set(self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS))
+        for key in self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS:
+            row = retained[key]
+            self.assertTrue(row["passed"], key)
+            self.assertEqual(row["patched_rom_sha256"], res["patched_rom_sha256"], key)
+            self.assertGreaterEqual(row["elapsed_seconds"], 0.0, key)
+            self.assertTrue(row["function"], key)
+            self.assertTrue(row["assertions"], key)
+
+        m6_asserts = retained["m6_ch17_ch18_suspend_choice_chfinal_credits"]["assertions"]
+        self.assertTrue(m6_asserts["ch18_target_suspend_resume_preserved"])
+        self.assertTrue(m6_asserts["ch18_start_skip_and_held_a_blocked"])
+        self.assertTrue(m6_asserts["ch18_b_cancel_cleared_pending"])
+        self.assertEqual(m6_asserts["ch18_committed_direction"], "RECKONING")
+        self.assertEqual(m6_asserts["ch18_mnc2_next_chapter"], 20)
+        self.assertTrue(m6_asserts["chfinal_ending_credits_proc_active"])
+
+        m8_asserts = retained["m8_endings_reopen_exiled_and_trilingual"]["assertions"]
+        self.assertTrue(m8_asserts["missing_direction_reopen"]["reopened_prompt"])
+        self.assertEqual(m8_asserts["missing_direction_reopen"]["committed_direction"], "FOREIGN")
+        self.assertFalse(m8_asserts["exiled_no_replay"]["silver_lance_replayed"])
+
+        m9_asserts = retained["m9_difficulty_shops_nogrind_and_promotions"]["assertions"]
+        self.assertEqual(m9_asserts["difficulty_chapters_monotonic"], ["CH-00", "CH-13"])
+        self.assertEqual(m9_asserts["nogrind_ch07_clear_delta"], 2000)
+
+        m10_asserts = retained["m10_optional_gaiden_transitions_and_profiles"]["assertions"]
+        self.assertEqual(m10_asserts["ch05_to_ch05x_mnc2"]["chapter_after"], 6)
+        self.assertEqual(m10_asserts["ch18x_to_chfinal_mnc2"]["chapter_after"], 21)
+        self.assertTrue(m10_asserts["profiles_and_budgets_verified"])
+
         chain = res["m0b_to_m11_qualification_chain"]
-        self.assertEqual(chain["milestone_test_suites_present"], 13)
+        self.assertNotIn("milestone_test_suites_present", chain)
         self.assertEqual(chain["m11_lqa"]["open_s1_defects"], 0)
         self.assertEqual(chain["m11_lqa"]["open_s2_defects"], 0)
         self.assertEqual(chain["m11_cjk_glyphs"]["missing_glyphs"], 0)
@@ -479,6 +522,21 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 "dense_scene_perf": scenes,
             }
 
+        def _make_retained(sha: str, *, passed: bool = True, drop_key: str | None = None) -> dict[str, object]:
+            out: dict[str, object] = {}
+            for k in self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS:
+                if k == drop_key:
+                    continue
+                out[k] = {
+                    "milestone": k.split("_", 1)[0].upper(),
+                    "function": f"executed::{k}",
+                    "patched_rom_sha256": sha,
+                    "passed": passed,
+                    "elapsed_seconds": 1.25,
+                    "assertions": {"ok": True},
+                }
+            return out
+
         repro = {
             "status": "ok",
             "mode": "two-independent-fresh-build-roots",
@@ -500,6 +558,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "status": "ok",
             "patched_rom_sha256": repro_sha,
             "test_perf": _make_test_perf(repro_sha),
+            "executed_retained_regressions": _make_retained(repro_sha),
         }
 
         bound = self.verifier.verify_m12_cross_check_rom_hashes(
@@ -508,6 +567,64 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         self.assertTrue(bound["all_equal"])
         self.assertEqual(bound["bound_rom_sha256"], repro_sha)
         self.assertEqual(bound["regression_suite_test_perf_rom_sha256"], repro_sha)
+        self.assertEqual(
+            bound["executed_retained_regressions_bound"],
+            len(self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS),
+        )
+
+        # Retained regressions missing, dropping M6, failing, or bound to stale SHA MUST fail closed!
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing executed_retained_regressions"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                },
+            )
+        with self.assertRaisesRegex(
+            self.verifier.M12VerificationError,
+            "m6_ch17_ch18_suspend_choice_chfinal_credits",
+        ):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": _make_retained(
+                        repro_sha, drop_key="m6_ch17_ch18_suspend_choice_chfinal_credits"
+                    ),
+                },
+            )
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, r"passed=False"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": _make_retained(repro_sha, passed=False),
+                },
+            )
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, r"patched_rom_sha256"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": _make_retained(stale_sha),
+                },
+            )
 
         with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing test_perf evidence"):
             self.verifier.verify_m12_cross_check_rom_hashes(
@@ -1100,6 +1217,232 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 self.assertNotIn("Traceback", cp.stderr)
                 self.assertNotIn("secret-private-dir-4946876406", cp.stdout)
                 self.assertNotIn("secret-private-dir-4946876406", cp.stderr)
+
+    def test_m12_package_audit_rejects_bps_size_mismatch_before_apply(self) -> None:
+        """Finding 4947543313: oversized TargetCopy bomb (1 GiB) and wrong source_size MUST be
+        rejected in _verify_bps_header instantaneously BEFORE bps_patch.apply_patch runs."""
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        base_crc = bps_patch.crc32(syn_base)
+
+        bomb_bps = self.verifier._make_crafted_bps_patch(len(syn_base), 1 << 30, base_crc)
+        wrong_src_bps = self.verifier._make_crafted_bps_patch(
+            len(syn_base) - 1, self.verifier.RC_ROM_SIZE_BYTES, base_crc
+        )
+        self.assertLess(len(bomb_bps), 64)
+        self.assertLess(len(wrong_src_bps), 64)
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-bps-bomb-", dir=build_dir) as tmp:
+            pkg_dir = pathlib.Path(tmp) / "rc-pkg"
+            manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            for label, bad_bps, expected_regex in (
+                ("target_1gib_targetcopy_bomb", bomb_bps, r"BPS header target_size=1073741824"),
+                ("wrong_source_size", wrong_src_bps, r"BPS header source_size=16777215"),
+            ):
+                with self.subTest(case=label):
+                    bad_sha = patch_release.sha256(bad_bps)
+                    crafted_manifest = {
+                        **manifest,
+                        "patch_size_bytes": len(bad_bps),
+                        "patch_sha256": bad_sha,
+                    }
+                    (pkg_dir / self.verifier.RC_PATCH_FILENAME).write_bytes(bad_bps)
+                    (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(crafted_manifest))
+                    (pkg_dir / "README.md").write_bytes(
+                        self.verifier._render_rc_readme(
+                            commit=head_commit,
+                            base_sha256=patch_release.sha256(syn_base),
+                            patch_sha256=bad_sha,
+                            target_sha256=manifest["target_rom_sha256"],
+                            base_mode="synthetic-16m-ci-control",
+                        )
+                    )
+                    (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+
+                    t0 = time.monotonic()
+                    with mock.patch.object(
+                        bps_patch,
+                        "apply_patch",
+                        side_effect=AssertionError("apply_patch must never be called on mismatched BPS header sizes"),
+                    ):
+                        with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                            self.verifier.verify_m12_rc_package(
+                                syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                            )
+                    self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_m12_elf_pt_load_binding_rejects_unchanged_header_0xb3_tamper(self) -> None:
+        """Finding 4947543423: bytes [0xB2, 0xBC) are never rewritten by finalize_rom_header.py and
+        MUST match ELF PT_LOAD verbatim even when the GBA header checksum at 0xBD is recomputed."""
+        base_buf = bytes(range(0x100))
+        # Bytes rewritten by finalize_rom_header.py ([0xA0, 0xB2) and [0xBC, 0xBE)) may differ from ELF
+        finalized_buf = bytearray(base_buf)
+        for off in (*range(0xA0, 0xB2), 0xBC, 0xBD):
+            finalized_buf[off] ^= 0xFF
+        self.assertTrue(
+            self.verifier._slices_match_outside_finalized_header(bytes(finalized_buf), base_buf, rom_offset=0)
+        )
+        # EVERY unchanged byte in [0xB2, 0xBC) MUST fail ELF-to-ROM binding!
+        for off in range(0xB2, 0xBC):
+            bad_buf = bytearray(finalized_buf)
+            bad_buf[off] ^= 0x01
+            self.assertFalse(
+                self.verifier._slices_match_outside_finalized_header(bytes(bad_buf), base_buf, rom_offset=0),
+                f"offset 0x{off:02X} unexpectedly exempted from ELF-to-ROM comparison",
+            )
+
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
+        if not (p_rom.is_file() and p_elf.is_file()):
+            if _require_artifacts_enabled():
+                self.fail("GRADO_M12_REQUIRE_ARTIFACTS=1 requires built primary ROM and ELF")
+            return
+
+        readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
+        objcopy = shutil.which("arm-none-eabi-objcopy") or shutil.which("objcopy")
+        self.assertIsNotNone(readelf)
+        self.assertIsNotNone(objcopy)
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-hdr-b3-", dir=build_dir) as tmp:
+            mut_rom = pathlib.Path(tmp) / "mutated_0xb3.gba"
+            data = bytearray(p_rom.read_bytes())
+            data[0xB3] ^= 0x01
+            data[vrh.HEADER_CHECKSUM_OFFSET] = vrh.compute_checksum(bytes(data))
+            mut_rom.write_bytes(bytes(data))
+
+            # verify_rom_header still passes because checksum was recomputed and title/fixed_byte are intact
+            vrh.verify_rom_header(
+                mut_rom,
+                expected_size=self.verifier.RC_ROM_SIZE_BYTES,
+                expected_title=self.verifier.RC_ROM_TITLE,
+            )
+            # ELF PT_LOAD binding MUST reject the 0xB3 drift!
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "disagrees with ELF"):
+                self.verifier._verify_elf_pt_load_rom_binding(
+                    mut_rom, p_elf, readelf=readelf, objcopy=objcopy, repo_root=REPO_ROOT
+                )
+
+    def test_m12_rejects_contradictory_header_revision_vs_embedded_metadata(self) -> None:
+        """Finding 4947543506: checksum-valid ROM header revision 1 with embedded metadata
+        declaring rom_revision=0 MUST be rejected by staging, package audit, reproducibility,
+        and capacity/save checks."""
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
+        r_rom = REPO_ROOT / self.verifier.REFERENCE_ROM_REL
+        r_elf = REPO_ROOT / self.verifier.REFERENCE_ELF_REL
+        base_target = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        rev1_target = self.verifier._with_rom_header_revision(base_target, 1)
+        # Confirm header checksum is valid and embedded metadata still says rom_revision == 0!
+        rev1_hdr = patch_release._header(rev1_target)
+        self.assertEqual(rev1_hdr["revision"], 1)
+        self.assertEqual(rev1_hdr["checksum"], rev1_hdr["computed_checksum"])
+        self.assertEqual(vrh.parse_expansion_metadata(rev1_target)["rom_revision"], 0)
+
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-rev1-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+
+            # 1. stage_m12_rc_package MUST reject it (even with expected_metadata=None)
+            stage_dir = td / "stage-rev1"
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "GBA header mismatch"):
+                self.verifier.stage_m12_rc_package(
+                    syn_base,
+                    rev1_target,
+                    stage_dir,
+                    repo_root=REPO_ROOT,
+                    contract=syn_contract,
+                    base_mode="synthetic-16m-ci-control",
+                    commit=head_commit,
+                    expected_metadata=None,
+                )
+            self.assertFalse(stage_dir.exists())
+
+            # 2. Standalone verify_m12_rc_package MUST reject it even with crafted matching manifest/README/SHA256SUMS
+            valid_pkg = td / "valid-pkg"
+            base_manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                base_target,
+                valid_pkg,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+            audit_dir = td / "audit-rev1"
+            shutil.copytree(valid_pkg, audit_dir)
+            rev1_patch = bps_patch.create_patch(syn_base, rev1_target)
+            rev1_patch_sha = patch_release.sha256(rev1_patch)
+            rev1_target_sha = patch_release.sha256(rev1_target)
+            rev1_manifest = {
+                **base_manifest,
+                "patch_size_bytes": len(rev1_patch),
+                "patch_sha256": rev1_patch_sha,
+                "target_rom_sha256": rev1_target_sha,
+            }
+            (audit_dir / self.verifier.RC_PATCH_FILENAME).write_bytes(rev1_patch)
+            (audit_dir / "manifest.json").write_bytes(patch_release.canonical_json(rev1_manifest))
+            (audit_dir / "README.md").write_bytes(
+                self.verifier._render_rc_readme(
+                    commit=head_commit,
+                    base_sha256=patch_release.sha256(syn_base),
+                    patch_sha256=rev1_patch_sha,
+                    target_sha256=rev1_target_sha,
+                    base_mode="synthetic-16m-ci-control",
+                )
+            )
+            (audit_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(audit_dir))
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "reconstructed ROM header invalid"):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, audit_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+
+            # 3 & 4. Reproducibility check AND capacity/save audit MUST also reject header revision 1!
+            if p_rom.is_file() and p_elf.is_file():
+                real_rev1 = self.verifier._with_rom_header_revision(p_rom.read_bytes(), 1)
+                rev1_a = td / "rev1_a.gba"
+                rev1_b = td / "rev1_b.gba"
+                rev1_a.write_bytes(real_rev1)
+                rev1_b.write_bytes(real_rev1)
+                with self.assertRaisesRegex(self.verifier.M12VerificationError, r"ROM revision 1 != expected 0"):
+                    self.verifier.check_m12_reproducible_build(
+                        REPO_ROOT, rom_a=rev1_a, elf_a=p_elf, rom_b=rev1_b, elf_b=p_elf
+                    )
+                if r_rom.is_file() and r_elf.is_file():
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, r"ROM revision 1 != expected 0"):
+                        self.verifier.check_m12_rom_space_and_save_compat(
+                            REPO_ROOT,
+                            primary_rom=rev1_a,
+                            primary_elf=p_elf,
+                            reference_rom=r_rom,
+                            reference_elf=r_elf,
+                            run_live_sram_on_patched_rom=False,
+                        )
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):
