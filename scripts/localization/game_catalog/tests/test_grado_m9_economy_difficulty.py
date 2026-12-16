@@ -77,8 +77,15 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertEqual(res["reinforcement_spawners_verified"], 11)
         self.assertEqual(res["story_map_chapters_verified"], 22)
         self.assertEqual(res["linear_transitions_verified"], 22)
+        self.assertEqual(res["optional_branches_verified"], 4)
+        self.assertGreaterEqual(res["mnc2_neg_controls_verified"], 3)
         self.assertTrue(res["no_grind_sim_passed"])
         self.assertEqual(res["no_grind_anchor_bands_reached"], 8)
+        self.assertEqual(res["no_grind_deploy_cap_chapters_enforced"], 20)
+        self.assertEqual(res["no_grind_ch09_prebattle_deployed"], 9)
+        self.assertTrue(res["no_grind_bench_exclusion_neg_verified"])
+        self.assertTrue(res["no_grind_miss_control_verified"])
+        self.assertTrue(res["no_grind_nosferatu_drain_control_verified"])
         self.assertGreater(res["no_grind_combat_exp"], 0)
         self.assertGreater(res["no_grind_staff_exp"], 0)
         self.assertEqual(res["no_grind_exp_budget"], res["no_grind_combat_exp"] + res["no_grind_staff_exp"])
@@ -96,7 +103,7 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertTrue(res["no_grind_strip_gold_neg_control_failed"])
         self.assertIn(
             res["no_grind_strip_gold_fail_reason"],
-            ("weapon_supply_exhausted", "healing_supply_exhausted"),
+            ("insufficient_gold", "weapon_supply_exhausted", "healing_supply_exhausted"),
         )
         self.assertTrue(res["no_grind_unkillable_neg_control_failed"])
         self.assertEqual(res["no_grind_unkillable_fail_reason"], "enemy_unkillable")
@@ -199,6 +206,80 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         for bad in (None, 0, 2, 3):
             with self.assertRaisesRegex(self.verifier.M9VerificationError, "MENU_ENABLED \\(1\\)"):
                 validate("pos_bad", bad, True)
+
+    def test_m9_negative_control_closed_shop_requires_open_unit_action_menu(self) -> None:
+        check = self.verifier._assert_shop_absent_in_open_action_menu
+        menu_proc = 0x089F2DA0
+        menu_item_proc = 0x089F2DE0
+        menu_def = 0x089E6804
+        wait_def = 0x089E6BAC + 28 * 0x24
+        vendor_def = 0x089E6BAC + 18 * 0x24
+        common_kw = dict(
+            expected_chapter=16,
+            shop_cmd="CH-15 Vendor (med_refuse_closed)",
+            menu_proc_addr=menu_proc,
+            unit_action_menu_def_addr=menu_def,
+            menu_item_proc_addr=menu_item_proc,
+            wait_def_addr=wait_def,
+            shop_def_addr=vendor_def,
+        )
+
+        # Positive control: expected chapter + open Unit Action Menu + Wait ENABLED (1) + shop absent
+        valid_open_cap = {
+            "gplayst+0x0e": 16,
+            "sprocarray+0x0": menu_proc,
+            "sprocarray+0x30": menu_def,
+            "sprocarray+0x6c": menu_item_proc,
+            "sprocarray+0x9c": wait_def,
+            "sprocarray+0xa9": 1,
+        }
+        self.assertIsNone(check(valid_open_cap, **common_kw))
+
+        # Positive control: explicit MENU_NOTSHOWN (3) also accepted when menu + Wait are present
+        valid_notshown_cap = dict(
+            valid_open_cap,
+            **{
+                "sprocarray+0xd8": menu_item_proc,
+                "sprocarray+0x108": vendor_def,
+                "sprocarray+0x115": 3,
+            },
+        )
+        self.assertEqual(check(valid_notshown_cap, **common_kw), 3)
+
+        # Missing-menu negative controls: empty capture or chapter-only capture MUST fail closed!
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "unexpected chapter"):
+            check({}, **common_kw)
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "MenuProc .* not captured"):
+            check({"gplayst+0x0e": 16}, **common_kw)
+
+        # Wrong-chapter negative control
+        wrong_ch_cap = dict(valid_open_cap, **{"gplayst+0x0e": 2})
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "unexpected chapter"):
+            check(wrong_ch_cap, **common_kw)
+
+        # MenuProc present without enabled Wait entry MUST fail closed
+        no_wait_cap = {
+            "gplayst+0x0e": 16,
+            "sprocarray+0x0": menu_proc,
+            "sprocarray+0x30": menu_def,
+        }
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "Wait entry expected MENU_ENABLED"):
+            check(no_wait_cap, **common_kw)
+        disabled_wait_cap = dict(valid_open_cap, **{"sprocarray+0xa9": 2})
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "Wait entry expected MENU_ENABLED"):
+            check(disabled_wait_cap, **common_kw)
+
+        # Shop actually enabled in open menu MUST fail closed
+        open_shop_cap = dict(
+            valid_open_cap,
+            **{
+                "sprocarray+0xd8": menu_item_proc,
+                "sprocarray+0x108": vendor_def,
+                "sprocarray+0x115": 1,
+            },
+        )
+        with self.assertRaisesRegex(self.verifier.M9VerificationError, "expected absent .* or MENU_NOTSHOWN"):
+            check(open_shop_cap, **common_kw)
 
     def test_m9_target_rom_emulator_difficulty_shops_nogrind_and_promotions(self) -> None:
         rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM

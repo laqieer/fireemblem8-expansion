@@ -609,6 +609,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
             repo_root / "src/bmunit.c",
             repo_root / "src/bmbattle.c",
+            repo_root / "src/rng.c",
             gen_dir / "data_weapontriangle.c",
             repo_root / "src/bmitem.c",
             repo_root / "src/bmitemuse.c",
@@ -645,6 +646,10 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 "-Wl,--gc-sections",
                 "-Wl,--wrap=GetAvailableTileEventCommand",
                 "-Wl,--wrap=UnitApplyBonusLevels",
+                "-Wl,--wrap=NextRN_100",
+                "-Wl,--wrap=NextRN_N",
+                "-Wl,--wrap=Roll1RN",
+                "-Wl,--wrap=Roll2RN",
                 "-o", str(bin_path),
             ],
             cwd=repo_root,
@@ -678,8 +683,15 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("easy_boss_bug_neg_controls_verified", 0) < 3
             or res.get("story_map_chapters_verified") != 22
             or res.get("linear_transitions_verified") != 22
+            or res.get("optional_branches_verified") != 4
+            or res.get("mnc2_neg_controls_verified", 0) < 3
             or res.get("no_grind_sim_passed") is not True
             or res.get("no_grind_anchor_bands_reached") != 8
+            or res.get("no_grind_deploy_cap_chapters_enforced") != 20
+            or res.get("no_grind_ch09_prebattle_deployed") != 9
+            or res.get("no_grind_bench_exclusion_neg_verified") is not True
+            or res.get("no_grind_miss_control_verified") is not True
+            or res.get("no_grind_nosferatu_drain_control_verified") is not True
             or res.get("no_grind_hp_lost_total", 0) <= 0
             or res.get("no_grind_hp_healed_total", 0) <= 0
             or res.get("no_grind_strip_healing_neg_control_failed") is not True
@@ -890,6 +902,91 @@ def _validate_promo_use_availability(pname: str, use_avail: int | None, expect_u
             )
 
 
+def _probe_menu_def_avail(
+    cp_map: dict[str, int],
+    menu_item_proc_addr: int,
+    target_def: int,
+    slots: int = 32,
+) -> int | None:
+    for i in range(slots):
+        if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_item_proc_addr:
+            if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == target_def:
+                return cp_map.get(f"sprocarray+0x{i * 0x6c + 0x3d:x}")
+    return None
+
+
+def _has_open_unit_action_menu(
+    cp_map: dict[str, int],
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    slots: int = 32,
+) -> bool:
+    for i in range(slots):
+        if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_proc_addr:
+            if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == unit_action_menu_def_addr:
+                return True
+    return False
+
+
+def _assert_open_unit_action_menu(
+    capture: dict[str, int],
+    *,
+    expected_chapter: int,
+    shop_cmd: str,
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    menu_item_proc_addr: int,
+    wait_def_addr: int,
+    slots: int = 32,
+) -> None:
+    """Confirm capture is on expected_chapter with an open Unit Action Menu containing Wait (MENU_ENABLED=1)."""
+    obs_ch = capture.get("gplayst+0x0e")
+    if obs_ch != expected_chapter:
+        raise M9VerificationError(
+            f"{shop_cmd}: unexpected chapter {obs_ch} (expected {expected_chapter}) in unit-action menu capture"
+        )
+    if not _has_open_unit_action_menu(capture, menu_proc_addr, unit_action_menu_def_addr, slots=slots):
+        raise M9VerificationError(
+            f"{shop_cmd}: unit-action MenuProc (sProc_Menu / gUnitActionMenuDef) not captured"
+        )
+    wait_avail = _probe_menu_def_avail(capture, menu_item_proc_addr, wait_def_addr, slots=slots)
+    if wait_avail != 1:
+        raise M9VerificationError(
+            f"{shop_cmd}: Wait entry expected MENU_ENABLED (1) in open unit-action menu, got {wait_avail}"
+        )
+
+
+def _assert_shop_absent_in_open_action_menu(
+    capture: dict[str, int],
+    *,
+    expected_chapter: int,
+    shop_cmd: str,
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    menu_item_proc_addr: int,
+    wait_def_addr: int,
+    shop_def_addr: int,
+    slots: int = 32,
+) -> int | None:
+    """Confirm the unit-action menu actually opened on expected_chapter before accepting shop absence."""
+    _assert_open_unit_action_menu(
+        capture,
+        expected_chapter=expected_chapter,
+        shop_cmd=shop_cmd,
+        menu_proc_addr=menu_proc_addr,
+        unit_action_menu_def_addr=unit_action_menu_def_addr,
+        menu_item_proc_addr=menu_item_proc_addr,
+        wait_def_addr=wait_def_addr,
+        slots=slots,
+    )
+    shop_avail = _probe_menu_def_avail(capture, menu_item_proc_addr, shop_def_addr, slots=slots)
+    if shop_avail not in (None, 3):
+        raise M9VerificationError(
+            f"{shop_cmd}: expected absent (None) or MENU_NOTSHOWN (3), got {shop_avail}"
+        )
+    return shop_avail
+
+
 def check_m9_emulator(
     rom_path: Path | None = None,
     elf_path: Path | None = None,
@@ -910,7 +1007,9 @@ def check_m9_emulator(
     import probe_bindings  # type: ignore[import-not-found]
 
     resolver = probe_bindings.ElfSymbolResolver(elf_p)
+    menu_proc_addr = resolver("sProc_Menu")[0]
     menu_item_proc_addr = resolver("sProc_MenuItem")[0]
+    unit_action_menu_def_addr = resolver("gUnitActionMenuDef")[0]
     unit_action_items_addr = resolver("gUnitActionMenuItems")[0]
     item_submenu_items_addr = resolver("gItemSubMenuItems")[0]
     promo_main_proc_addr = resolver("ProcScr_PromoMain")[0]
@@ -919,6 +1018,7 @@ def check_m9_emulator(
     visit_def_addr  = unit_action_items_addr + 14 * 0x24
     armory_def_addr = unit_action_items_addr + 17 * 0x24
     vendor_def_addr = unit_action_items_addr + 18 * 0x24
+    wait_def_addr   = unit_action_items_addr + 28 * 0x24
     use_def_addr    = item_submenu_items_addr + 0 * 0x24
 
     def _run_scen(
@@ -940,14 +1040,10 @@ def check_m9_emulator(
             for c in cap["checkpoints"]
         }
 
-    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = 24) -> int | None:
-        for i in range(slots):
-            if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_item_proc_addr:
-                if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == target_def:
-                    return cp_map.get(f"sprocarray+0x{i * 0x6c + 0x3d:x}")
-        return None
+    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = 32) -> int | None:
+        return _probe_menu_def_avail(cp_map, menu_item_proc_addr, target_def, slots=slots)
 
-    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = 24) -> bool:
+    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = 32) -> bool:
         return any(cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == proc_addr for i in range(slots))
 
     menu_probes = [
@@ -955,7 +1051,7 @@ def check_m9_emulator(
         {"address": "gPlaySt+0x0E", "size": 1},
         {"address": "gPlaySt+0x14", "size": 1},
     ]
-    for i in range(24):
+    for i in range(32):
         menu_probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
         menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
         menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
@@ -1054,11 +1150,30 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch02-armory-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
-            if expect_open and avail != 1:
-                raise M9VerificationError(f"CH-02 Armory expected ENABLED (1), got {avail}")
-            if not expect_open and avail is not None:
-                raise M9VerificationError(f"CH-02 Armory expected NOTSHOWN (None), got {avail}")
+            if expect_open:
+                _assert_open_unit_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=2,
+                    shop_cmd=f"CH-02 Armory ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                )
+                avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
+                if avail != 1:
+                    raise M9VerificationError(f"CH-02 Armory expected ENABLED (1), got {avail}")
+            else:
+                avail = _assert_shop_absent_in_open_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=2,
+                    shop_cmd=f"CH-02 Armory ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                    shop_def_addr=armory_def_addr,
+                )
             shop_results[f"ch02_armory_{label}"] = {"armory_availability": avail}
 
         # 2b. CH-09 Relief Station Vendor (13, 3): locked before Visit -> Visit (+500G) -> Vendor unlocked!
@@ -1089,10 +1204,18 @@ def check_m9_emulator(
             {"name": "pre_visit_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             {"name": "post_visit", "frame": 2150, "framebuffer": False, "probes": menu_probes + [{"address": "0x03005271", "size": 1}]},
         ], sram_p)
+        pre_visit_vendor_avail = _assert_shop_absent_in_open_action_menu(
+            cps_v["pre_visit_menu"],
+            expected_chapter=10,
+            shop_cmd="CH-09 pre-Visit Vendor",
+            menu_proc_addr=menu_proc_addr,
+            unit_action_menu_def_addr=unit_action_menu_def_addr,
+            menu_item_proc_addr=menu_item_proc_addr,
+            wait_def_addr=wait_def_addr,
+            shop_def_addr=vendor_def_addr,
+        )
         if _menu_def_avail(cps_v["pre_visit_menu"], visit_def_addr) != 1:
             raise M9VerificationError("CH-09 pre-Visit: Visit command not ENABLED on (13,3)")
-        if _menu_def_avail(cps_v["pre_visit_menu"], vendor_def_addr) is not None:
-            raise M9VerificationError("CH-09 pre-Visit: Vendor must be NOTSHOWN before Visit!")
         if cps_v["post_visit"]["gplayst+0x08"] != 2500:
             raise M9VerificationError(f"CH-09 post-Visit: expected gold 2500, got {cps_v['post_visit']['gplayst+0x08']}")
         if (cps_v["post_visit"]["0x03005271"] & 0x02) == 0:  # chapter flag 10 -> bit 9 -> byte 1 bit 1
@@ -1116,12 +1239,22 @@ def check_m9_emulator(
         cps_v2 = _run_scen(td, "m9-ch09-post-visit-vendor", frames_post, [
             {"name": "post_visit_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
         ], sram_p2)
-        if _menu_def_avail(cps_v2["post_visit_menu"], vendor_def_addr) != 1:
+        _assert_open_unit_action_menu(
+            cps_v2["post_visit_menu"],
+            expected_chapter=10,
+            shop_cmd="CH-09 post-Visit Vendor",
+            menu_proc_addr=menu_proc_addr,
+            unit_action_menu_def_addr=unit_action_menu_def_addr,
+            menu_item_proc_addr=menu_item_proc_addr,
+            wait_def_addr=wait_def_addr,
+        )
+        post_visit_vendor_avail = _menu_def_avail(cps_v2["post_visit_menu"], vendor_def_addr)
+        if post_visit_vendor_avail != 1:
             raise M9VerificationError("CH-09 post-Visit: Vendor expected ENABLED (1) on (13,3)")
         shop_results["ch09_vendor_unlock"] = {
-            "pre_visit_vendor": None,
-            "post_visit_gold": 2500,
-            "post_visit_vendor": 1,
+            "pre_visit_vendor": pre_visit_vendor_avail,
+            "post_visit_gold": cps_v["post_visit"]["gplayst+0x08"],
+            "post_visit_vendor": post_visit_vendor_avail,
         }
 
         # 2c. CH-15 Temple Vendor (4, 2): open on MED=FULL (chflag 8 set) vs closed on MED=REFUSE (chflag 8 unset)
@@ -1145,11 +1278,30 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch15-vendor-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
-            if expect_open and avail != 1:
-                raise M9VerificationError(f"CH-15 Vendor {label}: expected ENABLED (1), got {avail}")
-            if not expect_open and avail is not None:
-                raise M9VerificationError(f"CH-15 Vendor {label}: expected NOTSHOWN (None), got {avail}")
+            if expect_open:
+                _assert_open_unit_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=16,
+                    shop_cmd=f"CH-15 Vendor ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                )
+                avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
+                if avail != 1:
+                    raise M9VerificationError(f"CH-15 Vendor {label}: expected ENABLED (1), got {avail}")
+            else:
+                avail = _assert_shop_absent_in_open_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=16,
+                    shop_cmd=f"CH-15 Vendor ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                    shop_def_addr=vendor_def_addr,
+                )
             shop_results[f"ch15_vendor_{label}"] = {"vendor_availability": avail}
 
         # ------------------------------------------------------------------
