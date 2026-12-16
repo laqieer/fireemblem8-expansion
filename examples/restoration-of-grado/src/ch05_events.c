@@ -33,49 +33,19 @@ static int GradoCh05_IsHardMode(void)
 }
 
 /* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
- * snapshots occupied red slots first so existing enemies are never double-scaled. */
+ * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
+ * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
 void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
-    u8 occupied[FACTION_PURPLE - (FACTION_RED + 1)];
-    const struct ROMChapterData * ch;
-    int delta = 0;
-    int i;
+    u8 savedChapter;
 
     if (defs == NULL)
         return;
 
-    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
-    {
-        struct Unit * u = GetUnit(i);
-        occupied[i - (FACTION_RED + 1)] = (u != NULL && UNIT_IS_VALID(u)) ? 1 : 0;
-    }
-
+    savedChapter = gPlaySt.chapterIndex;
+    gPlaySt.chapterIndex = chapterIndex;
     Grado_LoadUnitsSafe(defs);
-
-    ch = GetROMChapterStruct(chapterIndex);
-    if (ch == NULL)
-        return;
-
-    if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
-        delta = -(int)ch->easyModeLevelMalus;
-    else if (gPlaySt.chapterStateBits & PLAY_FLAG_HARD)
-        delta = (int)ch->difficultModeLevelBonus;
-    else
-        delta = -(int)ch->normalModeLevelMalus;
-
-    if (delta == 0)
-        return;
-
-    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
-    {
-        struct Unit * u;
-
-        if (occupied[i - (FACTION_RED + 1)])
-            continue;
-        u = GetUnit(i);
-        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
-            UnitApplyBonusLevels(u, delta);
-    }
+    gPlaySt.chapterIndex = savedChapter;
 }
 
 /* Full 9-slot walkable deployment table for CH-05 prep screen (West Archive Wing). */

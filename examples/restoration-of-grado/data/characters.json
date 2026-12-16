@@ -297,8 +297,8 @@
     },
     {
       "character": "CHARACTER_GARCIA",
-      "nameTextId": 3644,
-      "descTextId": 3653,
+      "nameTextId": 3645,
+      "descTextId": 3654,
       "defaultClass": "CLASS_FIGHTER",
       "portrait": 61,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -329,8 +329,8 @@
     },
     {
       "character": "CHARACTER_INNES",
-      "nameTextId": 3548,
-      "descTextId": 3621,
+      "nameTextId": 3549,
+      "descTextId": 3622,
       "defaultClass": "CLASS_THIEF",
       "portrait": 15,
       "affinity": "UNIT_AFFIN_WIND",
@@ -434,7 +434,7 @@
     },
     {
       "character": "CHARACTER_CORMAG",
-      "nameTextId": 3547,
+      "nameTextId": 3548,
       "descTextId": 635,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 19,
@@ -532,8 +532,8 @@
     },
     {
       "character": "CHARACTER_KYLE",
-      "nameTextId": 3641,
-      "descTextId": 3650,
+      "nameTextId": 3642,
+      "descTextId": 3651,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 58,
       "affinity": "UNIT_AFFIN_WIND",
@@ -1037,8 +1037,8 @@
     },
     {
       "character": "CHARACTER_SYRENE",
-      "nameTextId": 3637,
-      "descTextId": 3646,
+      "nameTextId": 3638,
+      "descTextId": 3647,
       "defaultClass": "CLASS_MAGE_F",
       "portrait": 53,
       "affinity": "UNIT_AFFIN_LIGHT",
@@ -1995,8 +1995,8 @@
     },
     {
       "character": "CHARACTER_BONE",
-      "nameTextId": 3550,
-      "descTextId": 3622,
+      "nameTextId": 3551,
+      "descTextId": 3623,
       "defaultClass": "CLASS_BRIGAND",
       "portrait": 50,
       "affinity": "UNIT_AFFIN_ICE",
@@ -2028,24 +2028,24 @@
     },
     {
       "character": "CHARACTER_BAZBA",
-      "nameTextId": 3552,
-      "descTextId": 3623,
-      "defaultClass": "CLASS_MERCENARY",
+      "nameTextId": 3553,
+      "descTextId": 3624,
+      "defaultClass": "CLASS_FIGHTER",
       "portrait": 51,
       "affinity": "UNIT_AFFIN_FIRE",
-      "baseLevel": 8,
+      "baseLevel": 9,
       "base": {
-        "hp": 13,
+        "hp": 16,
         "pow": 7,
-        "skl": 3,
+        "skl": 5,
         "spd": 3,
-        "def": 5,
-        "res": 3,
-        "con": 2,
-        "lck": 4
+        "def": 3,
+        "res": 1,
+        "con": 4,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_C"
+        "ITYPE_AXE": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2083,8 +2083,8 @@
     },
     {
       "character": "CHARACTER_SAAR",
-      "nameTextId": 3551,
-      "descTextId": 3624,
+      "nameTextId": 3552,
+      "descTextId": 3625,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 52,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -2117,8 +2117,8 @@
     },
     {
       "character": "CHARACTER_NOVALA",
-      "nameTextId": 3638,
-      "descTextId": 3647,
+      "nameTextId": 3639,
+      "descTextId": 3648,
       "defaultClass": "CLASS_MERCENARY",
       "portrait": 54,
       "affinity": "UNIT_AFFIN_FIRE",
@@ -2151,8 +2151,8 @@
     },
     {
       "character": "CHARACTER_MURRAY",
-      "nameTextId": 3639,
-      "descTextId": 3648,
+      "nameTextId": 3640,
+      "descTextId": 3649,
       "defaultClass": "CLASS_SHAMAN",
       "portrait": 55,
       "affinity": "UNIT_AFFIN_LIGHT",
@@ -2185,8 +2185,8 @@
     },
     {
       "character": "CHARACTER_TIRADO",
-      "nameTextId": 3549,
-      "descTextId": 3625,
+      "nameTextId": 3550,
+      "descTextId": 3626,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 56,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -2219,8 +2219,8 @@
     },
     {
       "character": "CHARACTER_BINKS",
-      "nameTextId": 3640,
-      "descTextId": 3649,
+      "nameTextId": 3641,
+      "descTextId": 3650,
       "defaultClass": "CLASS_ARCHER",
       "portrait": 57,
       "affinity": "UNIT_AFFIN_DARK",
@@ -2317,8 +2317,8 @@
     },
     {
       "character": "CHARACTER_AIAS",
-      "nameTextId": 3642,
-      "descTextId": 3651,
+      "nameTextId": 3643,
+      "descTextId": 3652,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 59,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -2351,8 +2351,8 @@
     },
     {
       "character": "CHARACTER_CARLYLE",
-      "nameTextId": 3643,
-      "descTextId": 3652,
+      "nameTextId": 3644,
+      "descTextId": 3653,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 60,
       "affinity": "UNIT_AFFIN_FIRE",
@@ -2576,8 +2576,8 @@
     },
     {
       "character": "CHARACTER_GHEB",
-      "nameTextId": 3645,
-      "descTextId": 3654,
+      "nameTextId": 3646,
+      "descTextId": 3655,
       "defaultClass": "CLASS_WARRIOR",
       "portrait": 62,
       "affinity": "UNIT_AFFIN_THUNDER",
@@ -3778,7 +3778,7 @@
     },
     {
       "characterId": 151,
-      "nameTextId": 3744,
+      "nameTextId": 3745,
       "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 5,
       "growth": {
@@ -3790,7 +3790,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 3745
+      "descTextId": 3746
     },
     {
       "characterId": 152,
@@ -4591,18 +4591,19 @@
     },
     {
       "character": "CHARACTER_HAYDEN",
-      "nameTextId": 3553,
-      "descTextId": 3626,
-      "defaultClass": "CLASS_CIVILIAN_F2",
+      "nameTextId": 3554,
+      "descTextId": 3627,
+      "defaultClass": "CLASS_CIVILIAN_M2",
       "portrait": 82,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
       "base": {
-        "hp": 7,
+        "hp": 6,
         "skl": -1,
         "spd": 4,
         "def": 1,
-        "con": 1,
+        "res": -1,
+        "con": -1,
         "lck": 5
       },
       "growth": {
@@ -4644,8 +4645,8 @@
     },
     {
       "character": "CHARACTER_KLIMT",
-      "nameTextId": 3553,
-      "descTextId": 3626,
+      "nameTextId": 3554,
+      "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 84,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -4670,9 +4671,9 @@
     },
     {
       "character": "CHARACTER_DARA",
-      "nameTextId": 3553,
-      "descTextId": 3626,
-      "defaultClass": "CLASS_CIVILIAN_F2",
+      "nameTextId": 3554,
+      "descTextId": 3627,
+      "defaultClass": "CLASS_CIVILIAN_M2",
       "portrait": 85,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
@@ -4686,18 +4687,19 @@
         "lck": 20
       },
       "base": {
-        "hp": 7,
+        "hp": 6,
         "skl": -1,
         "spd": 4,
         "def": 1,
-        "con": 1,
+        "res": -1,
+        "con": -1,
         "lck": 5
       }
     },
     {
       "character": "CHARACTER_ISMAIRE",
-      "nameTextId": 3553,
-      "descTextId": 3626,
+      "nameTextId": 3554,
+      "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 86,
       "affinity": "UNIT_AFFIN_WIND",

@@ -72,6 +72,14 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
     by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
 
+    # Disable all inherited vanilla FE8 supports until Restoration of Grado's own
+    # authored support conversations (#322/#323) are wired: stock gSupportTalkList
+    # remains linked, so leaving supportData on either side (e.g. Reva=CHARACTER_ROSS
+    # or Amelia=CHARACTER_AMELIA) would either trigger vanilla Ross-Amelia (0x0CBF)
+    # or cause asymmetric supports[-1] writes in src/bmreliance.c.
+    for row in stock["characters"]:
+        row.pop("supportData", None)
+
     # 1. Core 5 (CH00/CH02 active: Amelia, Duessel, Natasha, Knoll).
     amelia = by_id["CHARACTER_AMELIA"]
     amelia["nameTextId"] = msg_ids["UI-NAME-CHAR-AMELIA"]
@@ -287,25 +295,30 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     hagen = by_id["CHARACTER_BAZBA"]
     hagen["nameTextId"] = msg_ids["UI-NAME-BOSS-CH04-HAGEN"]
     hagen["descTextId"] = msg_ids["UI-DESC-BOSS-CH04-HAGEN"]
-    hagen["defaultClass"] = "CLASS_MERCENARY"
+    hagen["defaultClass"] = "CLASS_FIGHTER"
     hagen["portrait"] = 51
-    hagen["baseLevel"] = 8
+    hagen["baseLevel"] = 9
     hagen["base"] = _personal_base(
-        {"hp": 31, "pow": 11, "skl": 11, "spd": 11, "lck": 4, "def": 9, "res": 3, "con": 11},
-        cls_bases["CLASS_MERCENARY"],
+        {"hp": 36, "pow": 12, "skl": 7, "spd": 7, "lck": 3, "def": 5, "res": 1, "con": 15},
+        cls_bases["CLASS_FIGHTER"],
     )
-    hagen["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_C"}
+    hagen["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_C"}
     hagen["attributes"] = ["CA_BOSS"]
 
-    for civ_key in ("CHARACTER_KLIMT", "CHARACTER_DARA", "CHARACTER_ISMAIRE", "CHARACTER_HAYDEN"):
+    for civ_key, civ_class in (
+        ("CHARACTER_KLIMT", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_DARA", "CLASS_CIVILIAN_M2"),
+        ("CHARACTER_ISMAIRE", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_HAYDEN", "CLASS_CIVILIAN_M2"),
+    ):
         civ = by_id[civ_key]
         civ["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
         civ["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
-        civ["defaultClass"] = "CLASS_CIVILIAN_F2"
+        civ["defaultClass"] = civ_class
         civ["baseLevel"] = 1
         civ["base"] = _personal_base(
             {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
-            cls_bases["CLASS_CIVILIAN_F2"],
+            cls_bases[civ_class],
         )
 
     # 5. M3 (CH05 / CH05X / CH06 / CH07 / CH08) Recruits, Bosses, NPCs, & Krahl.

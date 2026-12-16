@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 332,
+  "segment_count": 333,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -135,6 +135,7 @@
     "UI-DESC-BOSS-CH02-DRUS": "An Oathsworn knight holding the dais[NL]in the name of Roderich's order.[X]",
     "UI-DESC-NPC-CH00-CORTEGE": "Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]",
     "UI-DESC-ENEMY-CH00-RAIDER": "A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]",
+    "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT": "[OpenFarLeft][LoadFace][FID_Duessel]In this battle, of all battles...[NL]The commanding hand falters first...[A][NL2]Amelia, give the orders for me.[....][NL]Fewer will listen...[A][NL2]But you must not stop.[A][OpenMidLeft][LoadFace][FID_Amelia]General! I'll hold the line.[....][NL]I won't let the orders stop here.[A][X]",
     "UI-NAME-BOSS-CH01-GARR": "Garr[X]",
     "SCN-CH04-END-01.MID": "[OpenMidLeft][LoadFace][FID_Amelia]We saved some, and lost others.[....][NL]That is the weight of triage.[A][X]",
     "SCN-CH04-RETREAT-NATASHA": "[OpenLeft][LoadFace][FID_Natasha]Leave healing to vulneraries...[....][NL]Lead everyone who can walk to safety.[A][X]",

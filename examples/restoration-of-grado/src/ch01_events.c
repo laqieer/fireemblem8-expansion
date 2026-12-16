@@ -38,17 +38,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - Easy/Normal/Hard R1 (Fort (16,3)) & R2 (East Hills (13,10)), Boss Garr aggro on damage or Turn 5
  */
 
-static int GradoCh01_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh01_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 int GradoCh01_IsDuesselActive(void)
 {
     u16 retired = 0;
@@ -297,6 +286,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 7,
         .yPosition = 4,
         .items = { ITEM_AXE_IRON },
@@ -307,6 +297,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 7,
         .items = { ITEM_AXE_IRON },
@@ -317,6 +308,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_MERCENARY,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 3,
         .itemDrop = TRUE,
@@ -328,6 +320,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
@@ -338,6 +331,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
@@ -348,6 +342,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_REVENANT,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 9,
         .items = { ITEM_MONSTER_ROTTENCLW },
@@ -358,6 +353,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_REVENANT,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 3,
         .yPosition = 9,
         .items = { ITEM_MONSTER_ROTTENCLW },
@@ -399,6 +395,7 @@ static const struct UnitDefinition sGradoCh01R1Easy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 16,
         .yPosition = 3,
         .items = { ITEM_AXE_IRON },
@@ -565,8 +562,8 @@ void GradoCh01_InitOpeningState(void)
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR) == NULL)
     {
-        LoadUnits(GradoCh01_IsEasyMode() ? sGradoCh01EnemiesEasy : sGradoCh01EnemiesNormal);
-        if (GradoCh01_IsHardMode())
+        Grado_LoadEnemyUnits(Grado_IsEasyMode() ? sGradoCh01EnemiesEasy : sGradoCh01EnemiesNormal);
+        if (Grado_IsHardMode())
             Grado_LoadUnitsSafe(sGradoCh01HardExtraBrigand);
     }
 
@@ -630,10 +627,15 @@ void GradoCh01_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
 
-    if (boss != NULL && (boss->state & US_DEAD) == 0)
+    if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
     {
         boss->ai1 = AI_A_00;
         boss->ai2 = AI_B_00;
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
     }
     SetFlag(EVFLAG_TMP(15));
 }
@@ -646,15 +648,18 @@ void GradoCh01_CheckBossDamagedAggro(void)
     if (!CheckFlag(EVFLAG_TMP(15)))
     {
         boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
-        if (boss != NULL && (boss->state & US_DEAD) == 0 && boss->curHP < boss->maxHP)
+        if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0
+            && boss->curHP > 0 && boss->curHP < boss->maxHP)
             GradoCh01_SwitchBossToAggro();
     }
 
     /* Trigger X6 Residue Omen once when any blue unit enters Manhattan distance <= 2 of X6. */
-    if (!CheckFlag(EVFLAG_TMP(16)))
+    if (!CheckFlag(EVFLAG_TMP(16))
+        && gActiveUnit != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE)
     {
         residue = GetUnitFromCharId(GRADO_CHAR_CH01_RESIDUE_SOLDIER);
-        if (residue != NULL && (residue->state & US_DEAD) == 0 && gActiveUnit != NULL)
+        if (residue != NULL && (residue->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && residue->curHP > 0)
         {
             int dx = gActiveUnit->xPos - residue->xPos;
             int dy = gActiveUnit->yPos - residue->yPos;
@@ -677,13 +682,13 @@ void GradoCh01_SpawnReinforceWave1(void)
     if (CheckFlag(EVFLAG_TMP(17)))
         return;
 
-    if (GradoCh01_IsEasyMode())
+    if (Grado_IsEasyMode())
     {
         if (gPlaySt.chapterTurnNumber < 4)
             return;
         Grado_LoadUnitsSafe(sGradoCh01R1Easy);
     }
-    else if (GradoCh01_IsHardMode())
+    else if (Grado_IsHardMode())
     {
         Grado_LoadUnitsSafe(sGradoCh01R1Hard);
     }
@@ -696,10 +701,10 @@ void GradoCh01_SpawnReinforceWave1(void)
 
 void GradoCh01_SpawnReinforceWave2(void)
 {
-    if (CheckFlag(EVFLAG_TMP(18)) || GradoCh01_IsEasyMode())
+    if (CheckFlag(EVFLAG_TMP(18)) || Grado_IsEasyMode())
         return;
 
-    Grado_LoadUnitsSafe(GradoCh01_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
+    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
     SetFlag(EVFLAG_TMP(18));
 }
 
@@ -755,7 +760,7 @@ LABEL(0x2)
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
+CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
     ASMC(GradoCh01_VisitVillage1)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_V1)
@@ -765,7 +770,7 @@ static CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
+CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
     ASMC(GradoCh01_VisitVillage2)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -812,10 +817,12 @@ static CONST_DATA EventScr EventScr_GradoCh01_Turn4R2[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh01_Turn5BossAggro[] = {
     ASMC(GradoCh01_SwitchBossToAggro)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_BOSS_AGGRO)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -881,6 +888,10 @@ static CONST_DATA EventListScr sGradoCh01MiscEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh01EmptyEvents[] = {
+    END_MAIN
+};
+
 static CONST_DATA u8 sGradoCh01Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh01Events = {
@@ -888,9 +899,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh01Events = {
     .characterBasedEvents = sGradoCh01CharacterEvents,
     .locationBasedEvents = sGradoCh01LocationEvents,
     .miscBasedEvents = sGradoCh01MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh01EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh01EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh01EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh01Traps,
     .extraTrapsInHard = sGradoCh01Traps,

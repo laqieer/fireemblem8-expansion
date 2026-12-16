@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 332,
+  "segment_count": 333,
   "strings": {
     "UI-TITLE-CH-00": "帝国の葬儀[X]",
     "UI-TITLE-CH-02": "皇帝のいない帝国[X]",
@@ -135,6 +135,7 @@
     "UI-DESC-BOSS-CH02-DRUS": "皇誓軍に従う重甲の指揮官。[NL]議場の裁決壇を譲らず守り続ける。[X]",
     "UI-DESC-NPC-CH00-CORTEGE": "半年遅れの国葬で棺を運ぶ人々。[NL]静かに先帝と殿下を見送ろうとする。[X]",
     "UI-DESC-ENEMY-CH00-RAIDER": "先帝の軍旗にしがみつく仮面の兵。[NL]旧帝国の終わりを受け入れられない。[X]",
+    "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT": "[OpenFarLeft][LoadFace][FID_Duessel]よりによって、この戦で……[NL]命じる手が、先に力を失うとは……[A][NL2]アメリア、代わりに軍令を出せ。[....][NL]従う者は減るだろう。[A][NL2]それでも、止めてはならぬ。[A][OpenMidLeft][LoadFace][FID_Amelia]将軍！あたしが引き継ぎます。[....][NL]ここで、軍令は止めません。[A][X]",
     "UI-NAME-BOSS-CH01-GARR": "ガル[X]",
     "SCN-CH04-END-01.MID": "[OpenMidLeft][LoadFace][FID_Amelia]救えた人も、救えなかった人もいる。[....][NL]これが選択の重みなんだね。[A][X]",
     "SCN-CH04-RETREAT-NATASHA": "[OpenLeft][LoadFace][FID_Natasha]手当ては傷薬に任せて……[....][NL]歩ける人から先へ逃がして。[A][X]",

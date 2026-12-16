@@ -205,7 +205,8 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_2,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH02_RETREAT_DUESSEL,
+        .msg = 0,
+        .event = EventScr_GradoCh02_RetreatDuessel,
     },
     {
         .pid = GRADO_CHAR_DUESSEL,
@@ -376,6 +377,14 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .chapter = CHAPTER_L_2,
         .flag = EVFLAG_DEFEAT_BOSS,
         .msg = GRADO_MSG_SCN_CH02_BATTLE_DRUS_PART3,
+    },
+    {
+        .pid = GRADO_CHAR_BALDRIC,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = CHAPTER_L_3,
+        .flag = 0,
+        .msg = 0,
+        .event = EventScr_GradoCh03_BaldricWithdraw,
     },
     {
         .pid = GRADO_CHAR_BOSS_CH04_HAGEN,
