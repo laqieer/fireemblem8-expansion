@@ -13,6 +13,7 @@ from typing import Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 from scripts.localization.game_locales.parsers import parse_hash_indexed
 from scripts.localization.game_locales.width_contract import (
     _direct_talk_target_ids,
+    _extract_source_tactician_grids,
     classify_targets,
     load_width_registry,
 )
@@ -203,18 +204,23 @@ def _scalar_sets(texts: Iterable[str], *, expansion: bool = False) -> Set[int]:
     return scalars
 
 
-def _tactician_grid_strings(root: Path, locale: str) -> Tuple[Tuple[str, str], ...]:
+def _tactician_grid_strings(
+    root: Path,
+    locale: str,
+    *,
+    compiled_tactician_grids: Mapping[str, Sequence[Sequence[str]]] | None = None,
+) -> Tuple[Tuple[str, str], ...]:
     """Static locale input grids are system-font UI, not catalog messages."""
 
-    source = (root / "src/sio_tactician.c").read_text(encoding="utf-8")
-    prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
-    pattern = re.compile(
-        rf"static const char ({prefix}[A-Za-z0-9_]+)\[\]\s*=\s*"
-        r"((?:\s*\"[^\"]*\")+)\s*;"
-    )
-    grids = []
-    for name, literals in pattern.findall(source):
-        grids.append((name, "".join(re.findall(r'"([^"]*)"', literals))))
+    if compiled_tactician_grids is not None and locale in compiled_tactician_grids:
+        grids = [
+            (str(name), str(text))
+            for name, text in compiled_tactician_grids[locale]
+        ]
+    else:
+        source = (root / "src/sio_tactician.c").read_text(encoding="utf-8")
+        prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
+        grids = _extract_source_tactician_grids(source, (prefix,))
     if len(grids) != 2 or any(len(text) != 75 for _, text in grids):
         raise CjkFontError(f"{locale}: static tactician grid contract drifted")
     return tuple(grids)
@@ -420,7 +426,11 @@ def _runtime_catalog_usage(
     item_ids = renderer_observations["surface_targets"].get(
         "item_name_56", frozenset()
     )
-    tact_grids = _tactician_grid_strings(root, locale)
+    tact_grids = _tactician_grid_strings(
+        root,
+        locale,
+        compiled_tactician_grids=renderer_observations.get("tactician_grids"),
+    )
     for style in STYLES:
         subs = style_substitutions[style]
         if 0x20 in subs:

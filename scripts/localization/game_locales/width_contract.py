@@ -545,10 +545,117 @@ class SubstitutionBounds:
         return self.char_px
 
 
-_TACTICIAN_GRID_RE = re.compile(
-    r'static const char (sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
-    r'((?:\s*"[^"]*")+)[\s;]*'
+_C_COMMENT_OR_STRING_RE = re.compile(
+    r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/',
+    re.DOTALL,
 )
+_C_STRING_LITERAL_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_C_STRING_GROUP_RE = re.compile(
+    r'(?:"(?:[^"\\\n]|\\.)*"(?:\s*"(?:[^"\\\n]|\\.)*")*)'
+)
+_TACTICIAN_GRID_RE = re.compile(
+    r'(?:static\s+)?const\s+char\s+(sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
+    r'((?:\s*"(?:[^"\\\n]|\\.)*")+)[\s;]*'
+)
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_OCT_DIGITS = frozenset("01234567")
+_SIMPLE_C_ESCAPES: Mapping[str, int] = {
+    "a": 0x07,
+    "b": 0x08,
+    "f": 0x0C,
+    "n": 0x0A,
+    "r": 0x0D,
+    "t": 0x09,
+    "v": 0x0B,
+    "\\": 0x5C,
+    "'": 0x27,
+    '"': 0x22,
+    "?": 0x3F,
+}
+
+
+def _strip_c_comments_preserving_strings(source: str) -> str:
+    return _C_COMMENT_OR_STRING_RE.sub(
+        lambda m: m.group(0) if m.group(0)[0] in ('"', "'") else " ",
+        source,
+    )
+
+
+def _unescape_c_string_literal_bytes(raw_inner: str) -> bytes:
+    """Decode one C string literal body (without quotes) into its compiled UTF-8 byte sequence."""
+    buf = bytearray()
+    pos = 0
+    length = len(raw_inner)
+    while pos < length:
+        ch = raw_inner[pos]
+        if ch != "\\":
+            buf.extend(ch.encode("utf-8"))
+            pos += 1
+            continue
+        pos += 1
+        if pos >= length:
+            break
+        esc = raw_inner[pos]
+        simple_val = _SIMPLE_C_ESCAPES.get(esc)
+        if simple_val is not None:
+            buf.append(simple_val)
+            pos += 1
+        elif esc == "u" and pos + 5 <= length and all(
+            c in _HEX_DIGITS for c in raw_inner[pos + 1 : pos + 5]
+        ):
+            cp = int(raw_inner[pos + 1 : pos + 5], 16)
+            if not (0xD800 <= cp <= 0xDFFF):
+                buf.extend(chr(cp).encode("utf-8"))
+            pos += 5
+        elif esc == "U" and pos + 9 <= length and all(
+            c in _HEX_DIGITS for c in raw_inner[pos + 1 : pos + 9]
+        ):
+            cp = int(raw_inner[pos + 1 : pos + 9], 16)
+            if 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF):
+                buf.extend(chr(cp).encode("utf-8"))
+            pos += 9
+        elif esc == "x":
+            pos += 1
+            start = pos
+            while pos < length and raw_inner[pos] in _HEX_DIGITS:
+                pos += 1
+            if pos > start:
+                buf.append(int(raw_inner[start:pos], 16) & 0xFF)
+        elif esc in _OCT_DIGITS:
+            start = pos
+            while pos < length and pos - start < 3 and raw_inner[pos] in _OCT_DIGITS:
+                pos += 1
+            buf.append(int(raw_inner[start:pos], 8) & 0xFF)
+        else:
+            buf.extend(esc.encode("utf-8"))
+            pos += 1
+    return bytes(buf)
+
+
+def _decode_c_string_literals(literals_src: str, *, errors: str = "strict") -> str:
+    """Concatenate adjacent C string literals, truncate at first NUL, and decode UTF-8."""
+    raw = b"".join(
+        _unescape_c_string_literal_bytes(chunk)
+        for chunk in _C_STRING_LITERAL_RE.findall(literals_src)
+    )
+    nul_pos = raw.find(b"\x00")
+    if nul_pos >= 0:
+        raw = raw[:nul_pos]
+    return raw.decode("utf-8", errors=errors)
+
+
+def _extract_source_tactician_grids(
+    source: str,
+    prefixes: Sequence[str],
+) -> list[Tuple[str, str]]:
+    """Extract and C-unescape static CJK tactician grids from C source (standalone fallback)."""
+    cleaned = _strip_c_comments_preserving_strings(source)
+    grids: list[Tuple[str, str]] = []
+    for name, literals in _TACTICIAN_GRID_RE.findall(cleaned):
+        if not any(name.startswith(pref) for pref in prefixes):
+            continue
+        grids.append((name, _decode_c_string_literals(literals)))
+    return grids
 # include/bmio.h & src/bmio.c:TrySetTacticianName: sizeof(playerName) - 1 = 10 encoded bytes.
 _TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 6
@@ -602,26 +709,33 @@ def _split_cg_name_prefix(
 def _tactician_cjk_grid_scalars(
     repo_root: Path,
     cjk_locales: Iterable[str],
+    *,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
 ) -> Tuple[int, ...]:
-    """Read reachable CJK tactician grid scalars from src/sio_tactician.c for enabled CJK locales."""
+    """Read reachable CJK tactician grid scalars from compiled ELF data (or unescaped C source)."""
     cjk_sources = tuple(sorted({loc for loc in cjk_locales if loc in ("ja", "zh-Hans")}))
     if not cjk_sources:
         return ()
-    tact_path = repo_root / "src/sio_tactician.c"
-    if not tact_path.is_file():
-        return ()
-    source = tact_path.read_text(encoding="utf-8")
-    prefixes = tuple(
-        "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
-        for loc in cjk_sources
-    )
     scalars: set[int] = set()
-    for name, literals in _TACTICIAN_GRID_RE.findall(source):
-        if not any(name.startswith(pref) for pref in prefixes):
-            continue
-        for chunk in re.findall(r'"([^"]*)"', literals):
-            for ch in chunk:
-                scalars.add(ord(ch))
+    fallback_locales: list[str] = []
+    for loc in cjk_sources:
+        if compiled_tactician_grids is not None and loc in compiled_tactician_grids:
+            for _name, text in compiled_tactician_grids[loc]:
+                for ch in str(text):
+                    scalars.add(ord(ch))
+        else:
+            fallback_locales.append(loc)
+    if fallback_locales:
+        tact_path = repo_root / "src/sio_tactician.c"
+        if tact_path.is_file():
+            source = tact_path.read_text(encoding="utf-8")
+            prefixes = tuple(
+                "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
+                for loc in fallback_locales
+            )
+            for _name, text in _extract_source_tactician_grids(source, prefixes):
+                for ch in text:
+                    scalars.add(ord(ch))
     return tuple(sorted(scalars))
 
 
@@ -630,9 +744,12 @@ def _tactician_grid_scalars(
     locale: str,
     *,
     enabled_locales: Iterable[str] | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
 ) -> Tuple[int, ...]:
     if locale not in ("ja", "zh-Hans"):
-        return tuple(range(0x20, 0x7F))
+        return _tactician_ascii_scalars(
+            repo_root, compiled_tactician_grids=compiled_tactician_grids
+        )
     # In multi-locale CJK builds, gPlaySt.playerName persists across runtime locale
     # switches, so any enabled CJK locale's name-entry grid is a reachable [Tact] input.
     cjk_sources = (
@@ -640,7 +757,9 @@ def _tactician_grid_scalars(
         if enabled_locales is not None
         else (locale,)
     )
-    return _tactician_cjk_grid_scalars(repo_root, cjk_sources)
+    return _tactician_cjk_grid_scalars(
+        repo_root, cjk_sources, compiled_tactician_grids=compiled_tactician_grids
+    )
 
 
 _DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
@@ -649,14 +768,26 @@ _DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
 )
 
 
-def _tactician_ascii_scalars(repo_root: Path) -> Tuple[int, ...]:
+def _tactician_ascii_scalars(
+    repo_root: Path,
+    *,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
+) -> Tuple[int, ...]:
     """Read the permitted ASCII tactician name-entry characters independently of font coverage."""
+    if compiled_tactician_grids is not None and "ascii" in compiled_tactician_grids:
+        scalars = {
+            ord(ch)
+            for literal in compiled_tactician_grids["ascii"]
+            for ch in str(literal)
+            if 0x20 <= ord(ch) < 0x7F
+        }
+        return tuple(sorted(scalars))
     src_path = repo_root / "src/sio_tactician.c"
     if not src_path.is_file():
         return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
-    text = src_path.read_text(encoding="utf-8")
+    text = _strip_c_comments_preserving_strings(src_path.read_text(encoding="utf-8"))
     match = re.search(
-        r"const struct TacticianTextConf gTacticianTextConf\[\]\s*=\s*\{(.*?)\n\};",
+        r"const\s+struct\s+TacticianTextConf\s+gTacticianTextConf\[\s*\]\s*=\s*\{(.*?)\n\};",
         text,
         re.DOTALL,
     )
@@ -664,8 +795,8 @@ def _tactician_ascii_scalars(repo_root: Path) -> Tuple[int, ...]:
         return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
     scalars = {
         ord(ch)
-        for literal in re.findall(r'"([^"]*)"', match.group(1))
-        for ch in literal
+        for group in _C_STRING_GROUP_RE.findall(match.group(1))
+        for ch in _decode_c_string_literals(group, errors="replace")
         if 0x20 <= ord(ch) < 0x7F
     }
     return tuple(sorted(scalars)) if scalars else _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
@@ -680,6 +811,7 @@ def compute_substitution_bounds(
     item_name_ids: Iterable[int] = (),
     enabled_locales: Iterable[str] | None = None,
     renderer: TextRenderer | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
 ) -> SubstitutionBounds:
     """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
     # SetTalkNumber(int) accepts negative values and NumberToStringAscii prepends '-' (4925751604).
@@ -692,7 +824,9 @@ def compute_substitution_bounds(
 
     # Permitted replacement scalars must NEVER be filtered by font coverage so
     # _substitution_advance fails loudly whenever a selected font lacks a permitted glyph.
-    permitted_ascii_tact = _tactician_ascii_scalars(repo_root)
+    permitted_ascii_tact = _tactician_ascii_scalars(
+        repo_root, compiled_tactician_grids=compiled_tactician_grids
+    )
     max_ascii_tact = max(
         (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
         default=0,
@@ -703,10 +837,15 @@ def compute_substitution_bounds(
         else {metrics.locale}
     )
     own_tact_grid = _tactician_grid_scalars(
-        repo_root, metrics.locale, enabled_locales=(metrics.locale,)
+        repo_root,
+        metrics.locale,
+        enabled_locales=(metrics.locale,),
+        compiled_tactician_grids=compiled_tactician_grids,
     )
     own_tact_set = set(own_tact_grid)
-    reachable_cjk_grid = _tactician_cjk_grid_scalars(repo_root, enabled_set)
+    reachable_cjk_grid = _tactician_cjk_grid_scalars(
+        repo_root, enabled_set, compiled_tactician_grids=compiled_tactician_grids
+    )
     extra_fallback_scalars: set[int] = set()
 
     def _en_byte_width(byte_val: int) -> int:
@@ -3726,6 +3865,7 @@ def apply_width_contract(
     compiled_ending_title_targets: Iterable[int] | None = None,
     compiled_ending_body_targets: Iterable[int] | None = None,
     compiled_helpbox_max_lines: Mapping[int, int] | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
     character_name_targets: Iterable[int] | None = None,
@@ -3817,6 +3957,7 @@ def apply_width_contract(
             character_name_ids=char_ids,
             item_name_ids=item_ids,
             enabled_locales=enabled_locales,
+            compiled_tactician_grids=compiled_tactician_grids,
         )
         for style in ("system", "talk")
     }
@@ -3892,6 +4033,7 @@ def apply_width_contract(
                 character_name_ids=char_ids,
                 item_name_ids=item_ids,
                 enabled_locales=enabled_locales,
+                compiled_tactician_grids=compiled_tactician_grids,
             )
             for style in ("system", "talk")
         }

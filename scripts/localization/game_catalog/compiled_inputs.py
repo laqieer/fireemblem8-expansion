@@ -75,7 +75,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 66
+OBSERVATION_SCHEMA_VERSION = 67
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -2456,6 +2456,207 @@ def _parse_elf32(
                     rmap[r_off] = (sym_idx, "", 0, 0, 0)
 
     return sections, relocs, symbols, debug_info_shndx, reloc_types
+
+
+_TACTICIAN_PROVIDER_FUNCTIONS: frozenset[str] = frozenset((
+    "Tactician_InitScreen",
+    "TacticianTryAppendChar",
+    "Tactician_DrawCharGrid",
+    "Tactician_MapNameToConfIndices",
+    "GetTacticianTextConf",
+))
+
+
+def _read_elf_cstr_at(
+    sections: Sequence[Mapping[str, Any]],
+    shndx: int,
+    offset: int,
+    max_size: int | None = None,
+) -> bytes | None:
+    if not (0 < shndx < len(sections)):
+        return None
+    sec = sections[shndx]
+    if sec["type"] not in (1, 8) or not (sec["flags"] & 0x2) or (sec["flags"] & 0x4):
+        return None
+    data = sec["data"]
+    if not (0 <= offset < len(data)):
+        return None
+    limit = len(data) if max_size is None else min(len(data), offset + max_size)
+    end = data.find(b"\x00", offset, limit)
+    if end < 0:
+        end = limit
+    return data[offset:end]
+
+
+def _resolve_elf_reloc_cstr(
+    sections: Sequence[Mapping[str, Any]],
+    relocs: Mapping[int, Mapping[int, tuple[int, str, int, int, int]]],
+    sec_idx: int,
+    r_off: int,
+) -> bytes | None:
+    sec_rmap = relocs.get(sec_idx, {})
+    if r_off not in sec_rmap:
+        return None
+    _r_sym_idx, _r_sym_name, r_sym_type, r_sym_shndx, r_sym_val = sec_rmap[r_off]
+    src_data = sections[sec_idx]["data"]
+    if r_off + 4 > len(src_data):
+        return None
+    (addend,) = struct.unpack_from("<i", src_data, r_off)
+    if r_sym_type == 3:  # STT_SECTION
+        target_off = addend
+    elif r_sym_type in (0, 1) and 0 < r_sym_shndx < len(sections):
+        target_off = r_sym_val + addend
+    else:
+        return None
+    return _read_elf_cstr_at(sections, r_sym_shndx, target_off)
+
+
+def _tactician_conf_layout(dies: Mapping[int, dict[str, Any]]) -> tuple[int, int, int]:
+    """Return (entry_size, str_offset, str_byte_size) for gTacticianTextConf from DWARF."""
+    struct_die: dict[str, Any] | None = None
+    for die in dies.values():
+        if die["tag"] == "DW_TAG_variable" and _die_name(dies, die) == "gTacticianTextConf":
+            udie, _ = _unwrap_type(dies, _die_type_ref(dies, die))
+            if udie is not None and udie["tag"] == "DW_TAG_array_type":
+                edie, _ = _unwrap_type(dies, _die_ref(udie, "DW_AT_type"))
+                if edie is not None and edie["tag"] == "DW_TAG_structure_type":
+                    struct_die = edie
+                    break
+    if struct_die is None:
+        for die in dies.values():
+            if die["tag"] == "DW_TAG_structure_type" and _die_name(dies, die) == "TacticianTextConf":
+                struct_die = die
+                break
+    if struct_die is not None:
+        entry_size = _parse_dwarf_int(struct_die["attrs"].get("DW_AT_byte_size", ""))
+        if entry_size and entry_size > 0:
+            for c_off in struct_die.get("children", ()):
+                cd = dies.get(c_off)
+                if cd and cd["tag"] == "DW_TAG_member" and _die_name(dies, cd) == "str":
+                    str_off = _parse_dwarf_int(cd["attrs"].get("DW_AT_data_member_location", ""))
+                    str_sz = _type_byte_size(dies, _die_type_ref(dies, cd))
+                    if str_off is not None and str_sz is not None and str_sz > 0:
+                        return entry_size, str_off, str_sz
+    return 64, 0, 48
+
+
+def _extract_elf_tactician_grids(
+    *,
+    sections: Sequence[Mapping[str, Any]],
+    relocs: Mapping[int, Mapping[int, tuple[int, str, int, int, int]]],
+    symbols: Sequence[Mapping[str, Any]],
+    dies: Mapping[int, dict[str, Any]],
+    elf_by_exact_name: Mapping[str, Mapping[str, Any]],
+    logical_source: str,
+    selected_source: str,
+    defined_functions: set[str],
+) -> dict[str, Any]:
+    """Extract compiled ELF tactician grid strings (`sTacticianGrid*`, `gTacticianTextConf`)."""
+    result: dict[str, Any] = {}
+    seen_grid_syms: dict[str, Mapping[str, Any]] = {}
+    grid_order: list[str] = []
+    for sym in symbols:
+        sname = sym["name"]
+        if not sname or sname.startswith("$"):
+            continue
+        if not (sname.startswith("sTacticianGridJa") or sname.startswith("sTacticianGridZhHans")):
+            continue
+        if sym["type"] not in (0, 1) or sym["size"] <= 0:
+            continue
+        shndx = sym["shndx"]
+        if not (0 < shndx < len(sections)):
+            continue
+        sec = sections[shndx]
+        if sec["type"] not in (1, 8) or not (sec["flags"] & 0x2) or (sec["flags"] & 0x4):
+            continue
+        prev = seen_grid_syms.get(sname)
+        if prev is None:
+            grid_order.append(sname)
+            seen_grid_syms[sname] = sym
+        elif sym["type"] == 1 and prev["type"] != 1:
+            seen_grid_syms[sname] = sym
+
+    ja_grids: list[list[str]] = []
+    zh_grids: list[list[str]] = []
+    for sname in grid_order:
+        sym = seen_grid_syms[sname]
+        shndx = sym["shndx"]
+        val = sym["value"]
+        size = sym["size"]
+        sec_rmap = relocs.get(shndx, {})
+        sym_relocs = sorted(r_off for r_off in sec_rmap if val <= r_off < val + size)
+        if sym_relocs and size % 4 == 0:
+            parts: list[bytes] = []
+            for r_off in sym_relocs:
+                if (r_off - val) % 4 != 0:
+                    continue
+                chunk = _resolve_elf_reloc_cstr(sections, relocs, shndx, r_off)
+                if chunk is None:
+                    raise CompiledInputError(
+                        f"{selected_source}: unresolved string relocation in {sname}"
+                    )
+                parts.append(chunk)
+            raw_bytes = b"".join(parts)
+        else:
+            raw_bytes = _read_elf_cstr_at(sections, shndx, val, size)
+            if raw_bytes is None:
+                continue
+        try:
+            decoded = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise CompiledInputError(
+                f"{selected_source}: {sname} contains invalid UTF-8 bytes in compiled ELF: {error}"
+            ) from error
+        if sname.startswith("sTacticianGridJa"):
+            ja_grids.append([sname, decoded])
+        else:
+            zh_grids.append([sname, decoded])
+
+    if ja_grids:
+        result["ja"] = ja_grids
+    if zh_grids:
+        result["zh-Hans"] = zh_grids
+
+    conf_sym = elf_by_exact_name.get("gTacticianTextConf")
+    if conf_sym is not None and 0 < conf_sym["shndx"] < len(sections):
+        conf_shndx = conf_sym["shndx"]
+        conf_sec = sections[conf_shndx]
+        if (
+            conf_sec["type"] in (1, 8)
+            and (conf_sec["flags"] & 0x2)
+            and not (conf_sec["flags"] & 0x4)
+        ):
+            entry_size, str_offset, str_byte_size = _tactician_conf_layout(dies)
+            conf_val = conf_sym["value"]
+            conf_end = conf_val + conf_sym["size"]
+            conf_rmap = relocs.get(conf_shndx, {})
+            ascii_strings: set[str] = set()
+            for r_off in sorted(conf_rmap):
+                if not (conf_val <= r_off < conf_end):
+                    continue
+                in_entry = (r_off - conf_val) % entry_size
+                if not (
+                    str_offset <= in_entry < str_offset + str_byte_size
+                    and (in_entry - str_offset) % 4 == 0
+                ):
+                    continue
+                raw_bytes = _resolve_elf_reloc_cstr(sections, relocs, conf_shndx, r_off)
+                if raw_bytes is None:
+                    raise CompiledInputError(
+                        f"{selected_source}: unresolved string relocation in "
+                        f"gTacticianTextConf at offset {r_off - conf_val}"
+                    )
+                decoded = raw_bytes.decode("utf-8", errors="replace")
+                if decoded:
+                    ascii_strings.add(decoded)
+            result["ascii"] = sorted(ascii_strings)
+
+    if logical_source == "src/sio_tactician.c" or bool(
+        defined_functions & _TACTICIAN_PROVIDER_FUNCTIONS
+    ):
+        result["provider"] = True
+
+    return result
 
 
 def _parse_dwarf_int(raw: str) -> int | None:
@@ -17187,6 +17388,7 @@ _STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
     "external_call_event_roots": list,
     "local_non_call_referenced_events": list,
     "external_non_call_referenced_events": list,
+    "tactician_grids": dict,
 }
 _STEP2_OBSERVATION_KEYS: frozenset[str] = frozenset(_STEP2_OBSERVATION_KEY_TYPES)
 
@@ -18664,6 +18866,16 @@ def observe_compile_unit(
             and gname not in _data_escaped_any
             and vals
         }
+        tactician_grids = _extract_elf_tactician_grids(
+            sections=sections,
+            relocs=relocs,
+            symbols=symbols,
+            dies=dies,
+            elf_by_exact_name=elf_by_exact_name,
+            logical_source=unit["logical_source"],
+            selected_source=unit["selected_source"],
+            defined_functions=defined_functions,
+        )
 
     step2_computed: dict[str, Any] = {
         "direct_calls": direct_calls,
@@ -18740,6 +18952,7 @@ def observe_compile_unit(
         "external_call_event_roots": external_call_event_roots,
         "local_non_call_referenced_events": sorted(local_non_call_referenced_events),
         "external_non_call_referenced_events": sorted(external_non_call_referenced_events),
+        "tactician_grids": tactician_grids,
     }
     if cache_dir is not None and cache_key is not None:
         _store_step2_cache(cache_dir, cache_key, step2_computed)
@@ -23176,6 +23389,58 @@ def extract_renderer_observations(
                     f"{rsurface} allocation ({alloc_px}px)"
                 )
 
+    tact_ja: list[tuple[str, str]] = []
+    tact_zh: list[tuple[str, str]] = []
+    tact_ascii: list[str] | None = None
+    saw_tactician_provider = False
+    _tact_ext_entry_syms = (
+        "gTacticianTextConf",
+        "GetTacticianTextConf",
+        "Tactician_InitScreen",
+        "TacticianTryAppendChar",
+        "Tactician_DrawCharGrid",
+        "Tactician_MapNameToConfIndices",
+    )
+    if "gTacticianTextConf" in elf.elf_sym_ambiguous:
+        raise CompiledInputError(elf.elf_sym_ambiguous["gTacticianTextConf"])
+    conf_winner = elf.elf_sym_winner.get("gTacticianTextConf")
+    for oi, obs in enumerate(observations):
+        tg = obs.get("tactician_grids")
+        if not isinstance(tg, Mapping) or not tg:
+            continue
+        obs_bindings = obs.get("global_symbol_bindings", {})
+        unit_tact_ext = [s for s in _tact_ext_entry_syms if s in obs_bindings]
+        unit_overridden = bool(unit_tact_ext) and all(
+            (w := elf.elf_sym_winner.get(s)) is not None and w[0] != oi
+            for s in unit_tact_ext
+        )
+        if not unit_overridden and tg.get("provider"):
+            saw_tactician_provider = True
+        if "ascii" in tg:
+            if conf_winner is None or conf_winner[0] == oi:
+                tact_ascii = [str(s) for s in tg["ascii"]]
+        for loc_key, bucket in (("ja", tact_ja), ("zh-Hans", tact_zh)):
+            for item in tg.get(loc_key, ()):
+                if not isinstance(item, (list, tuple)) or len(item) != 2:
+                    continue
+                gsym, gtext = str(item[0]), str(item[1])
+                if gsym in obs_bindings:
+                    if gsym in elf.elf_sym_ambiguous:
+                        raise CompiledInputError(elf.elf_sym_ambiguous[gsym])
+                    gw = elf.elf_sym_winner.get(gsym)
+                    if gw is not None and gw[0] != oi:
+                        continue
+                elif unit_overridden:
+                    continue
+                bucket.append((gsym, gtext))
+    tactician_grids_out: dict[str, Any] = {}
+    if tact_ja or saw_tactician_provider:
+        tactician_grids_out["ja"] = tuple(tact_ja)
+    if tact_zh or saw_tactician_provider:
+        tactician_grids_out["zh-Hans"] = tuple(tact_zh)
+    if tact_ascii is not None:
+        tactician_grids_out["ascii"] = tuple(tact_ascii)
+
     return {
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "surface_allocations": surface_allocations,
@@ -23252,6 +23517,7 @@ def extract_renderer_observations(
         "direct_cg_auto_size": frozenset(direct_cg_auto_size),
         "direct_cg_heights": dict(sorted(direct_cg_heights.items())),
         "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
+        "tactician_grids": tactician_grids_out,
     }
 
 

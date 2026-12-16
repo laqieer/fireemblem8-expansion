@@ -1236,6 +1236,107 @@ class CjkFontTests(unittest.TestCase):
             self.assertIn(ord("鶴"), set(loc_inv["locale_glyphs"]["ja"]["system"]))
             self.assertIn(ord("鹤"), set(loc_inv["locale_glyphs"]["zh-Hans"]["system"]))
 
+    def test_compiled_tactician_grids_handle_escaped_literals_and_replacement_provider(self):
+        """PR #531 Review 6370852425 (4945599297): inventory derives tactician grid glyphs
+        from compiled ELF .rodata (including escaped literals and replacement providers)."""
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled CJK inventory observation")
+
+        from scripts.fonttools.cjk.inventory import (
+            _tactician_grid_strings,
+            collect_inventory,
+        )
+        from scripts.localization.game_catalog.tests.test_renderer_qualification import (
+            _write_minimal_fixture,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".tact_grid_inv_", dir=self.SCRATCH) as tmp:
+            work = Path(tmp)
+            fix = _write_minimal_fixture(
+                work / "fix",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "[Tact][X]")],
+                ja_texts=["あ", "[CTRL:0080][CTRL:0020]"],
+            )
+            fix["zh_indexed"].write_text(
+                "#0x0000\n啊\n#0x0001\n[CTRL:0080][CTRL:0020]\n", encoding="utf-8"
+            )
+
+            # Build 2 x 75-char grids per locale using escaped UCN + hex + octal literals
+            # and replacement characters ('龍' U+9F8D for JA, '龙' U+9F99 for zh-Hans) absent
+            # from the stock src/sio_tactician.c grids.
+            ja_pad = "う" * 72
+            zh_pad = "我" * 72
+            repl_src = work / "repl_sio_tactician.c"
+            repl_src.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                "void StartTalkMsg(int x, int y, int msg);\n"
+                f'static const char sTacticianGridJaHiragana[] = "\\u3042\\xE3\\x81\\x84\\u9F8D{ja_pad}";\n'
+                f'static const char sTacticianGridJaKatakana[] = "\\343\\202\\242" "{"イ" * 74}";\n'
+                f'static const char sTacticianGridZhHansFrequent[] = "\\u7684\\xE6\\x98\\xAF\\u9F99{zh_pad}";\n'
+                f'static const char sTacticianGridZhHansExtended[] = "{"力" * 75}";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "void CallTactTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="utf-8",
+            )
+            ctx_path = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=repl_src,
+                        object_path=work / "repl_sio_tactician.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            overrides = {
+                "english_texts_path": fix["texts"],
+                "english_definitions_path": fix["defs"],
+                "ja_indexed_path": fix["ja_indexed"],
+                "ja_raw_path": fix["ja_raw"],
+                "zh_indexed_path": fix["zh_indexed"],
+                "zh_raw_path": fix["zh_raw"],
+                "mapping_path": fix["mapping"],
+                "target_header_path": fix["header"],
+                "authored_paths": {},
+                "ja_raw_expected_repository": None,
+                "ja_raw_expected_revision": None,
+            }
+            inv = collect_inventory(
+                ROOT,
+                compile_context_path=ctx_path,
+                observations_dir=work / "obs",
+                catalog_overrides=overrides,
+            )
+            for style in ("system", "talk"):
+                ja_set = set(inv["locale_glyphs"]["ja"][style])
+                zh_set = set(inv["locale_glyphs"]["zh-Hans"][style])
+                self.assertIn(ord("あ"), ja_set, style)
+                self.assertIn(ord("い"), ja_set, style)
+                self.assertIn(ord("ア"), ja_set, style)
+                self.assertIn(ord("龍"), ja_set, style)
+                self.assertIn(ord("龙"), zh_set, style)
+
+            # Standalone source fallback also unescapes escaped literals to exact 75-char grids.
+            fake_root = work / "fake_root"
+            (fake_root / "src").mkdir(parents=True)
+            shutil.copy2(repl_src, fake_root / "src/sio_tactician.c")
+            ja_fb = _tactician_grid_strings(fake_root, "ja")
+            self.assertEqual(len(ja_fb), 2)
+            self.assertEqual(len(ja_fb[0][1]), 75)
+            self.assertTrue(ja_fb[0][1].startswith("あい龍"))
+            self.assertTrue(ja_fb[1][1].startswith("アイ"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,6 +87,7 @@ from .english_source import (
     validate_english_source_header,
 )
 from .compiled_inputs import (
+    _helpbox_rows_for_item_attributes,
     load_valid_portrait_ids,
     validate_compiled_references,
 )
@@ -1499,6 +1500,51 @@ def _resolve_description_target_ids(
     return frozenset(found)
 
 
+def _merge_schema_item_helpbox_max_lines(
+    repo_root: Path,
+    *,
+    target_count: int,
+    schema_inputs: SchemaInputs | None,
+    compiled_helpbox_max_lines: Mapping[int, int] | None,
+) -> Dict[int, int] | None:
+    """Merge schema-sourced item HelpBox description row limits with compiled observations."""
+    if schema_inputs is None or "items" not in schema_inputs.sources:
+        return (
+            dict(compiled_helpbox_max_lines)
+            if compiled_helpbox_max_lines is not None
+            else None
+        )
+    schema_items = schema_inputs.resolve("items")
+    item_src = Path(schema_inputs.source(schema_items))
+    if not item_src.is_absolute():
+        item_src = repo_root / item_src
+    try:
+        item_records = schema_items.load_records(str(item_src))
+    except GeneratedDataError as error:
+        raise GameCatalogError(str(error)) from error
+    hb_merged = dict(compiled_helpbox_max_lines or {})
+    for rec in item_records:
+        did = rec.desc_text_id
+        if not (0 <= did < target_count):
+            continue
+        raw_attrs = getattr(rec, "attributes", ())
+        if isinstance(raw_attrs, int) and not isinstance(raw_attrs, bool):
+            cap = _helpbox_rows_for_item_attributes(raw_attrs)
+        else:
+            aset = set(raw_attrs or ())
+            if "IA_LOCK_3" in aset:
+                cap = 3
+            elif "IA_WEAPON" in aset:
+                cap = 1
+            elif "IA_STAFF" in aset:
+                cap = 2
+            else:
+                cap = 3
+        prev = hb_merged.get(did)
+        hb_merged[did] = cap if prev is None else min(prev, cap)
+    return hb_merged
+
+
 def _canonical_json_sha256(obj: Any) -> str:
     return _sha256_bytes(
         json.dumps(
@@ -2013,48 +2059,21 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
-        compiled_helpbox_max_lines = (
-            dict(renderer_observations["helpbox_max_lines"])
+        compiled_helpbox_max_lines = _merge_schema_item_helpbox_max_lines(
+            repo_root,
+            target_count=target_count,
+            schema_inputs=schema_inputs,
+            compiled_helpbox_max_lines=(
+                renderer_observations["helpbox_max_lines"]
+                if renderer_observations is not None
+                else None
+            ),
+        )
+        compiled_tactician_grids = (
+            renderer_observations.get("tactician_grids")
             if renderer_observations is not None
             else None
         )
-        if schema_inputs is not None and "items" in schema_inputs.sources:
-            schema_items = schema_inputs.resolve("items")
-            item_src = Path(schema_inputs.source(schema_items))
-            if not item_src.is_absolute():
-                item_src = repo_root / item_src
-            try:
-                item_records = schema_items.load_records(str(item_src))
-            except GeneratedDataError as error:
-                raise GameCatalogError(str(error)) from error
-            hb_merged = dict(compiled_helpbox_max_lines or {})
-            for rec in item_records:
-                did = rec.desc_text_id
-                if not (0 <= did < target_count):
-                    continue
-                raw_attrs = getattr(rec, "attributes", ())
-                if isinstance(raw_attrs, int):
-                    if raw_attrs & 0x00004000:  # IA_LOCK_3
-                        cap = 3
-                    elif raw_attrs & 0x00000001:  # IA_WEAPON
-                        cap = 1
-                    elif raw_attrs & 0x00000004:  # IA_STAFF
-                        cap = 2
-                    else:
-                        cap = 3
-                else:
-                    aset = set(raw_attrs or ())
-                    if "IA_LOCK_3" in aset:
-                        cap = 3
-                    elif "IA_WEAPON" in aset:
-                        cap = 1
-                    elif "IA_STAFF" in aset:
-                        cap = 2
-                    else:
-                        cap = 3
-                prev = hb_merged.get(did)
-                hb_merged[did] = cap if prev is None else min(prev, cap)
-            compiled_helpbox_max_lines = hb_merged
         width_char_targets = surface_target_ids.get("character_name_40", ())
         width_item_targets = surface_target_ids.get("item_name_56", ())
         all_active_locales = ("en", *enabled_locales)
@@ -2088,6 +2107,7 @@ def build_game_catalog(
             compiled_ending_title_targets=compiled_ending_title_targets,
             compiled_ending_body_targets=compiled_ending_body_targets,
             compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+            compiled_tactician_grids=compiled_tactician_grids,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
             character_name_targets=width_char_targets,
@@ -2131,6 +2151,7 @@ def build_game_catalog(
                 compiled_ending_title_targets=compiled_ending_title_targets,
                 compiled_ending_body_targets=compiled_ending_body_targets,
                 compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+                compiled_tactician_grids=compiled_tactician_grids,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
                 character_name_targets=width_char_targets,
@@ -2738,8 +2759,18 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
-            compiled_helpbox_max_lines=(
-                renderer_observations["helpbox_max_lines"]
+            compiled_helpbox_max_lines=_merge_schema_item_helpbox_max_lines(
+                repo_root,
+                target_count=target_count,
+                schema_inputs=schema_inputs,
+                compiled_helpbox_max_lines=(
+                    renderer_observations["helpbox_max_lines"]
+                    if renderer_observations is not None
+                    else None
+                ),
+            ),
+            compiled_tactician_grids=(
+                renderer_observations.get("tactician_grids")
                 if renderer_observations is not None
                 else None
             ),

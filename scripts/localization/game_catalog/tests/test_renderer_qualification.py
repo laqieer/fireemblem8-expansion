@@ -10708,6 +10708,600 @@ class RendererQualificationTests(unittest.TestCase):
                     bctx, target_count=2, return_renderer_observations=True
                 )
 
+    def test_review_6370852425_schema_ia_lock3_and_compiled_tactician_grids(self):
+        """PR #531 Review 6370852425 (4945599209 & 4945599297):
+        - Schema numeric IA_LOCK_3 (0x0401 -> 3 rows) vs IA_NEGATE_FLYING (0x4001 -> 1 row).
+        - Compiled ELF tactician grids handle escaped literals (\\u3042, \\xE3\\x81\\x82, octal,
+          adjacent concatenation), replacement providers, weak overrides, and source fallback.
+        """
+        from types import SimpleNamespace
+        from scripts.localization.game_catalog.build import (
+            _merge_schema_item_helpbox_max_lines,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            _tactician_ascii_scalars,
+            _tactician_cjk_grid_scalars,
+            compute_substitution_bounds,
+            validate_payload_width,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+
+            # --- Finding 1 (4945599209): Numeric IA_LOCK_3 (0x0401) vs IA_NEGATE_FLYING (0x4001) ---
+            fake_items_src = work / "items.json"
+            fake_items_src.write_text("{}", encoding="ascii")
+
+            class _FakeSchema:
+                def __init__(self, recs):
+                    self._recs = recs
+
+                def load_records(self, _path):
+                    return self._recs
+
+            class _FakeInputs:
+                def __init__(self, mapping):
+                    self.sources = mapping
+                    self.message_header = None
+
+                def resolve(self, table):
+                    return self.sources[table]
+
+                def source(self, _schema):
+                    return str(fake_items_src)
+
+            numeric_item_inputs = _FakeInputs({
+                "items": _FakeSchema([
+                    # 0x4001 = IA_WEAPON | IA_NEGATE_FLYING -> 1 HelpBox description row
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=1, use_desc_text_id=0, attributes=0x4001,
+                    ),
+                    # 0x0401 = IA_WEAPON | IA_LOCK_3 -> 3 HelpBox description rows
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=2, use_desc_text_id=0, attributes=0x0401,
+                    ),
+                    # 0x0004 = IA_STAFF -> 2 HelpBox description rows
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=3, use_desc_text_id=0, attributes=0x0004,
+                    ),
+                ]),
+            })
+            self.assertEqual(
+                _merge_schema_item_helpbox_max_lines(
+                    ROOT,
+                    target_count=4,
+                    schema_inputs=numeric_item_inputs,
+                    compiled_helpbox_max_lines=None,
+                ),
+                {1: 1, 2: 3, 3: 2},
+            )
+
+            ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+            ja_base = {ord("あ"): 8, ord("い"): 8, ord("う"): 8, ord("漢"): 16}
+            schema_fonts = {
+                "ascii": {"system": ascii_6, "talk": ascii_6},
+                "localized": {"ja": {"system": ja_base, "talk": ja_base}},
+                "inputs": {"source": "test"},
+            }
+
+            def _run_schema_builds(name: str, desc1: str, desc2: str, desc3: str):
+                def _to_ja(s: str) -> str:
+                    return s.replace("[NL]", "[CTRL:0001]").replace("[X]", "")
+
+                fix = _write_minimal_fixture(
+                    work / f"hb_{name}",
+                    en_texts=[
+                        ("MSG_000", "[X]"),
+                        ("MSG_001", desc1),
+                        ("MSG_002", desc2),
+                        ("MSG_003", desc3),
+                    ],
+                    ja_texts=["あ", _to_ja(desc1), _to_ja(desc2), _to_ja(desc3)],
+                )
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    ja_indexed_path=fix["ja_indexed"],
+                    ja_raw_path=fix["ja_raw"],
+                    zh_indexed_path=fix["zh_indexed"],
+                    zh_raw_path=fix["zh_raw"],
+                    mapping_path=fix["mapping"],
+                    eu_mapping_path=fix["eu_mapping"],
+                    target_header_path=fix["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix["aliases"],
+                    event_root_path=fix["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+                admit_english_catalog(
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    target_header_path=fix["header"],
+                    fixed_width_aliases_path=fix["aliases"],
+                    event_root_path=fix["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # Valid: 0x4001 gets 1 row, 0x0401 gets 3 rows, 0x0004 gets 2 rows.
+            _run_schema_builds(
+                "ok",
+                "W1[X]",
+                "M1[NL]M2[NL]M3[X]",
+                "S1[NL]S2[X]",
+            )
+
+            # 0x4001 (IA_WEAPON | IA_NEGATE_FLYING) MUST reject 2 rows in both paths!
+            fix_bad1 = _write_minimal_fixture(
+                work / "hb_bad1",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "W1[NL]W2[X]"),
+                    ("MSG_002", "M1[NL]M2[NL]M3[X]"),
+                    ("MSG_003", "S1[NL]S2[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "W1[CTRL:0001]W2",
+                    "M1[CTRL:0001]M2[CTRL:0001]M3",
+                    "S1[CTRL:0001]S2",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0001.*exceeding 1-row capacity"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad1["texts"],
+                    english_definitions_path=fix_bad1["defs"],
+                    ja_indexed_path=fix_bad1["ja_indexed"],
+                    ja_raw_path=fix_bad1["ja_raw"],
+                    zh_indexed_path=fix_bad1["zh_indexed"],
+                    zh_raw_path=fix_bad1["zh_raw"],
+                    mapping_path=fix_bad1["mapping"],
+                    eu_mapping_path=fix_bad1["eu_mapping"],
+                    target_header_path=fix_bad1["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad1["aliases"],
+                    event_root_path=fix_bad1["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0001.*exceeding 1-row capacity"
+            ):
+                admit_english_catalog(
+                    english_texts_path=fix_bad1["texts"],
+                    english_definitions_path=fix_bad1["defs"],
+                    target_header_path=fix_bad1["header"],
+                    fixed_width_aliases_path=fix_bad1["aliases"],
+                    event_root_path=fix_bad1["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # 0x0401 (IA_WEAPON | IA_LOCK_3) allows 3 rows and rejects 4 rows!
+            fix_bad2 = _write_minimal_fixture(
+                work / "hb_bad2",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "W1[X]"),
+                    ("MSG_002", "M1[NL]M2[NL]M3[NL]M4[X]"),
+                    ("MSG_003", "S1[NL]S2[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "W1",
+                    "M1[CTRL:0001]M2[CTRL:0001]M3[CTRL:0001]M4",
+                    "S1[CTRL:0001]S2",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0002.*exceeding 3-row capacity"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad2["texts"],
+                    english_definitions_path=fix_bad2["defs"],
+                    ja_indexed_path=fix_bad2["ja_indexed"],
+                    ja_raw_path=fix_bad2["ja_raw"],
+                    zh_indexed_path=fix_bad2["zh_indexed"],
+                    zh_raw_path=fix_bad2["zh_raw"],
+                    mapping_path=fix_bad2["mapping"],
+                    eu_mapping_path=fix_bad2["eu_mapping"],
+                    target_header_path=fix_bad2["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad2["aliases"],
+                    event_root_path=fix_bad2["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # --- Finding 2 (4945599297): Compiled ELF tactician grids & escaped equivalence ---
+            raw_tact = work / "raw_tact.c"
+            raw_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaOne[] = "あいう";\n'
+                'static const char sTacticianGridZhHansOne[] = "的是";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "A", "B", "!", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            esc_tact = work / "esc_tact.c"
+            esc_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaOne[] = "\\u3042\\xE3\\x81\\x84" "\\343\\201\\206";\n'
+                'static const char sTacticianGridZhHansOne[] = "\\U00007684\\xE6\\x98\\xAF";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\102", "\\x21", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            raw_ctx = _write_context(
+                work / "raw_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=raw_tact,
+                        object_path=work / "raw_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            esc_ctx = _write_context(
+                work / "esc_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=esc_tact,
+                        object_path=work / "esc_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs_raw = validate_compiled_references(
+                raw_ctx, target_count=3, return_renderer_observations=True
+            )
+            _, _, robs_esc = validate_compiled_references(
+                esc_ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_esc["tactician_grids"], robs_raw["tactician_grids"])
+            self.assertEqual(
+                robs_esc["tactician_grids"]["ja"],
+                (("sTacticianGridJaOne", "あいう"),),
+            )
+            self.assertEqual(
+                robs_esc["tactician_grids"]["zh-Hans"],
+                (("sTacticianGridZhHansOne", "的是"),),
+            )
+            self.assertEqual(robs_esc["tactician_grids"]["ascii"], ("!", "A", "B"))
+
+            ja_metrics = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={ord("!"): 4, ord("A"): 6, ord("B"): 6},
+                cjk_widths={0x3042: 14, 0x3044: 10, 0x3046: 10},
+                native_english=False,
+            )
+            b_raw = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_metrics,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_raw["tactician_grids"],
+            )
+            b_esc = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_metrics,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_esc["tactician_grids"],
+            )
+            self.assertEqual(b_esc.tact_px, b_raw.tact_px)
+            # 10 bytes: 3x 3-byte U+3042 (14px) + 1x 1-byte 'A' (6px) = 48px vs 10x 6px = 60px!
+            self.assertEqual(b_esc.tact_px, 60)
+            self.assertEqual(b_esc.tact_scalars, b_raw.tact_scalars)
+            self.assertEqual(
+                b_esc.tact_scalars,
+                (0x21, 0x41, 0x42, 0x3042, 0x3044, 0x3046),
+            )
+            self.assertNotIn(ord("\\"), b_esc.tact_scalars)
+            self.assertNotIn(ord("u"), b_esc.tact_scalars)
+            # Missing U+3042 fails identically for raw and escaped compiled grids.
+            ja_missing_a = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={ord("!"): 4, ord("A"): 6, ord("B"): 6},
+                cjk_widths={0x3044: 10, 0x3046: 10},
+                native_english=False,
+            )
+            b_esc_miss = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_missing_a,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_esc["tactician_grids"],
+            )
+            with self.assertRaisesRegex(
+                TextWidthContractError, r"\[Tact\] replacement.*U\+3042"
+            ):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=ja_missing_a,
+                    max_pixels=240,
+                    source_name="esc-tact-missing-u3042",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=b_esc_miss,
+                )
+
+            # (2b) Replacement provider for src/sio_tactician.c updates [Tact] width & glyphs!
+            repl_tact = work / "repl_sio_tactician.c"
+            repl_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                "void StartTalkMsg(int x, int y, int msg);\n"
+                'static const char sTacticianGridJaCustom[] = "\\u6F22";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\x7E", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "void CallReplTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="utf-8",
+            )
+            repl_ctx = _write_context(
+                work / "repl_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=repl_tact,
+                        object_path=work / "repl_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            # In JA: 'A' = 4px, '~' = 4px, '漢' (U+6F22) = 16px -> 3*16 + 4 = 52px [Tact].
+            # A Talk line of 192px (48 * 4px 'A') + [Tact] (52px) = 244px > 240px MUST FAIL,
+            # while 188px (47 * 4px 'A') + [Tact] (52px) = 240px PASSES!
+            ja_ascii_4 = {c: 4 for c in range(0x20, 0x7F)}
+            ja_fonts_with_han = {
+                "ascii": {"system": ja_ascii_4, "talk": ja_ascii_4},
+                "localized": {
+                    "ja": {
+                        "system": {ord("あ"): 8, ord("漢"): 16},
+                        "talk": {ord("あ"): 8, ord("漢"): 16},
+                    }
+                },
+                "inputs": {"source": "test"},
+            }
+            ja_fonts_no_han = {
+                "ascii": {"system": ja_ascii_4, "talk": ja_ascii_4},
+                "localized": {
+                    "ja": {
+                        "system": {ord("あ"): 8},
+                        "talk": {ord("あ"): 8},
+                    }
+                },
+                "inputs": {"source": "test"},
+            }
+            fix_repl_ok = _write_minimal_fixture(
+                work / "repl_ok",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 47 + "[Tact][X]")],
+                ja_texts=["あ", "A" * 47 + "[CTRL:0080][CTRL:0020]"],
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_repl_ok["texts"],
+                english_definitions_path=fix_repl_ok["defs"],
+                ja_indexed_path=fix_repl_ok["ja_indexed"],
+                ja_raw_path=fix_repl_ok["ja_raw"],
+                zh_indexed_path=fix_repl_ok["zh_indexed"],
+                zh_raw_path=fix_repl_ok["zh_raw"],
+                mapping_path=fix_repl_ok["mapping"],
+                eu_mapping_path=fix_repl_ok["eu_mapping"],
+                target_header_path=fix_repl_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_repl_ok["aliases"],
+                event_root_path=fix_repl_ok["events"],
+                compile_context_path=repl_ctx,
+                observations_dir=work / "repl_obs",
+                font_metrics=ja_fonts_with_han,
+            )
+            # Same payload fails when replacement glyph U+6F22 is absent from JA font!
+            with self.assertRaisesRegex(
+                GameCatalogError, r"\[Tact\] replacement.*U\+6F22"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_repl_ok["texts"],
+                    english_definitions_path=fix_repl_ok["defs"],
+                    ja_indexed_path=fix_repl_ok["ja_indexed"],
+                    ja_raw_path=fix_repl_ok["ja_raw"],
+                    zh_indexed_path=fix_repl_ok["zh_indexed"],
+                    zh_raw_path=fix_repl_ok["zh_raw"],
+                    mapping_path=fix_repl_ok["mapping"],
+                    eu_mapping_path=fix_repl_ok["eu_mapping"],
+                    target_header_path=fix_repl_ok["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_repl_ok["aliases"],
+                    event_root_path=fix_repl_ok["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics=ja_fonts_no_han,
+                )
+            # 192px + 52px = 244px > 240px overflows due to replacement wide glyph U+6F22!
+            fix_repl_ovf = _write_minimal_fixture(
+                work / "repl_ovf",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 48 + "[Tact][X]")],
+                ja_texts=["あ", "A" * 48 + "[CTRL:0080][CTRL:0020]"],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*244px.*240px"):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_repl_ovf["texts"],
+                    english_definitions_path=fix_repl_ovf["defs"],
+                    ja_indexed_path=fix_repl_ovf["ja_indexed"],
+                    ja_raw_path=fix_repl_ovf["ja_raw"],
+                    zh_indexed_path=fix_repl_ovf["zh_indexed"],
+                    zh_raw_path=fix_repl_ovf["zh_raw"],
+                    mapping_path=fix_repl_ovf["mapping"],
+                    eu_mapping_path=fix_repl_ovf["eu_mapping"],
+                    target_header_path=fix_repl_ovf["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_repl_ovf["aliases"],
+                    event_root_path=fix_repl_ovf["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics=ja_fonts_with_han,
+                )
+
+            # Native English admission also honors replacement gTacticianTextConf ('~' = 14px -> 140px).
+            en_wide_tilde = {c: (14 if c == 0x7E else 4) for c in range(0x20, 0x7F)}
+            en_no_tilde = {c: 4 for c in range(0x20, 0x7F) if c != 0x7E}
+            fix_en_ok = _write_minimal_fixture(
+                work / "repl_en_ok",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 25 + "[Tact][X]")],
+            )
+            admit_english_catalog(
+                english_texts_path=fix_en_ok["texts"],
+                english_definitions_path=fix_en_ok["defs"],
+                target_header_path=fix_en_ok["header"],
+                fixed_width_aliases_path=fix_en_ok["aliases"],
+                event_root_path=fix_en_ok["events"],
+                compile_context_path=repl_ctx,
+                observations_dir=work / "repl_obs",
+                font_metrics={
+                    "ascii": {"system": en_wide_tilde, "talk": en_wide_tilde},
+                    "localized": {},
+                    "inputs": {"source": "test"},
+                },
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"\[Tact\] replacement.*U\+007E"):
+                admit_english_catalog(
+                    english_texts_path=fix_en_ok["texts"],
+                    english_definitions_path=fix_en_ok["defs"],
+                    target_header_path=fix_en_ok["header"],
+                    fixed_width_aliases_path=fix_en_ok["aliases"],
+                    event_root_path=fix_en_ok["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics={
+                        "ascii": {"system": en_no_tilde, "talk": en_no_tilde},
+                        "localized": {},
+                        "inputs": {"source": "test"},
+                    },
+                )
+            fix_en_ovf = _write_minimal_fixture(
+                work / "repl_en_ovf",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 26 + "[Tact][X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*244px.*240px"):
+                admit_english_catalog(
+                    english_texts_path=fix_en_ovf["texts"],
+                    english_definitions_path=fix_en_ovf["defs"],
+                    target_header_path=fix_en_ovf["header"],
+                    fixed_width_aliases_path=fix_en_ovf["aliases"],
+                    event_root_path=fix_en_ovf["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics={
+                        "ascii": {"system": en_wide_tilde, "talk": en_wide_tilde},
+                        "localized": {},
+                        "inputs": {"source": "test"},
+                    },
+                )
+
+            # (2c) Strong replacement overrides weak default tactician unit in either TU order.
+            weak_tact = work / "weak_tact.c"
+            weak_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaWeak[] = "あ";\n'
+                "__attribute__((weak)) const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "A", "", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "__attribute__((weak)) const struct TacticianTextConf *GetTacticianTextConf(s16 i) {\n"
+                "    return gTacticianTextConf + i;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            strong_tact = work / "strong_tact.c"
+            strong_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaStrong[] = "\\u6F22";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x5A", "", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "const struct TacticianTextConf *GetTacticianTextConf(s16 i) {\n"
+                "    return gTacticianTextConf + i;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            u_weak = _unit_dict(
+                compiler,
+                logical_source="src/sio_tactician.c",
+                source_path=weak_tact,
+                object_path=work / "weak_tact.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_strong = _unit_dict(
+                compiler,
+                logical_source="src/override_tactician.c",
+                source_path=strong_tact,
+                object_path=work / "strong_tact.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            for label, pair in (("weak_first", [u_weak, u_strong]), ("strong_first", [u_strong, u_weak])):
+                with self.subTest(override_order=label):
+                    ov_ctx = _write_context(work / f"ov_{label}.json", pair)
+                    _, _, robs_ov = validate_compiled_references(
+                        ov_ctx, target_count=2, return_renderer_observations=True
+                    )
+                    self.assertEqual(
+                        robs_ov["tactician_grids"]["ja"],
+                        (("sTacticianGridJaStrong", "漢"),),
+                    )
+                    self.assertEqual(robs_ov["tactician_grids"]["ascii"], ("Z",))
+
+            # (2d) Standalone source fallback also unescapes UCN/hex/octal/adjacent literals!
+            fake_root = work / "fake_repo"
+            (fake_root / "src").mkdir(parents=True)
+            (fake_root / "src/sio_tactician.c").write_text(
+                'static const char sTacticianGridJaEsc[] =\n'
+                '    "\\u3042\\U00003044\\xE3\\x81\\x86\\343\\201\\210"\n'
+                '    "\\xE3\\x81" "\\x8A";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\102", "\\"", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                _tactician_cjk_grid_scalars(fake_root, ("ja",)),
+                (0x3042, 0x3044, 0x3046, 0x3048, 0x304A),
+            )
+            self.assertEqual(
+                _tactician_ascii_scalars(fake_root),
+                (0x22, 0x41, 0x42),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
