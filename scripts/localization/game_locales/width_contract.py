@@ -3441,16 +3441,16 @@ def apply_width_contract(
         )
         for style in ("system", "talk")
     }
+    wrapped_effective: list[bytes] = []
     output: list[bytes | None] = []
-    inserted_total = 0
-    max_width = 0
-    line_total = 0
-    records = []
+    inserted_by_target: list[int] = []
+    wrap_error_by_target: list[TextWidthContractError | None] = []
     for target_id, payload in enumerate(target_payloads):
         fallback = payload is None
         requirements = assignments[target_id]
         rewritten = effective[target_id]
         inserted = 0
+        wrap_err: TextWidthContractError | None = None
         may_wrap = rewrite and not fallback and all(
             registry.contexts[item.context].allow_generated_wrap
             and item.max_lines != 1
@@ -3459,40 +3459,77 @@ def apply_width_contract(
             if not item.measure_only
         )
         if may_wrap:
-            for item in requirements:
-                if item.measure_only:
-                    continue
-                context = registry.contexts[item.context]
-                req_max_pixels = (
-                    item.max_pixels if item.max_pixels is not None else context.max_pixels
-                )
-                if item.renderer == TextRenderer.CG:
-                    cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
-                        rewritten,
-                        native_english=effective_native_english,
-                        source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                    )
-                    if cg_name is not None:
-                        wrapped_body, added = insert_safe_line_breaks(
-                            cg_body,
-                            metrics=metrics_by_style[item.style],
-                            max_pixels=req_max_pixels,
-                            source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                            renderer=item.renderer,
-                            substitution_bounds=sub_bounds_by_style[item.style],
-                        )
-                        rewritten = cg_prefix + wrapped_body
-                        inserted += added
+            try:
+                for item in requirements:
+                    if item.measure_only:
                         continue
-                rewritten, added = insert_safe_line_breaks(
-                    rewritten,
-                    metrics=metrics_by_style[item.style],
-                    max_pixels=req_max_pixels,
-                    source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                    renderer=item.renderer,
-                    substitution_bounds=sub_bounds_by_style[item.style],
-                )
-                inserted += added
+                    context = registry.contexts[item.context]
+                    req_max_pixels = (
+                        item.max_pixels if item.max_pixels is not None else context.max_pixels
+                    )
+                    if item.renderer == TextRenderer.CG:
+                        cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
+                            rewritten,
+                            native_english=effective_native_english,
+                            source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                        )
+                        if cg_name is not None:
+                            wrapped_body, added = insert_safe_line_breaks(
+                                cg_body,
+                                metrics=metrics_by_style[item.style],
+                                max_pixels=req_max_pixels,
+                                source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                                renderer=item.renderer,
+                                substitution_bounds=sub_bounds_by_style[item.style],
+                            )
+                            rewritten = cg_prefix + wrapped_body
+                            inserted += added
+                            continue
+                    rewritten, added = insert_safe_line_breaks(
+                        rewritten,
+                        metrics=metrics_by_style[item.style],
+                        max_pixels=req_max_pixels,
+                        source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                        renderer=item.renderer,
+                        substitution_bounds=sub_bounds_by_style[item.style],
+                    )
+                    inserted += added
+            except TextWidthContractError as err:
+                wrap_err = err
+        wrapped_effective.append(rewritten)
+        output.append(None if fallback else rewritten)
+        inserted_by_target.append(inserted)
+        wrap_error_by_target.append(wrap_err)
+
+    if any(
+        0 <= tid < len(wrapped_effective)
+        and wrap_error_by_target[tid] is None
+        and wrapped_effective[tid] != effective[tid]
+        for tid in (*char_ids, *item_ids)
+    ):
+        sub_bounds_by_style = {
+            style: compute_substitution_bounds(
+                repo_root,
+                metrics=metrics_by_style[style],
+                target_payloads=wrapped_effective,
+                character_name_ids=char_ids,
+                item_name_ids=item_ids,
+                enabled_locales=enabled_locales,
+            )
+            for style in ("system", "talk")
+        }
+
+    inserted_total = 0
+    max_width = 0
+    line_total = 0
+    records = []
+    for target_id, payload in enumerate(target_payloads):
+        if wrap_error_by_target[target_id] is not None:
+            raise wrap_error_by_target[target_id]
+        fallback = payload is None
+        requirements = assignments[target_id]
+        rewritten = wrapped_effective[target_id]
+        inserted = inserted_by_target[target_id]
 
         observations = []
         target_width = 0
@@ -3642,13 +3679,15 @@ def apply_width_contract(
                         return _measure_first_line_bounds(eval_payload, dyn_source)
                     if term.startswith("msg:"):
                         ref_tid = int(term[4:])
-                        if not (0 <= ref_tid < len(effective)):
+                        if not (0 <= ref_tid < len(wrapped_effective)):
                             raise TextWidthContractError(
                                 f"{dyn_source}: dynamic Text allocation references "
                                 f"out-of-range message 0x{ref_tid:04X}"
                             )
+                        if wrap_error_by_target[ref_tid] is not None:
+                            raise wrap_error_by_target[ref_tid]
                         return _measure_first_line_bounds(
-                            effective[ref_tid],
+                            wrapped_effective[ref_tid],
                             f"{dyn_source} term 0x{ref_tid:04X}",
                         )
                     if term == "helper:GetItemNameWithArticle":
@@ -3790,7 +3829,6 @@ def apply_width_contract(
 
         inserted_total += inserted
         max_width = max(max_width, target_width)
-        output.append(None if fallback else rewritten)
         contexts_for_target = sorted({item.context for item in requirements})
         records.append({
             "context": contexts_for_target[0],
@@ -3814,10 +3852,10 @@ def apply_width_contract(
     )
     talk_limit = registry.contexts[registry.talk_context].max_pixels
     for id0, id1 in effective_choice_pairs:
-        if not (0 <= id0 < len(output) and 0 <= id1 < len(output)):
+        if not (0 <= id0 < len(wrapped_effective) and 0 <= id1 < len(wrapped_effective)):
             continue
-        p0 = output[id0] if output[id0] is not None else effective[id0]
-        p1 = output[id1] if output[id1] is not None else effective[id1]
+        p0 = wrapped_effective[id0]
+        p1 = wrapped_effective[id1]
         s0 = validate_payload_width(
             p0,
             metrics=metrics_by_style["talk"],

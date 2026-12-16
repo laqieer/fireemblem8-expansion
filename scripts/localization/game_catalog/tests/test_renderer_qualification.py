@@ -9502,6 +9502,267 @@ class RendererQualificationTests(unittest.TestCase):
                     fm=fm_7,
                 )
 
+    def test_pr531_review_round58_qualified_font_object_identity_regressions(self) -> None:
+        """PR #531 Review 6363679085 finding 4939788728: linkage/TU-qualified font-object identities."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        # Asymmetric metrics: System = 8px/glyph, Talk = 4px/glyph, 2-tile (16px) allocation.
+        # 3 glyphs = 24px in System (EXCEEDS 16px) vs 12px in Talk (FITS 16px).
+        fm_sys8_talk4 = _synthetic_font_metrics(
+            ascii_system={c: 8 for c in range(0x20, 0x7F)},
+            ascii_talk={c: 4 for c in range(0x20, 0x7F)},
+        )
+
+        with tempfile.TemporaryDirectory(prefix="pr531-r58-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r58_a.c"
+            src_b = work / "r58_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r58_a.c",
+                source_path=src_a,
+                object_path=work / "r58_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r58_b.c",
+                source_path=src_b,
+                object_path=work / "r58_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            def _apply_r58(robs: dict, payloads: Sequence[bytes]) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm_sys8_talk4,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (1) Distinct `static struct Font sFont` in two separate C files MUST NOT collide
+            #     during ProcCmd propagation (InitB=System -> InitA=Talk -> DrawB -> DrawA -> LaterTalkB).
+            #     LaterTalkB also forces b.c's TU-wide fallback to "both", proving ProcCmd lookup
+            #     actually resolves b.c's qualified key `static:src/r58_b.c:&sFont` to strict System!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "static struct Font sFont;\n"
+                "void InitA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void DrawA(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern void InitA(ProcPtr proc);\n"
+                "extern void DrawA(ProcPtr proc);\n"
+                "static struct Font sFont;\n"
+                "static void InitB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void DrawB(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void LaterTalkB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    SetTextFont(&sFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_R58Static[] = {\n"
+                "    PROC_CALL(InitB),\n"
+                "    PROC_CALL(InitA),\n"
+                "    PROC_CALL(DrawB),\n"
+                "    PROC_CALL(DrawA),\n"
+                "    PROC_CALL(LaterTalkB),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_static = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            # DrawB draws msg 1 strictly under System (16px), NOT Talk!
+            self.assertEqual(robs_static["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_static["direct_talk_single_line"])
+            # DrawA draws msg 2 strictly under Talk (16px), NOT System!
+            self.assertEqual(robs_static["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_static["direct_system"])
+            # Verify runtime width enforcement: 2 glyphs System (16px) + 4 glyphs Talk (16px) PASS.
+            _apply_r58(robs_static, (b"\x00", b"AA\x00", b"AAAA\x00", b"\x00"))
+            # 3 glyphs on msg 1 = 24px System > 16px MUST FAIL (would wrongly pass if classified Talk=12px!).
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_static, (b"\x00", b"AAA\x00", b"AAAA\x00", b"\x00"))
+            # 5 glyphs on msg 2 = 20px Talk > 16px MUST FAIL.
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_r58(robs_static, (b"\x00", b"AA\x00", b"AAAAA\x00", b"\x00"))
+
+            # (2) External `struct Font sFont` in a.c MUST NOT collide with `static struct Font sFont` in b.c!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "struct Font sFont;\n"
+                "void InitA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void DrawA(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mixed = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_mixed["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_mixed["direct_talk_single_line"])
+            self.assertEqual(robs_mixed["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_mixed["direct_system"])
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_mixed, (b"\x00", b"AAA\x00", b"AAAA\x00", b"\x00"))
+
+            # (3) Genuine cross-TU `extern struct Font gSharedFont` (including prior extern decl +
+            #     definition in the same TU, which produces a DWARF DW_AT_specification DIE!) DOES
+            #     still propagate Talk from a.c -> b.c, while function-local `struct Font localFont`
+            #     in separate functions stays isolated!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern struct Font gSharedFont;\n"
+                "struct Font gSharedFont = { 0 };\n"
+                "void InitSharedA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&gSharedFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void LocalTalkFontA(void) {\n"
+                "    struct Font localFont;\n"
+                "    InitTextFont(&localFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern struct Font gSharedFont;\n"
+                "extern void InitSharedA(ProcPtr proc);\n"
+                "static void InitSharedB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&gSharedFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void DrawSharedB(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&gSharedFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void LocalSysFontB(void) {\n"
+                "    struct Font localFont;\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    InitTextFont(&localFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFont(&localFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_R58Extern[] = {\n"
+                "    PROC_CALL(InitSharedB),\n"
+                "    PROC_CALL(InitSharedA),\n"
+                "    PROC_CALL(DrawSharedB),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ext = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            # Shared extern font propagated Talk from InitSharedA -> DrawSharedB!
+            self.assertEqual(robs_ext["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_ext["direct_system"])
+            # Local `localFont` in LocalSysFontB was NOT polluted by LocalTalkFontA's `localFont`!
+            self.assertEqual(robs_ext["direct_system_widths"].get(2), 16)
+            self.assertNotIn(2, robs_ext["direct_talk_single_line"])
+            # 4 glyphs Talk (16px) on msg 1 + 2 glyphs System (16px) on msg 2 PASS!
+            _apply_r58(robs_ext, (b"\x00", b"AAAA\x00", b"AA\x00", b"\x00"))
+            # 3 glyphs System (24px > 16px) on msg 2 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_ext, (b"\x00", b"AAAA\x00", b"AAA\x00", b"\x00"))
+
 
 if __name__ == "__main__":
     unittest.main()

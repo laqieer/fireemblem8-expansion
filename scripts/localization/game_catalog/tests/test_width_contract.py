@@ -530,6 +530,173 @@ class WidthContractTests(unittest.TestCase):
         )
         self.assertEqual(rep_en["records"][1]["max_line_width"], 12)
 
+    def test_dynamic_msg_alloc_uses_final_wrapped_table_self_and_cross_message(self):
+        """PR #531 Review 6363679085 finding 4939788787: dynamic msg: terms measure post-wrap table."""
+        from unittest.mock import patch
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        # 'A' = 4px, ' ' = 4px, 'B' = 6px:
+        # 30*'A' + ' ' (124px) + 35*'B' (210px) = 334px (> 240px) wraps to 124px + \x01 + 210px.
+        # Runtime GetStringTextLen stops at \x01 -> (124 + 7) // 8 = 16 tiles = 128px!
+        widths = {code: 6 for code in range(0x20, 0x80)}
+        widths[ord("A")] = 4
+        widths[ord(" ")] = 4
+        fr_m = WidthMetrics(
+            locale="fr", style="system", ascii_widths=widths, cjk_widths={}, native_english=False
+        )
+
+        def _run_wrap(payloads, *, text_c, direct_sys):
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=fr_m,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="fr",
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_text_constraints=text_c,
+                    compiled_direct_ascii_constraints={},
+                    compiled_direct_system=direct_sys,
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=frozenset(),
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=True,
+                    native_english=False,
+                )
+
+        wrapped_overflow_msg = b"A" * 30 + b" " + b"B" * 35 + b"\x00"  # 334px -> wraps to 124px + \x01 + 210px
+        wrapped_fitting_msg = b"A" * 30 + b" " + b"B" * 20 + b"\x00"   # 244px > 240 -> wraps to 124px + \x01 + 120px
+
+        # 1. Self-referencing `msg:1` allocation: wrapping leaves 124px line 1 (128px alloc) and
+        #    210px line 2 -> MUST FAIL instead of measuring unwrapped 334px!
+        self_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=None,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(kind="auto_div8", terms=("msg:1",), const_px=7),
+                    ),
+                    sources=("InitText(&th, (GetStringTextLen(GetStringFromIndex(1)) + 7) / 8)",),
+                ),
+            ),
+        }
+        with self.assertRaisesRegex(TextWidthContractError, r"210px, exceeding 128px"):
+            _run_wrap(
+                (b"\x00", wrapped_overflow_msg),
+                text_c=self_dyn,
+                direct_sys={1: ("self-dyn",)},
+            )
+        # Positive self-referencing wrapped case: 124px + \x01 + 120px fits inside 128px allocation!
+        out_self, rep_self = _run_wrap(
+            (b"\x00", wrapped_fitting_msg),
+            text_c=self_dyn,
+            direct_sys={1: ("self-dyn",)},
+        )
+        self.assertEqual(out_self[1], b"A" * 30 + b" \x01" + b"B" * 20 + b"\x00")
+        self.assertEqual(rep_self["records"][1]["generated_line_break_count"], 1)
+
+        # 2. Cross-message forward reference (`target 1` allocates from `msg:2`, where target 2 > 1
+        #    wraps to 124px + \x01 + 210px -> 128px alloc): 162px target 1 MUST FAIL, 120px target 1 PASSES!
+        fwd_cross_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=1,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(kind="auto_div8", terms=("msg:2",), const_px=7),
+                    ),
+                    sources=("InitText(&th, (GetStringTextLen(GetStringFromIndex(2)) + 7) / 8)",),
+                ),
+            ),
+        }
+        with self.assertRaisesRegex(TextWidthContractError, r"162px, exceeding 128px"):
+            _run_wrap(
+                (b"\x00", b"B" * 27 + b"\x00", wrapped_overflow_msg),
+                text_c=fwd_cross_dyn,
+                direct_sys={1: ("cross-fwd",), 2: ("wrappable-ref",)},
+            )
+        out_fwd, _ = _run_wrap(
+            (b"\x00", b"B" * 20 + b"\x00", wrapped_overflow_msg),
+            text_c=fwd_cross_dyn,
+            direct_sys={1: ("cross-fwd",), 2: ("wrappable-ref",)},
+        )
+        self.assertEqual(out_fwd[2], b"A" * 30 + b" \x01" + b"B" * 35 + b"\x00")
+
+        # 3. Cross-message backward reference (`target 2` allocates from `msg:1`, where target 1 < 2
+        #    wraps to 124px\x01210px -> 128px alloc): 162px target 2 MUST FAIL, 120px target 2 PASSES!
+        bwd_cross_dyn = {
+            2: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=1,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(kind="auto_div8", terms=("msg:1",), const_px=7),
+                    ),
+                    sources=("InitText(&th, (GetStringTextLen(GetStringFromIndex(1)) + 7) / 8)",),
+                ),
+            ),
+        }
+        with self.assertRaisesRegex(TextWidthContractError, r"162px, exceeding 128px"):
+            _run_wrap(
+                (b"\x00", wrapped_overflow_msg, b"B" * 27 + b"\x00"),
+                text_c=bwd_cross_dyn,
+                direct_sys={1: ("wrappable-ref",), 2: ("cross-bwd",)},
+            )
+        _run_wrap(
+            (b"\x00", wrapped_overflow_msg, b"B" * 20 + b"\x00"),
+            text_c=bwd_cross_dyn,
+            direct_sys={1: ("wrappable-ref",), 2: ("cross-bwd",)},
+        )
+
+        # 4. Cross-message `prior_terms` also reads the wrapped table: target 2 wraps from 338px
+        #    (which would exceed u8 Text.x=255 if measured unwrapped!) to 124px line 1, so drawing
+        #    target 2 first then 60px target 1 inside (124+60+7)//8 = 23 tiles (184px) PASSES,
+        #    while 66px target 1 (124+66 = 190px > 184px) FAILS!
+        prior_dyn = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=1,
+                    dynamic_allocs=(
+                        DynamicTileAlloc(
+                            kind="auto_div8",
+                            terms=("msg:2",),
+                            const_px=67,  # (124 + 67) // 8 = 23 tiles = 184px; cursor = 124px -> 60px rem
+                            prior_terms=("msg:2",),
+                        ),
+                    ),
+                    sources=("prior draw msg:2 then target 1",),
+                ),
+            ),
+        }
+        _run_wrap(
+            (b"\x00", b"B" * 10 + b"\x00", wrapped_overflow_msg),
+            text_c=prior_dyn,
+            direct_sys={1: ("prior-dyn",), 2: ("wrappable-ref",)},
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"66px, exceeding 60px"):
+            _run_wrap(
+                (b"\x00", b"B" * 11 + b"\x00", wrapped_overflow_msg),
+                text_c=prior_dyn,
+                direct_sys={1: ("prior-dyn",), 2: ("wrappable-ref",)},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

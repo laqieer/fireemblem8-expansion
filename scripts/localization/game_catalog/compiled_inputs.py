@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 59
+OBSERVATION_SCHEMA_VERSION = 60
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -4134,6 +4134,104 @@ def _canonicalize_ptr_expr(expr: str, *, is_text_ptr: bool = False) -> str:
     return cur
 
 
+_FONT_DECL_SKIP_HEADS: frozenset[str] = frozenset((
+    "return", "goto", "case", "default", "if", "else", "while", "for",
+    "switch", "do", "break", "continue", "typedef", "sizeof",
+))
+_FONT_TYPE_PREFIX_RE = re.compile(r"^[A-Za-z0-9_*\s]+$")
+_FONT_INDEX_IDENT_RE = re.compile(r"(?<![.\w>])\b([A-Za-z_]\w*)\b")
+_QUALIFIED_FONT_KEY_PREFIXES: tuple[str, ...] = ("static:", "extern:", "local:", "expr:")
+
+
+def _extract_font_expr_roots(norm: str) -> tuple[str | None, list[str]]:
+    """Extract the base variable identifier and any subscript-index variable identifiers."""
+    cur = _strip_outer_parens(norm)
+    extra_idents: list[str] = []
+    for _ in range(8):
+        cur = _strip_outer_parens(cur)
+        if not cur:
+            return None, extra_idents
+        if cur.startswith(("&", "*")):
+            cur = _strip_outer_parens(cur[1:])
+            continue
+        off_parts = _split_top_level_byte_offset(cur)
+        if off_parts is not None:
+            cur = _strip_outer_parens(off_parts[0])
+            continue
+        base, steps = _split_postfix_chain(cur)
+        for op, arg in steps:
+            if op == "[":
+                for im in _FONT_INDEX_IDENT_RE.finditer(arg):
+                    ident = im.group(1)
+                    if ident not in _C_KEYWORDS and ident not in extra_idents:
+                        extra_idents.append(ident)
+        if steps:
+            cur = _strip_outer_parens(base)
+            continue
+        if _PLAIN_IDENT_RE.fullmatch(base) and base not in _C_KEYWORDS:
+            return base, extra_idents
+        if base.startswith("("):
+            close_p = _matching_paren(base, 0)
+            if close_p is not None and close_p < len(base) - 1:
+                rest = base[close_p + 1 :]
+                if rest and (rest[0] in "&*(_" or rest[0].isalpha()):
+                    cur = _strip_outer_parens(rest)
+                    continue
+        return None, extra_idents
+    return None, extra_idents
+
+
+def _extract_font_var_decl_binding(line: str) -> tuple[str, str] | None:
+    """Return ('extern'|'local', var_name) for a C local/block-extern variable declaration line."""
+    s = line.strip()
+    if not s or s.startswith((";;", "#", "{", "}", "(")):
+        return None
+    first_tok = s.split(None, 1)[0]
+    if first_tok in _FONT_DECL_SKIP_HEADS:
+        return None
+    eq_idx = s.find("=")
+    if (
+        eq_idx != -1
+        and (eq_idx + 1 >= len(s) or s[eq_idx + 1] != "=")
+        and (eq_idx == 0 or s[eq_idx - 1] not in ("!", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^"))
+    ):
+        lhs = s[:eq_idx].strip()
+    else:
+        if not s.endswith(";"):
+            return None
+        lhs = s[:-1].strip()
+    if not lhs:
+        return None
+    is_extern = first_tok == "extern"
+    if is_extern and _EXTERN_FUNC_DECL_RE.match(line):
+        return None
+    fnptr = _extract_local_fnptr_decl_name(line)
+    if fnptr is not None:
+        return ("extern" if is_extern else "local", fnptr)
+    if "(" in lhs or ")" in lhs or "." in lhs or "->" in lhs:
+        return None
+    lhs_no_arr = lhs
+    while lhs_no_arr.endswith("]"):
+        open_b = lhs_no_arr.rfind("[")
+        if open_b == -1:
+            return None
+        lhs_no_arr = lhs_no_arr[:open_b].rstrip()
+    m_name = _TRAILING_IDENT_RE.search(lhs_no_arr)
+    if m_name is None:
+        return None
+    vname = m_name.group(1)
+    if vname in _C_KEYWORDS:
+        return None
+    prefix = lhs_no_arr[: m_name.start()].strip()
+    if not prefix or not _FONT_TYPE_PREFIX_RE.fullmatch(prefix):
+        return None
+    if not _PLAIN_IDENT_RE.search(prefix):
+        return None
+    if is_extern and prefix == "extern":
+        return None
+    return ("extern" if is_extern else "local", vname)
+
+
 _FIXED_WIDTH_SURFACE_ALLOC_FNS: Mapping[str, str] = {
     "UnitList_SetupDisplay": "character_name_40",
     "PrepItemUse_InitDisplay": "class_name_64",
@@ -6943,6 +7041,9 @@ def _parse_tree_original(
     dwarf_member_array_specs: Mapping[tuple[str, str], tuple[int, tuple[int, ...]]] | None = None,
     local_defined_functions: frozenset[str] | set[str] | None = None,
     nonnull_local_ptr_arrays: frozenset[str] | set[str] | None = None,
+    logical_source: str | None = None,
+    static_defined_symbols: frozenset[str] | set[str] | None = None,
+    external_var_names: frozenset[str] | set[str] | None = None,
 ) -> tuple[Any, ...]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -6989,6 +7090,11 @@ def _parse_tree_original(
     anon_struct_map = anon_struct_members or {}
     local_def_fns = frozenset(local_defined_functions or ())
     nonnull_ptr_arrs = frozenset(nonnull_local_ptr_arrays or ())
+    tu_logical_source = logical_source or "<tu>"
+    static_file_vars = frozenset(static_defined_symbols or ())
+    external_file_vars = (
+        frozenset(external_var_names) if external_var_names is not None else None
+    )
 
     def _resolve_dwarf_type_keys(caller_fn: str, vname: str | None, tag_name: str | None) -> list[str]:
         if vname is not None:
@@ -7088,9 +7194,104 @@ def _parse_tree_original(
         if _guaranteed:
             nonnull_locale_helpers[_hname] = frozenset(_guaranteed)
 
+    def _collect_font_var_scopes(
+        fn_block: str,
+        masked_fn_block: str,
+        fn_name: str,
+        fn_scopes: Sequence[tuple[int, int]],
+    ) -> tuple[
+        dict[tuple[tuple[int, int], str], int],
+        dict[tuple[tuple[int, int], str], int],
+    ]:
+        """Collect local and block-scope extern variable declaration positions for font qualification."""
+        def_sc = (0, len(fn_block))
+        local_pos: dict[tuple[tuple[int, int], str], int] = {}
+        ext_pos: dict[tuple[tuple[int, int], str], int] = {}
+        for p_nm in (func_param_names or {}).get(fn_name, ()):
+            local_pos[(def_sc, p_nm)] = 0
+        body_open = masked_fn_block.find("{")
+        off = 0
+        for raw_ln, m_ln in zip(
+            fn_block.splitlines(keepends=True), masked_fn_block.splitlines(keepends=True)
+        ):
+            if body_open != -1 and off > body_open:
+                mt = m_ln.rstrip("\r\n")
+                enc = _enclosing_scopes(fn_scopes, off)
+                sp = enc[0] if enc else def_sc
+                binding = _extract_font_var_decl_binding(mt)
+                if binding is not None:
+                    b_kind, b_name = binding
+                    if b_kind == "extern":
+                        prev_e = ext_pos.get((sp, b_name))
+                        if prev_e is None or off > prev_e:
+                            ext_pos[(sp, b_name)] = off
+                    else:
+                        prev_v = local_pos.get((sp, b_name))
+                        if prev_v is None or off > prev_v:
+                            local_pos[(sp, b_name)] = off
+            off += len(raw_ln)
+        return local_pos, ext_pos
+
+    def _qualify_font_obj_key(
+        expr_txt: str,
+        fn_name: str,
+        at_pos: int,
+        *,
+        fn_typedef_specs: Mapping[str, tuple[int, bool]],
+        fn_scopes: Sequence[tuple[int, int]],
+        def_scope: tuple[int, int],
+        local_var_pos: Mapping[tuple[tuple[int, int], str], int],
+        ext_var_pos: Mapping[tuple[tuple[int, int], str], int],
+    ) -> str:
+        """Qualify a non-NULL font-object expression by owning TU, function/scope, and linkage (4939788728)."""
+        cleaned_f, _, _ = _strip_tree_casts_checked(
+            expr_txt.strip(),
+            plain_char_signed=plain_char_signed,
+            typedef_int_specs=fn_typedef_specs,
+        )
+        norm = _canonicalize_ptr_expr(re.sub(r"\s+", "", cleaned_f), is_text_ptr=False)
+        if not norm:
+            return f"expr:{tu_logical_source}:{fn_name}:{norm}"
+
+        def _local_decl_scope(vname: str) -> tuple[int, int] | None:
+            for enc in _enclosing_scopes(fn_scopes, at_pos):
+                ep = ext_var_pos.get((enc, vname))
+                vp = local_var_pos.get((enc, vname))
+                ea = ep is not None and at_pos >= ep
+                va = vp is not None and at_pos >= vp
+                if ea and not va:
+                    return None
+                if va and not ea:
+                    return enc
+                if ea and va:
+                    return enc if vp > ep else None
+            if (def_scope, vname) in local_var_pos:
+                return def_scope
+            return None
+
+        root_ident, extra_idents = _extract_font_expr_roots(norm)
+        if root_ident is None:
+            return f"expr:{tu_logical_source}:{fn_name}:{norm}"
+        root_local_sc = _local_decl_scope(root_ident)
+        if root_local_sc is not None:
+            return f"local:{tu_logical_source}:{fn_name}@{root_local_sc[0]}:{norm}"
+        for ei in extra_idents:
+            ei_local_sc = _local_decl_scope(ei)
+            if ei_local_sc is not None:
+                return f"local:{tu_logical_source}:{fn_name}@{ei_local_sc[0]}:{norm}"
+        if root_ident in static_file_vars or any(ei in static_file_vars for ei in extra_idents):
+            return f"static:{tu_logical_source}:{norm}"
+        if external_file_vars is not None:
+            if root_ident in external_file_vars and all(
+                ei in external_file_vars for ei in extra_idents
+            ):
+                return f"extern:{norm}"
+            return f"static:{tu_logical_source}:{norm}"
+        return f"extern:{norm}"
+
     # Pass 0b: precompute TU-wide font-object glyph styles once per TU using binding-aware
     # engine call matching so shadowed/member/string-literal calls never fabricate font state
-    # (4927241259, 4935805116).
+    # (4927241259, 4935805116, 4939788728).
     tu_font_styles: dict[str, set[str]] = {}
     if _TU_FONT_RE.search(dump_text):
         for _fb in func_blocks[1:]:
@@ -7144,6 +7345,7 @@ def _parse_tree_original(
                                     ):
                                         _fvar_decl_pos[(_fsp, _fsm2.group("name"))] = _foff
                 _foff += len(_fline)
+            _fq_local_pos, _fq_ext_pos = _collect_font_var_scopes(_fb, _fmasked, _ffn, _fscopes)
 
             def _is_tu_font_shadowed(pos: int, name: str) -> bool:
                 for _enc in _enclosing_scopes(_fscopes, pos):
@@ -7168,6 +7370,18 @@ def _parse_tree_original(
                     typedef_int_specs=_ftdefs,
                 )
                 return re.sub(r"\s+", "", _cl)
+
+            def _tu_qualify_font(expr_txt: str, at_pos: int) -> str:
+                return _qualify_font_obj_key(
+                    expr_txt,
+                    _ffn,
+                    at_pos,
+                    fn_typedef_specs=_ftdefs,
+                    fn_scopes=_fscopes,
+                    def_scope=_fdef_scope,
+                    local_var_pos=_fq_local_pos,
+                    ext_var_pos=_fq_ext_pos,
+                )
 
             def _tu_parse_int(expr_txt: str) -> int | None:
                 _cl, _lc, _unr = _strip_tree_casts_checked(
@@ -7195,14 +7409,22 @@ def _parse_tree_original(
                 tf_fn = tf_m.group(1)
                 tf_args = _split_top_level(_fb[tf_open + 1 : tf_close], ",")
                 if tf_fn in ("InitTextFont", "InitSpriteTextFont"):
-                    fk = "__default__" if (not tf_args or _tu_is_null(tf_args[0])) else _tu_norm_font(tf_args[0])
+                    fk = (
+                        "__default__"
+                        if (not tf_args or _tu_is_null(tf_args[0]))
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
                     _tu_cur_font = fk
                     tu_font_styles.setdefault(fk, set()).add("system")
                 elif tf_fn == "ResetText":
                     _tu_cur_font = "__default__"
                     tu_font_styles.setdefault("__default__", set()).add("system")
                 elif tf_fn == "SetTextFont" and tf_args:
-                    _tu_cur_font = "__default__" if _tu_is_null(tf_args[0]) else _tu_norm_font(tf_args[0])
+                    _tu_cur_font = (
+                        "__default__"
+                        if _tu_is_null(tf_args[0])
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
                 elif tf_fn == "InitSystemTextFont":
                     tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
                 elif tf_fn == "InitTalkTextFont":
@@ -10550,6 +10772,22 @@ def _parse_tree_original(
         text_glyph_style_events: list[tuple[int, str]] = []
         font_obj_style_events: list[tuple[int, str, str]] = []
         font_switch_away_positions: list[int] = []
+        _fn_font_local_pos, _fn_font_ext_pos = _collect_font_var_scopes(
+            block, masked_block, caller_fn, scopes
+        )
+
+        def _fn_qualify_font(expr_txt: str, at_pos: int) -> str:
+            return _qualify_font_obj_key(
+                expr_txt,
+                caller_fn,
+                at_pos,
+                fn_typedef_specs=typedef_int_specs,
+                fn_scopes=scopes,
+                def_scope=default_scope,
+                local_var_pos=_fn_font_local_pos,
+                ext_var_pos=_fn_font_ext_pos,
+            )
+
         _cur_font_obj = "__default__"
         _default_font_modified = False
         _nondefault_font_seen = False
@@ -10597,7 +10835,7 @@ def _parse_tree_original(
                 fk = (
                     "__default__"
                     if (not th_args or _is_null_text_handle(th_args[0]))
-                    else _norm_text_handle(th_args[0])
+                    else _fn_qualify_font(th_args[0], th_m.start())
                 )
                 _cur_font_obj = fk
                 if fk == "__default__":
@@ -10632,7 +10870,7 @@ def _parse_tree_original(
                         else:
                             text_glyph_style_events.append((th_m.start(), "both"))
                 else:
-                    fk = _norm_text_handle(th_args[0])
+                    fk = _fn_qualify_font(th_args[0], th_m.start())
                     _cur_font_obj = fk
                     if _first_nondefault_switch_pos is None:
                         _first_nondefault_switch_pos = th_m.start()
@@ -14925,7 +15163,24 @@ def observe_compile_unit(
         dwarf_var_array_specs, dwarf_member_array_specs = _collect_dwarf_buffer_sizes(dies)
         func_param_names: dict[str, set[str]] = {}
         file_scope_var_names: set[str] = set()
+        file_scope_static_var_names: set[str] = set()
+        file_scope_external_var_names: set[str] = set()
         func_return_struct_types: dict[str, str] = {}
+        def _die_is_external(d_obj: Mapping[str, Any]) -> bool:
+            seen_ext: set[int] = set()
+            cur_d: Mapping[str, Any] | None = d_obj
+            while cur_d is not None:
+                if "DW_AT_external" in cur_d["attrs"]:
+                    return True
+                ref_off = _die_ref(cur_d, "DW_AT_specification")
+                if ref_off is None:
+                    ref_off = _die_ref(cur_d, "DW_AT_abstract_origin")
+                if ref_off is None or ref_off in seen_ext or ref_off not in dies:
+                    break
+                seen_ext.add(ref_off)
+                cur_d = dies[ref_off]
+            return False
+
         for die in dies.values():
             if die["tag"] == "DW_TAG_subprogram":
                 fn_nm = _die_name(dies, die)
@@ -14963,6 +15218,10 @@ def observe_compile_unit(
                 v_nm = _die_name(dies, die)
                 if v_nm:
                     file_scope_var_names.add(v_nm)
+                    if _die_is_external(die):
+                        file_scope_external_var_names.add(v_nm)
+                    else:
+                        file_scope_static_var_names.add(v_nm)
 
         # Index defined ELF OBJECT and FUNC symbols by exact (shndx, offset) and exact name,
         # plus preserve STB_LOCAL vs STB_GLOBAL vs STB_WEAK binding independently of text refs.
@@ -15137,6 +15396,12 @@ def observe_compile_unit(
             dwarf_member_array_specs=dwarf_member_array_specs,
             local_defined_functions=local_defined_functions,
             nonnull_local_ptr_arrays=nonnull_local_ptr_arrays,
+            logical_source=unit["logical_source"],
+            static_defined_symbols=(
+                unit_static_defined_names
+                | (file_scope_static_var_names - (elf_external_names | file_scope_external_var_names))
+            ),
+            external_var_names=elf_external_names | file_scope_external_var_names,
         )
         defined_functions |= set(tree_defined_functions)
         referenced_arrays = (
@@ -17862,21 +18127,44 @@ def extract_renderer_observations(
         for fk in _font_proc_script_fns
         if fk not in _font_called_fns and fk not in _font_nonproc_reloc_fns
     )
-    # Forward dataflow over live ProcCmd scripts tracking per-font-object styles:
-    # state dict maps font_obj_key -> frozenset[str] (absent means unconstrained/unknown).
+    # Forward dataflow over live ProcCmd scripts tracking linkage/TU-qualified font-object
+    # styles: state dict maps qualified font_obj_key -> frozenset[str] (absent means unconstrained).
+    _obs_static_syms: dict[int, frozenset[str]] = {
+        oi: frozenset(obs.get("static_defined_symbols", ()))
+        | frozenset(obs.get("static_written_symbols", ()))
+        for oi, obs in enumerate(observations)
+    }
+
+    def _qualify_obs_font_obj_key(oi: int | None, fk_name: str) -> str:
+        if fk_name.startswith(_QUALIFIED_FONT_KEY_PREFIXES):
+            return fk_name
+        norm = _canonicalize_ptr_expr(re.sub(r"\s+", "", fk_name), is_text_ptr=False)
+        root_ident, extra_idents = _extract_font_expr_roots(norm)
+        if oi is not None and 0 <= oi < len(observations):
+            src_id = str(observations[oi].get("logical_source") or f"obs:{oi}")
+            s_syms = _obs_static_syms.get(oi, frozenset())
+            if root_ident is None:
+                return f"expr:{src_id}:{norm}"
+            if root_ident in s_syms or any(ei in s_syms for ei in extra_idents):
+                return f"static:{src_id}:{norm}"
+        return f"extern:{norm}"
+
     _fn_font_obj_exits: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
     for fk, entries in _font_summaries.items():
         merged_fo: dict[str, set[str]] = {}
         for _oi, fsum in entries:
             for fok, fvals in fsum.get("font_obj_exits", {}).items():
-                merged_fo.setdefault(str(fok), set()).update(str(v) for v in fvals)
+                q_fok = _qualify_obs_font_obj_key(_oi, str(fok))
+                merged_fo.setdefault(q_fok, set()).update(str(v) for v in fvals)
         if merged_fo:
             _fn_font_obj_exits[fk] = {k: frozenset(v) for k, v in merged_fo.items()}
 
     _fobj_writers_by_key: dict[str, set[tuple[int | None, str]]] = {}
+    _fobj_all_written_styles: dict[str, set[str]] = {}
     for fk, fomap in _fn_font_obj_exits.items():
-        for fok in fomap:
+        for fok, fvals in fomap.items():
             _fobj_writers_by_key.setdefault(fok, set()).add(fk)
+            _fobj_all_written_styles.setdefault(fok, set()).update(fvals - {"<entry>"})
 
     # Interprocedural reachability for font-object writers so a ProcCmd callback whose
     # transitive C callee writes `fok` never falsely keeps a stale `fok` style.
@@ -18013,15 +18301,22 @@ def extract_renderer_observations(
                 fn_entry_font_objs[cfk] = {k: frozenset(v) for k, v in acc.items() if v}
 
     def _resolve_font_obj_styles(
-        caller_fk: tuple[int | None, str] | None, fk_name: str, fb_kind: str
+        caller_fk: tuple[int | None, str] | None,
+        oi: int | None,
+        fk_name: str,
+        fb_kind: str,
     ) -> frozenset[str]:
+        q_fk = _qualify_obs_font_obj_key(oi, fk_name)
         if caller_fk is not None and caller_fk in fn_entry_font_objs:
-            known = fn_entry_font_objs[caller_fk].get(fk_name)
+            known = fn_entry_font_objs[caller_fk].get(q_fk)
             if known:
                 return known
-        if fb_kind == "both":
-            return frozenset(("system", "talk"))
-        return frozenset((fb_kind,))
+        fb_set = {"system", "talk"} if fb_kind == "both" else {fb_kind}
+        if q_fk.startswith("extern:"):
+            cross_styles = _fobj_all_written_styles.get(q_fk)
+            if cross_styles:
+                fb_set |= cross_styles
+        return frozenset(fb_set)
 
     def _eval_font_timeline(
         oi: int | None,
@@ -18034,7 +18329,9 @@ def extract_renderer_observations(
     ) -> frozenset[str]:
         if "base_font_obj" in tl:
             bfo = tl["base_font_obj"]
-            styles: set[str] = set(_resolve_font_obj_styles(caller_fk, str(bfo[0]), str(bfo[1])))
+            styles: set[str] = set(
+                _resolve_font_obj_styles(caller_fk, oi, str(bfo[0]), str(bfo[1]))
+            )
         elif tl.get("base_inherits", True):
             styles = set(entry_styles)
         else:
@@ -18050,7 +18347,9 @@ def extract_renderer_observations(
             elif kind == "restore_entry":
                 styles.update(entry_styles)
             elif kind == "font_obj":
-                styles.update(_resolve_font_obj_styles(caller_fk, str(step[1]), str(step[2])))
+                styles.update(
+                    _resolve_font_obj_styles(caller_fk, oi, str(step[1]), str(step[2]))
+                )
             elif kind == "call":
                 callee_nm = str(step[1])
                 dominates = bool(step[2])
