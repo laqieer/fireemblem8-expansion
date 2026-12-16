@@ -80,6 +80,12 @@ void GradoCh13_InitOpeningState(void)
     {
         if (GetUnitFromCharId(GRADO_CHAR_TANA) == NULL)
             Grado_LoadUnitsSafe(sGradoCh13TanaJoin);
+        {
+            struct Unit * tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+            if (UNIT_IS_VALID(tana) && !(tana->state & US_DEAD)
+                && tana->ranks[ITYPE_LANCE] < WPN_EXP_A)
+                tana->ranks[ITYPE_LANCE] = WPN_EXP_A;
+        }
         GradoState_WriteSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, 1);
     }
     if (GetUnitFromCharId(GRADO_CHAR_CH13_REFUGEE) == NULL)
@@ -100,6 +106,13 @@ void GradoCh13_InitOpeningState(void)
     }
     if (GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh13Enemies, GRADO_CHAPTER_CH13);
+    /* Raise Baldric's CH-13 Wyvern Lord lance rank to B for his Spear without altering CH-03/CH-07. */
+    {
+        struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        if (UNIT_IS_VALID(baldric) && !(baldric->state & US_DEAD)
+            && baldric->ranks[ITYPE_LANCE] < WPN_EXP_B)
+            baldric->ranks[ITYPE_LANCE] = WPN_EXP_B;
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH13_BALDRIC_ACTIVE, GRADO_CHAPTER_CH13, 1);
 
     gPlaySt.xCursor = 3;

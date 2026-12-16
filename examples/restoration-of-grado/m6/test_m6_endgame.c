@@ -364,33 +364,41 @@ void UnitChangeFaction(struct Unit * unit, int faction)
     *dst = copy;
 }
 
+struct Unit * LoadUnit(const struct UnitDefinition * d)
+{
+    int faction, k;
+    struct Unit * u;
+    if (d == NULL || d->charIndex == 0)
+        return NULL;
+    faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN : FACTION_RED;
+    u = (faction == FACTION_BLUE) ? GetUnitFromCharId(d->charIndex) : NULL;
+    if (u == NULL) u = AllocUnitForFaction(faction);
+    EXPECT(u != NULL);
+    u->pCharacterData = &sTestCharData[d->charIndex];
+    u->pClassData = &sTestClassData[d->classIndex];
+    u->level = d->level;
+    u->maxHP = 28; u->curHP = 28; u->pow = 10;
+    u->xPos = d->xPosition; u->yPos = d->yPosition;
+    u->ai1 = d->ai[0]; u->ai2 = d->ai[1];
+    for (k = 0; k < 8; k++)
+    {
+        u->ranks[k] = u->pClassData->baseRanks[k];
+        if (u->pCharacterData->baseRanks[k] != 0)
+            u->ranks[k] = u->pCharacterData->baseRanks[k];
+    }
+    for (k = 0; k < 4; k++) u->items[k] = d->items[k];
+    u->items[4] = 0;
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    return u;
+}
+
 int LoadUnits(const struct UnitDefinition * defs)
 {
     int idx = 0;
     if (defs == NULL) return 0;
     while (defs[idx].charIndex != 0)
     {
-        const struct UnitDefinition * d = &defs[idx];
-        int faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN : FACTION_RED;
-        struct Unit * u = (faction == FACTION_BLUE) ? GetUnitFromCharId(d->charIndex) : NULL;
-        int k;
-        if (u == NULL) u = AllocUnitForFaction(faction);
-        EXPECT(u != NULL);
-        u->pCharacterData = &sTestCharData[d->charIndex];
-        u->pClassData = &sTestClassData[d->classIndex];
-        u->level = d->level;
-        u->maxHP = 28; u->curHP = 28; u->pow = 10;
-        u->xPos = d->xPosition; u->yPos = d->yPosition;
-        u->ai1 = d->ai[0]; u->ai2 = d->ai[1];
-        for (k = 0; k < 8; k++)
-        {
-            u->ranks[k] = u->pClassData->baseRanks[k];
-            if (u->pCharacterData->baseRanks[k] != 0)
-                u->ranks[k] = u->pCharacterData->baseRanks[k];
-        }
-        for (k = 0; k < 4; k++) u->items[k] = d->items[k];
-        u->items[4] = 0;
-        u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+        LoadUnit(&defs[idx]);
         idx++;
     }
     return idx;
@@ -398,7 +406,7 @@ int LoadUnits(const struct UnitDefinition * defs)
 
 void UnitApplyBonusLevels(struct Unit * unit, int levelCount)
 {
-    if (unit != NULL) { sBonusLevelCalls++; unit->pow = (s8)(unit->pow + levelCount); }
+    if (unit != NULL && levelCount != 0) { sBonusLevelCalls++; unit->pow = (s8)(unit->pow + levelCount); }
 }
 
 bool UnitAddItem(struct Unit * unit, int item)
@@ -621,6 +629,9 @@ int GetStringTextCenteredPos(int x, const char * s) { (void)x; (void)s; return 8
 void Text_InsertDrawString(struct Text * th, int x, int c, const char * s) { (void)th; (void)x; (void)c; (void)s; }
 void InitTextFont(struct Font * f, void * d, int c, int t) { memset(f, 0, sizeof(*f)); f->vramDest = d; f->chr_counter = (u16)c; f->tileref = (u16)t; }
 void SetTextFont(struct Font * f) { gActiveFont = f; }
+u16 gPaletteBuffer[0x200];
+s8 sModifiedPalette;
+int BattleEventEngineExists(void) { return 0; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
 struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}

@@ -2,6 +2,7 @@
 
 #include "bm.h"
 #include "bmitem.h"
+#include "bmtrick.h"
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "cp_common.h"
@@ -31,26 +32,35 @@ static int GradoCh05_IsHardMode(void)
     return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) ? 1 : 0;
 }
 
-static void GradoCh05_ApplyEnemyDifficulty(int startRedIdx)
+/* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
+ * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
+ * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
+void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
-    int i;
-    int delta = 0;
+    u8 savedChapter;
 
-    if (GradoCh05_IsEasyMode())
-        delta = -(int)GetROMChapterStruct(GRADO_CHAPTER_CH05)->easyModeLevelMalus;
-    else if (GradoCh05_IsHardMode())
-        delta = (int)GetROMChapterStruct(GRADO_CHAPTER_CH05)->difficultModeLevelBonus;
-
-    if (delta == 0)
+    if (defs == NULL)
         return;
 
-    for (i = startRedIdx; i < FACTION_PURPLE; i++)
-    {
-        struct Unit * u = GetUnit(i);
-        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
-            UnitApplyBonusLevels(u, delta);
-    }
+    savedChapter = gPlaySt.chapterIndex;
+    gPlaySt.chapterIndex = chapterIndex;
+    Grado_LoadUnitsSafe(defs);
+    gPlaySt.chapterIndex = savedChapter;
 }
+
+/* Full 9-slot walkable deployment table for CH-05 prep screen (West Archive Wing). */
+static const struct UnitDefinition sGradoCh05PlayerDeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 2, .yPosition = 5, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 6, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 1, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 6, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 3, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_REVA,    .classIndex = CLASS_ARCHER_F,     .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 3, .yPosition = 6, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_ODO,     .classIndex = CLASS_ARMOR_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 2, .yPosition = 7, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_PERRIN,  .classIndex = CLASS_CAVALIER,     .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 3, .yPosition = 7, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_REIN,    .classIndex = CLASS_THIEF,        .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 7, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
+    { 0 },
+};
 
 static const struct UnitDefinition sGradoCh05FallbackPlayer[] = {
     {
@@ -192,10 +202,7 @@ void GradoCh05_InitOpeningState(void)
         Grado_LoadUnitsSafe(sGradoCh05VeraNpc);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH05_CORBIN) == NULL)
-    {
-        LoadUnits(sGradoCh05EnemiesNormal);
-        GradoCh05_ApplyEnemyDifficulty(FACTION_RED + 1);
-    }
+        GradoM3_LoadEnemyUnits(sGradoCh05EnemiesNormal, GRADO_CHAPTER_CH05);
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
@@ -287,7 +294,7 @@ void GradoCh05_SpawnReinforceWave(int turnNumber)
     if (CheckFlag(flag))
         return;
 
-    Grado_LoadUnitsSafe(sGradoCh05ReinforceWave);
+    GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05);
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, 1);
 }
@@ -312,18 +319,28 @@ void GradoCh05_RecordClear(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH05_CLEAR, GRADO_CHAPTER_CH05, 1);
     if (GradoCh05_IsCh05xUnlocked())
     {
+        /* Keep NODE_SERAFEW (CHAPTER_L_5 == GRADO_CHAPTER_CH05X) as the active story node. */
+        gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+        gGMData.units[0].location = NODE_SERAFEW;
         gEventSlots[EVT_SLOT_C] = 1;
     }
     else
     {
+        /* Gaiden skipped: advance directly to NODE_ADLAS_PLAINS (CHAPTER_L_6 == GRADO_CHAPTER_CH06). */
+        gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_ADLAS_PLAINS].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+        gGMData.units[0].location = NODE_ADLAS_PLAINS;
         gEventSlots[EVT_SLOT_C] = 0;
     }
 }
 
-static void GradoCh05_CheckProximityOmen(void)
+void GradoCh05_CheckProximityOmen(void)
 {
     int dx, dy;
 
+    gEventSlots[EVT_SLOT_C] = 0;
     if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
         return;
     if (CheckFlag(EVFLAG_TMP(16)))
@@ -337,10 +354,6 @@ static void GradoCh05_CheckProximityOmen(void)
         GradoCh05_RecordOmenFlag();
         SetFlag(EVFLAG_TMP(16));
         gEventSlots[EVT_SLOT_C] = 1;
-    }
-    else
-    {
-        gEventSlots[EVT_SLOT_C] = 0;
     }
 }
 
@@ -481,6 +494,8 @@ static CONST_DATA EventListScr sGradoCh05CharEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh05Empty[] = { END_MAIN };
+
 static CONST_DATA EventListScr sGradoCh05LocationEvents[] = {
     Seize(15, 5)
     Village(EVFLAG_TMP(21), EventScr_GradoCh05_VisitSteward, 3, 2)
@@ -503,14 +518,14 @@ CONST_DATA struct ChapterEventGroup gGradoCh05Events = {
     .characterBasedEvents = sGradoCh05CharEvents,
     .locationBasedEvents = sGradoCh05LocationEvents,
     .miscBasedEvents = sGradoCh05MiscEvents,
-    .specialEventsWhenUnitSelected = sGradoCh05CharEvents,
-    .specialEventsWhenDestSelected = sGradoCh05CharEvents,
-    .specialEventsAfterUnitMoved = sGradoCh05CharEvents,
+    .specialEventsWhenUnitSelected = sGradoCh05Empty,
+    .specialEventsWhenDestSelected = sGradoCh05Empty,
+    .specialEventsAfterUnitMoved = sGradoCh05Empty,
     .tutorialEvents = NULL,
     .traps = sGradoCh05Traps,
     .extraTrapsInHard = sGradoCh05Traps,
-    .playerUnitsInNormal = sGradoCh05FallbackPlayer,
-    .playerUnitsInHard = sGradoCh05FallbackPlayer,
+    .playerUnitsInNormal = sGradoCh05PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh05PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh05_Opening,
     .endingSceneEvents = EventScr_GradoCh05_Ending,
 };

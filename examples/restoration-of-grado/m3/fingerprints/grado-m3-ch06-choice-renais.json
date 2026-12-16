@@ -1,0 +1,510 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1620,
+      "name": "ch06_resumed_on_station",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x301c301c"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:3c4d7397d4b181fc"
+    },
+    {
+      "frame": 2210,
+      "name": "ch06_held_a_start_no_commit",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x20f80000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x21222120"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x10091075"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x10091009"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:d42dc8179fc8255c"
+    },
+    {
+      "frame": 2290,
+      "name": "ch06_b_blocked_on_choice",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x20f80000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x21222120"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x10091075"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x10091009"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:375a3c974c28415b"
+    },
+    {
+      "frame": 2850,
+      "name": "ch06_pending_held_a_confirm_no_commit",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00b00000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x10091075"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:f609076c031f783d"
+    },
+    {
+      "frame": 2980,
+      "name": "ch06_after_b_cancel_back",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00d40000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00fe00fc"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x10091075"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x10091009"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:40b13b9847ce9699"
+    },
+    {
+      "frame": 3160,
+      "name": "ch06_pending_limited",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0013"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x1f00"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x00"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:4bc65e369fdfd853"
+    },
+    {
+      "frame": 4400,
+      "name": "ch06_confirmed_limited_to_ch07",
+      "probes": [
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4,
+          "value": "0xe0a7e0a6"
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4,
+          "value": "0xf0ebf0ea"
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000d0011"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000007d0"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "sGradoCh06PendingRenais+0x00",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03003080",
+          "size": 2,
+          "value": "0x3001"
+        },
+        {
+          "address": "0x030030c6",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005255",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "0x0300525d",
+          "size": 1,
+          "value": "0x0b"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x01"
+        }
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a"
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m3-ch06-choice-renais"
+}

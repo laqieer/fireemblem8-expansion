@@ -1,0 +1,104 @@
+{
+  "checkpoints": [
+    {
+      "frame": 3790,
+      "name": "ch15_refuse_pending_shop_still_open",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0003"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 4030,
+      "name": "ch15_refuse_after_cancel_shop_still_open",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 5520,
+      "name": "ch15_refuse_confirmed_shop_closed",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x61"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0100"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m5-ch15-med-refuse-live"
+}

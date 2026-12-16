@@ -1,0 +1,376 @@
+{
+  "checkpoints": [
+    {
+      "frame": 2500,
+      "name": "ch15_turn1_ready",
+      "probes": [
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0012"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x188",
+          "size": 2,
+          "value": "0x0a50"
+        },
+        {
+          "address": "gUnitArrayBlue+0x18A",
+          "size": 2,
+          "value": "0x1941"
+        },
+        {
+          "address": "gUnitArrayBlue+0x194",
+          "size": 1,
+          "value": "0x47"
+        },
+        {
+          "address": "gUnitArrayBlue+0x196",
+          "size": 1,
+          "value": "0x47"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 3550,
+      "name": "ch15_med_held_a_no_commit",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 3660,
+      "name": "ch15_med_b_blocked",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 3780,
+      "name": "ch15_med_pending_before_cancel",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 4020,
+      "name": "ch15_med_after_cancel_back",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 4440,
+      "name": "ch15_med_confirmed_full",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000009c4"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x09"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 4830,
+      "name": "ch15_data_held_a_no_commit",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000009c4"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x09"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 5060,
+      "name": "ch15_data_pending_before_cancel",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000009c4"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x09"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 5300,
+      "name": "ch15_data_after_cancel_back",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000009c4"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x09"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    },
+    {
+      "frame": 5950,
+      "name": "ch15_data_confirmed_retain",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000009c4"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "sGradoCh15PendingData",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "sGradoCh15PendingMed",
+          "size": 2,
+          "value": "0x0000"
+        },
+        {
+          "address": "0x03005257",
+          "size": 1,
+          "value": "0x09"
+        },
+        {
+          "address": "0x03005258",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x03005270",
+          "size": 2,
+          "value": "0x0180"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m5-ch15-dual-choice-live"
+}
