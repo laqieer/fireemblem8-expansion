@@ -8,7 +8,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -76,7 +78,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 68
+OBSERVATION_SCHEMA_VERSION = 69
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -1504,6 +1506,14 @@ def _cfg_find_stmt_semi(text: str, pos: int, limit: int) -> int:
                 return pos
             brace -= 1
         elif ch == ";" and paren == 0 and bracket == 0 and brace == 0:
+            j = pos + 1
+            while j < limit and text[j] == ";":
+                j += 1
+            while j < limit and text[j].isspace():
+                j += 1
+            if j < limit and text[j] == ",":
+                pos = j + 1
+                continue
             return pos
         pos += 1
     return limit
@@ -1554,44 +1564,6 @@ def _cfg_find_case_colon(text: str, pos: int, limit: int) -> int:
     return -1
 
 
-def _cfg_is_short_circuit_guarded(text: str, span_start: int, ev_start: int) -> bool:
-    """Return True if `ev_start` lies in a short-circuit (`&&`/`||`), ternary (`?:`), or `({ ... })` sub-expression."""
-    cond_stack: list[bool] = [False]
-    pos = span_start
-    while pos < ev_start:
-        ch = text[pos]
-        if ch == "/" and pos + 1 < ev_start and text[pos + 1] == "/":
-            nl = text.find("\n", pos + 2, ev_start)
-            pos = ev_start if nl == -1 else nl + 1
-            continue
-        if ch == "/" and pos + 1 < ev_start and text[pos + 1] == "*":
-            end_c = text.find("*/", pos + 2, ev_start)
-            pos = ev_start if end_c == -1 else end_c + 2
-            continue
-        if ch in ("(", "["):
-            cond_stack.append(False)
-        elif ch == "{":
-            # Statement expression `({ ... })` inside an expression span may branch internally.
-            cond_stack.append(True)
-        elif ch in (")", "]", "}"):
-            if len(cond_stack) > 1:
-                cond_stack.pop()
-        elif ch == "&" and pos + 1 < ev_start and text[pos + 1] == "&":
-            cond_stack[-1] = True
-            pos += 2
-            continue
-        elif ch == "|" and pos + 1 < ev_start and text[pos + 1] == "|":
-            cond_stack[-1] = True
-            pos += 2
-            continue
-        elif ch == "?" or (ch == ":" and not (pos + 1 < ev_start and text[pos + 1] == ":")):
-            cond_stack[-1] = True
-        elif ch == ",":
-            cond_stack[-1] = False
-        pos += 1
-    return any(cond_stack)
-
-
 def _compact_box_cfg(
     nodes: Sequence[Sequence[Any]],
     edges: Sequence[Sequence[int]],
@@ -1630,45 +1602,469 @@ def _compact_box_cfg(
     return new_nodes, new_edges
 
 
+_MAX_BOX_CFG_NODES = 256
+_ATOMIC_EXPR_RE = re.compile(
+    r"^(?:[+-]?\s*(?:0[xX][0-9A-Fa-f]+|\d+)[uUlLbB]*|[A-Za-z_]\w*)$"
+)
+_PRE_BINOP_PREFIX_KEYWORDS: frozenset[str] = frozenset((
+    "return",
+    "case",
+    "sizeof",
+    "else",
+    "goto",
+    "do",
+))
+_FLOAT_EXP_PREFIX_RE = re.compile(r"(?:0[xX][0-9A-Fa-f.]+[pP]|\d+(?:\.\d*)?[eE])$")
+
+
+def _box_draw_initial_rows_for_y(y_val: int) -> int:
+    """Mirror src/helpbox.c:StartBoxDialogueDrawText (lines 2278-2295) y -> proc->unk_30 -> unk_55."""
+    y_s32 = _apply_c_int_casts(y_val, ((32, True),))
+    if y_s32 < 16:
+        return 0
+    rows = y_s32 // 16
+    return 5 if rows >= 6 else rows
+
+
+def _cfg_is_cast_paren(text: str, open_p: int, close_p: int) -> bool:
+    inner = text[open_p + 1 : close_p].strip()
+    return bool(inner) and _CAST_TYPE_BEFORE_FNPTR_RE.match(inner) is not None
+
+
+def _cfg_step_nested(
+    text: str,
+    pos: int,
+    limit: int,
+    paren: int,
+    bracket: int,
+    brace: int,
+    target_angle: int,
+    unk_angle: int,
+) -> tuple[int, int, int, int, int, int, bool]:
+    """Advance past comments or nested delimiter tokens; returns `(new_pos, p, b, c, ta, ua, handled)`."""
+    ch = text[pos]
+    if ch == "/" and pos + 1 < limit and text[pos + 1] == "/":
+        nl = text.find("\n", pos + 2, limit)
+        return (limit if nl == -1 else nl + 1), paren, bracket, brace, target_angle, unk_angle, True
+    if ch == "/" and pos + 1 < limit and text[pos + 1] == "*":
+        end_c = text.find("*/", pos + 2, limit)
+        return (limit if end_c == -1 else end_c + 2), paren, bracket, brace, target_angle, unk_angle, True
+    if unk_angle > 0:
+        if text.startswith(">>>", pos):
+            return pos + 3, paren, bracket, brace, target_angle, unk_angle - 1, True
+        return pos + 1, paren, bracket, brace, target_angle, unk_angle, True
+    if text.startswith("<<<", pos):
+        return pos + 3, paren, bracket, brace, target_angle, unk_angle + 1, True
+    if (
+        target_angle == 0
+        and paren == 0
+        and bracket == 0
+        and brace == 0
+        and text.startswith("TARGET_EXPR", pos)
+        and (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"))
+        and (pos + 11 >= limit or not (text[pos + 11].isalnum() or text[pos + 11] == "_"))
+    ):
+        j = _cfg_skip_ws_and_comments(text, pos + 11, limit)
+        if j < limit and text[j] == "<":
+            return j + 1, paren, bracket, brace, 1, unk_angle, True
+    if ch == "(":
+        return pos + 1, paren + 1, bracket, brace, target_angle, unk_angle, True
+    if ch == ")":
+        return pos + 1, max(0, paren - 1), bracket, brace, target_angle, unk_angle, True
+    if ch == "[":
+        return pos + 1, paren, bracket + 1, brace, target_angle, unk_angle, True
+    if ch == "]":
+        return pos + 1, paren, max(0, bracket - 1), brace, target_angle, unk_angle, True
+    if ch == "{":
+        return pos + 1, paren, bracket, brace + 1, target_angle, unk_angle, True
+    if ch == "}":
+        return pos + 1, paren, bracket, max(0, brace - 1), target_angle, unk_angle, True
+    if target_angle > 0 and paren == 0 and bracket == 0 and brace == 0:
+        if ch == "<":
+            return pos + 1, paren, bracket, brace, target_angle + 1, unk_angle, True
+        if ch == ">":
+            return pos + 1, paren, bracket, brace, target_angle - 1, unk_angle, True
+    return pos, paren, bracket, brace, target_angle, unk_angle, False
+
+
+def _cfg_split_call_arg_spans(text: str, arg_s: int, arg_e: int) -> list[tuple[int, int]]:
+    """Split a GCC -fdump-tree-original call argument list into unsequenced argument spans.
+
+    Distinguishes unsequenced argument-separator `,` from GCC's `;,` / `;;,` COMPOUND_EXPR
+    pretty-printing, including when a COMPOUND_EXPR argument itself terminates with `;`.
+    """
+    segments: list[tuple[int, int, int | None]] = []
+    seg_start = arg_s
+    pos = arg_s
+    paren = bracket = brace = target_angle = unk_angle = ternary_depth = 0
+    while pos < arg_e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, arg_e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            if ch == "?":
+                ternary_depth += 1
+            elif ch == ":" and ternary_depth > 0:
+                ternary_depth -= 1
+            elif ch == "," and ternary_depth == 0:
+                k = pos - 1
+                while k >= seg_start and text[k].isspace():
+                    k -= 1
+                semi_cnt = 0
+                while k >= seg_start and text[k] == ";":
+                    semi_cnt += 1
+                    k -= 1
+                segments.append((seg_start, pos, semi_cnt))
+                seg_start = pos + 1
+        pos += 1
+    segments.append((seg_start, arg_e, None))
+    if len(segments) == 1:
+        return [(arg_s, arg_e)]
+
+    args: list[tuple[int, int]] = []
+    cur_start = segments[0][0]
+    in_compound = False
+    for idx, (s_s, s_e, semi_cnt) in enumerate(segments):
+        if semi_cnt is None:
+            args.append((cur_start, s_e))
+            break
+        if semi_cnt == 0:
+            args.append((cur_start, s_e))
+            cur_start = segments[idx + 1][0]
+            in_compound = False
+        elif semi_cnt >= 2:
+            in_compound = True
+        else:
+            if not in_compound:
+                in_compound = True
+            else:
+                seg_clean = text[s_s:s_e].rstrip("; \t\r\n").strip()
+                if _ATOMIC_EXPR_RE.fullmatch(seg_clean):
+                    in_compound = True
+                else:
+                    args.append((cur_start, s_e))
+                    cur_start = segments[idx + 1][0]
+                    in_compound = False
+    return args
+
+
+def _cfg_prev_nonws_idx(text: str, start: int, pos: int) -> int:
+    k = pos - 1
+    while k >= start and text[k].isspace():
+        k -= 1
+    return k
+
+
+def _cfg_operand_precedes(text: str, start: int, pos: int) -> bool:
+    """Return True if a completed operand immediately precedes `pos` (so `+`/`-`/`*`/`&` is binary)."""
+    k = _cfg_prev_nonws_idx(text, start, pos)
+    if k < start:
+        return False
+    ch = text[k]
+    if ch == "]":
+        return True
+    if ch == ")":
+        depth = 0
+        j = k
+        while j >= start:
+            if text[j] == ")":
+                depth += 1
+            elif text[j] == "(":
+                depth -= 1
+                if depth == 0:
+                    return not _cfg_is_cast_paren(text, j, k)
+            j -= 1
+        return True
+    if ch in ('"', "'"):
+        return True
+    if ch.isalnum() or ch == "_":
+        j = k
+        while j >= start and (text[j].isalnum() or text[j] in ("_", ".")):
+            j -= 1
+        tok = text[j + 1 : k + 1]
+        if tok in _PRE_BINOP_PREFIX_KEYWORDS:
+            return False
+        if _FLOAT_EXP_PREFIX_RE.search(tok):
+            return False
+        return True
+    return False
+
+
+def _cfg_trim_expr(
+    text: str,
+    s: int,
+    e: int,
+    *,
+    block_paren_unwrap_starts: set[int] | None = None,
+) -> tuple[int, int]:
+    while True:
+        s = _cfg_skip_ws_and_comments(text, s, e)
+        while e > s and text[e - 1] in " \t\r\n;":
+            e -= 1
+        if s < e and text[s] == "(":
+            cp = _match_close_paren(text, s)
+            if cp == e - 1 and (
+                block_paren_unwrap_starts is None or s not in block_paren_unwrap_starts
+            ):
+                s += 1
+                e -= 1
+                continue
+        break
+    return s, e
+
+
+def _cfg_find_top_level_comma_splits(
+    text: str, s: int, e: int
+) -> list[tuple[int, int]]:
+    """Split `[s, e)` on top-level comma-operator separators outside ternary arms."""
+    splits: list[int] = []
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = ternary_depth = 0
+    seen_ternary = False
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            if ch == "?":
+                ternary_depth += 1
+            elif ch == ":" and ternary_depth > 0:
+                ternary_depth -= 1
+                if ternary_depth == 0:
+                    seen_ternary = True
+            elif ch == "," and ternary_depth == 0:
+                if not seen_ternary:
+                    splits.append(pos)
+                else:
+                    k = _cfg_prev_nonws_idx(text, s, pos)
+                    semi_cnt = 0
+                    while k >= s and text[k] == ";":
+                        semi_cnt += 1
+                        k -= 1
+                    # After a ternary's `:`, bare `,` or `;;,` is definitely outside the ternary;
+                    # single `;,` is ambiguous between `c ? a : (b, d)` and `(c ? a : b), d`
+                    # and is handled soundly by the ternary lowerer.
+                    if semi_cnt == 0 or semi_cnt >= 2:
+                        splits.append(pos)
+        pos += 1
+    if not splits:
+        return []
+    out: list[tuple[int, int]] = []
+    cur = s
+    for sp in splits:
+        out.append((cur, sp))
+        cur = sp + 1
+    out.append((cur, e))
+    return out
+
+
+def _cfg_find_top_level_ternary(text: str, s: int, e: int) -> tuple[int, int] | None:
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = 0
+    q_pos = -1
+    depth = 0
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            if ch == "?":
+                if q_pos == -1:
+                    q_pos = pos
+                depth += 1
+            elif ch == ":" and depth > 0:
+                depth -= 1
+                if depth == 0:
+                    return q_pos, pos
+        pos += 1
+    return None
+
+
+def _cfg_split_top_level_logic(
+    text: str, s: int, e: int, op: str
+) -> list[tuple[int, int]]:
+    splits: list[int] = []
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = 0
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if (
+            paren == 0
+            and bracket == 0
+            and brace == 0
+            and target_angle == 0
+            and unk_angle == 0
+            and pos + 1 < e
+            and text[pos : pos + 2] == op
+        ):
+            splits.append(pos)
+            pos += 2
+            continue
+        pos += 1
+    if not splits:
+        return []
+    out: list[tuple[int, int]] = []
+    cur = s
+    for sp in splits:
+        out.append((cur, sp))
+        cur = sp + 2
+    out.append((cur, e))
+    return out
+
+
+def _cfg_find_top_level_assigns(
+    text: str, s: int, e: int
+) -> list[tuple[int, int]]:
+    """Return `(op_start, op_end)` spans for top-level assignment operators in `[s, e)`."""
+    ops: list[tuple[int, int]] = []
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = 0
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            if pos + 2 < e and text[pos : pos + 3] in ("<<=", ">>="):
+                ops.append((pos, pos + 3))
+                pos += 3
+                continue
+            if pos + 1 < e and text[pos : pos + 2] in ("==", "!=", "<=", ">="):
+                pos += 2
+                continue
+            if pos + 1 < e and text[pos : pos + 2] in (
+                "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=",
+            ):
+                ops.append((pos, pos + 2))
+                pos += 2
+                continue
+            if text[pos] == "=":
+                ops.append((pos, pos + 1))
+                pos += 1
+                continue
+        pos += 1
+    return ops
+
+
+def _cfg_split_top_level_unseq_binary(
+    text: str, s: int, e: int
+) -> list[tuple[int, int]]:
+    """Split `[s, e)` on all top-level non-short-circuiting binary operators."""
+    ops: list[tuple[int, int]] = []
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = 0
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            two = text[pos : pos + 2] if pos + 1 < e else ""
+            if two in ("->", "++", "--", "&&", "||"):
+                pos += 2
+                continue
+            if two in ("==", "!=", "<=", ">=", "<<", ">>"):
+                ops.append((pos, pos + 2))
+                pos += 2
+                continue
+            if ch in ("/", "%", "|", "^", "<", ">"):
+                ops.append((pos, pos + 1))
+                pos += 1
+                continue
+            if ch in ("+", "-", "*", "&") and _cfg_operand_precedes(text, s, pos):
+                ops.append((pos, pos + 1))
+                pos += 1
+                continue
+        pos += 1
+    if not ops:
+        return []
+    out: list[tuple[int, int]] = []
+    cur = s
+    for os_, oe_ in ops:
+        out.append((cur, os_))
+        cur = oe_
+    out.append((cur, e))
+    return out
+
+
 def _build_box_cfg(
     masked_block: str,
     fn_body_open: int,
     action_events: Sequence[tuple[int, int, int, str, Any]],
-) -> tuple[list[list[Any]], list[list[int]], dict[tuple[str, int], int]]:
+) -> tuple[list[list[Any]], list[list[int]], dict[tuple[str, int], list[int]]]:
     """Build a compacted sound control-flow graph over BoxDialogue action events.
 
-    `action_events` are sorted by C execution order `(close_pos, sub_order, start_pos)`:
-      (ev_close, ev_start, ev_ord, ev_kind, ev_payload)
+    Preserves C statement and sequenced-expression order (comma, `&&`, `||`, `?:`,
+    nested call arguments before enclosing call) while branching across all permitted
+    orderings of unsequenced sibling operands (call arguments and non-short-circuiting
+    binary/assignment/subscript operands).
+
+    `action_events` are `(ev_close, ev_start, ev_ord, ev_kind, ev_payload)`.
     Returns `(nodes, edges, site_nodes)` where:
       - node `0` is ENTRY
       - nodes `1..K` correspond to `nodes[0..K-1]`
       - node `K + 1` is EXIT
       - `edges[u]` lists sorted successor node IDs for `u in 0..K`
-      - `site_nodes[(kind, ev_start)]` gives the 1-based node ID for `box_start`/`box_draw`.
+      - `site_nodes[(kind, ev_start)]` lists all compacted 1-based node IDs for `box_start`/`box_draw`.
     """
     n_actions = len(action_events)
-    exit_nid = n_actions + 1
-    raw_succs: list[set[int]] = [set() for _ in range(exit_nid + 1)]
-    encoded_nodes: list[list[Any]] = []
-    site_nodes: dict[tuple[str, int], int] = {}
-    for idx, (_ev_close, ev_start, _ev_ord, ev_kind, ev_pay) in enumerate(action_events):
-        if ev_kind in ("set", "box_start"):
-            encoded_nodes.append([ev_kind, ev_pay[0], ev_pay[1]])
-        elif ev_kind == "box_draw":
-            encoded_nodes.append(["box_draw"])
-        else:
-            encoded_nodes.append([ev_kind, ev_pay])
-        if ev_kind in ("box_start", "box_draw"):
-            site_nodes[(ev_kind, ev_start)] = idx + 1
-
     if n_actions == 0:
         return [], [[1]], {}
+
+    def _encode_event(ev_idx: int) -> list[Any]:
+        _ev_close, _ev_start, _ev_ord, ev_kind, ev_pay = action_events[ev_idx]
+        if ev_kind in ("set", "box_start"):
+            return [ev_kind, ev_pay[0], ev_pay[1]]
+        if ev_kind == "box_draw":
+            return ["box_draw"]
+        return [ev_kind, ev_pay]
+
+    event_payloads: list[list[Any]] = [_encode_event(i) for i in range(n_actions)]
+    event_dedup_keys: list[Any] = []
+    for i in range(n_actions):
+        ev_kind = action_events[i][3]
+        if ev_kind in ("box_start", "box_draw"):
+            event_dedup_keys.append(("site", i))
+        else:
+            event_dedup_keys.append(json.dumps(event_payloads[i], sort_keys=True))
 
     by_start = sorted(
         ((action_events[i][1], i) for i in range(n_actions)),
         key=lambda pair: (pair[0], pair[1]),
     )
     start_positions = [pair[0] for pair in by_start]
+    paren_event_starts = {
+        action_events[i][1]
+        for i in range(n_actions)
+        if masked_block[action_events[i][1] : action_events[i][1] + 1] == "("
+    }
+
+    # Raw graph: 0 = ENTRY, 1 = EXIT sentinel, >= 2 = action or pure-control nodes.
+    exit_ctrl = 1
+    raw_succs: list[set[int]] = [set(), set()]
+    action_node_info: dict[int, tuple[int, tuple[str, int] | None]] = {}
     placed: set[int] = set()
     label_nodes: dict[str, int] = {}
     defined_label_nodes: set[int] = set()
@@ -1677,6 +2073,16 @@ def _build_box_cfg(
     def _new_ctrl() -> int:
         nid = len(raw_succs)
         raw_succs.append(set())
+        return nid
+
+    def _new_action(ev_idx: int) -> int:
+        nid = len(raw_succs)
+        raw_succs.append(set())
+        placed.add(ev_idx)
+        ev_kind = action_events[ev_idx][3]
+        ev_start = action_events[ev_idx][1]
+        skey = (ev_kind, ev_start) if ev_kind in ("box_start", "box_draw") else None
+        action_node_info[nid] = (ev_idx, skey)
         return nid
 
     def _get_label(name: str, *, defined: bool = False) -> int:
@@ -1692,35 +2098,668 @@ def _build_box_cfg(
         for s in srcs:
             raw_succs[s].add(dst)
 
-    def _thread_events(span_start: int, span_end: int, cur_nodes: set[int]) -> set[int]:
-        if span_end <= span_start:
-            return cur_nodes
-        lo = bisect_left(start_positions, span_start)
-        hi = bisect_left(start_positions, span_end)
+    def _events_in_span(s: int, e: int, excluded: frozenset[int]) -> list[int]:
+        if e <= s:
+            return []
+        lo = bisect_left(start_positions, s)
+        hi = bisect_left(start_positions, e)
         if lo >= hi:
-            return cur_nodes
-        picked = sorted(
+            return []
+        return [
             by_start[k][1]
             for k in range(lo, hi)
-            if by_start[k][1] not in placed
-        )
-        if not picked:
-            return cur_nodes
+            if by_start[k][1] not in excluded
+        ]
+
+    def _emit_action_seq(ev_indices: Sequence[int], cur_nodes: set[int]) -> set[int]:
         cur = set(cur_nodes)
-        for ev_idx in picked:
-            placed.add(ev_idx)
-            nid = ev_idx + 1
-            ev_start = action_events[ev_idx][1]
-            if _cfg_is_short_circuit_guarded(masked_block, span_start, ev_start):
-                after = _new_ctrl()
-                _connect(cur, nid)
-                _connect(cur, after)
-                raw_succs[nid].add(after)
-                cur = {after}
-            else:
-                _connect(cur, nid)
-                cur = {nid}
+        for ev_idx in ev_indices:
+            nid = _new_action(ev_idx)
+            _connect(cur, nid)
+            cur = {nid}
         return cur
+
+    def _try_linear_event_chain(
+        s: int, e: int, excluded: frozenset[int]
+    ) -> list[int] | None:
+        s, e = _cfg_trim_expr(masked_block, s, e, block_paren_unwrap_starts=paren_event_starts)
+        evs = _events_in_span(s, e, excluded)
+        if not evs:
+            return []
+        if masked_block[s] == "{" or masked_block.startswith("TARGET_EXPR", s):
+            return None
+        comma_parts = _cfg_find_top_level_comma_splits(masked_block, s, e)
+        if comma_parts:
+            chain: list[int] = []
+            for ps, pe in comma_parts:
+                sub = _try_linear_event_chain(ps, pe, excluded)
+                if sub is None:
+                    return None
+                chain.extend(sub)
+            return chain
+        assign_ops = _cfg_find_top_level_assigns(masked_block, s, e)
+        if assign_ops:
+            first_os, first_oe = assign_ops[0]
+            lhs_evs = _events_in_span(s, first_os, excluded)
+            direct_write_evs = [
+                ev
+                for ev in lhs_evs
+                if action_events[ev][3] == "set" and action_events[ev][0] >= first_oe
+            ]
+            if direct_write_evs:
+                dw_set = frozenset(direct_write_evs)
+                rhs_chain = _try_linear_event_chain(first_oe, e, excluded | dw_set)
+                if rhs_chain is None:
+                    return None
+                lhs_rem = _events_in_span(s, first_os, excluded | dw_set)
+                if lhs_rem:
+                    return None
+                ordered_dw = sorted(
+                    direct_write_evs, key=lambda idx: (action_events[idx][2], action_events[idx][1])
+                )
+                return rhs_chain + ordered_dw
+            operands: list[tuple[int, int]] = []
+            cur_o = s
+            for os_, oe_ in assign_ops:
+                operands.append((cur_o, os_))
+                cur_o = oe_
+            operands.append((cur_o, e))
+            active_ops = [op for op in operands if _events_in_span(op[0], op[1], excluded)]
+            if len(active_ops) >= 2:
+                return None
+            if len(active_ops) == 1:
+                return _try_linear_event_chain(active_ops[0][0], active_ops[0][1], excluded)
+            return []
+        if _cfg_find_top_level_ternary(masked_block, s, e) is not None:
+            return None
+        if _cfg_split_top_level_logic(masked_block, s, e, "||"):
+            return None
+        if _cfg_split_top_level_logic(masked_block, s, e, "&&"):
+            return None
+        bin_ops = _cfg_split_top_level_unseq_binary(masked_block, s, e)
+        if bin_ops:
+            active_b = [op for op in bin_ops if _events_in_span(op[0], op[1], excluded)]
+            if len(active_b) >= 2:
+                return None
+            if len(active_b) == 1:
+                return _try_linear_event_chain(active_b[0][0], active_b[0][1], excluded)
+            return []
+        # Leading unary / cast prefix.
+        ch0 = masked_block[s]
+        if ch0 in ("!", "~", "+", "-", "*", "&") and s not in {
+            action_events[ev][1] for ev in evs
+        }:
+            step = 2 if masked_block[s : s + 2] in ("++", "--") else 1
+            return _try_linear_event_chain(s + step, e, excluded)
+        if ch0 == "(":
+            cp = _match_close_paren(masked_block, s)
+            if (
+                cp != -1
+                and cp < e - 1
+                and _cfg_is_cast_paren(masked_block, s, cp)
+                and not _events_in_span(s, cp + 1, excluded)
+            ):
+                return _try_linear_event_chain(cp + 1, e, excluded)
+        # Postfix call `callee(args)`.
+        if masked_block[e - 1] == ")":
+            depth = 0
+            open_p = -1
+            for k in range(e - 1, s - 1, -1):
+                if masked_block[k] == ")":
+                    depth += 1
+                elif masked_block[k] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        open_p = k
+                        break
+            if open_p > s:
+                outer_evs = [
+                    ev
+                    for ev in evs
+                    if action_events[ev][0] == e - 1 and action_events[ev][1] < open_p
+                ]
+                outer_set = frozenset(outer_evs)
+                sibs: list[tuple[int, int]] = []
+                if _events_in_span(s, open_p, excluded | outer_set):
+                    sibs.append((s, open_p))
+                sibs.extend(_cfg_split_call_arg_spans(masked_block, open_p + 1, e - 1))
+                active_sibs = [
+                    sp for sp in sibs if _events_in_span(sp[0], sp[1], excluded | outer_set)
+                ]
+                if len(active_sibs) >= 2:
+                    return None
+                pre_chain: list[int] = []
+                if len(active_sibs) == 1:
+                    sub = _try_linear_event_chain(
+                        active_sibs[0][0], active_sibs[0][1], excluded | outer_set
+                    )
+                    if sub is None:
+                        return None
+                    pre_chain = sub
+                ordered_outer = sorted(
+                    outer_evs, key=lambda idx: (action_events[idx][2], action_events[idx][1])
+                )
+                return pre_chain + ordered_outer
+        # Postfix subscript `base[idx]`.
+        if masked_block[e - 1] == "]":
+            depth = 0
+            open_b = -1
+            for k in range(e - 1, s - 1, -1):
+                if masked_block[k] == "]":
+                    depth += 1
+                elif masked_block[k] == "[":
+                    depth -= 1
+                    if depth == 0:
+                        open_b = k
+                        break
+            if open_b > s:
+                active_sub = [
+                    sp
+                    for sp in ((s, open_b), (open_b + 1, e - 1))
+                    if _events_in_span(sp[0], sp[1], excluded)
+                ]
+                if len(active_sub) >= 2:
+                    return None
+                if len(active_sub) == 1:
+                    return _try_linear_event_chain(active_sub[0][0], active_sub[0][1], excluded)
+                return []
+        if len(evs) == 1:
+            return [evs[0]]
+        return None
+
+    def _enumerate_chain_shuffles(chains: Sequence[Sequence[int]]) -> list[tuple[int, ...]]:
+        results: list[tuple[int, ...]] = []
+        seen_keys: set[tuple[Any, ...]] = set()
+        k = len(chains)
+        idxs = [0] * k
+        cur_evs: list[int] = []
+        cur_keys: list[Any] = []
+        total_len = sum(len(c) for c in chains)
+
+        def _rec() -> None:
+            if len(cur_evs) == total_len:
+                sig = tuple(cur_keys)
+                if sig not in seen_keys:
+                    seen_keys.add(sig)
+                    results.append(tuple(cur_evs))
+                return
+            for ci in range(k):
+                pos_c = idxs[ci]
+                if pos_c < len(chains[ci]):
+                    ev = chains[ci][pos_c]
+                    idxs[ci] = pos_c + 1
+                    cur_evs.append(ev)
+                    cur_keys.append(event_dedup_keys[ev])
+                    _rec()
+                    cur_evs.pop()
+                    cur_keys.pop()
+                    idxs[ci] = pos_c
+
+        _rec()
+        return results
+
+    def _flatten_unseq_binary_spans(
+        spans: Sequence[tuple[int, int]], excluded: frozenset[int]
+    ) -> list[tuple[int, int]]:
+        flat: list[tuple[int, int]] = []
+        for ps, pe in spans:
+            ts, te = _cfg_trim_expr(
+                masked_block, ps, pe, block_paren_unwrap_starts=paren_event_starts
+            )
+            if not _events_in_span(ts, te, excluded):
+                continue
+            if (
+                not _cfg_find_top_level_comma_splits(masked_block, ts, te)
+                and not _cfg_find_top_level_assigns(masked_block, ts, te)
+                and _cfg_find_top_level_ternary(masked_block, ts, te) is None
+                and not _cfg_split_top_level_logic(masked_block, ts, te, "||")
+                and not _cfg_split_top_level_logic(masked_block, ts, te, "&&")
+            ):
+                sub_b = _cfg_split_top_level_unseq_binary(masked_block, ts, te)
+                if sub_b:
+                    flat.extend(_flatten_unseq_binary_spans(sub_b, excluded))
+                    continue
+            flat.append((ts, te))
+        return flat
+
+    def _lower_unsequenced_siblings(
+        spans: Sequence[tuple[int, int]],
+        cur_nodes: set[int],
+        excluded: frozenset[int],
+        break_target: int | None,
+        continue_target: int | None,
+        switch_stack: list[dict[str, Any]],
+    ) -> set[int]:
+        active = [
+            (ps, pe)
+            for ps, pe in spans
+            if _events_in_span(ps, pe, excluded)
+        ]
+        if not active:
+            return cur_nodes
+        if len(active) == 1:
+            return _lower_expr(
+                active[0][0],
+                active[0][1],
+                cur_nodes,
+                excluded,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
+
+        # Prefer exact C11-permitted shuffles when every sibling is a straight-line event chain.
+        chains: list[list[int]] = []
+        all_linear = True
+        for ps, pe in active:
+            ch = _try_linear_event_chain(ps, pe, excluded)
+            if ch is None or not ch:
+                all_linear = False
+                break
+            chains.append(ch)
+        if all_linear:
+            total_len = sum(len(c) for c in chains)
+            denom = 1
+            for c in chains:
+                denom *= math.factorial(len(c))
+            shuffle_count = math.factorial(total_len) // denom
+            if shuffle_count <= 24:
+                shuffles = _enumerate_chain_shuffles(chains)
+                if len(action_node_info) + len(shuffles) * total_len <= _MAX_BOX_CFG_NODES:
+                    merge = _new_ctrl()
+                    for sh in shuffles:
+                        b_out = _emit_action_seq(sh, cur_nodes)
+                        _connect(b_out, merge)
+                    return {merge}
+
+        # For n <= 4 active siblings with internal control flow, branch over all n! permutations.
+        if len(active) <= 4:
+            est_ev = sum(len(_events_in_span(ps, pe, excluded)) for ps, pe in active)
+            if (
+                len(action_node_info) + math.factorial(len(active)) * est_ev
+                <= _MAX_BOX_CFG_NODES
+            ):
+                merge = _new_ctrl()
+                for perm in itertools.permutations(active):
+                    branch_cur = cur_nodes
+                    for sp_s, sp_e in perm:
+                        branch_cur = _lower_expr(
+                            sp_s,
+                            sp_e,
+                            branch_cur,
+                            excluded,
+                            break_target,
+                            continue_target,
+                            switch_stack,
+                        )
+                    _connect(branch_cur, merge)
+                return {merge}
+
+        # Bounded conservative unordered closure for > 4 active siblings or budget overflow.
+        hub = _new_ctrl()
+        merge = _new_ctrl()
+        _connect(cur_nodes, hub)
+        for sp_s, sp_e in active:
+            b_out = _lower_expr(
+                sp_s,
+                sp_e,
+                {hub},
+                excluded,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
+            _connect(b_out, hub)
+            _connect(b_out, merge)
+        return {merge}
+
+    def _lower_expr(
+        s: int,
+        e: int,
+        cur_nodes: set[int],
+        excluded: frozenset[int],
+        break_target: int | None,
+        continue_target: int | None,
+        switch_stack: list[dict[str, Any]],
+    ) -> set[int]:
+        s, e = _cfg_trim_expr(masked_block, s, e, block_paren_unwrap_starts=paren_event_starts)
+        evs = _events_in_span(s, e, excluded)
+        if not evs:
+            return cur_nodes
+
+        # 0. GNU statement expression `{ ... }` or `TARGET_EXPR <D.xxx, body>`.
+        if masked_block[s] == "{":
+            close_b = _matching_brace(masked_block, s)
+            if close_b is not None and close_b <= e - 1:
+                out = _parse_seq(
+                    s + 1,
+                    close_b,
+                    cur_nodes,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+                if close_b + 1 < e:
+                    return _lower_expr(
+                        close_b + 1,
+                        e,
+                        out,
+                        excluded,
+                        break_target,
+                        continue_target,
+                        switch_stack,
+                    )
+                return out
+        if (
+            masked_block.startswith("TARGET_EXPR", s)
+            and (s + 11 >= e or not (masked_block[s + 11].isalnum() or masked_block[s + 11] == "_"))
+        ):
+            lt = _cfg_skip_ws_and_comments(masked_block, s + 11, e)
+            if lt < e and masked_block[lt] == "<" and masked_block[e - 1] == ">":
+                p = lt + 1
+                pr = br = bc = ta = ua = 0
+                first_comma = -1
+                while p < e - 1:
+                    np, pr, br, bc, ta, ua, handled = _cfg_step_nested(
+                        masked_block, p, e - 1, pr, br, bc, ta, ua
+                    )
+                    if handled:
+                        p = np
+                        continue
+                    if pr == 0 and br == 0 and bc == 0 and ta == 0 and ua == 0 and masked_block[p] == ",":
+                        first_comma = p
+                        break
+                    p += 1
+                if first_comma != -1:
+                    return _lower_expr(
+                        first_comma + 1,
+                        e - 1,
+                        cur_nodes,
+                        excluded,
+                        break_target,
+                        continue_target,
+                        switch_stack,
+                    )
+
+        # 1. Top-level comma operator (`,`, `;,`, `;;,`) — strictly sequenced left-to-right.
+        comma_parts = _cfg_find_top_level_comma_splits(masked_block, s, e)
+        if comma_parts:
+            cur = cur_nodes
+            for ps, pe in comma_parts:
+                cur = _lower_expr(
+                    ps, pe, cur, excluded, break_target, continue_target, switch_stack
+                )
+            return cur
+
+        # 2. Top-level assignment operators — LHS and RHS are unsequenced; direct write to
+        #    gBoxDialogueConf.unk_42 commits after its RHS finishes evaluating.
+        assign_ops = _cfg_find_top_level_assigns(masked_block, s, e)
+        if assign_ops:
+            first_os, first_oe = assign_ops[0]
+            lhs_evs = _events_in_span(s, first_os, excluded)
+            direct_write_evs = [
+                ev
+                for ev in lhs_evs
+                if action_events[ev][3] == "set" and action_events[ev][0] >= first_oe
+            ]
+            if direct_write_evs:
+                dw_set = frozenset(direct_write_evs)
+                sub_spans = [(s, first_os), (first_oe, e)]
+                after_eval = _lower_unsequenced_siblings(
+                    sub_spans,
+                    cur_nodes,
+                    excluded | dw_set,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+                ordered_dw = sorted(
+                    direct_write_evs, key=lambda idx: (action_events[idx][2], action_events[idx][1])
+                )
+                return _emit_action_seq(ordered_dw, after_eval)
+            operands: list[tuple[int, int]] = []
+            cur_o = s
+            for os_, oe_ in assign_ops:
+                operands.append((cur_o, os_))
+                cur_o = oe_
+            operands.append((cur_o, e))
+            return _lower_unsequenced_siblings(
+                operands, cur_nodes, excluded, break_target, continue_target, switch_stack
+            )
+
+        # 3. Top-level ternary `cond ? then_expr : else_expr` — cond first, then/else branch.
+        tern = _cfg_find_top_level_ternary(masked_block, s, e)
+        if tern is not None:
+            q_pos, c_pos = tern
+            after_cond = _lower_expr(
+                s, q_pos, cur_nodes, excluded, break_target, continue_target, switch_stack
+            )
+            after_then = _lower_expr(
+                q_pos + 1,
+                c_pos,
+                after_cond,
+                excluded,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
+            # In GCC -fdump-tree-original, `c ? a : (b, d)` and `(c ? a : b), d` both print
+            # `c ? a : b;, d`. When the trailing `;,` segment after `:` has BoxDialogue events,
+            # soundly allow `then` to either bypass it (`c ? a : (b, d)`) or flow into it (`(c ? a : b), d`).
+            else_parts = _cfg_find_top_level_comma_splits(masked_block, c_pos + 1, e)
+            if len(else_parts) >= 2 and any(
+                _events_in_span(ps, pe, excluded) for ps, pe in else_parts[1:]
+            ):
+                e0_s, e0_e = else_parts[0]
+                after_e0 = _lower_expr(
+                    e0_s,
+                    e0_e,
+                    after_cond,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+                tail_s = else_parts[1][0]
+                after_tail = _lower_expr(
+                    tail_s,
+                    e,
+                    after_e0 | after_then,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+                return after_then | after_tail
+            after_else = _lower_expr(
+                c_pos + 1,
+                e,
+                after_cond,
+                excluded,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
+            return after_then | after_else
+
+        # 4. Top-level logical OR (`||`) — sequenced left-to-right with short-circuit exit.
+        or_parts = _cfg_split_top_level_logic(masked_block, s, e, "||")
+        if or_parts:
+            exits: set[int] = set()
+            cur = cur_nodes
+            for idx_p, (ps, pe) in enumerate(or_parts):
+                cur = _lower_expr(
+                    ps, pe, cur, excluded, break_target, continue_target, switch_stack
+                )
+                if idx_p < len(or_parts) - 1:
+                    exits |= cur
+            return exits | cur
+
+        # 5. Top-level logical AND (`&&`) — sequenced left-to-right with short-circuit exit.
+        and_parts = _cfg_split_top_level_logic(masked_block, s, e, "&&")
+        if and_parts:
+            exits = set()
+            cur = cur_nodes
+            for idx_p, (ps, pe) in enumerate(and_parts):
+                cur = _lower_expr(
+                    ps, pe, cur, excluded, break_target, continue_target, switch_stack
+                )
+                if idx_p < len(and_parts) - 1:
+                    exits |= cur
+            return exits | cur
+
+        # 6. Top-level non-short-circuiting binary operators — unsequenced siblings.
+        bin_parts = _cfg_split_top_level_unseq_binary(masked_block, s, e)
+        if bin_parts:
+            flat_bin = _flatten_unseq_binary_spans(bin_parts, excluded)
+            return _lower_unsequenced_siblings(
+                flat_bin, cur_nodes, excluded, break_target, continue_target, switch_stack
+            )
+
+        # 7. Leading unary operator or C type cast.
+        ch0 = masked_block[s]
+        if ch0 in ("!", "~", "+", "-", "*", "&") and s not in {
+            action_events[ev][1] for ev in evs
+        }:
+            step = 2 if masked_block[s : s + 2] in ("++", "--") else 1
+            return _lower_expr(
+                s + step, e, cur_nodes, excluded, break_target, continue_target, switch_stack
+            )
+        if ch0 == "(":
+            cp = _match_close_paren(masked_block, s)
+            if (
+                cp != -1
+                and cp < e - 1
+                and _cfg_is_cast_paren(masked_block, s, cp)
+                and not _events_in_span(s, cp + 1, excluded)
+            ):
+                return _lower_expr(
+                    cp + 1,
+                    e,
+                    cur_nodes,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+
+        # 8a. Postfix function call `callee(arg0, arg1, ...)` — callee & args unsequenced,
+        #     all strictly sequenced before the enclosing call executes.
+        if masked_block[e - 1] == ")":
+            depth = 0
+            open_p = -1
+            for k in range(e - 1, s - 1, -1):
+                if masked_block[k] == ")":
+                    depth += 1
+                elif masked_block[k] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        open_p = k
+                        break
+            if open_p > s:
+                outer_evs = [
+                    ev
+                    for ev in evs
+                    if action_events[ev][0] == e - 1 and action_events[ev][1] < open_p
+                ]
+                outer_set = frozenset(outer_evs)
+                sibs: list[tuple[int, int]] = []
+                if _events_in_span(s, open_p, excluded | outer_set):
+                    sibs.append((s, open_p))
+                sibs.extend(_cfg_split_call_arg_spans(masked_block, open_p + 1, e - 1))
+                after_args = _lower_unsequenced_siblings(
+                    sibs,
+                    cur_nodes,
+                    excluded | outer_set,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+                ordered_outer = sorted(
+                    outer_evs, key=lambda idx: (action_events[idx][2], action_events[idx][1])
+                )
+                return _emit_action_seq(ordered_outer, after_args)
+
+        # 8b. Postfix array subscript `base[idx]` — unsequenced siblings.
+        if masked_block[e - 1] == "]":
+            depth = 0
+            open_b = -1
+            for k in range(e - 1, s - 1, -1):
+                if masked_block[k] == "]":
+                    depth += 1
+                elif masked_block[k] == "[":
+                    depth -= 1
+                    if depth == 0:
+                        open_b = k
+                        break
+            if open_b > s:
+                return _lower_unsequenced_siblings(
+                    [(s, open_b), (open_b + 1, e - 1)],
+                    cur_nodes,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+
+        # 8c. Postfix member access / inc-dec on an expression without outer event at tail.
+        m_post = re.search(r"(?:\.|->)\s*[A-Za-z_]\w*\s*$", masked_block[s:e])
+        if m_post is not None:
+            new_e = s + m_post.start()
+            if _events_in_span(s, new_e, excluded) == evs:
+                return _lower_expr(
+                    s,
+                    new_e,
+                    cur_nodes,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+        if e - s > 2 and masked_block[e - 2 : e] in ("++", "--"):
+            if _events_in_span(s, e - 2, excluded) == evs:
+                return _lower_expr(
+                    s,
+                    e - 2,
+                    cur_nodes,
+                    excluded,
+                    break_target,
+                    continue_target,
+                    switch_stack,
+                )
+
+        # 9. Leaf / fallback: emit remaining events in `(ev_close, ev_ord, ev_start)` order.
+        ordered_rem = sorted(
+            evs,
+            key=lambda idx: (
+                action_events[idx][0],
+                action_events[idx][2],
+                action_events[idx][1],
+            ),
+        )
+        return _emit_action_seq(ordered_rem, cur_nodes)
+
+    def _thread_events(
+        span_start: int,
+        span_end: int,
+        cur_nodes: set[int],
+        break_target: int | None = None,
+        continue_target: int | None = None,
+        switch_stack: list[dict[str, Any]] | None = None,
+    ) -> set[int]:
+        if span_end <= span_start:
+            return cur_nodes
+        if not _events_in_span(span_start, span_end, frozenset()):
+            return cur_nodes
+        return _lower_expr(
+            span_start,
+            span_end,
+            cur_nodes,
+            frozenset(),
+            break_target,
+            continue_target,
+            switch_stack if switch_stack is not None else [],
+        )
 
     def _parse_seq(
         pos: int,
@@ -1806,7 +2845,14 @@ def _build_box_cfg(
             if open_p < limit and masked_block[open_p] == "(":
                 close_p = _match_close_paren(masked_block, open_p)
                 if close_p != -1 and close_p < limit:
-                    after_cond = _thread_events(open_p + 1, close_p, cur_nodes)
+                    after_cond = _thread_events(
+                        open_p + 1,
+                        close_p,
+                        cur_nodes,
+                        break_target,
+                        continue_target,
+                        switch_stack,
+                    )
                     after_then, then_out = _parse_stmt(
                         close_p + 1,
                         limit,
@@ -1835,7 +2881,14 @@ def _build_box_cfg(
             if open_p < limit and masked_block[open_p] == "(":
                 close_p = _match_close_paren(masked_block, open_p)
                 if close_p != -1 and close_p < limit:
-                    after_expr = _thread_events(open_p + 1, close_p, cur_nodes)
+                    after_expr = _thread_events(
+                        open_p + 1,
+                        close_p,
+                        cur_nodes,
+                        break_target,
+                        continue_target,
+                        switch_stack,
+                    )
                     dispatch = _new_ctrl()
                     _connect(after_expr, dispatch)
                     sw_exit = _new_ctrl()
@@ -1862,15 +2915,29 @@ def _build_box_cfg(
         m_ret = _CFG_RETURN_RE.match(masked_block, pos)
         if m_ret and m_ret.end() <= limit:
             semi = _cfg_find_stmt_semi(masked_block, m_ret.end(), limit)
-            after_expr = _thread_events(m_ret.end(), semi, cur_nodes)
-            _connect(after_expr, exit_nid)
+            after_expr = _thread_events(
+                m_ret.end(),
+                semi,
+                cur_nodes,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
+            _connect(after_expr, exit_ctrl)
             end_pos = semi + 1 if semi < limit and masked_block[semi] == ";" else semi
             return end_pos, set()
 
         m_gt = _CFG_GOTO_RE.match(masked_block, pos)
         if m_gt and m_gt.end() <= limit:
             semi = _cfg_find_stmt_semi(masked_block, m_gt.end(), limit)
-            after_expr = _thread_events(m_gt.end(), semi, cur_nodes)
+            after_expr = _thread_events(
+                m_gt.end(),
+                semi,
+                cur_nodes,
+                break_target,
+                continue_target,
+                switch_stack,
+            )
             tgt = masked_block[m_gt.end() : semi].strip()
             if _CFG_LABEL_NAME_RE.fullmatch(tgt):
                 lbl = _get_label(tgt, defined=False)
@@ -1906,8 +2973,15 @@ def _build_box_cfg(
                 if close_p != -1 and close_p < limit:
                     hdr = _new_ctrl()
                     _connect(cur_nodes, hdr)
-                    after_cond = _thread_events(open_p + 1, close_p, {hdr})
                     loop_exit = _new_ctrl()
+                    after_cond = _thread_events(
+                        open_p + 1,
+                        close_p,
+                        {hdr},
+                        loop_exit,
+                        hdr,
+                        switch_stack,
+                    )
                     _connect(after_cond, loop_exit)
                     after_body, body_out = _parse_stmt(
                         close_p + 1, limit, after_cond, loop_exit, hdr, switch_stack
@@ -1932,7 +3006,14 @@ def _build_box_cfg(
                 if open_p < limit and masked_block[open_p] == "(":
                     close_p = _match_close_paren(masked_block, open_p)
                     if close_p != -1 and close_p < limit:
-                        after_cond = _thread_events(open_p + 1, close_p, {cond_hdr})
+                        after_cond = _thread_events(
+                            open_p + 1,
+                            close_p,
+                            {cond_hdr},
+                            loop_exit,
+                            cond_hdr,
+                            switch_stack,
+                        )
                         _connect(after_cond, body_hdr)
                         _connect(after_cond, loop_exit)
                         semi = _cfg_find_stmt_semi(masked_block, close_p + 1, limit)
@@ -1958,18 +3039,27 @@ def _build_box_cfg(
                         if s1 < close_p
                         else close_p
                     )
-                    after_init = _thread_events(open_p + 1, s1, cur_nodes)
+                    after_init = _thread_events(
+                        open_p + 1,
+                        s1,
+                        cur_nodes,
+                        break_target,
+                        continue_target,
+                        switch_stack,
+                    )
                     cond_hdr = _new_ctrl()
                     _connect(after_init, cond_hdr)
+                    loop_exit = _new_ctrl()
+                    step_hdr = _new_ctrl()
                     after_cond = (
-                        _thread_events(s1 + 1, s2, {cond_hdr})
+                        _thread_events(
+                            s1 + 1, s2, {cond_hdr}, loop_exit, step_hdr, switch_stack
+                        )
                         if s1 < close_p
                         else {cond_hdr}
                     )
-                    loop_exit = _new_ctrl()
                     if s1 < close_p and masked_block[s1 + 1 : s2].strip():
                         _connect(after_cond, loop_exit)
-                    step_hdr = _new_ctrl()
                     after_body, body_out = _parse_stmt(
                         close_p + 1,
                         limit,
@@ -1980,7 +3070,9 @@ def _build_box_cfg(
                     )
                     _connect(body_out, step_hdr)
                     after_step = (
-                        _thread_events(s2 + 1, close_p, {step_hdr})
+                        _thread_events(
+                            s2 + 1, close_p, {step_hdr}, loop_exit, step_hdr, switch_stack
+                        )
                         if s2 < close_p
                         else {step_hdr}
                     )
@@ -2009,7 +3101,9 @@ def _build_box_cfg(
         semi = _cfg_find_stmt_semi(masked_block, pos, limit)
         if semi <= pos:
             return pos + 1, cur_nodes
-        out = _thread_events(pos, semi, cur_nodes)
+        out = _thread_events(
+            pos, semi, cur_nodes, break_target, continue_target, switch_stack
+        )
         end_pos = semi + 1 if semi < limit and masked_block[semi] == ";" else semi
         return end_pos, out
 
@@ -2026,38 +3120,55 @@ def _build_box_cfg(
         parse_limit = len(masked_block)
 
     final_cur = _parse_seq(parse_start, parse_limit, {0}, None, None, [])
-    _connect(final_cur, exit_nid)
+    _connect(final_cur, exit_ctrl)
 
     if computed_goto_sources and defined_label_nodes:
         for src in computed_goto_sources:
             raw_succs[src].update(defined_label_nodes)
 
-    # Safety net: if any action event was not visited by the statement parser, attach it
-    # conservatively so no BoxDialogue mutation can ever be dropped silently.
+    # Safety net: if any action event was not visited by the statement/expression parser,
+    # attach it conservatively so no BoxDialogue mutation can ever be dropped silently.
     if len(placed) < n_actions:
+        existing_action_rids = sorted(action_node_info)
         for ev_idx in range(n_actions):
             if ev_idx in placed:
                 continue
-            nid = ev_idx + 1
+            nid = _new_action(ev_idx)
             raw_succs[0].add(nid)
-            raw_succs[nid].add(exit_nid)
-            for later_idx in range(ev_idx + 1, n_actions):
-                raw_succs[nid].add(later_idx + 1)
+            raw_succs[nid].add(exit_ctrl)
+            for other_rid in existing_action_rids:
+                raw_succs[nid].add(other_rid)
+                raw_succs[other_rid].add(nid)
+            existing_action_rids.append(nid)
 
-    # Compact away all pure-control nodes (> exit_nid) into edges over 0..exit_nid.
+    # Compact away all pure-control nodes into dense 1-based action IDs `1..K` and EXIT `K + 1`.
+    sorted_action_rids = sorted(action_node_info)
+    n_compact = len(sorted_action_rids)
+    compact_exit = n_compact + 1
+    raw_to_compact: dict[int, int] = {0: 0, exit_ctrl: compact_exit}
+    encoded_nodes: list[list[Any]] = []
+    site_nodes: dict[tuple[str, int], list[int]] = {}
+    for compact_id, rid in enumerate(sorted_action_rids, start=1):
+        raw_to_compact[rid] = compact_id
+        ev_idx, skey = action_node_info[rid]
+        encoded_nodes.append(list(event_payloads[ev_idx]))
+        if skey is not None:
+            site_nodes.setdefault(skey, []).append(compact_id)
+
     compacted_edges: list[list[int]] = []
-    for src in range(exit_nid):
+    for src_raw in [0, *sorted_action_rids]:
         targets: set[int] = set()
         seen: set[int] = set()
-        stack = list(raw_succs[src])
+        stack = list(raw_succs[src_raw])
         while stack:
             cur = stack.pop()
             if cur in seen:
                 continue
             seen.add(cur)
-            if 1 <= cur <= exit_nid:
-                targets.add(cur)
-            elif cur > exit_nid:
+            mapped = raw_to_compact.get(cur)
+            if mapped is not None and mapped != 0:
+                targets.add(mapped)
+            else:
                 stack.extend(raw_succs[cur])
         compacted_edges.append(sorted(targets))
 
@@ -2243,51 +3354,69 @@ def _eval_direct_box_cfg(
     edges: Sequence[Sequence[int]],
     *,
     mode: str,
-    site_node: int | None,
+    site_node: Sequence[int] | int | None,
 ) -> tuple[int | None, str | None]:
     """Compute intra-procedural fallback `(max_rows, unresolved)` from direct `set` nodes only."""
     if init_unresolved is not None or not init_caps:
         return None, init_unresolved
     init_profs = tuple((int(c[0]), int(c[1]), int(c[2])) for c in init_caps)
-    if site_node is None or not nodes:
+    if site_node is None:
+        site_nids: list[int] = []
+    elif isinstance(site_node, int):
+        site_nids = [site_node]
+    else:
+        site_nids = [int(n) for n in site_node]
+    if not site_nids or not nodes:
         return min(p[0] for p in init_profs), None
     exit_nid = len(nodes) + 1
     if mode == "before":
-        reached, profs, pres, unres, _, _ = _eval_box_cfg(
+        eff: set[tuple[int, int, int]] = set()
+        any_reached = False
+        any_pres = False
+        for snid in site_nids:
+            reached, profs, pres, unres, _, _ = _eval_box_cfg(
+                None,
+                nodes,
+                edges,
+                seed_node=0,
+                seed_profiles=(),
+                seed_preserves=True,
+                target_node=snid,
+                block_on_box_start=False,
+            )
+            if unres is not None:
+                return None, unres
+            if reached:
+                any_reached = True
+                eff.update(profs)
+                if pres:
+                    any_pres = True
+        if not any_reached or any_pres or not eff:
+            eff.update(init_profs)
+        return min(p[0] for p in eff), None
+    eff_after: set[tuple[int, int, int]] = set()
+    for snid in site_nids:
+        reached, profs, _pres, unres, b_profs, b_unres = _eval_box_cfg(
             None,
             nodes,
             edges,
-            seed_node=0,
-            seed_profiles=(),
-            seed_preserves=True,
-            target_node=site_node,
-            block_on_box_start=False,
+            seed_node=snid,
+            seed_profiles=init_profs,
+            seed_preserves=False,
+            target_node=exit_nid,
+            block_on_box_start=True,
         )
-        if unres is not None:
-            return None, unres
-        eff = set(profs)
-        if not reached or pres or not eff:
-            eff.update(init_profs)
-        return min(p[0] for p in eff), None
-    reached, profs, _pres, unres, b_profs, b_unres = _eval_box_cfg(
-        None,
-        nodes,
-        edges,
-        seed_node=site_node,
-        seed_profiles=init_profs,
-        seed_preserves=False,
-        target_node=exit_nid,
-        block_on_box_start=True,
-    )
-    if not reached:
-        if b_unres is not None:
-            return None, b_unres
-        eff = b_profs if b_profs else set(init_profs)
-        return min(p[0] for p in eff), None
-    if unres is not None:
-        return None, unres
-    eff = profs if profs else set(init_profs)
-    return min(p[0] for p in eff), None
+        if not reached:
+            if b_unres is not None:
+                return None, b_unres
+            eff_after.update(b_profs if b_profs else init_profs)
+        else:
+            if unres is not None:
+                return None, unres
+            eff_after.update(profs if profs else init_profs)
+    if not eff_after:
+        eff_after.update(init_profs)
+    return min(p[0] for p in eff_after), None
 
 
 def _collect_direct_box_conf_writes(
@@ -9001,6 +10130,7 @@ def _parse_tree_original(
     dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     dwarf_ptr_byte_sizes: Mapping[tuple[str | None, str], int | None] | None = None,
     func_param_names: Mapping[str, set[str]] | None = None,
+    func_param_lists: Mapping[str, Sequence[str]] | None = None,
     file_scope_var_names: frozenset[str] | set[str] | None = None,
     func_return_struct_types: Mapping[str, str] | None = None,
     dwarf_var_array_specs: Mapping[tuple[str | None, str], tuple[int, tuple[int, ...]] | None] | None = None,
@@ -9039,6 +10169,7 @@ def _parse_tree_original(
     font_initializer_behaviors: dict[str, str] = {}
     func_cg_summaries: dict[str, dict[str, Any]] = {}
     func_box_config_summaries: dict[str, dict[str, Any]] = {}
+    per_fn_box_y_ctx: dict[str, tuple[str, str, Any, Any, int]] = {}
     func_blocks_parsed: list[tuple[str, str, set[str]]] = []
     per_fn_local_fnptr_res: dict[str, dict[str, tuple[list[str], list[list[Any]]]]] = {}
     global_scalar_writes_by_fn: list[tuple[str, str, str]] = []
@@ -15775,7 +16906,13 @@ def _parse_tree_original(
                 is_shadowed=_is_callee_shadowed,
             ):
                 cfg_parts = _split_top_level(block[cfg_open + 1 : cfg_close], ",")
-                raw_cfg_arg = cfg_parts[0].strip() if cfg_parts else ""
+                cfg_args: list[str] = []
+                for _cp in cfg_parts:
+                    if cfg_args and cfg_args[-1].rstrip().endswith(";"):
+                        cfg_args[-1] = _cp
+                    else:
+                        cfg_args.append(_cp)
+                raw_cfg_arg = cfg_args[0].strip() if cfg_args else ""
                 cfg_vals = (
                     _eval_finite_int_expr(raw_cfg_arg, use_pos=cfg_m.start())
                     if raw_cfg_arg
@@ -16052,7 +17189,15 @@ def _parse_tree_original(
         _box_raw_events.sort(key=lambda item: (item[0], item[2], item[1]))
         _box_cfg_nodes: list[list[Any]] = []
         _box_cfg_edges: list[list[int]] = [[1]]
-        _box_site_node: dict[tuple[str, int], int] = {}
+        _box_site_node: dict[tuple[str, int], list[int]] = {}
+        if caller_fn != "<anon>":
+            per_fn_box_y_ctx[caller_fn] = (
+                block,
+                masked_block,
+                _eval_finite_int_expr,
+                _is_callee_shadowed,
+                _fn_body_open,
+            )
         if _box_raw_events:
             _box_cfg_nodes, _box_cfg_edges, _box_site_node = _build_box_cfg(
                 masked_block, _fn_body_open, _box_raw_events
@@ -16093,6 +17238,8 @@ def _parse_tree_original(
             box_max_rows: int | None = None
             box_config_unresolved: str | None = None
             box_config_timeline: dict[str, Any] | None = None
+            box_initial_page_rows: list[int] | None = None
+            box_draw_y_param: list[Any] | None = None
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             call_pos = match.start()
@@ -16118,23 +17265,68 @@ def _parse_tree_original(
                     _b_init_caps, _b_init_unres = _DEFAULT_BOX_PROFILE_LIST, None
                 _b_mode = "before" if func_name == "StartBoxDialogueDrawText" else "after"
                 _b_site_kind = "box_draw" if _b_mode == "before" else "box_start"
-                _b_site_nid = _box_site_node.get((_b_site_kind, call_pos))
+                _b_site_nids = _box_site_node.get((_b_site_kind, call_pos))
                 box_max_rows, box_config_unresolved = _eval_direct_box_cfg(
                     _b_init_caps,
                     _b_init_unres,
                     _box_cfg_nodes,
                     _box_cfg_edges,
                     mode=_b_mode,
-                    site_node=_b_site_nid,
+                    site_node=_b_site_nids,
                 )
                 box_config_timeline = {
                     "mode": _b_mode,
-                    "site_node": _b_site_nid,
+                    "site_node": _b_site_nids[0] if _b_site_nids else None,
+                    "site_nodes": list(_b_site_nids) if _b_site_nids else [],
                     "init_caps": _b_init_caps,
                     "init_unresolved": _b_init_unres,
                     "nodes": _box_cfg_nodes,
                     "edges": _box_cfg_edges,
                 }
+                if func_name == "StartBoxDialogueDrawText":
+                    _draw_arg_spans = _cfg_split_call_arg_spans(
+                        masked_block, open_idx + 1, close_idx
+                    )
+                    if len(_draw_arg_spans) >= 3:
+                        _ys, _ye = _draw_arg_spans[2]
+                        _y_comma_parts = _cfg_find_top_level_comma_splits(
+                            masked_block, _ys, _ye
+                        )
+                        if _y_comma_parts:
+                            _ys, _ye = _y_comma_parts[-1]
+                        _raw_y_arg = block[_ys:_ye].rstrip("; \t\r\n").strip()
+                        _y_vals = (
+                            _eval_finite_int_expr(_raw_y_arg, use_pos=call_pos)
+                            if _raw_y_arg
+                            else None
+                        )
+                        if _y_vals:
+                            box_initial_page_rows = sorted(
+                                {_box_draw_initial_rows_for_y(v) for v in _y_vals}
+                            )
+                        elif _raw_y_arg and func_param_lists and caller_fn in func_param_lists:
+                            _y_ident, _y_casts, _y_unres = _strip_tree_casts_checked(
+                                _raw_y_arg,
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            _fn_plist = func_param_lists[caller_fn]
+                            if (
+                                not _y_unres
+                                and _y_ident in _fn_plist
+                                and not re.search(
+                                    rf"(?<![.\w>])\b{re.escape(_y_ident)}\b\s*(?:\+\+|--|[+\-*/%&|^<>]*=(?!=))",
+                                    masked_block[max(0, _fn_body_open) : call_pos],
+                                )
+                                and not re.search(
+                                    rf"(?:\+\+|--|&)\s*\b{re.escape(_y_ident)}\b",
+                                    masked_block[max(0, _fn_body_open) : call_pos],
+                                )
+                            ):
+                                box_draw_y_param = [
+                                    _fn_plist.index(_y_ident),
+                                    [[int(c[0]), bool(c[1])] for c in _y_casts],
+                                ]
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
@@ -16454,6 +17646,11 @@ def _parse_tree_original(
                     entry["box_config_unresolved"] = box_config_unresolved
                 if box_config_timeline is not None and "box_config_timeline" not in entry:
                     entry["box_config_timeline"] = box_config_timeline
+                    entry.setdefault("caller", caller_fn)
+                if box_initial_page_rows is not None and "box_initial_page_rows" not in entry:
+                    entry["box_initial_page_rows"] = list(box_initial_page_rows)
+                if box_draw_y_param is not None and "box_draw_y_param" not in entry:
+                    entry["box_draw_y_param"] = box_draw_y_param
                     entry.setdefault("caller", caller_fn)
 
             def _inspect_operand(
@@ -17708,6 +18905,110 @@ def _parse_tree_original(
         _all_callees,
     )
 
+    # Resolve caller-provided `y` height arguments passed through unit-local static wrappers
+    # to StartBoxDialogueDrawText(msg, x, y); fall back to None (payload-derived height)
+    # whenever any caller passes dynamic `y` or the wrapper is external/address-taken/uncalled.
+    _y_param_entries = [
+        ent
+        for ent in (*direct_calls, *array_call_refs, *getter_call_refs)
+        if "box_draw_y_param" in ent
+    ]
+    if _y_param_entries:
+        _local_addr_taken_text: set[str] = set()
+        for _cb_list in callback_table_refs.values():
+            for _cb_fn, _ in _cb_list:
+                _local_addr_taken_text.add(_cb_fn)
+        for _ret_list in fnptr_return_targets.values():
+            for _rfn in _ret_list:
+                _local_addr_taken_text.add(str(_rfn))
+        for _gw_list in global_fnptr_writes.values():
+            for _gfn in _gw_list:
+                _local_addr_taken_text.add(str(_gfn))
+
+        def _resolve_wrapper_y_values(
+            target_fn: str,
+            param_idx: int,
+            casts: Sequence[Sequence[Any]],
+            visited: frozenset[str],
+            used_wrappers: set[str],
+        ) -> list[int] | None:
+            if (
+                target_fn not in local_def_fns
+                or target_fn in _local_addr_taken_text
+                or target_fn in visited
+            ):
+                return None
+            used_wrappers.add(target_fn)
+            call_re = re.compile(rf"\b({re.escape(target_fn)})\s*\(")
+            found_call = False
+            collected: list[int] = []
+            for p_fn, (p_blk, p_mblk, p_eval, p_shad, p_bopen) in per_fn_box_y_ctx.items():
+                if target_fn not in p_mblk:
+                    continue
+                for cm, c_open, c_close in _iter_engine_call_matches(
+                    call_re, p_blk, p_mblk, is_shadowed=p_shad
+                ):
+                    if p_bopen != -1 and cm.start() <= p_bopen:
+                        continue
+                    found_call = True
+                    c_spans = _cfg_split_call_arg_spans(p_mblk, c_open + 1, c_close)
+                    if param_idx >= len(c_spans):
+                        return None
+                    as_, ae_ = c_spans[param_idx]
+                    a_comma = _cfg_find_top_level_comma_splits(p_mblk, as_, ae_)
+                    if a_comma:
+                        as_, ae_ = a_comma[-1]
+                    raw_arg = p_blk[as_:ae_].rstrip("; \t\r\n").strip()
+                    vals = p_eval(raw_arg, use_pos=cm.start()) if raw_arg else None
+                    if vals is None:
+                        if raw_arg and func_param_lists and p_fn in func_param_lists:
+                            aid, acasts, aunres = _strip_tree_casts_checked(
+                                raw_arg,
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            plist = func_param_lists[p_fn]
+                            if (
+                                not aunres
+                                and aid in plist
+                                and not re.search(
+                                    rf"(?<![.\w>])\b{re.escape(aid)}\b\s*(?:\+\+|--|[+\-*/%&|^<>]*=(?!=))",
+                                    p_mblk[max(0, p_bopen) : cm.start()],
+                                )
+                                and not re.search(
+                                    rf"(?:\+\+|--|&)\s*\b{re.escape(aid)}\b",
+                                    p_mblk[max(0, p_bopen) : cm.start()],
+                                )
+                            ):
+                                vals = _resolve_wrapper_y_values(
+                                    p_fn,
+                                    plist.index(aid),
+                                    acasts,
+                                    visited | {target_fn},
+                                    used_wrappers,
+                                )
+                    if not vals:
+                        return None
+                    for v in vals:
+                        cv = _apply_c_int_casts(v, casts) if casts else v
+                        if cv not in collected:
+                            collected.append(cv)
+            return collected if found_call and collected else None
+
+        for ent in _y_param_entries:
+            p_idx, p_casts = ent.pop("box_draw_y_param")
+            w_fn = ent.get("caller")
+            if w_fn:
+                used_w: set[str] = set()
+                w_vals = _resolve_wrapper_y_values(
+                    str(w_fn), int(p_idx), p_casts, frozenset(), used_w
+                )
+                if w_vals:
+                    ent["box_initial_page_rows"] = sorted(
+                        {_box_draw_initial_rows_for_y(v) for v in w_vals}
+                    )
+                    ent["box_initial_page_rows_from_param"] = sorted(used_w)
+
     return (
         direct_calls,
         shop_calls,
@@ -18192,6 +19493,7 @@ def observe_compile_unit(
         dwarf_ptr_byte_sizes = _collect_dwarf_ptr_byte_sizes(dies)
         dwarf_var_array_specs, dwarf_member_array_specs = _collect_dwarf_buffer_sizes(dies)
         func_param_names: dict[str, set[str]] = {}
+        func_param_lists: dict[str, list[str]] = {}
         file_scope_var_names: set[str] = set()
         file_scope_static_var_names: set[str] = set()
         file_scope_external_var_names: set[str] = set()
@@ -18244,6 +19546,7 @@ def observe_compile_unit(
                         p_nm = _die_name(dies, cd)
                         if p_nm:
                             func_param_names.setdefault(fn_nm, set()).add(p_nm)
+                            func_param_lists.setdefault(fn_nm, []).append(p_nm)
             elif die["tag"] == "DW_TAG_variable" and die["depth"] == 1:
                 v_nm = _die_name(dies, die)
                 if v_nm:
@@ -18427,6 +19730,7 @@ def observe_compile_unit(
             dwarf_arr_elem_specs=dwarf_arr_elem_specs,
             dwarf_ptr_byte_sizes=dwarf_ptr_byte_sizes,
             func_param_names=func_param_names,
+            func_param_lists=func_param_lists,
             file_scope_var_names=file_scope_var_names,
             func_return_struct_types=func_return_struct_types,
             dwarf_var_array_specs=dwarf_var_array_specs,
@@ -19332,6 +20636,11 @@ def observe_compile_unit(
             selected_source=unit["selected_source"],
             defined_functions=defined_functions,
         )
+        for _box_ent in (*direct_calls, *array_call_refs, *getter_call_refs):
+            _used_box_wrappers = _box_ent.pop("box_initial_page_rows_from_param", None)
+            if _used_box_wrappers:
+                if any(w in address_taken_local_functions for w in _used_box_wrappers):
+                    _box_ent.pop("box_initial_page_rows", None)
 
     step2_computed: dict[str, Any] = {
         "direct_calls": direct_calls,
@@ -22617,34 +23926,47 @@ def extract_renderer_observations(
         b_mode = str(timeline.get("mode", "after"))
         t_nodes = timeline.get("nodes", ())
         t_edges = timeline.get("edges", ())
-        site_node = timeline.get("site_node")
+        raw_site_nodes = timeline.get("site_nodes")
+        if raw_site_nodes:
+            site_nids = [int(n) for n in raw_site_nodes]
+        else:
+            single_sn = timeline.get("site_node")
+            site_nids = [int(single_sn)] if single_sn is not None else []
 
-        if site_node is None or not t_nodes:
+        if not site_nids or not t_nodes:
             return init_profs, None
 
         if b_mode == "before":
-            loc_reached, loc_profs, loc_pres, loc_unres, _, _ = _eval_box_cfg(
-                oi,
-                t_nodes,
-                t_edges,
-                seed_node=0,
-                seed_profiles=(),
-                seed_preserves=True,
-                target_node=int(site_node),
-                block_on_box_start=False,
-                resolve_callee=_resolve_box_call_node,
-            )
-            if loc_unres is not None:
-                return frozenset(), loc_unres
+            loc_reached = False
+            loc_profs_all: set[tuple[int, int, int]] = set()
+            loc_pres = False
+            for snid in site_nids:
+                r_i, p_i, pr_i, u_i, _, _ = _eval_box_cfg(
+                    oi,
+                    t_nodes,
+                    t_edges,
+                    seed_node=0,
+                    seed_profiles=(),
+                    seed_preserves=True,
+                    target_node=snid,
+                    block_on_box_start=False,
+                    resolve_callee=_resolve_box_call_node,
+                )
+                if u_i is not None:
+                    return frozenset(), u_i
+                if r_i:
+                    loc_reached = True
+                    loc_profs_all |= p_i
+                    loc_pres = loc_pres or pr_i
             if not loc_reached:
                 return init_profs, None
             if not loc_pres or not caller_nm:
-                eff_profs = set(loc_profs)
+                eff_profs = set(loc_profs_all)
                 if loc_pres or not eff_profs:
                     eff_profs.update(init_profs)
                 return frozenset(eff_profs), None
             caller_fk = _fn_key(oi, caller_nm)
-            all_pre_profs: set[tuple[int, int, int]] = set(loc_profs)
+            all_pre_profs: set[tuple[int, int, int]] = set(loc_profs_all)
             visited_pre: set[tuple[int | None, str]] = {caller_fk}
             queue_pre: list[tuple[int | None, str]] = [caller_fk]
             any_reaches_root_default = False
@@ -22682,25 +24004,36 @@ def extract_renderer_observations(
                 all_pre_profs.update(init_profs)
             return frozenset(all_pre_profs), None
 
-        loc_reached, loc_profs, _loc_pres, loc_unres, loc_b_profs, loc_b_unres = _eval_box_cfg(
-            oi,
-            t_nodes,
-            t_edges,
-            seed_node=int(site_node),
-            seed_profiles=init_profs,
-            seed_preserves=False,
-            target_node=len(t_nodes) + 1,
-            block_on_box_start=True,
-            resolve_callee=_resolve_box_call_node,
-        )
+        loc_reached = False
+        exit_profs: set[tuple[int, int, int]] = set()
+        stopped_profs: set[tuple[int, int, int]] = set()
+        for snid in site_nids:
+            r_i, p_i, _pr_i, u_i, b_profs_i, b_unres_i = _eval_box_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_profiles=init_profs,
+                seed_preserves=False,
+                target_node=len(t_nodes) + 1,
+                block_on_box_start=True,
+                resolve_callee=_resolve_box_call_node,
+            )
+            if not r_i:
+                if b_unres_i is not None:
+                    return frozenset(), b_unres_i
+                stopped_profs |= b_profs_i if b_profs_i else init_profs
+            else:
+                if u_i is not None:
+                    return frozenset(), u_i
+                loc_reached = True
+                exit_profs |= p_i
         if not loc_reached:
-            if loc_b_unres is not None:
-                return frozenset(), loc_b_unres
-            return (loc_b_profs if loc_b_profs else init_profs), None
-        if loc_unres is not None:
-            return frozenset(), loc_unres
+            return (frozenset(stopped_profs) if stopped_profs else init_profs), None
+        loc_profs = frozenset(exit_profs)
         if not caller_nm:
-            return (loc_profs if loc_profs else init_profs), None
+            comb = set(loc_profs) | stopped_profs
+            return (frozenset(comb) if comb else init_profs), None
         caller_fk = _fn_key(oi, caller_nm)
         all_post_profs: set[tuple[int, int, int]] = set()
         visited_post: set[
@@ -22747,7 +24080,7 @@ def extract_renderer_observations(
                     work_post.append((p_fk, pc))
                 else:
                     all_post_profs |= pc
-        final_profs = all_post_profs if all_post_profs else set(loc_profs)
+        final_profs = (all_post_profs if all_post_profs else set(loc_profs)) | stopped_profs
         if not final_profs:
             return frozenset(), "<empty BoxDialogue row capacity>"
         return frozenset(final_profs), None
@@ -22760,6 +24093,7 @@ def extract_renderer_observations(
     direct_box: dict[int, set[str]] = {}
     direct_box_max_rows: dict[int, int] = {}
     direct_box_configs: dict[int, set[tuple[int, int, int]]] = {}
+    direct_box_profiles: dict[int, set[tuple[int, int, int, int | None]]] = {}
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
@@ -22789,6 +24123,7 @@ def extract_renderer_observations(
         box_max_rows: int | None = None,
         box_config_unresolved: str | None = None,
         box_config_timeline: Mapping[str, Any] | None = None,
+        box_initial_page_rows: Sequence[int] | None = None,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -23065,6 +24400,15 @@ def extract_renderer_observations(
                     f"BoxDialogue config expression {resolved_box_unres!r}"
                 )
             direct_box_configs.setdefault(tid, set()).update(eff_box_profiles)
+            eff_init_page_rows: tuple[int | None, ...] = (
+                tuple(sorted({int(r) for r in box_initial_page_rows}))
+                if fn == "StartBoxDialogueDrawText" and box_initial_page_rows
+                else (None,)
+            )
+            box_prof_bucket = direct_box_profiles.setdefault(tid, set())
+            for p_init, p_clr, p_nl2 in eff_box_profiles:
+                for init_pr in eff_init_page_rows:
+                    box_prof_bucket.add((p_init, p_clr, p_nl2, init_pr))
             eff_box_rows = min(p[0] for p in eff_box_profiles)
             prev_box_rows = direct_box_max_rows.get(tid)
             direct_box_max_rows[tid] = (
@@ -23408,6 +24752,7 @@ def extract_renderer_observations(
                 box_max_rows=call.get("box_max_rows"),
                 box_config_unresolved=call.get("box_config_unresolved"),
                 box_config_timeline=call.get("box_config_timeline"),
+                box_initial_page_rows=call.get("box_initial_page_rows"),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -23496,6 +24841,7 @@ def extract_renderer_observations(
                         box_max_rows=ref.get("box_max_rows"),
                         box_config_unresolved=ref.get("box_config_unresolved"),
                         box_config_timeline=ref.get("box_config_timeline"),
+                        box_initial_page_rows=ref.get("box_initial_page_rows"),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -23564,6 +24910,7 @@ def extract_renderer_observations(
                         box_max_rows=gref.get("box_max_rows"),
                         box_config_unresolved=gref.get("box_config_unresolved"),
                         box_config_timeline=gref.get("box_config_timeline"),
+                        box_initial_page_rows=gref.get("box_initial_page_rows"),
                         helpbox_item=gref.get("helpbox_item"),
                         helpbox_items=gref.get("helpbox_items"),
                         helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
@@ -23721,6 +25068,7 @@ def extract_renderer_observations(
             else:
                 sc_box_profile = (3, 3, 0)
             direct_box_configs.setdefault(tid, set()).add(sc_box_profile)
+            direct_box_profiles.setdefault(tid, set()).add((*sc_box_profile, None))
             sc_box_rows = sc_box_profile[0]
             prev_br = direct_box_max_rows.get(tid)
             direct_box_max_rows[tid] = (
@@ -23952,6 +25300,15 @@ def extract_renderer_observations(
         "direct_box_max_rows": dict(sorted(direct_box_max_rows.items())),
         "direct_box_configs": {
             k: tuple(sorted(v)) for k, v in sorted(direct_box_configs.items())
+        },
+        "direct_box_profiles": {
+            k: tuple(
+                sorted(
+                    v,
+                    key=lambda p: (p[0], p[1], p[2], -1 if p[3] is None else p[3]),
+                )
+            )
+            for k, v in sorted(direct_box_profiles.items())
         },
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},

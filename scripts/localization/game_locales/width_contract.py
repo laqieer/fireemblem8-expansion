@@ -128,6 +128,7 @@ class RendererRequirement:
     ] = ()
     box_clear_rows: int | None = None
     box_nl2_clear_rows: int | None = None
+    box_initial_page_rows: int | None = None
 
 
 def _tokenize_payload(
@@ -2456,6 +2457,7 @@ def _validate_box_dialogue_rows(
     max_rows: int,
     clear_rows: int | None = None,
     nl2_clear_rows: int | None = None,
+    initial_page_rows: int | None = None,
     native_english: bool = False,
     source_name: str,
 ) -> None:
@@ -2467,8 +2469,9 @@ def _validate_box_dialogue_rows(
       - (config >> 8) rows when (config & 1) != 0 (bounded by the 5-slot texts[] array)
     BoxDialogue_ClearTextLines (src/helpbox.c:1758-1768) does NOT inspect (config & 1): it
     always clears texts[0..2] (3 rows) and clears texts[0..4] (5 rows) whenever (config & 0x10)
-    is set and (config & 0x20) is clear. DrawBoxDialogueText measures hInner via
-    GetBoxDialogueSize and StartBoxDialogueDrawText sets proc->unk_55 = min(5, max(0, hInner // 16)).
+    is set and (config & 0x20) is clear. High-level DrawBoxDialogueText measures hInner via
+    GetBoxDialogueSize, whereas direct StartBoxDialogueDrawText(msg, x, y) sets proc->unk_55
+    from caller's y / 16 clamped to 0..5 (src/helpbox.c:2254, 2278-2295).
     BoxDialogueInterpreter_Main scrolls on [NL] only when unk_55 == current_line + 1; otherwise
     current_line++ advances into the next texts[] slot. [NL2] (0x02) consumes an optional [NL]
     and, when not followed by [X], either calls BoxDialogue_ClearTextLines (when config & 0x10)
@@ -2498,7 +2501,15 @@ def _validate_box_dialogue_rows(
             )
         return unk_55
 
-    unk_55 = _start_page(0, is_resize=False)
+    if initial_page_rows is not None:
+        if initial_page_rows < 0 or initial_page_rows > 5:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue initial scrolling height {initial_page_rows} "
+                "is outside valid 0..5 range"
+            )
+        unk_55 = initial_page_rows
+    else:
+        unk_55 = _start_page(0, is_resize=False)
     current_line = 0
     idx = 0
     count = len(tokens)
@@ -2628,6 +2639,7 @@ def validate_payload_width(
     bytewise_ascii: bool = False,
     box_clear_rows: int | None = None,
     box_nl2_clear_rows: int | None = None,
+    box_initial_page_rows: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -2780,6 +2792,7 @@ def validate_payload_width(
             max_rows=max_lines,
             clear_rows=box_clear_rows,
             nl2_clear_rows=box_nl2_clear_rows,
+            initial_page_rows=box_initial_page_rows,
             native_english=metrics.is_native_english,
             source_name=source_name,
         )
@@ -3220,6 +3233,7 @@ def classify_targets(
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box_max_rows: Mapping[int, int] | None = None,
     compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
+    compiled_direct_box_profiles: Mapping[int, Sequence[Tuple[int, int, int, int | None]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3260,6 +3274,7 @@ def classify_targets(
                     Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int],
                     ...,
                 ],
+                int | None,
                 int | None,
                 int | None,
             ],
@@ -3334,6 +3349,7 @@ def classify_targets(
         dynamic_allocs: Sequence[Any] = (),
         box_clear_rows: int | None = None,
         box_nl2_clear_rows: int | None = None,
+        box_initial_page_rows: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -3354,6 +3370,7 @@ def classify_targets(
             _norm_dynamic_allocs(dynamic_allocs) if dynamic_allocs else (),
             box_clear_rows,
             box_nl2_clear_rows,
+            box_initial_page_rows,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -3704,26 +3721,51 @@ def classify_targets(
     if compiled_direct_box is not None:
         box_row_caps = compiled_direct_box_max_rows or {}
         box_cfg_map = compiled_direct_box_configs or {}
-        box_items: list[tuple[int, str, int, int, int]] = []
+        box_prof_map = compiled_direct_box_profiles or {}
+        box_items: list[tuple[int, str, int, int, int, int | None]] = []
         for tid, reasons in compiled_direct_box.items():
             if tid not in uses:
                 continue
-            cfgs = box_cfg_map.get(tid)
-            if cfgs:
-                eff_cfgs = tuple((int(c[0]), int(c[1]), int(c[2])) for c in cfgs)
+            profs = box_prof_map.get(tid)
+            if profs:
+                eff_profs = tuple(
+                    (int(p[0]), int(p[1]), int(p[2]), None if p[3] is None else int(p[3]))
+                    for p in profs
+                )
             else:
-                eff_cfgs = ((box_row_caps.get(tid, 3), 3, 0),)
+                cfgs = box_cfg_map.get(tid)
+                if cfgs:
+                    eff_profs = tuple(
+                        (
+                            int(c[0]),
+                            int(c[1]),
+                            int(c[2]),
+                            None if len(c) < 4 or c[3] is None else int(c[3]),
+                        )
+                        for c in cfgs
+                    )
+                else:
+                    eff_profs = ((box_row_caps.get(tid, 3), 3, 0, None),)
             for reason in reasons:
-                for init_rows, clr_rows, nl2_clr_rows in eff_cfgs:
-                    box_items.append((tid, reason, init_rows, clr_rows, nl2_clr_rows))
+                for init_rows, clr_rows, nl2_clr_rows, init_page_rows in eff_profs:
+                    box_items.append(
+                        (tid, reason, init_rows, clr_rows, nl2_clr_rows, init_page_rows)
+                    )
     else:
         box_items = [
-            (tid, reason, 5, 5, 5)
+            (tid, reason, 5, 5, 5, None)
             if "tutorial-box" in reason
-            else (tid, reason, 3, 3, 0)
+            else (tid, reason, 3, 3, 0, None)
             for tid, reason in _direct_box_target_ids(repo_root, target_count).items()
         ]
-    for target_id, reason, box_rows, box_clear_rows, box_nl2_clear_rows in box_items:
+    for (
+        target_id,
+        reason,
+        box_rows,
+        box_clear_rows,
+        box_nl2_clear_rows,
+        box_init_page_rows,
+    ) in box_items:
         add(
             target_id,
             registry.box_context,
@@ -3732,6 +3774,7 @@ def classify_targets(
             max_lines=box_rows,
             box_clear_rows=box_clear_rows,
             box_nl2_clear_rows=box_nl2_clear_rows,
+            box_initial_page_rows=box_init_page_rows,
         )
         add(
             target_id,
@@ -3857,6 +3900,7 @@ def classify_targets(
                 dynamic_allocs,
                 box_clear_rows,
                 box_nl2_clear_rows,
+                box_initial_page_rows,
             )
             for (
                 context,
@@ -3873,6 +3917,7 @@ def classify_targets(
                 dynamic_allocs,
                 box_clear_rows,
                 box_nl2_clear_rows,
+                box_initial_page_rows,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -3890,6 +3935,7 @@ def classify_targets(
                     kv[0][11],
                     -1 if kv[0][12] is None else kv[0][12],
                     -1 if kv[0][13] is None else kv[0][13],
+                    -1 if kv[0][14] is None else kv[0][14],
                 ),
             )
         )
@@ -3925,6 +3971,7 @@ def apply_width_contract(
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box_max_rows: Mapping[int, int] | None = None,
     compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
+    compiled_direct_box_profiles: Mapping[int, Sequence[Tuple[int, int, int, int | None]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3977,6 +4024,7 @@ def apply_width_contract(
         compiled_direct_box=compiled_direct_box,
         compiled_direct_box_max_rows=compiled_direct_box_max_rows,
         compiled_direct_box_configs=compiled_direct_box_configs,
+        compiled_direct_box_profiles=compiled_direct_box_profiles,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
@@ -4545,6 +4593,7 @@ def apply_width_contract(
                 bytewise_ascii=item.bytewise_ascii,
                 box_clear_rows=None if item.measure_only else item.box_clear_rows,
                 box_nl2_clear_rows=None if item.measure_only else item.box_nl2_clear_rows,
+                box_initial_page_rows=None if item.measure_only else item.box_initial_page_rows,
             )
             observations.append({
                 "context": item.context,

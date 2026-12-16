@@ -11822,6 +11822,438 @@ class RendererQualificationTests(unittest.TestCase):
                     ):
                         _apply_boxes(bad)
 
+    def test_review_6372493249_box_unsequenced_sibling_orders(self):
+        """PR #531 Review 6372493249 finding 4946905999: model all permitted orderings
+        of unsequenced sibling arguments and binary operands while preserving strict
+        ordering for comma operators and nested calls."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_unseq_siblings.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static int Ignore(int a, int b) { return a + b; }\n"
+                "static int Ignore5(int a, int b, int c, int d, int e) { return a + b + c + d + e; }\n"
+                "static int NoopA(void) { return 1; }\n"
+                "static int NoopB(void) { return 2; }\n"
+                "static int NoopC(void) { return 3; }\n"
+                "static int StartMsg6(void) { StartBoxDialogue(0, 0, 6, 0); return 1; }\n"
+                "static int StartMsg7(void) { StartBoxDialogue(0, 0, 7, 0); return 1; }\n"
+                "static int SetYellow5(void) { SetDialogueBoxConfig(0x10); return 2; }\n"
+                "void UnseqArgsStartFirst(void) {\n"
+                "    Ignore((StartBoxDialogue(0, 0, 1, 0), 0), (SetDialogueBoxConfig(0x10), 0));\n"
+                "}\n"
+                "void UnseqArgsSetFirst(void) {\n"
+                "    Ignore((SetDialogueBoxConfig(0x10), 0), (StartBoxDialogue(0, 0, 2, 0), 0));\n"
+                "}\n"
+                "void SeqComma(void) {\n"
+                "    (StartBoxDialogue(0, 0, 3, 0), SetDialogueBoxConfig(0x10));\n"
+                "}\n"
+                "void NestedCommaConst(void) {\n"
+                "    SetDialogueBoxConfig((StartBoxDialogue(0, 0, 4, 0), 1) ? 0x10 : 0x10);\n"
+                "}\n"
+                "void NestedCommaCond(int cond) {\n"
+                "    SetDialogueBoxConfig((StartBoxDialogue(0, 0, 5, 0), cond) ? 0x10 : 0x0511);\n"
+                "}\n"
+                "void NestedHelperCall(void) {\n"
+                "    SetDialogueBoxConfig(StartMsg6() ? 0x10 : 0x10);\n"
+                "}\n"
+                "int UnseqBinaryAdd(void) {\n"
+                "    return StartMsg7() + SetYellow5();\n"
+                "}\n"
+                "void UnseqFiveSiblings(void) {\n"
+                "    Ignore5(NoopA(), NoopB(), (StartBoxDialogue(0, 0, 8, 0), 0), NoopC(), (SetDialogueBoxConfig(0x10), 0));\n"
+                "}\n"
+                "void UnseqNoPhantomShortcut(void) {\n"
+                "    SetDialogueBoxConfig(0x0101);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0511), 0), NoopA());\n"
+                "    StartBoxDialogueDrawText(9, 64, 80);\n"
+                "}\n"
+                "void UnseqInterleaveDraw(void) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0101), SetDialogueBoxConfig(0x0511), 0), (StartBoxDialogueDrawText(10, 64, 80), 0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_unseq_siblings.c",
+                        source_path=src,
+                        object_path=work / "box_unseq_siblings.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=11, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_configs"][1],
+                ((3, 3, 0), (5, 5, 5)),
+            )
+            self.assertEqual(
+                robs["direct_box_configs"][2],
+                ((3, 3, 0), (5, 5, 5)),
+            )
+            self.assertEqual(robs["direct_box_configs"][3], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][4], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][5], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][6], ((5, 5, 5),))
+            self.assertEqual(
+                robs["direct_box_configs"][7],
+                ((3, 3, 0), (5, 5, 5)),
+            )
+            self.assertEqual(
+                robs["direct_box_configs"][8],
+                ((3, 3, 0), (5, 5, 5)),
+            )
+            self.assertEqual(robs["direct_box_configs"][9], ((5, 5, 5),))
+            self.assertEqual(
+                robs["direct_box_configs"][10],
+                ((1, 3, 0), (5, 5, 5)),
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 3, 2: 3, 3: 5, 4: 5, 5: 5, 6: 5, 7: 3, 8: 3, 9: 5, 10: 1},
+            )
+
+            def _apply(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 11,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_row = b"A\x01B\x01C\x00"
+            four_row = b"A\x01B\x01C\x01D\x00"
+            five_row = b"A\x01B\x01C\x01D\x01E\x00"
+            ok_payloads = [
+                b"\x00",
+                three_row,  # msg 1: unsequenced args -> max 3 rows guaranteed
+                three_row,  # msg 2: reversed unsequenced args -> max 3 rows guaranteed
+                five_row,   # msg 3: sequenced comma -> 5 rows ADMITTED
+                five_row,   # msg 4: nested comma const -> 5 rows ADMITTED
+                five_row,   # msg 5: nested comma ternary -> 5 rows ADMITTED
+                five_row,   # msg 6: nested helper call -> 5 rows ADMITTED
+                three_row,  # msg 7: unsequenced binary `+` -> max 3 rows guaranteed
+                three_row,  # msg 8: 5 unsequenced siblings -> max 3 rows guaranteed
+                five_row,   # msg 9: no phantom shortcut across unsequenced siblings -> 5 rows ADMITTED
+                b"A\x00",   # msg 10: C11 interleaving can observe 0x0101 -> 1 row only
+            ]
+            _apply(ok_payloads)
+
+            # Unsequenced siblings MUST reject a 4-row payload (only 3 rows guaranteed)!
+            for unseq_id in (1, 2, 7, 8):
+                with self.subTest(reject_4row_msg=unseq_id):
+                    bad = list(ok_payloads)
+                    bad[unseq_id] = four_row
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{unseq_id:04X}.*exceeding 3-row initialized capacity",
+                    ):
+                        _apply(bad)
+
+            # C11 interleaving on msg 10 MUST reject a 2-row payload!
+            bad10 = list(ok_payloads)
+            bad10[10] = b"A\x01B\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x000A.*exceeding 1-row initialized capacity",
+            ):
+                _apply(bad10)
+
+    def test_review_6372493249_box_direct_draw_initial_height(self):
+        """PR #531 Review 6372493249 finding 4946906069: direct StartBoxDialogueDrawText
+        uses caller's y / 16 (clamped to 0..5) as initial unk_55 scrolling height while
+        retaining payload-derived height for high-level box creation and resize controls."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_direct_height.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void DrawHeightWrap(int h) {\n"
+                "    StartBoxDialogueDrawText(5, 64, h);\n"
+                "}\n"
+                "void Direct16(void) { StartBoxDialogueDrawText(1, 64, 16); }\n"
+                "void Direct64(void) { StartBoxDialogueDrawText(2, 64, 64); }\n"
+                "void DirectZero(void) { StartBoxDialogueDrawText(3, 64, 0); }\n"
+                "void DirectDyn(int dyn_y) { StartBoxDialogueDrawText(4, 64, dyn_y); }\n"
+                "void CallWrap16(void) { DrawHeightWrap(16); }\n"
+                "void Direct16Resize(void) { StartBoxDialogueDrawText(6, 64, 16); }\n"
+                "void HighLevelBox(void) { StartBoxDialogue(0, 0, 7, 0); }\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_direct_height.c",
+                        source_path=src,
+                        object_path=work / "box_direct_height.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_profiles"],
+                {
+                    1: ((3, 3, 0, 1),),
+                    2: ((3, 3, 0, 4),),
+                    3: ((3, 3, 0, 0),),
+                    4: ((3, 3, 0, None),),
+                    5: ((3, 3, 0, 1),),
+                    6: ((3, 3, 0, 1),),
+                    7: ((3, 3, 0, None),),
+                },
+            )
+
+            def _apply(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 8,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_row = b"A\x01B\x01C\x00"
+            four_row = b"A\x01B\x01C\x01D\x00"
+            # Direct y=16 (msg 1) & wrapped y=16 (msg 5) safely scroll 4 rows through row 0!
+            ok_payloads = [
+                b"\x00",
+                four_row,                   # msg 1: StartBoxDialogueDrawText(1, 64, 16) -> ADMITS 4 rows
+                three_row,                  # msg 2: StartBoxDialogueDrawText(2, 64, 64) -> max 3 rows
+                three_row,                  # msg 3: StartBoxDialogueDrawText(3, 64, 0)  -> max 3 rows
+                three_row,                  # msg 4: dynamic y -> fallback payload-derived (3 rows)
+                four_row,                   # msg 5: static wrapper passing y=16 -> ADMITS 4 rows
+                b"A\x131\x012\x013\x00",    # msg 6: y=16 then [FastPrint] resize to 3 rows -> ADMITS
+                three_row,                  # msg 7: high-level StartBoxDialogue -> payload-derived (3 rows)
+            ]
+            _apply(ok_payloads)
+
+            # Direct y=64 (msg 2), y=0 (msg 3), dynamic y (msg 4), and high-level StartBoxDialogue (msg 7)
+            # MUST reject 4-row payloads with 3 initialized rows!
+            for rej_id in (2, 3, 4, 7):
+                with self.subTest(reject_4row_msg=rej_id):
+                    bad = list(ok_payloads)
+                    bad[rej_id] = four_row
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{rej_id:04X}.*exceeding 3-row initialized capacity",
+                    ):
+                        _apply(bad)
+
+            # Resize control ([FastPrint]) after direct StartBoxDialogueDrawText(6, 64, 16)
+            # MUST still validate resized page via payload-derived height!
+            bad_resize = list(ok_payloads)
+            bad_resize[6] = b"A\x131\x012\x013\x014\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x0006.*exceeding 3-row initialized capacity",
+            ):
+                _apply(bad_resize)
+
+            # End-to-end build_game_catalog & admit_english_catalog propagate direct_box_profiles!
+            fix_ok = _write_minimal_fixture(
+                work / "e2e_direct_h_ok",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_002", "A[NL]B[NL]C[X]"),
+                    ("MSG_003", "A[NL]B[NL]C[X]"),
+                    ("MSG_004", "A[NL]B[NL]C[X]"),
+                    ("MSG_005", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_006", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_007", "A[NL]B[NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                ],
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                ja_indexed_path=fix_ok["ja_indexed"],
+                ja_raw_path=fix_ok["ja_raw"],
+                zh_indexed_path=fix_ok["zh_indexed"],
+                zh_raw_path=fix_ok["zh_raw"],
+                mapping_path=fix_ok["mapping"],
+                eu_mapping_path=fix_ok["eu_mapping"],
+                target_header_path=fix_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_dh",
+                font_metrics=synth_fonts,
+            )
+            admit_english_catalog(
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                target_header_path=fix_ok["header"],
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_dh",
+                font_metrics=synth_fonts,
+            )
+
+            fix_bad = _write_minimal_fixture(
+                work / "e2e_direct_h_bad",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_002", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_003", "A[NL]B[NL]C[X]"),
+                    ("MSG_004", "A[NL]B[NL]C[X]"),
+                    ("MSG_005", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_006", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_007", "A[NL]B[NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0002.*exceeding 3-row initialized capacity",
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    ja_indexed_path=fix_bad["ja_indexed"],
+                    ja_raw_path=fix_bad["ja_raw"],
+                    zh_indexed_path=fix_bad["zh_indexed"],
+                    zh_raw_path=fix_bad["zh_raw"],
+                    mapping_path=fix_bad["mapping"],
+                    eu_mapping_path=fix_bad["eu_mapping"],
+                    target_header_path=fix_bad["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_dh",
+                    font_metrics=synth_fonts,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
