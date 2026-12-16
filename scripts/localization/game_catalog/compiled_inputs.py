@@ -8903,44 +8903,51 @@ def _resolve_dwarf_variable_location(
     return None
 
 
-_STEP2_OBSERVATION_KEYS: frozenset[str] = frozenset((
-    "direct_calls",
-    "shop_calls",
-    "array_call_refs",
-    "field_table_refs",
-    "integer_arrays",
-    "local_integer_arrays",
-    "unresolved_local_arrays",
-    "local_defined_functions",
-    "global_defined_functions",
-    "global_symbol_bindings",
-    "global_integer_arrays",
-    "integer_scalars",
-    "global_integer_scalars",
-    "global_array_elem_specs",
-    "global_array_buffer_specs",
-    "mutable_global_arrays",
-    "mutable_global_scalars",
-    "escaped_globals",
-    "data_escaped_globals",
-    "struct_scalar_edges",
-    "non_readonly_struct_holders",
-    "static_written_symbols",
-    "incbin_stubbed_arrays",
-    "global_incbin_stubbed_arrays",
-    "relocated_integer_arrays",
-    "global_relocated_integer_arrays",
-    "incbin_typed_consumers",
-    "retained_fields",
-    "event_messages",
-    "event_portraits",
-    "event_continuations",
-    "event_script_ir",
-    "global_event_script_names",
-    "external_call_event_roots",
-    "local_non_call_referenced_events",
-    "external_non_call_referenced_events",
-))
+_STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
+    "direct_calls": list,
+    "shop_calls": list,
+    "array_call_refs": list,
+    "field_table_refs": list,
+    "integer_arrays": dict,
+    "local_integer_arrays": dict,
+    "unresolved_local_arrays": list,
+    "local_defined_functions": list,
+    "global_defined_functions": list,
+    "global_symbol_bindings": dict,
+    "global_integer_arrays": dict,
+    "integer_scalars": dict,
+    "global_integer_scalars": dict,
+    "global_array_elem_specs": dict,
+    "global_array_buffer_specs": dict,
+    "mutable_global_arrays": list,
+    "mutable_global_scalars": list,
+    "escaped_globals": list,
+    "data_escaped_globals": list,
+    "struct_scalar_edges": dict,
+    "non_readonly_struct_holders": dict,
+    "static_written_symbols": list,
+    "incbin_stubbed_arrays": list,
+    "global_incbin_stubbed_arrays": list,
+    "relocated_integer_arrays": list,
+    "global_relocated_integer_arrays": list,
+    "incbin_typed_consumers": dict,
+    "retained_fields": list,
+    "event_messages": list,
+    "event_portraits": list,
+    "event_continuations": list,
+    "event_script_ir": dict,
+    "global_event_script_names": list,
+    "external_call_event_roots": list,
+    "local_non_call_referenced_events": list,
+    "external_non_call_referenced_events": list,
+}
+_STEP2_OBSERVATION_KEYS: frozenset[str] = frozenset(_STEP2_OBSERVATION_KEY_TYPES)
+
+
+def _step2_body_digest(step2: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(step2, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 @lru_cache(maxsize=1)
@@ -9049,6 +9056,11 @@ def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
     step2 = doc.get("step2")
     if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
         return None
+    for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
+        if not isinstance(step2[field_name], expected_type):
+            return None
+    if doc.get("step2_sha256") != _step2_body_digest(step2):
+        return None
     return step2
 
 
@@ -9058,11 +9070,13 @@ def _store_step2_cache(cache_dir: Path, key: str, step2: Mapping[str, Any]) -> N
     tmp = shard / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         shard.mkdir(parents=True, exist_ok=True)
+        step2_dict = dict(step2)
         raw = json.dumps(
             {
                 "cache_key": key,
                 "schema_version": OBSERVATION_SCHEMA_VERSION,
-                "step2": dict(step2),
+                "step2_sha256": _step2_body_digest(step2_dict),
+                "step2": step2_dict,
             },
             ensure_ascii=False,
             sort_keys=True,

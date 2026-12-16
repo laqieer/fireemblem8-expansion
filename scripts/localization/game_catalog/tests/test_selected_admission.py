@@ -7982,10 +7982,23 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 self.assertEqual(seen_compile, [])
                 self.assertEqual(obs_warm, obs_off)
 
-                # 3. Corrupted cache entry fails closed and recomputes cleanly.
+                # 3a. Malformed-JSON cache entry fails closed and recomputes cleanly.
                 cached_files[0].write_text("{corrupt json", encoding="utf-8")
                 obs_repaired = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_repaired, obs_off)
+
+                # 3b. Valid-JSON corruption (wrong field type or tampered value) also fails closed.
+                corrupt_doc = json.loads(cached_files[0].read_text(encoding="utf-8"))
+                corrupt_doc["step2"]["direct_calls"] = {}
+                cached_files[0].write_text(json.dumps(corrupt_doc), encoding="utf-8")
+                obs_repaired_type = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_type, obs_off)
+
+                tampered_doc = json.loads(cached_files[0].read_text(encoding="utf-8"))
+                tampered_doc["step2"]["direct_calls"] = []
+                cached_files[0].write_text(json.dumps(tampered_doc), encoding="utf-8")
+                obs_repaired_digest = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_digest, obs_off)
 
                 # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
                 hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
