@@ -46,7 +46,7 @@ class GradoVisualNativeTests(unittest.TestCase):
             encoding="ascii",
         )
         self.run_command([
-            "make", "--no-print-directory", "-f", entrypoint, "-j2", target,
+            "make", "--no-print-directory", "-f", entrypoint, f"-j{max(1, os.cpu_count() or 1)}", target,
             "NODEP=1", "FE8_PROJECT=default", "FE8_PROJECT_PROFILE=default",
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "MODERN_BUILD_ROOT=" + str(output),
             "ASSET_MANIFEST=examples/restoration-of-grado/assets/manifest.json",
@@ -167,7 +167,7 @@ class GradoVisualNativeTests(unittest.TestCase):
             movement_root = work / "m"
             movement_object = movement_root / "debug/aapcs/src/data_t-movecost.o"
             self.run_command([
-                "make", "--no-print-directory", "-j2", movement_object, "NODEP=1",
+                "make", "--no-print-directory", f"-j{max(1, os.cpu_count() or 1)}", movement_object, "NODEP=1",
                 "FE8_PROJECT=default", "FE8_PROJECT_PROFILE=default",
                 "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
                 "MODERN_BUILD_ROOT=" + str(movement_root),
@@ -591,7 +591,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
         if selected:
             artifact_root = artifact_root / "projects" / project / profile
         self.run_command([
-            "make", "--no-print-directory", "-j2", "FE8_PROJECT=" + project,
+            "make", "--no-print-directory", f"-j{max(1, os.cpu_count() or 1)}", "FE8_PROJECT=" + project,
             "FE8_PROJECT_PROFILE=" + profile, "MODERN_BUILD_ROOT=build",
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "expansion-modern-rom",
         ], cwd=ROOT, timeout=900)

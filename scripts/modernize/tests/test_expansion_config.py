@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
+_MAKE_JOBS = f"-j{max(1, os.cpu_count() or 1)}"
 sys.path.insert(0, str(ROOT / "scripts" / "modernize"))
 sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
 
@@ -1135,7 +1136,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         context = namespace / "selected-text-inputs.json"
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-f", str(makefile), "expansion-modern-text-inputs",
+                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "expansion-modern-text-inputs",
                 "graphics/debug_font.4bpp.h", "NODEP=1",
                 str(namespace / "src/fontgrp-data.o"), str(namespace / "src/fontgrp.o"),
                 str(namespace / "src/data/localized_font_data.o"),
@@ -1440,7 +1441,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             output = Path(directory)
             header = output / "game-localization/generated/game_localization_declarations.h"
             command = [
-                "make", "--no-print-directory", "NODEP=1", f"MODERN_BUILD_ROOT={output}",
+                "make", "--no-print-directory", _MAKE_JOBS, "NODEP=1", f"MODERN_BUILD_ROOT={output}",
                 "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M",
                 "FE8_PROJECT=default", "EXPANSION_ENABLED_LOCALES=en,ja",
                 f"TEXT_HEADER={selected}", f"PYTHON={sys.executable}",
@@ -1513,7 +1514,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             python.chmod(0o755)
             catalog = output / "game-localization/generated/game_localization_catalog.c"
             command = [
-                "make", "--no-print-directory", "-j2", "-f", str(makefile), "NODEP=1",
+                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "NODEP=1",
                 str(catalog), f"MODERN_BUILD_ROOT={output}", "MODERN_CONFIG=debug",
                 "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M", "FE8_PROJECT=default",
                 "EXPANSION_ENABLED_LOCALES=en,ja", f"PYTHON={python}",
@@ -1798,7 +1799,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 asset.write_bytes(current)
                 observed.unlink(missing_ok=True)
                 built = subprocess.run(
-                    [*command, *(["--output-sync=line"] if change == 1 else ["-j2"]), goal],
+                    [*command, *([_MAKE_JOBS, "--output-sync=line"] if change == 1 else [_MAKE_JOBS]), goal],
                     cwd=ROOT, capture_output=True, text=True, timeout=180,
                 )
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -1828,7 +1829,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                         output = Path(directory) / locale / str(index)
                         built = subprocess.run(
                             [
-                                "make", "--no-print-directory", "-f", str(makefile), goal, "NODEP=1",
+                                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), goal, "NODEP=1",
                                 f"MODERN_BUILD_ROOT={output}", "MODERN_CONFIG=debug",
                                 "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M", "FE8_PROJECT=default",
                                 f"EXPANSION_ENABLED_LOCALES=en,{locale}", f"PYTHON={sys.executable}",
@@ -1874,7 +1875,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             python.chmod(0o755)
             result = subprocess.run(
                 [
-                    "make", "--no-print-directory", str(context),
+                    "make", "--no-print-directory", _MAKE_JOBS, str(context),
                     "graphics/debug_font.4bpp.h",
                     str(namespace / "src/fontgrp-data.o"), str(namespace / "src/fontgrp.o"),
                     str(namespace / "src/data/localized_font_data.o"),
@@ -1954,7 +1955,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             "fontgrp", "fontgrp-data", "data/localized_font_data",
         )]
         command = [
-            "make", "--no-print-directory", "-f", str(makefile), "NODEP=1",
+            "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "NODEP=1",
             f"FE8_PROJECT={self.project.name}", "MODERN_CONFIG=debug",
             "EXPANSION_ENABLED_LOCALES=en,ja,fr", f"PYTHON={sys.executable}",
         ]
@@ -3394,7 +3395,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertFalse(report.exists())
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-s", "NODEP=1",
+                "make", "--no-print-directory", "-s", _MAKE_JOBS, "NODEP=1",
                 f"FE8_PROJECT={self.project.name}", "EXPANSION_ENABLED_LOCALES=en,ja",
                 "game-localization-leakage-check",
             ],
@@ -3435,7 +3436,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         catalog = generated / "game_localization_catalog.c"
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-s", "NODEP=1",
+                "make", "--no-print-directory", "-s", _MAKE_JOBS, "NODEP=1",
                 f"FE8_PROJECT={self.project.name}", "MODERN_CONFIG=release",
                 str(catalog.relative_to(ROOT)),
                 "game-localization-generate", "game-localization-leakage-check",
@@ -3502,7 +3503,7 @@ class ProjectSelectionRomTests(unittest.TestCase):
             self.addCleanup(lambda: shutil.rmtree(output) if output.exists() else None)
             result = subprocess.run(
                 [
-                    "make", "--no-print-directory", "-s", "-j2",
+                    "make", "--no-print-directory", "-s", _MAKE_JOBS,
                     f"FE8_PROJECT={project.name}", "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
                     "expansion-modern-boot-check",
                 ],
