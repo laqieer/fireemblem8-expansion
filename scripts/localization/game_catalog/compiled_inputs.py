@@ -75,7 +75,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 65
+OBSERVATION_SCHEMA_VERSION = 66
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -15187,10 +15187,7 @@ def _parse_tree_original(
                         _bcw_name,
                     ))
                 continue
-            if (
-                _bcw_name in _BOX_PRIMITIVE_CALLS
-                or _bcw_name in _BOX_SAFE_NOOP_PRIMITIVES
-            ):
+            if _bcw_name in _BOX_PRIMITIVE_CALLS:
                 continue
             if _bcw_name in file_scope_vars and _bcw_name not in tu_defined_functions:
                 _box_raw_events.append((
@@ -21744,8 +21741,6 @@ def extract_renderer_observations(
         *,
         _seen_gfnptrs: frozenset[str] = frozenset(),
     ) -> tuple[frozenset[int], bool, str | None]:
-        if callee_nm in _BOX_SAFE_NOOP_PRIMITIVES:
-            return (frozenset(), True, None)
         is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
         if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
             return (
@@ -21781,7 +21776,10 @@ def extract_renderer_observations(
                 if unres_u is None and tu is not None:
                     unres_u = tu
             return (frozenset(caps_u), pres_u, unres_u)
-        if callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+        if (
+            callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
             return (frozenset(), True, None)
         return (
             frozenset(),
@@ -21812,6 +21810,7 @@ def extract_renderer_observations(
                 elif is_uncond:
                     cur_caps = set(s_caps)
                     cur_pres = False
+                    cur_unres = None
                 else:
                     cur_caps.update(s_caps)
                 continue
@@ -21891,6 +21890,7 @@ def extract_renderer_observations(
                 else:
                     cur_caps = set(g_caps)
                     cur_pres = False
+                    cur_unres = None
             else:
                 cur_caps.update(g_caps)
         return (frozenset(cur_caps), cur_pres, cur_unres)

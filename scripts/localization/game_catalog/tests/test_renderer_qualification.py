@@ -10615,6 +10615,99 @@ class RendererQualificationTests(unittest.TestCase):
                             bctx, target_count=3, return_renderer_observations=True
                         )
 
+    def test_review_6370543403_local_shadow_exempt_and_definite_overwrite(self):
+        """PR #531 Review 6370543403 (4945359371 & 4945359500): TU-local definitions of
+        exempt-named helpers are resolved before primitive exemptions, and definite
+        BoxDialogue config overwrites clear prior unresolved state."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "box_shadow_overwrite.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void BoxDialogueShouldAnimateText(void) {\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "static void DefiniteTwoRowHelper(void) {\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void ShadowLocalExempt(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    BoxDialogueShouldAnimateText();\n"
+                "}\n"
+                "void OverwriteDirect(u16 dyn) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void OverwriteViaHelper(u16 dyn) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    DefiniteTwoRowHelper();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_shadow_overwrite.c",
+                        source_path=src,
+                        object_path=work / "box_shadow_overwrite.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs["direct_box_max_rows"], {1: 2, 2: 2, 3: 2})
+
+            # Conditional overwrite after dynamic config must STILL fail closed!
+            bad = work / "box_cond_after_dyn.c"
+            bad.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void CondAfterDyn(u16 dyn, int flag) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    if (flag) { SetDialogueBoxConfig(0x0201); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            bctx = _write_context(
+                work / "bad_ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cond_after_dyn.c",
+                        source_path=bad,
+                        object_path=work / "box_cond_after_dyn.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError, r"unresolved or invalid BoxDialogue config"
+            ):
+                validate_compiled_references(
+                    bctx, target_count=2, return_renderer_observations=True
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

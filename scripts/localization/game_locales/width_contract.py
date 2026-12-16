@@ -359,7 +359,7 @@ def _scalar_width(
         # Non-Talk native premeasurement (GetStringTextLenASCII) indexes glyphs[0x81] directly
         # without a NULL guard; require both 0x81 and 0x40 in the selected native font.
         return _scalar_width(0x81, metrics) + _scalar_width(0x40, metrics)
-    if (scalar < 0x80 or metrics.locale == "en") and scalar in metrics.ascii_widths:
+    if (scalar < 0x80 or metrics.is_native_english) and scalar in metrics.ascii_widths:
         return metrics.ascii_widths[scalar]
     if scalar < 0x80:
         raise TextWidthContractError(

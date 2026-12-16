@@ -1617,6 +1617,44 @@ class WidthContractTests(unittest.TestCase):
             source_name="linear_multiline",
         )
 
+    def test_review_6370543403_utf8_english_rejects_multibyte_accented_chars(self):
+        """PR #531 Review 6370543403 (4945359445): UTF-8 multilingual English must NOT
+        measure multibyte accented chars (e.g. U+00E9 'é') via single-glyph high-byte
+        lookup because Text_DrawCharacterAscii renders UTF-8 bytes individually."""
+        ascii_w = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_w[0xE9] = 6  # high-byte entry present in native table
+        utf8_en = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_w,
+            cjk_widths={},
+            native_english=False,
+        )
+        native_en = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_w,
+            cjk_widths={},
+            native_english=True,
+        )
+        # 30 UTF-8 'é' (60 bytes) would draw 360px byte-by-byte; UTF-8 English must reject it.
+        with self.assertRaisesRegex(TextWidthContractError, r"U\+00E9.*absent"):
+            validate_payload_width(
+                ("é" * 30).encode("utf-8") + b"\x00",
+                metrics=utf8_en,
+                max_pixels=240,
+                source_name="utf8_en_accent",
+                renderer=TextRenderer.TALK,
+            )
+        # Native byte-glyph English (raw 0xE9 byte, 30 bytes = 180px <= 240px) still works.
+        validate_payload_width(
+            (b"\xe9" * 30) + b"\x00",
+            metrics=native_en,
+            max_pixels=240,
+            source_name="native_en_highbyte",
+            renderer=TextRenderer.TALK,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
