@@ -271,7 +271,7 @@ modern debug/release, artifact, documentation, generated-data, and
 localization commands. The expected wall clock is approximately 35–40 minutes,
 not a hard duration gate.
 
-The canonical Build CI gate runs `expansion-modern-linker-check` with `-j2`:
+The canonical Build CI gate runs `expansion-modern-linker-check` with `-j4`:
 battle-animation producers retain the last complete object while staging a
 replacement and then publish it with same-directory atomic replacement, so
 concurrent linker consumers cannot observe a missing or torn object. The

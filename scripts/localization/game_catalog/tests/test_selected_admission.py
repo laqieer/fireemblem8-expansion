@@ -7923,6 +7923,224 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                         [],
                     )
 
+    def test_step2_content_cache_parity_invalidation_and_corruption_recovery(self):
+        from scripts.localization.game_catalog import compiled_inputs as ci
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cache_dir = work / "step2_cache"
+            inc_early = work / "inc_early"
+            inc_late = work / "inc_late"
+            inc_early.mkdir()
+            inc_late.mkdir()
+            hdr = inc_late / "local_val.h"
+            hdr.write_text("#define TEST_MSG_ID 1\n", encoding="ascii")
+            src = work / "cached_unit.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "local_val.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *Lookup(void) { return GetStringFromIndex(TEST_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            unit = _unit_dict(
+                self.compiler,
+                logical_source="src/cached_unit.c",
+                source_path=src,
+                object_path=work / "cached_unit.o",
+                extra_flags=[f"-I{inc_early}", f"-I{inc_late}", "-g3"],
+            )
+            # 1. Strip -g3 from preprocess command so debug builds never dump unused #defines.
+            pre_cmd = ci._observation_preprocess_command(
+                unit, preprocessed_output=work / "probe.i"
+            )
+            self.assertNotIn("-g3", pre_cmd)
+
+            # 2. Exact byte-for-byte parity across cache=off, cache=cold, and cache=warm.
+            old_env = os.environ.get("FE8_TEXTOBS_CACHE_DIR")
+            try:
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = "off"
+                obs_off = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertFalse(cache_dir.exists())
+
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = str(cache_dir)
+                dep_cold = work / "cold.d"
+                obs_cold = ci.observe_compile_unit(
+                    unit, source_root=ROOT, depfile_path=dep_cold, depfile_target=work / "cold.obs"
+                )
+                self.assertEqual(obs_cold, obs_off)
+                step2_files = list(cache_dir.rglob("*.json"))
+                self.assertEqual(len(step2_files), 1)
+
+                # Warm hit keeps Step-1 gcc -E live (fresh depfile) while skipping Step-2 gcc -c.
+                orig_run = ci.subprocess.run
+                seen_preprocess = []
+                seen_compile = []
+
+                def guard_run(cmd, *a, **kw):
+                    if isinstance(cmd, (list, tuple)):
+                        if "-E" in cmd:
+                            seen_preprocess.append(cmd)
+                        if "-c" in cmd:
+                            seen_compile.append(cmd)
+                    return orig_run(cmd, *a, **kw)
+
+                ci.subprocess.run = guard_run
+                dep_warm = work / "warm.d"
+                try:
+                    obs_warm = ci.observe_compile_unit(
+                        unit, source_root=ROOT, depfile_path=dep_warm, depfile_target=work / "warm.obs"
+                    )
+                finally:
+                    ci.subprocess.run = orig_run
+                self.assertEqual(len(seen_preprocess), 1)
+                self.assertEqual(seen_compile, [])
+                self.assertEqual(obs_warm, obs_off)
+                self.assertTrue(dep_warm.is_file())
+                self.assertIn("local_val.h", dep_warm.read_text(encoding="utf-8"))
+
+                # 3a. Malformed-JSON Step-2 cache entry fails closed and recomputes.
+                step2_files[0].write_text("{corrupt json", encoding="utf-8")
+                obs_repaired = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired, obs_off)
+
+                # 3b. Valid-JSON corruption (wrong field type or tampered digest) also fails closed.
+                corrupt_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                corrupt_doc["step2"]["direct_calls"] = {}
+                step2_files[0].write_text(json.dumps(corrupt_doc), encoding="utf-8")
+                obs_repaired_type = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_type, obs_off)
+
+                tampered_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                tampered_doc["step2"]["direct_calls"] = []
+                step2_files[0].write_text(json.dumps(tampered_doc), encoding="utf-8")
+                obs_repaired_digest = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_digest, obs_off)
+
+                # Non-JSON NaN payload inside step2 must fail closed without raising.
+                nan_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                nan_doc["step2"]["direct_calls"] = [float("nan")]
+                step2_files[0].write_text(json.dumps(nan_doc, allow_nan=True), encoding="utf-8")
+                obs_repaired_nan = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_nan, obs_off)
+
+                # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
+                hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
+                obs_updated = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_updated["direct_calls"][0]["value"], 2)
+
+                # 5. Adding a shadowing header in an earlier -I directory updates live unit.i!
+                (inc_early / "local_val.h").write_text("#define TEST_MSG_ID 3\n", encoding="ascii")
+                obs_shadowed = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_shadowed["direct_calls"][0]["value"], 3)
+
+                # 6. Editing a -isystem header updates live unit.i cleanly.
+                sys_inc = work / "custom_sys"
+                sys_inc.mkdir()
+                sys_hdr = sys_inc / "sys_val.h"
+                sys_hdr.write_text("#define SYS_MSG_ID 7\n", encoding="ascii")
+                src_sys = work / "sys_unit.c"
+                src_sys.write_text(
+                    '#include "global.h"\n'
+                    "#include <sys_val.h>\n"
+                    "char *GetStringFromIndex(int index);\n"
+                    "char *Lookup(void) { return GetStringFromIndex(SYS_MSG_ID); }\n",
+                    encoding="ascii",
+                )
+                unit_sys = _unit_dict(
+                    self.compiler,
+                    logical_source="src/sys_unit.c",
+                    source_path=src_sys,
+                    object_path=work / "sys_unit.o",
+                    extra_flags=["-isystem", str(sys_inc)],
+                )
+                self.assertEqual(
+                    ci.observe_compile_unit(unit_sys, source_root=ROOT)["direct_calls"][0]["value"],
+                    7,
+                )
+                sys_hdr.write_text("#define SYS_MSG_ID 8\n", encoding="ascii")
+                self.assertEqual(
+                    ci.observe_compile_unit(unit_sys, source_root=ROOT)["direct_calls"][0]["value"],
+                    8,
+                )
+            finally:
+                if old_env is None:
+                    os.environ.pop("FE8_TEXTOBS_CACHE_DIR", None)
+                else:
+                    os.environ["FE8_TEXTOBS_CACHE_DIR"] = old_env
+
+    def test_raw_provider_anchor_and_english_source_include_invalidation(self):
+        from scripts.localization.game_catalog.english_source import load_english_source_entries
+        from scripts.localization.game_locales.raw_providers import _extract_c_anchor_bytes
+
+        sample_c = (
+            '#include "global.h"\n'
+            'const char gAnchorEx[] = "wrong";\n'
+            'const char gAnchor[] = "ok";\n'
+        )
+        self.assertEqual(
+            _extract_c_anchor_bytes(sample_c, source_path=Path("sample.c"), source_anchor="gAnchor"),
+            b"ok",
+        )
+        extern_c = 'extern const char gAnchor[] = "no";\n'
+        self.assertIsNone(
+            _extract_c_anchor_bytes(extern_c, source_path=Path("sample.c"), source_anchor="gAnchor")
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0\n", encoding="utf-8")
+            empty_inc = work / "empty.txt"
+            empty_inc.write_text("", encoding="utf-8")
+            main_txt = work / "texts.txt"
+            main_txt.write_text(
+                '#include "empty.txt"\n'
+                "#0x0\n"
+                "Hello[X]\n",
+                encoding="utf-8",
+            )
+            first = load_english_source_entries(main_txt, defs, target_count=1)
+            self.assertEqual(first[0].message_text.strip(), "Hello[X]")
+            # Editing ONLY the initially-empty included file (main_txt untouched)
+            # must invalidate the cache and surface the duplicate-ID error.
+            empty_inc.write_text("#0x0\nChanged[X]\n", encoding="utf-8")
+            with self.assertRaises(Exception):
+                load_english_source_entries(main_txt, defs, target_count=1)
+
+            # Retargeting an included symlink (included.txt -> old.txt -> new.txt)
+            # must invalidate the cache even when old.txt and new.txt stay unmodified.
+            old_target = work / "old.txt"
+            new_target = work / "new.txt"
+            old_target.write_text("#0x0\nOldText[X]\n", encoding="utf-8")
+            new_target.write_text("#0x0\nNewText[X]\n", encoding="utf-8")
+            sym_inc = work / "included.txt"
+            sym_inc.symlink_to(old_target)
+            sym_main = work / "sym_texts.txt"
+            sym_main.write_text('#include "included.txt"\n', encoding="utf-8")
+            res_old = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_old[0].message_text.strip(), "OldText[X]")
+            sym_inc.unlink()
+            sym_inc.symlink_to(new_target)
+            res_new = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_new[0].message_text.strip(), "NewText[X]")
+
+            # Symlink parent traversal (link/../part.txt where link -> real/sub)
+            # must track real/part.txt rather than lexically-collapsed <work>/part.txt.
+            real_dir = work / "real"
+            (real_dir / "sub").mkdir(parents=True)
+            real_part = real_dir / "part.txt"
+            real_part.write_text("#0x0\nRealV1[X]\n", encoding="utf-8")
+            (work / "part.txt").write_text("#0x0\nDecoy[X]\n", encoding="utf-8")
+            (work / "dirlink").symlink_to(real_dir / "sub")
+            dotdot_main = work / "dotdot_texts.txt"
+            dotdot_main.write_text('#include "dirlink/../part.txt"\n', encoding="utf-8")
+            r1 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r1[0].message_text.strip(), "RealV1[X]")
+            real_part.write_text("#0x0\nRealV2[X]\n", encoding="utf-8")
+            r2 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r2[0].message_text.strip(), "RealV2[X]")
+
 
 if __name__ == "__main__":
     unittest.main()

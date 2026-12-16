@@ -320,27 +320,54 @@ def insert_safe_line_breaks(
 
     if not payload or payload[-1] != 0:
         raise TextWidthContractError(f"{source_name}: payload must be NUL terminated")
-    inserted = 0
-    cursor = 0
-    while cursor < len(payload) - 1:
-        suffix = payload[cursor:]
-        rewritten, count = _wrap_one_line(
-            suffix,
-            metrics=metrics,
-            max_pixels=max_pixels,
-            source_name=source_name,
-        )
-        if count:
-            payload = payload[:cursor] + rewritten
-            inserted += count
-            cursor += rewritten.index(b"\x01") + 1
+    tokens = _tokenize_payload(payload, source_name=source_name)
+    break_offsets: List[int] = []
+    width = 0
+    last_safe_idx: int | None = None
+    previous_visible: Any | None = None
+    i = 0
+    n = len(tokens)
+    while i < n:
+        token = tokens[i]
+        if _hard_line_boundary(token):
+            width = 0
+            last_safe_idx = None
+            previous_visible = None
+            i += 1
             continue
-        tokens = _tokenize_payload(suffix, source_name=source_name)
-        boundary = next((token for token in tokens if _hard_line_boundary(token)), None)
-        if boundary is None or boundary.kind == "end":
-            break
-        cursor += boundary.offset + boundary.length
-    return payload, inserted
+        if not _visible_scalar(token):
+            i += 1
+            continue
+        assert token.scalar is not None
+        scalar_width = _scalar_width(token.scalar, metrics)
+        if previous_visible is not None and _safe_break(previous_visible, token):
+            last_safe_idx = i
+        if width + scalar_width <= max_pixels:
+            width += scalar_width
+            previous_visible = token
+            i += 1
+            continue
+        if last_safe_idx is None:
+            raise TextWidthContractError(
+                f"{source_name}: unbreakable rendered span exceeds {max_pixels}px"
+            )
+        # Insert an engine NL control right before tokens[last_safe_idx] without
+        # altering any authored bytes, then continue wrapping from that token.
+        break_offsets.append(tokens[last_safe_idx].offset)
+        i = last_safe_idx
+        width = 0
+        last_safe_idx = None
+        previous_visible = None
+    if not break_offsets:
+        return payload, 0
+    parts: List[bytes] = []
+    prev = 0
+    for off in break_offsets:
+        parts.append(payload[prev:off])
+        parts.append(b"\x01")
+        prev = off
+    parts.append(payload[prev:])
+    return b"".join(parts), len(break_offsets)
 
 
 def validate_payload_width(

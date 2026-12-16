@@ -107,6 +107,45 @@ class WidthContractTests(unittest.TestCase):
             entry = build.locale_bundle("ja").entries[target]
             self.assertNotIn(b"\x01", entry.encoded_bytes, hex(target))
 
+    def test_multiline_wrap_tokenizes_input_once_linearly(self):
+        from scripts.localization.game_locales import width_contract as wc
+
+        # 20 authored lines x 36 CJK chars (288px each -> wraps twice per line at 120px)
+        line = ("日" * 36).encode("utf-8")
+        payload = b"\x01".join([line] * 20) + b"\x00"
+        calls = 0
+        total_bytes = 0
+        orig_tokenize = wc._tokenize_payload
+
+        def counting_tokenize(data, *, source_name):
+            nonlocal calls, total_bytes
+            calls += 1
+            total_bytes += len(data)
+            return orig_tokenize(data, source_name=source_name)
+
+        wc._tokenize_payload = counting_tokenize
+        try:
+            wrapped, inserted = insert_safe_line_breaks(
+                payload,
+                metrics=self.metrics,
+                max_pixels=120,
+                source_name="linear_multiline",
+            )
+        finally:
+            wc._tokenize_payload = orig_tokenize
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(total_bytes, len(payload))
+        self.assertGreaterEqual(inserted, 40)
+        self.assertEqual(wrapped.replace(b"\x01", b""), payload.replace(b"\x01", b""))
+        # Every resulting physical line fits strictly within 120px.
+        wc.validate_payload_width(
+            wrapped,
+            metrics=self.metrics,
+            max_pixels=120,
+            source_name="linear_multiline",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
