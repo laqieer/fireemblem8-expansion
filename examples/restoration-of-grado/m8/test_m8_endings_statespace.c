@@ -1408,12 +1408,18 @@ static void RunTestEndCharAndPair74(int * outSolo, int * outPaired)
         else
         {
             const char * deadStr;
+            const char * expectedEpitaph;
+            char deadCopy[512];
             EXPECT(GetPidDefeatType(pid) == DEFEAT_DIED);
             EXPECT(GradoEnding_GetPermadeathEpitaphTextId(pid) != 0);
             u->state |= US_DEAD;
             sHostBwlStats[pid].deathLoc = 2;
             deadStr = GradoEnding_ResolveDisplayedText(proc.pCharacterEnding, u, NULL);
-            EXPECT(deadStr != NULL && strstr(deadStr, GetStringFromIndex(GradoEnding_GetPermadeathEpitaphTextId(pid))) != NULL);
+            EXPECT(deadStr != NULL);
+            snprintf(deadCopy, sizeof(deadCopy), "%s", deadStr);
+            expectedEpitaph = GetStringFromIndex(GradoEnding_GetPermadeathEpitaphTextId(pid));
+            EXPECT(expectedEpitaph != NULL && expectedEpitaph[0] != '\0');
+            EXPECT(strstr(deadCopy, expectedEpitaph) != NULL);
         }
     }
     EXPECT(soloCount == 26);
