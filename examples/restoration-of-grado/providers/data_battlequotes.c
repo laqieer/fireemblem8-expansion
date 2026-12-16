@@ -217,7 +217,8 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_2,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH02_RETREAT_DUESSEL,
+        .msg = 0,
+        .event = EventScr_GradoCh02_RetreatDuessel,
     },
     {
         .pid = GRADO_CHAR_DUESSEL,
@@ -238,7 +239,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = 0xFF,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH00_RETREAT_DUESSEL,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL,
     },
     {
         .pid = GRADO_CHAR_NATASHA,
@@ -280,7 +281,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = 0xFF,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH03_RETREAT_NATASHA,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA,
     },
     {
         .pid = GRADO_CHAR_KNOLL,
@@ -301,7 +302,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = 0xFF,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH03_RETREAT_KNOLL,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_KNOLL,
     },
     {
         .pid = GRADO_CHAR_CORMAG,
@@ -322,7 +323,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = 0xFF,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH03_RETREAT_CORMAG,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_CORMAG,
     },
     /* Ordinary allies & civic NPC defeat quotes (permanent death / degradation, no Game Over). */
     {
@@ -388,6 +389,14 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .chapter = CHAPTER_L_2,
         .flag = EVFLAG_DEFEAT_BOSS,
         .msg = GRADO_MSG_SCN_CH02_BATTLE_DRUS_PART3,
+    },
+    {
+        .pid = GRADO_CHAR_BALDRIC,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = CHAPTER_L_3,
+        .flag = 0,
+        .msg = 0,
+        .event = EventScr_GradoCh03_BaldricWithdraw,
     },
     {
         .pid = GRADO_CHAR_BOSS_CH04_HAGEN,

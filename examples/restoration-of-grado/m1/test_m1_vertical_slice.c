@@ -9,6 +9,7 @@
 #include "bmdifficulty.h"
 #include "bmitem.h"
 #include "bmmind.h"
+#include "bmreliance.h"
 #include "bmsave.h"
 #include "chap_title.h"
 #include "EAstdlib.h"
@@ -50,17 +51,26 @@ struct BmSt gBmSt;
 struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
-CONST_DATA struct CharacterData gCharacterData[0x100] = { { 0 } };
-CONST_DATA struct ClassData gClassData[0x100] = { { 0 } };
+CONST_DATA struct SupportBonuses gAffinityBonuses[] = {
+    { 0 },
+};
 
-static struct CharacterData sTestCharData[0x100];
-static struct ClassData sTestClassData[0x100];
+static CONST_DATA struct ClassData sEmptyClassData = { .number = 0 };
+static int sBonusApplyCount[0x100];
+static int sLastBonusLevelCount[0x100];
 static int sSupplyEnabled = 1;
 static int sAdjacentSupplyPid = 0;
 static int sDefeatTalkCount = 0;
 static u16 sLastDefeatMsg = 0;
 static const u16 * sLastBattleEvent = NULL;
 static u16 sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
+
+enum GradoTestDifficulty
+{
+    GRADO_DIFF_EASY = 0,
+    GRADO_DIFF_NORMAL = 1,
+    GRADO_DIFF_HARD = 2,
+};
 
 static void FailTest(const char * msg, int line)
 {
@@ -74,11 +84,27 @@ static void FailTest(const char * msg, int line)
             FailTest(#cond, __LINE__); \
     } while (0)
 
-/* Engine flag/unit/menu stubs matching exact FE8 semantics. */
-static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
+static void ApplyTestDifficulty(enum GradoTestDifficulty diff)
 {
-    int i;
+    gPlaySt.chapterStateBits &= ~(PLAY_FLAG_HARD | PLAY_FLAG_TUTORIAL);
+    if (diff == GRADO_DIFF_EASY)
+    {
+        gPlaySt.config.controller = 0;
+    }
+    else if (diff == GRADO_DIFF_NORMAL)
+    {
+        gPlaySt.config.controller = 1;
+    }
+    else
+    {
+        gPlaySt.config.controller = 1;
+        gPlaySt.chapterStateBits |= PLAY_FLAG_HARD;
+    }
+}
 
+/* Engine flag/unit/menu stubs matching exact FE8 semantics. */
+static void ResetTestWorld(u8 chapterIndex, enum GradoTestDifficulty diff)
+{
     memset(&gPlaySt, 0, sizeof(gPlaySt));
     memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
     memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
@@ -87,6 +113,8 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     memset(gEventSlots, 0, sizeof(gEventSlots));
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(sBonusApplyCount, 0, sizeof(sBonusApplyCount));
+    memset(sLastBonusLevelCount, 0, sizeof(sLastBonusLevelCount));
     gActiveUnit = NULL;
     sSupplyEnabled = 1;
     sAdjacentSupplyPid = 0;
@@ -95,27 +123,27 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     sLastBattleEvent = NULL;
     sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
 
-    for (i = 0; i < 0x100; i++)
-    {
-        sTestCharData[i].number = (u8)i;
-        sTestClassData[i].number = (u8)i;
-    }
-    sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
-
     gPlaySt.chapterIndex = chapterIndex;
-    gPlaySt.chapterStateBits = chapterStateBits;
+    ApplyTestDifficulty(diff);
     gPlaySt.partyGoldAmount = 1000;
     ResetPermanentFlags();
 }
 
-static void ResetChapterOnly(u8 chapterIndex, u8 chapterStateBits)
+static void ResetChapterOnly(u8 chapterIndex, enum GradoTestDifficulty diff)
 {
+    int i;
+
     memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
     memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     memset(gEventSlots, 0, sizeof(gEventSlots));
+    for (i = FACTION_GREEN; i < 0x100; i++)
+    {
+        sBonusApplyCount[i] = 0;
+        sLastBonusLevelCount[i] = 0;
+    }
     gPlaySt.chapterIndex = chapterIndex;
-    gPlaySt.chapterStateBits = chapterStateBits;
+    ApplyTestDifficulty(diff);
 }
 
 struct Unit * GetUnit(int id)
@@ -195,6 +223,179 @@ void UnitChangeFaction(struct Unit * unit, int faction)
     *dst = copy;
 }
 
+static int TestAutolevelStatIncrease(int growth, int levelCount)
+{
+    if (levelCount <= 0 || growth <= 0)
+        return 0;
+    return (growth * levelCount) / 100;
+}
+
+void UnitCheckStatCaps(struct Unit * unit)
+{
+    if (unit->maxHP > UNIT_MHP_MAX(unit))
+        unit->maxHP = UNIT_MHP_MAX(unit);
+    if (unit->pow > UNIT_POW_MAX(unit))
+        unit->pow = UNIT_POW_MAX(unit);
+    if (unit->skl > UNIT_SKL_MAX(unit))
+        unit->skl = UNIT_SKL_MAX(unit);
+    if (unit->spd > UNIT_SPD_MAX(unit))
+        unit->spd = UNIT_SPD_MAX(unit);
+    if (unit->def > UNIT_DEF_MAX(unit))
+        unit->def = UNIT_DEF_MAX(unit);
+    if (unit->res > UNIT_RES_MAX(unit))
+        unit->res = UNIT_RES_MAX(unit);
+    if (unit->lck > UNIT_LCK_MAX(unit))
+        unit->lck = UNIT_LCK_MAX(unit);
+}
+
+void UnitAutolevelCore(struct Unit * unit, u8 classId, int levelCount)
+{
+    (void)classId;
+    if (levelCount > 0)
+    {
+        unit->maxHP += TestAutolevelStatIncrease(unit->pClassData->growthHP, levelCount);
+        unit->pow   += TestAutolevelStatIncrease(unit->pClassData->growthPow, levelCount);
+        unit->skl   += TestAutolevelStatIncrease(unit->pClassData->growthSkl, levelCount);
+        unit->spd   += TestAutolevelStatIncrease(unit->pClassData->growthSpd, levelCount);
+        unit->def   += TestAutolevelStatIncrease(unit->pClassData->growthDef, levelCount);
+        unit->res   += TestAutolevelStatIncrease(unit->pClassData->growthRes, levelCount);
+        unit->lck   += TestAutolevelStatIncrease(unit->pClassData->growthLck, levelCount);
+    }
+}
+
+void UnitAutolevel(struct Unit * unit)
+{
+    if (UNIT_CATTRIBUTES(unit) & CA_PROMOTED)
+        UnitAutolevelCore(unit, unit->pClassData->promotion, 9);
+    UnitAutolevelCore(unit, unit->pClassData->number, unit->level - 1);
+}
+
+void UnitAutolevelPenalty(struct Unit * unit, u8 classId, int levelCount)
+{
+    int level = unit->level;
+
+    (void)classId;
+    if (levelCount && level > unit->pCharacterData->baseLevel)
+    {
+        levelCount = level - levelCount;
+
+        unit->maxHP = unit->pCharacterData->baseHP  + unit->pClassData->baseHP;
+        unit->pow   = unit->pCharacterData->basePow + unit->pClassData->basePow;
+        unit->skl   = unit->pCharacterData->baseSkl + unit->pClassData->baseSkl;
+        unit->spd   = unit->pCharacterData->baseSpd + unit->pClassData->baseSpd;
+        unit->def   = unit->pCharacterData->baseDef + unit->pClassData->baseDef;
+        unit->res   = unit->pCharacterData->baseRes + unit->pClassData->baseRes;
+        unit->lck   = unit->pCharacterData->baseLck;
+
+        if (levelCount > unit->pCharacterData->baseLevel)
+        {
+            unit->level = (s8)levelCount;
+            UnitAutolevel(unit);
+            unit->level = (s8)level;
+        }
+    }
+}
+
+void UnitApplyBonusLevels(struct Unit * unit, int levelCount)
+{
+    if (unit == NULL || unit->pCharacterData == NULL || unit->pClassData == NULL)
+        return;
+
+    sBonusApplyCount[unit->index]++;
+    sLastBonusLevelCount[unit->index] = levelCount;
+
+    if (levelCount && !UNIT_IS_GORGON_EGG(unit))
+    {
+        if (levelCount > 0)
+            UnitAutolevelCore(unit, unit->pClassData->number, levelCount);
+        else if (levelCount < 0)
+            UnitAutolevelPenalty(unit, unit->pClassData->number, -levelCount);
+
+        UnitCheckStatCaps(unit);
+        unit->curHP = (s8)GetUnitMaxHp(unit);
+    }
+}
+
+struct Unit * LoadUnit(const struct UnitDefinition * d)
+{
+    int faction;
+    struct Unit * u = NULL;
+    const struct CharacterData * chr;
+    const struct ClassData * cls;
+    int k;
+
+    if (d == NULL || d->charIndex == 0)
+        return NULL;
+
+    faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE
+            : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN
+            : FACTION_RED;
+
+    if (faction == FACTION_BLUE)
+        u = GetUnitFromCharId(d->charIndex);
+    if (u == NULL)
+        u = AllocUnitForFaction(faction);
+    EXPECT(u != NULL);
+
+    sBonusApplyCount[u->index] = 0;
+    sLastBonusLevelCount[u->index] = 0;
+
+    chr = GetCharacterData(d->charIndex);
+    EXPECT(chr != NULL);
+    cls = GetClassData(d->classIndex != 0 ? d->classIndex : chr->defaultClass);
+    EXPECT(cls != NULL);
+
+    u->pCharacterData = chr;
+    u->pClassData = cls;
+    u->level = d->level;
+    u->maxHP = (s8)(chr->baseHP + cls->baseHP);
+    u->pow   = (s8)(chr->basePow + cls->basePow);
+    u->skl   = (s8)(chr->baseSkl + cls->baseSkl);
+    u->spd   = (s8)(chr->baseSpd + cls->baseSpd);
+    u->def   = (s8)(chr->baseDef + cls->baseDef);
+    u->res   = (s8)(chr->baseRes + cls->baseRes);
+    u->lck   = (s8)chr->baseLck;
+    u->exp   = (faction == FACTION_BLUE && u->level != UNIT_LEVEL_MAX) ? 0 : UNIT_EXP_DISABLED;
+
+    if (d->autolevel)
+    {
+        if (faction == FACTION_BLUE || (UNIT_CATTRIBUTES(u) & CA_BOSS) || chr->number < 0x40)
+        {
+            int delta = u->level - chr->baseLevel;
+            if (delta > 0)
+            {
+                u->maxHP += TestAutolevelStatIncrease(chr->growthHP, delta);
+                u->pow   += TestAutolevelStatIncrease(chr->growthPow, delta);
+                u->skl   += TestAutolevelStatIncrease(chr->growthSkl, delta);
+                u->spd   += TestAutolevelStatIncrease(chr->growthSpd, delta);
+                u->def   += TestAutolevelStatIncrease(chr->growthDef, delta);
+                u->res   += TestAutolevelStatIncrease(chr->growthRes, delta);
+                u->lck   += TestAutolevelStatIncrease(chr->growthLck, delta);
+            }
+        }
+        else
+        {
+            UnitAutolevel(u);
+        }
+    }
+
+    UnitCheckStatCaps(u);
+    u->curHP = u->maxHP;
+    u->xPos = d->xPosition;
+    u->yPos = d->yPosition;
+    u->ai1 = d->ai[0];
+    u->ai2 = d->ai[1];
+    for (k = 0; k < 4; k++)
+        u->items[k] = d->items[k];
+    u->items[4] = 0;
+    for (k = 0; k < GetUnitSupporterCount(u); k++)
+        u->supports[k] = (u8)GetUnitSupporterInitialExp(u, k);
+    if (d->itemDrop)
+        u->state |= US_DROP_ITEM;
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    return u;
+}
+
 int LoadUnits(const struct UnitDefinition * defs)
 {
     int idx = 0;
@@ -203,35 +404,7 @@ int LoadUnits(const struct UnitDefinition * defs)
         return 0;
     while (defs[idx].charIndex != 0)
     {
-        const struct UnitDefinition * d = &defs[idx];
-        int faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE
-                    : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN
-                    : FACTION_RED;
-        struct Unit * u = NULL;
-
-        if (faction == FACTION_BLUE)
-            u = GetUnitFromCharId(d->charIndex);
-        if (u == NULL)
-            u = AllocUnitForFaction(faction);
-        EXPECT(u != NULL);
-        u->pCharacterData = &sTestCharData[d->charIndex];
-        u->pClassData = &sTestClassData[d->classIndex];
-        u->level = d->level;
-        u->maxHP = 24;
-        u->curHP = 24;
-        u->xPos = d->xPosition;
-        u->yPos = d->yPosition;
-        u->ai1 = d->ai[0];
-        u->ai2 = d->ai[1];
-        {
-            int k;
-            for (k = 0; k < 4; k++)
-                u->items[k] = d->items[k];
-            u->items[4] = 0;
-        }
-        if (d->itemDrop)
-            u->state |= US_DROP_ITEM;
-        u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+        LoadUnit(&defs[idx]);
         idx++;
     }
     return idx;
@@ -415,14 +588,14 @@ const struct CharacterData * GetCharacterData(int charId)
 {
     if (charId <= 0 || charId >= 0x100)
         return NULL;
-    return &sTestCharData[charId];
+    return &gCharacterData[charId - 1];
 }
 
 const struct ClassData * GetClassData(int classId)
 {
     if (classId <= 0 || classId >= 0x100)
         return NULL;
-    return &sTestClassData[classId];
+    return &gClassData[classId - 1];
 }
 
 void InitUnits(void)
@@ -435,22 +608,22 @@ void InitUnits(void)
     for (i = 0; i < 62; i++)
     {
         gUnitArrayBlue[i].index = (u8)(FACTION_BLUE + i + 1);
-        gUnitArrayBlue[i].pClassData = &sTestClassData[0];
+        gUnitArrayBlue[i].pClassData = &sEmptyClassData;
     }
     for (i = 0; i < 50; i++)
     {
         gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1);
-        gUnitArrayRed[i].pClassData = &sTestClassData[0];
+        gUnitArrayRed[i].pClassData = &sEmptyClassData;
     }
     for (i = 0; i < 20; i++)
     {
         gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1);
-        gUnitArrayGreen[i].pClassData = &sTestClassData[0];
+        gUnitArrayGreen[i].pClassData = &sEmptyClassData;
     }
     for (i = 0; i < 5; i++)
     {
         gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1);
-        gUnitArrayPurple[i].pClassData = &sTestClassData[0];
+        gUnitArrayPurple[i].pClassData = &sEmptyClassData;
     }
 }
 
@@ -625,6 +798,11 @@ void EventEngine_CreateBattle(const u16 * events)
     sLastBattleEvent = events;
 }
 
+int BattleEventEngineExists(void)
+{
+    return 0;
+}
+
 int GetUnitItemSlot(struct Unit * unit, int itemIndex)
 {
     (void)unit;
@@ -681,7 +859,7 @@ static void RunTestCh00MainAndDifficulty(void)
     u16 val = 0;
 
     /* 1. Normal mode CH00 flow */
-    ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+    ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
     EXPECT(GetROMChapterStruct(CHAPTER_L_PROLOGUE)->goalWindowDataType == GOAL_TYPE_DEFEAT_BOSS);
     EXPECT(GetChapterEventDataPointer(CHAPTER_L_PROLOGUE) == &gGradoCh00Events);
 
@@ -746,7 +924,7 @@ static void RunTestCh00MainAndDifficulty(void)
     EXPECT(GradoState_ValidateCampaign() == GRADO_ALLOCATION_VALID);
 
     /* 2. Easy mode scaling: fewer initial enemies (7 vs 8), Lv 5 boss, R1 delayed to Turn 4 (1 unit), no R2 */
-    ResetTestWorld(CHAPTER_L_PROLOGUE, PLAY_FLAG_TUTORIAL);
+    ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_EASY);
     GradoCh00_InitOpeningState();
     EXPECT(CountFactionUnits(FACTION_RED, 0) == 7);
     boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
@@ -761,7 +939,7 @@ static void RunTestCh00MainAndDifficulty(void)
     EXPECT(CountFactionUnits(FACTION_RED, 0) == 8);
 
     /* 3. Hard mode scaling: R1 spawns 3 units, R2 spawns 3 units */
-    ResetTestWorld(CHAPTER_L_PROLOGUE, PLAY_FLAG_HARD);
+    ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_HARD);
     GradoCh00_InitOpeningState();
     EXPECT(CountFactionUnits(FACTION_RED, 0) == 8);
     GradoCh00_SpawnReinforceWave1();
@@ -780,7 +958,7 @@ static void RunTestCh00RetreatAndLeadership(void)
     struct Unit * u;
     u16 val = 0;
 
-    ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+    ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
     GradoCh00_InitOpeningState();
 
     /* Forced deployment in CH00: Amelia, Duessel, Natasha */
@@ -855,7 +1033,7 @@ static void RunTestCh00RetreatAndLeadership(void)
  * Drus Steel Lance drop order, confirm/back cancel safety, Visit/Armory
  * usability, Civic House trigger flag separation, R1/R2 waves, and Knoll.
  * ------------------------------------------------------------------------- */
-static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expectShopTurn, int diffBits)
+static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expectShopTurn, enum GradoTestDifficulty diff)
 {
     u16 val = 0;
     int redBefore, redAfter;
@@ -864,14 +1042,14 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     const struct UnitDefinition * d;
     struct Unit * drus;
     struct Unit * amelia;
-    int isEasy = ((diffBits & PLAY_FLAG_HARD) == 0 && (diffBits & PLAY_FLAG_TUTORIAL) != 0);
-    int isHard = ((diffBits & PLAY_FLAG_HARD) != 0);
+    int isEasy = (diff == GRADO_DIFF_EASY);
+    int isHard = (diff == GRADO_DIFF_HARD);
     int expectInitRed = isEasy ? 5 : 6; /* 2 wavering + (3 Easy or 4 Normal/Hard) */
     int expectR1Delta = (choice == GRADO_LEGITIMACY_CENTRAL || isEasy) ? 1 : (isHard ? 3 : 2);
     int expectR2T4Delta = (choice == GRADO_LEGITIMACY_LOCAL) ? (isHard ? 3 : 2) : 0;
     int expectR2T5Delta = (choice == GRADO_LEGITIMACY_LOCAL && !isEasy) ? (isHard ? 3 : 2) : 0;
 
-    ResetTestWorld(CHAPTER_L_2, diffBits);
+    ResetTestWorld(CHAPTER_L_2, diff);
     EXPECT(GetROMChapterStruct(CHAPTER_L_2)->goalWindowDataType == GOAL_TYPE_SEIZE);
     EXPECT(GetChapterEventDataPointer(CHAPTER_L_2) == &gGradoCh02Events);
 
@@ -886,7 +1064,7 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     EXPECT(amelia != NULL);
     amelia->level = 4;
     GradoCh00_RecordClear();
-    ResetChapterOnly(CHAPTER_L_2, diffBits);
+    ResetChapterOnly(CHAPTER_L_2, diff);
 
     GradoCh02_InitOpeningState();
     /* Regression (4929069155): Reva spawns on CH-00->CH-02 carryover without reinitializing Amelia! */
@@ -1050,19 +1228,19 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
             {
                 gUnitArrayBlue[ui].index = (u8)(ui + 1);
                 if (gUnitArrayBlue[ui].pClassData == NULL)
-                    gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+                    gUnitArrayBlue[ui].pClassData = &sEmptyClassData;
             }
             for (ui = 0; ui < 50; ui++)
             {
                 gUnitArrayRed[ui].index = (u8)(FACTION_RED + ui + 1);
                 if (gUnitArrayRed[ui].pClassData == NULL)
-                    gUnitArrayRed[ui].pClassData = &sTestClassData[0];
+                    gUnitArrayRed[ui].pClassData = &sEmptyClassData;
             }
             for (ui = 0; ui < 20; ui++)
             {
                 gUnitArrayGreen[ui].index = (u8)(FACTION_GREEN + ui + 1);
                 if (gUnitArrayGreen[ui].pClassData == NULL)
-                    gUnitArrayGreen[ui].pClassData = &sTestClassData[0];
+                    gUnitArrayGreen[ui].pClassData = &sEmptyClassData;
             }
         }
 
@@ -1132,7 +1310,6 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
         }
 
         /* Restore clean Normal SRAM & live state, restore chapter-scoped CH-02 flags, then test real Suspend! */
-        if (!(diffBits & PLAY_FLAG_TUTORIAL))
         {
             memcpy(sTestSram, savedSramCopy, sizeof(savedSramCopy));
             loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
@@ -1232,14 +1409,14 @@ static void RunTestCh02RetreatAndSoftlockSafety(void)
     struct Unit * ingrid;
     u16 val = 0;
 
-    ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+    ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
     GradoCh00_InitOpeningState();
     DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
     DisplayDefeatTalkForPid(GRADO_CHAR_NATASHA);
     GradoCh00_RecordClear();
 
     /* Enter CH02 with both Duessel and Natasha pre-retired */
-    ResetChapterOnly(CHAPTER_L_2, 0);
+    ResetChapterOnly(CHAPTER_L_2, GRADO_DIFF_NORMAL);
     GradoCh02_InitOpeningState();
     EXPECT(GradoCh02_IsDuesselActive() == 0);
     EXPECT(!IsCharacterForceDeployed_(GRADO_CHAR_DUESSEL));
@@ -1278,6 +1455,14 @@ u8 Img_ChapterTitleBg[32] = { 0 };
 u8 Img_ChapterTitleBgAlt[32] = { 0 };
 u8 Tsa_ChapterTitleBg[32] = { 0 };
 ChapTitle chap_title_data[0x60] = { { 0 } };
+u16 gPaletteBuffer[0x200] = { 0 };
+s8 sModifiedPalette = 0;
+static CONST_DATA u16 sTestPalText[16] = {
+    0x7FFF, 0x7FFF, 0x5AD6, 0x294A,
+    0x7FFF, 0x6B5A, 0x4A52, 0x2108,
+    0x7FFF, 0x7E10, 0x6940, 0x3800,
+    0x7FFF, 0x3FE0, 0x2680, 0x1140,
+};
 static int sLastTitleMsgId = -1;
 static struct Font sTestSavedFont;
 
@@ -1285,8 +1470,14 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 
-void CopyToPaletteBuffer(const void * src, int b, int size) { (void)src; (void)b; (void)size; }
-void UnitApplyBonusLevels(struct Unit * u, int n) { (void)u; (void)n; }
+void CopyToPaletteBuffer(const void * src, int b, int size)
+{
+    if (src != NULL && b >= 0 && size > 0 && (size_t)((b >> 1) + (size >> 1)) <= 0x200u)
+    {
+        memcpy(gPaletteBuffer + (b >> 1), src, (size_t)size);
+        sModifiedPalette = 1;
+    }
+}
 void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
 void CpuSet(const void * src, void * dst, u32 mode) { (void)src; (void)dst; (void)mode; }
 int MakeNewItem(int item) { return item & 0xFF; }
@@ -1317,6 +1508,9 @@ void InitTextFont(struct Font * font, void * vramDest, int chr, int palid)
     font->tileref = (u16)chr;
     font->chr_counter = 0;
     gActiveFont = font;
+    /* Mirror real src/fontgrp.c:InitTextFont -> InitSystemTextFont palette upload. */
+    ApplyPalette(sTestPalText, palid);
+    PAL_COLOR(palid, 0) = 0;
 }
 
 void SetTextFont(struct Font * font)
@@ -1505,7 +1699,7 @@ static void RunTestRound5Regressions(void)
         enum GradoStateLoadResult loadRes;
         int ui;
 
-        ResetTestWorld(CHAPTER_L_2, 0);
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         gPlaySt.partyGoldAmount = 0;
         GradoCh02_InitOpeningState();
         EXPECT(gPlaySt.partyGoldAmount == 1500);
@@ -1517,7 +1711,7 @@ static void RunTestRound5Regressions(void)
         {
             gUnitArrayBlue[ui].index = (u8)(ui + 1);
             if (gUnitArrayBlue[ui].pClassData == NULL)
-                gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+                gUnitArrayBlue[ui].pClassData = &sEmptyClassData;
         }
         ResetTestSram();
         WriteGameSave(SAVE_ID_GAME0);
@@ -1648,7 +1842,7 @@ static void RunTestRound6Regressions(void)
             struct DefeatTalkEnt * ent;
 
             /* Case A: Duessel active -> PART1 then DUESSEL_PRESENT, plus EVFLAG_GAMEOVER. */
-            ResetTestWorld(kCases[ci].chapter, 0);
+            ResetTestWorld(kCases[ci].chapter, GRADO_DIFF_NORMAL);
             if (kCases[ci].chapter == CHAPTER_L_PROLOGUE)
                 GradoCh00_InitOpeningState();
             else
@@ -1673,7 +1867,7 @@ static void RunTestRound6Regressions(void)
             EXPECT(CheckFlag(EVFLAG_GAMEOVER));
 
             /* Case B: Duessel retired -> PART1 only (no DUESSEL_PRESENT), still EVFLAG_GAMEOVER. */
-            ResetTestWorld(kCases[ci].chapter, 0);
+            ResetTestWorld(kCases[ci].chapter, GRADO_DIFF_NORMAL);
             if (kCases[ci].chapter == CHAPTER_L_PROLOGUE)
                 GradoCh00_InitOpeningState();
             else
@@ -1705,7 +1899,7 @@ static void RunTestRound6Regressions(void)
         u16 val = 0;
         int ui;
 
-        ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
         GradoCh00_InitOpeningState();
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 0);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_OMEN, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 0);
@@ -1726,7 +1920,7 @@ static void RunTestRound6Regressions(void)
         {
             gUnitArrayBlue[ui].index = (u8)(ui + 1);
             if (gUnitArrayBlue[ui].pClassData == NULL)
-                gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+                gUnitArrayBlue[ui].pClassData = &sEmptyClassData;
         }
         ResetTestSram();
         WriteGameSave(SAVE_ID_GAME0);
@@ -1798,7 +1992,7 @@ static void RunTestRound6Regressions(void)
                 u16 ch = kChoices[branchIdx];
                 int n;
 
-                ResetTestWorld(CHAPTER_L_2, 0);
+                ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
                 GradoCh02_InitOpeningState();
                 if (duesselRetired)
                     DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
@@ -1860,7 +2054,7 @@ static void RunTestRound7Regressions(void)
         EXPECT(idxTut > idxOpen);
         EXPECT(idxNotice == idxTut + 1);
 
-        ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
         n = ExecuteTestEventScript(openScr, msgs, 8);
         EXPECT(n == 2);
         EXPECT(msgs[0] == GRADO_MSG_SCN_CH00_OPEN_01);
@@ -1909,7 +2103,7 @@ static void RunTestRound7Regressions(void)
                 int n;
                 int expectedCount = (leg == GRADO_LEGITIMACY_LOCAL) ? 12 : 11;
 
-                ResetTestWorld(CHAPTER_L_2, 0);
+                ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
                 GradoCh02_InitOpeningState();
                 if (duesselRetired)
                     DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
@@ -1933,9 +2127,422 @@ static void RunTestRound7Regressions(void)
     }
 }
 
+static struct Unit * FindRedUnitAt(int x, int y, u8 pid, u8 classId)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (pid != 0 && u->pCharacterData->number != pid)
+            continue;
+        if (classId != 0 && u->pClassData->number != classId)
+            continue;
+        if (x >= 0 && u->xPos != x)
+            continue;
+        if (y >= 0 && u->yPos != y)
+            continue;
+        return u;
+    }
+    return NULL;
+}
+
+static void ExpectAllEnemiesAdjustedOnce(int expectedLevelCount)
+{
+    int i;
+    int redChecked = 0;
+
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (UNIT_FACTION(u) == FACTION_RED && u->pCharacterData->number >= 0x3C)
+        {
+            EXPECT(sBonusApplyCount[u->index] == 1);
+            EXPECT(sLastBonusLevelCount[u->index] == expectedLevelCount);
+            EXPECT(u->curHP == u->maxHP);
+            redChecked++;
+        }
+        else
+        {
+            EXPECT(sBonusApplyCount[u->index] == 0);
+        }
+    }
+    EXPECT(redChecked > 0);
+}
+
+static void RunTestRound8Regressions(void)
+{
+    /* 1. Regression (4934275410): inherited vanilla FE8 supports are cleared on BOTH
+     *    remapped Grado slots (Reva/Odo/Perrin) AND returning allies (Amelia/Duessel/
+     *    Natasha/Knoll), proving against real compiled gCharacterData[] and real
+     *    src/bmreliance.c that Reva-Amelia cannot gain support EXP, trigger vanilla
+     *    Ross-Amelia (0x0CBF), or perform out-of-bounds supports[-1] writes. */
+    {
+        int cid, turn;
+        struct Unit * amelia;
+        struct Unit * reva;
+        struct Unit * duessel;
+        struct Unit * odo;
+        struct Unit * perrin;
+        struct SupportBonuses bonuses;
+
+        for (cid = 1; cid <= 255; cid++)
+            EXPECT(GetCharacterData(cid)->pSupportData == NULL);
+
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        GradoCh02_RecruitOdo();
+        GradoCh02_RecruitPerrin();
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        reva = GetUnitFromCharId(GRADO_CHAR_REVA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        odo = GetUnitFromCharId(GRADO_CHAR_ODO);
+        perrin = GetUnitFromCharId(GRADO_CHAR_PERRIN);
+        EXPECT(amelia != NULL && reva != NULL && duessel != NULL && odo != NULL && perrin != NULL);
+
+        /* Place Reva and Duessel directly adjacent to Amelia, and Odo adjacent to Perrin. */
+        amelia->xPos = 5; amelia->yPos = 10;
+        reva->xPos   = 6; reva->yPos   = 10;
+        duessel->xPos = 4; duessel->yPos = 10;
+        odo->xPos    = 3; odo->yPos    = 10;
+        perrin->xPos = 3; perrin->yPos = 9;
+        reva->exp = 42;
+        amelia->exp = 17;
+
+        InitUnitsupports(amelia);
+        InitUnitsupports(reva);
+        InitUnitsupports(duessel);
+        InitUnitsupports(odo);
+        InitUnitsupports(perrin);
+        EXPECT(reva->exp == 42 && amelia->exp == 17);
+
+        for (turn = 2; turn <= 60; turn++)
+        {
+            gPlaySt.chapterTurnNumber = (u16)turn;
+            ProcessTurnSupportExp();
+        }
+        EXPECT(gPlaySt.chapterTotalSupportGain == 0);
+        EXPECT(GetUnitSupporterCount(amelia) == 0);
+        EXPECT(GetUnitSupporterCount(reva) == 0);
+        EXPECT(GetUnitSupporterCount(duessel) == 0);
+        EXPECT(GetUnitSupporterCount(odo) == 0);
+        EXPECT(GetUnitSupporterCount(perrin) == 0);
+        EXPECT(GetUnitSupporterNum(amelia, GRADO_CHAR_REVA) == -1);
+        EXPECT(GetUnitSupporterNum(reva, GRADO_CHAR_AMELIA) == -1);
+        EXPECT(GetUnitTotalSupportLevel(amelia) == 0);
+        EXPECT(GetUnitTotalSupportLevel(reva) == 0);
+        EXPECT(GetUnitSupportBonuses(amelia, &bonuses) == 0);
+        EXPECT(bonuses.bonusAttack == 0 && bonuses.bonusDefense == 0 && bonuses.bonusHit == 0);
+        EXPECT(GetUnitSupportBonuses(reva, &bonuses) == 0);
+        EXPECT(bonuses.bonusAttack == 0 && bonuses.bonusDefense == 0 && bonuses.bonusHit == 0);
+    }
+
+    /* 2. Regression (4934275503): campaign difficulty predicate matches FE8 New Game
+     *    (Easy: controller==0 && !HARD; Normal: controller!=0 && !HARD; Hard: HARD),
+     *    never keying Easy off PLAY_FLAG_TUTORIAL. */
+    {
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_EASY);
+        EXPECT(gPlaySt.config.controller == 0 && (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0);
+        EXPECT(Grado_IsEasyMode() == 1 && Grado_IsHardMode() == 0);
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        EXPECT(gPlaySt.config.controller == 1 && (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0);
+        EXPECT(Grado_IsEasyMode() == 0 && Grado_IsHardMode() == 0);
+
+        /* PLAY_FLAG_TUTORIAL with controller==1 must stay Normal (NOT Easy)! */
+        gPlaySt.chapterStateBits |= PLAY_FLAG_TUTORIAL;
+        EXPECT(Grado_IsEasyMode() == 0 && Grado_IsHardMode() == 0);
+        GradoCh00_InitOpeningState();
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == 8);
+        gPlaySt.chapterTurnNumber = 3;
+        GradoCh00_SpawnReinforceWave1();
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == 10);
+
+        /* Same in CH-02: controller==1 + PLAY_FLAG_TUTORIAL -> Normal 6 initial red enemies. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        gPlaySt.chapterStateBits |= PLAY_FLAG_TUTORIAL;
+        GradoCh02_InitOpeningState();
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == 6);
+
+        /* Hard wins even if controller==0 (matching src/eventscr.c:LoadUnit_0). */
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_HARD);
+        EXPECT(Grado_IsEasyMode() == 0 && Grado_IsHardMode() == 1);
+        gPlaySt.config.controller = 0;
+        EXPECT(Grado_IsEasyMode() == 0 && Grado_IsHardMode() == 1);
+    }
+
+    /* 3. Regression (4934275567): CH-00 and CH-02 initial enemy formations AND
+     *    Grado_LoadUnitsSafe reinforcements apply chapter difficulty bonus/malus
+     *    EXACTLY ONCE and produce real Easy < Normal < Hard enemy stats. */
+    {
+        struct Unit * u;
+        int ch00X4Hp[3], ch00X4Pow[3];
+        int ch00BossHp[3], ch00BossPow[3];
+        int ch00R1Hp[3], ch00R1Pow[3];
+        int ch02WavHp[3], ch02WavPow[3];
+        int ch02DrusHp[3];
+        int ch02R1Hp[3], ch02R1Pow[3];
+        int ch02R2Hp[3], ch02R2Pow[3];
+        int d;
+        static const enum GradoTestDifficulty kDiffs[3] = {
+            GRADO_DIFF_EASY, GRADO_DIFF_NORMAL, GRADO_DIFF_HARD
+        };
+        static const int kExpectDelta[3] = { -2, 0, 2 };
+
+        for (d = 0; d < 3; d++)
+        {
+            struct Unit * am;
+
+            /* CH-00 initial enemies + occupied-tile safe-offset R1 + R2 */
+            ResetTestWorld(CHAPTER_L_PROLOGUE, kDiffs[d]);
+            GradoCh00_InitOpeningState();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+
+            u = FindRedUnitAt(12, 6, GRADO_CHAR_CH00_FLAG_RAIDER, CLASS_FIGHTER);
+            EXPECT(u != NULL);
+            ch00X4Hp[d] = u->maxHP;
+            ch00X4Pow[d] = u->pow;
+
+            u = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
+            EXPECT(u != NULL);
+            ch00BossHp[d] = u->maxHP;
+            ch00BossPow[d] = u->pow;
+
+            /* Re-invoking InitOpeningState must never double-apply enemy bonuses! */
+            GradoCh00_InitOpeningState();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER)->maxHP == ch00BossHp[d]);
+
+            /* Spawn R1 with Amelia blocking (12,1) so safe-offset path is exercised! */
+            am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            am->xPos = 12;
+            am->yPos = 1;
+            gPlaySt.chapterTurnNumber = 4;
+            GradoCh00_SpawnReinforceWave1();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+            /* Last spawned R1 Fighter sits at a shifted tile adjacent to (12,1). */
+            u = NULL;
+            {
+                int i;
+                for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+                {
+                    struct Unit * cand = GetUnit(i);
+                    if (UNIT_IS_VALID(cand) && cand->pCharacterData->number == GRADO_CHAR_CH00_FLAG_RAIDER
+                        && cand->yPos <= 2)
+                    {
+                        u = cand;
+                        break;
+                    }
+                }
+            }
+            EXPECT(u != NULL);
+            EXPECT(!(u->xPos == 12 && u->yPos == 1));
+            ch00R1Hp[d] = u->maxHP;
+            ch00R1Pow[d] = u->pow;
+
+            GradoCh00_SpawnReinforceWave2();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+
+            /* CH-02 initial enemies (including shared Wavering X3) + safe-offset R1 + LOCAL R2 */
+            ResetTestWorld(CHAPTER_L_2, kDiffs[d]);
+            GradoCh02_InitOpeningState();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+
+            u = FindRedUnitAt(9, 4, GRADO_CHAR_CH02_WAVERING_GARRISON, CLASS_SOLDIER);
+            EXPECT(u != NULL);
+            ch02WavHp[d] = u->maxHP;
+            ch02WavPow[d] = u->pow;
+
+            u = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+            EXPECT(u != NULL);
+            ch02DrusHp[d] = u->maxHP;
+
+            /* Re-invoking InitOpeningState must never double-apply enemy bonuses! */
+            GradoCh02_InitOpeningState();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS)->maxHP == ch02DrusHp[d]);
+
+            /* Choose LOCAL so R2 spawns on Turn 4 across all 3 difficulties. */
+            GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_LOCAL);
+
+            /* Block (14,11) with Amelia to exercise safe-offset R1 reinforcement loading. */
+            am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            am->xPos = 14;
+            am->yPos = 11;
+            GradoCh02_SpawnReinforceWave1();
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+            u = FindRedUnitAt(-1, -1, GRADO_CHAR_CH02_RIOT_BRIGAND, CLASS_BRIGAND);
+            EXPECT(u != NULL);
+            EXPECT(!(u->xPos == 14 && u->yPos == 11));
+            ch02R1Hp[d] = u->maxHP;
+            ch02R1Pow[d] = u->pow;
+
+            GradoCh02_SpawnReinforceWave2(4);
+            ExpectAllEnemiesAdjustedOnce(kExpectDelta[d]);
+            u = FindRedUnitAt(0, 10, GRADO_CHAR_CH02_RIOT_BRIGAND, CLASS_BRIGAND);
+            EXPECT(u != NULL);
+            ch02R2Hp[d] = u->maxHP;
+            ch02R2Pow[d] = u->pow;
+        }
+
+        /* CH-00 strict stat scaling: Easy < Normal < Hard (and Boss Normal < Hard) */
+        EXPECT(ch00X4Hp[GRADO_DIFF_EASY] < ch00X4Hp[GRADO_DIFF_NORMAL]);
+        EXPECT(ch00X4Hp[GRADO_DIFF_NORMAL] < ch00X4Hp[GRADO_DIFF_HARD]);
+        EXPECT(ch00X4Pow[GRADO_DIFF_EASY] < ch00X4Pow[GRADO_DIFF_NORMAL]);
+        EXPECT(ch00X4Pow[GRADO_DIFF_NORMAL] < ch00X4Pow[GRADO_DIFF_HARD]);
+        EXPECT(ch00BossHp[GRADO_DIFF_NORMAL] < ch00BossHp[GRADO_DIFF_HARD]);
+        EXPECT(ch00BossPow[GRADO_DIFF_NORMAL] < ch00BossPow[GRADO_DIFF_HARD]);
+        EXPECT(ch00R1Hp[GRADO_DIFF_EASY] <= ch00R1Hp[GRADO_DIFF_NORMAL]);
+        EXPECT(ch00R1Hp[GRADO_DIFF_NORMAL] < ch00R1Hp[GRADO_DIFF_HARD]);
+        EXPECT(ch00R1Pow[GRADO_DIFF_NORMAL] < ch00R1Pow[GRADO_DIFF_HARD]);
+
+        /* CH-02 strict stat scaling on IDENTICAL UnitDefinitions (Wavering X3, R1, R2) & Drus! */
+        EXPECT(ch02WavHp[GRADO_DIFF_EASY] < ch02WavHp[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02WavHp[GRADO_DIFF_NORMAL] < ch02WavHp[GRADO_DIFF_HARD]);
+        EXPECT(ch02WavPow[GRADO_DIFF_EASY] < ch02WavPow[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02WavPow[GRADO_DIFF_NORMAL] < ch02WavPow[GRADO_DIFF_HARD]);
+        EXPECT(ch02DrusHp[GRADO_DIFF_NORMAL] < ch02DrusHp[GRADO_DIFF_HARD]);
+        EXPECT(ch02R1Hp[GRADO_DIFF_EASY] < ch02R1Hp[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02R1Hp[GRADO_DIFF_NORMAL] < ch02R1Hp[GRADO_DIFF_HARD]);
+        EXPECT(ch02R1Pow[GRADO_DIFF_EASY] < ch02R1Pow[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02R1Pow[GRADO_DIFF_NORMAL] < ch02R1Pow[GRADO_DIFF_HARD]);
+        EXPECT(ch02R2Hp[GRADO_DIFF_EASY] < ch02R2Hp[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02R2Hp[GRADO_DIFF_NORMAL] < ch02R2Hp[GRADO_DIFF_HARD]);
+        EXPECT(ch02R2Pow[GRADO_DIFF_EASY] < ch02R2Pow[GRADO_DIFF_NORMAL]);
+        EXPECT(ch02R2Pow[GRADO_DIFF_NORMAL] < ch02R2Pow[GRADO_DIFF_HARD]);
+    }
+}
+
+static void RunTestRound9Regressions(void)
+{
+    /* 1. Regression (4934926747): GradoChapterTitle_RenderToBuffer must preserve
+     *    gPaletteBuffer[0..15] (ChapterIntro lens-flare palette) and sModifiedPalette
+     *    around InitTextFont's Pal_Text upload in both sync=0 and sync=1 states. */
+    {
+        static const u32 kTitles[2] = { 0u, 2u };
+        static const s8 kSyncStates[2] = { 0, 1 };
+        int ti, si, i;
+
+        for (ti = 0; ti < 2; ti++)
+        {
+            for (si = 0; si < 2; si++)
+            {
+                u32 buf[64 * 8];
+                u16 expectedPal[32];
+
+                for (i = 0; i < 16; i++)
+                {
+                    gPaletteBuffer[i] = (u16)(0x1234u + (u16)i);
+                    expectedPal[i] = (u16)(0x1234u + (u16)i);
+                }
+                for (i = 16; i < 32; i++)
+                {
+                    gPaletteBuffer[i] = (u16)(0x5678u + (u16)(i - 16));
+                    expectedPal[i] = (u16)(0x5678u + (u16)(i - 16));
+                }
+                sModifiedPalette = kSyncStates[si];
+                gActiveFont = &sTestSavedFont;
+
+                EXPECT(GradoChapterTitle_RenderToBuffer(buf, kTitles[ti]) == TRUE);
+                EXPECT(memcmp(gPaletteBuffer, expectedPal, sizeof(expectedPal)) == 0);
+                EXPECT(sModifiedPalette == kSyncStates[si]);
+                EXPECT(gActiveFont == &sTestSavedFont);
+            }
+        }
+    }
+
+    /* 2. Regression (4934926884): CH-02 Duessel defeat event selects Ingrid-alive
+     *    vs Ingrid-absent retreat quote at runtime while preserving retirement state
+     *    (GRADO_STATE_RETREAT_DUESSEL = 1) and never setting EVFLAG_GAMEOVER. */
+    {
+        struct DefeatTalkEnt * ent;
+        struct Unit * ingrid;
+        u16 msgs[8];
+        u16 val = 0;
+        int n;
+
+        /* Case A: Ingrid alive -> plays GRADO_MSG_SCN_CH02_RETREAT_DUESSEL. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        EXPECT(GradoCh02_IsIngridAlive() == TRUE);
+
+        ent = GetDefeatTalkEntry(GRADO_CHAR_DUESSEL);
+        EXPECT(ent != NULL);
+        EXPECT(ent->flag == 0);
+        EXPECT(ent->msg == 0);
+        EXPECT(ent->event == EventScr_GradoCh02_RetreatDuessel);
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_DUESSEL) == 1);
+
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Case B: Ingrid killed (US_DEAD) before Duessel -> plays INGRID_ABSENT variant. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        ingrid = GetUnitFromCharId(GRADO_CHAR_INGRID);
+        EXPECT(ingrid != NULL);
+        ingrid->state |= US_DEAD;
+        GradoCh02_CheckIngridStatus();
+        EXPECT(GradoCh02_IsIngridAlive() == FALSE);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        val = 0;
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Case C: Ingrid unit absent (cleared) -> plays INGRID_ABSENT variant. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        ingrid = GetUnitFromCharId(GRADO_CHAR_INGRID);
+        EXPECT(ingrid != NULL);
+        ClearUnit(ingrid);
+        EXPECT(GradoCh02_IsIngridAlive() == FALSE);
+
+        val = 0;
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Control: CH-00 Duessel defeat still uses GRADO_MSG_SCN_CH00_RETREAT_DUESSEL. */
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        GradoCh00_InitOpeningState();
+        ent = GetDefeatTalkEntry(GRADO_CHAR_DUESSEL);
+        EXPECT(ent != NULL && ent->flag == 0 && ent->msg == GRADO_MSG_SCN_CH00_RETREAT_DUESSEL);
+    }
+}
+
 int main(void)
 {
-    static const int kDiffs[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
+    static const enum GradoTestDifficulty kDiffs[3] = {
+        GRADO_DIFF_EASY, GRADO_DIFF_NORMAL, GRADO_DIFF_HARD
+    };
     int d;
 
     RunTestCh00MainAndDifficulty();
@@ -1950,6 +2557,8 @@ int main(void)
     RunTestRound5Regressions();
     RunTestRound6Regressions();
     RunTestRound7Regressions();
+    RunTestRound8Regressions();
+    RunTestRound9Regressions();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

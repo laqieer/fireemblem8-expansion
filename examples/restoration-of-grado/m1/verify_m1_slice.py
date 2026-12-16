@@ -345,9 +345,24 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             )
         verified_descs[label] = actual_desc_id
 
+    # Verify all inherited vanilla FE8 supportData links are stripped until authored
+    # Grado supports (#322/#323) arrive so neither remapped slots (Reva/Odo/Perrin)
+    # nor returning allies (Amelia/Duessel/Natasha/Knoll) can trigger vanilla supports
+    # (such as Ross-Amelia 0x0CBF) or cause asymmetric supports[-1] writes in bmreliance.c.
+    remaining_supports = [
+        row.get("character", row.get("characterId"))
+        for row in committed["characters"]
+        if row.get("supportData") is not None
+    ]
+    if remaining_supports:
+        raise M1VerificationError(
+            f"Grado characters.json still inherits stock supportData on: {remaining_supports[:8]}"
+        )
+
     return {
         "characters": len(committed["characters"]),
         "amelia_ca_lord": True,
+        "inherited_supports_cleared": True,
         "original_portraits_verified": expected_portraits,
         "remapped_descriptions_verified": verified_descs,
     }
@@ -384,6 +399,76 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         if cp_txt.returncode != 0:
             raise M1VerificationError(f"textprocess failed: {cp_txt.stdout}\n{cp_txt.stderr}")
+
+        # Generate real data_characters.c from Grado characters.json so the host C suite links
+        # the exact production gCharacterData[] (bases, growths, CA_LORD, NULL pSupportData).
+        gen_data = td / "gen_data"
+        gen_data.mkdir(parents=True, exist_ok=True)
+        cp_chars = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.generated_data",
+                "--message-header",
+                str(gen_inc / "constants/msg.h"),
+                "generate",
+                "--table",
+                "characters",
+                "--source",
+                str(repo_root / "examples/restoration-of-grado/data/characters.json"),
+                "--out-dir",
+                str(gen_data),
+                "--inventory",
+                str(gen_data / "characters_inventory.md"),
+                "--no-roundtrip",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_chars.returncode != 0:
+            raise M1VerificationError(
+                f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
+            )
+
+        # Generate a lightweight real gClassData[] table directly from src/data/classes.json
+        # (bases, caps, growths, attributes, promotion, number) without pulling in anim/terrain blobs.
+        classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+        cls_lines = [
+            '#include "global.h"',
+            '#include "bmunit.h"',
+            '#include "constants/classes.h"',
+            "",
+            "CONST_DATA struct ClassData gClassData[0x100] = {",
+        ]
+        for row in classes_doc["classes"]:
+            cname = row["class"]
+            promo = row.get("promotion") or "CLASS_NONE"
+            b = row.get("base", {})
+            mx = row.get("max", {})
+            gr = row.get("growth", {})
+            attrs = " | ".join(row.get("attributes", [])) or "CA_NONE"
+            cls_lines.append(
+                f"    [{cname} - 1] = {{ "
+                f".number = {cname}, .promotion = {promo}, "
+                f".baseHP = {int(b.get('hp', 0))}, .basePow = {int(b.get('pow', 0))}, "
+                f".baseSkl = {int(b.get('skl', 0))}, .baseSpd = {int(b.get('spd', 0))}, "
+                f".baseDef = {int(b.get('def', 0))}, .baseRes = {int(b.get('res', 0))}, "
+                f".baseCon = {int(b.get('con', 0))}, .baseMov = {int(b.get('mov', 0))}, "
+                f".maxHP = {int(mx.get('hp', 60))}, .maxPow = {int(mx.get('pow', 20))}, "
+                f".maxSkl = {int(mx.get('skl', 20))}, .maxSpd = {int(mx.get('spd', 20))}, "
+                f".maxDef = {int(mx.get('def', 20))}, .maxRes = {int(mx.get('res', 20))}, "
+                f".maxCon = {int(mx.get('con', 20))}, "
+                f".growthHP = {int(gr.get('hp', 0))}, .growthPow = {int(gr.get('pow', 0))}, "
+                f".growthSkl = {int(gr.get('skl', 0))}, .growthSpd = {int(gr.get('spd', 0))}, "
+                f".growthDef = {int(gr.get('def', 0))}, .growthRes = {int(gr.get('res', 0))}, "
+                f".growthLck = {int(gr.get('lck', 0))}, "
+                f".attributes = {attrs} }},"
+            )
+        cls_lines.append("};")
+        gen_classes_c = gen_data / "test_classes.c"
+        gen_classes_c.write_text("\n".join(cls_lines) + "\n", encoding="ascii")
 
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
@@ -445,6 +530,9 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"),
+            ("data_characters", gen_data / "data_characters.c"),
+            ("test_classes", gen_classes_c),
+            ("bmreliance", repo_root / "src/bmreliance.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
             ("ch01", repo_root / "examples/restoration-of-grado/src/ch01_events.c"),
             ("ch02", repo_root / "examples/restoration-of-grado/src/ch02_events.c"),
@@ -539,6 +627,11 @@ def _run_and_compare_scenario(
     }
 
 
+def _is_valid_grado_title_fg_word(word: int) -> bool:
+    nibbles = [(word >> (px * 4)) & 0xF for px in range(8)]
+    return all(n in (0, 1, 3, 6) for n in nibbles) and any(n in (1, 3, 6) for n in nibbles)
+
+
 def check_ch02_emulator(
     rom_path: Path,
     elf_path: Path,
@@ -567,31 +660,44 @@ def check_ch02_emulator(
         blank = td / "blank.sav"
         blank.write_bytes(b"\xFF" * 0x8000)
 
-        # 1. Real CH-00 clear from blank SRAM -> EventScr_GradoCh00_Ending -> CH-02 Prep Save!
+        # 1. Real CH-00 -> CH-01 (Reva recruitment + Rout) -> CH-02 Prep Save from blank SRAM!
         prep_sav = td / "ch02_prep_real.sav"
         cp_c0 = _run_and_compare_scenario(
             gba_playtest, rom_path, resolver, m1_dir,
             "grado-m1-ch00-clear-to-ch02-prep", sram_in=blank, sram_out=prep_sav,
         )
+        ch01_intro = cp_c0["ch01_intro_grado_title"]
+        ch01_reva = cp_c0["ch01_reva_recruited"]
         intro = cp_c0["ch02_intro_grado_title"]
         prep_ent = cp_c0["ch02_prep_entered"]
         if (
-            intro["gplayst+0x0e"] != 2
-            or (intro["0x0300525c"] & 0x10) != 0x10
+            ch01_intro["gplayst+0x0e"] != 1
+            or ch01_intro["gbmmapsize"] != ((12 << 16) | 17)
+            or (ch01_intro["0x0300525c"] & 0x10) != 0x10
+            or ch01_intro["0x06005000"] != 0
+            or not _is_valid_grado_title_fg_word(ch01_intro["0x06005110"])
+            or not _is_valid_grado_title_fg_word(ch01_intro["0x06005190"])
+            or ch01_reva["gplayst+0x08"] != 500
+            or ch01_reva["gunitarrayblue+0xe0"] != 2
+            or intro["gplayst+0x0e"] != 2
+            or (intro["0x0300525c"] & 0x30) != 0x30
             or (intro["0x0300525f"] & 0x04) != 0x04
             or intro["0x06005000"] != 0
-            or intro["0x060050d0"] == 0
-            or prep_ent["gplayst+0x08"] != 1500
+            or not _is_valid_grado_title_fg_word(intro["0x060050d0"])
+            or not _is_valid_grado_title_fg_word(intro["0x060050f0"])
+            or not _is_valid_grado_title_fg_word(intro["0x06005110"])
+            or not _is_valid_grado_title_fg_word(intro["0x06005150"])
+            or prep_ent["gplayst+0x08"] != 2000
             or (prep_ent["gplayst+0x14"] & 0x10) != 0x10
-            or (prep_ent["0x0300525c"] & 0x10) != 0x10
+            or (prep_ent["0x0300525c"] & 0x30) != 0x30
             or (prep_ent["0x0300525f"] & 0x04) != 0x04
             or (prep_ent["0x03005270"] & 0x2000) != 0x2000
             or prep_ent["gunitarrayblue+0x08"] == 0
             or prep_ent["gunitarrayblue+0x50"] == 0
             or prep_ent["gunitarrayblue+0x98"] == 0
-            or prep_ent["gunitarrayblue+0xe0"] == 0
+            or prep_ent["gunitarrayblue+0xe0"] != 2
         ):
-            raise M1VerificationError("CH-00 -> CH-02 Prep transition or Grado title VRAM check failed")
+            raise M1VerificationError("CH-00 -> CH-01 -> CH-02 Prep transition or Grado title VRAM check failed")
 
         # 2. Cold-boot reload of CH-02 Prep Save -> SaveMenu Grado title VRAM + no 1,500G double-grant!
         cp_pr = _run_and_compare_scenario(
@@ -604,9 +710,9 @@ def check_ch02_emulator(
             sm_vram["0x06016800"] != 0
             or sm_vram["0x060168d0"] != intro["0x060050d0"]
             or pr_ok["gplayst+0x0e"] != 2
-            or pr_ok["gplayst+0x08"] != 1500
+            or pr_ok["gplayst+0x08"] != 2000
             or (pr_ok["gplayst+0x14"] & 0x10) != 0x10
-            or (pr_ok["0x0300525c"] & 0x10) != 0x10
+            or (pr_ok["0x0300525c"] & 0x30) != 0x30
             or (pr_ok["0x0300525f"] & 0x04) != 0x04
             or (pr_ok["0x03005270"] & 0x2000) != 0x2000
             or pr_ok["gbmst+0x14"] != 5
@@ -668,7 +774,7 @@ def check_ch02_emulator(
         if (
             cp_rr["gplayst+0x0e"] != 2
             or cp_rr["gplayst+0x10"] != 4
-            or cp_rr["gplayst+0x08"] != 1500
+            or cp_rr["gplayst+0x08"] != 2000
             or ((cp_rr["0x03005254"] >> 6) & 3) != 1
             or ((cp_rr["0x03005259"] >> 7) & 1) != 1
             or (cp_rr["gunitarrayblue+0x9c"] & 0x4) != 0x4
@@ -686,18 +792,25 @@ def check_ch02_emulator(
             "grado-m1-ch02-seize-ending-resume", sram_in=seize_sus,
         )
         sz_dais = cp_sz["t8_duessel_on_dais_before_seize"]
+        sz_ch03_title = cp_sz["ch03_intro_grado_title"]
         sz_end = cp_sz["ch02_ending_cleared_to_ch03"]
         if (
             ((sz_dais["gunitarrayred+0x178"] >> 24) & 0xFF) != 0
+            or sz_ch03_title["gplayst+0x0e"] != 3
+            or (sz_ch03_title["0x0300525c"] & 0x70) != 0x70
+            or sz_ch03_title["0x06005000"] != 0
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x06005110"])
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x06005130"])
+            or not _is_valid_grado_title_fg_word(sz_ch03_title["0x0600519c"])
             or sz_end["gplayst+0x0e"] != 3
-            or (sz_end["0x0300525c"] & 0x50) != 0x50
+            or (sz_end["0x0300525c"] & 0x70) != 0x70
         ):
-            raise M1VerificationError("CH-02 Seize victory / EventScr_GradoCh02_Ending check failed")
+            raise M1VerificationError("CH-02 Seize victory / CH-03 title VRAM / EventScr_GradoCh02_Ending check failed")
 
     return {
         "status": "ok",
-        "ch00_clear_to_ch02_prep_gold": 1500,
-        "prep_reload_gold": 1500,
+        "ch00_clear_to_ch02_prep_gold": 2000,
+        "prep_reload_gold": 2000,
         "title_vram_matches_intro_and_savemenu": True,
         "retire_suspend_resume": {"turn": 4, "legitimacy": 1, "natasha_retired": 1},
         "seize_ending_next_chapter": 3,

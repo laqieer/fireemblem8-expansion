@@ -80,8 +80,11 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId)
     struct Font * savedFont;
     struct Font titleFont;
     struct Text titleText;
+    u16 savedPal0[16];
+    s8 savedPaletteSync;
     u32 * scratch = (u32 *)gGenericBuffer;
     const char * str;
+    int i;
 
     if (titleId == 0)
         str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00);
@@ -114,8 +117,19 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId)
     else
         return FALSE;
 
+    /* Preserve BG palette 0 (active during ChapterIntro lens-flare) and palette
+     * sync state because InitTextFont -> InitSystemTextFont uploads Pal_Text to
+     * palette 0 and marks sModifiedPalette. */
+    for (i = 0; i < 16; i++)
+        savedPal0[i] = gPaletteBuffer[i];
+    savedPaletteSync = sModifiedPalette;
+
     savedFont = gActiveFont;
     InitTextFont(&titleFont, scratch, 0, 0);
+    for (i = 0; i < 16; i++)
+        gPaletteBuffer[i] = savedPal0[i];
+    sModifiedPalette = savedPaletteSync;
+
     InitText(&titleText, GRADO_TITLE_TEXT_TILES);
     Text_InsertDrawString(
         &titleText,

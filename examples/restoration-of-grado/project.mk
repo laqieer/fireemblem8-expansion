@@ -11,10 +11,14 @@ _GRADO_VISUAL_CODE_REPLACEMENTS := \
 	src/data/const_data_chapter_maps.c=examples/restoration-of-grado/providers/const_data_chapter_maps.c
 
 _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
+	src/bmcontainer.c=examples/restoration-of-grado/providers/bmcontainer.c \
 	src/chapterdata.c=examples/restoration-of-grado/providers/chapterdata.c \
 	src/chapter_title.c=examples/restoration-of-grado/providers/chapter_title.c \
 	src/bmdifficulty.c=examples/restoration-of-grado/providers/bmdifficulty.c \
 	src/bmmenu.c=examples/restoration-of-grado/providers/bmmenu.c \
+	src/bmunit.c=examples/restoration-of-grado/providers/bmunit.c \
+	src/cp_data.c=examples/restoration-of-grado/providers/cp_data.c \
+	src/cp_perform.c=examples/restoration-of-grado/providers/cp_perform.c \
 	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
 	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
 	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c \
