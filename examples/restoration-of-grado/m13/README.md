@@ -1,0 +1,354 @@
+# Restoration of Grado M13: Release Publication & Completion Evidence (`#341`)
+
+Tracks [issue #341](https://github.com/laqieer/fireemblem8-expansion/issues/341)
+(`TC-GRADO-M13-001`, umbrella `#311`, owner authorization `#534`), serving as
+the player, contributor, and release-maintainer guide for **Restoration of
+Grado** (`FE8_PROJECT=restoration-of-grado`) together with its executable
+release-publication, read-only completed-worktree-planning, and
+completion-evidence verifier (`verify_m13_slice.py`) across
+**`TEST-COPYRIGHT-PACKAGING`** and **`TEST-REGRESSION-SUITE`**.
+
+> **Honest Publication State & Manual-Testing Boundary (Not Bypassed):**
+> - **Pre-Merge Candidate State (`status: pending_master_merge`):** This
+>   milestone branch records **no** fabricated future `master` commit SHA,
+>   **no** fabricated future post-merge Build CI run ID, and **no** invented
+>   freed-byte total. Final default-branch completion evidence is bound only
+>   after merge to `master`, automatic exact-`master` consolidated Build CI,
+>   and `make remote-completion-check`.
+> - **Unresolved Manual Criteria Explicitly Preserved (`bypassed: false`,
+>   `recorded_by_owner: false`):**
+>   1. **Physical GBA hardware / flashcart verification** (real-hardware boot,
+>      32 MiB cartridge address-space execution, SRAM battery persistence, and
+>      real-hardware timing).
+>   2. **Subjective human visual, portrait, audio/BGM mixing, pacing, and UX
+>      judgment** (`visual`/`audio`/`ux` eligibility).
+>   Both remain explicitly open under
+>   [`.github/manual-testing-handoff.json`](../../../.github/manual-testing-handoff.json)
+>   (`waiting-for-manual-testing`) unless explicitly recorded by `@laqieer`.
+> - **Linguistic QA Provenance (`#534`):** Full-corpus `TEST-I18N-LQA`
+>   (`1,003 × 3 = 3,009` localized strings across `en`, `ja`, `zh-Hans`;
+>   `S1 = 0, S2 = 0`) is **`#534`-authorized independent AI linguistic
+>   acceptance** and is **explicitly distinct from human native-speaker
+>   review** (`human_native_lqa_claimed: false`).
+
+## Player Guide: Applying the Published `.bps` Patch (`TEST-COPYRIGHT-PACKAGING`)
+
+Restoration of Grado is published strictly as a **patch-only** package — no
+commercial `.gba` ROM, GBA BIOS, `.elf`, `.sav`/`.srm`, savestate, private
+download URL, or credential is distributed or committed to Git. Every release
+package staged by `examples/restoration-of-grado/m12/verify_m12_slice.py`
+contains strictly five regular files:
+
+1. `restoration-of-grado-primary-trilingual-aapcs.bps` — deterministic `BPS1`
+   patch (`stdlib-bps-source-target-read-v1`)
+2. `manifest.json` — canonical JSON binding profile, locales, ROM/patch/base
+   SHA-256 identities, `save_compat_epoch == 256`, `contingency_required == false`,
+   embedded `ExpansionMetadata`, and `beta_manual_criteria_status`
+3. `README.md` — packaged player/source-build quick instructions
+4. `NOTICES.md` — verbatim copy of [`../NOTICES.md`](../NOTICES.md)
+5. `SHA256SUMS.txt` — sorted SHA-256 checksums for the other four files
+
+### Base ROM Contract (`FE8U_REV0`)
+
+To reconstruct the playable 32 MiB `primary` ROM locally, players must
+independently supply a legally obtained clean **Fire Emblem: The Sacred Stones
+(USA), revision 0** (`FE8U`) image validated by
+`scripts/modernize/patch_release.py`:
+
+- **Size:** `16,777,216` bytes (`16 MiB`)
+- **SHA-256:** `638cda9d9b72657220fbf7e7a500cd3b64d9686c36e8a56fca69d26d13886f2f`
+- **SHA-1:** `c25b145e37456171ada4b0d440bf88a19f4d509f`
+- **GBA Header:** title `FIREEMBLEM2E`, game code `BE8E`, maker `01`, fixed
+  byte `0x96`, revision `0`, header checksum `0x9D`
+
+### Verify Checksums & Apply Locally
+
+Never overwrite your clean base ROM; write the patched output to a separate
+path and verify its SHA-256 against `target_rom_sha256` in `manifest.json`:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+python3 -m scripts.modernize.bps_patch apply \
+  --source /path/to/legal-fe8u-rev0.gba \
+  --patch restoration-of-grado-primary-trilingual-aapcs.bps \
+  --output /path/to/restoration-of-grado-primary.gba
+sha256sum /path/to/restoration-of-grado-primary.gba
+```
+
+## Reproducible Source-Build Guide & Supported Profiles
+
+Anyone can reproduce the byte-identical 32 MiB `primary` ROM (or any retained
+backup/control profile) directly from a clean checkout using the modern
+`arm-none-eabi` GCC/AAPCS framework (no `tools/agbcc` required; see
+[`../../../docs/quickstart.md`](../../../docs/quickstart.md)):
+
+### One-Off Make Invocation (Matching M12 Verification)
+
+```bash
+# 1. Build host asset/text tools once
+make -f make_tools.mk -j$(nproc)
+
+# 2. Build the published 32 MiB trilingual primary release ROM
+make expansion-modern-rom \
+  FE8_PROJECT=restoration-of-grado \
+  FE8_PROJECT_PROFILE=primary \
+  MODERN_CONFIG=release \
+  MODERN_ABI=aapcs -j$(nproc)
+
+# Output: build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba
+```
+
+### Independent Reproducibility Check (`MODERN_BUILD_ROOT`)
+
+The modern release build is deterministic across independent build directories
+without requiring `SOURCE_DATE_EPOCH` (verified byte-for-byte with ELF
+`PT_LOAD` `PROGBITS` binding in M12 `check-repro --two-fresh-roots`):
+
+```bash
+make expansion-modern-rom \
+  FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary \
+  MODERN_CONFIG=release MODERN_ABI=aapcs MODERN_BUILD_ROOT=build/repro-a -j$(nproc)
+make expansion-modern-rom \
+  FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary \
+  MODERN_CONFIG=release MODERN_ABI=aapcs MODERN_BUILD_ROOT=build/repro-b -j$(nproc)
+cmp build/repro-a/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba \
+    build/repro-b/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba
+```
+
+### Persistent GNU Autoconf Front End (`./configure`)
+
+```bash
+./configure --with-project=restoration-of-grado --with-project-profile=primary
+make expansion-modern-rom MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+# Or run `make -j$(nproc)` to build and run the default boot check.
+```
+
+To return to the untouched framework default build (`16 MiB`, English, epoch
+`2`), pass `FE8_PROJECT=default` or run `./configure --with-project=default`.
+
+### Supported Profiles (`examples/restoration-of-grado/project.mk`)
+
+All five profiles are declared in `examples/restoration-of-grado/project.mk`
+and share `gGradoCompiledSaveCompatEpoch == 256` (Grado schema v1). Because
+`primary` retains **`14,179,792` bytes (`13.52 MiB` / `14.18 MB`)** free in the
+upper `.locale_data` bank and **`254,116` bytes (`248.16 KiB`)** free in lower
+floating ROM, **`contingency_required == false`**: the single trilingual
+`primary` patch is the published release artifact, and the backup profiles are
+retained as qualified fallbacks.
+
+| Profile | ROM Size | Locales (Default) | Save Epoch | `gMsgTable` | Upper `.locale_data` Used / Headroom | Role |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| `primary` | `32 MiB` | `en,ja,zh-Hans` (`en`) | `256` | `4,417` | `2,597,424 B` / `14,179,792 B` (`13.52 MiB` / `14.18 MB`) | **Published release profile** (`contingency_required: false`) |
+| `en-backup` | `32 MiB` | `en` (`en`) | `256` | `4,417` | `0 B` / `16,777,216 B` (0 CJK; payload fits in lower 16 MiB) | Single-locale English Latin fallback |
+| `ja-backup` | `32 MiB` | `en,ja` (`ja`) | `256` | `4,417` | `1,605,036 B` / `15,172,180 B` | Language-targeted Japanese contingency fallback |
+| `zh-Hans-backup` | `32 MiB` | `en,zh-Hans` (`zh-Hans`) | `256` | `4,417` | `1,630,744 B` / `15,146,472 B` | Language-targeted Simplified Chinese contingency fallback |
+| `reference` | `16 MiB` | `en` (`en`) | `256` | `3,414` | `0 B` / `0 B` | 16 MiB native-state/guide/save isolation control (stock chapters) |
+
+## Language, Profile & Save-Compatibility Limitations
+
+- **Compiled Save Epoch (`gGradoCompiledSaveCompatEpoch == 256`):** Grado uses
+  schema v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256` on the existing expansion save
+  envelope v2 with zero additional SRAM bytes.
+- **No Cross-Save Compatibility:** Saves from vanilla FE8U, the default
+  `fireemblem8-expansion` framework (`epoch 2`), or any foreign epoch are
+  **strictly incompatible** and fail closed without migration or live-RAM
+  mutation. Corrupt multi-bit `STATE-DIRECTION` saves likewise fail closed.
+  Always start on blank or epoch-256 Grado SRAM.
+- **32 MiB Address Space Requirement:** `primary` (and the `ja-backup` /
+  `zh-Hans-backup` CJK builds) require a GBA emulator or flashcart supporting
+  the full 32 MiB cartridge ROM address space (`0x08000000..0x0A000000`).
+  `en-backup` embeds `0 B` in `.locale_data` (English Latin path only), and
+  `reference` is the 16 MiB native-state isolation control.
+- **Runtime Language Selection:** Multi-locale profiles (`primary`,
+  `ja-backup`, `zh-Hans-backup`) open `ProcScr_ExpansionLanguageSelector` on
+  unset SRAM and persist the player's language preference in SRAM; single-locale
+  profiles (`en-backup`, `reference`) auto-select English.
+- **Manual Hardware & Human UX Boundary:** Automated emulator verification on
+  headless `libmGBA` proves deterministic ARM7TDMI boot, gameplay, CJK
+  rendering, VBlank stability, and SRAM behavior, but does **not** claim
+  physical GBA flashcart/hardware validation or subjective human visual,
+  portrait, audio/BGM, pacing, or UX approval.
+
+## Credits, License & Provenance Summary
+
+Full notices ship verbatim in [`../NOTICES.md`](../NOTICES.md):
+
+- **Decompilation & Framework:** Derived from `FireEmblemUniverse/fireemblem8u`
+  ([`laqieer/fireemblem8u`](https://github.com/laqieer/fireemblem8u)) and built
+  on [`laqieer/fireemblem8-expansion`](https://github.com/laqieer/fireemblem8-expansion)'s
+  modern `arm-none-eabi` GCC/AAPCS release framework, audited stdlib BPS tools
+  (`scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`), and
+  existing asset/build tools.
+- **CJK Glyph Sources (`#326` / `DEC-028` / `graphics/fonts/grado/manifest.json`):**
+  `7,829` total aligned glyphs (`540,204` aligned bytes across `ja.system`
+  `1,495`, `ja.talk` `1,892`, `zh-Hans.system` `1,856`, `zh-Hans.talk`
+  `2,586`): **`7,806 / 7,829` (`99.71%`)** from `laqieer/FEHRR` and
+  **`23 / 7,829` (`0.29%`)** fallback glyphs (`8` `ja.system`, `12` `ja.talk`,
+  `1` `zh-Hans.system`, `2` `zh-Hans.talk`) rasterized via `laqieer/FEBuilderGBA`
+  (`FEBuilderGBA.CLI --build-font-library`) using pinned upstream **Noto CJK**
+  (SIL Open Font License 1.1) strictly for scalars absent from FEHRR. Does not
+  claim full open-source licensing or human legal sign-off over derived game
+  assets.
+- **Original Portraits (`#325`, `#534`):** `31` portrait packages in
+  `examples/restoration-of-grado/assets/manifest.json` — `4` `existing-components`
+  FE8 aliases (`Amelia`, `Duessel`, `Natasha`, `Knoll`) and `27` newly created
+  **`#534`-authorized AI-assisted and pixel-polished 16-color GBA RGB555
+  production artworks** (explicitly **not** historical original artwork),
+  including the four `#325` early CH00/CH02 portraits **`CHAR-ODO`**
+  (`0x6E`/`110`, `GradoOdo`), **`CHAR-PERRIN`** (`0x70`/`112`, `GradoPerrin`),
+  **`CHAR-RODERICH`** (`0x71`/`113`, `GradoRoderich`), and **`CHAR-INGRID`**
+  (`0x6C`/`108`, `GradoIngrid`).
+- **Trilingual Script & AI Linguistic Acceptance (`#534`):** `1,003` authored
+  segments (`3,009` localized strings; `4,417` `gMsgTable` entries) verified
+  under `#534`-authorized independent AI `TEST-I18N-LQA` (`S1 = 0, S2 = 0`),
+  honestly distinguished from human native-speaker review.
+
+## Complete Delivery Milestone Map (`M0A` through `M13`)
+
+Umbrella specification:
+[issue #311](https://github.com/laqieer/fireemblem8-expansion/issues/311);
+owner autonomous-blocker authorization:
+[issue #534](https://github.com/laqieer/fireemblem8-expansion/issues/534).
+
+| Stage | Issue(s) | Tester-Facing Case(s) | Scope & Evidence Doc |
+| --- | --- | --- | --- |
+| Foundation / M0A | `#312`, `#315`, `#316`, `#317`–`#324`, `#325`, `#326`, `#327`, `#369` | `TC-GRADO-ALLOCATION-001`, `TC-GRADO-GUIDE-001`, `TC-GRADO-STATE-VALUES-001`, `TC-GRADO-SAVE-COMPAT-001`, `TC-GRADO-SAVE-FLAGS-001`, `TC-GRADO-SAVE-PATHS-001`, `TC-GRADO-CHOICE-CHECKPOINTS-001`, `TC-GRADO-NARRATIVE-001`, `TC-GRADO-NATIVE-VISUALS-001`, `TC-GRADO-CJK-FONTS-001` | Reconciled contracts, 243-symbol native state/guide/save epoch `256`, trilingual source & bindings, `#325` native visuals & early portraits, `#326` FEHRR-first CJK fonts ([`../README.md`](../README.md), [`../assets/README.md`](../assets/README.md), [`../fonts/README.md`](../fonts/README.md), [`../text/README.md`](../text/README.md)) |
+| M0B | `#328` | `TC-GRADO-M0B-001` | 4-profile builds, CJK render probe, resource budgets & save capacity ([`../m0b/README.md`](../m0b/README.md)) |
+| M1 | `#329` | `TC-GRADO-M1-001` | `CH-00` Prologue + `CH-02` Opening Politics & Choice vertical slice ([`../m1/README.md`](../m1/README.md)) |
+| M2 | `#330` | `TC-GRADO-M2-001` | Early campaign (`CH-01`, `CH-03`, `CH-04`), 4-axis retirement & soft-lock safety ([`../m2/README.md`](../m2/README.md)) |
+| M3 | `#331` | `TC-GRADO-M3-001` | Mid-campaign (`CH-05`, `CH-05X`, `CH-06`, `CH-07`, `CH-08`), Renais & Saltroad choices ([`../m3/README.md`](../m3/README.md)) |
+| M4 | `#332` | `TC-GRADO-M4-001` | Crisis arc (`CH-09`–`CH-12`), medical network, truth & ration choices ([`../m4/README.md`](../m4/README.md)) |
+| M5 | `#333` | `TC-GRADO-M5-001` | Late campaign (`CH-13`–`CH-16`), Wyvern/Village/dual Rausten choices ([`../m5/README.md`](../m5/README.md)) |
+| M6 | `#334` | `TC-GRADO-M6-001` | Final campaign (`CH-17`, `CH-18`, `CH-18X`, `CH-FINAL`), 4 parallel endings & `BOSS-DREAM` ([`../m6/README.md`](../m6/README.md)) |
+| M7 | `#335` | `TC-GRADO-M7-001` | 44 reciprocal C/B/A support chains (`132` conversations) & paired-ending overlays ([`../m7/README.md`](../m7/README.md)) |
+| M8 | `#336` | `TC-GRADO-M8-001` | Native endings (4 national + 14 overlay domains, 26 solo, 44 paired) & `78,732`-state verification ([`../m8/README.md`](../m8/README.md)) |
+| M9 | `#337` | `TC-GRADO-M9-001` | 22-chapter economy, 8 progress anchors, 3-difficulty monotonicity, no-grind progression ([`../m9/README.md`](../m9/README.md)) |
+| M10 | `#338` | `TC-GRADO-M10-001` | Complete playable Alpha qualification & cross-chapter integration fixes ([`../m10/README.md`](../m10/README.md)) |
+| M11 | `#339` | `TC-GRADO-M11-001` | Full-content Beta QA (`#534` AI `TEST-I18N-LQA` `S1=0/S2=0`, 11 S2 fixes, `TEST-PERF`, 4-profile parity) ([`../m11/README.md`](../m11/README.md)) |
+| M12 | `#340` | `TC-GRADO-M12-001` | Byte-exact reproducible RC builds, BPS patch packaging, `TEST-ROM-SPACE`, patched-ROM regressions ([`../m12/README.md`](../m12/README.md)) |
+| M13 | `#341` | `TC-GRADO-M13-001` | Release publication guide, notices sync, read-only worktree cleanup planning, completion-evidence & retrospective verifier (this document) |
+
+## Completion-Gate Checklist & Post-Merge Coordinator Procedure
+
+Completion of `#341` requires every gate below to be observed on the real
+remote repository — never assumed from local checks:
+
+- [ ] **Candidate Build CI & Copilot Review:** Exact candidate head SHA passes
+  full Build CI and resolves every actionable Copilot review thread cleanly.
+- [ ] **Merge to `master`:** Candidate PR merges into `master` with exact head
+  provenance.
+- [ ] **Exact-`master` Automatic Consolidated Build CI:** Automatic `push` run
+  of `.github/workflows/build.yml` succeeds on the exact post-merge `master`
+  commit SHA (yielding a real positive integer `master_build_run_id`).
+- [ ] **Remote Completion Gate:** `make remote-completion-check` exits `0` on
+  clean, pushed `master`.
+- [ ] **Dependent Issue Closure:** Verify terminal completion evidence across
+  `#316` and `#328`–`#340` before closing `#341` (and honor open manual-testing
+  handoff status on `#311`/`#534` unless explicitly recorded by `@laqieer`).
+- [ ] **Completed-Worktree Planning & Cleanup:** Follow
+  [`docs/workflow-pilot.md#completed-worktree-cleanup`](../../../docs/workflow-pilot.md#completed-worktree-cleanup)
+  strictly through `python3 -m scripts.workflow_pilot.worktree_cleanup` — run
+  the read-only dry-run planner first, explicitly `--preserve` the coordinator
+  and every active/assigned workspace, record exact observed `allocated_bytes`
+  and `reasons` without inventing freed-byte totals, and apply only to
+  explicitly selected quiescent completed worktrees after exact-`master` CI and
+  `make remote-completion-check` pass.
+
+```bash
+# Read-only completed-worktree planning (never deletes anything)
+python3 -m scripts.workflow_pilot.worktree_cleanup --repository-root . \
+  --preserve /absolute/coordinator-worktree \
+  --preserve /absolute/active-agent-worktree
+
+# Final post-merge completion check (run only on clean pushed master)
+make remote-completion-check
+```
+
+## Delivery Retrospective (`M0A`–`M13`)
+
+### What Went Well
+- **Strict opt-in `FE8_PROJECT` isolation:** Every Grado code, data, asset,
+  text, and font override stayed isolated under `examples/restoration-of-grado/`
+  and `graphics/{fonts,map/layout,portraits}/grado/`, keeping `FE8_PROJECT=default`
+  and archival builds untouched across 14 milestones.
+- **Single-source state & fail-closed save epoch:** Driving all 243 campaign
+  symbols from `include/grado_campaign_state.def` and locking schema v1 at
+  `EXPANSION_SAVE_COMPAT_EPOCH=256` prevented silent save corruption and enabled
+  exhaustive `78,732`-state ending qualification.
+- **Reuse of audited release/governance machinery:** M12 and M13 reused
+  `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`,
+  `scripts/artifact_guard.py`, `scripts/check_docs.py`, and
+  `scripts/workflow_pilot/worktree_cleanup.py` without building duplicate
+  patching or cleanup infrastructure.
+- **Healthy 32 MiB capacity headroom:** FEHRR-first CJK fonts (`99.71%` reuse,
+  `0` missing glyphs) and upper `.locale_data` banking kept `14,179,792 B`
+  (`13.52 MiB`) free on `primary`, avoiding a contingency split.
+
+### What Caused Friction
+- **Late compiled-catalog rendering & typography findings:** System-font
+  premeasurement gaps (`U+7B46`) and unwrapped Japanese/Chinese choice
+  confirmation boxes surfaced only when real compiled catalogs met the native
+  `src/helpbox.c` / `src/scene.c` render probe.
+- **Full-corpus trilingual consistency cleanup:** Integrating all 22 chapters,
+  44 supports, and 74 endings before M11 surfaced 11 S2 glossary, calque, and
+  pause-spacing defects (`M11-LQA-001`..`M11-LQA-011`) requiring a coordinated
+  catalog pass across all three locales.
+- **Stacked multi-milestone branch & worktree accumulation:** Stacking M0B–M13
+  produced many historical linked worktrees that must be conservatively audited
+  with `worktree_cleanup.py` rather than ad-hoc deletion.
+
+### Lessons & Follow-Ups
+- Run native C render/width probes and glossary parity checks continuously on
+  each newly authored text slice rather than waiting for Beta aggregation.
+- Keep machine-readable asset/font manifests (`graphics/fonts/grado/manifest.json`,
+  `examples/restoration-of-grado/assets/manifest.json`) cross-checked by
+  automated release verifiers so `NOTICES.md` and release docs never drift from
+  actual compiled counts.
+- Preserve explicit, machine-checked non-bypass fields (`bypassed: false`,
+  `recorded_by_owner: false`, `status: pending_master_merge`) whenever
+  post-merge CI or physical hardware / human AV/UX judgment remains open.
+
+## Verification Commands
+
+```bash
+# Run M13 release publication, registry, read-only worktree-plan, and pre-merge completion checks
+python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all
+
+# Run M13 focused behavioral unit tests (positive + all 5 fail-closed negative controls)
+python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v
+
+# Run doc governance, tracked-artifact guard, and full Grado regression suites
+python3 scripts/check_docs.py --check
+python3 scripts/artifact_guard.py --revision HEAD
+python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v
+```
+
+## Tester-Facing Case (`TC-GRADO-M13-001`)
+
+- **Case ID:** `TC-GRADO-M13-001` (Issue `#341`, Umbrella `#311`, Authorization `#534`)
+- **Tester-facing contract mapping:** `TEST-COPYRIGHT-PACKAGING`, `TEST-REGRESSION-SUITE`.
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado` across all 5 declared profiles — `primary` (published 32 MiB trilingual `en`/`ja`/`zh-Hans`, default `en`, epoch `256`, `contingency_required=false`), `en-backup`, `ja-backup`, `zh-Hans-backup`, and `reference` (16 MiB isolation control); unselected default control `FE8_PROJECT=default`.
+- **Prerequisites & clean state:** Clean repository checkout with Python 3 and Git (Linux `/proc` for live `worktree_cleanup.py` mount/process inspection); optional built `primary` ROM for live ROM manifest verification (deterministic synthetic 16 MiB → 32 MiB `bps_patch` roundtrip executes automatically in host-only CI without commercial ROM files).
+- **Exact steps:**
+  1. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest` to validate M12/patch-release JSON manifest SHA-256 digests, non-empty artifact identities, bit-for-bit `bps_patch.apply_patch` roundtrip, `save_compat_epoch == 256`, `contingency_required == false`, honest `beta_manual_criteria_status`, and zero restricted raw content via `scripts/artifact_guard.py --revision HEAD`.
+  2. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-docs` to validate parsed `docs/test-cases/registry.json` (`M0A`..`M13` complete Grado sequence), parsed `docs/documentation-inventory.md`, all 5 profiles via `scripts/modernize/expansion_config.py`, real font/portrait provenance manifests (`graphics/fonts/grado/manifest.json` & `examples/restoration-of-grado/assets/manifest.json`), and `NOTICES.md` + `m13/README.md` structure without fabricated master SHAs or CI run IDs.
+  3. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-worktree` to invoke `scripts/workflow_pilot/worktree_cleanup.py` strictly in read-only planning mode (`apply=False`) and validate `allocated_bytes`, retained `reasons`, active-workspace preservation, and absence of fabricated freed-byte totals.
+  4. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion` (and `check-all`) to confirm honest pre-merge `pending_master_merge` reporting (or validate a post-merge completion-evidence JSON file via `--evidence <path>`).
+  5. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v`, `python3 scripts/check_docs.py --check`, `python3 scripts/artifact_guard.py --revision HEAD`, and `python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v`.
+- **Observable expected results:**
+  - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, `save_compat_epoch == 256`, `contingency_required == false`, and `0` `artifact_guard.py` findings on `HEAD`.
+  - `check-docs` confirms every Grado case from `M0A` through `TC-GRADO-M13-001` is registered and resolves cleanly, all 5 profiles resolve to epoch `256`, and `NOTICES.md` / `m13/README.md` match actual font (`7,829` glyphs: `7,806` FEHRR + `23` FEBuilderGBA fallback) and portrait (`31` packages: `4` aliases + `27` generated including `CHAR-ODO`, `CHAR-PERRIN`, `CHAR-RODERICH`, `CHAR-INGRID`) manifests.
+  - `check-worktree` executes `worktree_cleanup.py` in `dry-run` mode only, retains active/coordinator workspaces with explicit reasons, and emits zero fabricated freed-byte totals.
+  - `check-completion` returns explicit `"status": "pending_master_merge"` pre-merge and `"status": "complete"` only when supplied complete post-merge evidence (valid 40-hex `master_commit`, positive integer `master_build_run_id`, `remote_completion_check_passed == true`, all dependent issues `#316` and `#328`–`#340` terminal, complete retrospective, and non-bypassed manual boundary).
+- **Negative controls:**
+  - Committing a restricted `.gba`/`.bps`/`.elf` binary in a temporary Git repo fails `check_m13_artifact_guard` (`M13VerificationError` via `scripts/artifact_guard.py`).
+  - Corrupted BPS bytes, mismatched ROM/patch SHA-256, `save_compat_epoch != 256`, or `contingency_required == true` fails `verify_m13_release_manifest` loudly.
+  - Fabricated/malformed `master_commit`, non-positive/boolean `master_build_run_id`, missing or non-terminal dependent issue, or `bypassed: true` hardware/UX claim fails `validate_m13_completion_evidence` loudly.
+  - Missing/empty/placeholder retrospective section or fabricated freed-byte field (`freed_bytes` / `total_freed_bytes`) fails loudly.
+  - Active, dirty, or ambiguous worktrees are retained by real `worktree_cleanup.py`, and any tampered report marking them `"eligible"` or `"removed"` fails `validate_worktree_cleanup_plan` loudly.
+- **Dependencies & conflicts:** Stacked on M12 (`#340`), isolated under `examples/restoration-of-grado/` and tests/docs registries; reuses existing `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`, `scripts/artifact_guard.py`, `scripts/check_docs.py`, and `scripts/workflow_pilot/worktree_cleanup.py` without altering `FE8_PROJECT=default` or CI workflows.
+- **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m13/verify_m13_slice.py` and `scripts/localization/game_catalog/tests/test_grado_m13_publish.py`.
+- **Known limitations & manual-testing boundary:**
+  - Pre-merge evaluation cannot prove post-merge `master` commit SHA, automatic exact-`master` consolidated Build CI run ID, or `make remote-completion-check`; those are checked by the delivery coordinator after merge.
+  - Physical GBA hardware / flashcart boot & SRAM battery persistence and subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment remain explicitly open under `.github/manual-testing-handoff.json` (`waiting-for-manual-testing`, `bypassed: false`, `recorded_by_owner: false`) unless recorded by `@laqieer`.
+  - `#534`-authorized independent AI `TEST-I18N-LQA` remains explicitly distinct from human native-speaker review.
