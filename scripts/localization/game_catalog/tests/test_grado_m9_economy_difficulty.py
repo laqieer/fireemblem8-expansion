@@ -65,8 +65,13 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertEqual(res["anchors_verified"], 8)
         self.assertGreaterEqual(res["min_anchor_hit_pct"], 75)
         self.assertGreater(res["min_anchor_dmg"], 0)
+        self.assertEqual(res["boss_dream_terrain_id"], 0x0B)
+        self.assertEqual(res["boss_dream_terrain_avoid"], 20)
+        self.assertEqual(res["boss_dream_terrain_def"], 3)
         self.assertGreaterEqual(res["boss_dream_non_legendary_min_hit"], 75)
         self.assertGreater(res["boss_dream_non_legendary_min_dmg"], 0)
+        self.assertTrue(res["ch08_krahl_fought_before_clear"])
+        self.assertTrue(res["ch08_postclear_rewards_deferred"])
         self.assertEqual(res["difficulty_chapter_runs"], 66)
         self.assertEqual(res["easy_boss_bug_neg_controls_verified"], 3)
         self.assertEqual(res["reinforcement_spawners_verified"], 11)
@@ -78,6 +83,9 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertGreater(res["no_grind_staff_exp"], 0)
         self.assertEqual(res["no_grind_exp_budget"], res["no_grind_combat_exp"] + res["no_grind_staff_exp"])
         self.assertGreater(res["no_grind_heals_executed"], 0)
+        self.assertGreater(res["no_grind_hp_lost_total"], 0)
+        self.assertGreater(res["no_grind_hp_healed_total"], 0)
+        self.assertLessEqual(res["no_grind_hp_healed_total"], res["no_grind_hp_lost_total"])
         self.assertEqual(res["no_grind_staff_uses_consumed"], res["no_grind_heals_executed"])
         self.assertEqual(
             res["no_grind_gold_spent"] + res["no_grind_gold_remaining"],
@@ -90,6 +98,11 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
             res["no_grind_strip_gold_fail_reason"],
             ("weapon_supply_exhausted", "healing_supply_exhausted"),
         )
+        self.assertTrue(res["no_grind_unkillable_neg_control_failed"])
+        self.assertEqual(res["no_grind_unkillable_fail_reason"], "enemy_unkillable")
+        self.assertEqual(res["no_grind_unkillable_combat_exp"], 0)
+        self.assertTrue(res["no_grind_strip_weapons_neg_control_failed"])
+        self.assertEqual(res["no_grind_strip_weapons_fail_reason"], "weapon_supply_exhausted")
         self.assertEqual(res["neutral_ch18_gold"], 40800)
         self.assertEqual(res["neutral_final_gold"], 42300)
         self.assertEqual(res["mandatory_only_final_gold"], 39800)

@@ -349,6 +349,111 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
+def _load_terrain_constants(repo_root: Path) -> dict[str, int]:
+    """Parse graphics/map/terrains.inc into TERRAIN_* -> integer ID."""
+    terrains: dict[str, int] = {}
+    inc_txt = (repo_root / "graphics/map/terrains.inc").read_text(encoding="utf-8")
+    for m in re.finditer(r"\.equ\s+(\w+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)", inc_txt):
+        terrains[m.group(1)] = int(m.group(2), 0)
+    if terrains.get("TERRAIN_GATE_CASTLE") != 0x0B or terrains.get("TERRAIN_PLAINS") != 0x01:
+        raise M9VerificationError("unexpected terrain constants in graphics/map/terrains.inc")
+    return terrains
+
+
+def _parse_tile_config_terrain_lut(repo_root: Path, tc_num: int, terrains: dict[str, int]) -> list[int]:
+    """Parse a committed TileConfiguration<N>.S into its 1024-entry terrain LUT."""
+    path = repo_root / f"graphics/map/TileConfiguration{tc_num}.S"
+    lut: list[int] = []
+    for m in re.finditer(r"^\s*\.byte\s+(.+)$", path.read_text(encoding="utf-8"), re.M):
+        for tok in m.group(1).split(","):
+            tok = tok.strip()
+            if tok not in terrains:
+                raise M9VerificationError(f"{path.name}: unknown terrain token {tok!r}")
+            lut.append(terrains[tok])
+    if len(lut) != 1024:
+        raise M9VerificationError(f"{path.name}: expected 1024 terrain LUT entries, got {len(lut)}")
+    return lut
+
+
+def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
+    """Decode real .mar/.tmx map terrain for all 22 Grado chapters into a C header."""
+    from scripts.assets import tmx as tmx_mod
+
+    terrains = _load_terrain_constants(repo_root)
+    lut_by_tile_config_id: dict[int, list[int]] = {
+        3: _parse_tile_config_terrain_lut(repo_root, 1, terrains),
+        62: _parse_tile_config_terrain_lut(repo_root, 5, terrains),
+    }
+
+    chdata_txt = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
+    tile_cfg_by_suffix: dict[str, int] = {}
+    for m in re.finditer(
+        r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh(\w+)ChapterData\s*=\s*\{(.*?)^\};",
+        chdata_txt,
+        re.S | re.M,
+    ):
+        suf = m.group(1).lower()
+        tcm = re.search(r"\.tileConfigId\s*=\s*(\d+)", m.group(2))
+        if not tcm:
+            raise M9VerificationError(f"missing .tileConfigId in sGradoCh{m.group(1)}ChapterData")
+        tile_cfg_by_suffix[suf] = int(tcm.group(1))
+
+    layout_dir = repo_root / "graphics/map/layout/grado"
+    entries_c: list[str] = []
+    for suffix, map_name, ch_idx, _min_deploy, _spec_gold, _is_opt in _CHAPTER_SPEC:
+        tc_id = tile_cfg_by_suffix.get(suffix)
+        if tc_id not in lut_by_tile_config_id:
+            raise M9VerificationError(f"CH-{suffix.upper()}: unsupported tileConfigId {tc_id}")
+        lut = lut_by_tile_config_id[tc_id]
+
+        if suffix == "02":
+            w, h, vals = tmx_mod.parse_tmx(repo_root / "examples/restoration-of-grado/assets/maps/CH02.tmx")
+            grid = [[lut[vals[y * w + x] >> 2] for x in range(w)] for y in range(h)]
+        else:
+            mj = json.loads((layout_dir / f"{map_name}.json").read_text(encoding="utf-8"))
+            w, h = int(mj["width"]), int(mj["height"])
+            raw = (layout_dir / f"{map_name}.mar").read_bytes()
+            if len(raw) != w * h * 2:
+                raise M9VerificationError(f"{map_name}.mar length {len(raw)} != {w * h * 2}")
+            mar = struct.unpack(f"<{w * h}H", raw)
+            # Matches scripts/mar_to_map.py (>> 3) + src/bmmap.c::RefreshTerrainBmMap (>> 2).
+            grid = [[lut[mar[y * w + x] >> 5] for x in range(w)] for y in range(h)]
+
+        if not (1 <= w <= 20 and 1 <= h <= 20):
+            raise M9VerificationError(f"CH-{suffix.upper()}: map size {w}x{h} exceeds host buffer 20x20")
+        rows_c = []
+        for y in range(20):
+            if y < h:
+                row_vals = grid[y] + [0] * (20 - w)
+            else:
+                row_vals = [0] * 20
+            rows_c.append("            { " + ", ".join(str(v) for v in row_vals) + " }")
+        entries_c.append(
+            f"    [{ch_idx}] = {{\n"
+            f"        .width = {w},\n"
+            f"        .height = {h},\n"
+            f"        .tiles = {{\n"
+            + ",\n".join(rows_c)
+            + "\n        },\n"
+            f"    }},"
+        )
+
+    out_header.write_text(
+        "#ifndef GUARD_GRADO_M9_MAP_TERRAIN_H\n"
+        "#define GUARD_GRADO_M9_MAP_TERRAIN_H\n\n"
+        "struct GradoM9ChapterTerrain {\n"
+        "    u8 width;\n"
+        "    u8 height;\n"
+        "    u8 tiles[20][20];\n"
+        "};\n\n"
+        "static const struct GradoM9ChapterTerrain gGradoM9ChapterTerrains[22] = {\n"
+        + "\n".join(entries_c)
+        + "\n};\n\n"
+        "#endif\n",
+        encoding="ascii",
+    )
+
+
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Compile & execute test_m9_economy_difficulty.c against real FE8 + Grado C sources."""
     repo_root = repo_root.resolve()
@@ -424,6 +529,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             '#include "data_supports.c"\n#include "data_characters.c"\n',
             encoding="ascii",
         )
+        _generate_chapter_terrain_header(repo_root, inc_dir / "grado_m9_map_terrain.h")
         host_prelude = inc_dir / "grado_m9_host_prelude.h"
         host_prelude.write_text(
             '#include "global.h"\n#undef CONST_DATA\n#define CONST_DATA\n',
@@ -563,14 +669,23 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if (
             res.get("status") != "ok"
             or res.get("anchors_verified") != 8
+            or res.get("boss_dream_terrain_id") != 0x0B
+            or res.get("boss_dream_terrain_avoid") != 20
+            or res.get("boss_dream_terrain_def") != 3
+            or res.get("ch08_krahl_fought_before_clear") is not True
+            or res.get("ch08_postclear_rewards_deferred") is not True
             or res.get("difficulty_chapter_runs") != 66
             or res.get("easy_boss_bug_neg_controls_verified", 0) < 3
             or res.get("story_map_chapters_verified") != 22
             or res.get("linear_transitions_verified") != 22
             or res.get("no_grind_sim_passed") is not True
             or res.get("no_grind_anchor_bands_reached") != 8
+            or res.get("no_grind_hp_lost_total", 0) <= 0
+            or res.get("no_grind_hp_healed_total", 0) <= 0
             or res.get("no_grind_strip_healing_neg_control_failed") is not True
             or res.get("no_grind_strip_gold_neg_control_failed") is not True
+            or res.get("no_grind_unkillable_neg_control_failed") is not True
+            or res.get("no_grind_strip_weapons_neg_control_failed") is not True
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
             or res.get("free_promotion_items") != 9
