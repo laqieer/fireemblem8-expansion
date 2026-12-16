@@ -168,12 +168,12 @@ def _wrap_en_page_lines(raw_lines: list[str], max_px: int, en_w: dict[int, int],
     wrapped: list[str] = []
     cur = ""
     for w in words:
+        if _measure_px(w, "en", en_w, cjk_w) > max_px:
+            raise RuntimeError(f"single English word exceeds {max_px}px: {w!r}")
         cand = f"{cur} {w}" if cur else w
         if _measure_px(cand, "en", en_w, cjk_w) <= max_px:
             cur = cand
         else:
-            if not cur:
-                raise RuntimeError(f"single English word exceeds {max_px}px: {w!r}")
             wrapped.append(cur)
             cur = w
     if cur:
