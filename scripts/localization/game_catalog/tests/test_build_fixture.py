@@ -268,7 +268,13 @@ class FixtureBuildTests(unittest.TestCase):
             encoding="utf-8",
         )
         (self.fixture_dir / "msg.h").write_text(
-            "#ifndef MSG_H\n#define MSG_H\n#define MSG_COUNT 0x0003\n#endif\n",
+            "#ifndef MSG_H\n"
+            "#define MSG_H\n"
+            "#define MSG_000 0x0000\n"
+            "#define MSG_FIXTURE_ONE 0x0001\n"
+            "#define MSG_FIXTURE_TWO 0x0002\n"
+            "#define MSG_COUNT 0x0003\n"
+            "#endif\n",
             encoding="utf-8",
         )
 
@@ -286,6 +292,7 @@ class FixtureBuildTests(unittest.TestCase):
             zh_raw_path=self.fixture_dir / "zh_raw.json",
             mapping_path=self.fixture_dir / "mapping.json",
             target_header_path=self.fixture_dir / "msg.h",
+            event_root_path=self.fixture_dir,
             ja_raw_expected_repository=None,
             ja_raw_expected_revision=None,
         )

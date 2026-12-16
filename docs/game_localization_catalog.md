@@ -104,9 +104,22 @@ with the statically modeled event `TEXTCONT` sequence.
 ## Runtime and build gating
 
 English-only modern and archival builds do not generate or link this catalog.
-They retain the historical 4 KiB `MsgBuffer`, English `gMsgTable`, and ARM
-decoder path with zero modern English/CJK payload.
-European and CJK profiles share the bounded UTF-8 decoder/cache path.
+Modern English/qps-only builds still run `expansion-modern-text-admit`
+(`scripts.localization.game_catalog admit-english`) before linking: per-unit
+`.textobs.json` observations (tracked with `-MMD -MP` `.textobs.d` Make
+dependencies so unchanged builds perform zero re-observations) validate active
+compiler-selected direct text calls, finite ID tables, nested/positional
+retained struct fields, `StartShopDialogue` offset boundaries, compiled
+`EventScr` message/speaker/portrait operands and continuations, allocation
+header ownership, and the reusable `validate_final_payload_storage` raw and
+substitution capacity checks against the fixed 4 KiB modern `MsgBuffer` and
+native transform buffers. Modern English lookups also enforce exact buffer and
+`MSG_COUNT` bounds via `GetStringFromIndex` and
+`GetStringFromIndexInBufferWithLimit`. Archival builds retain the historical
+unbounded ARM decoder path with zero modern English/CJK payload.
+European and CJK profiles share the bounded UTF-8 decoder/cache path and run
+the same compiler-selected reference admission and final-payload storage
+validator before publishing per-file atomic outputs.
 
 Production CJK assets are selected directly from the validated locale profile:
 

@@ -11,6 +11,12 @@
 #include "scene.h"
 #include "text_utf8.h"
 
+#if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+#ifndef MSG_COUNT
+#include "constants/msg.h"
+#endif
+#endif
+
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
 #undef GetStringFromIndexInBuffer
 extern struct MsgBuffer sMsgString;
@@ -38,7 +44,12 @@ EWRAM_DATA struct MsgBuffer sMsgString = {0};
 EWRAM_DATA int sActiveMsg = 0;
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-static EWRAM_DATA bool8 sActiveMsgValid = FALSE;
+/* Bitmask stored in existing 1-byte sActiveMsgValid (zero extra EWRAM):
+ * 0 = invalid, bit 0 = valid, bit 1 = spilled past buffer1, bit 2 = spilled past buffer3. */
+#define ACTIVE_MSG_VALID_BIT            0x01u
+#define ACTIVE_MSG_SPILLED_BUFFER1_BIT  0x02u
+#define ACTIVE_MSG_SPILLED_BUFFER3_BIT  0x04u
+static EWRAM_DATA u8 sActiveMsgValid = 0;
 #endif
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
@@ -97,6 +108,47 @@ static void WriteBoundedMsgMarker(
         i++;
     }
     buffer[i] = '\0';
+}
+#endif
+
+#if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+u32 CallARM_DecompTextBounded(
+    const u8 *input,
+    char *buffer,
+    u32 capacity,
+    const u32 *table,
+    u32 rootNode);
+
+static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity, u32 *decodedLength)
+{
+    u32 length;
+
+    if (decodedLength != NULL)
+        *decodedLength = 0;
+
+    if (buffer == NULL || capacity == 0)
+        return FALSE;
+
+    if (index < 0 || index >= (int)MSG_COUNT)
+    {
+        WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_INVALID);
+        return FALSE;
+    }
+
+    length = CallARM_DecompTextBounded(
+        gMsgTable[index],
+        buffer,
+        capacity,
+        gMsgHuffmanTable,
+        *gMsgHuffmanTableRoot);
+    if (length == 0u)
+    {
+        WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW);
+        return FALSE;
+    }
+    if (decodedLength != NULL)
+        *decodedLength = length;
+    return TRUE;
 }
 #endif
 
@@ -1044,6 +1096,8 @@ InsertPrefix(char *str, const char *prefix, bool capital)
     selectedPrefix = prefix == NULL ? GetStrPrefix((s8 *)str, capital) : prefix;
     prefixLength = NativeMsgUnboundedLength(selectedPrefix);
     capacity = str == (char *)MSG_BUFFER5 ? sizeof(sMsgString.buffer5) : 0;
+    if (capacity != 0 && (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT))
+        sActiveMsgValid = 0;
 
     if (capacity == 0)
     {
@@ -1214,19 +1268,48 @@ char * GetStringFromIndexInBuffer(int index, char *buffer)
 char * GetStringFromIndex(int index)
 {
 #ifdef MODERN
+    u32 decodedLength = 0;
+    bool ok;
+
     if (sActiveMsgValid && index == sActiveMsg)
 #else
     if (index == sActiveMsg)
 #endif
         return (char *)MSG_BUFFER1;
+#ifdef MODERN
+    ok = NativeMsgDecodeBounded(index, (char *)&sMsgString, sizeof(sMsgString), &decodedLength);
+    if (ok)
+        SetMsgTerminator((signed char *)MSG_BUFFER1);
+    sActiveMsg = index;
+    if (ok)
+    {
+        u8 flags = ACTIVE_MSG_VALID_BIT;
+        if (decodedLength > sizeof(sMsgString.buffer1))
+            flags |= ACTIVE_MSG_SPILLED_BUFFER1_BIT;
+        if (decodedLength > sizeof(sMsgString.buffer3))
+            flags |= ACTIVE_MSG_SPILLED_BUFFER3_BIT;
+        sActiveMsgValid = flags;
+    }
+    else
+    {
+        sActiveMsgValid = 0;
+    }
+#else
     CallARM_DecompText((const char *)gMsgTable[index], (char *)MSG_BUFFER1);
     SetMsgTerminator((signed char *)MSG_BUFFER1);
     sActiveMsg = index;
-#ifdef MODERN
-    sActiveMsgValid = TRUE;
 #endif
     return (char *)MSG_BUFFER1;
 }
+
+#ifdef MODERN
+char * GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity)
+{
+    if (NativeMsgDecodeBounded(index, buffer, bufferCapacity, NULL))
+        SetMsgTerminator((signed char *)buffer);
+    return buffer;
+}
+#endif
 
 char * GetStringFromIndexInBuffer(int index, char *buffer)
 {
@@ -1350,9 +1433,12 @@ char * StringInsertSpecialPrefixByCtrl(void)
         cursor = next;
     }
 #elif defined(MODERN)
-    return NativeMsgTransform(
+    char *result = NativeMsgTransform(
         MSG_BUFFER2, sizeof(sMsgString.buffer2),
         MSG_BUFFER3, sizeof(sMsgString.buffer3), TRUE);
+    if (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT)
+        sActiveMsgValid = 0;
+    return result;
 #else
     u8 * r5 = MSG_BUFFER2;
     u8 * dst = MSG_BUFFER3;
@@ -1408,6 +1494,70 @@ char * StringInsertSpecialPrefixByCtrl(void)
 #endif
 }
 
+#ifdef MODERN
+static bool NativeMsgHasSpecialSubstitution(const char *str, u32 capacity, u32 *outLength)
+{
+    struct TextUtf8Token token;
+    const char *cursor;
+    const char *next;
+    u32 remaining;
+
+    cursor = str;
+    remaining = capacity;
+    for (;;)
+    {
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+        next = TextUtf8_NextBounded(cursor, remaining, &token);
+#else
+        next = TextUtf8_NextLegacyBounded(cursor, remaining, &token);
+#endif
+        if (token.kind == TEXT_UTF8_TOKEN_END)
+        {
+            if (outLength != NULL)
+                *outLength = (u32)(cursor - str);
+            return FALSE;
+        }
+        if (token.kind == TEXT_UTF8_TOKEN_INVALID || next == cursor)
+            return TRUE;
+        if (token.kind == TEXT_UTF8_TOKEN_EXTENDED_CONTROL)
+        {
+            switch (token.payload)
+            {
+            case 0x12:
+            case 0x13:
+            case 0x14:
+            case 0x15:
+            case 0x20:
+            case 0x22:
+                return TRUE;
+            }
+        }
+        remaining -= (u32)(next - cursor);
+        cursor = next;
+    }
+}
+
+char * StringInsertSpecialPrefixIfNeeded(void)
+{
+    u32 length = 0;
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    if (!NativeMsgHasSpecialSubstitution(
+            (const char *)MSG_LOCALIZED_STORAGE,
+            gLocalizedGameTextStorageCapacity,
+            &length)
+        && length >= MSG_TRANSFORM_OUTPUT_CAPACITY)
+        return (char *)MSG_LOCALIZED_STORAGE;
+#else
+    if ((sActiveMsgValid == 0 || (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER3_BIT))
+        && !NativeMsgHasSpecialSubstitution(
+            (const char *)&sMsgString, sizeof(sMsgString), &length)
+        && length >= sizeof(sMsgString.buffer3))
+        return (char *)MSG_BUFFER1;
+#endif
+    return StringInsertSpecialPrefixByCtrl();
+}
+#endif
+
 char * StrInsertTact(void)
 {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
@@ -1460,9 +1610,12 @@ char * StrInsertTact(void)
         cursor = next;
     }
 #elif defined(MODERN)
-    return NativeMsgTransform(
+    char *result = NativeMsgTransform(
         MSG_BUFFER4, sizeof(sMsgString.buffer4),
         MSG_BUFFER5, sizeof(sMsgString.buffer5), FALSE);
+    if (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT)
+        sActiveMsgValid = 0;
+    return result;
 #else
     u8 * r5 = MSG_BUFFER4;
     u8 * r4 = MSG_BUFFER5;

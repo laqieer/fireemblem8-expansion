@@ -21,6 +21,7 @@ from scripts.localization.game_catalog.control_streams import (
     load_portrait_operand_map,
     tokenize_payload,
     validate_final_payload,
+    validate_final_payload_storage,
     validate_mouth_toggle_balance,
     validate_talk_line_widths,
 )
@@ -609,3 +610,109 @@ class FinalControlStreamTests(unittest.TestCase):
             "[CTRL:0001]这不是战争，而是屠杀！",
             zh[0x0AA1].source_text,
         )
+
+    def test_strict_tokenizer_enforces_color_lut_operand_bounds(self):
+        # src/scene.c:TalkInterpret routes 0x80 0x00..0x03 operands into Text_SetColor ->
+        # GetColorLut, indexing the 13-entry s2bppTo4bppLutTable (0x00..0x0C, 4931796738).
+        for subop in (0x00, 0x01, 0x02, 0x03):
+            for valid_color in (0x00, 0x01, 0x0C):
+                payload = bytes((0x80, subop, valid_color, 0x41, 0x00))
+                tokens = tokenize_payload(
+                    payload,
+                    source_name="valid color",
+                    strict_opcodes=True,
+                )
+                self.assertEqual(tokens[0].kind, "extended")
+                self.assertEqual(tokens[0].scalar, subop)
+                self.assertEqual(tokens[0].argument, valid_color)
+                tokens_en = tokenize_payload(
+                    payload,
+                    source_name="valid native color",
+                    native_english=True,
+                )
+                self.assertEqual(tokens_en[0].argument, valid_color)
+
+            for bad_color in (0x0D, 0x10, 0xFF):
+                payload = bytes((0x80, subop, bad_color, 0x41, 0x00))
+                with self.subTest(subop=subop, bad_color=bad_color):
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        tokenize_payload(
+                            payload,
+                            source_name="bad color",
+                            strict_opcodes=True,
+                        )
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        tokenize_payload(
+                            payload,
+                            source_name="bad native color",
+                            native_english=True,
+                        )
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        validate_final_payload(
+                            payload,
+                            english_payload=b"A\x00",
+                            target_id=0x0001,
+                            locale="ja",
+                            control_domain=CONTROL_DOMAIN_FE8U,
+                            portrait_map=self.portrait_map,
+                            talk_metrics=TalkFontMetrics(
+                                locale="ja",
+                                ascii_widths={ord("A"): 6},
+                                cjk_widths={},
+                            ),
+                        )
+
+    def test_dest_buffer_limit_boundary_enforcement(self):
+        # 19 ASCII chars + NUL = 20 bytes fits in a 20-byte destination buffer;
+        # 20 ASCII chars + NUL = 21 bytes overflows and must fail admission.
+        exact_fit = (b"A" * 19) + b"\x00"
+        overflow = (b"A" * 20) + b"\x00"
+        limit = (20, "src/classchg-sel.c:LoadClassReelFontPalette")
+
+        stats = validate_final_payload_storage(
+            exact_fit,
+            source_name="English target 0x0001",
+            max_storage_bytes=4096,
+            dest_buffer_limit=limit,
+            english_native_buffers=True,
+            native_english=True,
+        )
+        self.assertEqual(stats["payload_bytes"], 20)
+
+        with self.assertRaisesRegex(
+            ControlStreamError,
+            r"21 bytes including NUL.*destination buffer capacity 20 bytes \(0x14\).*LoadClassReelFontPalette",
+        ):
+            validate_final_payload_storage(
+                overflow,
+                source_name="English target 0x0001",
+                max_storage_bytes=4096,
+                dest_buffer_limit=limit,
+                english_native_buffers=True,
+                native_english=True,
+            )
+
+        # Localized UTF-8 payload also enforces exact decoded byte length including NUL.
+        utf8_fit = ("漢" * 6).encode("utf-8") + b"A\x00"  # 18 + 1 + 1 = 20 bytes
+        utf8_ovf = ("漢" * 6).encode("utf-8") + b"AB\x00"  # 18 + 2 + 1 = 21 bytes
+        validate_final_payload_storage(
+            utf8_fit,
+            source_name="ja target 0x0001",
+            max_storage_bytes=4096,
+            dest_buffer_limit=limit,
+            english_native_buffers=False,
+            native_english=False,
+        )
+        with self.assertRaisesRegex(
+            ControlStreamError,
+            r"21 bytes including NUL.*destination buffer capacity 20 bytes",
+        ):
+            validate_final_payload_storage(
+                utf8_ovf,
+                source_name="ja target 0x0001",
+                max_storage_bytes=4096,
+                dest_buffer_limit=limit,
+                english_native_buffers=False,
+                native_english=False,
+            )
+

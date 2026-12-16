@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import replace
@@ -77,6 +78,12 @@ from .english_source import (
     encode_english_source_text,
     load_english_definitions,
     load_english_source_entries,
+    load_native_english_source_entries,
+    validate_english_source_header,
+)
+from .compiled_inputs import (
+    load_valid_portrait_ids,
+    validate_compiled_references,
 )
 from .model import (
     EnglishCatalogBundle,
@@ -90,13 +97,18 @@ from .control_streams import (
     CONTROL_DOMAIN_FE8U,
     DEFAULT_EVENT_ROOT,
     DEFAULT_PORTRAIT_MAP_PATH,
+    ENGLISH_STORAGE_BYTES,
+    ITEM_ARTICLE_INDEFINITE,
     ControlStreamError,
+    expanded_replacement_length,
     load_talk_font_metrics,
     load_portrait_operand_map,
     remap_fe8j_portrait_operands,
     tokenize_payload,
+    validate_english_control_stream,
     validate_event_continuations,
     validate_final_payload,
+    validate_final_payload_storage,
 )
 
 DEFAULT_ENGLISH_TEXTS_PATH = Path("texts/texts.txt")
@@ -776,6 +788,130 @@ def _build_eu_locale_bundle(
     )
 
 
+def _replacement_bounds(
+    payloads: Sequence[bytes],
+    targets: frozenset[int] | None,
+    *,
+    source_prefix: str,
+    native_english: bool,
+    expand_tact: bool,
+) -> tuple[int | None, int | None, int | None]:
+    """Return (max_decode_bytes_with_nul, max_insertion_bytes_with_nul, max_expanded_bytes_without_nul)."""
+    if not targets:
+        return None, None, None
+    decode_max: int | None = None
+    raw_max: int | None = None
+    exp_max: int | None = None
+    for tid in targets:
+        if not (0 <= tid < len(payloads)):
+            continue
+        payload = payloads[tid]
+        decode_len = len(payload)
+        raw_len = (
+            expanded_replacement_length(
+                payload,
+                source_name=f"{source_prefix} 0x{tid:04X}",
+                native_english=True,
+                expand_tact=False,
+            )
+            + 1
+            if native_english
+            else len(payload)
+        )
+        exp_len = expanded_replacement_length(
+            payload,
+            source_name=f"{source_prefix} 0x{tid:04X}",
+            native_english=native_english,
+            expand_tact=expand_tact,
+        )
+        decode_max = decode_len if decode_max is None else max(decode_max, decode_len)
+        raw_max = raw_len if raw_max is None else max(raw_max, raw_len)
+        exp_max = exp_len if exp_max is None else max(exp_max, exp_len)
+    return decode_max, raw_max, exp_max
+
+
+def _parse_item_article_kinds(
+    raw: Mapping[Any, str] | None,
+) -> dict[int, str]:
+    if not raw:
+        return {}
+    result: dict[int, str] = {}
+    for key, value in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        result[tid] = value
+    return result
+
+
+def _article_kind_for_target(
+    target_id: int,
+    item_name_targets: frozenset[int] | None,
+    item_article_kinds: Mapping[int, str] | None,
+) -> str | None:
+    if item_article_kinds and target_id in item_article_kinds:
+        return item_article_kinds[target_id]
+    if item_name_targets is not None and target_id in item_name_targets:
+        return ITEM_ARTICLE_INDEFINITE
+    return None
+
+
+def _parse_dest_buffer_limits(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[int, str]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[int, str]] = {}
+    for key, value in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        if isinstance(value, (list, tuple)) and len(value) == 2:
+            result[tid] = (int(value[0]), str(value[1]))
+        elif isinstance(value, dict) and "capacity_bytes" in value:
+            result[tid] = (int(value["capacity_bytes"]), str(value.get("source", "<destination buffer>")))
+        elif isinstance(value, int):
+            result[tid] = (int(value), "<destination buffer>")
+    return result
+
+
+def _parse_dest_buffer_limit_entries(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[tuple[int, str, frozenset[str]], ...]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[tuple[int, str, frozenset[str]], ...]] = {}
+    for key, entries in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        parsed: list[tuple[int, str, frozenset[str]]] = []
+        for item in entries or ():
+            if isinstance(item, dict) and "capacity_bytes" in item:
+                parsed.append((
+                    int(item["capacity_bytes"]),
+                    str(item.get("source", "<destination buffer>")),
+                    frozenset(str(loc) for loc in item.get("excluded_locales", ())),
+                ))
+        if parsed:
+            result[tid] = tuple(parsed)
+    return result
+
+
+def _dest_buffer_limit_for_target(
+    target_id: int,
+    locale: str,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None,
+) -> tuple[int, str] | None:
+    if dest_buffer_limit_entries and target_id in dest_buffer_limit_entries:
+        applicable = [
+            (cap, src)
+            for cap, src, excl in dest_buffer_limit_entries[target_id]
+            if locale not in excl
+        ]
+        if not applicable:
+            return None
+        return min(applicable, key=lambda pair: (pair[0], pair[1]))
+    if dest_buffer_limits and target_id in dest_buffer_limits:
+        return dest_buffer_limits[target_id]
+    return None
+
+
 def _validate_final_catalog_payloads(
     *,
     locale_bundles: Sequence[LocaleCatalogBundle],
@@ -783,9 +919,103 @@ def _validate_final_catalog_payloads(
     portrait_map,
     font_root_path: Path = Path("."),
     font_metrics: SelectedFontMetrics | None = None,
+    max_storage_bytes: int | None = None,
+    character_name_targets: frozenset[int] | None = None,
+    item_name_targets: frozenset[int] | None = None,
+    item_article_kinds: Mapping[int, str] | None = None,
+    special_transform_targets: frozenset[int] | None = None,
+    unconditional_special_transform_targets: frozenset[int] | None = None,
+    conditional_special_transform_targets: frozenset[int] | None = None,
+    tact_transform_targets: frozenset[int] | None = None,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None = None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
+    storage_limit = (
+        max_storage_bytes
+        if max_storage_bytes is not None
+        else max(
+            TARGET_STORAGE_BYTES,
+            *(len(entry.encoded_bytes) for entry in english_entries),
+            *(
+                len(entry.encoded_bytes)
+                for bundle in locale_bundles
+                for entry in bundle.entries
+                if entry.encoded_bytes is not None
+            ),
+        )
+    )
+    en_payloads = tuple(entry.encoded_bytes for entry in english_entries)
+    try:
+        en_char_decode, en_char_raw, en_char_max = _replacement_bounds(
+            en_payloads,
+            character_name_targets,
+            source_prefix="English target",
+            native_english=False,
+            expand_tact=True,
+        )
+        en_item_decode, en_item_raw, en_item_max = _replacement_bounds(
+            en_payloads,
+            item_name_targets,
+            source_prefix="English target",
+            native_english=False,
+            expand_tact=True,
+        )
+        for entry in english_entries:
+            validate_final_payload_storage(
+                entry.encoded_bytes,
+                source_name=f"English target 0x{entry.target_id:04X}",
+                max_storage_bytes=storage_limit,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    dest_buffer_limits,
+                    dest_buffer_limit_entries,
+                ),
+                english_native_buffers=False,
+                native_english=False,
+                strict_opcodes=True,
+                force_tact_transform=(
+                    (
+                        item_name_targets is not None
+                        and entry.target_id in item_name_targets
+                    )
+                    or (
+                        tact_transform_targets is not None
+                        and entry.target_id in tact_transform_targets
+                    )
+                ),
+                force_special_transform=(
+                    special_transform_targets is not None
+                    and entry.target_id in special_transform_targets
+                ),
+                unconditional_special_transform=(
+                    unconditional_special_transform_targets is not None
+                    and entry.target_id in unconditional_special_transform_targets
+                ),
+                conditional_special_transform=(
+                    conditional_special_transform_targets is not None
+                    and entry.target_id in conditional_special_transform_targets
+                ),
+                item_article_kind=_article_kind_for_target(
+                    entry.target_id, item_name_targets, item_article_kinds,
+                ),
+                char_substitution_max_bytes=en_char_max,
+                item_substitution_max_bytes=en_item_max,
+                char_raw_max_bytes=en_char_raw,
+                item_raw_max_bytes=en_item_raw,
+                char_decode_max_bytes=en_char_decode,
+                item_decode_max_bytes=en_item_decode,
+            )
+            validate_english_control_stream(
+                entry.encoded_bytes,
+                target_id=entry.target_id,
+                portrait_map=portrait_map,
+                native_english=False,
+            )
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
     for bundle in locale_bundles:
         try:
             talk_metrics = load_talk_font_metrics(
@@ -793,8 +1023,93 @@ def _validate_final_catalog_payloads(
             )
         except ControlStreamError as error:
             raise GameCatalogError(str(error)) from error
+        loc_payloads = tuple(
+            entry.encoded_bytes if entry.encoded_bytes is not None else english_entries[entry.target_id].encoded_bytes
+            for entry in bundle.entries
+        )
+        try:
+            loc_char_decode, loc_char_raw, loc_char_max = _replacement_bounds(
+                loc_payloads,
+                character_name_targets,
+                source_prefix=f"{bundle.locale} target",
+                native_english=False,
+                expand_tact=True,
+            )
+            loc_item_decode, loc_item_raw, loc_item_max = _replacement_bounds(
+                loc_payloads,
+                item_name_targets,
+                source_prefix=f"{bundle.locale} target",
+                native_english=False,
+                expand_tact=True,
+            )
+        except ControlStreamError as error:
+            raise GameCatalogError(str(error)) from error
         for entry in bundle.entries:
-            if entry.encoded_bytes is None:
+            loc_dest_limit = _dest_buffer_limit_for_target(
+                entry.target_id,
+                bundle.locale,
+                dest_buffer_limits,
+                dest_buffer_limit_entries,
+            )
+            is_fallback = entry.encoded_bytes is None
+            effective_payload = (
+                english_entries[entry.target_id].encoded_bytes
+                if is_fallback
+                else entry.encoded_bytes
+            )
+            source_name = (
+                f"{bundle.locale} fallback target 0x{entry.target_id:04X}"
+                if is_fallback
+                else f"{bundle.locale} target 0x{entry.target_id:04X}"
+            )
+            try:
+                validate_final_payload_storage(
+                    effective_payload,
+                    source_name=source_name,
+                    max_storage_bytes=storage_limit,
+                    dest_buffer_limit=loc_dest_limit,
+                    english_native_buffers=False,
+                    native_english=False,
+                    strict_opcodes=True,
+                    force_tact_transform=(
+                        (
+                            item_name_targets is not None
+                            and entry.target_id in item_name_targets
+                        )
+                        or (
+                            tact_transform_targets is not None
+                            and entry.target_id in tact_transform_targets
+                        )
+                    ),
+                    force_special_transform=(
+                        special_transform_targets is not None
+                        and entry.target_id in special_transform_targets
+                    ),
+                    unconditional_special_transform=(
+                        unconditional_special_transform_targets is not None
+                        and entry.target_id in unconditional_special_transform_targets
+                    ),
+                    conditional_special_transform=(
+                        conditional_special_transform_targets is not None
+                        and entry.target_id in conditional_special_transform_targets
+                    ),
+                    item_article_kind=(
+                        _article_kind_for_target(
+                            entry.target_id, item_name_targets, item_article_kinds,
+                        )
+                        if (is_fallback or entry.fallback_kind != FALLBACK_KIND_NONE)
+                        else None
+                    ),
+                    char_substitution_max_bytes=loc_char_max,
+                    item_substitution_max_bytes=loc_item_max,
+                    char_raw_max_bytes=loc_char_raw,
+                    item_raw_max_bytes=loc_item_raw,
+                    char_decode_max_bytes=loc_char_decode,
+                    item_decode_max_bytes=loc_item_decode,
+                )
+            except ControlStreamError as error:
+                raise GameCatalogError(str(error)) from error
+            if is_fallback:
                 continue
             assert entry.control_domain is not None
             try:
@@ -1142,6 +1457,9 @@ def build_game_catalog(
     portrait_root_path: Path = Path("."),
     font_root_path: Path = Path("."),
     font_metrics: SelectedFontMetrics | None = None,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    max_storage_bytes: int | None = None,
     enabled_locales: Sequence[str] = CJK_LOCALE_IDS,
     suffix_share: bool = True,
     ja_raw_expected_repository: str | None = PINNED_SOURCE_REPOSITORY,
@@ -1158,6 +1476,7 @@ def build_game_catalog(
         english_definitions_path,
         target_count=target_count,
     )
+    validate_english_source_header(english_entries, target_header_path)
     english_definitions = load_english_definitions(english_definitions_path)
     english_bundle = EnglishCatalogBundle(
         locale="en",
@@ -1325,12 +1644,77 @@ def build_game_catalog(
         for bundle in locale_bundles
     }
     english_report = _english_report(english_bundle, suffix_share=suffix_share)
+    compiled_models = None
+    reference_validation = None
+    if compile_context_path is not None:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+        compiled_models, reference_validation = validate_compiled_references(
+            compile_context_path,
+            target_count=target_count,
+            valid_portrait_ids=valid_portrait_ids,
+            observations_dir=observations_dir,
+        )
+    observed_char_names = (
+        frozenset(reference_validation.get("character_name_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_item_names = (
+        frozenset(reference_validation.get("item_name_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_item_articles = (
+        _parse_item_article_kinds(reference_validation.get("item_article_kinds"))
+        if reference_validation is not None
+        else None
+    )
+    observed_special_targets = (
+        frozenset(reference_validation.get("special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_unconditional_special_targets = (
+        frozenset(reference_validation.get("unconditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_conditional_special_targets = (
+        frozenset(reference_validation.get("conditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_tact_targets = (
+        frozenset(reference_validation.get("tact_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_dest_buffer_limits = (
+        _parse_dest_buffer_limits(reference_validation.get("dest_buffer_limits"))
+        if reference_validation is not None
+        else None
+    )
+    observed_dest_buffer_limit_entries = (
+        _parse_dest_buffer_limit_entries(reference_validation.get("dest_buffer_limit_entries"))
+        if reference_validation is not None
+        else None
+    )
     final_payload_validation = _validate_final_catalog_payloads(
         locale_bundles=locale_bundles,
         english_entries=english_entries,
         portrait_map=portrait_map,
         font_root_path=font_root_path,
         font_metrics=font_metrics,
+        max_storage_bytes=max_storage_bytes,
+        character_name_targets=observed_char_names,
+        item_name_targets=observed_item_names,
+        item_article_kinds=observed_item_articles,
+        special_transform_targets=observed_special_targets,
+        unconditional_special_transform_targets=observed_unconditional_special_targets,
+        conditional_special_transform_targets=observed_conditional_special_targets,
+        tact_transform_targets=observed_tact_targets,
+        dest_buffer_limits=observed_dest_buffer_limits,
+        dest_buffer_limit_entries=observed_dest_buffer_limit_entries,
     )
     try:
         control_validation = validate_event_continuations(
@@ -1342,6 +1726,7 @@ def build_game_catalog(
                 for bundle in locale_bundles
             },
             event_root=event_root_path,
+            models=compiled_models,
         )
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
@@ -1354,6 +1739,8 @@ def build_game_catalog(
         suffix_share=suffix_share,
         width_validation=width_validation,
     )
+    if reference_validation is not None:
+        report["reference_admission"] = reference_validation
     remapped_targets = {
         entry.target_id
         for locale, entries in unwrapped_locale_entries.items()
@@ -1432,19 +1819,250 @@ def build_game_catalog(
     )
 
 
+def admit_english_catalog(
+    *,
+    english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
+    english_definitions_path: Path = DEFAULT_ENGLISH_DEFINITIONS_PATH,
+    target_header_path: Path = DEFAULT_TARGET_HEADER_PATH,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    event_root_path: Path = DEFAULT_EVENT_ROOT,
+    portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
+    portrait_root_path: Path = Path("."),
+    max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
+    item_name_targets: Sequence[int] | None = None,
+    item_article_kinds: Mapping[Any, str] | None = None,
+    character_name_targets: Sequence[int] | None = None,
+    special_transform_targets: Sequence[int] | None = None,
+    unconditional_special_transform_targets: Sequence[int] | None = None,
+    conditional_special_transform_targets: Sequence[int] | None = None,
+    tact_transform_targets: Sequence[int] | None = None,
+    dest_buffer_limits: Mapping[Any, Any] | None = None,
+) -> Dict[str, Any]:
+    """Run EN/qps-only source, allocation, control, storage, and reference admission."""
+    target_count = len(load_fe8u_target_ids(target_header_path))
+    english_entries = load_native_english_source_entries(
+        english_texts_path,
+        english_definitions_path,
+        target_count=target_count,
+    )
+    validate_english_source_header(english_entries, target_header_path)
+    try:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+    except Exception as error:
+        raise GameCatalogError(str(error)) from error
+    # Native English [LoadFace] operands encode `fid + 0x100` (src/scene.c) plus 0xFFFF (FID_Active);
+    # validate directly against the active portrait registry without pinning the FE8J remap table.
+    valid_face_operands = frozenset(
+        pid + 0x100 for pid in valid_portrait_ids if pid > 0
+    ) | frozenset((0xFFFF,))
+
+    compiled_models = None
+    reference_validation = None
+    if compile_context_path is not None:
+        compiled_models, reference_validation = validate_compiled_references(
+            compile_context_path,
+            target_count=target_count,
+            valid_portrait_ids=valid_portrait_ids,
+            observations_dir=observations_dir,
+        )
+
+    effective_item_names = frozenset(
+        item_name_targets
+        if item_name_targets is not None
+        else (
+            reference_validation.get("item_name_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_item_articles = _parse_item_article_kinds(
+        item_article_kinds
+        if item_article_kinds is not None
+        else (
+            reference_validation.get("item_article_kinds")
+            if reference_validation is not None
+            else None
+        )
+    )
+    effective_char_names = frozenset(
+        character_name_targets
+        if character_name_targets is not None
+        else (
+            reference_validation.get("character_name_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_special_targets = frozenset(
+        special_transform_targets
+        if special_transform_targets is not None
+        else (
+            reference_validation.get("special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_unconditional_special_targets = frozenset(
+        unconditional_special_transform_targets
+        if unconditional_special_transform_targets is not None
+        else (
+            reference_validation.get("unconditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_conditional_special_targets = frozenset(
+        conditional_special_transform_targets
+        if conditional_special_transform_targets is not None
+        else (
+            reference_validation.get("conditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_tact_targets = frozenset(
+        tact_transform_targets
+        if tact_transform_targets is not None
+        else (
+            reference_validation.get("tact_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_dest_buffer_limits = _parse_dest_buffer_limits(
+        dest_buffer_limits
+        if dest_buffer_limits is not None
+        else (
+            reference_validation.get("dest_buffer_limits")
+            if reference_validation is not None
+            else None
+        )
+    )
+    effective_dest_buffer_limit_entries = (
+        None
+        if dest_buffer_limits is not None
+        else (
+            _parse_dest_buffer_limit_entries(
+                reference_validation.get("dest_buffer_limit_entries")
+            )
+            if reference_validation is not None
+            else None
+        )
+    )
+    raw_english_payloads = tuple(entry.raw_native_bytes for entry in english_entries)
+
+    max_payload_bytes = 0
+    max_expanded_bytes = 0
+    total_face_operands = 0
+    try:
+        char_decode_max, char_raw_max, char_sub_max = _replacement_bounds(
+            raw_english_payloads,
+            effective_char_names,
+            source_prefix="English target",
+            native_english=True,
+            expand_tact=False,
+        )
+        item_decode_max, item_raw_max, item_sub_max = _replacement_bounds(
+            raw_english_payloads,
+            effective_item_names,
+            source_prefix="English target",
+            native_english=True,
+            expand_tact=True,
+        )
+        for entry in english_entries:
+            payload = entry.raw_native_bytes
+            storage = validate_final_payload_storage(
+                payload,
+                source_name=f"English target 0x{entry.target_id:04X}",
+                max_storage_bytes=max_storage_bytes,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    effective_dest_buffer_limits,
+                    effective_dest_buffer_limit_entries,
+                ),
+                english_native_buffers=True,
+                native_english=True,
+                strict_opcodes=True,
+                force_tact_transform=(
+                    (entry.target_id in effective_item_names)
+                    or (entry.target_id in effective_tact_targets)
+                ),
+                force_special_transform=(entry.target_id in effective_special_targets),
+                unconditional_special_transform=(
+                    entry.target_id in effective_unconditional_special_targets
+                ),
+                conditional_special_transform=(
+                    entry.target_id in effective_conditional_special_targets
+                ),
+                item_article_kind=_article_kind_for_target(
+                    entry.target_id, effective_item_names, effective_item_articles,
+                ),
+                char_substitution_max_bytes=char_sub_max,
+                item_substitution_max_bytes=item_sub_max,
+                char_raw_max_bytes=char_raw_max,
+                item_raw_max_bytes=item_raw_max,
+                char_decode_max_bytes=char_decode_max,
+                item_decode_max_bytes=item_decode_max,
+            )
+            stream = validate_english_control_stream(
+                payload,
+                target_id=entry.target_id,
+                valid_face_operands=valid_face_operands,
+                native_english=True,
+            )
+            max_payload_bytes = max(max_payload_bytes, storage["payload_bytes"])
+            max_expanded_bytes = max(max_expanded_bytes, storage["expanded_bytes"])
+            total_face_operands += stream["face_operand_count"]
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
+    try:
+        continuation_validation = validate_event_continuations(
+            english_payloads=tuple(entry.raw_native_bytes for entry in english_entries),
+            localized_payloads={},
+            event_root=event_root_path,
+            models=compiled_models,
+            native_english=True,
+        )
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
+    report: Dict[str, Any] = {
+        "schema_version": 1,
+        "kind": "fe8u-english-text-admission",
+        "target_count": target_count,
+        "storage": {
+            "max_storage_bytes": max_storage_bytes,
+            "max_payload_bytes": max_payload_bytes,
+            "max_expanded_bytes": max_expanded_bytes,
+        },
+        "control_stream": {
+            "face_operand_count": total_face_operands,
+            **continuation_validation,
+        },
+    }
+    if reference_validation is not None:
+        report["reference_admission"] = reference_validation
+    return report
+
+
 def _write_text_if_changed(path: Path, text: str) -> bool:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_text(encoding="utf-8") == text:
-        return False
-    path.write_text(text, encoding="utf-8")
-    return True
+    return _write_bytes_if_changed(path, text.encode("utf-8"))
 
 
 def _write_bytes_if_changed(path: Path, content: bytes) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and path.read_bytes() == content:
         return False
-    path.write_bytes(content)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return True
 
 

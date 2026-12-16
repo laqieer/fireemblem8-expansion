@@ -36,12 +36,14 @@ from .build import (
     DEFAULT_ZH_INDEXED_PATH,
     DEFAULT_ZH_RAW_PATH,
     GameCatalogError,
+    admit_english_catalog,
     build_game_catalog,
     write_build,
     _normalize_enabled_locales,
 )
 from .c_emitter import render_declarations
 from .compiled_fonts import measure_selected_fonts
+from .compiled_inputs import load_compile_context, observe_all_units, write_unit_observation
 from .constants import CJK_LOCALE_IDS, LOCALE_IDS
 from .leakage import (
     DEFAULT_RAW_CLOSURE_PATH,
@@ -90,7 +92,11 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--target-header", type=Path, default=DEFAULT_TARGET_HEADER_PATH)
     parser.add_argument(
         "--compile-context", type=Path,
-        help="measure fonts through the selected native Make context",
+        help="observe selected native inputs and fonts through the Make compile context",
+    )
+    parser.add_argument(
+        "--observations-dir", type=Path,
+        help="directory containing pre-built per-unit .textobs.json native observations",
     )
     parser.add_argument("--eu-mapping", type=Path, default=DEFAULT_EU_MAPPING_PATH)
     parser.add_argument("--eu-indexed", action="append", metavar="LOCALE=PATH")
@@ -205,6 +211,8 @@ def _build_from_args(args: argparse.Namespace):
         enabled_locales=args.enabled_locales,
         suffix_share=_suffix_share(args),
         font_metrics=font_metrics,
+        compile_context_path=args.compile_context,
+        observations_dir=args.observations_dir,
     )
 
 
@@ -300,7 +308,13 @@ def _audit_from_args(args: argparse.Namespace, build):
 def _write_bytes_if_changed(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists() or path.read_bytes() != content:
-        path.write_bytes(content)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_bytes(content)
+            os.replace(tmp, path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
 
 def cmd_declare(args: argparse.Namespace) -> int:
     try:
@@ -618,6 +632,68 @@ def cmd_describe_make_context(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_observe_unit(args: argparse.Namespace) -> int:
+    context = load_compile_context(args.compile_context)
+    matches = [
+        unit for unit in context["units"]
+        if unit["logical_source"] == args.logical_source
+    ]
+    if len(matches) != 1:
+        raise GameCatalogError(
+            f"{args.compile_context}: selected compilation unit "
+            f"{args.logical_source!r} is missing or ambiguous"
+        )
+    write_unit_observation(
+        matches[0],
+        source_root=Path(context["source_root"]),
+        output_path=args.output,
+        linker=context["linker"],
+        depfile_path=args.depfile,
+        use_preprocessed=args.use_preprocessed,
+    )
+    return 0
+
+
+def cmd_observe_all(args: argparse.Namespace) -> int:
+    observe_all_units(
+        args.compile_context,
+        observations_dir=args.observations_dir,
+        stamp_path=args.stamp,
+        depfile_path=args.depfile,
+        max_workers=args.max_workers,
+    )
+    return 0
+
+
+def cmd_admit_english(args: argparse.Namespace) -> int:
+    report = admit_english_catalog(
+        english_texts_path=args.english_texts,
+        english_definitions_path=args.english_definitions,
+        target_header_path=args.target_header,
+        compile_context_path=args.compile_context,
+        observations_dir=args.observations_dir,
+        event_root_path=args.event_root,
+    )
+    if args.output is not None:
+        payload = canonical_json_bytes(report)
+        if args.output.exists() and args.output.read_bytes() == payload:
+            os.utime(args.output, None)
+        else:
+            _write_bytes_if_changed(args.output, payload)
+    ref = report.get("reference_admission") or {}
+    print(
+        "admitted selected English text set: "
+        f"targets={report['target_count']} "
+        f"max_bytes={report['storage']['max_payload_bytes']} "
+        f"units={ref.get('observed_unit_count', 0)} "
+        f"calls={ref.get('direct_call_count', 0)} "
+        f"shop={ref.get('shop_call_count', 0)} "
+        f"fields={ref.get('retained_field_count', 0)} "
+        f"events={ref.get('event_message_count', 0)}"
+    )
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     build = _build_from_args(args)
     leakage = _audit_from_args(args, build)
@@ -748,6 +824,45 @@ def build_parser() -> argparse.ArgumentParser:
     declare_p.add_argument("--target-header", type=Path, required=True)
     declare_p.add_argument("--enabled-locales", default="ja,zh-Hans")
     declare_p.set_defaults(handler=cmd_declare)
+
+    observe_p = sub.add_parser(
+        "observe-unit",
+        help="emit per-unit compiler-selected message/event/field observations",
+    )
+    observe_p.add_argument("--compile-context", type=Path, required=True)
+    observe_p.add_argument("--logical-source", required=True)
+    observe_p.add_argument("--output", type=Path, required=True)
+    observe_p.add_argument("--depfile", type=Path)
+    observe_p.add_argument(
+        "--use-preprocessed",
+        action="store_true",
+        help="compile the unit's preprocessed compiler_input instead of INCBIN observation stubs",
+    )
+    observe_p.set_defaults(handler=cmd_observe_unit)
+
+    observe_all_p = sub.add_parser(
+        "observe-all",
+        help="observe all selected compilation units in parallel and write a merged stamp/depfile",
+    )
+    observe_all_p.add_argument("--compile-context", type=Path, required=True)
+    observe_all_p.add_argument("--observations-dir", type=Path)
+    observe_all_p.add_argument("--stamp", type=Path)
+    observe_all_p.add_argument("--depfile", type=Path)
+    observe_all_p.add_argument("--max-workers", type=int)
+    observe_all_p.set_defaults(handler=cmd_observe_all)
+
+    admit_p = sub.add_parser(
+        "admit-english",
+        help="validate EN/qps-only source, allocation, control, storage, and native references",
+    )
+    admit_p.add_argument("--english-texts", type=Path, default=DEFAULT_ENGLISH_TEXTS_PATH)
+    admit_p.add_argument("--english-definitions", type=Path, default=DEFAULT_ENGLISH_DEFINITIONS_PATH)
+    admit_p.add_argument("--target-header", type=Path, default=DEFAULT_TARGET_HEADER_PATH)
+    admit_p.add_argument("--compile-context", type=Path)
+    admit_p.add_argument("--observations-dir", type=Path)
+    admit_p.add_argument("--event-root", type=Path, default=Path("src/events"))
+    admit_p.add_argument("--output", type=Path)
+    admit_p.set_defaults(handler=cmd_admit_english)
 
     validate_p = sub.add_parser("validate", help="validate inputs and in-memory catalogs")
     _add_common_args(validate_p)

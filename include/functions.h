@@ -64,7 +64,7 @@ void InsertPrefixWithLimit(
 #endif
 void SetMsgTerminator(signed char * str);
 char *GetStringFromIndex(int index);
-#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED || defined(MODERN)
 char *GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity);
 #else
 #define GetStringFromIndexInBufferWithLimit(index, buffer, bufferCapacity) \
@@ -89,6 +89,9 @@ char *GetStringFromIndexInBuffer(int index, char *buffer);
 #endif
 
 char *StringInsertSpecialPrefixByCtrl(void);
+#ifdef MODERN
+char *StringInsertSpecialPrefixIfNeeded(void);
+#endif
 char* StrInsertTact(void);
 
 // ??? ReputConvoBg_unused(???);

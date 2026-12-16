@@ -19,7 +19,7 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
-    struct NativeTransformRecord records[47];
+    struct NativeTransformRecord records[57];
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
@@ -276,6 +276,98 @@ void AgbMain(void)
     Record(43, StrInsertTact(), 12);
     guard = gNativeTransformGuard;
     Record(44, &guard, sizeof(guard));
+
+    GetStringFromIndex(MSG_LONG);
+    StrInsertTact();
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(47, sample, 4);
+
+    StringInsertSpecialPrefixByCtrl();
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(48, sample, 4);
+
+    InsertPrefix((char *)sMsgString.buffer5, "P", FALSE);
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(49, sample, 4);
+
+    /* StringInsertSpecialPrefixIfNeeded() native ARM/libmGBA bypass coverage: */
+    /* Exact buffer3 boundary (853 'b' + NUL == 0x356): delegates to buffer3 and fits. */
+    GetStringFromIndex(MSG_IF_NEEDED_EXACT);
+    result = StringInsertSpecialPrefixIfNeeded();
+    sample[0] = (u8)(result == (const char *)sMsgString.buffer3);
+    sample[1] = result[0];
+    sample[2] = result[851];
+    sample[3] = result[852];
+    sample[4] = result[853];
+    Record(50, sample, 5);
+
+    /* 1 byte beyond buffer3 substitution-free (854 'a' + NUL): bypasses ByCtrl, returns buffer1 intact. */
+    GetStringFromIndex(MSG_IF_NEEDED_OVER);
+    result = StringInsertSpecialPrefixIfNeeded();
+    sample[0] = (u8)(result == (const char *)sMsgString.buffer1);
+    sample[1] = result[0];
+    sample[2] = result[852];
+    sample[3] = result[853];
+    sample[4] = result[854];
+    Record(51, sample, 5);
+
+    /* Far beyond buffer1/buffer2/buffer3 substitution-free (4095 'A' + NUL): returns buffer1 intact. */
+    GetStringFromIndex(MSG_LONG);
+    result = StringInsertSpecialPrefixIfNeeded();
+    sample[0] = (u8)(result == (const char *)sMsgString.buffer1);
+    sample[1] = result[2730];
+    sample[2] = result[3840];
+    sample[3] = result[4094];
+    sample[4] = result[4095];
+    Record(52, sample, 5);
+
+    /* Beyond buffer3 with non-substitution extended control (0x80 0x01 0x00): bypasses ByCtrl intact. */
+    GetStringFromIndex(MSG_IF_NEEDED_COLOR_OVER);
+    result = StringInsertSpecialPrefixIfNeeded();
+    sample[0] = (u8)(result == (const char *)sMsgString.buffer1);
+    sample[1] = result[0];
+    sample[2] = result[1];
+    sample[3] = result[2];
+    sample[4] = result[853];
+    sample[5] = result[854];
+    Record(53, sample, 6);
+
+    /* Beyond buffer3 with substitution-bearing [Tact]: delegates to ByCtrl and overflows cleanly. */
+    {
+        u8 ovfSample[13];
+        GetStringFromIndex(MSG_IF_NEEDED_TACT_OVER);
+        result = StringInsertSpecialPrefixIfNeeded();
+        ovfSample[0] = (u8)(result == (const char *)sMsgString.buffer3);
+        for (index = 0; index < 12; index++)
+            ovfSample[index + 1] = result[index];
+        Record(54, ovfSample, 13);
+    }
+
+    /* Within buffer3 with substitution-bearing [Tact]: delegates and expands "XYZ". */
+    {
+        u8 tactSample[10];
+        GetStringFromIndex(MSG_CACHE_ZERO);
+        result = StringInsertSpecialPrefixIfNeeded();
+        tactSample[0] = (u8)(result == (const char *)sMsgString.buffer3);
+        for (index = 0; index < 9; index++)
+            tactSample[index + 1] = result[index];
+        Record(55, tactSample, 10);
+    }
+
+    guard = gNativeTransformGuard;
+    Record(56, &guard, sizeof(guard));
 #endif
 
     gInitialCacheProbe.phase = 2;

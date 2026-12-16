@@ -38,6 +38,11 @@ class EnglishSourceEntry:
     source_text: str
     message_text: str
     encoded_bytes: bytes
+    native_bytes: bytes = b""
+
+    @property
+    def raw_native_bytes(self) -> bytes:
+        return self.native_bytes if self.native_bytes else self.encoded_bytes
 
 
 @dataclass(frozen=True)

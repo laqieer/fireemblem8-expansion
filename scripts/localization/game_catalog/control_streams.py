@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -65,6 +66,21 @@ class ControlStreamError(ValueError):
     """Raised when a final localized payload is unsafe or semantically invalid."""
 
 
+class EventTextMode(IntEnum):
+    TALK = 0
+    TALK_WITHOUT_PORTRAITS = 1
+    CG = 2
+    TUTORIAL_BOX = 3
+    SOLO_BOX = 4
+    BOX_TYPE5 = 5
+
+
+def is_dynamic_event_message(start_kind: str, target_id: int) -> bool:
+    """Signed TEXTSHOW operands select an event slot, not a catalog allocation."""
+
+    return start_kind in ("TEXTSHOW", "EvtTextShow2") and 0x8000 <= target_id <= 0xFFFF
+
+
 @dataclass(frozen=True)
 class StreamToken:
     kind: str
@@ -90,6 +106,8 @@ class EventContinuationModel:
     start_kind: str
     continuation_count: int
     source_path: str
+    dialogue_skipped: bool = False
+    text_mode: EventTextMode = EventTextMode.TALK
 
 
 @dataclass(frozen=True)
@@ -281,7 +299,25 @@ def load_portrait_operand_map(
     )
 
 
-def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, ...]:
+# Exact engine-supported control opcodes from src/scene.c + src/msg.c + texts/textdefs.txt.
+SUPPORTED_SINGLE_CONTROLS = frozenset(range(0x00, 0x1E)) | frozenset((0x1F,))
+# 0x09 has no handler in TalkInterpret (src/scene.c:1198-1199 takes default: return 0)
+# or any msg/cg/helpbox consumer, so exclude it from supported extended opcodes.
+SUPPORTED_EXTENDED_CONTROLS = frozenset(range(0x00, 0x26)) - frozenset((0x09,))
+# src/fontgrp.c: s2bppTo4bppLutTable has 13 entries (indices 0..12); TalkInterpret
+# passes 0x80 0x00..0x03 operands directly through Text_SetColor -> GetColorLut.
+TEXT_COLOR_LUT_COUNT = 13
+_COLOR_EXTENDED_CONTROLS = frozenset((0x00, 0x01, 0x02, 0x03))
+_NATIVE_ENGLISH_LEGACY_PRINTABLES = frozenset((0x93, 0x94, 0xE9))
+
+
+def tokenize_payload(
+    payload: bytes,
+    *,
+    source_name: str,
+    native_english: bool = False,
+    strict_opcodes: bool = False,
+) -> Tuple[StreamToken, ...]:
     """Tokenize one NUL-terminated UTF-8/control stream without over-reading."""
 
     if not isinstance(payload, bytes) or not payload or payload[-1] != 0:
@@ -297,6 +333,10 @@ def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, 
             tokens.append(StreamToken("end", offset, 1))
             break
         if first < 0x20:
+            if (strict_opcodes or native_english) and first not in SUPPORTED_SINGLE_CONTROLS:
+                raise ControlStreamError(
+                    f"{source_name}: unsupported control opcode 0x{first:02X} at byte {offset}"
+                )
             if first == 0x10:
                 if offset + 3 > limit - 1:
                     raise ControlStreamError(
@@ -323,12 +363,30 @@ def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, 
                     f"{source_name}: truncated extended control at byte {offset}"
                 )
             payload_byte = payload[offset + 1]
+            if (
+                (strict_opcodes or native_english)
+                and payload_byte not in SUPPORTED_EXTENDED_CONTROLS
+            ):
+                raise ControlStreamError(
+                    f"{source_name}: unsupported extended control 0x80 0x{payload_byte:02X} "
+                    f"at byte {offset}"
+                )
             length = 3 if payload_byte <= 3 else 2
             if offset + length > limit - 1:
                 raise ControlStreamError(
                     f"{source_name}: truncated extended argument at byte {offset}"
                 )
             argument = payload[offset + 2] if length == 3 else None
+            if (
+                (strict_opcodes or native_english)
+                and payload_byte in _COLOR_EXTENDED_CONTROLS
+                and (argument is None or argument >= TEXT_COLOR_LUT_COUNT)
+            ):
+                raise ControlStreamError(
+                    f"{source_name}: out-of-range color operand 0x{argument:02X} "
+                    f"for extended control 0x80 0x{payload_byte:02X} at byte {offset} "
+                    f"(valid range 0x00..0x{TEXT_COLOR_LUT_COUNT - 1:02X})"
+                )
             tokens.append(
                 StreamToken(
                     "extended",
@@ -355,6 +413,12 @@ def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, 
                 )
             )
             offset += 2
+            continue
+        if native_english:
+            # Match TextUtf8_NextLegacy (src/text_utf8.c): consume remaining high bytes individually
+            # so embedded 0x80 control sequences inside non-ASCII byte runs receive exact runtime checks.
+            tokens.append(StreamToken("scalar", offset, 1, scalar=first))
+            offset += 1
             continue
 
         if 0xC2 <= first <= 0xDF:
@@ -385,6 +449,428 @@ def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, 
         tokens.append(StreamToken("scalar", offset, length, scalar=ord(decoded)))
         offset += length
     return tuple(tokens)
+
+
+ENGLISH_STORAGE_BYTES = 0x1000
+LOCALIZED_TRANSFORM_OUTPUT_BYTES = 0x400
+LOCALIZED_TRANSFORM_INSERTION_BYTES = 0x100
+# include/localized_game_text.h: sMsgString.buffer1 is 0x555 bytes; live parent
+# scratch (buffer2) begins at offset 0x555 and live output (buffer3) at 0xAAA.
+ENGLISH_DECODE_CACHE_BYTES = 0x555
+ENGLISH_SPECIAL_SCRATCH_BYTES = 0x555
+ENGLISH_SPECIAL_OUTPUT_BYTES = 0x356
+ENGLISH_TACT_BUFFER_BYTES = 0x100
+# include/bmio.h: sizeof(gPlaySt.playerName) == 11 including NUL -> max 10 encoded bytes.
+TACTICIAN_NAME_MAX_BYTES = 10
+
+_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
+_SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x22))
+_CHAR_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15))
+
+
+def _normalize_terminator_payload(
+    payload: bytes,
+    tokens: Sequence[StreamToken],
+) -> bytes:
+    """Mirror SetMsgTerminator (src/msg.c:1148): strip trailing standalone 0x1F ([.]) tokens before NUL."""
+    cut_offset: int | None = None
+    for token in reversed(tokens):
+        if token.kind == "end":
+            continue
+        if token.kind == "control" and token.control == 0x1F:
+            cut_offset = token.offset
+        else:
+            break
+    if cut_offset is None:
+        return payload
+    return payload[:cut_offset] + b"\x00"
+
+
+def expanded_replacement_length(
+    payload: bytes,
+    *,
+    source_name: str,
+    native_english: bool = False,
+    expand_tact: bool = True,
+) -> int:
+    """Return worst-case substituted byte length (excluding NUL) for a name replacement."""
+    tokens = tokenize_payload(
+        payload,
+        source_name=source_name,
+        native_english=native_english,
+        strict_opcodes=True,
+    )
+    norm_payload = _normalize_terminator_payload(payload, tokens)
+    raw_len = len(norm_payload) - 1
+    if not expand_tact:
+        return raw_len
+    tact_count = sum(
+        1 for token in tokens if token.kind == "extended" and token.scalar == 0x20
+    )
+    return raw_len + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
+
+
+ITEM_ARTICLE_NONE = "none"
+ITEM_ARTICLE_INDEFINITE = "indefinite"
+ITEM_ARTICLE_JUNA_FRUIT = "juna_fruit"
+_ITEM_ARTICLE_VOWELS = frozenset(b"AEIOUaeiou")
+
+
+def item_article_prefix_bytes(payload: bytes, article_kind: str | None) -> int:
+    """Return worst-case byte growth from GetItemNameWithArticle -> InsertPrefix."""
+    if not article_kind or article_kind == ITEM_ARTICLE_NONE:
+        return 0
+    if article_kind == ITEM_ARTICLE_JUNA_FRUIT:
+        # "Some " / "some " (src/bmitem.c:118)
+        return 5
+    if article_kind == ITEM_ARTICLE_INDEFINITE:
+        # GetStrPrefix checks str[0] after StrInsertTact (src/msg.c:GetStrPrefix).
+        # A leading [Tact] (0x80 0x20) can expand to a vowel-initial player name -> "an " (3B).
+        if len(payload) >= 2 and payload[0] == 0x80 and payload[1] == 0x20:
+            return 3
+        if payload and payload[0] in _ITEM_ARTICLE_VOWELS:
+            return 3
+        return 2
+    raise ControlStreamError(f"unsupported item article kind {article_kind!r}")
+
+
+def validate_substitution_bounds(
+    payload: bytes,
+    *,
+    source_name: str,
+    transform_output_bytes: int = LOCALIZED_TRANSFORM_OUTPUT_BYTES,
+    transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
+    english_native_buffers: bool = False,
+    native_english: bool = False,
+    strict_opcodes: bool = True,
+    force_tact_transform: bool = False,
+    force_special_transform: bool = False,
+    unconditional_special_transform: bool = False,
+    conditional_special_transform: bool = False,
+    item_article_kind: str | None = None,
+    char_substitution_max_bytes: int | None = None,
+    item_substitution_max_bytes: int | None = None,
+    char_raw_max_bytes: int | None = None,
+    item_raw_max_bytes: int | None = None,
+    char_decode_max_bytes: int | None = None,
+    item_decode_max_bytes: int | None = None,
+) -> int:
+    """Validate worst-case post-substitution size against native transform buffers."""
+    tokens = tokenize_payload(
+        payload,
+        source_name=source_name,
+        native_english=native_english,
+        strict_opcodes=strict_opcodes,
+    )
+    substitutions = [
+        token.scalar
+        for token in tokens
+        if token.kind == "extended" and token.scalar in _SUBSTITUTION_EXTENDED_CONTROLS
+    ]
+    char_max = (
+        char_substitution_max_bytes
+        if char_substitution_max_bytes is not None
+        else transform_insertion_bytes
+    )
+    item_max = (
+        item_substitution_max_bytes
+        if item_substitution_max_bytes is not None
+        else transform_insertion_bytes
+    )
+    effective_char_raw = (
+        char_raw_max_bytes
+        if char_raw_max_bytes is not None
+        else (
+            char_substitution_max_bytes + 1
+            if char_substitution_max_bytes is not None
+            else None
+        )
+    )
+    effective_item_raw = (
+        item_raw_max_bytes
+        if item_raw_max_bytes is not None
+        else (
+            item_substitution_max_bytes + 1
+            if item_substitution_max_bytes is not None
+            else None
+        )
+    )
+    effective_char_decode = (
+        char_decode_max_bytes
+        if char_decode_max_bytes is not None
+        else effective_char_raw
+    )
+    effective_item_decode = (
+        item_decode_max_bytes
+        if item_decode_max_bytes is not None
+        else effective_item_raw
+    )
+
+    # Validate normalized insertion-buffer bounds and original pre-normalization nested
+    # decode footprint separately. In native English (src/msg.c), GetStringFromIndex decodes
+    # the full un-normalized replacement starting at sMsgString.buffer1 (0x555B) before
+    # SetMsgTerminator runs, while the parent's buffer2 scratch (offset 0x555) and buffer3
+    # output (0xAAA) are live; in localized builds, decoding writes directly into the
+    # 0x100-byte insertion buffer before SetLocalizedMsgTerminator runs.
+    has_char_sub = any(s in _CHAR_SUBSTITUTION_EXTENDED_CONTROLS for s in substitutions)
+    has_item_sub = 0x22 in substitutions
+    if has_char_sub and effective_char_raw is not None:
+        char_insertion_cap = (
+            ENGLISH_SPECIAL_SCRATCH_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_char_raw > char_insertion_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced character-name replacement "
+                f"({effective_char_raw} raw bytes) exceeds the "
+                f"0x{char_insertion_cap:X}-byte insertion buffer"
+            )
+    if has_item_sub and effective_item_raw is not None:
+        item_insertion_cap = (
+            ENGLISH_TACT_BUFFER_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_item_raw > item_insertion_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced item-name replacement "
+                f"({effective_item_raw} raw bytes) exceeds the "
+                f"0x{item_insertion_cap:X}-byte insertion buffer"
+            )
+    if has_char_sub and effective_char_decode is not None:
+        char_decode_cap = (
+            ENGLISH_DECODE_CACHE_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_char_decode > char_decode_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced character-name replacement "
+                f"({effective_char_decode} decoded bytes) exceeds the "
+                f"0x{char_decode_cap:X}-byte live decode region"
+            )
+    if has_item_sub and effective_item_decode is not None:
+        item_decode_cap = (
+            ENGLISH_DECODE_CACHE_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_item_decode > item_decode_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced item-name replacement "
+                f"({effective_item_decode} decoded bytes) exceeds the "
+                f"0x{item_decode_cap:X}-byte live decode region"
+            )
+
+    # SetMsgTerminator (src/msg.c:1148) runs immediately after decode and removes
+    # trailing standalone 0x1F ([.]) tokens before transform/article sizing (4928776932).
+    norm_payload = _normalize_terminator_payload(payload, tokens)
+    norm_len = len(norm_payload)
+    article_prefix_bytes = item_article_prefix_bytes(norm_payload, item_article_kind)
+    # Modern HelpBox/BoxDialogue/EventBox/GetStringTextBox consumers route through
+    # StringInsertSpecialPrefixIfNeeded() (src/msg.c), which returns MSG_BUFFER1 /
+    # MSG_LOCALIZED_STORAGE directly whenever a payload has zero substitution tokens
+    # and exceeds buffer3/transform output capacity; direct StringInsertSpecialPrefixByCtrl()
+    # callers have no bypass (`unconditional_special_transform=True`) and always copy/expand
+    # into the 0x356 / 0x400 transform output buffer even without substitutions.
+    has_special = (
+        any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
+        or unconditional_special_transform
+        or (force_special_transform and bool(substitutions))
+        or (conditional_special_transform and (0x20 in substitutions))
+    )
+    # Only actual StrInsertTact consumers (e.g. GetItemName / article-prefixed item names)
+    # pass through the 0x100-byte Tact scratch/output path; ordinary Talk dialogue streams
+    # [Tact] directly from GetTacticianNameString() (src/scene.c:1100-1107).
+    has_tact = force_tact_transform or (article_prefix_bytes > 0)
+    if not has_special and not has_tact:
+        return norm_len
+
+    if english_native_buffers:
+        worst = norm_len
+        if has_special:
+            if norm_len > ENGLISH_SPECIAL_SCRATCH_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: payload ({norm_len} bytes) exceeds the "
+                    f"0x{ENGLISH_SPECIAL_SCRATCH_BYTES:X}-byte transform scratch buffer"
+                )
+            expanded = norm_len + sum(
+                (TACTICIAN_NAME_MAX_BYTES - 2)
+                if scalar == 0x20
+                else (
+                    (char_max - 2)
+                    if scalar in _CHAR_SUBSTITUTION_EXTENDED_CONTROLS
+                    else (item_max - 2)
+                )
+                for scalar in substitutions
+            )
+            if expanded > ENGLISH_SPECIAL_OUTPUT_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: expanded substitutions ({expanded} bytes) exceed the "
+                    f"0x{ENGLISH_SPECIAL_OUTPUT_BYTES:X}-byte transform output buffer"
+                )
+            worst = max(worst, expanded)
+        if has_tact:
+            if norm_len > ENGLISH_TACT_BUFFER_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: payload ({norm_len} bytes) exceeds the "
+                    f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte Tact transform scratch buffer"
+                )
+            tact_count = sum(1 for scalar in substitutions if scalar == 0x20)
+            expanded = (
+                norm_len
+                + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
+                + article_prefix_bytes
+            )
+            if expanded > ENGLISH_TACT_BUFFER_BYTES:
+                detail = (
+                    f" (including {article_prefix_bytes}-byte article prefix)"
+                    if article_prefix_bytes
+                    else ""
+                )
+                raise ControlStreamError(
+                    f"{source_name}: expanded Tact/article substitutions ({expanded} bytes{detail}) "
+                    f"exceed the 0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte transform buffer"
+                )
+            worst = max(worst, expanded)
+        return worst
+
+    expanded = norm_len + sum(
+        (TACTICIAN_NAME_MAX_BYTES - 2)
+        if scalar == 0x20
+        else (
+            (char_max - 2)
+            if scalar in _CHAR_SUBSTITUTION_EXTENDED_CONTROLS
+            else (item_max - 2)
+        )
+        for scalar in substitutions
+    ) + article_prefix_bytes
+    if expanded > transform_output_bytes:
+        detail = (
+            f" (including {article_prefix_bytes}-byte article prefix)"
+            if article_prefix_bytes
+            else ""
+        )
+        raise ControlStreamError(
+            f"{source_name}: expanded substitutions ({expanded} bytes{detail}) exceed the "
+            f"0x{transform_output_bytes:X}-byte transform buffer"
+        )
+    return expanded
+
+
+def validate_final_payload_storage(
+    payload: bytes,
+    *,
+    source_name: str,
+    max_storage_bytes: int,
+    dest_buffer_limit: tuple[int, str] | None = None,
+    transform_output_bytes: int = LOCALIZED_TRANSFORM_OUTPUT_BYTES,
+    transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
+    english_native_buffers: bool = False,
+    native_english: bool = False,
+    strict_opcodes: bool = True,
+    force_tact_transform: bool = False,
+    force_special_transform: bool = False,
+    unconditional_special_transform: bool = False,
+    conditional_special_transform: bool = False,
+    item_article_kind: str | None = None,
+    char_substitution_max_bytes: int | None = None,
+    item_substitution_max_bytes: int | None = None,
+    char_raw_max_bytes: int | None = None,
+    item_raw_max_bytes: int | None = None,
+    char_decode_max_bytes: int | None = None,
+    item_decode_max_bytes: int | None = None,
+) -> Dict[str, int]:
+    """Reusable final-payload storage and control-stream validator for published bytes.
+
+    Callers (including dependent renderer/wrapping passes) must invoke this on
+    the final published byte stream after any allowed wrapping or transform.
+    """
+    if not payload or not payload.endswith(b"\x00"):
+        raise ControlStreamError(f"{source_name}: final payload must end with a NUL byte")
+    tokens = tokenize_payload(
+        payload,
+        source_name=source_name,
+        native_english=native_english,
+        strict_opcodes=strict_opcodes,
+    )
+    if len(payload) > max_storage_bytes:
+        raise ControlStreamError(
+            f"{source_name}: final payload ({len(payload)} bytes) exceeds the "
+            f"0x{max_storage_bytes:X}-byte storage bound"
+        )
+    if dest_buffer_limit is not None:
+        dest_capacity, dest_source = dest_buffer_limit
+        if len(payload) > dest_capacity:
+            raise ControlStreamError(
+                f"{source_name}: final payload ({len(payload)} bytes including NUL) exceeds "
+                f"destination buffer capacity {dest_capacity} bytes (0x{dest_capacity:X}) at {dest_source}"
+            )
+    expanded_bytes = validate_substitution_bounds(
+        payload,
+        source_name=source_name,
+        transform_output_bytes=transform_output_bytes,
+        transform_insertion_bytes=transform_insertion_bytes,
+        english_native_buffers=english_native_buffers,
+        native_english=native_english,
+        strict_opcodes=strict_opcodes,
+        force_tact_transform=force_tact_transform,
+        force_special_transform=force_special_transform,
+        unconditional_special_transform=unconditional_special_transform,
+        conditional_special_transform=conditional_special_transform,
+        item_article_kind=item_article_kind,
+        char_substitution_max_bytes=char_substitution_max_bytes,
+        item_substitution_max_bytes=item_substitution_max_bytes,
+        char_raw_max_bytes=char_raw_max_bytes,
+        item_raw_max_bytes=item_raw_max_bytes,
+        char_decode_max_bytes=char_decode_max_bytes,
+        item_decode_max_bytes=item_decode_max_bytes,
+    )
+    return {
+        "payload_bytes": len(payload),
+        "expanded_bytes": expanded_bytes,
+        "token_count": len(tokens),
+    }
+
+
+def validate_english_control_stream(
+    payload: bytes,
+    *,
+    target_id: int,
+    portrait_map: PortraitOperandMap | None = None,
+    valid_face_operands: Set[int] | None = None,
+    native_english: bool = True,
+) -> Dict[str, int]:
+    """Validate control syntax, supported opcodes, and portrait operands for English payloads."""
+    name = f"English target 0x{target_id:04X}"
+    tokens = tokenize_payload(
+        payload,
+        source_name=name,
+        native_english=native_english,
+        strict_opcodes=True,
+    )
+    faces = _face_operands(tokens)
+    allowed_faces = (
+        valid_face_operands
+        if valid_face_operands is not None
+        else (portrait_map.valid_target_operands if portrait_map is not None else frozenset())
+    )
+    invalid_faces = [
+        operand
+        for operand in faces
+        if operand not in allowed_faces
+    ]
+    if invalid_faces:
+        raise ControlStreamError(
+            f"{name}: invalid FE8U FID operand(s) "
+            + ", ".join(f"0x{operand:04X}" for operand in invalid_faces)
+        )
+    return {
+        "break_talk_count": _break_talk_count(tokens),
+        "face_operand_count": len(faces),
+        "token_count": len(tokens),
+    }
 
 
 def _face_operands(tokens: Iterable[StreamToken]) -> Tuple[int, ...]:
@@ -672,9 +1158,9 @@ def validate_final_payload(
     talk_metrics: TalkFontMetrics,
 ) -> Dict[str, int]:
     name = f"{locale} target 0x{target_id:04X}"
-    tokens = tokenize_payload(payload, source_name=name)
+    tokens = tokenize_payload(payload, source_name=name, strict_opcodes=True)
     english_tokens = tokenize_payload(
-        english_payload, source_name=f"English target 0x{target_id:04X}"
+        english_payload, source_name=f"English target 0x{target_id:04X}", strict_opcodes=True
     )
     faces = _face_operands(tokens)
     english_faces = _face_operands(english_tokens)
@@ -714,7 +1200,8 @@ def validate_final_payload(
             "FE8U target: "
             f"{speakers_after_break} != {english_speakers_after_break}"
         )
-    validate_mouth_toggle_balance(payload, source_name=name)
+    if locale != "en":
+        validate_mouth_toggle_balance(payload, source_name=name)
     mouth_topology_comparable = 0
     if control_domain == CONTROL_DOMAIN_FE8U and locale not in (
         "fr",
@@ -868,19 +1355,34 @@ def validate_event_continuations(
     english_payloads: Sequence[bytes],
     localized_payloads: Mapping[str, Sequence[Optional[bytes]]],
     event_root: Path = DEFAULT_EVENT_ROOT,
+    models: Optional[Mapping[int, Tuple[EventContinuationModel, ...]]] = None,
+    native_english: bool = False,
 ) -> Dict[str, int]:
-    models = build_event_continuation_models(event_root)
+    if models is None:
+        models = build_event_continuation_models(event_root)
     checked = 0
     for target_id, target_models in sorted(models.items()):
         if target_id >= len(english_payloads):
-            continue
+            if all(
+                is_dynamic_event_message(model.start_kind, target_id)
+                for model in target_models
+            ):
+                continue
+            raise ControlStreamError(
+                f"event message target 0x{target_id:04X} is outside the active "
+                f"message set of {len(english_payloads)} targets"
+            )
         english_tokens = tokenize_payload(
             english_payloads[target_id],
             source_name=f"English target 0x{target_id:04X}",
+            native_english=native_english,
+            strict_opcodes=native_english,
         )
         english_breaks = _break_talk_count(english_tokens)
         for model in target_models:
-            if model.start_kind == "WM_TEXT":
+            if model.dialogue_skipped:
+                compatible = model.continuation_count <= english_breaks
+            elif model.start_kind == "WM_TEXT":
                 compatible = english_breaks in (
                     model.continuation_count,
                     model.continuation_count + 1,
