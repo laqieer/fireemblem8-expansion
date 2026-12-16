@@ -8101,6 +8101,23 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 load_english_source_entries(main_txt, defs, target_count=1)
 
+            # Retargeting an included symlink (included.txt -> old.txt -> new.txt)
+            # must invalidate the cache even when old.txt and new.txt stay unmodified.
+            old_target = work / "old.txt"
+            new_target = work / "new.txt"
+            old_target.write_text("#0x0\nOldText[X]\n", encoding="utf-8")
+            new_target.write_text("#0x0\nNewText[X]\n", encoding="utf-8")
+            sym_inc = work / "included.txt"
+            sym_inc.symlink_to(old_target)
+            sym_main = work / "sym_texts.txt"
+            sym_main.write_text('#include "included.txt"\n', encoding="utf-8")
+            res_old = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_old[0].message_text.strip(), "OldText[X]")
+            sym_inc.unlink()
+            sym_inc.symlink_to(new_target)
+            res_new = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_new[0].message_text.strip(), "NewText[X]")
+
 
 if __name__ == "__main__":
     unittest.main()

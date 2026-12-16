@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import Dict, List, Mapping, Sequence, Tuple
@@ -316,8 +317,8 @@ def load_english_source_entries(
     target_count: int,
 ) -> Tuple[EnglishSourceEntry, ...]:
     cache_key = (
-        str(Path(texts_path).resolve()),
-        str(Path(definitions_path).resolve()),
+        os.path.abspath(texts_path),
+        os.path.abspath(definitions_path),
         target_count,
     )
     cached = _ENGLISH_SOURCE_CACHE.get(cache_key)
@@ -328,8 +329,8 @@ def load_english_source_entries(
 
     definitions = load_english_definitions(definitions_path)
     source_files: set[str] = {
-        str(Path(texts_path).resolve()),
-        str(Path(definitions_path).resolve()),
+        os.path.abspath(texts_path),
+        os.path.abspath(definitions_path),
     }
     try:
         parsed = textprocess.order_messages(
@@ -345,7 +346,7 @@ def load_english_source_entries(
 
     by_id: Dict[int, EnglishSourceEntry] = {}
     for message in parsed:
-        source_files.add(str(Path(message.file_path).resolve()))
+        source_files.add(os.path.abspath(message.file_path))
         source_name = (
             f"{message.file_path}:{message.line_number}: "
             f"message 0x{message.idx:04X}"

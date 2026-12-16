@@ -302,7 +302,7 @@ def parse_source_messages(
         chain = " -> ".join((*include_stack, resolved))
         raise ValueError(f"text include cycle: {chain}")
     if visited_files is not None:
-        visited_files.add(resolved)
+        visited_files.add(os.path.abspath(file_path))
     include_stack = (*include_stack, resolved)
 
     messages = []
