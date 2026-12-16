@@ -69,6 +69,45 @@ class TextRenderer(str, Enum):
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
+# Hard native frame/viewport pixel limits enforced by C renderers regardless of
+# any wider project game-width-registry policy override:
+# - BOX: src/helpbox.c ApplyBoxDialoguePosition & PutBoxDialogueBoxSprites clamp to 0xC0 (192px).
+# - HELPBOX: src/helpbox.c DisplayHelpBoxObj clamps to 0xC0 (192px).
+# - TALK: src/scene.c InitTalk allocates 30 tiles (240px) per active talk line.
+# - CG: src/cgtext.c renders inside the 30-tile (240px) GBA screen viewport
+#   (EventText_StartCgTextMsg additionally fixes width=0x14 = 160px on its requirement).
+# - TEXT: default 30-tile (240px) viewport when no explicit allocation width is set.
+_RENDERER_NATIVE_MAX_PIXELS: Mapping[TextRenderer, int] = {
+    TextRenderer.BOX: 192,
+    TextRenderer.HELPBOX: 192,
+    TextRenderer.TALK: 240,
+    TextRenderer.CG: 240,
+    TextRenderer.TEXT: 240,
+}
+
+
+def _effective_requirement_max_pixels(
+    item: "RendererRequirement", context: "WidthContext"
+) -> int:
+    """Bound registry width policy by the requirement's and renderer's native capacity."""
+    native_cap = _RENDERER_NATIVE_MAX_PIXELS.get(item.renderer)
+    if item.max_pixels is not None:
+        limit = item.max_pixels
+        if native_cap is not None and item.renderer in (
+            TextRenderer.BOX,
+            TextRenderer.HELPBOX,
+            TextRenderer.TALK,
+            TextRenderer.CG,
+        ):
+            limit = min(limit, native_cap)
+        elif item.renderer == TextRenderer.TEXT:
+            limit = min(limit, _TEXT_CURSOR_MAX)
+        return limit
+    limit = context.max_pixels
+    if native_cap is not None:
+        limit = min(limit, native_cap)
+    return limit
+
 
 @dataclass(frozen=True)
 class RendererRequirement:
@@ -2202,6 +2241,163 @@ def validate_token_widths(
     }
 
 
+def _measure_box_dialogue_page_height(
+    tokens: Sequence[StreamToken], start_idx: int
+) -> int:
+    """Mirror src/helpbox.c:GetBoxDialogueSize height output (hOut) for one page."""
+    h = 16
+    max_h = 0
+    for tok in tokens[start_idx:]:
+        if tok.kind == "end":
+            break
+        if tok.kind == "control" and tok.control is not None:
+            ctrl = tok.control
+            if ctrl in (0x00, 0x12, 0x13, 0x14):
+                break
+            if ctrl == 0x01:  # [NL]
+                h += 16
+            elif ctrl in (0x02, 0x03):  # [NL2], [A]
+                if max_h < h:
+                    max_h = h
+                h = 0
+    if max_h < h:
+        max_h = h
+    return max_h
+
+
+def _validate_box_dialogue_rows(
+    tokens: Sequence[StreamToken],
+    *,
+    max_rows: int,
+    source_name: str,
+) -> None:
+    """Validate BoxDialogue initialized-row capacity and page/scroll transitions (src/helpbox.c).
+
+    InitBoxDialogue initializes gBoxDialogueConf.texts[0..max_rows-1]:
+      - 3 rows for ordinary StartBoxDialogue/StartBoxDialogueExt and event modes 4/5
+      - 5 rows for yellow tutorial boxes (config & 0x10 and not config & 0x20, event mode 3)
+      - (config >> 8) rows when (config & 1) != 0 (bounded by the 5-slot texts[] array)
+    DrawBoxDialogueText measures hInner via GetBoxDialogueSize and StartBoxDialogueDrawText
+    sets proc->unk_55 = min(5, max(0, hInner // 16)). BoxDialogueInterpreter_Main scrolls on
+    [NL] only when unk_55 == current_line + 1; otherwise current_line++ advances into the next
+    texts[] slot. [NL2] (0x02) consumes an optional [NL] and clears/scrolls current_line to 0
+    without changing unk_55. [0x12..0x14] consume an optional [NL], clear texts[0..2] (or [0..4]),
+    reset current_line = 0, and recompute unk_55 via GetBoxDialogueSize -> u8 unk_57 -> ResizeBox.
+    """
+    if max_rows < 0 or max_rows > 5:
+        raise TextWidthContractError(
+            f"{source_name}: BoxDialogue initialized row capacity {max_rows} is outside "
+            "valid 5-slot gBoxDialogueConf.texts range 0..5"
+        )
+
+    def _start_page(start_idx: int, *, is_resize: bool) -> int:
+        page_h = _measure_box_dialogue_page_height(tokens, start_idx)
+        if is_resize and page_h > 255:
+            raise TextWidthContractError(
+                f"{source_name}: resized BoxDialogue page height {page_h}px overflows u8 unk_57"
+            )
+        unk_55 = min(5, max(0, page_h // 16))
+        if unk_55 > max_rows:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue page requires {unk_55} text rows "
+                f"(height {page_h}px), exceeding {max_rows}-row initialized capacity"
+            )
+        return unk_55
+
+    unk_55 = _start_page(0, is_resize=False)
+    current_line = 0
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        tok = tokens[idx]
+        if tok.kind == "end":
+            break
+        if tok.kind == "control" and tok.control is not None:
+            ctrl = tok.control
+            if ctrl == 0x00:  # [X]
+                break
+            if ctrl in (0x12, 0x13, 0x14):  # [NormalPrint] / [FastPrint] / [CloseSpeechFast]
+                if max_rows < 3:
+                    # BoxDialogue_ClearTextLines unconditionally clears texts[0..2].
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} clears texts[0..2], "
+                        f"exceeding {max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                current_line = 0
+                unk_55 = _start_page(idx, is_resize=True)
+                continue
+            if ctrl == 0x01:  # [NL]
+                if unk_55 == current_line + 1:
+                    if current_line >= max_rows or unk_55 > max_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue scroll touches row "
+                            f"{max(current_line + 1, unk_55)}, exceeding "
+                            f"{max_rows}-row initialized capacity"
+                        )
+                else:
+                    current_line += 1
+                    if current_line >= max_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue advances to row {current_line + 1} "
+                            f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+                        )
+                idx += 1
+                continue
+            if ctrl == 0x02:  # [NL2]
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                if idx >= count or tokens[idx].kind == "end" or (
+                    tokens[idx].kind == "control" and tokens[idx].control == 0x00
+                ):
+                    break
+                if current_line >= max_rows or unk_55 > max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue [2NL] page clear touches row "
+                        f"{max(current_line + 1, unk_55)}, exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+                current_line = 0
+                continue
+            if ctrl in (0x03, 0x18, 0x19):  # [A], [Yes], [No]
+                if current_line >= max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} uses row "
+                        f"{current_line + 1} (texts[{current_line}]), exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                continue
+            if ctrl in (0x04, 0x05, 0x06, 0x07):  # pause controls
+                idx += 1
+                continue
+            if current_line >= max_rows:
+                raise TextWidthContractError(
+                    f"{source_name}: BoxDialogue renders on row {current_line + 1} "
+                    f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+                )
+            idx += 1
+            continue
+        if tok.kind == "extended":
+            if _is_substitution_token(tok) and current_line >= max_rows:
+                raise TextWidthContractError(
+                    f"{source_name}: BoxDialogue substitution renders on row "
+                    f"{current_line + 1} (texts[{current_line}]), exceeding "
+                    f"{max_rows}-row initialized capacity"
+                )
+            idx += 1
+            continue
+        if current_line >= max_rows:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue renders on row {current_line + 1} "
+                f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+            )
+        idx += 1
+
+
 def validate_payload_width(
     payload: bytes,
     *,
@@ -2361,6 +2557,13 @@ def validate_payload_width(
                 )
             idx += 1
 
+    if renderer == TextRenderer.BOX and max_lines is not None:
+        _validate_box_dialogue_rows(
+            tokens,
+            max_rows=max_lines,
+            source_name=source_name,
+        )
+
     return validate_token_widths(
         tokens,
         metrics=metrics,
@@ -2368,7 +2571,7 @@ def validate_payload_width(
         source_name=source_name,
         renderer=renderer,
         substitution_bounds=substitution_bounds,
-        max_lines=max_lines,
+        max_lines=None if renderer == TextRenderer.BOX else max_lines,
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
         bytewise_ascii=bytewise_ascii,
@@ -2795,6 +2998,7 @@ def classify_targets(
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box_max_rows: Mapping[int, int] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3067,7 +3271,17 @@ def classify_targets(
                     rel_src = str(model.source_path)
             source = f"event mode {model.text_mode.value}: {model.start_kind}@{rel_src}"
             if model.text_mode.value >= 3:
-                add(target_id, registry.box_context, TextRenderer.BOX, source)
+                # src/eventscr.c:Event1B_TEXTSHOW: mode 3 (TUTORIAL_BOX) sets flags=0x10 (5 rows
+                # in InitBoxDialogue), whereas mode 4 (SOLO_BOX, flags=0) and mode 5 (BOX_TYPE5,
+                # flags=0x10|0x20) initialize only 3 rows (texts[0..2]).
+                box_rows = 5 if model.text_mode.value == 3 else 3
+                add(
+                    target_id,
+                    registry.box_context,
+                    TextRenderer.BOX,
+                    source,
+                    max_lines=box_rows,
+                )
                 add(
                     target_id,
                     registry.box_context,
@@ -3084,14 +3298,24 @@ def classify_targets(
                     measure_only=True,
                 )
             elif model.text_mode.value == 2:
-                # Event mode 2 (CG) calls EventText_StartCgTextMsg -> StartCgText with fixed boxHeight=4 (4925751650).
-                add(target_id, registry.cg_context, TextRenderer.CG, source, cg_box_height=4)
+                # Event mode 2 (CG) calls EventText_StartCgTextMsg -> StartCgText with fixed
+                # width=0x14 (160px) and boxHeight=4 (src/eventscr.c:971, 4925751650).
+                cg_event_max_px = min(registry.contexts[registry.cg_context].max_pixels, 160)
+                add(
+                    target_id,
+                    registry.cg_context,
+                    TextRenderer.CG,
+                    source,
+                    max_pixels=cg_event_max_px,
+                    cg_box_height=4,
+                )
                 add(
                     target_id,
                     registry.cg_context,
                     TextRenderer.CG_MEASURE,
                     source + " Talk-font box measurement",
                     measure_only=True,
+                    max_pixels=cg_event_max_px,
                     cg_box_height=4,
                 )
             else:
@@ -3243,16 +3467,26 @@ def classify_targets(
     )
 
     if compiled_direct_box is not None:
+        box_row_caps = compiled_direct_box_max_rows or {}
         box_items = [
-            (tid, reason)
+            (tid, reason, box_row_caps.get(tid, 3))
             for tid, reasons in compiled_direct_box.items()
             if tid in uses
             for reason in reasons
         ]
     else:
-        box_items = list(_direct_box_target_ids(repo_root, target_count).items())
-    for target_id, reason in box_items:
-        add(target_id, registry.box_context, TextRenderer.BOX, reason)
+        box_items = [
+            (tid, reason, 5 if "tutorial-box" in reason else 3)
+            for tid, reason in _direct_box_target_ids(repo_root, target_count).items()
+        ]
+    for target_id, reason, box_rows in box_items:
+        add(
+            target_id,
+            registry.box_context,
+            TextRenderer.BOX,
+            reason,
+            max_lines=box_rows,
+        )
         add(
             target_id,
             registry.box_context,
@@ -3437,6 +3671,7 @@ def apply_width_contract(
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box_max_rows: Mapping[int, int] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3486,6 +3721,7 @@ def apply_width_contract(
         compiled_direct_talk_single_line=compiled_direct_talk_single_line,
         compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
         compiled_direct_box=compiled_direct_box,
+        compiled_direct_box_max_rows=compiled_direct_box_max_rows,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
@@ -3563,9 +3799,7 @@ def apply_width_contract(
                     if item.measure_only:
                         continue
                     context = registry.contexts[item.context]
-                    req_max_pixels = (
-                        item.max_pixels if item.max_pixels is not None else context.max_pixels
-                    )
+                    req_max_pixels = _effective_requirement_max_pixels(item, context)
                     if item.renderer == TextRenderer.CG:
                         cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
                             rewritten,
@@ -3634,9 +3868,7 @@ def apply_width_contract(
         target_width = 0
         for item in requirements:
             context = registry.contexts[item.context]
-            effective_limit = (
-                item.max_pixels if item.max_pixels is not None else context.max_pixels
-            )
+            effective_limit = _effective_requirement_max_pixels(item, context)
             max_pixels = (
                 None
                 if item.measure_only or item.renderer == TextRenderer.SUBTITLE
@@ -4090,7 +4322,10 @@ def apply_width_contract(
         if compiled_choice_pairs is not None
         else (((0x843, 0x844), (0x845, 0x846)) if len(target_payloads) == 3414 else ())
     )
-    talk_limit = registry.contexts[registry.talk_context].max_pixels
+    talk_limit = min(
+        registry.contexts[registry.talk_context].max_pixels,
+        _RENDERER_NATIVE_MAX_PIXELS[TextRenderer.TALK],
+    )
     for id0, id1 in effective_choice_pairs:
         if not (0 <= id0 < len(wrapped_effective) and 0 <= id1 < len(wrapped_effective)):
             continue

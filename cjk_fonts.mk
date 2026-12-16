@@ -3,7 +3,8 @@ FEBUILDER_CLI ?= FEBuilderGBA.CLI
 CJK_BUILD_DIR ?= build/tmp/cjk-fonts
 CJK_OBSERVE_CONFIG ?= release
 CJK_OBSERVE_ABI ?= aapcs
-CJK_OBSERVE_BUILD_ROOT ?= build/expansion-modern
+CJK_OBSERVE_LOCALES ?= en,ja,zh-Hans
+CJK_OBSERVE_BUILD_ROOT ?= build/expansion-modern-locale-en-ja-zh-hans
 CJK_OBSERVE_OUTPUT_DIR := $(CJK_OBSERVE_BUILD_ROOT)/$(CJK_OBSERVE_CONFIG)/$(CJK_OBSERVE_ABI)
 CJK_COMPILE_CONTEXT ?= $(CJK_OBSERVE_OUTPUT_DIR)/selected-text-inputs.json
 CJK_OBSERVATIONS_DIR ?=
@@ -39,11 +40,18 @@ ifneq ($(strip $(CJK_USE_DEFAULT_COMPILE_CONTEXT)),)
 	@test -x tools/gbagfx/gbagfx || $(MAKE) -C tools/gbagfx
 	@test -x tools/bin2c/bin2c || $(MAKE) -C tools/bin2c
 	@test -x tools/jsonproc/jsonproc || $(MAKE) -C tools/jsonproc
+	@test -x tools/preproc/preproc || $(MAKE) -C tools/preproc
 	$(MAKE) -f Makefile expansion-modern-text-observations \
+		FE8_PROJECT=default \
+		FE8_PROJECT_PROFILE=default \
 		MODERN_CONFIG="$(CJK_OBSERVE_CONFIG)" \
 		MODERN_ABI="$(CJK_OBSERVE_ABI)" \
 		MODERN_BUILD_ROOT="$(CJK_OBSERVE_BUILD_ROOT)" \
-		EXPANSION_ENABLED_LOCALES=en
+		MODERN_ROM_SIZE=32M \
+		EXPANSION_DEFAULT_LOCALE=en \
+		EXPANSION_PSEUDO_LOCALE=0 \
+		EXPANSION_HQ_MIXER=0 \
+		EXPANSION_ENABLED_LOCALES="$(CJK_OBSERVE_LOCALES)"
 endif
 
 cjk-fonts-check: cjk-fonts-prepare-observations

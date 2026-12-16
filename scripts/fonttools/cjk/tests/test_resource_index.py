@@ -42,7 +42,10 @@ def copy_source_fixture(source, destination):
 
 
 def ensure_compile_context():
-    ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+    ctx_path = (
+        ROOT
+        / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+    )
     if not ctx_path.is_file():
         subprocess.run(
             ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
@@ -484,7 +487,10 @@ class ResourceIndexTests(unittest.TestCase):
                     "fonts/cjk/inventory.json", "graphics/fonts/cjk/manifest.json",
                 )
             }
-            ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+            ctx_path = (
+                ROOT
+                / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+            )
             if not ctx_path.is_file():
                 subprocess.run(
                     ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],

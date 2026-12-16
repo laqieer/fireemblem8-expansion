@@ -2586,6 +2586,7 @@ MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES
 .PHONY: expansion-modern-text-observations
 expansion-modern-text-observations: \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.pre.c) \
 		$(MODERN_TEXT_C_SOURCE_FILES) \
 		$(MODERN_ALL_DATA_C_SOURCES) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \

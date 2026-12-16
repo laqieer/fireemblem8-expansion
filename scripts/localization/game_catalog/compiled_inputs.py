@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 62
+OBSERVATION_SCHEMA_VERSION = 63
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -1329,6 +1329,163 @@ def _parse_cg_call_geometry(
         cg_viewport_px = 160
         cg_box_height = 4
     return cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved
+
+
+_BOX_CONFIG_CALL_RE = re.compile(r"\b(SetDialogueBoxConfig)\s*\(")
+_BOX_START_CALL_RE = re.compile(
+    r"\b(StartBoxDialogue|StartBoxDialogueExt|EventText_StartBoxDialogueMsg)\s*\("
+)
+_BOX_RETURN_RE = re.compile(r"\breturn\b")
+
+
+def _box_config_row_capacity(config: int) -> int | None:
+    """Return initialized BoxDialogue text row count (0..5) for u16 config, or None if >5."""
+    cfg = config & 0xFFFF
+    if (cfg & 1) == 0:
+        if (cfg & 0x10) and not (cfg & 0x20):
+            return 5
+        return 3
+    rows = cfg >> 8
+    if rows > 5:
+        return None
+    return rows
+
+
+def _parse_box_call_row_capacity(
+    func_name: str,
+    raw_args: Sequence[str],
+    call_pos: int,
+    call_enclosing: tuple[tuple[int, int], ...],
+    masked_block: str,
+    box_config_calls: Sequence[
+        tuple[int, tuple[tuple[int, int], ...], str, list[int] | None]
+    ],
+    box_start_positions: Sequence[tuple[int, tuple[tuple[int, int], ...]]],
+    box_return_positions: Sequence[tuple[int, tuple[tuple[int, int], ...]]],
+    eval_finite_int_expr: Any,
+) -> tuple[int | None, str | None]:
+    """Return (max_rows, unresolved) for BoxDialogue consumers (src/helpbox.c:InitBoxDialogue)."""
+
+    def _caps_for_values(
+        vals: Sequence[int] | None, expr_text: str, *, allow_event_center_bit: bool = False
+    ) -> tuple[list[int] | None, str | None]:
+        if not vals:
+            return None, expr_text or "<missing config>"
+        caps: list[int] = []
+        for raw_v in vals:
+            candidates = [raw_v]
+            if allow_event_center_bit and (raw_v & 1):
+                candidates.append(raw_v | 0x0100)
+            for cand in candidates:
+                cap = _box_config_row_capacity(cand)
+                if cap is None:
+                    return None, (
+                        f"{expr_text} (exceeds 5-slot gBoxDialogueConf.texts capacity)"
+                    )
+                caps.append(cap)
+        return caps, None
+
+    if func_name == "EventText_StartBoxDialogueMsg":
+        if len(raw_args) > 2:
+            flags_expr = raw_args[2].strip()
+            flags_vals = eval_finite_int_expr(flags_expr, use_pos=call_pos)
+            caps, unres = _caps_for_values(
+                flags_vals, flags_expr, allow_event_center_bit=True
+            )
+            if unres is not None or caps is None:
+                return None, unres
+        else:
+            caps = [3]
+    else:
+        # StartBoxDialogue and StartBoxDialogueExt reset gBoxDialogueConf.unk_42 = 0 (3 rows);
+        # StartBoxDialogueDrawText uses the active BoxDialogueConf (default 3 rows).
+        caps = [3]
+
+    if not box_config_calls:
+        return min(caps), None
+
+    if func_name == "StartBoxDialogueDrawText":
+        # DrawText runs after InitBoxDialogue, so inspect any prior SetDialogueBoxConfig in caller.
+        prior_caps = list(caps)
+        for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
+            if cfg_pos >= call_pos:
+                break
+            if cfg_scopes == call_enclosing or (
+                len(cfg_scopes) < len(call_enclosing)
+                and call_enclosing[: len(cfg_scopes)] == cfg_scopes
+            ):
+                new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
+                if unres is not None or new_caps is None:
+                    return None, unres
+                prior_caps = new_caps
+            elif (
+                len(cfg_scopes) > len(call_enclosing)
+                and cfg_scopes[: len(call_enclosing)] == call_enclosing
+            ):
+                new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
+                if unres is not None or new_caps is None:
+                    return None, unres
+                prior_caps.extend(new_caps)
+        return min(prior_caps), None
+
+    # StartBoxDialogue / StartBoxDialogueExt / EventText_StartBoxDialogueMsg start
+    # gProcScr_BoxDialogue with PROC_SLEEP(0), so a following SetDialogueBoxConfig() before
+    # returning (as in EventText_StartBoxDialogueMsg itself) sets the config used by InitBoxDialogue.
+    for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
+        if cfg_pos <= call_pos:
+            continue
+        is_same_or_inner = (
+            len(cfg_scopes) >= len(call_enclosing)
+            and cfg_scopes[: len(call_enclosing)] == call_enclosing
+        )
+        is_outer_continuation = (
+            len(cfg_scopes) < len(call_enclosing)
+            and call_enclosing[: len(cfg_scopes)] == cfg_scopes
+        )
+        if not (is_same_or_inner or is_outer_continuation):
+            continue
+        # Stop if an intervening unconditional return or new BoxDialogue start breaks reachability.
+        blocked = False
+        for r_pos, r_scopes in box_return_positions:
+            if call_pos < r_pos < cfg_pos and (
+                r_scopes == call_enclosing
+                or (
+                    len(r_scopes) < len(call_enclosing)
+                    and call_enclosing[: len(r_scopes)] == r_scopes
+                )
+            ):
+                blocked = True
+                break
+        if blocked:
+            continue
+        for s_pos, s_scopes in box_start_positions:
+            if call_pos < s_pos < cfg_pos and (
+                s_scopes == call_enclosing
+                or (
+                    len(s_scopes) < len(call_enclosing)
+                    and call_enclosing[: len(s_scopes)] == s_scopes
+                )
+                or (
+                    len(s_scopes) <= len(cfg_scopes)
+                    and cfg_scopes[: len(s_scopes)] == s_scopes
+                )
+            ):
+                blocked = True
+                break
+        if blocked:
+            continue
+        new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
+        if unres is not None or new_caps is None:
+            return None, unres
+        unbraced_cond = bool(
+            re.search(r"\b(?:if|else|while|for)\b[^;{}]*$", masked_block[call_pos:cfg_pos])
+        )
+        if (cfg_scopes == call_enclosing or is_outer_continuation) and not unbraced_cond:
+            caps = list(new_caps)
+        else:
+            caps.extend(new_caps)
+
+    return min(caps), None
 
 
 def _is_proccmd_array_type(dies: Mapping[int, dict[str, Any]], type_off: int) -> bool:
@@ -13341,6 +13498,8 @@ def _parse_tree_original(
         def _eval_finite_int_expr(
             raw_expr: str,
             outer_casts: Sequence[Sequence[Any]] = (),
+            *,
+            use_pos: int | None = None,
         ) -> list[int] | None:
             op, l_casts, unres = _strip_tree_casts_checked(
                 raw_expr,
@@ -13352,13 +13511,30 @@ def _parse_tree_original(
             all_c = list(outer_casts) + l_casts
             tern = _split_top_level_ternary(op)
             if tern is not None:
-                lhs_vals = _eval_finite_int_expr(tern[0], all_c)
-                rhs_vals = _eval_finite_int_expr(tern[1], all_c)
+                lhs_vals = _eval_finite_int_expr(tern[0], all_c, use_pos=use_pos)
+                rhs_vals = _eval_finite_int_expr(tern[1], all_c, use_pos=use_pos)
                 if lhs_vals is None or rhs_vals is None:
                     return None
                 return lhs_vals + [v for v in rhs_vals if v not in lhs_vals]
             if _INT_LITERAL_RE.fullmatch(op):
                 return [_apply_c_int_casts(int(op, 0), all_c)]
+            if (
+                use_pos is not None
+                and re.fullmatch(r"[A-Za-z_]\w*", op)
+                and op in ident_decl_scopes
+            ):
+                vkey = _resolve_ident_key(use_pos, op)
+                if vkey is not None:
+                    r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(
+                        vkey, use_pos
+                    )
+                    if r_consts and not r_tbls and not r_mut and not r_unres and not r_taint:
+                        out_vals: list[int] = []
+                        for cv in r_consts:
+                            ev = _apply_c_int_casts(cv, all_c)
+                            if ev not in out_vals:
+                                out_vals.append(ev)
+                        return out_vals
             return None
 
         # Per-function CG proc lifecycle summary (src/cgtext.c:610-628, 4936580916):
@@ -14485,6 +14661,48 @@ def _parse_tree_original(
         #    so quoted string literals never match as calls and excluding member-qualified or
         #    lexically shadowed callbacks), binding each array operand, integer cast conversion,
         #    and sentinel guard to its exact lexical declaration.
+        box_config_calls: list[
+            tuple[int, tuple[tuple[int, int], ...], str, list[int] | None]
+        ] = []
+        box_start_positions: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+        box_return_positions: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+        if "SetDialogueBoxConfig" in masked_block:
+            for cfg_m, cfg_open, cfg_close in _iter_engine_call_matches(
+                _BOX_CONFIG_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                cfg_parts = _split_top_level(block[cfg_open + 1 : cfg_close], ",")
+                raw_cfg_arg = cfg_parts[0].strip() if cfg_parts else ""
+                cfg_vals = (
+                    _eval_finite_int_expr(raw_cfg_arg, use_pos=cfg_m.start())
+                    if raw_cfg_arg
+                    else None
+                )
+                box_config_calls.append(
+                    (
+                        cfg_m.start(),
+                        _enclosing_scopes(scopes, cfg_m.start()),
+                        raw_cfg_arg,
+                        cfg_vals,
+                    )
+                )
+            if box_config_calls:
+                for st_m, _so, _sc in _iter_engine_call_matches(
+                    _BOX_START_CALL_RE,
+                    block,
+                    masked_block,
+                    is_shadowed=_is_callee_shadowed,
+                ):
+                    box_start_positions.append(
+                        (st_m.start(), _enclosing_scopes(scopes, st_m.start()))
+                    )
+                for ret_m in _BOX_RETURN_RE.finditer(masked_block):
+                    box_return_positions.append(
+                        (ret_m.start(), _enclosing_scopes(scopes, ret_m.start()))
+                    )
+
         for match, open_idx, close_idx in _iter_engine_call_matches(
             _CALL_NAME_RE,
             block,
@@ -14506,21 +14724,40 @@ def _parse_tree_original(
             cg_auto_size: bool = False
             cg_box_height: int | None = None
             cg_call_context: dict[str, Any] | None = None
+            box_max_rows: int | None = None
+            box_config_unresolved: str | None = None
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             call_pos = match.start()
+            call_enclosing = _enclosing_scopes(scopes, call_pos)
             if func_name in ("StartCgText", "EventText_StartCgTextMsg"):
                 cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved = (
                     _parse_cg_call_geometry(func_name, raw_args, _eval_finite_int_expr)
                 )
                 cg_call_context = _cg_context_at(call_pos, self_site_pos=call_pos)
+            elif func_name in (
+                "StartBoxDialogue",
+                "StartBoxDialogueExt",
+                "EventText_StartBoxDialogueMsg",
+                "StartBoxDialogueDrawText",
+            ):
+                box_max_rows, box_config_unresolved = _parse_box_call_row_capacity(
+                    func_name,
+                    raw_args,
+                    call_pos,
+                    call_enclosing,
+                    masked_block,
+                    box_config_calls,
+                    box_start_positions,
+                    box_return_positions,
+                    _eval_finite_int_expr,
+                )
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
                     helpbox_items = [v & 0xFFFF for v in item_vals]
                 else:
                     helpbox_item_unresolved = raw_args[0].strip()
-            call_enclosing = _enclosing_scopes(scopes, call_pos)
             enclosing_renderers: list[list[Any]] = []
             if func_name in (
                 "GetStringFromIndex",
@@ -14828,6 +15065,10 @@ def _parse_tree_original(
                         entry["cg_auto_size"] = True
                     if cg_box_height is not None and "cg_box_height" not in entry:
                         entry["cg_box_height"] = cg_box_height
+                if box_max_rows is not None and "box_max_rows" not in entry:
+                    entry["box_max_rows"] = box_max_rows
+                if box_config_unresolved is not None and "box_config_unresolved" not in entry:
+                    entry["box_config_unresolved"] = box_config_unresolved
 
             def _inspect_operand(
                 arg_index: int,
@@ -20405,6 +20646,7 @@ def extract_renderer_observations(
     direct_talk_single_line_widths: dict[int, int] = {}
     choice_entry_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
+    direct_box_max_rows: dict[int, int] = {}
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
@@ -20431,6 +20673,8 @@ def extract_renderer_observations(
         cg_auto_size: bool = False,
         cg_box_height: int | None = None,
         cg_context: Mapping[str, Any] | None = None,
+        box_max_rows: int | None = None,
+        box_config_unresolved: str | None = None,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -20694,6 +20938,18 @@ def extract_renderer_observations(
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "box":
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if box_config_unresolved:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} has unresolved or invalid "
+                    f"BoxDialogue config expression {box_config_unresolved!r}"
+                )
+            eff_box_rows = 3 if box_max_rows is None else int(box_max_rows)
+            prev_box_rows = direct_box_max_rows.get(tid)
+            direct_box_max_rows[tid] = (
+                eff_box_rows
+                if prev_box_rows is None
+                else min(prev_box_rows, eff_box_rows)
+            )
         elif family == "helpbox":
             direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
             if helpbox_item_unresolved:
@@ -21027,6 +21283,8 @@ def extract_renderer_observations(
                 cg_auto_size=bool(call.get("cg_auto_size", False)),
                 cg_box_height=call.get("cg_box_height"),
                 cg_context=call.get("cg_context"),
+                box_max_rows=call.get("box_max_rows"),
+                box_config_unresolved=call.get("box_config_unresolved"),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -21112,6 +21370,8 @@ def extract_renderer_observations(
                         cg_auto_size=bool(ref.get("cg_auto_size", False)),
                         cg_box_height=ref.get("cg_box_height"),
                         cg_context=ref.get("cg_context"),
+                        box_max_rows=ref.get("box_max_rows"),
+                        box_config_unresolved=ref.get("box_config_unresolved"),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -21177,6 +21437,8 @@ def extract_renderer_observations(
                         cg_auto_size=bool(gref.get("cg_auto_size", False)),
                         cg_box_height=gref.get("cg_box_height"),
                         cg_context=gref.get("cg_context"),
+                        box_max_rows=gref.get("box_max_rows"),
+                        box_config_unresolved=gref.get("box_config_unresolved"),
                         helpbox_item=gref.get("helpbox_item"),
                         helpbox_items=gref.get("helpbox_items"),
                         helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
@@ -21327,8 +21589,15 @@ def extract_renderer_observations(
             direct_single_line_system.setdefault(tid, set()).add(reason)
         elif tmode >= 3:
             direct_box.setdefault(tid, set()).add(reason)
+            sc_box_rows = 5 if tmode == int(EventTextMode.TUTORIAL_BOX) else 3
+            prev_br = direct_box_max_rows.get(tid)
+            direct_box_max_rows[tid] = (
+                sc_box_rows if prev_br is None else min(prev_br, sc_box_rows)
+            )
         elif tmode == int(EventTextMode.CG):
             direct_cg.setdefault(tid, set()).add(reason)
+            prev_w = direct_cg_widths.get(tid)
+            direct_cg_widths[tid] = 160 if prev_w is None else min(prev_w, 160)
             prev_h = direct_cg_heights.get(tid)
             direct_cg_heights[tid] = 4 if prev_h is None else min(prev_h, 4)
             if global_escaped_cg_geoms:
@@ -21496,6 +21765,7 @@ def extract_renderer_observations(
         "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
+        "direct_box_max_rows": dict(sorted(direct_box_max_rows.items())),
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
         "direct_cg_widths": dict(sorted(direct_cg_widths.items())),

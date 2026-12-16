@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -263,7 +264,10 @@ class CjkFontTests(unittest.TestCase):
                 self.assertTrue({"售", "周"} <= talk)
 
     def test_inventory_regeneration_is_byte_identical(self):
-        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        ctx_path = (
+            ROOT
+            / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+        )
         if not ctx_path.is_file():
             subprocess.run(
                 ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
@@ -311,7 +315,11 @@ class CjkFontTests(unittest.TestCase):
             plans[target] = plan
             self.assertIn("expansion-modern-text-observations", plan, target)
             self.assertIn("--compile-context", plan, target)
-            self.assertIn("EXPANSION_ENABLED_LOCALES=en", plan, target)
+            self.assertIn("FE8_PROJECT=default", plan, target)
+            self.assertIn("FE8_PROJECT_PROFILE=default", plan, target)
+            self.assertIn("MODERN_ROM_SIZE=32M", plan, target)
+            self.assertIn('EXPANSION_ENABLED_LOCALES="en,ja,zh-Hans"', plan, target)
+            self.assertNotIn("EXPANSION_ENABLED_LOCALES=en\n", plan, target)
             self.assertNotIn("game_localization_catalog", plan, target)
 
         default_plan = subprocess.run(
@@ -535,7 +543,10 @@ class CjkFontTests(unittest.TestCase):
         from scripts.fonttools.cjk.resource_index import ENVELOPE_KIND
         from scripts.localization.game_catalog import build as catalog
 
-        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        ctx_path = (
+            ROOT
+            / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+        )
         if not ctx_path.is_file():
             subprocess.run(
                 ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
@@ -672,7 +683,10 @@ class CjkFontTests(unittest.TestCase):
 
     def test_cjk_check_rejects_missing_dependent_metrics_or_final_report(self):
         """PR #531 Round-59 findings 4940282899 & 4940282958: missing reports must fail `_check`."""
-        ctx_path = ROOT / "build/expansion-modern/release/aapcs/selected-text-inputs.json"
+        ctx_path = (
+            ROOT
+            / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+        )
         if not ctx_path.is_file():
             subprocess.run(
                 ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
@@ -1037,6 +1051,190 @@ class CjkFontTests(unittest.TestCase):
             first = archive_package(package, base / "first.zip")
             second = archive_package(package, base / "second.zip")
             self.assertEqual(first, second)
+
+    def test_cjk_prepare_observations_uses_localized_font_profile_and_default_project(self):
+        """PR #531 Review 6367741677 findings 4943151005 & 4943151236:
+        cjk_fonts.mk must prepare observations under the localized font profile
+        (FE8_LOCALIZED_FONT_ENABLED=1) and explicitly select FE8_PROJECT=default
+        even when FE8_PROJECT=restoration-of-grado is set externally.
+        """
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled CJK inventory observation")
+
+        # 1. Outer FE8_PROJECT=restoration-of-grado (env var and Make CLI) must still
+        #    prepare and check the default framework context under FE8_PROJECT=default.
+        env_grado = dict(os.environ)
+        env_grado["FE8_PROJECT"] = "restoration-of-grado"
+        env_grado["FE8_PROJECT_PROFILE"] = "primary"
+        env_plan = subprocess.run(
+            ["make", "-f", "cjk_fonts.mk", "-n", "cjk-fonts-check"],
+            cwd=ROOT,
+            env=env_grado,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertIn("FE8_PROJECT=default", env_plan)
+        self.assertIn("FE8_PROJECT_PROFILE=default", env_plan)
+        self.assertIn(
+            'build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json',
+            env_plan,
+        )
+        self.assertNotIn("projects/restoration-of-grado", env_plan)
+
+        cli_plan = subprocess.run(
+            [
+                "make", "-f", "cjk_fonts.mk", "-n", "cjk-fonts-check",
+                "FE8_PROJECT=restoration-of-grado", "FE8_PROJECT_PROFILE=primary",
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertIn("FE8_PROJECT=default", cli_plan)
+        self.assertIn("FE8_PROJECT_PROFILE=default", cli_plan)
+        self.assertNotIn("projects/restoration-of-grado", cli_plan)
+
+        # Real execution under outer FE8_PROJECT=restoration-of-grado succeeds and produces
+        # a localized compile context with InitSpriteTextFont resetting to System.
+        real_check = subprocess.run(
+            ["make", "-f", "cjk_fonts.mk", "cjk-fonts-check"],
+            cwd=ROOT,
+            env=env_grado,
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        self.assertEqual(real_check.returncode, 0, real_check.stdout + real_check.stderr)
+        ctx_path = (
+            ROOT
+            / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+        )
+        ctx_doc = json.loads(ctx_path.read_text(encoding="utf-8"))
+        fontgrp_unit = next(
+            u for u in ctx_doc["units"] if u["logical_source"] == "src/fontgrp.c"
+        )
+        mask_vals = [
+            int(a.split("=", 1)[1].rstrip("uUlL"), 0)
+            for a in fontgrp_unit["compiler_argv"]
+            if a.startswith("-DFE8_EXPANSION_ENABLED_LOCALE_MASK=")
+        ]
+        self.assertEqual(mask_vals, [0x7], fontgrp_unit["compiler_argv"])
+        fontgrp_obs = json.loads(
+            (ctx_path.parent / "src/fontgrp.textobs.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            fontgrp_obs.get("font_initializer_behaviors", {}).get("InitSpriteTextFont"),
+            "system",
+        )
+
+        # 2. Prove why localized observation matters for CJK glyph atlases: a consumer calling
+        #    SetTextFontGlyphs(1); InitSpriteTextFont(...); InitSpriteText(...); Text_DrawString(...)
+        #    places its glyph in the System atlas under FE8_LOCALIZED_FONT_ENABLED=1, whereas
+        #    English-only observation assigns it to Talk-only and omits it from System!
+        from scripts.fonttools.cjk.inventory import collect_inventory
+        from scripts.localization.game_catalog.tests.test_renderer_qualification import (
+            _write_minimal_fixture,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".loc_sprite_inv_", dir=self.SCRATCH) as tmp:
+            work = Path(tmp)
+            fix = _write_minimal_fixture(
+                work / "fix",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Sprite[X]")],
+                ja_texts=["あ", "鶴"],
+            )
+            fix["zh_indexed"].write_text("#0x0000\n啊\n#0x0001\n鹤\n", encoding="utf-8")
+            font_src = work / "fontgrp_stub.c"
+            font_src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void InitSpriteTextFont(struct Font *font, void *vramDest, int c) {\n"
+                "    (void)vramDest; (void)c;\n"
+                "    SetTextFont(font);\n"
+                "#ifdef FE8_LOCALIZED_FONT_ENABLED\n"
+                "    SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM);\n"
+                "#endif\n"
+                "}\n",
+                encoding="ascii",
+            )
+            caller_src = work / "sprite_box.c"
+            caller_src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static struct Font sFont;\n"
+                "void DrawSpriteAfterTalk(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitSpriteTextFont(&sFont, (void *)0x06010000, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            overrides = {
+                "english_texts_path": fix["texts"],
+                "english_definitions_path": fix["defs"],
+                "ja_indexed_path": fix["ja_indexed"],
+                "ja_raw_path": fix["ja_raw"],
+                "zh_indexed_path": fix["zh_indexed"],
+                "zh_raw_path": fix["zh_raw"],
+                "mapping_path": fix["mapping"],
+                "target_header_path": fix["header"],
+                "authored_paths": {},
+                "ja_raw_expected_repository": None,
+                "ja_raw_expected_revision": None,
+            }
+            en_ctx = _write_context(
+                work / "en_ctx.json",
+                [
+                    _unit_dict(
+                        compiler, logical_source="src/fontgrp.c",
+                        source_path=font_src, object_path=work / "f_en.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x1u"),
+                    ),
+                    _unit_dict(
+                        compiler, logical_source="src/sprite_box.c",
+                        source_path=caller_src, object_path=work / "c_en.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x1u"),
+                    ),
+                ],
+            )
+            loc_ctx = _write_context(
+                work / "loc_ctx.json",
+                [
+                    _unit_dict(
+                        compiler, logical_source="src/fontgrp.c",
+                        source_path=font_src, object_path=work / "f_loc.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x7u"),
+                    ),
+                    _unit_dict(
+                        compiler, logical_source="src/sprite_box.c",
+                        source_path=caller_src, object_path=work / "c_loc.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x7u"),
+                    ),
+                ],
+            )
+            en_inv = collect_inventory(
+                ROOT, compile_context_path=en_ctx, observations_dir=work / "obs_en",
+                catalog_overrides=overrides,
+            )
+            loc_inv = collect_inventory(
+                ROOT, compile_context_path=loc_ctx, observations_dir=work / "obs_loc",
+                catalog_overrides=overrides,
+            )
+            # English-only misses System glyph '鶴'/'鹤'; localized profile includes it in System!
+            self.assertNotIn(ord("鶴"), set(en_inv["locale_glyphs"]["ja"]["system"]))
+            self.assertNotIn(ord("鹤"), set(en_inv["locale_glyphs"]["zh-Hans"]["system"]))
+            self.assertIn(ord("鶴"), set(loc_inv["locale_glyphs"]["ja"]["system"]))
+            self.assertIn(ord("鹤"), set(loc_inv["locale_glyphs"]["zh-Hans"]["system"]))
 
 
 if __name__ == "__main__":

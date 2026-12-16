@@ -10060,6 +10060,174 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_single_loc["direct_system_widths"].get(1), 16)
             self.assertNotIn(1, robs_single_loc["direct_talk_single_line"])
 
+    def test_review_6367741677_compiled_box_config_row_capacity(self):
+        """PR #531 Review 6367741677 finding 4943151112: compiled BoxDialogue consumers carry
+        selected initialized-row capacities from StartBoxDialogue/SetDialogueBoxConfig/
+        EventText_StartBoxDialogueMsg and fail closed on invalid/unresolved configs.
+        """
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled BoxDialogue observation")
+
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_cfg.c"
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "extern void EventText_StartBoxDialogueMsg(void *proc, u16 stringIndex, u32 flags);\n"
+                "extern void StartBoxDialogueExt(int x, int y, int msgId, u16 *vram, int pal, ProcPtr p);\n"
+                "void Box3Rows(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "}\n"
+                "void Box5Rows(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void Box2Rows(void) {\n"
+                "    StartBoxDialogueExt(0, 0, 3, 0, 0, 0);\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void BoxEv5Rows(void *p) {\n"
+                "    EventText_StartBoxDialogueMsg(p, 4, 0x0010);\n"
+                "}\n"
+                "void BoxEv3Rows(void *p) {\n"
+                "    EventText_StartBoxDialogueMsg(p, 5, 0x0030);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cfg.c",
+                        source_path=src,
+                        object_path=work / "box_cfg.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 3, 2: 5, 3: 2, 4: 5, 5: 3},
+            )
+
+            def _apply_boxes(payloads, *, locale="en", rewrite=False):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=payloads,
+                    fallback_payloads=(b"\x00",) * 6,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=rewrite,
+                    native_english=(locale == "en"),
+                )
+
+            ok_payloads = (
+                b"\x00",
+                b"A\x01B\x01C\x00",           # msg 1: 3 rows <= 3
+                b"A\x01B\x01C\x01D\x01E\x00",  # msg 2: 5 rows <= 5
+                b"A\x01B\x00",                 # msg 3: 2 rows <= 2
+                b"A\x01B\x01C\x01D\x00",       # msg 4: 4 rows <= 5
+                b"A\x01B\x01C\x00",           # msg 5: 3 rows <= 3
+            )
+            _apply_boxes(ok_payloads)
+
+            # msg 1 (ordinary StartBoxDialogue, 3 rows) rejects 4-row payload.
+            bad_1 = list(ok_payloads)
+            bad_1[1] = b"A\x01A\x01A\x01A\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*exceeding 3-row initialized capacity"):
+                _apply_boxes(tuple(bad_1))
+
+            # msg 3 (SetDialogueBoxConfig(0x0201), 2 rows) rejects 3-row payload.
+            bad_3 = list(ok_payloads)
+            bad_3[3] = b"A\x01B\x01C\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*exceeding 2-row initialized capacity"):
+                _apply_boxes(tuple(bad_3))
+
+            # msg 5 (EventText_StartBoxDialogueMsg(..., 0x30), 3 rows) rejects 4-row payload.
+            bad_5 = list(ok_payloads)
+            bad_5[5] = b"A\x01B\x01C\x01D\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0005.*exceeding 3-row initialized capacity"):
+                _apply_boxes(tuple(bad_5))
+
+            # Negative controls: >5 rows (0x0601) and dynamic config fail closed!
+            for bad_name, bad_c in (
+                (
+                    "oob6",
+                    "void Bad6(void) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(0x0601); }\n",
+                ),
+                (
+                    "dyn",
+                    "void BadDyn(u16 c) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(c); }\n",
+                ),
+            ):
+                with self.subTest(bad_config=bad_name):
+                    bsrc = work / f"bad_{bad_name}.c"
+                    bsrc.write_text(
+                        '#include "global.h"\n#include "helpbox.h"\n' + bad_c,
+                        encoding="ascii",
+                    )
+                    bctx = _write_context(
+                        work / f"bad_{bad_name}.json",
+                        [
+                            _unit_dict(
+                                compiler,
+                                logical_source=f"src/bad_{bad_name}.c",
+                                source_path=bsrc,
+                                object_path=work / f"bad_{bad_name}.o",
+                                extra_flags=("-O0", "-g2"),
+                            )
+                        ],
+                    )
+                    with self.assertRaisesRegex(
+                        CompiledInputError, r"unresolved or invalid BoxDialogue config"
+                    ):
+                        validate_compiled_references(
+                            bctx, target_count=3, return_renderer_observations=True
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,9 +52,9 @@ For an explicitly selected index in an owned checkout or fixture:
 make -f cjk_fonts.mk cjk-fonts-prepare-observations
 python3 -m scripts.fonttools.cjk --root OWNED_ROOT repack-index --index fehrr --format packed
 python3 -m scripts.fonttools.cjk --root OWNED_ROOT repack-index --index runtime-usage --format packed \
-    --compile-context build/expansion-modern/release/aapcs/selected-text-inputs.json
+    --compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json
 python3 -m scripts.fonttools.cjk --root OWNED_ROOT check \
-    --compile-context build/expansion-modern/release/aapcs/selected-text-inputs.json
+    --compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json
 ```
 
 Use `--format plain` to reverse the conversion. The operation validates the
@@ -405,7 +405,7 @@ make -f cjk_fonts.mk cjk-fonts-generate-inventory
 make -f cjk_fonts.mk cjk-fonts-check
 ```
 
-(Or invoke the CLI directly with `--compile-context build/expansion-modern/release/aapcs/selected-text-inputs.json` after `make -f cjk_fonts.mk cjk-fonts-prepare-observations`.)
+(Or invoke the CLI directly with `--compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json` after `make -f cjk_fonts.mk cjk-fonts-prepare-observations`.)
 
 If catalog/source provenance changes but the regenerated CJK corpora remain
 byte-identical to the committed FEBuilder oracle, refresh only the compact

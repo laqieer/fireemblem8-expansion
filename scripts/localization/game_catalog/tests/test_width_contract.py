@@ -1102,6 +1102,314 @@ class WidthContractTests(unittest.TestCase):
                 substitution_bounds=bounds_no_81,
             )
 
+    def test_box_dialogue_row_capacity_and_page_scroll_transitions(self):
+        """PR #531 Review 6367741677 finding 4943151112: BOX enforces initialized-row capacity
+        and page/scroll transitions both directly and after generated wrapping.
+        """
+        from scripts.localization.game_catalog.control_streams import (
+            EventContinuationModel,
+            EventTextMode,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            WidthMetrics,
+            apply_width_contract,
+        )
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        metrics = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_w,
+            cjk_widths={},
+            native_english=False,
+        )
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+        }
+        registry = load_width_registry()
+
+        # Direct validator checks for 3-row ordinary StartBoxDialogue capacity.
+        # 1. 3 rows pass; 4 rows without page clear (`A[NL]A[NL]A[NL]A[X]`) and trailing [NL] fail!
+        validate_payload_width(
+            b"A\x01A\x01A\x00",
+            metrics=metrics,
+            max_pixels=192,
+            max_lines=3,
+            source_name="box-3-rows",
+            renderer=TextRenderer.BOX,
+        )
+        for bad_label, bad_payload in (
+            ("4-rows", b"A\x01A\x01A\x01A\x00"),
+            ("trailing-nl-4th-row", b"A\x01B\x01C\x01\x00"),
+            ("after-a-4-nls", b"A\x03\x01B\x01C\x01D\x01E\x00"),
+            ("resize-4-rows", b"A\x01B\x01C\x14\x01D\x01E\x01F\x01G\x00"),
+        ):
+            with self.subTest(bad_case=bad_label):
+                with self.assertRaisesRegex(TextWidthContractError, r"exceeding 3-row initialized capacity"):
+                    validate_payload_width(
+                        bad_payload,
+                        metrics=metrics,
+                        max_pixels=192,
+                        max_lines=3,
+                        source_name=f"box-{bad_label}",
+                        renderer=TextRenderer.BOX,
+                    )
+
+        # 2. Valid page/scroll transitions on a 3-row box pass:
+        #    - [A][NL] scrolls once unk_55 == current_line + 1
+        #    - [2NL][NL] clears/scrolls back to row 0
+        #    - [CloseSpeechFast] (0x14) clears and resizes to <= 3 rows
+        for ok_label, ok_payload in (
+            ("scroll-after-a", b"A\x01B\x01C\x03\x01D\x01E\x00"),
+            ("page-clear-2nl", b"A\x01B\x01C\x03\x02\x01D\x01E\x01F\x00"),
+            ("resize-3-rows", b"A\x01B\x14\x01C\x01D\x01E\x00"),
+        ):
+            with self.subTest(ok_case=ok_label):
+                validate_payload_width(
+                    ok_payload,
+                    metrics=metrics,
+                    max_pixels=192,
+                    max_lines=3,
+                    source_name=f"box-{ok_label}",
+                    renderer=TextRenderer.BOX,
+                )
+
+        # 3. 2-row custom config rejects 3 rows and rejects [CloseSpeechFast] (clears texts[0..2]).
+        validate_payload_width(
+            b"A\x01B\x03\x01C\x00",
+            metrics=metrics,
+            max_pixels=192,
+            max_lines=2,
+            source_name="box-2-row-scroll",
+            renderer=TextRenderer.BOX,
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"exceeding 2-row initialized capacity"):
+            validate_payload_width(
+                b"A\x01B\x01C\x00",
+                metrics=metrics,
+                max_pixels=192,
+                max_lines=2,
+                source_name="box-2-row-over",
+                renderer=TextRenderer.BOX,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"clears texts\[0\.\.2\]"):
+            validate_payload_width(
+                b"A\x14B\x00",
+                metrics=metrics,
+                max_pixels=192,
+                max_lines=2,
+                source_name="box-2-row-resize",
+                renderer=TextRenderer.BOX,
+            )
+
+        # 4. End-to-end apply_width_contract:
+        #    - ordinary direct StartBoxDialogue rejects A[NL]A[NL]A[NL]A[X]
+        #    - generated wrapping introducing a 4th row on a 3-row box is rejected after wrapping
+        #    - event mode 3 (TUTORIAL_BOX) allows 5 rows (and 6 scrolling rows), while modes 4/5 cap at 3
+        def _run_box(
+            payload: bytes,
+            *,
+            locale: str = "en",
+            rewrite: bool = False,
+            models=None,
+            direct_box=None,
+            direct_box_max_rows=None,
+        ):
+            return apply_width_contract(
+                repo_root=ROOT,
+                locale=locale,
+                target_payloads=(b"\x00", payload),
+                fallback_payloads=(b"\x00", b"ok\x00"),
+                registry=registry,
+                compiled_models=models if models is not None else {},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box=direct_box if direct_box is not None else {},
+                compiled_direct_box_max_rows=direct_box_max_rows,
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_fonts,
+                rewrite=rewrite,
+                native_english=(locale == "en"),
+            )
+
+        with self.assertRaisesRegex(TextWidthContractError, r"exceeding 3-row initialized capacity"):
+            _run_box(
+                b"A\x01A\x01A\x01A\x00",
+                direct_box={1: ("StartBoxDialogue consumer in test.c",)},
+            )
+        # 3 authored lines where line 3 is 21 * 12px = 252px > 192px -> wraps to 4 rows -> rejected!
+        wrapped_4th_row = ("あ\x01あ\x01" + ("あ" * 21) + "\x00").encode("utf-8")
+        with self.assertRaisesRegex(TextWidthContractError, r"exceeding 3-row initialized capacity"):
+            _run_box(
+                wrapped_4th_row,
+                locale="ja",
+                rewrite=True,
+                direct_box={1: ("StartBoxDialogue consumer in test.c",)},
+            )
+        # Same wrapped 4-row payload PASSES under event mode 3 (TUTORIAL_BOX = 5 rows)!
+        mode3_model = EventContinuationModel(
+            target_id=1,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.TUTORIAL_BOX,
+        )
+        _run_box(wrapped_4th_row, locale="ja", rewrite=True, models={1: (mode3_model,)})
+        # Mode 3 also admits 6 scrolling rows (unk_55 clamps to 5 == initialized 5 rows)!
+        _run_box(b"A\x01B\x01C\x01D\x01E\x01F\x00", models={1: (mode3_model,)})
+        # Modes 4 (SOLO_BOX) and 5 (BOX_TYPE5) only initialize 3 rows and reject 4 rows!
+        for mode_enum in (EventTextMode.SOLO_BOX, EventTextMode.BOX_TYPE5):
+            with self.subTest(event_mode=mode_enum.name):
+                m_3row = EventContinuationModel(
+                    target_id=1,
+                    start_kind="TEXTSHOW",
+                    continuation_count=0,
+                    source_path="test_ev.h",
+                    text_mode=mode_enum,
+                )
+                with self.assertRaisesRegex(
+                    TextWidthContractError, r"exceeding 3-row initialized capacity"
+                ):
+                    _run_box(b"A\x01A\x01A\x01A\x00", models={1: (m_3row,)})
+
+    def test_width_registry_override_bounded_by_native_renderer_capacity(self):
+        """PR #531 Review 6367741677 finding 4943151177: a project game-width-registry override
+        raising BOX/HELPBOX/CG limits above native renderer hard caps (192px/160px) cannot widen
+        wrapping or final validation past the renderer's native frame capacity.
+        """
+        import json
+        import tempfile
+        from scripts.localization.game_catalog.control_streams import (
+            EventContinuationModel,
+            EventTextMode,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+        )
+
+        # 7px per ASCII glyph -> 30 * 'A' = 210px (> 192px native BOX clamp, <= 240px override).
+        ascii_w = {code: 7 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {
+                "ja": {"system": {ord("あ"): 10}, "talk": {ord("あ"): 10}},
+            },
+        }
+        base_doc = json.loads(
+            (ROOT / "texts/locales/mapping/text_width_contexts.json").read_text(encoding="utf-8")
+        )
+        wide_doc = json.loads(json.dumps(base_doc))
+        wide_doc["contexts"]["box_dialogue_192"]["max_pixels"] = 240
+        wide_doc["contexts"]["cg_dialogue_160"]["max_pixels"] = 240
+        narrow_doc = json.loads(json.dumps(base_doc))
+        narrow_doc["contexts"]["box_dialogue_192"]["max_pixels"] = 160
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            wide_path = Path(tmp) / "wide_registry.json"
+            wide_path.write_text(
+                json.dumps(wide_doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            narrow_path = Path(tmp) / "narrow_registry.json"
+            narrow_path.write_text(
+                json.dumps(narrow_doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            wide_reg = load_width_registry(wide_path)
+            narrow_reg = load_width_registry(narrow_path)
+
+        def _apply(reg, payload: bytes, *, locale: str = "en", rewrite: bool = False, **extra):
+            return apply_width_contract(
+                repo_root=ROOT,
+                locale=locale,
+                target_payloads=(b"\x00", payload),
+                fallback_payloads=(b"\x00", b"ok\x00"),
+                registry=reg,
+                compiled_models=extra.get("models", {}),
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box=extra.get("direct_box", {}),
+                compiled_direct_helpbox=extra.get("direct_helpbox", {}),
+                compiled_direct_cg=extra.get("direct_cg", {}),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_fonts,
+                rewrite=rewrite,
+                native_english=(locale == "en"),
+            )
+
+        line_210px = (b"A" * 30) + b"\x00"  # unbreakable 210px > 192px native clamp
+        ev_box_model = EventContinuationModel(
+            target_id=1,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.TUTORIAL_BOX,
+        )
+        # 1. Final validation rejects unbreakable 210px on direct BOX, event BOX, and HELPBOX
+        #    even when wide_reg raises box_dialogue_192 to 240px!
+        for label, extra in (
+            ("direct-box", {"direct_box": {1: ("StartBoxDialogue consumer in test.c",)}}),
+            ("event-box", {"models": {1: (ev_box_model,)}}),
+            ("direct-helpbox", {"direct_helpbox": {1: ("StartHelpBoxTextInit consumer in test.c",)}}),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(TextWidthContractError, r"210px.*192px"):
+                    _apply(wide_reg, line_210px, rewrite=False, **extra)
+
+        # 2. Wrapping ALSO bounds by 192px: a wrappable 210px JA line (21 * 10px) wraps at <=192px!
+        wrappable_210px = ("あ" * 21 + "\x00").encode("utf-8")
+        wrapped_out, rep = _apply(
+            wide_reg,
+            wrappable_210px,
+            locale="ja",
+            rewrite=True,
+            direct_box={1: ("StartBoxDialogue consumer in test.c",)},
+        )
+        self.assertIn(b"\x01", wrapped_out[1])
+        self.assertLessEqual(rep["records"][1]["max_line_width"], 192)
+        self.assertEqual(rep["records"][1]["generated_line_break_count"], 1)
+
+        # 3. Event mode-2 CG (EventText_StartCgTextMsg fixed 160px) is also bounded to 160px
+        #    even when wide_reg raises cg_dialogue_160 to 240px!
+        ev_cg_model = EventContinuationModel(
+            target_id=1,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.CG,
+        )
+        line_175px = (b"A" * 25) + b"\x00"  # 25 * 7 = 175px > 160px
+        with self.assertRaisesRegex(TextWidthContractError, r"175px.*160px"):
+            _apply(wide_reg, line_175px, rewrite=False, models={1: (ev_cg_model,)})
+
+        # 4. A project registry NARROWING box_dialogue_192 to 160px still enforces 160px!
+        with self.assertRaisesRegex(TextWidthContractError, r"175px.*160px"):
+            _apply(
+                narrow_reg,
+                line_175px,
+                rewrite=False,
+                direct_box={1: ("StartBoxDialogue consumer in test.c",)},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -327,6 +327,9 @@ def _runtime_catalog_usage(
             "direct_talk_single_line_widths"
         ),
         compiled_direct_box=renderer_observations["direct_box"],
+        compiled_direct_box_max_rows=renderer_observations.get(
+            "direct_box_max_rows"
+        ),
         compiled_direct_helpbox=renderer_observations["direct_helpbox"],
         compiled_direct_cg=renderer_observations["direct_cg"],
         compiled_direct_cg_widths=renderer_observations["direct_cg_widths"],
