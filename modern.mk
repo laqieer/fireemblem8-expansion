@@ -855,8 +855,12 @@ $(MODERN_PROJECT_DATA_TARGETS): $(FE8_PROJECT_DATA_INPUTS) $(FE8_PROJECT_UI_INPU
 endif
 
 ifneq ($(strip $(MODERN_PROJECT_MSG_HEADER)),)
-$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS) \
-$(MODERN_ALL_C_HEADER_DEPS): $(MODERN_PROJECT_MSG_HEADER)
+$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS): $(MODERN_PROJECT_MSG_HEADER)
+# Order-only on included .headers.d files so FORCE_MODERN_PROJECT_TEXT (&:)
+# cannot trigger an infinite remake-restart loop on GNU Make 4.3 when msg.h
+# is content-stable; msg.h only defines numeric macros and never #includes
+# headers, while all .o targets above keep the normal prerequisite.
+$(MODERN_ALL_C_HEADER_DEPS): | $(MODERN_PROJECT_MSG_HEADER)
 $(MODERN_PROJECT_DATA_TARGETS): $(MODERN_PROJECT_MSG_HEADER)
 generated-data-validate generated-data-generate generated-data-manifest \
 generated-data-manifest-check generated-data-idspace-active \
