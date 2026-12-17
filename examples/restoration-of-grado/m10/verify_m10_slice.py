@@ -54,7 +54,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.assets.tmx import TmxError, parse_tmx
-from scripts.modernize.verify_rom_header import verify_rom_header
+from scripts.modernize.expansion_config import ConfigError, load_identity
+from scripts.modernize.verify_rom_header import (
+    ExpansionMetadataError,
+    RomHeaderError,
+    verify_rom_header,
+)
 
 DEFAULT_PRIMARY_ROM = Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba")
 DEFAULT_PRIMARY_ELF = Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf")
@@ -154,6 +159,24 @@ INTEGRATION_DEFECTS_RESOLVED: list[dict[str, str]] = [
             "corrupt gPlaySt across EWRAM."
         ),
         "fix": "Returned Proc_StartBlocking(ProcScr_PromoMain, proc) explicitly in Make6C_PromotionMain.",
+    },
+    {
+        "id": "M10-DEFECT-005",
+        "file": "src/bmsave.c",
+        "summary": (
+            "WriteGameSavePackedUnit dereferenced unit->pCharacterData and unit->pClassData before "
+            "checking if (NULL == unit->pCharacterData), and declared its fallback tmp_unit inside "
+            "the inner if block. Under modern arm-none-eabi-gcc -O2 (-fdelete-null-pointer-checks), "
+            "GCC eliminated the NULL guard completely, reading non-zero bytes from GBA BIOS address "
+            "0x00000004 for all 48 empty blue unit slots and filling GameSaveBlock.units[3..50] with "
+            "phantom corrupted units upon cold-reboot SRAM reload. Exposed directly by M10's true "
+            "cold-reboot SRAM reload verification."
+        ),
+        "fix": (
+            "Under #ifdef MODERN (preserving archival agbcc matching), check NULL == unit->pCharacterData "
+            "before dereferencing, hoist tmp_unit to function scope, and guard SGM_SetCharacterKnown "
+            "in WriteGameSave."
+        ),
     },
 ]
 
@@ -957,10 +980,61 @@ def _read_compiled_save_compat_epoch(
     return compiled_epoch
 
 
+def _verify_profile_rom_metadata(
+    rom_path: Path,
+    *,
+    expect_profile: str,
+    expect_project: str = "restoration-of-grado",
+    config_preset: str = "release",
+    abi: str = "aapcs",
+    repo_root: Path = REPO_ROOT,
+) -> tuple[Any, dict[str, Any]]:
+    """Bind a built ROM's GBA cartridge header AND embedded ExpansionMetadata record
+    (locales, default locale, ABI, config_preset, config_fingerprint, size, title,
+    game/maker/revision) strictly to the expected project/profile build identity."""
+    try:
+        identity = load_identity(
+            repo_root / "config.mk",
+            config_preset=config_preset,
+            abi=abi,
+            rom_size=None,
+            project=expect_project,
+            project_profile=expect_profile,
+            repo_root=repo_root,
+        )
+    except ConfigError as exc:
+        raise M10VerificationError(
+            f"failed to resolve expected identity for {expect_project}/{expect_profile}: {exc}"
+        ) from exc
+
+    expected_meta = identity.to_dict()
+    # build_commit reflects the commit that built the ROM; keep all profile/locale/ABI/config fields strict.
+    expected_meta.pop("build_commit", None)
+    try:
+        hdr_facts = verify_rom_header(
+            rom_path,
+            expected_size=identity.rom_size_bytes,
+            expected_title=identity.rom_title,
+            expected_game_code=identity.rom_game_code,
+            expected_maker_code=identity.rom_maker_code,
+            expected_revision=identity.rom_revision,
+            expected_metadata=expected_meta,
+        )
+    except (RomHeaderError, ExpansionMetadataError) as exc:
+        raise M10VerificationError(
+            f"{rom_path} (expected profile {expect_profile!r}): header/metadata verification failed: {exc}"
+        ) from exc
+    return identity, hdr_facts
+
+
 def _inspect_built_artifact(
     rom_path: Path,
     elf_path: Path,
     *,
+    expect_profile: str,
+    expect_project: str = "restoration-of-grado",
+    config_preset: str = "release",
+    abi: str = "aapcs",
     expect_rom_bytes: int,
     expect_epoch: int,
     expect_title: str | None,
@@ -974,10 +1048,26 @@ def _inspect_built_artifact(
     if rom_size != expect_rom_bytes:
         raise M10VerificationError(f"{rom_path}: expected {expect_rom_bytes} bytes, got {rom_size}")
 
-    if expect_title is not None:
-        verify_rom_header(rom_path, expected_size=expect_rom_bytes, expected_title=expect_title)
-    else:
-        verify_rom_header(rom_path, expected_size=expect_rom_bytes)
+    identity, hdr_facts = _verify_profile_rom_metadata(
+        rom_path,
+        expect_profile=expect_profile,
+        expect_project=expect_project,
+        config_preset=config_preset,
+        abi=abi,
+        repo_root=repo_root,
+    )
+    if identity.rom_size_bytes != expect_rom_bytes:
+        raise M10VerificationError(
+            f"profile {expect_profile!r}: resolved rom_size_bytes {identity.rom_size_bytes} != expected {expect_rom_bytes}"
+        )
+    if identity.save_compat_epoch != expect_epoch:
+        raise M10VerificationError(
+            f"profile {expect_profile!r}: resolved save_compat_epoch {identity.save_compat_epoch} != expected {expect_epoch}"
+        )
+    if expect_title is not None and identity.rom_title != expect_title:
+        raise M10VerificationError(
+            f"profile {expect_profile!r}: resolved rom_title {identity.rom_title!r} != expected {expect_title!r}"
+        )
 
     readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
     nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
@@ -996,7 +1086,7 @@ def _inspect_built_artifact(
             elf_path,
             objcopy=objcopy,
             rom_bytes=rom_bytes,
-            label=rom_path.name,
+            label=f"{expect_profile} ({rom_path.name})",
             work_dir=_m10_work_dir(repo_root),
         )
     except m0b.M0bQualificationError as exc:
@@ -1004,6 +1094,28 @@ def _inspect_built_artifact(
 
     sections = m0b._read_elf_sections(elf_path, readelf)
     syms = m0b._read_elf_symbols(elf_path, nm, repo_root=repo_root)
+
+    # Verify CJK font table isolation matches the expected profile's enabled locales.
+    ja_font_syms = sorted(s for s in syms if s.startswith("gLocalizedFontJa"))
+    zh_font_syms = sorted(s for s in syms if s.startswith("gLocalizedFontZhHans"))
+    if "ja" in identity.enabled_locales:
+        if "gLocalizedFontJaSystemWidths" not in syms or "gLocalizedFontJaTalkWidths" not in syms:
+            raise M10VerificationError(
+                f"{elf_path} (profile {expect_profile!r}): missing required ja CJK font tables"
+            )
+    elif ja_font_syms:
+        raise M10VerificationError(
+            f"{elf_path} (profile {expect_profile!r}): unexpected ja CJK font symbols in non-ja profile: {ja_font_syms}"
+        )
+    if "zh-Hans" in identity.enabled_locales:
+        if "gLocalizedFontZhHansSystemWidths" not in syms or "gLocalizedFontZhHansTalkWidths" not in syms:
+            raise M10VerificationError(
+                f"{elf_path} (profile {expect_profile!r}): missing required zh-Hans CJK font tables"
+            )
+    elif zh_font_syms:
+        raise M10VerificationError(
+            f"{elf_path} (profile {expect_profile!r}): unexpected zh-Hans CJK font symbols in non-zh-Hans profile: {zh_font_syms}"
+        )
 
     # EWRAM end: highest end address in 0x02000000..0x02040000
     ewram_end = 0x02000000
@@ -1061,10 +1173,22 @@ def _inspect_built_artifact(
         elf_path=elf_path,
     )
 
+    emb = hdr_facts["metadata"]
     return {
         "rom": str(rom_path.relative_to(repo_root)) if rom_path.is_relative_to(repo_root) else str(rom_path),
+        "project": expect_project,
+        "profile": expect_profile,
+        "abi": emb["abi"],
+        "config_preset": emb["config_preset"],
+        "config_fingerprint": emb["config_fingerprint"],
+        "enabled_locales": list(identity.enabled_locales),
+        "enabled_locale_mask": emb["enabled_locale_mask"],
+        "default_locale": identity.default_locale,
+        "default_locale_id": emb["default_locale_id"],
+        "rom_title": hdr_facts["title"],
         "rom_bytes": rom_size,
         "elf_rom_bound": True,
+        "metadata_bound": True,
         "save_compat_epoch": compiled_epoch,
         "msg_count": msg_count,
         "floating_rom_end": f"0x{floating_end:08X}",
@@ -1152,6 +1276,7 @@ def check_m10_profiles_and_budgets(
     # 2. Measure REAL built primary (32 MiB) and reference (16 MiB) ROMs & ELFs
     primary_budget = _inspect_built_artifact(
         p_rom, p_elf,
+        expect_profile="primary",
         expect_rom_bytes=32 * 1024 * 1024,
         expect_epoch=256,
         expect_title="GRADO RESTOR",
@@ -1160,6 +1285,7 @@ def check_m10_profiles_and_budgets(
     )
     reference_budget = _inspect_built_artifact(
         r_rom, r_elf,
+        expect_profile="reference",
         expect_rom_bytes=16 * 1024 * 1024,
         expect_epoch=256,
         expect_title=None,
@@ -1436,9 +1562,12 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "gBmMapSize",
     "gBmMapUnit",
     "gBmMapTerrain",
+    "gBmMapMovement",
     "gUnitArrayBlue",
     "gUnitArrayRed",
     "gUnitArrayGreen",
+    "gItemData",
+    "TerrainMoveCost_Ballista",
     "gPermanentFlagBits",
     "gChapterFlagBits",
     "sProcArray",
@@ -1448,15 +1577,22 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "ProcScr_StdEventEngine",
     "ProcScr_BattleEventEngine",
     "sProc_Menu",
+    "gMapMenuDef",
     "gUnitActionMenuDef",
     "gUnitActionMenuItems",
     "sGradoCh18DirMenuDef",
     "ProcScr_AtMenu",
+    "ProcScr_Config_Field",
     "ProcScr_SaveMenu",
     "ProcScr_NewGameDifficultySelect",
     "gProcScr_SaveMenuPostChapter",
     "gProcScr_TargetSelection",
     "gProcScr_BKSEL",
+    "ProcScr_PromoHandler",
+    "ProcScr_PromoMain",
+    "ProcScr_GameOverScreen",
+    "gProcScr_Minimap",
+    "gProcCmd_ConvoyMenu",
     "ProcScr_EndingCredits",
     "gProcScr_CharacterEndings",
     "gCharacterEndings_Eirika",
@@ -1467,41 +1603,15 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
 
 EXPECTED_CONTINUOUS_PATH_A_SEQ = list(range(22))
 EXPECTED_CONTINUOUS_PATH_B_SEQ = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21]
+EXPECTED_LEGAL_MIN_CHAPTERS = 17
 
 
-def check_m10_continuous_emulator_chains(
-    rom_path: Path | None = None,
-    elf_path: Path | None = None,
+def _compile_m10_driver_and_syms(
+    td: Path,
+    elf_p: Path,
     *,
-    repo_root: Path = REPO_ROOT,
-    verify_binding: bool = True,
-) -> dict[str, Any]:
-    """Run BOTH true continuous single-session live-ARM7TDMI libmGBA target-ROM campaign
-    chains from clean blank SRAM (New Game -> CH-00 -> ... -> CH-FINAL -> MNC4 ->
-    StartCharacterEndings) with ZERO manual gPlaySt.chapterIndex overwrites:
-      - path_a_22ch: full 22-chapter optional-included chain (CH-00..CH-05 -> CH-05X ->
-                     CH-06..CH-18 -> CH-18X -> CH-FINAL -> CENTRAL Ending + CharacterEndings)
-      - path_b_20ch: 20-chapter main-only chain (CH-00..CH-05 -> CH-06..CH-18 ->
-                     CH-FINAL -> RECKONING Ending + CharacterEndings, skipping CH-05X & CH-18X)
-    """
-    repo_root = repo_root.resolve()
-    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
-    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
-    if not rom_p.is_file() or not elf_p.is_file():
-        raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
-
-    if verify_binding:
-        m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
-        try:
-            m0b.verify_elf_rom_binding(
-                rom_p,
-                elf_p,
-                label=rom_p.name,
-                work_dir=_m10_work_dir(repo_root),
-            )
-        except m0b.M0bQualificationError as exc:
-            raise M10VerificationError(str(exc)) from exc
-
+    repo_root: Path,
+) -> tuple[Path, Path, Path, int]:
     playtest_dir = repo_root / "tools/gba-playtest"
     if str(playtest_dir) not in sys.path:
         sys.path.insert(0, str(playtest_dir))
@@ -1514,46 +1624,220 @@ def check_m10_continuous_emulator_chains(
     if not driver_src.is_file():
         raise M10VerificationError(f"missing live campaign driver source: {driver_src}")
 
+    driver_bin = td / "m10_live_campaign_driver"
+    cmd = gba_playtest._compiler_command(driver_src, driver_bin)
+    cp_c = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+    if cp_c.returncode != 0:
+        raise M10VerificationError(
+            f"failed to compile m10_live_campaign_driver.c:\n{cp_c.stderr or cp_c.stdout}"
+        )
+
+    syms_path = td / "syms.map"
+    sym_table = probe_bindings._read_elf_symbol_table(elf_p)
+    syms_lines: list[str] = []
+    for name in _CONTINUOUS_DRIVER_SYMS:
+        found = probe_bindings._find_elf_symbol(sym_table, name)
+        if found is None:
+            raise M10VerificationError(f"missing ELF symbol {name} in {elf_p}")
+        syms_lines.append(f"{name}=0x{found[0]:08x}")
+    syms_path.write_text("\n".join(syms_lines) + "\n", encoding="ascii")
+
+    blank_sram = td / "clean_newgame.sav"
+    blank_sram.write_bytes(_build_grado_m10_sram(repo_root, None, locale_id=0))
+    return driver_bin, syms_path, blank_sram, char_endings_table_addr
+
+
+def _verify_terrain_self_test_rec(rec: dict[str, Any]) -> dict[str, Any]:
+    if (
+        rec.get("mode") != "terrain_self_test"
+        or rec.get("ram_mutations") != 0
+        or not rec.get("all_passed")
+    ):
+        raise M10VerificationError(f"M10 terrain self-test failed: {rec}")
+    by_id = {int(t["id"]): t for t in rec.get("terrains", [])}
+    for tid, exp_pass in ((27, False), (30, False), (34, False), (32, True), (36, True), (62, True)):
+        row = by_id.get(tid)
+        if row is None or row.get("passable") is not exp_pass:
+            raise M10VerificationError(
+                f"M10 terrain self-test mismatch for terrain {tid}: got {row}, expected passable={exp_pass}"
+            )
+    return rec
+
+
+def check_m10_driver_terrain_passability(
+    rom_path: Path | None = None,
+    elf_path: Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Boot CH-00 on live ARM7TDMI and verify m10_live_campaign_driver.c derives terrain
+    passability strictly from pClassData->pMovCostTable[0] (27/30/34 impassable, 32/36/62 passable)."""
+    repo_root = repo_root.resolve()
+    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
+    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
+    if not rom_p.is_file() or not elf_p.is_file():
+        raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    _verify_profile_rom_metadata(rom_p, expect_profile="primary", repo_root=repo_root)
+    with _m10_tempdir(repo_root, "grado_m10_terr_") as td_str:
+        td = Path(td_str)
+        driver_bin, syms_path, blank_sram, _ = _compile_m10_driver_and_syms(td, elf_p, repo_root=repo_root)
+        cp = subprocess.run(
+            [
+                str(driver_bin),
+                "--rom", str(rom_p),
+                "--mode", "terrain_self_test",
+                "--sram-in", str(blank_sram),
+                "--syms", str(syms_path),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if cp.returncode != 0:
+            raise M10VerificationError(f"terrain_self_test failed (exit {cp.returncode}):\n{cp.stderr or cp.stdout}")
+        return _verify_terrain_self_test_rec(json.loads(cp.stdout.strip()))
+
+
+def check_m10_sram_cold_reload_corruption_neg_controls(
+    rom_path: Path | None = None,
+    elf_path: Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, str]:
+    """Negative controls proving cold-reboot SRAM reload verification catches state loss
+    (lost support byte, permanent flag, unit slot, gold, and raw checksum corruption) even
+    when chapterIndex and SaveBlockInfo.checksum32 are preserved."""
+    repo_root = repo_root.resolve()
+    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
+    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
+    if not rom_p.is_file() or not elf_p.is_file():
+        raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    _verify_profile_rom_metadata(rom_p, expect_profile="primary", repo_root=repo_root)
+    expected_patterns = {
+        "unit_support": "support[0]",
+        "perm_flag": "permanentFlags[0]",
+        "unit_pid": "blue_count",
+        "gold": "party_gold",
+        "raw_checksum": "MAIN_MENU_OPTION_RESTART absent",
+    }
+    observed: dict[str, str] = {}
+    with _m10_tempdir(repo_root, "grado_m10_sramneg_") as td_str:
+        td = Path(td_str)
+        driver_bin, syms_path, blank_sram, _ = _compile_m10_driver_and_syms(td, elf_p, repo_root=repo_root)
+        for kind, needle in expected_patterns.items():
+            cp = subprocess.run(
+                [
+                    str(driver_bin),
+                    "--rom", str(rom_p),
+                    "--mode", "smoke_path_a",
+                    "--sram-in", str(blank_sram),
+                    "--sram-work", str(td / f"work_{kind}.sav"),
+                    "--corrupt-reload", kind,
+                    "--syms", str(syms_path),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if cp.returncode == 0 or needle not in (cp.stderr or ""):
+                raise M10VerificationError(
+                    f"SRAM cold-reload negative control {kind!r} did not fail with {needle!r}: "
+                    f"exit={cp.returncode} stderr={cp.stderr!r}"
+                )
+            observed[kind] = cp.stderr.strip()
+    return observed
+
+
+def check_m10_continuous_emulator_chains(
+    rom_path: Path | None = None,
+    elf_path: Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+    verify_binding: bool = True,
+) -> dict[str, Any]:
+    """Run live-ARM7TDMI libmGBA target-ROM campaign verification strictly separating:
+      1. terrain_passability_self_test: verifies production pClassData->pMovCostTable[0]
+         passability (27/30/34 impassable, 32/36/62 passable) with ram_mutations == 0.
+      2. transition_smoke (smoke_path_a_22ch & smoke_path_b_20ch):
+         RAM-assisted 22-ch / 20-ch branch transition sweeps with ZERO chapterIndex
+         overwrites AND TRUE cold-reboot SRAM reload + full state-equality checks
+         at EVERY inter-chapter checkpoint (21 & 19 cold reloads). Explicitly labeled
+         ram_assisted_transition_smoke=True, proves_legal_playability=False.
+      3. legal_gameplay_campaign (legal_main):
+         TRUE ZERO-CHEAT legal GBA-keypad gameplay mode (ram_mutations == 0,
+         Options configured via real in-game Options menu, real cold-reboot SRAM
+         reloads verified between every cleared chapter). Reports honestly whether
+         the full end-to-end campaign cleared legally (legal_playable_alpha_verified).
+    """
+    repo_root = repo_root.resolve()
+    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
+    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
+    if not rom_p.is_file() or not elf_p.is_file():
+        raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    if verify_binding:
+        _verify_profile_rom_metadata(rom_p, expect_profile="primary", repo_root=repo_root)
+        m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+        try:
+            m0b.verify_elf_rom_binding(
+                rom_p,
+                elf_p,
+                label=rom_p.name,
+                work_dir=_m10_work_dir(repo_root),
+            )
+        except m0b.M0bQualificationError as exc:
+            raise M10VerificationError(str(exc)) from exc
+
     with _m10_tempdir(repo_root, "grado_m10_cont_") as td_str:
         td = Path(td_str)
-        driver_bin = td / "m10_live_campaign_driver"
-        cmd = gba_playtest._compiler_command(driver_src, driver_bin)
-        cp_c = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
-        if cp_c.returncode != 0:
-            raise M10VerificationError(
-                f"failed to compile m10_live_campaign_driver.c:\n{cp_c.stderr or cp_c.stdout}"
-            )
+        driver_bin, syms_path, blank_sram, char_endings_table_addr = _compile_m10_driver_and_syms(
+            td, elf_p, repo_root=repo_root
+        )
 
-        syms_path = td / "syms.map"
-        sym_table = probe_bindings._read_elf_symbol_table(elf_p)
-        syms_lines: list[str] = []
-        for name in _CONTINUOUS_DRIVER_SYMS:
-            found = probe_bindings._find_elf_symbol(sym_table, name)
-            if found is None:
-                raise M10VerificationError(f"missing ELF symbol {name} in {elf_p}")
-            syms_lines.append(f"{name}=0x{found[0]:08x}")
-        syms_path.write_text("\n".join(syms_lines) + "\n", encoding="ascii")
+        # 1. Production terrain passability self-test (Finding 2).
+        cp_t = subprocess.run(
+            [
+                str(driver_bin),
+                "--rom", str(rom_p),
+                "--mode", "terrain_self_test",
+                "--sram-in", str(blank_sram),
+                "--syms", str(syms_path),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if cp_t.returncode != 0:
+            raise M10VerificationError(f"terrain_self_test failed:\n{cp_t.stderr or cp_t.stdout}")
+        terrain_rec = _verify_terrain_self_test_rec(json.loads(cp_t.stdout.strip()))
 
-        blank_sram = td / "clean_newgame.sav"
-        blank_sram.write_bytes(_build_grado_m10_sram(repo_root, None, locale_id=0))
-
-        out: dict[str, Any] = {}
+        # 2. RAM-assisted transition_smoke sweeps with TRUE cold-reboot SRAM reloads (Findings 3 & 4).
+        smoke_out: dict[str, Any] = {}
         for mode_arg, key, expect_seq, exp_flags, exp_dir_name in (
             (
-                "path_a",
-                "path_a_22ch",
+                "smoke_path_a",
+                "smoke_path_a_22ch",
                 EXPECTED_CONTINUOUS_PATH_A_SEQ,
                 {"ch05x_open": 1, "ch05x_clear": 1, "ch18x_open": 1, "ch18x_clear": 1, "final_sealed": 1, "direction_onehot": 0x1},
                 "CENTRAL",
             ),
             (
-                "path_b",
-                "path_b_20ch",
+                "smoke_path_b",
+                "smoke_path_b_20ch",
                 EXPECTED_CONTINUOUS_PATH_B_SEQ,
                 {"ch05x_open": 0, "ch05x_clear": 0, "ch18x_open": 0, "ch18x_clear": 0, "final_sealed": 1, "direction_onehot": 0x8},
                 "RECKONING",
             ),
         ):
+            sram_work = td / f"{key}_cold_work.sav"
             sram_out = td / f"{key}_final.sav"
             cp_r = subprocess.run(
                 [
@@ -1561,6 +1845,7 @@ def check_m10_continuous_emulator_chains(
                     "--rom", str(rom_p),
                     "--mode", mode_arg,
                     "--sram-in", str(blank_sram),
+                    "--sram-work", str(sram_work),
                     "--sram-out", str(sram_out),
                     "--syms", str(syms_path),
                 ],
@@ -1572,57 +1857,114 @@ def check_m10_continuous_emulator_chains(
             )
             if cp_r.returncode != 0:
                 raise M10VerificationError(
-                    f"M10 continuous target-ROM {key} failed (exit {cp_r.returncode}):\n"
+                    f"M10 transition_smoke {key} failed (exit {cp_r.returncode}):\n"
                     f"{cp_r.stderr or cp_r.stdout}"
                 )
             rec = json.loads(cp_r.stdout.strip())
             if (
-                not rec.get("single_continuous_session")
+                rec.get("run_kind") != "transition_smoke"
+                or rec.get("ram_assisted_transition_smoke") is not True
+                or rec.get("proves_legal_playability") is not False
                 or rec.get("chapter_index_overwrites") != 0
                 or rec.get("chapter_sequence") != expect_seq
                 or rec.get("chapters_cleared") != len(expect_seq)
+                or rec.get("cold_sram_reloads") != len(expect_seq) - 1
+                or rec.get("sram_continuity_verified") is not True
                 or not rec.get("mnc4_complete")
                 or not rec.get("credits_seen")
                 or not rec.get("character_endings_active")
             ):
-                raise M10VerificationError(f"M10 continuous {key} contract mismatch: {rec}")
+                raise M10VerificationError(f"M10 transition_smoke {key} contract mismatch: {rec}")
 
             flags = rec.get("flags", {})
             for fk, fv in exp_flags.items():
                 if flags.get(fk) != fv:
                     raise M10VerificationError(
-                        f"M10 continuous {key} flag {fk}={flags.get(fk)} != expected {fv}"
+                        f"M10 transition_smoke {key} flag {fk}={flags.get(fk)} != expected {fv}"
                     )
 
-            # Verify live SRAM continuity across every post-chapter save:
-            # chapter N+1 entered with SRAM game0 chapter == chapter_sequence[step] (for step >= 1)!
             ch_rows = rec.get("chapters", [])
             if len(ch_rows) != len(expect_seq):
-                raise M10VerificationError(f"M10 continuous {key}: expected {len(expect_seq)} chapter rows")
+                raise M10VerificationError(f"M10 transition_smoke {key}: expected {len(expect_seq)} chapter rows")
             for idx_step, row in enumerate(ch_rows):
                 if row["chapter_index"] != expect_seq[idx_step]:
-                    raise M10VerificationError(f"M10 continuous {key}: row {idx_step} mismatch {row}")
-                if idx_step >= 1 and row["sram_game0_chapter"] != expect_seq[idx_step]:
-                    raise M10VerificationError(
-                        f"M10 continuous {key}: live SRAM continuity broken at step {idx_step}: "
-                        f"sram_game0_chapter={row['sram_game0_chapter']} != expected {expect_seq[idx_step]}"
-                    )
+                    raise M10VerificationError(f"M10 transition_smoke {key}: row {idx_step} mismatch {row}")
+                if idx_step >= 1:
+                    if (
+                        row.get("sram_game0_chapter") != expect_seq[idx_step]
+                        or row.get("cold_reloaded") is not True
+                        or row.get("sram_state_verified") is not True
+                        or row.get("verified_blue_units", 0) < 3
+                    ):
+                        raise M10VerificationError(
+                            f"M10 transition_smoke {key}: cold SRAM reload check failed at step {idx_step}: {row}"
+                        )
 
-            # Verify live CharacterEndings pointer strictly via validate_character_ending_pointer!
-            # Fresh continuous campaign has no A-rank supports raised -> MUST hit valid solo range 44..69!
             ent_ptr = int(rec["ending_entry_ptr"], 16)
             ent_idx = validate_character_ending_pointer(
                 ent_ptr,
                 char_endings_table_addr,
                 expect_kind="solo",
-                label=f"M10 continuous {key}",
+                label=f"M10 transition_smoke {key}",
             )
             rec["ending_entry_index"] = ent_idx
             rec["committed_direction"] = exp_dir_name
-            rec["sram_continuity_verified"] = True
-            out[key] = rec
+            smoke_out[key] = rec
 
-        return out
+        # 3. TRUE ZERO-CHEAT legal GBA-keypad gameplay campaign (Finding 4).
+        legal_work = td / "legal_main_cold_work.sav"
+        legal_out = td / "legal_main_final.sav"
+        cp_l = subprocess.run(
+            [
+                str(driver_bin),
+                "--rom", str(rom_p),
+                "--mode", "legal_main",
+                "--difficulty", "easy",
+                "--max-chapters", "22",
+                "--max-wall-sec", "150",
+                "--sram-in", str(blank_sram),
+                "--sram-work", str(legal_work),
+                "--sram-out", str(legal_out),
+                "--syms", str(syms_path),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=200,
+            check=False,
+        )
+        if cp_l.returncode != 0:
+            raise M10VerificationError(
+                f"M10 legal_gameplay_campaign failed (exit {cp_l.returncode}):\n"
+                f"{cp_l.stderr or cp_l.stdout}"
+            )
+        legal_rec = json.loads(cp_l.stdout.strip())
+        if (
+            legal_rec.get("run_kind") != "legal_gameplay_campaign"
+            or legal_rec.get("ram_assisted_transition_smoke") is not False
+            or legal_rec.get("ram_mutations") != 0
+            or legal_rec.get("chapter_index_overwrites") != 0
+            or legal_rec.get("options_set_via_keypad") is not True
+            or legal_rec.get("chapters_cleared", 0) < EXPECTED_LEGAL_MIN_CHAPTERS
+            or legal_rec.get("sram_continuity_verified") is not True
+        ):
+            raise M10VerificationError(f"M10 legal_gameplay_campaign contract mismatch: {legal_rec}")
+        for idx_step, row in enumerate(legal_rec.get("chapters", [])):
+            if idx_step >= 1 and (
+                row.get("cold_reloaded") is not True
+                or row.get("sram_state_verified") is not True
+                or row.get("verified_blue_units", 0) < 3
+            ):
+                raise M10VerificationError(
+                    f"M10 legal_gameplay_campaign: cold SRAM reload failed at step {idx_step}: {row}"
+                )
+
+        return {
+            "terrain_passability_self_test": terrain_rec,
+            "transition_smoke": smoke_out,
+            "legal_gameplay_campaign": legal_rec,
+            "legal_playable_alpha_verified": bool(legal_rec.get("legal_playable_alpha_verified")),
+        }
 
 
 def check_m10_emulator(
@@ -1641,6 +1983,7 @@ def check_m10_emulator(
     if not rom_p.is_file() or not elf_p.is_file():
         raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
 
+    _verify_profile_rom_metadata(rom_p, expect_profile="primary", repo_root=repo_root)
     m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
     try:
         m0b.verify_elf_rom_binding(
@@ -2321,16 +2664,34 @@ def check_m10_emulator(
             verify_binding=False,
         )
 
+        legal_verified = bool(continuous_chains.get("legal_playable_alpha_verified"))
+        remaining_alpha: list[str] = []
+        if not legal_verified:
+            legal_rec = continuous_chains["legal_gameplay_campaign"]
+            remaining_alpha.append(
+                f"Zero-cheat legal GBA-keypad continuous campaign cleared "
+                f"{legal_rec['chapters_cleared']} consecutive chapters "
+                f"({legal_rec['chapter_sequence']}) with ram_mutations=0 and "
+                f"{legal_rec['cold_sram_reloads']} cold-reboot SRAM reloads, stopping at "
+                f"chapter_index={legal_rec['failed_chapter']} ({legal_rec['stop_reason']}); "
+                "full zero-cheat end-to-end completion through CH-17, CH-18, CH-FINAL "
+                "(and optional CH-05X/CH-18X) remains explicitly open."
+            )
+
         return {
             "status": "ok",
             "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
+            "legal_playable_alpha_verified": legal_verified,
+            "remaining_alpha_criteria": remaining_alpha,
             "rom": str(rom_p.relative_to(repo_root)) if rom_p.is_relative_to(repo_root) else str(rom_p),
             "stage1_ch00_new_game_trilingual": ch00_results,
             "stage2_mid_campaign_checkpoints": mid_results,
             "stage3_endgame_transitions": endgame_chain,
             "stage3_endgame_directions_and_supports": endgame_results,
             "stage3_endgame_trilingual": trilingual_end,
-            "stage4_continuous_target_rom_campaigns": continuous_chains,
+            "stage4_terrain_passability_self_test": continuous_chains["terrain_passability_self_test"],
+            "stage4_transition_smoke": continuous_chains["transition_smoke"],
+            "stage4_legal_gameplay_campaign": continuous_chains["legal_gameplay_campaign"],
             "remaining_for_beta_rc_publish": REMAINING_FOR_BETA_RC_PUBLISH,
         }
 

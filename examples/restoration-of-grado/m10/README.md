@@ -18,9 +18,9 @@ live ARM7TDMI `libmGBA` execution.
 
 ## Cross-Chapter Integration Defects Found & Resolved in M10
 
-Running the continuous 22-chapter integrated qualification (including continuous
-live-ARM7TDMI target-ROM execution) exposed four real cross-chapter production
-integration defects (all fixed in production code; `0` open Alpha blockers remain):
+Running the continuous 22-chapter integrated qualification (including live
+ARM7TDMI target-ROM execution with true cold-reboot SRAM reloads) exposed five
+real cross-chapter production integration defects (all fixed in production code):
 
 1. **`M10-DEFECT-001` — Late-Campaign Chapter Title Misclassification (`providers/chapter_title.c`):**
    - **Defect:** `GetChapterTitleWM` retained a stale M4 chapter cap (`<= GRADO_CHAPTER_CH12`),
@@ -50,33 +50,58 @@ integration defects (all fixed in production code; `0` open Alpha blockers remai
    - **Fix:** Populated `.internalName` (`"GRADO_CH13".."GRADO_CHFINAL"`),
      `.mapEventDataId`, and `.gmapEventId` matching `src/data/chapter_settings.json`.
 4. **`M10-DEFECT-004` — Missing `return` in `Make6C_PromotionMain` Corrupting `gPlaySt` on Live Promotion (`src/classchg-main.c`):**
-   - **Defect:** Exposed directly by the continuous 22-chapter live-ARM7TDMI campaign
-     when Lv.10 `CLASS_RECRUIT` Amelia triggered automatic trainee promotion on
-     `CH-18X` Prep Screen. `Make6C_PromotionMain` called `Proc_StartBlocking(ProcScr_PromoMain, proc)`
-     without `return`; under modern `arm-none-eabi-gcc -O2`, `MakePromotionScreen`
-     inlined the undefined return value as `NULL`, dropping `child->pid` and
-     `child->terrain`, causing `InitMainMiniAnim` to decompress `banim_data[-1].script`
-     (`0xFFFFFFFF`) into `gBanimScrLeft` and overwrite `gPlaySt` across EWRAM.
+   - **Defect:** Exposed directly by continuous live-ARM7TDMI execution when Lv.10
+     `CLASS_RECRUIT` Amelia triggered automatic trainee promotion on `CH-18X` Prep Screen.
+     `Make6C_PromotionMain` called `Proc_StartBlocking(ProcScr_PromoMain, proc)` without
+     `return`; under modern `arm-none-eabi-gcc -O2`, `MakePromotionScreen` inlined the
+     undefined return value as `NULL`, dropping `child->pid` and `child->terrain`, causing
+     `InitMainMiniAnim` to decompress `banim_data[-1].script` (`0xFFFFFFFF`) into
+     `gBanimScrLeft` and overwrite `gPlaySt` across EWRAM.
    - **Fix:** Added explicit `return Proc_StartBlocking(ProcScr_PromoMain, proc);`
-     in `src/classchg-main.c`. Verified live on ARM7TDMI as Amelia completes trainee
-     promotion and finishes `CH-18X -> CH-FINAL -> MNC4 -> StartCharacterEndings`.
+     in `src/classchg-main.c`.
+5. **`M10-DEFECT-005` — Modern GCC `-O2` NULL-Check Elimination Corrupting Empty Saved Unit Slots (`src/bmsave.c`):**
+   - **Defect:** Exposed directly by M10's true cold-reboot SRAM reload verification on
+     `CH-00 -> CH-01`. `WriteGameSavePackedUnit` dereferenced `unit->pCharacterData` and
+     `unit->pClassData` before checking `if (NULL == unit->pCharacterData)` and declared
+     its fallback `struct Unit tmp_unit` inside the inner block. Under modern
+     `arm-none-eabi-gcc -O2` (`-fdelete-null-pointer-checks`), GCC eliminated the NULL
+     guard completely, reading non-zero bytes from GBA BIOS `0x00000004` for all 48 empty
+     blue unit slots and filling `GameSaveBlock.units[3..50]` with phantom units on reload.
+   - **Fix:** Under `#ifdef MODERN` (preserving archival `agbcc` matching), check
+     `NULL == unit->pCharacterData` before dereferencing, hoist `tmp_unit` to function
+     scope, and guard `SGM_SetCharacterKnown` in `WriteGameSave`. Verified across all
+     21/21 + 19/19 + 17/17 cold-reboot SRAM reloads.
 
-## Continuous Target-ROM Live ARM7TDMI Campaign Chains (`libmGBA`)
+## Live ARM7TDMI Target-ROM Qualification (`libmGBA`) — Legal Gameplay vs. Transition Smoke
 
-Primary campaign qualification evidence is produced by executing the real built
-32 MiB `primary` ROM on headless ARM7TDMI `libmGBA`
-(`examples/restoration-of-grado/m10/m10_live_campaign_driver.c` via
-`verify_m10_slice.py check-m10-emulator` / `check-m10-continuous`) in **one
-continuous emulator session per path** booted from clean blank SRAM (New Game ->
-`CH-00`, **zero** manual `gPlaySt.chapterIndex` overwrites, real in-game
-`PlayerPhase` / Unit Action Menu / live ARM7TDMI combat / `Seize` / `Chest` /
-`Visit` / `AREA` triggers, real `EventScr` / `MNC2` / `MNC4` dispatch, and real
-Post-Chapter Save Menu SRAM continuity across every chapter):
+Live ARM7TDMI execution on the built 32 MiB `primary` ROM (`m10_live_campaign_driver.c`
+via `verify_m10_slice.py check-m10-emulator` / `check-m10-continuous`) strictly separates
+**zero-cheat legal GBA-keypad gameplay** from **RAM-assisted branch-transition smoke**,
+and performs a **true cold-reboot SRAM reload** between EVERY consecutive chapter
+(destroying `mCore`, cold-booting a fresh `mCore` from persisted SRAM bytes only with zero
+carried live EWRAM/IWRAM, navigating Title -> SaveMenu -> Restart Chapter -> Slot 0 via
+real GBA keypad inputs so the ROM executes its production `ReadGameSave(0)` path, and
+verifying bit-exact equality of `chapterIndex`, `partyGoldAmount`, all 25
+`gPermanentFlagBits` bytes, and all 51 `gUnitArrayBlue` slots including PIDs, classes,
+levels, EXP, stats, items, weapon ranks, supports, and serialized state flags):
 
-| Live Target-ROM Chain | Session | `chapterIndex` Overwrites | Observed Chapter Sequence | Optional Unlocks | Direction & Ending | Live SRAM Continuity | Elapsed Frames / Wall |
-| --- | --- | ---: | --- | --- | --- | --- | --- |
-| **Path A (Full 22-Chapter)** | Single continuous `mCore` from blank SRAM | `0` | `0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 20 -> 21` | `CH-05` Chest `(8,2)` -> `CH-05X`; `CH-17` Village `(10,2)` -> `CH-18X` | `CENTRAL` -> `MNC4` -> Credits -> `StartCharacterEndings` (valid solo `idx=44`, aligned in `44..69`) | `PASS` (all 22 chapters saved to `GameSaveBlock[0]`) | `40,070` frames (~19s) |
-| **Path B (20-Chapter Main-Only)** | Single continuous `mCore` from blank SRAM | `0` | `0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 21` | `CH-05X` skipped (`0`); `CH-18X` skipped (`0`) | `RECKONING` -> `MNC4` -> Credits -> `StartCharacterEndings` (valid solo `idx=44`, aligned in `44..69`) | `PASS` (all 20 chapters saved to `GameSaveBlock[0]`) | `36,172` frames (~18s) |
+| Live Target-ROM Run | Run Kind | RAM Writes (`ram_mutations`) | `chapterIndex` Overwrites | Observed Chapter Sequence | True Cold SRAM Reloads | Proves Legal End-to-End Playability? | Elapsed Frames / Wall |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
+| **`legal_main` (Zero-Cheat Keypad)** | `legal_gameplay_campaign` | **`0`** (hard-aborted if attempted) | `0` | `0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17` (**17 consecutive chapters: `CH-00..CH-16`**; stops at `CH-17` `game_over_lord_defeated`) | **`17 / 17` PASS** (cold reboot + `ReadGameSave(0)` full equality) | **Incomplete (`legal_playable_alpha_verified = false`):** `CH-00..CH-16` legally proven; `CH-17`, `CH-18`, `CH-FINAL` (+ optional `CH-05X`/`CH-18X`) remain explicitly open | `~159,632` frames (~96s) |
+| **`smoke_path_a_22ch` (Full Branch)** | `transition_smoke` (RAM-assisted) | `> 0` (`ram_assisted_transition_smoke = true`) | `0` | `0 -> 1 -> 2 -> ... -> 21` (22 chapters; `CH-05X` & `CH-18X` unlocked; `CENTRAL` -> `MNC4` -> Credits -> `StartCharacterEndings` solo `idx=44`) | **`21 / 21` PASS** (cold reboot + `ReadGameSave(0)` full equality) | **No (`proves_legal_playability = false`):** branch/trigger/event/SRAM transition smoke only | `~44,000` frames (~19s) |
+| **`smoke_path_b_20ch` (Main-Only)** | `transition_smoke` (RAM-assisted) | `> 0` (`ram_assisted_transition_smoke = true`) | `0` | `0 -> 1 -> ... -> 5 -> 7 -> ... -> 19 -> 21` (20 chapters; `CH-05X` & `CH-18X` skipped; `RECKONING` -> `MNC4` -> Credits -> `StartCharacterEndings` solo `idx=44`) | **`19 / 19` PASS** (cold reboot + `ReadGameSave(0)` full equality) | **No (`proves_legal_playability = false`):** branch/trigger/event/SRAM transition smoke only | `~40,000` frames (~19s) |
+
+> **Honest Zero-Cheat Playability Boundary (`legal_playable_alpha_verified = false`):**
+> The RAM-assisted 22-ch and 20-ch sweeps are explicitly retained as
+> `transition_smoke` only (`proves_legal_playability = false`) and do **not**
+> substitute for zero-cheat playability. The zero-cheat `legal_gameplay_campaign`
+> (`ram_mutations == 0`, Options configured legally via the in-game Options menu,
+> legal `Rescue`-carry escorts on `CH-11` and `CH-15`, real carried units/items/gold
+> `0G -> 25,600G`, and 17/17 cold-reboot SRAM reloads) currently clears `CH-00..CH-16`
+> continuously and stops at `CH-17` (`chapter_index=18`, `game_over_lord_defeated`).
+> Full zero-cheat legal completion through `CH-17`, `CH-18`, `CH-FINAL` (and
+> optional `CH-05X`/`CH-18X`) therefore remains explicitly open in M10 JSON output
+> (`remaining_alpha_criteria`) and this README.
 
 ## Complementary Host-Linked Native C Matrix (All 22 Chapters)
 
@@ -166,8 +191,8 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   1. Build both `primary` (32 MiB) and `reference` (16 MiB) release ROMs.
   2. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-assets` to validate all 22 chapter maps & 204 class-aware terrain-walkable deploy coordinates (including the `CH02.tmx` tile layer via `tmx-safe-v1`, per-chapter `TileConfiguration*.S`, and `src/data/movecost.json`), 27 authored portrait packages, 1,003 trilingual segments (`en`, `ja`, `zh-Hans`) with 0 English leakage and 0 missing CJK glyphs, 44 reciprocal support pairs (132 scenes), 74 ending scenes (`4 + 26 + 44`), 7 reserved support IDs absent, and 3,009 native C render probes.
   3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` to compile and run the complementary host-linked C qualification (`Path A` 22-chapter full run with all 12 registered village closures validated against `TileConfiguration1` + `.mar` open-village tiles and wrong/null/unchanged-tile negative controls, `Path B` 20-chapter optional-skipped + 4-axis retreat + production `src/bmsave-bwl.c` SRAM BWL roundtrip/RAM-wipe/corruption negative control + `DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA)` Game Over routing, `Path C` all 4 parallel directions + full support/ending tables).
-  4. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-budgets` to verify Make configuration across all 5 Grado profiles + `default`, byte-for-byte ELF-to-ROM `PT_LOAD` binding, strict `gGradoCompiledSaveCompatEpoch` ROM reads, and exact linked ELF/ROM budgets on built `primary` and `reference` artifacts.
-  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute BOTH single-session continuous live-ARM7TDMI target-ROM campaigns (22-chapter Path A and 20-chapter Path B from clean blank SRAM with 0 `chapterIndex` overwrites and live Post-Chapter SRAM continuity) PLUS all 16 focused live ARM7TDMI `libmGBA` scenarios on the built 32 MiB `primary` ROM (trilingual CH-00 New Game, carried-forward SRAM `CH-05 -> CH-05X -> CH-06`, `CH-08` Vendor, `CH-15` Chest, `CH-16` title, `CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> paired CharacterEndings`, optional-skipped `CH-18 -> CH-FINAL -> MNC4 -> aligned solo CharacterEndings` in range `44..69`, and trilingual CH-FINAL rendering).
+  4. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-budgets` to verify Make configuration across all 5 Grado profiles + `default`, embedded `ExpansionMetadata` profile/locale/ABI/config binding via `verify_rom_header(..., expected_metadata=...)` (rejecting mutually matching `en-backup`, ABI, and default-locale mismatches), byte-for-byte ELF-to-ROM `PT_LOAD` binding, strict `gGradoCompiledSaveCompatEpoch` ROM reads, and exact linked ELF/ROM budgets on built `primary` and `reference` artifacts.
+  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute: (a) the live ARM7TDMI `pClassData->pMovCostTable[0]` terrain passability self-test (`27`/`30`/`34` impassable, `32`/`36`/`62` passable, `ram_mutations=0`), (b) BOTH RAM-assisted `transition_smoke` sweeps (22-ch Path A and 20-ch Path B from clean blank SRAM with 0 `chapterIndex` overwrites and 21/19 true cold-reboot `ReadGameSave(0)` SRAM reloads verifying full unit/support/flag/gold equality), (c) the zero-cheat `legal_gameplay_campaign` (`ram_mutations=0`, Options configured legally via keypad, 17 consecutive chapters `CH-00..CH-16` cleared with 17/17 cold-reboot SRAM reloads, honestly reporting `legal_playable_alpha_verified=false` with `CH-17..CH-FINAL` & optional `CH-05X`/`CH-18X` open), PLUS all 16 focused live ARM7TDMI `libmGBA` scenarios on the built 32 MiB `primary` ROM.
   6. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`.
 - **Observable expected results:**
   - **`TEST-CH00-MAIN`:** Live New Game boot enters `CH-00` Turn 1 (`0G`, `16x12` map, Amelia/Duessel/Natasha loaded) in `en`, `ja`, and `zh-Hans`; continuous native Path A starts cleanly at `CH-00` and transitions via `MNC2` across all 22 chapters.
@@ -182,6 +207,8 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - Village-closure `MapChange` validator negative controls prove that `NULL` `.data`, unchanged open-village tiles (`0x0DA0`), zero no-op tiles (`0x0000`), and wrong terrain tiles (`0x0004` chest / `0x0050` cliff) are all rejected.
   - Character-ending pointer validation (`validate_character_ending_pointer`) rejects `NULL`, misaligned pointers, paired indices (`0..43`) when expecting solo, the `CHARACTER_ENDING_NONE` sentinel at index `70`, and out-of-table pointers, requiring exact aligned entries in `44..69` for solo fallbacks.
   - Retired Cormag blocks Falk recruitment in `CH-07`; dead Rein disqualifies the `Rein x Reva` A-rank paired card; retired Duessel disqualifies `Amelia x Duessel` live on ARM7TDMI (`RECKONING` solo fallback `idx=44`).
+  - Mutually matching `en-backup` (English-only) ROM/ELF pairs, ABI (`apcs-gnu`), and default-locale (`ja`) mismatches are rejected by `verify_rom_header(..., expected_metadata=...)` when inspecting for `primary`.
+  - Cold-reboot SRAM reload corruption negative controls (`unit_support`, `perm_flag`, `unit_pid`, `gold` — all preserving `chapterIndex` and recomputed `SaveBlockInfo.checksum32` — plus `raw_checksum`) are all rejected by the live cold-reload verifier.
   - Missing built `primary`/`reference` ROM or ELF, mismatched ROM/ELF `PT_LOAD` pairs, missing/wrong-size/out-of-bounds/mismatched `gGradoCompiledSaveCompatEpoch`, unmet chapter victory conditions, and impassable deploy tiles (e.g. foot unit on `TileConfiguration1` cliff `0x0050` or `CH02.tmx` `TileConfiguration5` wall) all fail closed; `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference` exclude all Grado gameplay chapters and providers.
 - **Dependencies & conflicts:** Stacked on M9 (`#337`). Uses only project-scoped Grado providers under `examples/restoration-of-grado/`; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`) and leaves `FE8_PROJECT=default` untouched.
 - **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m10/verify_m10_slice.py`, `examples/restoration-of-grado/m10/m10_live_campaign_driver.c`, `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`, and `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.

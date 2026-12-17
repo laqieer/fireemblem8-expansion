@@ -334,6 +334,175 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
                     reference_elf=r_elf,
                 )
 
+    def test_m10_negative_control_en_backup_rejected_as_primary(self) -> None:
+        """Finding 1 (4946772873) negative control: a mutually matching English-only en-backup
+        ROM/ELF pair (same 32 MiB size, title GRADO RESTOR, epoch 256, message count, and exact
+        PT_LOAD ELF-to-ROM binding) MUST be rejected when inspecting for trilingual primary!
+        Also verifies ABI and default_locale mismatches are rejected."""
+        p_rom = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        p_elf = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        r_rom = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ROM
+        r_elf = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ELF
+        if not (p_rom.is_file() and p_elf.is_file() and r_rom.is_file() and r_elf.is_file()):
+            self.skipTest("primary and/or reference release ROM/ELF not built")
+
+        from scripts.modernize.expansion_config import load_identity
+        from scripts.modernize.verify_rom_header import (
+            EXPANSION_METADATA_FIELDS,
+            EXPANSION_METADATA_STRUCT,
+            find_expansion_metadata,
+        )
+
+        m0b = self.verifier._load_py("grado_m0b_neg_meta", "examples/restoration-of-grado/m0b/qualify_m0b.py", REPO_ROOT)
+        readelf = shutil.which("arm-none-eabi-readelf") or "arm-none-eabi-readelf"
+        secs = m0b._read_elf_sections(p_elf, readelf)
+
+        orig_rom = p_rom.read_bytes()
+        orig_elf = p_elf.read_bytes()
+        meta_rom_off = find_expansion_metadata(orig_rom)
+        meta_vaddr = 0x08000000 + meta_rom_off
+        meta_elf_off = None
+        for sec in secs:
+            if sec["addr"] <= meta_vaddr < sec["addr"] + sec["size"] and sec["type"] != "NOBITS":
+                meta_elf_off = sec["offset"] + (meta_vaddr - sec["addr"])
+                break
+        assert meta_elf_off is not None
+        meta_size = EXPANSION_METADATA_STRUCT.size
+        orig_meta_raw = orig_rom[meta_rom_off : meta_rom_off + meta_size]
+        self.assertEqual(orig_elf[meta_elf_off : meta_elf_off + meta_size], orig_meta_raw)
+        orig_vals = list(EXPANSION_METADATA_STRUCT.unpack(orig_meta_raw))
+        field_idx = {name: i for i, name in enumerate(EXPANSION_METADATA_FIELDS)}
+
+        en_ident = load_identity(
+            REPO_ROOT / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size=None,
+            project="restoration-of-grado",
+            project_profile="en-backup",
+            repo_root=REPO_ROOT,
+        )
+
+        def _make_mutated_pair(td: pathlib.Path, tag: str, overrides: dict[str, object]) -> tuple[pathlib.Path, pathlib.Path]:
+            vals = list(orig_vals)
+            for k, v in overrides.items():
+                vals[field_idx[k]] = v
+            patched = EXPANSION_METADATA_STRUCT.pack(*vals)
+            rb = bytearray(orig_rom)
+            eb = bytearray(orig_elf)
+            rb[meta_rom_off : meta_rom_off + meta_size] = patched
+            eb[meta_elf_off : meta_elf_off + meta_size] = patched
+            mp_rom = td / f"{tag}.gba"
+            mp_elf = td / f"{tag}.elf"
+            mp_rom.write_bytes(bytes(rb))
+            mp_elf.write_bytes(bytes(eb))
+            # Prove the pair is mutually ELF-to-ROM bound!
+            m0b.verify_elf_rom_binding(mp_rom, mp_elf, label=tag, work_dir=td)
+            return mp_rom, mp_elf
+
+        with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-enbackup-neg-") as tmp_str:
+            td = pathlib.Path(tmp_str)
+
+            # (a) Mutually matching en-backup ROM/ELF pair (enabled_locale_mask=0x01, en-backup fingerprint)
+            en_rom, en_elf = _make_mutated_pair(
+                td,
+                "en_backup_match",
+                {
+                    "config_fingerprint": en_ident.config_fingerprint.encode("ascii").ljust(17, b"\x00"),
+                    "enabled_locale_mask": en_ident.enabled_locale_mask,
+                    "default_locale_id": en_ident.default_locale_id,
+                },
+            )
+            with self.assertRaisesRegex(
+                self.verifier.M10VerificationError,
+                "header/metadata verification failed.*(config_fingerprint|enabled_locale_mask)",
+            ):
+                self.verifier.check_m10_profiles_and_budgets(
+                    REPO_ROOT,
+                    primary_rom=en_rom,
+                    primary_elf=en_elf,
+                    reference_rom=r_rom,
+                    reference_elf=r_elf,
+                )
+
+            # (b) Same fingerprint/mask except ABI mutated to apcs-gnu
+            abi_rom, abi_elf = _make_mutated_pair(
+                td,
+                "abi_mismatch",
+                {"abi": b"apcs-gnu".ljust(12, b"\x00")},
+            )
+            with self.assertRaisesRegex(
+                self.verifier.M10VerificationError,
+                "header/metadata verification failed.*abi",
+            ):
+                self.verifier._inspect_built_artifact(
+                    abi_rom,
+                    abi_elf,
+                    expect_profile="primary",
+                    expect_rom_bytes=32 * 1024 * 1024,
+                    expect_epoch=256,
+                    expect_title="GRADO RESTOR",
+                    expect_locale_bank=True,
+                    repo_root=REPO_ROOT,
+                )
+
+            # (c) Default locale mutated to ja (1) instead of en (0)
+            loc_rom, loc_elf = _make_mutated_pair(
+                td,
+                "default_locale_mismatch",
+                {"default_locale_id": 1},
+            )
+            with self.assertRaisesRegex(
+                self.verifier.M10VerificationError,
+                "header/metadata verification failed.*default_locale_id",
+            ):
+                self.verifier._inspect_built_artifact(
+                    loc_rom,
+                    loc_elf,
+                    expect_profile="primary",
+                    expect_rom_bytes=32 * 1024 * 1024,
+                    expect_epoch=256,
+                    expect_title="GRADO RESTOR",
+                    expect_locale_bank=True,
+                    repo_root=REPO_ROOT,
+                )
+
+    def test_m10_driver_terrain_passability_matches_production_movecost(self) -> None:
+        """Finding 2 (4946772940): live campaign driver derives terrain passability from the
+        moved unit's live pClassData->pMovCostTable[0] (27/30/34 impassable; 32/36/62 passable)."""
+        rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        elf_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        if not rom_path.is_file() or not elf_path.is_file():
+            self.skipTest(f"primary release ROM not built at {rom_path}")
+
+        res = self.verifier.check_m10_driver_terrain_passability(rom_path, elf_path, repo_root=REPO_ROOT)
+        self.assertTrue(res["all_passed"])
+        self.assertEqual(res["ram_mutations"], 0)
+        by_id = {t["id"]: t for t in res["terrains"]}
+        for imp_id in (27, 30, 34):
+            self.assertFalse(by_id[imp_id]["passable"])
+            self.assertEqual(by_id[imp_id]["mov_cost"], -1)
+        for pass_id in (32, 36, 62):
+            self.assertTrue(by_id[pass_id]["passable"])
+            self.assertEqual(by_id[pass_id]["mov_cost"], 1)
+
+    def test_m10_negative_control_sram_cold_reload_catches_state_loss(self) -> None:
+        """Finding 3 (4946773020) negative controls: corrupting unit_support, perm_flag,
+        unit_pid, gold (even while preserving chapterIndex and recomputing checksum32), or
+        raw_checksum in SRAM before cold reboot MUST fail the reload continuity verifier."""
+        rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        elf_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        if not rom_path.is_file() or not elf_path.is_file():
+            self.skipTest(f"primary release ROM not built at {rom_path}")
+
+        res = self.verifier.check_m10_sram_cold_reload_corruption_neg_controls(
+            rom_path, elf_path, repo_root=REPO_ROOT
+        )
+        self.assertEqual(
+            set(res.keys()),
+            {"unit_support", "perm_flag", "unit_pid", "gold", "raw_checksum"},
+        )
+
     def test_m10_profiles_and_built_rom_elf_budgets(self) -> None:
         p_rom = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
         p_elf = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
@@ -360,6 +529,13 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
             self.assertEqual(res["profiles_evaluated"][iso]["chapter_event_sources"], 0)
 
         pb = res["primary_budget"]
+        self.assertEqual(pb["profile"], "primary")
+        self.assertEqual(pb["abi"], "aapcs")
+        self.assertEqual(pb["config_preset"], "release")
+        self.assertEqual(pb["enabled_locales"], ["en", "ja", "zh-Hans"])
+        self.assertEqual(pb["default_locale"], "en")
+        self.assertEqual(pb["enabled_locale_mask"], 0x07)
+        self.assertTrue(pb["metadata_bound"])
         self.assertEqual(pb["rom_bytes"], 32 * 1024 * 1024)
         self.assertTrue(pb["elf_rom_bound"])
         self.assertEqual(pb["save_compat_epoch"], 256)
@@ -370,6 +546,13 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertGreaterEqual(pb["iwram_stack_headroom_bytes"], 4096)
 
         rb = res["reference_budget"]
+        self.assertEqual(rb["profile"], "reference")
+        self.assertEqual(rb["abi"], "aapcs")
+        self.assertEqual(rb["config_preset"], "release")
+        self.assertEqual(rb["enabled_locales"], ["en"])
+        self.assertEqual(rb["default_locale"], "en")
+        self.assertEqual(rb["enabled_locale_mask"], 0x01)
+        self.assertTrue(rb["metadata_bound"])
         self.assertEqual(rb["rom_bytes"], 16 * 1024 * 1024)
         self.assertTrue(rb["elf_rom_bound"])
         self.assertEqual(rb["save_compat_epoch"], 256)
@@ -436,13 +619,22 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
             self.assertTrue(res["stage3_endgame_trilingual"][loc]["mnc4_complete"])
             self.assertTrue(res["stage3_endgame_trilingual"][loc]["credits_active"])
 
-        # Stage 4: True continuous single-session live ARM7TDMI target-ROM campaign chains
-        s4 = res["stage4_continuous_target_rom_campaigns"]
-        pa_live = s4["path_a_22ch"]
-        self.assertTrue(pa_live["single_continuous_session"])
+        # Stage 4a: Production terrain passability self-test (Finding 2)
+        t_res = res["stage4_terrain_passability_self_test"]
+        self.assertTrue(t_res["all_passed"])
+        self.assertEqual(t_res["ram_mutations"], 0)
+
+        # Stage 4b: RAM-assisted transition_smoke chains WITH true cold-reboot SRAM reloads (Findings 3 & 4)
+        s4_smoke = res["stage4_transition_smoke"]
+        pa_live = s4_smoke["smoke_path_a_22ch"]
+        self.assertEqual(pa_live["run_kind"], "transition_smoke")
+        self.assertTrue(pa_live["ram_assisted_transition_smoke"])
+        self.assertFalse(pa_live["proves_legal_playability"])
+        self.assertGreater(pa_live["ram_mutations"], 0)
         self.assertEqual(pa_live["chapter_index_overwrites"], 0)
         self.assertEqual(pa_live["chapters_cleared"], 22)
         self.assertEqual(pa_live["chapter_sequence"], list(range(22)))
+        self.assertEqual(pa_live["cold_sram_reloads"], 21)
         self.assertTrue(pa_live["sram_continuity_verified"])
         self.assertTrue(pa_live["mnc4_complete"])
         self.assertTrue(pa_live["credits_seen"])
@@ -456,14 +648,18 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pa_live["flags"]["final_sealed"], 1)
         self.assertEqual(pa_live["flags"]["direction_onehot"], 0x1)
 
-        pb_live = s4["path_b_20ch"]
-        self.assertTrue(pb_live["single_continuous_session"])
+        pb_live = s4_smoke["smoke_path_b_20ch"]
+        self.assertEqual(pb_live["run_kind"], "transition_smoke")
+        self.assertTrue(pb_live["ram_assisted_transition_smoke"])
+        self.assertFalse(pb_live["proves_legal_playability"])
+        self.assertGreater(pb_live["ram_mutations"], 0)
         self.assertEqual(pb_live["chapter_index_overwrites"], 0)
         self.assertEqual(pb_live["chapters_cleared"], 20)
         self.assertEqual(
             pb_live["chapter_sequence"],
             [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21],
         )
+        self.assertEqual(pb_live["cold_sram_reloads"], 19)
         self.assertTrue(pb_live["sram_continuity_verified"])
         self.assertTrue(pb_live["mnc4_complete"])
         self.assertTrue(pb_live["credits_seen"])
@@ -476,6 +672,23 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pb_live["flags"]["ch18x_clear"], 0)
         self.assertEqual(pb_live["flags"]["final_sealed"], 1)
         self.assertEqual(pb_live["flags"]["direction_onehot"], 0x8)
+
+        # Stage 4c: TRUE ZERO-CHEAT legal GBA-keypad gameplay campaign (Finding 4)
+        s4_legal = res["stage4_legal_gameplay_campaign"]
+        self.assertEqual(s4_legal["run_kind"], "legal_gameplay_campaign")
+        self.assertFalse(s4_legal["ram_assisted_transition_smoke"])
+        self.assertEqual(s4_legal["ram_mutations"], 0)
+        self.assertEqual(s4_legal["chapter_index_overwrites"], 0)
+        self.assertTrue(s4_legal["options_set_via_keypad"])
+        self.assertGreaterEqual(s4_legal["chapters_cleared"], 17)
+        self.assertGreaterEqual(s4_legal["cold_sram_reloads"], 17)
+        self.assertTrue(s4_legal["sram_continuity_verified"])
+        self.assertEqual(
+            res["legal_playable_alpha_verified"],
+            s4_legal["legal_playable_alpha_verified"],
+        )
+        if not res["legal_playable_alpha_verified"]:
+            self.assertTrue(len(res["remaining_alpha_criteria"]) >= 1)
 
 
 if __name__ == "__main__":
