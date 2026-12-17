@@ -2062,6 +2062,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 or _TILDE_FENCE_OPEN_RE.match(n_rest) is not None
                 or _ATX_HEADING_RE.match(n_rest) is not None
                 or _THEMATIC_BREAK_RE.match(n_rest) is not None
+                or _SETEXT_UNDERLINE_RE.match(n_rest) is not None
                 or _LIST_MARKER_RE.match(n_rest) is not None
             ):
                 return False
@@ -2139,6 +2140,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     or _TILDE_FENCE_OPEN_RE.match(c_rest) is not None
                     or _ATX_HEADING_RE.match(c_rest) is not None
                     or _THEMATIC_BREAK_RE.match(c_rest) is not None
+                    or _SETEXT_UNDERLINE_RE.match(c_rest) is not None
                     or _LIST_MARKER_RE.match(c_rest) is not None
                 )
             ):
@@ -2365,6 +2367,7 @@ def _scan_markdown_outside_quotes_and_fences(
             and (
                 _THEMATIC_BREAK_RE.match(cur_rest) is not None
                 or _ATX_HEADING_RE.match(cur_rest) is not None
+                or _SETEXT_UNDERLINE_RE.match(cur_rest) is not None
             )
         )
         if consumed_list_marker:

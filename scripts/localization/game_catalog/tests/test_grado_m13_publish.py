@@ -11723,6 +11723,8 @@ class GradoM13PublishTests(unittest.TestCase):
             ("md_link_title_comment_sq", "See [log](https://example.org '<!--').\n\n" + base_rej),
             ("md_link_title_pre_parens", "See [log](https://example.org (<pre>)).\n\n" + base_rej),
             ("atx_heading_trailing_backtick_no_blank", "# Hardware notes `\n" + base_rej + "\nTrailing ` note."),
+            ("setext_eq_trailing_backtick_no_blank", "Hardware notes `\n===\n" + base_rej + "\nTrailing ` note."),
+            ("setext_dash_trailing_backtick_no_blank", "Hardware notes `\n--\n" + base_rej + "\nTrailing ` note."),
         ):
             with self.subTest(case=label):
                 later_rej = {
