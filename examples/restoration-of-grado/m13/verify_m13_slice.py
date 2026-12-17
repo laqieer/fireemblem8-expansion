@@ -4302,7 +4302,7 @@ def _observe_manual_criteria(
             relationship = "pr_closing_keyword"
         elif pnum in injected_open_prs:
             relationship = "injected_open_pr"
-        elif has_waiting and (pnum in xref_prs or pnum in criterion_pr_nums or pnum in injected_labeled_prs):
+        elif has_waiting and (pnum in criterion_pr_nums or pnum in injected_labeled_prs):
             relationship = "waiting_label_linked"
         elif pnum in injected_labeled_prs:
             relationship = "injected_labeled_cleanup"
@@ -4314,7 +4314,7 @@ def _observe_manual_criteria(
             relationship = None
 
         is_labeled_cleanup = (
-            has_waiting
+            (is_direct_link and has_waiting)
             or (pnum in injected_labeled_prs)
             or (pnum in criterion_pr_nums and has_temp_assignee)
             or (relationship in ("graphql_closed_by", "timeline_connected", "pr_closing_keyword") and has_temp_assignee)
@@ -4328,7 +4328,8 @@ def _observe_manual_criteria(
         # Discover previously activated or labeled cleanup targets from their GitHub history
         # (comment timeline + issue timeline labeled/unlabeled events) even after
         # `waiting-for-manual-testing` and temporary assignee cleanup, while excluding unrelated
-        # historical PRs that were never labeled/activated for manual testing.
+        # historical PRs and cross-reference-only PRs (e.g. `Depends on #341`) that carry the
+        # repo-wide `waiting-for-manual-testing` label for their own independent work.
         if (not is_open and not is_labeled_cleanup) or (is_open and relationship is None and pnum in xref_prs):
             try:
                 pr_comments = _get_target_comments(pnum, is_pr=True)
@@ -4338,7 +4339,7 @@ def _observe_manual_criteria(
                 )
                 continue
 
-            has_any_handoff, has_expected_case_handoff, has_only_foreign_owner_cases = _inspect_handoff_comment_history(
+            has_any_handoff, has_expected_case_handoff, _has_only_foreign_owner_cases = _inspect_handoff_comment_history(
                 pr_comments,
                 mention=handoff_mention,
                 owner_login=handoff_owner,
@@ -4349,11 +4350,9 @@ def _observe_manual_criteria(
             if is_direct_link:
                 had_handoff_comment_history = has_any_handoff
             else:
-                had_handoff_comment_history = has_expected_case_handoff or (
-                    has_any_handoff and not has_only_foreign_owner_cases
-                )
+                had_handoff_comment_history = has_expected_case_handoff
 
-            if not had_handoff_comment_history and (is_direct_link or not has_only_foreign_owner_cases):
+            if not had_handoff_comment_history and is_direct_link:
                 try:
                     pr_tl_events = _fetch_paginated_list(api, f"repos/{repo_name}/issues/{pnum}/timeline")
                     had_waiting_label_history = _timeline_had_label_event(pr_tl_events, waiting_label)

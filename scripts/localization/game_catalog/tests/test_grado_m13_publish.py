@@ -10784,7 +10784,10 @@ class GradoM13PublishTests(unittest.TestCase):
 
             # 37b. Label-history-only discovery: closed linked PR #556 has ZERO comments (missing
             # completion!) and labels=[]/assignees=[], ONLY historical labeled/unlabeled events on
-            # issues/556/timeline -> MUST STILL discover #556 and FAIL CLOSED!
+            # issues/556/timeline -> direct M13 delivery PRs (`Closes #341`) MUST still be
+            # discovered and FAIL CLOSED, whereas xref-only PRs without an actual M13 delivery
+            # relationship or M13 handoff history MUST NOT be admitted from the repo-wide label alone
+            # (Review 6389543690 finding 4960828287).
             api_missing_unlabeled = _HistoryDiscoveryGitHub(
                 timeline_341=[_tl_xref(556, pr_body)],
                 prs={
@@ -10797,14 +10800,18 @@ class GradoM13PublishTests(unittest.TestCase):
                 pr_timelines={556: waiting_label_history_events},
             )
             obs_miss, res_miss = _eval(api_missing_unlabeled)
-            self.assertEqual([c["number"] for c in obs_miss["labeled_cleanup_targets"]], [556], link_label)
-            self.assertTrue(obs_miss["labeled_cleanup_targets"][0]["had_waiting_label_history"], link_label)
-            self.assertEqual(res_miss["status"], "pending_manual_handoff", link_label)
-            self.assertFalse(res_miss["manual_handoff_verified"], link_label)
-            self.assertTrue(
-                any("required_per_cleanup_target" in b and "#556" in b for b in res_miss["manual_handoff"]["blockers"]),
-                (link_label, res_miss["manual_handoff"]["blockers"]),
-            )
+            if link_label == "direct_closing_keyword_pr":
+                self.assertEqual([c["number"] for c in obs_miss["labeled_cleanup_targets"]], [556], link_label)
+                self.assertTrue(obs_miss["labeled_cleanup_targets"][0]["had_waiting_label_history"], link_label)
+                self.assertEqual(res_miss["status"], "pending_manual_handoff", link_label)
+                self.assertFalse(res_miss["manual_handoff_verified"], link_label)
+                self.assertTrue(
+                    any("required_per_cleanup_target" in b and "#556" in b for b in res_miss["manual_handoff"]["blockers"]),
+                    (link_label, res_miss["manual_handoff"]["blockers"]),
+                )
+            else:
+                self.assertEqual(obs_miss["labeled_cleanup_targets"], [], link_label)
+                self.assertEqual(res_miss["status"], "complete", (link_label, res_miss))
 
             # 37c. Positive control: previously labeled/activated closed PR #556 WITH valid
             # owner-accepted completion at its own activation commit H_old AND label/assignee
@@ -10997,6 +11004,206 @@ class GradoM13PublishTests(unittest.TestCase):
             any("activation_edited_after_completion" in b and "#556" in b for b in res_hist_ed["manual_handoff"]["blockers"]),
             res_hist_ed["manual_handoff"]["blockers"],
         )
+
+    def test_control_38_cross_reference_only_pr_with_waiting_label_does_not_block_m13(self) -> None:
+        """PR #555 Review 6389543690 finding 4960828287: a cross-reference-only PR
+        (e.g. `Depends on #341`) carrying the repository-wide `waiting-for-manual-testing`
+        label (currently or historically) for its own unrelated work MUST NOT be admitted
+        as an M13 delivery/cleanup target, while a cross-referenced PR with actual
+        M13 (`TC-GRADO-M13-001`) handoff history STILL gets reconciled fail-closed."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        other_sha = "1234567890abcdef1234567890abcdef12345678"
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        issue_act = {
+            "id": 9101,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T09:00:00Z",
+            "updated_at": "2026-05-20T09:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9101",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+        }
+        issue_acc_hw = {
+            "id": 9102,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:00:00Z",
+            "updated_at": "2026-05-20T10:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9102",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="accepted",
+                actual_result="Physical GBA flashcart verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9102",
+            ),
+        }
+        issue_acc_ux = {
+            "id": 9103,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:05:00Z",
+            "updated_at": "2026-05-20T10:05:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9103",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                outcome="accepted",
+                actual_result="Visual/audio/UX verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9103",
+            ),
+        }
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
+        unrelated_act = {
+            "id": 9201,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T09:15:00Z",
+            "updated_at": "2026-05-20T09:15:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/560",
+            "html_url": f"https://github.com/{repo_name}/pull/560#issuecomment-9201",
+            "body": self._format_activation_comment(
+                case_id="TC-OTHER-001",
+                commit=other_sha,
+                manual_criteria=["physical_gba_hardware"],
+                positive_artifact_sha256="b" * 64,
+            ),
+        }
+        waiting_tl = [
+            {"event": "labeled", "label": {"name": "waiting-for-manual-testing"}},
+            {"event": "unlabeled", "label": {"name": "waiting-for-manual-testing"}},
+        ]
+
+        class _XrefGitHub:
+            def __init__(self, prs, comments, timelines):
+                self._prs = prs
+                self._comments = comments
+                self._timelines = timelines
+
+            def get(self, endpoint: str):
+                base = endpoint.split("?", 1)[0]
+                if "page=2" in endpoint:
+                    return []
+                if base == f"repos/{repo_name}/issues/341":
+                    return {"number": 341, "state": "open", "labels": [], "assignees": []}
+                if base == f"repos/{repo_name}/issues/341/comments":
+                    return [issue_act, issue_acc_hw, issue_acc_ux]
+                if base == f"repos/{repo_name}/issues/comments/9102":
+                    return issue_acc_hw
+                if base == f"repos/{repo_name}/issues/comments/9103":
+                    return issue_acc_ux
+                if base == f"repos/{repo_name}/issues/341/timeline":
+                    return [
+                        {
+                            "event": "cross-referenced",
+                            "source": {
+                                "issue": {
+                                    "number": pnum,
+                                    "state": pr["state"],
+                                    "title": pr["title"],
+                                    "body": pr["body"],
+                                    "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/{pnum}"},
+                                    "repository": {"full_name": repo_name},
+                                    "labels": pr["labels"],
+                                    "assignees": pr["assignees"],
+                                }
+                            },
+                        }
+                        for pnum, pr in self._prs.items()
+                    ]
+                for pnum, pr in self._prs.items():
+                    if base == f"repos/{repo_name}/pulls/{pnum}":
+                        return pr
+                    if base == f"repos/{repo_name}/issues/{pnum}":
+                        return pr
+                    if base == f"repos/{repo_name}/issues/{pnum}/comments":
+                        return self._comments.get(pnum, [])
+                    if base == f"repos/{repo_name}/issues/{pnum}/timeline":
+                        return self._timelines.get(pnum, [])
+                return []
+
+            def pages(self, endpoint: str):
+                return self.get(endpoint)
+
+            def graphql(self, _query: str, _vars=None):
+                return {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}}
+
+        # 38a. Open `Depends on #341` PR #560 carrying `waiting-for-manual-testing` + `laqieer` +
+        # unrelated case `TC-OTHER-001`, PLUS closed `Depends on #341` PR #561 with historical
+        # `waiting-for-manual-testing` label -> BOTH excluded, M13 handoff verifies cleanly!
+        def _eval_xref(api_obj):
+            obs = self.verifier._observe_manual_criteria(
+                api_obj, repo_name, post["manual_testing_boundary"]
+            )
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            return obs, res
+
+        api_unrelated = _XrefGitHub(
+            prs={
+                560: {
+                    "number": 560, "state": "open", "merged": False, "title": "Unrelated feature",
+                    "body": "Depends on #341.", "head": {"sha": other_sha},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                    "assignees": [{"login": "laqieer"}],
+                },
+                561: {
+                    "number": 561, "state": "closed", "merged": False, "title": "Old unrelated feature",
+                    "body": "Depends on #341.", "head": {"sha": other_sha},
+                    "labels": [], "assignees": [],
+                },
+            },
+            comments={560: [unrelated_act], 561: []},
+            timelines={560: waiting_tl, 561: waiting_tl},
+        )
+        obs_unrel, res_unrel = _eval_xref(api_unrelated)
+        self.assertEqual(obs_unrel["linked_open_implementation_prs"], [])
+        self.assertEqual(obs_unrel["labeled_cleanup_targets"], [])
+        self.assertTrue(res_unrel["manual_handoff_verified"], res_unrel["manual_handoff"]["blockers"])
+        self.assertEqual(res_unrel["status"], "complete")
+
+        # 38b. Positive control: a cross-referenced PR #562 that DOES carry an M13
+        # `TC-GRADO-M13-001` handoff activation MUST STILL be discovered and fail closed!
+        m13_xref_act = dict(
+            issue_act,
+            id=9301,
+            issue_url=f"https://api.github.com/repos/{repo_name}/issues/562",
+            html_url=f"https://github.com/{repo_name}/pull/562#issuecomment-9301",
+        )
+        api_m13_xref = _XrefGitHub(
+            prs={
+                562: {
+                    "number": 562, "state": "open", "merged": False, "title": "Draft M13 handoff",
+                    "body": "Follow-up for #341.", "head": {"sha": other_sha},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                    "assignees": [{"login": "laqieer"}],
+                },
+            },
+            comments={562: [m13_xref_act]},
+            timelines={562: waiting_tl},
+        )
+        obs_m13, res_m13 = _eval_xref(api_m13_xref)
+        self.assertEqual([p["number"] for p in obs_m13["linked_open_implementation_prs"]], [562])
+        self.assertFalse(res_m13["manual_handoff_verified"])
+        self.assertEqual(res_m13["status"], "pending_manual_handoff")
 
 
 if __name__ == "__main__":
