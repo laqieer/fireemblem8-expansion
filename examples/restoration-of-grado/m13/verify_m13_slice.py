@@ -1946,11 +1946,13 @@ def _parse_rendered_github_html(
     )
 
 
-def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
+def _loads_json_reject_duplicate_keys(
+    text: str, *, all_identity_values: dict[str, set[str]] | None = None
+) -> tuple[Any, list[str]]:
     """Parse JSON strictly using object_pairs_hook, recording a conflict error for ANY duplicate
     key in any JSON object (exact duplicates on any key, or case-normalized duplicates on handoff
-    keys) while preserving first-seen values so later duplicates cannot silently override earlier
-    declarations."""
+    keys) while preserving first-seen values and recording every observed `case_id`/`commit`
+    candidate so conflicting rejections can never be silently filtered out."""
     dup_errors: list[str] = []
 
     def _object_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1959,6 +1961,10 @@ def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
         for k, v in pairs:
             k_norm = k.strip().lower()
             is_handoff = k_norm in _HANDOFF_COMMENT_KEYS
+            if all_identity_values is not None and k_norm in ("case_id", "commit") and isinstance(v, str):
+                norm_v = _strip_md_scalar(v)
+                if norm_v:
+                    all_identity_values.setdefault(k_norm, set()).add(norm_v)
             if k in out:
                 dup_errors.append(
                     f"conflicting duplicate JSON key {(k_norm if is_handoff else k)!r} in comment body"
@@ -1978,6 +1984,40 @@ def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
     return obj, dup_errors
 
 
+def _match_comment_identity(
+    cf: Mapping[str, Any],
+    c_errs: Sequence[str],
+    *,
+    expected_case_id: str,
+    expected_commit: str,
+) -> tuple[bool, bool, bool]:
+    """Return `(exact_match, candidate_match_or_conflict, has_identity_conflict)`.
+
+    `exact_match` requires non-conflicting primary `(case_id, commit) == (expected_case_id, expected_commit)`.
+    `candidate_match_or_conflict` is also True whenever conflicting duplicate `case_id`/`commit`
+    values touch `expected_case_id` or `expected_commit` so conflicting rejections are never dropped."""
+    all_cases = cf.get("_all_case_ids") or (
+        frozenset({cf["case_id"]}) if isinstance(cf.get("case_id"), str) else frozenset()
+    )
+    all_commits = cf.get("_all_commits") or (
+        frozenset({cf["commit"]}) if isinstance(cf.get("commit"), str) else frozenset()
+    )
+    has_id_conflict = any(
+        "duplicate" in e and ("'case_id'" in e or "'commit'" in e)
+        for e in c_errs
+    )
+    exact = (
+        not has_id_conflict
+        and cf.get("case_id") == expected_case_id
+        and cf.get("commit") == expected_commit
+    )
+    candidate_match_or_conflict = exact or (
+        has_id_conflict
+        and (expected_case_id in all_cases or expected_commit in all_commits)
+    )
+    return exact, candidate_match_or_conflict, has_id_conflict
+
+
 def _parse_handoff_comment_body(
     body: Any, *, body_html: Any = None, mention: str = "@laqieer"
 ) -> tuple[dict[str, Any], list[str]]:
@@ -1994,11 +2034,14 @@ def _parse_handoff_comment_body(
 
     parsed: dict[str, Any] = {}
     errors: list[str] = []
+    all_identities: dict[str, set[str]] = {"case_id": set(), "commit": set()}
 
     def _record(key: str, raw_val: Any) -> None:
         if key not in _HANDOFF_COMMENT_KEYS:
             return
         val = _normalize_comment_field(key, raw_val)
+        if key in ("case_id", "commit") and isinstance(val, str) and val:
+            all_identities[key].add(val)
         if key in parsed and parsed[key] != val:
             errors.append(f"conflicting duplicate field {key!r} in comment body")
         else:
@@ -2006,7 +2049,7 @@ def _parse_handoff_comment_body(
 
     def _ingest_json(text: str) -> bool:
         try:
-            obj, dup_errs = _loads_json_reject_duplicate_keys(text)
+            obj, dup_errs = _loads_json_reject_duplicate_keys(text, all_identity_values=all_identities)
         except ValueError:
             return False
         if isinstance(obj, Mapping) and any(
@@ -2026,6 +2069,8 @@ def _parse_handoff_comment_body(
         stripped = body.strip()
         if first_indent < 4 and stripped.startswith("{") and stripped.endswith("}") and _ingest_json(stripped):
             parsed["_mention_present"] = parsed.get("mention") == mention
+            parsed["_all_case_ids"] = frozenset(all_identities["case_id"])
+            parsed["_all_commits"] = frozenset(all_identities["commit"])
             return parsed, errors
         return {}, [
             "missing_rendered_body_html: non-JSON comment body requires GitHub-rendered body_html "
@@ -2089,6 +2134,8 @@ def _parse_handoff_comment_body(
         parsed.get("mention") == mention
         or mention_pat.search("\n".join(mention_lines)) is not None
     )
+    parsed["_all_case_ids"] = frozenset(all_identities["case_id"])
+    parsed["_all_commits"] = frozenset(all_identities["commit"])
     return parsed, errors
 
 
@@ -2456,13 +2503,17 @@ def _reconcile_criterion_timeline(
                 f"lacks GitHub-rendered body_html; cannot verify rejection or acceptance"
             )
             continue
-        if cf.get("case_id") == expected_case_id and cf.get("commit") == master_commit:
+        exact_id, cand_id_or_conflict, has_id_conflict = _match_comment_identity(
+            cf, c_errs, expected_case_id=expected_case_id, expected_commit=master_commit
+        )
+        if cand_id_or_conflict:
             declared_crit, crit_errs = _extract_declared_manual_criteria(cf, required=False)
             has_crit_parse_err = any("manual_criteri" in e for e in c_errs)
             # Fail-closed criterion scoping:
-            # - Rejections and conflicting outcome comments apply to expected_criterion whenever
-            #   expected_criterion is covered OR criterion declaration is omitted/ambiguous/conflicting.
-            # - Acceptances apply to expected_criterion ONLY when validly declaring expected_criterion.
+            # - Rejections and conflicting outcome/identity comments apply to expected_criterion
+            #   whenever expected_criterion is covered OR criterion declaration is omitted/ambiguous/conflicting.
+            # - Acceptances apply to expected_criterion ONLY when validly declaring expected_criterion
+            #   with non-conflicting identity.
             applies_fail_closed = (
                 expected_criterion is None
                 or has_crit_parse_err
@@ -2471,9 +2522,19 @@ def _reconcile_criterion_timeline(
                 or expected_criterion in declared_crit
             )
             applies_as_acceptance = (
-                expected_criterion is None
-                or (not has_crit_parse_err and not crit_errs and declared_crit is not None and expected_criterion in declared_crit)
+                exact_id
+                and (
+                    expected_criterion is None
+                    or (not has_crit_parse_err and not crit_errs and declared_crit is not None and expected_criterion in declared_crit)
+                )
             )
+            if has_id_conflict:
+                if applies_fail_closed:
+                    blockers.append(
+                        f"conflicting_identity_declaration: owner comment #{cid} on issue/PR #{comp_target} "
+                        f"has conflicting case_id/commit declarations; hold retained"
+                    )
+                continue
             if any("outcome" in e for e in c_errs):
                 if applies_fail_closed:
                     blockers.append(f"owner comment #{cid} on issue/PR #{comp_target} has conflicting outcome declarations")
@@ -3036,41 +3097,45 @@ def _reconcile_handoff_target(
                         f"lacks GitHub-rendered body_html; hold retained"
                     )
                     continue
-                if (
-                    isinstance(item.get("author"), str)
-                    and item["author"].strip().lower() == owner_low
-                    and cf.get("case_id") == expected_case_id
-                    and cf.get("commit") == master_commit
-                ):
-                    if any("outcome" in e for e in c_errs):
-                        tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
-                    else:
-                        out_val = cf.get("outcome")
-                        if out_val == "rejected":
-                            rk = _comment_sort_key(item, use_updated_at=True)
-                            rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
-                            has_rcrit_err = any("manual_criteri" in e for e in c_errs)
-                            scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
-                            if rk is None:
-                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at/updated_at")
-                            else:
-                                owner_rejections.append((rk, ckind, cid, scoped_crit))
-                        elif out_val == contract["accepted_outcome"]:
-                            v_errs = [f"parse error: {e}" for e in c_errs]
-                            v_errs.extend(
-                                _validate_completion_fields(
-                                    cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract
-                                )
+                if isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low:
+                    exact_id, cand_id_or_conflict, has_id_conflict = _match_comment_identity(
+                        cf, c_errs, expected_case_id=expected_case_id, expected_commit=master_commit
+                    )
+                    if cand_id_or_conflict:
+                        if has_id_conflict:
+                            tl_blockers.append(
+                                f"conflicting_identity_declaration: {role} {t_label}: owner comment #{cid} "
+                                f"has conflicting case_id/commit declarations; hold retained"
                             )
-                            acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
-                            v_errs.extend(acrit_errs)
-                            ck = _comment_sort_key(item, use_updated_at=False)
-                            if ck is None:
-                                v_errs.append("missing valid created_at/updated_at timestamp")
-                            if not v_errs and ck is not None and acrit is not None:
-                                valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
-                            else:
-                                invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
+                        elif any("outcome" in e for e in c_errs):
+                            tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
+                        else:
+                            out_val = cf.get("outcome")
+                            if out_val == "rejected":
+                                rk = _comment_sort_key(item, use_updated_at=True)
+                                rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
+                                has_rcrit_err = any("manual_criteri" in e for e in c_errs)
+                                scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
+                                if rk is None:
+                                    tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at/updated_at")
+                                else:
+                                    owner_rejections.append((rk, ckind, cid, scoped_crit))
+                            elif out_val == contract["accepted_outcome"] and exact_id:
+                                v_errs = [f"parse error: {e}" for e in c_errs]
+                                v_errs.extend(
+                                    _validate_completion_fields(
+                                        cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract
+                                    )
+                                )
+                                acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
+                                v_errs.extend(acrit_errs)
+                                ck = _comment_sort_key(item, use_updated_at=False)
+                                if ck is None:
+                                    v_errs.append("missing valid created_at/updated_at timestamp")
+                                if not v_errs and ck is not None and acrit is not None:
+                                    valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
+                                else:
+                                    invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
 
                 for cname in REQUIRED_MANUAL_CRITERIA:
                     is_act, ak, act_reasons = _validate_activation_comment(
@@ -3221,8 +3286,16 @@ def _reconcile_handoff_target(
                     continue
                 if any("missing_rendered_body_html" in e for e in c_errs):
                     continue
-                if cf.get("case_id") == bind_case_id and cf.get("commit") == bind_commit:
-                    if any("outcome" in e for e in c_errs):
+                exact_id, cand_id_or_conflict, has_id_conflict = _match_comment_identity(
+                    cf, c_errs, expected_case_id=bind_case_id, expected_commit=bind_commit
+                )
+                if cand_id_or_conflict:
+                    if has_id_conflict:
+                        tl_blockers.append(
+                            f"conflicting_identity_declaration: {role} {t_label}: owner comment #{cid} "
+                            f"has conflicting case_id/commit declarations; hold retained"
+                        )
+                    elif any("outcome" in e for e in c_errs):
                         tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
                     else:
                         out_val = cf.get("outcome")
@@ -3235,7 +3308,7 @@ def _reconcile_handoff_target(
                                 tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at/updated_at")
                             else:
                                 hist_owner_rejections.append((rk, ckind, cid, scoped_crit))
-                        elif out_val == contract["accepted_outcome"]:
+                        elif out_val == contract["accepted_outcome"] and exact_id:
                             v_errs = [f"parse error: {e}" for e in c_errs]
                             v_errs.extend(
                                 _validate_completion_fields(
@@ -3928,20 +4001,22 @@ def _inspect_handoff_comment_history(
             )
         )
         is_owner = isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low
-        raw_case = cf.get("case_id")
-        valid_case = isinstance(raw_case, str) and case_re.fullmatch(raw_case) is not None
+        all_cases = cf.get("_all_case_ids") or (
+            frozenset({cf["case_id"]}) if isinstance(cf.get("case_id"), str) else frozenset()
+        )
+        valid_cases = {c for c in all_cases if case_re.fullmatch(c) is not None}
         has_outcome = (cf.get("outcome") in allowed_outcomes) or any("outcome" in e for e in c_errs)
-        is_owner_outcome = is_owner and valid_case and has_outcome
+        is_owner_outcome = is_owner and bool(valid_cases) and has_outcome
 
         if not is_act_shaped and not is_owner_outcome:
             continue
 
         has_any_handoff = True
-        if valid_case:
-            if raw_case == expected_case_id:
-                has_expected_case_handoff = True
-            elif is_owner_outcome:
-                owner_foreign_cases.add(raw_case)
+        if expected_case_id in valid_cases:
+            has_expected_case_handoff = True
+        elif valid_cases:
+            if is_owner_outcome:
+                owner_foreign_cases.update(valid_cases)
         else:
             has_unscoped_or_invalid_case = True
 

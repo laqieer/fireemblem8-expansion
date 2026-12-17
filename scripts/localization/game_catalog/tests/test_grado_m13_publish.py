@@ -9868,6 +9868,48 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_disc["status"], "pending_manual_handoff")
         self.assertFalse(res_disc["manual_handoff_verified"])
 
+        # 37j. Review 6393232023 (4963678366): closed cleanup PR #556 with valid activation +
+        # acceptance for `hist_old_sha` followed by a later owner rejection whose duplicate
+        # `case_id` puts an unrelated case first (`"TC-OTHER-001"`, `"TC-GRADO-M13-001"`) MUST
+        # STILL block historical cleanup reconciliation with `conflicting_identity_declaration`!
+        pr556_conflicting_rej = dict(
+            pr556_rej_raw,
+            id=556299,
+            created_at="2026-05-20T11:45:00Z",
+            updated_at="2026-05-20T11:45:00Z",
+            html_url=f"https://github.com/{repo_name}/pull/556#issuecomment-556299",
+            body=(
+                '{\n'
+                '  "case_id": "TC-OTHER-001",\n'
+                '  "case_id": "TC-GRADO-M13-001",\n'
+                f'  "commit": "{hist_old_sha}",\n'
+                '  "manual_criterion": "physical_gba_hardware",\n'
+                '  "outcome": "rejected",\n'
+                '  "actual_result": "Conflicting identity rejection on historical cleanup PR."\n'
+                '}'
+            ),
+            body_html=None,
+        )
+        api_hist_conf = _HistoryDiscoveryGitHub(
+            timeline_341=[_tl_xref(556, "Closes #341.")],
+            prs={
+                556: {
+                    "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
+                    "body": "Closes #341.", "head": {"sha": hist_old_sha}, "labels": [], "assignees": [],
+                }
+            },
+            pr_issue_comments={556: [pr556_act_raw, pr556_acc_raw, pr556_conflicting_rej]},
+            pr_timelines={556: waiting_label_history_events},
+        )
+        obs_hist_conf, res_hist_conf = _eval(api_hist_conf)
+        self.assertEqual([c["number"] for c in obs_hist_conf["labeled_cleanup_targets"]], [556])
+        self.assertEqual(res_hist_conf["status"], "pending_manual_handoff")
+        self.assertFalse(res_hist_conf["manual_handoff_verified"])
+        self.assertTrue(
+            any("conflicting_identity_declaration" in b and "#556299" in b for b in res_hist_conf["manual_handoff"]["blockers"]),
+            res_hist_conf["manual_handoff"]["blockers"],
+        )
+
     def test_control_38_cross_reference_only_pr_with_waiting_label_does_not_block_m13(self) -> None:
         """PR #555 Review 6389543690 finding 4960828287: a cross-reference-only PR
         (e.g. `Depends on #341`) carrying the repository-wide `waiting-for-manual-testing`
@@ -10226,10 +10268,29 @@ class GradoM13PublishTests(unittest.TestCase):
             f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-9804\n"
         )
         rej_br = "<br>".join(rej_lines.strip().splitlines())
+        conflicting_id_json_rej = (
+            '{\n'
+            '  "case_id": "TC-OTHER-001",\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "outcome": "rejected",\n'
+            '  "actual_result": "Conflicting case_id owner rejection."\n'
+            '}'
+        )
+        conflicting_id_md_rej_html = (
+            "<p>case_id: TC-OTHER-001<br>"
+            "case_id: TC-GRADO-M13-001<br>"
+            f"commit: {master_sha}<br>"
+            "manual_criterion: physical_gba_hardware<br>"
+            "outcome: rejected</p>"
+        )
         for label, extra_body, extra_html, exp_token in (
             ("split_close_code_tag_rejection", "raw", f"<p><code>x</code\n></p><p>{rej_br}</p>", "rejected"),
             ("escaped_lt_pre_rejection", "raw", f"<p>Retest note: literal &lt;pre token.</p><p>{rej_br}</p>", "rejected"),
             ("div_backticks_rejection", "raw", f"<div>\n`\n{rej_lines}`\n</div>", "rejected"),
+            ("conflicting_case_id_json_rejection", conflicting_id_json_rej, None, "conflicting_identity_declaration"),
+            ("conflicting_case_id_md_rejection", "raw", conflicting_id_md_rej_html, "conflicting_identity_declaration"),
             ("missing_body_html_fails_closed", rej_lines, None, "missing_rendered_body_html"),
         ):
             def _mut_later(manual_obs: dict, _sha: str, b: str = extra_body, h: str | None = extra_html) -> dict:
