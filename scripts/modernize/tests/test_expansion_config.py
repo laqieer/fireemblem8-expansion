@@ -12,6 +12,7 @@ early, actionable rejection of invalid inputs and incompatible
 combinations before any file is written).
 """
 
+import importlib.util
 import itertools
 import json
 import os
@@ -28,6 +29,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
+_MAKE_JOBS = f"-j{max(1, os.cpu_count() or 1)}"
 sys.path.insert(0, str(ROOT / "scripts" / "modernize"))
 sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
 
@@ -42,6 +44,33 @@ def find_modern_compiler():
     if selected and compiler is None:
         raise FileNotFoundError(f"MODERN_CC is not executable: {selected}")
     return compiler
+
+
+def _has_native_asset_build_prereqs() -> bool:
+    """Return True when the target ROM asset-generation prerequisites
+    (selected ARM compiler, numpy for graphics/TSA scripts, and built host
+    tools) are present for Make targets that preprocess data/graphics."""
+    if host_only_enabled():
+        return False
+    if shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        return False
+    if importlib.util.find_spec("numpy") is None:
+        return False
+    return (
+        (ROOT / "tools/preproc/preproc").is_file()
+        and (ROOT / "tools/gbagfx/gbagfx").is_file()
+    )
+
+
+def _has_rom_boot_prereqs() -> bool:
+    """Return True when both ROM build prerequisites and libmGBA headers are
+    present to link and boot a target ROM."""
+    if not _has_native_asset_build_prereqs():
+        return False
+    return any(
+        (Path(inc) / "mgba/core/core.h").is_file()
+        for inc in ("/usr/include", "/usr/local/include", "/opt/homebrew/include")
+    )
 
 
 def preprocess_expansion_header(header, *defines, source=""):
@@ -1135,7 +1164,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         context = namespace / "selected-text-inputs.json"
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-f", str(makefile), "expansion-modern-text-inputs",
+                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "expansion-modern-text-inputs",
                 "graphics/debug_font.4bpp.h", "NODEP=1",
                 str(namespace / "src/fontgrp-data.o"), str(namespace / "src/fontgrp.o"),
                 str(namespace / "src/data/localized_font_data.o"),
@@ -1425,7 +1454,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 )
 
     def test_native_payload_preserves_selected_declarations_on_source_mismatch(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native catalog/header agreement belongs to the target lane")
         source = (ROOT / "include/constants/msg.h").read_text()
         match = re.search(r"^#define MSG_COUNT (0x[0-9A-Fa-f]+|[0-9]+)$", source, re.MULTILINE)
@@ -1440,7 +1469,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             output = Path(directory)
             header = output / "game-localization/generated/game_localization_declarations.h"
             command = [
-                "make", "--no-print-directory", "NODEP=1", f"MODERN_BUILD_ROOT={output}",
+                "make", "--no-print-directory", _MAKE_JOBS, "NODEP=1", f"MODERN_BUILD_ROOT={output}",
                 "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M",
                 "FE8_PROJECT=default", "EXPANSION_ENABLED_LOCALES=en,ja",
                 f"TEXT_HEADER={selected}", f"PYTHON={sys.executable}",
@@ -1464,8 +1493,8 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             assert_declaration_count(self, header, count)
 
     def test_native_warm_presplit_dependencies_use_rebuilt_font_metrics(self):
-        if shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
-            self.skipTest("selected ARM compiler is unavailable")
+        if not _has_native_asset_build_prereqs():
+            self.skipTest("native asset/target toolchain (arm-none-eabi-gcc, numpy, tools) required")
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="native-warm-font-", dir=ROOT / "build") as directory:
             output = Path(directory)
@@ -1513,7 +1542,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             python.chmod(0o755)
             catalog = output / "game-localization/generated/game_localization_catalog.c"
             command = [
-                "make", "--no-print-directory", "-j2", "-f", str(makefile), "NODEP=1",
+                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "NODEP=1",
                 str(catalog), f"MODERN_BUILD_ROOT={output}", "MODERN_CONFIG=debug",
                 "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M", "FE8_PROJECT=default",
                 "EXPANSION_ENABLED_LOCALES=en,ja", f"PYTHON={python}",
@@ -1728,7 +1757,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                     self.assertEqual(list(output.rglob("game_localization_declarations.h")), [])
 
     def test_native_catalog_tracks_selected_raw_font_assets_for_direct_and_parent_goals(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native selected-asset proof belongs to the target lane")
         source_asset = ROOT / "graphics/fonts/cjk/ja.system.widths.u8"
         original = source_asset.read_bytes()
@@ -1798,7 +1827,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 asset.write_bytes(current)
                 observed.unlink(missing_ok=True)
                 built = subprocess.run(
-                    [*command, *(["--output-sync=line"] if change == 1 else ["-j2"]), goal],
+                    [*command, *([_MAKE_JOBS, "--output-sync=line"] if change == 1 else [_MAKE_JOBS]), goal],
                     cwd=ROOT, capture_output=True, text=True, timeout=180,
                 )
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -1807,7 +1836,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 self.assertEqual(set(widths), {current[index]})
 
     def test_native_default_catalog_header_aliases_resolve_cjk_locales(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native catalog header proof belongs to the target lane")
         from scripts.localization.game_catalog.compiled_fonts import measure_selected_fonts
 
@@ -1828,7 +1857,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                         output = Path(directory) / locale / str(index)
                         built = subprocess.run(
                             [
-                                "make", "--no-print-directory", "-f", str(makefile), goal, "NODEP=1",
+                                "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), goal, "NODEP=1",
                                 f"MODERN_BUILD_ROOT={output}", "MODERN_CONFIG=debug",
                                 "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=32M", "FE8_PROJECT=default",
                                 f"EXPANSION_ENABLED_LOCALES=en,{locale}", f"PYTHON={sys.executable}",
@@ -1874,7 +1903,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             python.chmod(0o755)
             result = subprocess.run(
                 [
-                    "make", "--no-print-directory", str(context),
+                    "make", "--no-print-directory", _MAKE_JOBS, str(context),
                     "graphics/debug_font.4bpp.h",
                     str(namespace / "src/fontgrp-data.o"), str(namespace / "src/fontgrp.o"),
                     str(namespace / "src/data/localized_font_data.o"),
@@ -1954,7 +1983,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             "fontgrp", "fontgrp-data", "data/localized_font_data",
         )]
         command = [
-            "make", "--no-print-directory", "-f", str(makefile), "NODEP=1",
+            "make", "--no-print-directory", _MAKE_JOBS, "-f", str(makefile), "NODEP=1",
             f"FE8_PROJECT={self.project.name}", "MODERN_CONFIG=debug",
             "EXPANSION_ENABLED_LOCALES=en,ja,fr", f"PYTHON={sys.executable}",
         ]
@@ -3394,7 +3423,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertFalse(report.exists())
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-s", "NODEP=1",
+                "make", "--no-print-directory", "-s", _MAKE_JOBS, "NODEP=1",
                 f"FE8_PROJECT={self.project.name}", "EXPANSION_ENABLED_LOCALES=en,ja",
                 "game-localization-leakage-check",
             ],
@@ -3406,10 +3435,9 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertGreater(audit["summary"]["game_payload_count"], 0)
         self.assertEqual((stock.read_bytes(), stock.stat().st_mtime_ns), previous)
 
-    @unittest.skipIf(host_only_enabled(), "native catalog generation belongs to the ARM lane")
     @unittest.skipUnless(
-        shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")),
-        "selected ARM compiler required",
+        _has_native_asset_build_prereqs(),
+        "native asset/target toolchain (arm-none-eabi-gcc, numpy, tools) required",
     )
     def test_selected_translation_and_mapping_use_the_real_engine_root(self):
         authored = self.project / "authored.fr.json"
@@ -3435,7 +3463,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         catalog = generated / "game_localization_catalog.c"
         result = subprocess.run(
             [
-                "make", "--no-print-directory", "-s", "NODEP=1",
+                "make", "--no-print-directory", "-s", _MAKE_JOBS, "NODEP=1",
                 f"FE8_PROJECT={self.project.name}", "MODERN_CONFIG=release",
                 str(catalog.relative_to(ROOT)),
                 "game-localization-generate", "game-localization-leakage-check",
@@ -3483,7 +3511,10 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertEqual(observed.stdout, b"Project proof.\x1f\n")
 
 
-@unittest.skipUnless(shutil.which("arm-none-eabi-gcc"), "modern ROM toolchain required")
+@unittest.skipUnless(
+    _has_rom_boot_prereqs(),
+    "modern ROM build and libmGBA boot toolchain required",
+)
 class ProjectSelectionRomTests(unittest.TestCase):
     def test_selected_project_rom_links_and_boots(self):
         projects = ROOT / "examples"
@@ -3502,7 +3533,7 @@ class ProjectSelectionRomTests(unittest.TestCase):
             self.addCleanup(lambda: shutil.rmtree(output) if output.exists() else None)
             result = subprocess.run(
                 [
-                    "make", "--no-print-directory", "-s", "-j2",
+                    "make", "--no-print-directory", "-s", _MAKE_JOBS,
                     f"FE8_PROJECT={project.name}", "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
                     "expansion-modern-boot-check",
                 ],

@@ -66,6 +66,71 @@ class TextRenderer(str, Enum):
     SUBTITLE = "subtitle"
 
 
+# Native renderers with fixed compiled glyph tables regardless of a project
+# registry's context style override:
+# - TEXT: default System font (src/fontgrp.c InitText / Text_DrawString); explicit
+#   Talk-font Text callers (SetTextFontGlyphs(1)) pass style="talk" explicitly.
+# - TALK: src/scene.c:341 (InitTalk)
+# - BOX / BOX_MEASURE: src/helpbox.c:1499,1604,2215 (explicit style="system" still
+#   preserves inherited-font premeasurement)
+# - HELPBOX: src/statscreen.c:2060,2132; src/helpbox.c:511,713
+# - CG / CG_MEASURE: src/cgtext.c:302,354,543,759,877 (CgText_Init)
+# - SUBTITLE: src/bb.c:40 (InitSubtitleHelpText)
+_NATIVE_RENDERER_DEFAULT_STYLE: Mapping[TextRenderer, str] = {
+    TextRenderer.TEXT: "system",
+    TextRenderer.HELPBOX: "talk",
+    TextRenderer.TALK: "talk",
+    TextRenderer.BOX: "talk",
+    TextRenderer.BOX_MEASURE: "talk",
+    TextRenderer.CG: "talk",
+    TextRenderer.CG_MEASURE: "talk",
+    TextRenderer.SUBTITLE: "talk",
+}
+
+
+# Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
+_TEXT_CURSOR_MAX = 255
+
+# Hard native frame/viewport pixel limits enforced by C renderers regardless of
+# any wider project game-width-registry policy override:
+# - BOX: src/helpbox.c ApplyBoxDialoguePosition & PutBoxDialogueBoxSprites clamp to 0xC0 (192px).
+# - HELPBOX: src/helpbox.c DisplayHelpBoxObj clamps to 0xC0 (192px).
+# - TALK: src/scene.c InitTalk allocates 30 tiles (240px) per active talk line.
+# - CG: src/cgtext.c renders inside the 30-tile (240px) GBA screen viewport
+#   (EventText_StartCgTextMsg additionally fixes width=0x14 = 160px on its requirement).
+# - TEXT: default 30-tile (240px) viewport when no explicit allocation width is set.
+_RENDERER_NATIVE_MAX_PIXELS: Mapping[TextRenderer, int] = {
+    TextRenderer.BOX: 192,
+    TextRenderer.HELPBOX: 192,
+    TextRenderer.TALK: 240,
+    TextRenderer.CG: 240,
+    TextRenderer.TEXT: 240,
+}
+
+
+def _effective_requirement_max_pixels(
+    item: "RendererRequirement", context: "WidthContext"
+) -> int:
+    """Bound registry width policy by the requirement's and renderer's native capacity."""
+    native_cap = _RENDERER_NATIVE_MAX_PIXELS.get(item.renderer)
+    if item.max_pixels is not None:
+        limit = item.max_pixels
+        if native_cap is not None and item.renderer in (
+            TextRenderer.BOX,
+            TextRenderer.HELPBOX,
+            TextRenderer.TALK,
+            TextRenderer.CG,
+        ):
+            limit = min(limit, native_cap)
+        elif item.renderer == TextRenderer.TEXT:
+            limit = min(limit, _TEXT_CURSOR_MAX)
+        return limit
+    limit = context.max_pixels
+    if native_cap is not None:
+        limit = min(limit, native_cap)
+    return limit
+
+
 @dataclass(frozen=True)
 class RendererRequirement:
     context: str
@@ -80,7 +145,13 @@ class RendererRequirement:
     cg_box_height: int | None = None
     strlen_sized: bool = False
     bytewise_ascii: bool = False
-    dynamic_allocs: Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...] = ()
+    dynamic_allocs: Tuple[
+        Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int], ...
+    ] = ()
+    box_clear_rows: int | None = None
+    box_nl2_clear_rows: int | None = None
+    box_initial_page_rows: int | None = None
+    cg_auto_right_anchors: Tuple[Tuple[int, int], ...] = ()
 
 
 def _tokenize_payload(
@@ -314,7 +385,7 @@ def _scalar_width(
         # Non-Talk native premeasurement (GetStringTextLenASCII) indexes glyphs[0x81] directly
         # without a NULL guard; require both 0x81 and 0x40 in the selected native font.
         return _scalar_width(0x81, metrics) + _scalar_width(0x40, metrics)
-    if (scalar < 0x80 or metrics.locale == "en") and scalar in metrics.ascii_widths:
+    if (scalar < 0x80 or metrics.is_native_english) and scalar in metrics.ascii_widths:
         return metrics.ascii_widths[scalar]
     if scalar < 0x80:
         raise TextWidthContractError(
@@ -356,7 +427,7 @@ def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) ->
             )
             or (renderer == TextRenderer.TALK and token.control == 0x15)
             or (
-                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG, TextRenderer.CG_MEASURE)
+                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
                 and token.control in (0x18, 0x19)
             )
             or (
@@ -368,13 +439,45 @@ def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) ->
     )
 
 
+# InitSpriteText sets th->tile_width = 32 (src/fontgrp.c:1297), so StartYesNoChoice
+# passes limit = th->tile_width * 8 = 256 to GetYesNoChoiceLabelLayout (src/cgtext.c:1707).
+_SPRITE_TEXT_TILE_WIDTH_PX = 32 * 8
+
+
+def yes_no_choice_post_cursor(
+    first_width: int,
+    second_width: int,
+    *,
+    limit: int = _SPRITE_TEXT_TILE_WIDTH_PX,
+) -> int:
+    """Return Text.x cursor left by StartYesNoChoice (src/cgtext.c:1598-1717)."""
+    first_x = 16
+    step = max(40, first_width + 8)
+    second_x = first_x + step
+    right = second_x + second_width
+    if right > limit:
+        first_x -= right - limit
+        if first_x < 0:
+            first_x = 0
+        second_x = first_x + step
+    return second_x + second_width
+
+
+def _effective_choice_post_cursor(choice_post_cursor: int | None) -> int:
+    if choice_post_cursor is not None:
+        return choice_post_cursor
+    return yes_no_choice_post_cursor(0, 0)
+
+
 def _renderer_line_boundaries(
     tokens: Sequence[StreamToken], renderer: TextRenderer,
 ) -> frozenset[int]:
     boundaries = set()
     active_speaker = None
-    bubble_speaker = None
-    bubble_open = False
+    # Track all reachable Talk (bubble_open, bubble_speaker) states so substitution
+    # expansions update bubble ownership while preserving possible empty replacements
+    # (src/scene.c:TalkInterpret, 4936581087).
+    states: set[tuple[bool, int | None]] = {(False, None)}
     pending_selection = None
     for token in tokens:
         if _hard_line_boundary(token, renderer=renderer):
@@ -385,15 +488,15 @@ def _renderer_line_boundaries(
             if 0x08 <= token.control <= 0x0F:
                 active_speaker = token.control - 8
                 pending_selection = token.offset
-            elif (
-                token.control == 0x11
-                and bubble_open
-                and active_speaker == bubble_speaker
-            ):
-                boundaries.add(token.offset)
-                bubble_open = False
+            elif token.control == 0x11:
+                if all(b_open and active_speaker == b_spk for b_open, b_spk in states):
+                    boundaries.add(token.offset)
+                states = {
+                    (False, None) if (b_open and active_speaker == b_spk) else (b_open, b_spk)
+                    for b_open, b_spk in states
+                }
             elif token.control == 0x15:
-                bubble_open = False
+                states = {(False, None)}
         elif (
             token.kind == "extended"
             and token.scalar is not None
@@ -403,12 +506,26 @@ def _renderer_line_boundaries(
             active_speaker = token.scalar - 0x0A
             pending_selection = token.offset
         elif _visible_scalar(token):
-            if not bubble_open or active_speaker != bubble_speaker:
-                if pending_selection is not None:
-                    boundaries.add(pending_selection)
-                bubble_speaker = active_speaker
-                bubble_open = True
+            if (
+                pending_selection is not None
+                and all(not b_open or active_speaker != b_spk for b_open, b_spk in states)
+            ):
+                boundaries.add(pending_selection)
+            states = {(True, active_speaker)}
             pending_selection = None
+        elif _is_substitution_token(token):
+            if not _talk_substitution_can_be_empty(token):
+                if (
+                    pending_selection is not None
+                    and all(not b_open or active_speaker != b_spk for b_open, b_spk in states)
+                ):
+                    boundaries.add(pending_selection)
+                states = {(True, active_speaker)}
+                pending_selection = None
+            else:
+                if pending_selection is not None and states == {(False, None)}:
+                    boundaries.add(pending_selection)
+                states = states | {(True, active_speaker)}
     return frozenset(boundaries)
 
 
@@ -458,12 +575,149 @@ class SubstitutionBounds:
     item_scalars: Tuple[int, ...] = ()
     char_scalars: Tuple[int, ...] = ()
     number_scalars: Tuple[int, ...] = ()
+    tact_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+    item_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+    char_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+    # Exact correlated `(CG_MEASURE width, CG draw width)` pairs for auto-sized CG
+    # validation (4960935509), preserving cross-locale replacements where drawing
+    # advances wider than GetCgTextBoxDimensions measures.
+    cg_tact_states: Tuple[Tuple[int, int], ...] = ()
+    cg_item_states: Tuple[Tuple[int, int], ...] = ()
+    cg_char_states: Tuple[Tuple[int, int], ...] = ()
+
+    def tact_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.tact_px_by_renderer:
+            for bound_renderer, width in self.tact_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.tact_px
+
+    def item_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.item_px_by_renderer:
+            for bound_renderer, width in self.item_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.item_px
+
+    def char_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.char_px_by_renderer:
+            for bound_renderer, width in self.char_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.char_px
 
 
-_TACTICIAN_GRID_RE = re.compile(
-    r'static const char (sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
-    r'((?:\s*"[^"]*")+)[\s;]*'
+_C_COMMENT_OR_STRING_RE = re.compile(
+    r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/',
+    re.DOTALL,
 )
+_C_STRING_LITERAL_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_C_STRING_GROUP_RE = re.compile(
+    r'(?:"(?:[^"\\\n]|\\.)*"(?:\s*"(?:[^"\\\n]|\\.)*")*)'
+)
+_TACTICIAN_GRID_RE = re.compile(
+    r'(?:static\s+)?const\s+char\s+(sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
+    r'((?:\s*"(?:[^"\\\n]|\\.)*")+)[\s;]*'
+)
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_OCT_DIGITS = frozenset("01234567")
+_SIMPLE_C_ESCAPES: Mapping[str, int] = {
+    "a": 0x07,
+    "b": 0x08,
+    "f": 0x0C,
+    "n": 0x0A,
+    "r": 0x0D,
+    "t": 0x09,
+    "v": 0x0B,
+    "\\": 0x5C,
+    "'": 0x27,
+    '"': 0x22,
+    "?": 0x3F,
+}
+
+
+def _strip_c_comments_preserving_strings(source: str) -> str:
+    return _C_COMMENT_OR_STRING_RE.sub(
+        lambda m: m.group(0) if m.group(0)[0] in ('"', "'") else " ",
+        source,
+    )
+
+
+def _unescape_c_string_literal_bytes(raw_inner: str) -> bytes:
+    """Decode one C string literal body (without quotes) into its compiled UTF-8 byte sequence."""
+    buf = bytearray()
+    pos = 0
+    length = len(raw_inner)
+    while pos < length:
+        ch = raw_inner[pos]
+        if ch != "\\":
+            buf.extend(ch.encode("utf-8"))
+            pos += 1
+            continue
+        pos += 1
+        if pos >= length:
+            break
+        esc = raw_inner[pos]
+        simple_val = _SIMPLE_C_ESCAPES.get(esc)
+        if simple_val is not None:
+            buf.append(simple_val)
+            pos += 1
+        elif esc == "u" and pos + 5 <= length and all(
+            c in _HEX_DIGITS for c in raw_inner[pos + 1 : pos + 5]
+        ):
+            cp = int(raw_inner[pos + 1 : pos + 5], 16)
+            if not (0xD800 <= cp <= 0xDFFF):
+                buf.extend(chr(cp).encode("utf-8"))
+            pos += 5
+        elif esc == "U" and pos + 9 <= length and all(
+            c in _HEX_DIGITS for c in raw_inner[pos + 1 : pos + 9]
+        ):
+            cp = int(raw_inner[pos + 1 : pos + 9], 16)
+            if 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF):
+                buf.extend(chr(cp).encode("utf-8"))
+            pos += 9
+        elif esc == "x":
+            pos += 1
+            start = pos
+            while pos < length and raw_inner[pos] in _HEX_DIGITS:
+                pos += 1
+            if pos > start:
+                buf.append(int(raw_inner[start:pos], 16) & 0xFF)
+        elif esc in _OCT_DIGITS:
+            start = pos
+            while pos < length and pos - start < 3 and raw_inner[pos] in _OCT_DIGITS:
+                pos += 1
+            buf.append(int(raw_inner[start:pos], 8) & 0xFF)
+        else:
+            buf.extend(esc.encode("utf-8"))
+            pos += 1
+    return bytes(buf)
+
+
+def _decode_c_string_literals(literals_src: str, *, errors: str = "strict") -> str:
+    """Concatenate adjacent C string literals, truncate at first NUL, and decode UTF-8."""
+    raw = b"".join(
+        _unescape_c_string_literal_bytes(chunk)
+        for chunk in _C_STRING_LITERAL_RE.findall(literals_src)
+    )
+    nul_pos = raw.find(b"\x00")
+    if nul_pos >= 0:
+        raw = raw[:nul_pos]
+    return raw.decode("utf-8", errors=errors)
+
+
+def _extract_source_tactician_grids(
+    source: str,
+    prefixes: Sequence[str],
+) -> list[Tuple[str, str]]:
+    """Extract and C-unescape static CJK tactician grids from C source (standalone fallback)."""
+    cleaned = _strip_c_comments_preserving_strings(source)
+    grids: list[Tuple[str, str]] = []
+    for name, literals in _TACTICIAN_GRID_RE.findall(cleaned):
+        if not any(name.startswith(pref) for pref in prefixes):
+            continue
+        grids.append((name, _decode_c_string_literals(literals)))
+    return grids
 # include/bmio.h & src/bmio.c:TrySetTacticianName: sizeof(playerName) - 1 = 10 encoded bytes.
 _TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 6
@@ -514,18 +768,50 @@ def _split_cg_name_prefix(
     )
 
 
+def _tactician_cjk_grid_scalars(
+    repo_root: Path,
+    cjk_locales: Iterable[str],
+    *,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
+) -> Tuple[int, ...]:
+    """Read reachable CJK tactician grid scalars from compiled ELF data (or unescaped C source)."""
+    cjk_sources = tuple(sorted({loc for loc in cjk_locales if loc in ("ja", "zh-Hans")}))
+    if not cjk_sources:
+        return ()
+    scalars: set[int] = set()
+    fallback_locales: list[str] = []
+    for loc in cjk_sources:
+        if compiled_tactician_grids is not None and loc in compiled_tactician_grids:
+            for _name, text in compiled_tactician_grids[loc]:
+                for ch in str(text):
+                    scalars.add(ord(ch))
+        else:
+            fallback_locales.append(loc)
+    if fallback_locales:
+        tact_path = repo_root / "src/sio_tactician.c"
+        if tact_path.is_file():
+            source = tact_path.read_text(encoding="utf-8")
+            prefixes = tuple(
+                "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
+                for loc in fallback_locales
+            )
+            for _name, text in _extract_source_tactician_grids(source, prefixes):
+                for ch in text:
+                    scalars.add(ord(ch))
+    return tuple(sorted(scalars))
+
+
 def _tactician_grid_scalars(
     repo_root: Path,
     locale: str,
     *,
     enabled_locales: Iterable[str] | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
 ) -> Tuple[int, ...]:
     if locale not in ("ja", "zh-Hans"):
-        return tuple(range(0x20, 0x7F))
-    tact_path = repo_root / "src/sio_tactician.c"
-    if not tact_path.is_file():
-        return ()
-    source = tact_path.read_text(encoding="utf-8")
+        return _tactician_ascii_scalars(
+            repo_root, compiled_tactician_grids=compiled_tactician_grids
+        )
     # In multi-locale CJK builds, gPlaySt.playerName persists across runtime locale
     # switches, so any enabled CJK locale's name-entry grid is a reachable [Tact] input.
     cjk_sources = (
@@ -533,18 +819,9 @@ def _tactician_grid_scalars(
         if enabled_locales is not None
         else (locale,)
     )
-    prefixes = tuple(
-        "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
-        for loc in cjk_sources
+    return _tactician_cjk_grid_scalars(
+        repo_root, cjk_sources, compiled_tactician_grids=compiled_tactician_grids
     )
-    scalars: set[int] = set()
-    for name, literals in _TACTICIAN_GRID_RE.findall(source):
-        if not any(name.startswith(pref) for pref in prefixes):
-            continue
-        for chunk in re.findall(r'"([^"]*)"', literals):
-            for ch in chunk:
-                scalars.add(ord(ch))
-    return tuple(sorted(scalars))
 
 
 _DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
@@ -553,14 +830,26 @@ _DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
 )
 
 
-def _tactician_ascii_scalars(repo_root: Path) -> Tuple[int, ...]:
+def _tactician_ascii_scalars(
+    repo_root: Path,
+    *,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
+) -> Tuple[int, ...]:
     """Read the permitted ASCII tactician name-entry characters independently of font coverage."""
+    if compiled_tactician_grids is not None and "ascii" in compiled_tactician_grids:
+        scalars = {
+            ord(ch)
+            for literal in compiled_tactician_grids["ascii"]
+            for ch in str(literal)
+            if 0x20 <= ord(ch) < 0x7F
+        }
+        return tuple(sorted(scalars))
     src_path = repo_root / "src/sio_tactician.c"
     if not src_path.is_file():
         return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
-    text = src_path.read_text(encoding="utf-8")
+    text = _strip_c_comments_preserving_strings(src_path.read_text(encoding="utf-8"))
     match = re.search(
-        r"const struct TacticianTextConf gTacticianTextConf\[\]\s*=\s*\{(.*?)\n\};",
+        r"const\s+struct\s+TacticianTextConf\s+gTacticianTextConf\[\s*\]\s*=\s*\{(.*?)\n\};",
         text,
         re.DOTALL,
     )
@@ -568,8 +857,8 @@ def _tactician_ascii_scalars(repo_root: Path) -> Tuple[int, ...]:
         return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
     scalars = {
         ord(ch)
-        for literal in re.findall(r'"([^"]*)"', match.group(1))
-        for ch in literal
+        for group in _C_STRING_GROUP_RE.findall(match.group(1))
+        for ch in _decode_c_string_literals(group, errors="replace")
         if 0x20 <= ord(ch) < 0x7F
     }
     return tuple(sorted(scalars)) if scalars else _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
@@ -583,6 +872,8 @@ def compute_substitution_bounds(
     character_name_ids: Iterable[int] = (),
     item_name_ids: Iterable[int] = (),
     enabled_locales: Iterable[str] | None = None,
+    renderer: TextRenderer | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
 ) -> SubstitutionBounds:
     """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
     # SetTalkNumber(int) accepts negative values and NumberToStringAscii prepends '-' (4925751604).
@@ -595,69 +886,157 @@ def compute_substitution_bounds(
 
     # Permitted replacement scalars must NEVER be filtered by font coverage so
     # _substitution_advance fails loudly whenever a selected font lacks a permitted glyph.
-    permitted_ascii_tact = _tactician_ascii_scalars(repo_root)
+    permitted_ascii_tact = _tactician_ascii_scalars(
+        repo_root, compiled_tactician_grids=compiled_tactician_grids
+    )
     max_ascii_tact = max(
         (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
         default=0,
     )
-    enabled_set = set(enabled_locales) if enabled_locales is not None else {metrics.locale}
-    cjk_enabled = bool(enabled_set & {"ja", "zh-Hans"})
-    own_tact_grid = _tactician_grid_scalars(
-        repo_root, metrics.locale, enabled_locales=(metrics.locale,)
+    enabled_set = (
+        (set(enabled_locales) | {metrics.locale})
+        if enabled_locales is not None
+        else {metrics.locale}
     )
-    tact_grid = _tactician_grid_scalars(
-        repo_root, metrics.locale, enabled_locales=enabled_locales
+    own_tact_grid = _tactician_grid_scalars(
+        repo_root,
+        metrics.locale,
+        enabled_locales=(metrics.locale,),
+        compiled_tactician_grids=compiled_tactician_grids,
     )
     own_tact_set = set(own_tact_grid)
-    max_grid_by_utf8_len: dict[int, int] = {}
+    reachable_cjk_grid = _tactician_cjk_grid_scalars(
+        repo_root, enabled_set, compiled_tactician_grids=compiled_tactician_grids
+    )
     extra_fallback_scalars: set[int] = set()
-    if metrics.locale not in ("ja", "zh-Hans") and cjk_enabled:
-        # Cross-locale [Tact] switching from JA/zh-Hans into EN/EU preserves UTF-8 CJK
-        # bytes in gPlaySt.playerName; EN/EU render unsupported glyphs via '?' fallback
-        # (src/fontgrp.c:Text_DrawCharacterAscii / GetStringTextLenASCII / Text_DrawLocalizedScalar).
-        extra_fallback_scalars.add(0x3F)
-        if 0x3F in metrics.ascii_widths:
-            q_w = metrics.ascii_widths[0x3F]
-            # Bytewise EN draws 1 '?' per UTF-8 byte; localized EU draws 1 '?' per 3-byte scalar.
-            if metrics.locale == "en":
-                max_ascii_tact = max(max_ascii_tact, q_w)
-            else:
-                max_grid_by_utf8_len[3] = max(max_grid_by_utf8_len.get(3, 0), q_w)
-    for s in tact_grid:
-        blen = len(chr(s).encode("utf-8"))
-        try:
-            w = _scalar_width(s, metrics)
-        except TextWidthContractError:
-            if s not in own_tact_set:
-                # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
-                # to '?' at runtime (src/fontgrp.c:Text_GetLocalizedScalarWidth / Text_DrawLocalizedScalar).
-                extra_fallback_scalars.add(0x3F)
-                if 0x3F in metrics.ascii_widths:
-                    q_w = metrics.ascii_widths[0x3F]
-                    if q_w > max_grid_by_utf8_len.get(blen, 0):
-                        max_grid_by_utf8_len[blen] = q_w
-            continue
-        if w > max_grid_by_utf8_len.get(blen, 0):
-            max_grid_by_utf8_len[blen] = w
-    if max_ascii_tact > max_grid_by_utf8_len.get(1, 0):
-        max_grid_by_utf8_len[1] = max_ascii_tact
 
-    # Exact byte-budget knapsack over TACTICIAN_NAME_MAX_BYTES = 10 for mixed UTF-8/ASCII names.
-    dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
-    for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
-        best = dp[b - 1]
-        for blen, w in max_grid_by_utf8_len.items():
-            if blen <= b and dp[b - blen] + w > best:
-                best = dp[b - blen] + w
-        dp[b] = best
-    tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
+    def _en_byte_width(byte_val: int) -> int:
+        if byte_val in metrics.ascii_widths:
+            return metrics.ascii_widths[byte_val]
+        extra_fallback_scalars.add(0x3F)
+        return metrics.ascii_widths.get(0x3F, 0)
+
+    def _compute_tact_px(target_renderer: TextRenderer | None) -> int:
+        max_by_blen: dict[int, int] = {}
+        if max_ascii_tact > 0:
+            max_by_blen[1] = max_ascii_tact
+        for s in reachable_cjk_grid:
+            encoded = chr(s).encode("utf-8")
+            blen = len(encoded)
+            if metrics.locale == "en":
+                # English never enables Text_UsesLocalizedFont(); Text_DrawCharacterAscii /
+                # Text_DrawStringASCII / GetStringTextLenASCII index gActiveFont->glyphs[b]
+                # per UTF-8 byte (falling back to '?' only when that byte slot is NULL),
+                # with U+3000 (E3 80 80) handled atomically as 16px under UTF-8.
+                if not metrics.is_native_english and encoded == b"\xE3\x80\x80":
+                    w = 16
+                elif (
+                    not metrics.is_native_english
+                    and target_renderer
+                    in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
+                ):
+                    # GetBoxDialogueSize / GetCgTextBoxDimensions advance via TextUtf8_Next
+                    # across the full scalar while GetCharTextLenASCII measures only byte 0.
+                    w = _en_byte_width(encoded[0])
+                else:
+                    w = sum(_en_byte_width(b) for b in encoded)
+            else:
+                try:
+                    w = _scalar_width(s, metrics, renderer=target_renderer)
+                except TextWidthContractError:
+                    if s not in own_tact_set:
+                        # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
+                        # to '?' at runtime (src/fontgrp.c:Text_GetLocalizedScalarWidth / Text_DrawLocalizedScalar).
+                        extra_fallback_scalars.add(0x3F)
+                        if 0x3F in metrics.ascii_widths:
+                            q_w = metrics.ascii_widths[0x3F]
+                            if q_w > max_by_blen.get(blen, 0):
+                                max_by_blen[blen] = q_w
+                    continue
+            if w > max_by_blen.get(blen, 0):
+                max_by_blen[blen] = w
+
+        # Exact byte-budget knapsack over TACTICIAN_NAME_MAX_BYTES = 10 for mixed UTF-8/ASCII names.
+        dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
+        for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+            best = dp[b - 1]
+            for blen, w in max_by_blen.items():
+                if blen <= b and dp[b - blen] + w > best:
+                    best = dp[b - blen] + w
+            dp[b] = best
+        return dp[_TACTICIAN_NAME_MAX_BYTES]
+
+    tact_px_map: dict[TextRenderer, int] = {r: _compute_tact_px(r) for r in TextRenderer}
+    tact_px = (
+        tact_px_map[renderer]
+        if renderer is not None
+        else max(tact_px_map.values(), default=_compute_tact_px(None))
+    )
+    tact_px_by_renderer = tuple((r, tact_px_map[r]) for r in TextRenderer)
     tact_scalars = tuple(sorted(set(permitted_ascii_tact) | own_tact_set | extra_fallback_scalars))
 
-    def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
+    def _compute_correlated_cg_tact_states() -> Tuple[Tuple[int, int], ...]:
+        """Return exact correlated `(CG_MEASURE px, CG draw px)` states for valid <=10-byte [Tact] names."""
+        # Collect best draw width per `(blen, meas_w)` over all permitted ASCII and CJK tactician scalars.
+        pair_by_blen: dict[tuple[int, int], int] = {}
+        for s in permitted_ascii_tact:
+            w = metrics.ascii_widths.get(s, 0)
+            if w > 0 and w > pair_by_blen.get((1, w), -1):
+                pair_by_blen[(1, w)] = w
+        for s in reachable_cjk_grid:
+            encoded = chr(s).encode("utf-8")
+            blen = len(encoded)
+            if blen > _TACTICIAN_NAME_MAX_BYTES:
+                continue
+            if metrics.locale == "en":
+                if not metrics.is_native_english and encoded == b"\xE3\x80\x80":
+                    wm, wd = 16, 16
+                elif not metrics.is_native_english:
+                    wm = _en_byte_width(encoded[0])
+                    wd = sum(_en_byte_width(b) for b in encoded)
+                else:
+                    w = sum(_en_byte_width(b) for b in encoded)
+                    wm, wd = w, w
+            else:
+                try:
+                    wm = _scalar_width(s, metrics, renderer=TextRenderer.CG_MEASURE)
+                    wd = _scalar_width(s, metrics, renderer=TextRenderer.CG)
+                except TextWidthContractError:
+                    if s not in own_tact_set and 0x3F in metrics.ascii_widths:
+                        q_w = metrics.ascii_widths[0x3F]
+                        wm, wd = q_w, q_w
+                    else:
+                        continue
+            key = (blen, wm)
+            if wd > pair_by_blen.get(key, -1):
+                pair_by_blen[key] = wd
+
+        # Exact byte-budget DP: for each byte length 0..10 and achievable CG_MEASURE width m,
+        # record the maximum achievable CG draw width d.
+        dp_states: list[dict[int, int]] = [{} for _ in range(_TACTICIAN_NAME_MAX_BYTES + 1)]
+        dp_states[0][0] = 0
+        for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+            cur = dict(dp_states[b - 1])
+            for (blen, wm), wd in pair_by_blen.items():
+                if blen <= b:
+                    for pm, pd in dp_states[b - blen].items():
+                        nm, nd = pm + wm, pd + wd
+                        if nd > cur.get(nm, -1):
+                            cur[nm] = nd
+            dp_states[b] = cur
+        return tuple(sorted(dp_states[_TACTICIAN_NAME_MAX_BYTES].items()))
+
+    cg_tact_states = _compute_correlated_cg_tact_states()
+
+    def _measure_name_set(
+        ids: Iterable[int],
+    ) -> Tuple[int, Tuple[int, ...], Tuple[Tuple[TextRenderer, int], ...], Tuple[Tuple[int, int], ...]]:
         if target_payloads is None:
-            return 0, ()
+            return 0, (), (), ()
         max_px = 0
+        max_px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
         scalars_seen: set[int] = set()
+        cg_pairs: dict[int, int] = {0: 0}
         for tid in ids:
             if not (0 <= tid < len(target_payloads)):
                 continue
@@ -670,23 +1049,73 @@ def compute_substitution_bounds(
                 native_english=metrics.is_native_english,
             )
             px = 0
+            px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
+            tact_count = 0
+            base_cg_m = 0
+            base_cg_d = 0
             for tok in toks:
                 if _visible_scalar(tok):
                     assert tok.scalar is not None
                     scalars_seen.add(tok.scalar)
-                    try:
-                        px += _scalar_width(tok.scalar, metrics)
-                    except TextWidthContractError:
-                        # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
-                        pass
+                    if metrics.is_native_english and tok.scalar == LEGACY_SJIS_SPACE_SCALAR:
+                        # Native English [TAB] (0x81 0x40) is a 6px space only in Talk;
+                        # Box/CG/HelpBox/Text/Subtitle render its two raw ASCII bytes.
+                        try:
+                            px += _scalar_width(tok.scalar, metrics, renderer=renderer)
+                        except TextWidthContractError:
+                            # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
+                            pass
+                        for r in TextRenderer:
+                            try:
+                                rw = _scalar_width(tok.scalar, metrics, renderer=r)
+                            except TextWidthContractError:
+                                pass
+                            else:
+                                px_by_renderer[r] += rw
+                                if r == TextRenderer.CG_MEASURE:
+                                    base_cg_m += rw
+                                elif r == TextRenderer.CG:
+                                    base_cg_d += rw
+                    else:
+                        try:
+                            w = _scalar_width(tok.scalar, metrics)
+                        except TextWidthContractError:
+                            # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
+                            pass
+                        else:
+                            px += w
+                            base_cg_m += w
+                            base_cg_d += w
+                            for r in TextRenderer:
+                                px_by_renderer[r] += w
                 elif tok.kind == "extended" and tok.scalar == 0x20:
+                    tact_count += 1
                     px += tact_px
+                    for r in TextRenderer:
+                        px_by_renderer[r] += tact_px_map[r]
+            if tact_count > 0:
+                for tm, td in cg_tact_states:
+                    cm = base_cg_m + tact_count * tm
+                    cd = base_cg_d + tact_count * td
+                    if cd > cg_pairs.get(cm, -1):
+                        cg_pairs[cm] = cd
+            else:
+                if base_cg_d > cg_pairs.get(base_cg_m, -1):
+                    cg_pairs[base_cg_m] = base_cg_d
             if px > max_px:
                 max_px = px
-        return max_px, tuple(sorted(scalars_seen))
+            for r in TextRenderer:
+                if px_by_renderer[r] > max_px_by_renderer[r]:
+                    max_px_by_renderer[r] = px_by_renderer[r]
+        return (
+            max_px,
+            tuple(sorted(scalars_seen)),
+            tuple((r, max_px_by_renderer[r]) for r in TextRenderer),
+            tuple(sorted(cg_pairs.items())),
+        )
 
-    char_px, char_scalars = _measure_name_set(character_name_ids)
-    item_px, item_scalars = _measure_name_set(item_name_ids)
+    char_px, char_scalars, char_px_by_renderer, cg_char_states = _measure_name_set(character_name_ids)
+    item_px, item_scalars, item_px_by_renderer, cg_item_states = _measure_name_set(item_name_ids)
     return SubstitutionBounds(
         tact_px=tact_px,
         item_px=item_px,
@@ -696,6 +1125,12 @@ def compute_substitution_bounds(
         item_scalars=item_scalars,
         char_scalars=char_scalars,
         number_scalars=number_scalars,
+        tact_px_by_renderer=tact_px_by_renderer,
+        item_px_by_renderer=item_px_by_renderer,
+        char_px_by_renderer=char_px_by_renderer,
+        cg_tact_states=cg_tact_states,
+        cg_item_states=cg_item_states,
+        cg_char_states=cg_char_states,
     )
 
 
@@ -705,6 +1140,7 @@ def _substitution_advance(
     metrics: WidthMetrics,
     bounds: SubstitutionBounds | None,
     source_name: str,
+    renderer: TextRenderer | None = None,
 ) -> int:
     """Return worst-case pixel width for rendered substitution tokens and verify replacement glyphs."""
     if token.kind != "extended" or token.scalar is None:
@@ -718,28 +1154,28 @@ def _substitution_advance(
     if token.scalar == 0x20:  # [Tact]
         for s in bounds.tact_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Tact] replacement): {error}") from error
-        return bounds.tact_px
+        return bounds.tact_width_for(renderer)
     if token.scalar == 0x22:  # [Item]
         for s in bounds.item_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Item] replacement): {error}") from error
-        return bounds.item_px
+        return bounds.item_width_for(renderer)
     if token.scalar in (0x12, 0x13, 0x14, 0x15):  # [Char0..3]
         for s in bounds.char_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Char] replacement): {error}") from error
-        return bounds.char_px
+        return bounds.char_width_for(renderer)
     if token.scalar == 0x05:  # [G]
         for s in bounds.number_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([G] replacement): {error}") from error
         return bounds.number_px
@@ -748,6 +1184,15 @@ def _substitution_advance(
 
 def _is_substitution_token(token) -> bool:
     return token.kind == "extended" and token.scalar in (0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+
+
+def _talk_substitution_can_be_empty(token) -> bool:
+    """Return True when a Talk substitution can expand to an empty string.
+
+    [G] (0x80 0x05) expands via NumberToStringAscii (src/bmlib.c:1495), which always
+    emits at least one ASCII digit ('0'). [Tact]/[Item]/[Char*] can expand to "".
+    """
+    return not (token.kind == "extended" and token.scalar == 0x05)
 
 
 def _is_non_cjk_word_char(char: str) -> bool:
@@ -874,6 +1319,42 @@ def _native_raw_control_width(
     return 0
 
 
+def _validate_bytewise_ascii_visible_scalar(
+    scalar: int,
+    *,
+    metrics: WidthMetrics,
+    source_name: str,
+) -> None:
+    """Reject visible glyphs unsupported by bytewise Text_DrawStringASCII (src/fontgrp.c:1196).
+
+    Text_DrawStringASCII never consults localized CJK/EU atlases and never decodes UTF-8
+    multibyte characters except its explicit U+3000 (E3 80 80 -> 16px skip) under
+    FE8_TEXT_UTF8_ENABLED; any other multibyte scalar displays raw '?'/garbage bytes (4940283006).
+    """
+    if scalar < 0x20:
+        return
+    if scalar == 0x3000 and not metrics.is_native_english:
+        return
+    if scalar >= 0x80:
+        if metrics.is_native_english and scalar in metrics.ascii_widths:
+            return
+        if metrics.is_native_english:
+            raise TextWidthContractError(
+                f"{source_name}: {metrics.locale}/{metrics.style}: "
+                f"native glyph U+{scalar:04X} is absent from the runtime font"
+            )
+        raise TextWidthContractError(
+            f"{source_name}: {metrics.locale}/{metrics.style}: "
+            f"visible multibyte character U+{scalar:04X} is unsupported by bytewise "
+            "Text_DrawStringASCII"
+        )
+    if scalar not in metrics.ascii_widths:
+        raise TextWidthContractError(
+            f"{source_name}: {metrics.locale}/{metrics.style}: "
+            f"ASCII U+{scalar:04X} is absent from the runtime font"
+        )
+
+
 def _bytewise_ascii_token_width(
     token: Any,
     *,
@@ -897,6 +1378,18 @@ def _bytewise_ascii_token_width(
         # Shared-UTF-8 English (FE8_TEXT_UTF8_ENABLED) handles U+3000 atomically as a 16px space
         # in Text_DrawStringASCII / Text_DrawCharacterAscii / GetCharTextLenASCII / GetStringTextLenASCII.
         return 16
+    is_visible_authored = (
+        _visible_scalar(token)
+        and not (
+            token.scalar == LEGACY_SJIS_SPACE_SCALAR and metrics.is_native_english
+        )
+        and not (token.scalar == 0x3000 and not metrics.is_native_english)
+    )
+    if is_visible_authored:
+        assert token.scalar is not None
+        _validate_bytewise_ascii_visible_scalar(
+            token.scalar, metrics=metrics, source_name=source_name
+        )
     total = 0
     for byte_val in token_bytes:
         if byte_val in metrics.ascii_widths:
@@ -923,6 +1416,7 @@ def _wrap_one_line(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     line_boundaries: frozenset[int] | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Tuple[bytes, int | None]:
     """Insert at most one safe NL, returning unchanged bytes when it fits."""
 
@@ -931,6 +1425,7 @@ def _wrap_one_line(
     )
     if line_boundaries is None:
         line_boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     width = 0
     last_safe: Tuple[int, Any] | None = None
     previous_visible: Any | None = None
@@ -950,6 +1445,16 @@ def _wrap_one_line(
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
+        elif (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            # StartYesNoChoice (src/cgtext.c:1695-1717, src/helpbox.c:1847-1865) draws
+            # both choice labels and leaves th->x at secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            last_safe = None
+            previous_visible = None
         else:
             raw_adv = _native_raw_control_width(
                 token,
@@ -985,6 +1490,7 @@ def insert_safe_line_breaks(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Tuple[bytes, int]:
     """Wrap every physical rendering line in O(N) without modifying authored controls."""
 
@@ -993,7 +1499,17 @@ def insert_safe_line_breaks(
     tokens = _tokenize_payload(
         payload, source_name=source_name, native_english=metrics.is_native_english
     )
+    if renderer == TextRenderer.TALK:
+        return _insert_safe_talk_line_breaks(
+            payload,
+            tokens,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            source_name=source_name,
+            substitution_bounds=substitution_bounds,
+        )
     boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     insert_offsets: list[int] = []
     width = 0
     previous_visible: Any | None = None
@@ -1042,8 +1558,19 @@ def insert_safe_line_breaks(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=renderer,
             )
             previous_visible = token
+        elif (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            # StartYesNoChoice (src/cgtext.c:1695-1717, src/helpbox.c:1847-1865) draws
+            # both choice labels and leaves th->x at secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            previous_visible = None
+            last_safe_idx = None
         else:
             width += _inline_control_advance(token, renderer)
         measured = width + _caret_padding(token, renderer)
@@ -1079,6 +1606,352 @@ def insert_safe_line_breaks(
     return b"".join(chunks), len(insert_offsets)
 
 
+def _insert_safe_talk_line_breaks(
+    payload: bytes,
+    tokens: Sequence[StreamToken],
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int,
+    source_name: str,
+    substitution_bounds: SubstitutionBounds | None = None,
+) -> Tuple[bytes, int]:
+    """Wrap Talk lines across all reachable (bubble_open, bubble_speaker) substitution states."""
+    insert_offsets: list[int] = []
+    active_speaker: int | None = None
+    # (bubble_open, bubble_speaker) -> (width, previous_visible, last_safe)
+    # where last_safe = (safe_idx, active_speaker_at_safe, bubble_keys_at_safe).
+    talk_states: dict[
+        tuple[bool, int | None],
+        Tuple[
+            int,
+            Any | None,
+            Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+        ],
+    ] = {(False, None): (0, None, None)}
+
+    def _merge_wrap(
+        dst: dict[
+            tuple[bool, int | None],
+            Tuple[
+                int,
+                Any | None,
+                Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+            ],
+        ],
+        key: tuple[bool, int | None],
+        w: int,
+        prev_v: Any | None,
+        safe: Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+    ) -> None:
+        old = dst.get(key)
+        if old is None or w > old[0] or (w == old[0] and safe is None and old[2] is not None):
+            dst[key] = (w, prev_v, safe)
+
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        token = tokens[idx]
+        cur_keys = frozenset(talk_states.keys())
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            try:
+                glyph_w = _scalar_width(token.scalar, metrics, renderer=TextRenderer.TALK)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+            next_states: dict[
+                tuple[bool, int | None],
+                Tuple[
+                    int,
+                    Any | None,
+                    Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+                ],
+            ] = {}
+            for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _merge_wrap(next_states, (True, active_speaker), glyph_w, token, None)
+                else:
+                    new_safe = safe
+                    if prev_v is not None:
+                        if _is_substitution_token(prev_v):
+                            right_char = chr(token.scalar)
+                            if (
+                                token.scalar == LEGACY_SJIS_SPACE_SCALAR
+                                or right_char.isspace()
+                                or (
+                                    not _is_non_cjk_word_char(right_char)
+                                    and right_char not in _CJK_CLOSING_PUNCTUATION
+                                )
+                            ):
+                                new_safe = (idx, active_speaker, cur_keys)
+                        elif _safe_break(prev_v, token):
+                            new_safe = (idx, active_speaker, cur_keys)
+                    _merge_wrap(next_states, (True, active_speaker), w + glyph_w, token, new_safe)
+        elif _is_substitution_token(token):
+            sub_px = _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+                renderer=TextRenderer.TALK,
+            )
+            can_be_empty = _talk_substitution_can_be_empty(token)
+            next_states = {}
+            for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _merge_wrap(next_states, (True, active_speaker), sub_px, token, None)
+                else:
+                    new_safe = safe
+                    if prev_v is not None:
+                        if _is_substitution_token(prev_v):
+                            new_safe = (idx, active_speaker, cur_keys)
+                        else:
+                            assert prev_v.scalar is not None
+                            left_char = chr(prev_v.scalar)
+                            if (
+                                prev_v.scalar == LEGACY_SJIS_SPACE_SCALAR
+                                or left_char.isspace()
+                                or (
+                                    not _is_non_cjk_word_char(left_char)
+                                    and left_char not in _CJK_OPENING_PUNCTUATION
+                                )
+                            ):
+                                new_safe = (idx, active_speaker, cur_keys)
+                    _merge_wrap(next_states, (True, active_speaker), w + sub_px, token, new_safe)
+                if can_be_empty:
+                    _merge_wrap(next_states, (b_open, b_spk), w, prev_v, safe)
+        else:
+            inline_adv = _inline_control_advance(token, TextRenderer.TALK)
+            if inline_adv:
+                next_states = {
+                    bk: (w + inline_adv, prev_v, safe)
+                    for bk, (w, prev_v, safe) in talk_states.items()
+                }
+            elif token.kind == "control" and token.control is not None and 0x08 <= token.control <= 0x0F:
+                active_speaker = token.control - 8
+                idx += 1
+                continue
+            elif (
+                token.kind == "extended"
+                and token.scalar is not None
+                and 0x0A <= token.scalar <= 0x11
+            ):
+                active_speaker = token.scalar - 0x0A
+                idx += 1
+                continue
+            elif token.kind == "control" and token.control == 0x11:
+                next_states = {}
+                for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                    if b_open and active_speaker == b_spk:
+                        _merge_wrap(next_states, (False, None), 0, None, None)
+                    else:
+                        _merge_wrap(next_states, (b_open, b_spk), w, prev_v, safe)
+                talk_states = next_states
+                idx += 1
+                continue
+            elif _hard_line_boundary(token, renderer=TextRenderer.TALK):
+                if _ends_rendering(token, TextRenderer.TALK):
+                    break
+                if token.kind == "control" and token.control == 0x15:
+                    talk_states = {(False, None): (0, None, None)}
+                else:
+                    talk_states = {bk: (0, None, None) for bk in talk_states}
+                idx += 1
+                continue
+            else:
+                idx += 1
+                continue
+
+        overflowing = [(w, safe) for (w, _, safe) in next_states.values() if w > max_pixels]
+        if overflowing:
+            unbreakable = [w for w, safe in overflowing if safe is None]
+            if unbreakable:
+                raise TextWidthContractError(
+                    f"{source_name}: unbreakable rendered span is {max(unbreakable)}px, "
+                    f"exceeding {max_pixels}px"
+                )
+            chosen_safe = max(overflowing, key=lambda pair: (pair[0], -pair[1][0]))[1]
+            assert chosen_safe is not None
+            safe_idx, saved_spk, saved_bkeys = chosen_safe
+            insert_offsets.append(tokens[safe_idx].offset)
+            idx = safe_idx
+            active_speaker = saved_spk
+            talk_states = {bk: (0, None, None) for bk in saved_bkeys}
+            continue
+        talk_states = next_states
+        idx += 1
+
+    if not insert_offsets:
+        return payload, 0
+    chunks: list[bytes] = []
+    prev = 0
+    for off in insert_offsets:
+        chunks.append(payload[prev:off])
+        chunks.append(b"\x01")
+        prev = off
+    chunks.append(payload[prev:])
+    return b"".join(chunks), len(insert_offsets)
+
+
+def _validate_talk_token_widths(
+    tokens: Sequence[StreamToken],
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    source_name: str,
+    substitution_bounds: SubstitutionBounds | None = None,
+    max_lines: int | None = None,
+) -> Dict[str, int]:
+    """Validate Talk streams across all reachable (bubble_open, bubble_speaker) states.
+
+    Native TalkInterpret expands substitutions before TalkPrepNextChar opens the active
+    speaker's bubble (src/scene.c:704-1127). Tracking reachable bubble states models both
+    non-empty expansions (which open a new speaker bubble) and possible empty expansions
+    (which leave any previously open bubble active, 4936581087).
+    """
+    active_speaker: int | None = None
+    # (bubble_open, bubble_speaker) -> (cur_width, saw_visible, completed_lines)
+    talk_states: dict[tuple[bool, int | None], Tuple[int, bool, int]] = {
+        (False, None): (0, False, 0)
+    }
+    max_width = 0
+    physical_row = 0
+    max_physical_row_used = 0
+
+    def _merge(
+        dst: dict[tuple[bool, int | None], Tuple[int, bool, int]],
+        key: tuple[bool, int | None],
+        w: int,
+        sv: bool,
+        lc: int,
+    ) -> None:
+        old = dst.get(key)
+        if old is None:
+            dst[key] = (w, sv, lc)
+        else:
+            dst[key] = (max(old[0], w), old[1] or sv, max(old[2], lc))
+
+    def _check_line(w: int, sv: bool) -> None:
+        nonlocal max_width
+        if sv:
+            if w > max_width:
+                max_width = w
+            if max_pixels is not None and w > max_pixels:
+                raise TextWidthContractError(
+                    f"{source_name}: rendered line is {w}px, exceeding {max_pixels}px"
+                )
+
+    for token in tokens:
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            try:
+                glyph_w = _scalar_width(token.scalar, metrics, renderer=TextRenderer.TALK)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+            next_states: dict[tuple[bool, int | None], Tuple[int, bool, int]] = {}
+            for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _check_line(w, sv)
+                    lc_next = lc + (1 if sv else 0)
+                    new_w = glyph_w
+                else:
+                    lc_next = lc
+                    new_w = w + glyph_w
+                _merge(next_states, (True, active_speaker), new_w, True, lc_next)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        if _is_substitution_token(token):
+            sub_px = _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+                renderer=TextRenderer.TALK,
+            )
+            can_be_empty = _talk_substitution_can_be_empty(token)
+            next_states = {}
+            for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _check_line(w, sv)
+                    lc_ne = lc + (1 if sv else 0)
+                    new_w = sub_px
+                else:
+                    lc_ne = lc
+                    new_w = w + sub_px
+                _merge(next_states, (True, active_speaker), new_w, True, lc_ne)
+                if can_be_empty:
+                    _merge(next_states, (b_open, b_spk), w, sv, lc)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        inline_adv = _inline_control_advance(token, TextRenderer.TALK)
+        if inline_adv:
+            next_states = {}
+            for bk, (w, sv, lc) in talk_states.items():
+                new_w = w + inline_adv
+                _check_line(new_w, True)
+                _merge(next_states, bk, new_w, True, lc)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        if token.kind == "control" and token.control is not None:
+            if 0x08 <= token.control <= 0x0F:
+                active_speaker = token.control - 8
+                continue
+            if token.control == 0x11:
+                next_states = {}
+                for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                    if b_open and active_speaker == b_spk:
+                        _check_line(w, sv)
+                        _merge(next_states, (False, None), 0, False, lc + (1 if sv else 0))
+                    else:
+                        _merge(next_states, (b_open, b_spk), w, sv, lc)
+                talk_states = next_states
+                continue
+        elif (
+            token.kind == "extended"
+            and token.scalar is not None
+            and 0x0A <= token.scalar <= 0x11
+        ):
+            active_speaker = token.scalar - 0x0A
+            continue
+        if _hard_line_boundary(token, renderer=TextRenderer.TALK):
+            if token.kind == "control" and token.control == 0x15:
+                max_lc = 0
+                for w, sv, lc in talk_states.values():
+                    _check_line(w, sv)
+                    max_lc = max(max_lc, lc + (1 if sv else 0))
+                talk_states = {(False, None): (0, False, max_lc)}
+            else:
+                next_states = {}
+                for bk, (w, sv, lc) in talk_states.items():
+                    _check_line(w, sv)
+                    _merge(next_states, bk, 0, False, lc + (1 if sv else 0))
+                talk_states = next_states
+                if token.kind == "control" and token.control == 0x01:
+                    physical_row += 1
+                if _ends_rendering(token, TextRenderer.TALK):
+                    break
+
+    if max_pixels is not None and max_pixels <= 0 and max_physical_row_used > 0:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    line_count = 0
+    for w, sv, lc in talk_states.values():
+        _check_line(w, sv)
+        line_count = max(line_count, lc + (1 if sv else 0))
+    if max_lines is not None and max_physical_row_used > max_lines:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row {max_physical_row_used}, exceeding "
+            f"{max_lines}-row capacity"
+        )
+    return {
+        "line_count": line_count,
+        "max_line_width": max_width,
+    }
+
+
 def _tokens_to_raw_bytes(
     tokens: Sequence[StreamToken],
     *,
@@ -1109,6 +1982,107 @@ def _tokens_to_raw_bytes(
     return b"".join(parts)
 
 
+def _tokens_to_raw_body_and_visible_scalars(
+    tokens: Sequence[StreamToken],
+    *,
+    raw_payload: bytes | None,
+    native_english: bool,
+) -> Tuple[bytes, Tuple[Tuple[int, int], ...]]:
+    """Return (pre-NUL raw body bytes, (offset, scalar) pairs for visible authored catalog glyphs).
+
+    Intentional raw-control tokens and native/UTF-8 spacing special cases (0x81 0x40 in
+    native English, U+3000 in UTF-8) are excluded from visible glyph coverage checks so
+    runtime fallback-width modeling never masks a missing authored visible glyph (4938239676).
+    """
+
+    def _is_checked_visible_scalar(tok: StreamToken) -> bool:
+        if not _visible_scalar(tok):
+            return False
+        if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+            return False
+        if tok.scalar == 0x3000 and not native_english:
+            return False
+        return True
+
+    visible_scalars: list[Tuple[int, int]] = []
+    if raw_payload is not None:
+        last_body_end = 0
+        for tok in tokens:
+            if tok.kind == "end":
+                break
+            tok_end = tok.offset + tok.length
+            last_body_end = max(last_body_end, tok_end)
+            if _is_checked_visible_scalar(tok):
+                assert tok.scalar is not None
+                visible_scalars.append((tok.offset, tok.scalar))
+        return raw_payload[:last_body_end], tuple(visible_scalars)
+
+    parts: list[bytes] = []
+    cur_off = 0
+    for tok in tokens:
+        if tok.kind == "end":
+            break
+        chunk = b""
+        if tok.kind == "scalar" and tok.scalar is not None:
+            if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+                chunk = b"\x81\x40"
+            else:
+                chunk = chr(tok.scalar).encode("utf-8")
+        elif tok.kind == "control" and tok.control is not None:
+            if tok.control == 0x10 and tok.argument is not None:
+                chunk = bytes((0x10, tok.argument & 0xFF, (tok.argument >> 8) & 0xFF))
+            else:
+                chunk = bytes((tok.control,))
+        elif tok.kind == "extended" and tok.scalar is not None:
+            if tok.argument is not None:
+                chunk = bytes((0x80, tok.scalar, tok.argument))
+            else:
+                chunk = bytes((0x80, tok.scalar))
+        if chunk:
+            if _is_checked_visible_scalar(tok):
+                assert tok.scalar is not None
+                visible_scalars.append((cur_off, tok.scalar))
+            parts.append(chunk)
+            cur_off += len(chunk)
+    return b"".join(parts), tuple(visible_scalars)
+
+
+def _check_visible_catalog_glyph_coverage(
+    visible_scalars: Sequence[Tuple[int, int]] | None,
+    *,
+    raw_body: bytes,
+    drawn_end: int,
+    metrics: WidthMetrics,
+    source_name: str,
+) -> None:
+    """Verify every rendered authored visible glyph is supported by bytewise Text_DrawStringASCII (4938239676, 4940283006)."""
+    if visible_scalars is not None:
+        for offset, scalar in visible_scalars:
+            if offset >= drawn_end:
+                break
+            _validate_bytewise_ascii_visible_scalar(
+                scalar, metrics=metrics, source_name=source_name
+            )
+        return
+    pos = 0
+    limit = min(drawn_end, len(raw_body))
+    while pos < limit:
+        if (
+            not metrics.is_native_english
+            and pos + 3 <= limit
+            and raw_body[pos : pos + 3] == b"\xE3\x80\x80"
+        ):
+            pos += 3
+            continue
+        raw_byte = raw_body[pos]
+        if 0x20 <= raw_byte <= 0x7E and raw_byte not in metrics.ascii_widths:
+            raise TextWidthContractError(
+                f"{source_name}: {metrics.locale}/{metrics.style}: "
+                f"ASCII U+{raw_byte:04X} is absent from the runtime font"
+            )
+        pos += 1
+
+
 def _validate_bytewise_ascii_bytes(
     raw_body: bytes,
     *,
@@ -1117,14 +2091,16 @@ def _validate_bytewise_ascii_bytes(
     max_lines: int | None,
     source_name: str,
     strict_ascii_glyphs: bool = False,
+    visible_scalars: Sequence[Tuple[int, int]] | None = None,
 ) -> Dict[str, int]:
     """Validate raw bytes with exact src/fontgrp.c:Text_DrawStringASCII semantics.
 
     Applies bytewise measurement consistently across scalars, controls, and
     substitution opcodes (no dialogue-control or substitution dispatch), terminates
     on NUL (0x00) and line-breaks on LF/CHAR_NEWLINE (0x01) even inside multi-byte
-    control sequences, and retains the atomic 16px U+3000 (E3 80 80) special case
-    when FE8_TEXT_UTF8_ENABLED is active (not native_english).
+    control sequences, retains the atomic 16px U+3000 (E3 80 80) special case when
+    FE8_TEXT_UTF8_ENABLED is active (not native_english), and separately rejects
+    missing authored visible catalog glyphs instead of silently admitting '?' (4938239676).
     """
     width = 0
     line_count = 0
@@ -1169,6 +2145,13 @@ def _validate_bytewise_ascii_bytes(
             elif 0x3F in metrics.ascii_widths:
                 glyph_w = metrics.ascii_widths[0x3F]
             else:
+                _check_visible_catalog_glyph_coverage(
+                    visible_scalars,
+                    raw_body=raw_body,
+                    drawn_end=idx + 1,
+                    metrics=metrics,
+                    source_name=source_name,
+                )
                 raise TextWidthContractError(
                     f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
                 )
@@ -1176,6 +2159,7 @@ def _validate_bytewise_ascii_bytes(
         width += glyph_w
         saw_visible = True
         max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+    drawn_end = idx
     if saw_visible:
         max_width = max(max_width, width)
         if max_pixels is not None and width > max_pixels:
@@ -1192,9 +2176,159 @@ def _validate_bytewise_ascii_bytes(
             f"{source_name}: rendered row {max_physical_row_used}, exceeding "
             f"{max_lines}-row capacity"
         )
+    _check_visible_catalog_glyph_coverage(
+        visible_scalars,
+        raw_body=raw_body,
+        drawn_end=drawn_end,
+        metrics=metrics,
+        source_name=source_name,
+    )
     return {
         "line_count": line_count,
         "max_line_width": max_width,
+    }
+
+
+def _validate_english_subtitle_bytes(
+    raw_body: bytes,
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    max_lines: int | None,
+    source_name: str,
+    strict_ascii_glyphs: bool = False,
+    visible_scalars: Sequence[Tuple[int, int]] | None = None,
+) -> Dict[str, int]:
+    """Validate English subtitles with exact src/bb.c:InitSubtitleHelpText + PutSubtitleHelpText semantics.
+
+    In src/fontgrp.c, English always routes Text_DrawCharacter -> Text_DrawCharacterAscii,
+    GetCharTextLen -> GetCharTextLenASCII, and GetStringTextLen -> GetStringTextLenASCII
+    (Text_UsesLocalizedFont() is FALSE for English even in multi-locale builds). Every byte
+    > 0x01 (including controls such as 0x02 [2NL], 0x03 [A], 0x10, 0x80 ...) draws its glyph
+    or fallback '?' glyph, splitting across SubtitleHelpProc.text[0..1] when cursor > 0xE0
+    (224px) and bounding total GetStringTextLenASCII width by PutSubtitleHelpText's 13-entry
+    lut[] (4937538425), while separately rejecting missing authored visible glyphs (4938239676).
+    """
+
+    end = len(raw_body)
+    nul_pos = raw_body.find(0)
+    if nul_pos != -1:
+        end = nul_pos
+
+    def _ascii_step(pos: int) -> tuple[int, int]:
+        if (
+            not metrics.is_native_english
+            and pos + 3 <= end
+            and raw_body[pos : pos + 3] == b"\xE3\x80\x80"
+        ):
+            return 16, pos + 3
+        raw_byte = raw_body[pos]
+        if raw_byte in metrics.ascii_widths:
+            return metrics.ascii_widths[raw_byte], pos + 1
+        if strict_ascii_glyphs:
+            raise TextWidthContractError(
+                f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
+                "for GetStringTextCenteredPos / GetStringTextLenASCII"
+            )
+        if 0x3F in metrics.ascii_widths:
+            return metrics.ascii_widths[0x3F], pos + 1
+        _check_visible_catalog_glyph_coverage(
+            visible_scalars,
+            raw_body=raw_body,
+            drawn_end=pos + 1,
+            metrics=metrics,
+            source_name=source_name,
+        )
+        raise TextWidthContractError(
+            f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+        )
+
+    # Simulate src/bb.c:54-77 `while (*iter > 1)` loop verbatim.
+    cursors = [0, 0]
+    sub_line = 0
+    idx = 0
+    saw_visible = False
+    while idx < end and raw_body[idx] > 1:
+        char_start = idx
+        glyph_w, next_idx = _ascii_step(idx)
+        cursors[sub_line] += glyph_w
+        saw_visible = True
+        idx = next_idx
+        if cursors[sub_line] > 255:
+            raise TextWidthContractError(
+                f"{source_name}: subtitle cursor {cursors[sub_line]}px overflows u8 Text.x"
+            )
+        if cursors[sub_line] > 0xE0:
+            sub_line += 1
+            if sub_line >= 2:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle advances to text slot {sub_line}, "
+                    "exceeding 2-entry SubtitleHelpProc.text capacity"
+                )
+            if metrics.is_native_english:
+                # Native !FE8_TEXT_UTF8_ENABLED path (src/bb.c:66): `iter -= 2`.
+                idx = next_idx - 2
+                if idx < 0:
+                    raise TextWidthContractError(
+                        f"{source_name}: subtitle split rewinds before buffer start (src/bb.c:66)"
+                    )
+            else:
+                # Shared UTF-8 path (src/bb.c:64): `iter = charStart`.
+                idx = char_start
+            rewind_w, _ = _ascii_step(idx)
+            new_cursor = (cursors[0] - rewind_w) - 0xC0
+            if new_cursor < 0 or new_cursor > 0xE0:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle cursor {new_cursor}px exceeds "
+                    "SubtitleHelpProc.text[1] split threshold (224px)"
+                )
+            cursors[sub_line] = new_cursor
+
+    # Reject any non-NUL/non-[NL] byte after [NL] (0x01) which InitSubtitleHelpText truncates.
+    if idx < end and raw_body[idx] == 0x01:
+        if any(b > 1 for b in raw_body[idx + 1 : end]):
+            raise TextWidthContractError(
+                f"{source_name}: subtitle contains visible content after [NL], "
+                "which InitSubtitleHelpText truncates (src/bb.c:54)"
+            )
+
+    # Simulate src/bb.c:79 `proc->textCount = ((GetStringTextLen(proc->string) + 16) >> 5) + 1`.
+    total_width = 0
+    pos = 0
+    while pos < end and raw_body[pos] > 1:
+        step_w, pos = _ascii_step(pos)
+        total_width += step_w
+
+    if saw_visible:
+        sprite_count = ((total_width + 16) >> 5) + 1
+        if sprite_count > 13:
+            raise TextWidthContractError(
+                f"{source_name}: subtitle width {total_width}px requires "
+                f"{sprite_count} sprite segments, exceeding 13-entry PutSubtitleHelpText lut"
+            )
+        if max_pixels is not None and total_width > max_pixels:
+            raise TextWidthContractError(
+                f"{source_name}: rendered line is {total_width}px, exceeding "
+                f"{max_pixels}px"
+            )
+    if max_pixels is not None and max_pixels <= 0 and saw_visible:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    if max_lines is not None and saw_visible and max_lines < 1:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row 1, exceeding {max_lines}-row capacity"
+        )
+    _check_visible_catalog_glyph_coverage(
+        visible_scalars,
+        raw_body=raw_body,
+        drawn_end=pos,
+        metrics=metrics,
+        source_name=source_name,
+    )
+    return {
+        "line_count": 1 if saw_visible else 0,
+        "max_line_width": total_width,
     }
 
 
@@ -1210,28 +2344,50 @@ def validate_token_widths(
     raw_payload: bytes | None = None,
     strict_ascii_glyphs: bool = False,
     bytewise_ascii: bool = False,
+    choice_post_cursor: int | None = None,
 ) -> Dict[str, int]:
-    if bytewise_ascii:
-        if raw_payload is not None:
-            last_body_end = 0
-            for tok in tokens:
-                if tok.kind == "end":
-                    break
-                last_body_end = max(last_body_end, tok.offset + tok.length)
-            raw_body = raw_payload[:last_body_end]
-        else:
-            raw_body = _tokens_to_raw_bytes(
-                tokens, native_english=metrics.is_native_english
+    use_bytewise_ascii = _uses_bytewise_ascii_system_renderer(
+        metrics, renderer, bytewise_ascii=bytewise_ascii
+    )
+    if use_bytewise_ascii or (
+        renderer == TextRenderer.SUBTITLE
+        and (metrics.is_native_english or metrics.locale == "en")
+    ):
+        raw_body, visible_scalars = _tokens_to_raw_body_and_visible_scalars(
+            tokens,
+            raw_payload=raw_payload,
+            native_english=metrics.is_native_english,
+        )
+        if use_bytewise_ascii:
+            return _validate_bytewise_ascii_bytes(
+                raw_body,
+                metrics=metrics,
+                max_pixels=max_pixels,
+                max_lines=max_lines,
+                source_name=source_name,
+                strict_ascii_glyphs=strict_ascii_glyphs,
+                visible_scalars=visible_scalars,
             )
-        return _validate_bytewise_ascii_bytes(
+        return _validate_english_subtitle_bytes(
             raw_body,
             metrics=metrics,
             max_pixels=max_pixels,
             max_lines=max_lines,
             source_name=source_name,
             strict_ascii_glyphs=strict_ascii_glyphs,
+            visible_scalars=visible_scalars,
+        )
+    if renderer == TextRenderer.TALK:
+        return _validate_talk_token_widths(
+            tokens,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            source_name=source_name,
+            substitution_bounds=substitution_bounds,
+            max_lines=max_lines,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     width = 0
     line_count = 0
     physical_row = 0
@@ -1299,6 +2455,7 @@ def validate_token_widths(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=renderer,
             )
             width += sub_px
             if renderer == TextRenderer.SUBTITLE and sub_px > 0:
@@ -1379,6 +2536,38 @@ def validate_token_widths(
                 or (token.kind == "extended" and token.scalar is not None)
             ):
                 continue
+        if (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            if saw_visible:
+                max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding "
+                        f"{max_pixels}px"
+                    )
+                if renderer == TextRenderer.CG:
+                    line_count += 1
+            if renderer == TextRenderer.CG:
+                # src/cgtext.c:1258-1290 increments parent->thIndex++ before StartYesNoChoice,
+                # starting a new row and leaving Text.x after the second choice label.
+                physical_row += 1
+            # src/cgtext.c:1695-1717 & src/helpbox.c:1847-1865: StartYesNoChoice draws
+            # both choice labels via Text_InsertDrawString(th, firstX/secondX, ...) on the
+            # active SpriteText row (tile_width=32 -> 256px) and leaves th->x at
+            # secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            max_width = max(max_width, width)
+            if max_pixels is not None and width > max_pixels:
+                raise TextWidthContractError(
+                    f"{source_name}: rendered line is {width}px, exceeding "
+                    f"{max_pixels}px"
+                )
+            continue
         inline_adv = _inline_control_advance(token, renderer)
         if inline_adv:
             width += inline_adv
@@ -1413,6 +2602,8 @@ def validate_token_widths(
             physical_row += 1
             if renderer == TextRenderer.SUBTITLE:
                 saw_subtitle_nl = True
+        elif renderer == TextRenderer.CG and token.kind == "control" and token.control == 0x02:
+            physical_row = 0
         width = 0
         saw_visible = False
         if _ends_rendering(token, renderer):
@@ -1434,6 +2625,212 @@ def validate_token_widths(
     }
 
 
+def _measure_box_dialogue_page_height(
+    tokens: Sequence[StreamToken], start_idx: int
+) -> int:
+    """Mirror src/helpbox.c:GetBoxDialogueSize height output (hOut) for one page."""
+    h = 16
+    max_h = 0
+    for tok in tokens[start_idx:]:
+        if tok.kind == "end":
+            break
+        if tok.kind == "control" and tok.control is not None:
+            ctrl = tok.control
+            if ctrl in (0x00, 0x12, 0x13, 0x14):
+                break
+            if ctrl == 0x01:  # [NL]
+                h += 16
+            elif ctrl in (0x02, 0x03):  # [NL2], [A]
+                if max_h < h:
+                    max_h = h
+                h = 0
+    if max_h < h:
+        max_h = h
+    return max_h
+
+
+def _validate_box_dialogue_rows(
+    tokens: Sequence[StreamToken],
+    *,
+    max_rows: int,
+    clear_rows: int | None = None,
+    nl2_clear_rows: int | None = None,
+    initial_page_rows: int | None = None,
+    native_english: bool = False,
+    source_name: str,
+) -> None:
+    """Validate BoxDialogue initialized-row capacity and page/scroll transitions (src/helpbox.c).
+
+    InitBoxDialogue initializes gBoxDialogueConf.texts[0..max_rows-1]:
+      - 3 rows for ordinary StartBoxDialogue/StartBoxDialogueExt and event modes 4/5
+      - 5 rows for yellow tutorial boxes (config & 0x10 and not config & 0x20, event mode 3)
+      - (config >> 8) rows when (config & 1) != 0 (bounded by the 5-slot texts[] array)
+    BoxDialogue_ClearTextLines (src/helpbox.c:1758-1768) does NOT inspect (config & 1): it
+    always clears texts[0..2] (3 rows) and clears texts[0..4] (5 rows) whenever (config & 0x10)
+    is set and (config & 0x20) is clear. High-level DrawBoxDialogueText measures hInner via
+    GetBoxDialogueSize, whereas direct StartBoxDialogueDrawText(msg, x, y) sets proc->unk_55
+    from caller's y / 16 clamped to 0..5 (src/helpbox.c:2254, 2278-2295).
+    BoxDialogueInterpreter_Main scrolls on [NL] only when unk_55 == current_line + 1; otherwise
+    current_line++ advances into the next texts[] slot. [NL2] (0x02) consumes an optional [NL]
+    and, when not followed by [X], either calls BoxDialogue_ClearTextLines (when config & 0x10)
+    or scrolls current_line to 0 without changing unk_55. [0x12..0x14] (and non-UTF-8 0x80
+    fallthrough) consume an optional [NL], call BoxDialogue_ClearTextLines (clearing clear_rows
+    slots), reset current_line = 0, and recompute unk_55 via GetBoxDialogueSize -> u8 unk_57 -> ResizeBox.
+    """
+    if max_rows < 0 or max_rows > 5:
+        raise TextWidthContractError(
+            f"{source_name}: BoxDialogue initialized row capacity {max_rows} is outside "
+            "valid 5-slot gBoxDialogueConf.texts range 0..5"
+        )
+    eff_clear_rows = 3 if clear_rows is None else int(clear_rows)
+    eff_nl2_clear_rows = 0 if nl2_clear_rows is None else int(nl2_clear_rows)
+
+    def _start_page(start_idx: int, *, is_resize: bool) -> int:
+        page_h = _measure_box_dialogue_page_height(tokens, start_idx)
+        if is_resize and page_h > 255:
+            raise TextWidthContractError(
+                f"{source_name}: resized BoxDialogue page height {page_h}px overflows u8 unk_57"
+            )
+        unk_55 = min(5, max(0, page_h // 16))
+        if unk_55 > max_rows:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue page requires {unk_55} text rows "
+                f"(height {page_h}px), exceeding {max_rows}-row initialized capacity"
+            )
+        return unk_55
+
+    if initial_page_rows is not None:
+        if initial_page_rows < 0 or initial_page_rows > 5:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue initial scrolling height {initial_page_rows} "
+                "is outside valid 0..5 range"
+            )
+        unk_55 = initial_page_rows
+    else:
+        unk_55 = _start_page(0, is_resize=False)
+    current_line = 0
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        tok = tokens[idx]
+        if tok.kind == "end":
+            break
+        if tok.kind == "control" and tok.control is not None:
+            ctrl = tok.control
+            if ctrl == 0x00:  # [X]
+                break
+            if ctrl in (0x12, 0x13, 0x14):  # [NormalPrint] / [FastPrint] / [CloseSpeechFast]
+                if max_rows < eff_clear_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} clears "
+                        f"texts[0..{eff_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                current_line = 0
+                unk_55 = _start_page(idx, is_resize=True)
+                continue
+            if ctrl == 0x01:  # [NL]
+                if unk_55 == current_line + 1:
+                    if current_line >= max_rows or unk_55 > max_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue scroll touches row "
+                            f"{max(current_line + 1, unk_55)}, exceeding "
+                            f"{max_rows}-row initialized capacity"
+                        )
+                else:
+                    current_line += 1
+                    if current_line >= max_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue advances to row {current_line + 1} "
+                            f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+                        )
+                idx += 1
+                continue
+            if ctrl == 0x02:  # [NL2]
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                if idx >= count or tokens[idx].kind == "end" or (
+                    tokens[idx].kind == "control" and tokens[idx].control == 0x00
+                ):
+                    break
+                if eff_nl2_clear_rows > 0:
+                    if max_rows < eff_nl2_clear_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue [2NL] clears "
+                            f"texts[0..{eff_nl2_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
+                        )
+                elif current_line >= max_rows or unk_55 > max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue [2NL] page clear touches row "
+                        f"{max(current_line + 1, unk_55)}, exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+                current_line = 0
+                continue
+            if ctrl in (0x03, 0x18, 0x19):  # [A], [Yes], [No]
+                if current_line >= max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} uses row "
+                        f"{current_line + 1} (texts[{current_line}]), exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                continue
+            if ctrl in (0x04, 0x05, 0x06, 0x07):  # pause controls
+                idx += 1
+                continue
+            if current_line >= max_rows:
+                raise TextWidthContractError(
+                    f"{source_name}: BoxDialogue renders on row {current_line + 1} "
+                    f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+                )
+            idx += 1
+            continue
+        if tok.kind == "extended":
+            if _is_substitution_token(tok):
+                if current_line >= max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue substitution renders on row "
+                        f"{current_line + 1} (texts[{current_line}]), exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+            elif native_english and tok.scalar not in (0x04, 0x21, 0x25):
+                # Under #ifndef FE8_TEXT_UTF8_ENABLED (src/helpbox.c:1866-1925), any
+                # non-substitution 0x80 opcode other than 0x04/0x21/0x25 falls through to
+                # case 0x12..0x14 and calls BoxDialogue_ClearTextLines + ResizeBox.
+                if max_rows < eff_clear_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue extended opcode 0x80 0x{tok.scalar or 0:02X} "
+                        f"clears texts[0..{eff_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                current_line = 0
+                unk_55 = _start_page(idx, is_resize=True)
+                continue
+            idx += 1
+            continue
+        if current_line >= max_rows:
+            raise TextWidthContractError(
+                f"{source_name}: BoxDialogue renders on row {current_line + 1} "
+                f"(texts[{current_line}]), exceeding {max_rows}-row initialized capacity"
+            )
+        idx += 1
+
+
+def _cg_right_anchor_visible_px(anchor_x: int, anchor_bg_off_x: int, box_width: int) -> int:
+    """Mirror CgText_AdjustBoxPosition + CgText_Display horizontal visibility for right-aligned CG boxes."""
+    adj_x = ((anchor_x & 0xFF) + (~box_width)) & 0xFF
+    screen_x = ((adj_x * 8) - (anchor_bg_off_x & 0xFFFF)) & 0x1FF
+    if screen_x >= 240:
+        return 0
+    return min(box_width * 8, 240 - screen_x)
+
+
 def validate_payload_width(
     payload: bytes,
     *,
@@ -1444,9 +2841,14 @@ def validate_payload_width(
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
     cg_auto_size: bool = False,
+    cg_auto_right_anchors: Sequence[Tuple[int, int]] = (),
     strict_ascii_glyphs: bool = False,
     cg_box_height: int | None = None,
     bytewise_ascii: bool = False,
+    box_clear_rows: int | None = None,
+    box_nl2_clear_rows: int | None = None,
+    box_initial_page_rows: int | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1530,15 +2932,29 @@ def validate_payload_width(
     if cg_box_height is not None:
         cg_choice_heights.append(cg_box_height)
     if cg_choice_heights and renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
-        # Mirror src/cgtext.c:356 (`for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(pTexts[i])`),
+        # Mirror src/cgtext.c:1094-1114 (`CgText_Display` draws full rows only while
+        # `iy < boxHeight / 2`, so displayed row indices are `0..(boxHeight // 2) - 1`,
+        # capped at `CgTextSt.texts[0..5]`),
         # src/cgtext.c:1315 (`[NL]` scrolls once `thIndex + 1 >= boxHeight / 2`),
         # src/cgtext.c:1374-1394 & 1532/1553 (`[2NL]` consumes optional `[NL]` and resets `thIndex = 0`),
         # and src/cgtext.c:1258-1290 (`[Yes]` 0x18 / `[No]` 0x19 increment `thIndex++` unconditionally
-        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429, 4932931079).
+        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429,
+        # 4932931079, 4957838409).
         # Note: `[A]` (0x03) waits for input without resetting `thIndex`, so UTF-8 auto-sized boxes
         # must feed their measured auto-size height into this check too (preserving any stricter fixed height).
-        for eff_cg_box_height in dict.fromkeys(cg_choice_heights):
-            max_slots_idx = min(eff_cg_box_height // 2, 5)
+        for eff_cg_box_height in sorted(dict.fromkeys(cg_choice_heights)):
+            displayed_rows = min(eff_cg_box_height // 2, 6)
+            if displayed_rows <= 0 and any(
+                _visible_scalar(tok)
+                or _is_substitution_token(tok)
+                or (tok.kind == "control" and tok.control in (0x18, 0x19))
+                for tok in tokens
+            ):
+                raise TextWidthContractError(
+                    f"{source_name}: CG boxHeight={eff_cg_box_height} displays 0 full rows "
+                    "(iy < boxHeight / 2 in CgText_Display), rejecting visible payload"
+                )
+            max_displayed_idx = displayed_rows - 1
             th_index = 0
             skip_nl_after_2nl = False
             for tok in tokens:
@@ -1558,11 +2974,16 @@ def validate_payload_width(
                     skip_nl_after_2nl = False
                     if ctrl in (0x18, 0x19):  # [Yes] / [No]
                         th_index += 1
-                        if th_index > max_slots_idx:
+                        if th_index > max_displayed_idx:
+                            row_desc = (
+                                f"0..{max_displayed_idx}"
+                                if max_displayed_idx >= 0
+                                else "none"
+                            )
                             raise TextWidthContractError(
                                 f"{source_name}: CG choice opcode 0x{ctrl:02X} advances thIndex "
-                                f"to {th_index}, exceeding initialized CgTextSt.texts slots "
-                                f"0..{max_slots_idx} (boxHeight={eff_cg_box_height})"
+                                f"to {th_index}, exceeding displayed CgTextSt.texts rows "
+                                f"{row_desc} (boxHeight={eff_cg_box_height})"
                             )
                 else:
                     skip_nl_after_2nl = False
@@ -1593,6 +3014,182 @@ def validate_payload_width(
                 )
             idx += 1
 
+    if renderer == TextRenderer.BOX and max_lines is not None:
+        _validate_box_dialogue_rows(
+            tokens,
+            max_rows=max_lines,
+            clear_rows=box_clear_rows,
+            nl2_clear_rows=box_nl2_clear_rows,
+            initial_page_rows=box_initial_page_rows,
+            native_english=metrics.is_native_english,
+            source_name=source_name,
+        )
+
+    if cg_auto_size and renderer == TextRenderer.CG:
+        # Mirror CgText_Init (src/cgtext.c:302-308): when boxWidth < 0, native sizing
+        # calls GetCgTextBoxDimensions (ignoring Yes/No choice labels and resetting on [A])
+        # and rounds boxWidth = (width + 7) / 8, so CgText_Display clips rendered rows at
+        # boxWidth * 8 px (or the right-aligned visible viewport). Validate every supported
+        # correlated substitution state `(CG_MEASURE width, CG draw width)` against its own
+        # measured-and-rounded box width, not only empty substitutions or independent maxima
+        # (4959056351, 4960207706, 4960935509).
+        has_tact = any(tok.kind == "extended" and tok.scalar == 0x20 for tok in tokens)
+        has_item = any(tok.kind == "extended" and tok.scalar == 0x22 for tok in tokens)
+        has_char = any(
+            tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15)
+            for tok in tokens
+        )
+        has_num = any(tok.kind == "extended" and tok.scalar == 0x05 for tok in tokens)
+
+        def _select_cg_states(
+            raw_states: Sequence[Tuple[int, int]],
+            fallback_m: int,
+            fallback_d: int,
+        ) -> Tuple[Tuple[int, int], ...]:
+            by_m: dict[int, int] = {0: 0}
+            if raw_states:
+                for sm, sd in raw_states:
+                    if sd > by_m.get(sm, -1):
+                        by_m[sm] = sd
+            if fallback_d > by_m.get(fallback_m, -1):
+                by_m[fallback_m] = fallback_d
+            ordered = sorted(by_m.items())
+            if cg_auto_right_anchors:
+                return tuple(ordered)
+            # Without right-aligned anchors, keep every state with draw > meas (divergent
+            # cross-locale expansions) plus exact Pareto-undominated endpoints `(0, 0)` and
+            # max draw so validation is both exact and bounded.
+            kept: list[Tuple[int, int]] = []
+            max_d_so_far = -1
+            for sm, sd in ordered:
+                if sd > max_d_so_far:
+                    kept.append((sm, sd))
+                    max_d_so_far = sd
+            return tuple(kept) if kept else ((0, 0),)
+
+        sub = substitution_bounds
+        tact_opts = (
+            _select_cg_states(
+                sub.cg_tact_states,
+                sub.tact_width_for(TextRenderer.CG_MEASURE),
+                sub.tact_width_for(TextRenderer.CG),
+            )
+            if (has_tact and sub is not None)
+            else ((0, 0),)
+        )
+        item_opts = (
+            _select_cg_states(
+                sub.cg_item_states,
+                sub.item_width_for(TextRenderer.CG_MEASURE),
+                sub.item_width_for(TextRenderer.CG),
+            )
+            if (has_item and sub is not None)
+            else ((0, 0),)
+        )
+        char_opts = (
+            _select_cg_states(
+                sub.cg_char_states,
+                sub.char_width_for(TextRenderer.CG_MEASURE),
+                sub.char_width_for(TextRenderer.CG),
+            )
+            if (has_char and sub is not None)
+            else ((0, 0),)
+        )
+        num_opts = (
+            _select_cg_states((), sub.number_px, sub.number_px)
+            if (has_num and sub is not None)
+            else ((0, 0),)
+        )
+
+        min_meas_seen: int | None = None
+        max_meas_seen: int | None = None
+        for tm, td in tact_opts:
+            for im, id_ in item_opts:
+                for cm, cd in char_opts:
+                    for nm, _nd in num_opts:
+                        state_sub = SubstitutionBounds(
+                            tact_px=td,
+                            item_px=id_,
+                            char_px=cd,
+                            number_px=nm,
+                            tact_scalars=sub.tact_scalars if (sub is not None and (tm or td)) else (),
+                            item_scalars=sub.item_scalars if (sub is not None and (im or id_)) else (),
+                            char_scalars=sub.char_scalars if (sub is not None and (cm or cd)) else (),
+                            number_scalars=sub.number_scalars if (sub is not None and nm) else (),
+                            tact_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, tm),
+                                (TextRenderer.CG, td),
+                            ),
+                            item_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, im),
+                                (TextRenderer.CG, id_),
+                            ),
+                            char_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, cm),
+                                (TextRenderer.CG, cd),
+                            ),
+                        )
+                        st_meas_res = validate_token_widths(
+                            tokens,
+                            metrics=metrics,
+                            max_pixels=None,
+                            source_name=source_name,
+                            renderer=TextRenderer.CG_MEASURE,
+                            substitution_bounds=state_sub,
+                            max_lines=None,
+                            raw_payload=payload,
+                            strict_ascii_glyphs=strict_ascii_glyphs,
+                            bytewise_ascii=bytewise_ascii,
+                        )
+                        st_meas = st_meas_res["max_line_width"]
+                        min_meas_seen = st_meas if min_meas_seen is None else min(min_meas_seen, st_meas)
+                        max_meas_seen = st_meas if max_meas_seen is None else max(max_meas_seen, st_meas)
+                        st_box_w = (st_meas + 7) // 8
+                        st_limit = st_box_w * 8
+                        if cg_auto_right_anchors:
+                            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                                vis = _cg_right_anchor_visible_px(
+                                    anchor_x, anchor_bg_off_x, st_box_w
+                                )
+                                if vis < st_limit:
+                                    st_limit = vis
+                        validate_token_widths(
+                            tokens,
+                            metrics=metrics,
+                            max_pixels=st_limit,
+                            source_name=source_name,
+                            renderer=TextRenderer.CG,
+                            substitution_bounds=state_sub,
+                            max_lines=None,
+                            raw_payload=payload,
+                            strict_ascii_glyphs=strict_ascii_glyphs,
+                            bytewise_ascii=bytewise_ascii,
+                            choice_post_cursor=choice_post_cursor,
+                        )
+
+        if (
+            cg_auto_right_anchors
+            and min_meas_seen is not None
+            and max_meas_seen is not None
+            and max_meas_seen > min_meas_seen
+        ):
+            min_box_w = (min_meas_seen + 7) // 8
+            max_box_w = (max_meas_seen + 7) // 8
+            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                for w_tile in range(max(1, min_box_w), max_box_w + 1):
+                    reach_px = min(max_meas_seen, w_tile * 8)
+                    if reach_px >= min_meas_seen:
+                        vis_w = _cg_right_anchor_visible_px(
+                            anchor_x, anchor_bg_off_x, w_tile
+                        )
+                        if reach_px > vis_w:
+                            raise TextWidthContractError(
+                                f"{source_name}: right-aligned auto-sized CG box at "
+                                f"x={anchor_x}, bg_off_x=0x{anchor_bg_off_x:04X} "
+                                f"exceeds visible viewport ({reach_px}px > {vis_w}px "
+                                f"for boxWidth={w_tile})"
+                            )
+
     return validate_token_widths(
         tokens,
         metrics=metrics,
@@ -1600,10 +3197,11 @@ def validate_payload_width(
         source_name=source_name,
         renderer=renderer,
         substitution_bounds=substitution_bounds,
-        max_lines=max_lines,
+        max_lines=None if renderer == TextRenderer.BOX else max_lines,
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
         bytewise_ascii=bytewise_ascii,
+        choice_post_cursor=choice_post_cursor,
     )
 
 
@@ -1677,8 +3275,8 @@ def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, 
     for path in sorted((repo_root / "src").glob("*.c")):
         source = path.read_text(encoding="utf-8")
         for value in re.findall(
-            r"\bStartTalkMsg(?:Ext)?\s*\([^;{}]*?,\s*"
-            r"(0x[0-9A-Fa-f]+|\d+)\s*(?:,|\))",
+            r"\bStartTalkMsg(?:Ext)?\s*\([^,;{}]+,[^,;{}]+,\s*"
+            r"(0[xX][0-9A-Fa-f]+|\d+)\s*(?:,|\))",
             source,
         ):
             add(int(value, 0), f"literal StartTalkMsg consumer in {path.name}")
@@ -1817,7 +3415,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
                         found[target] = f"MenuItemDef.helpMsgId help-box consumer in {path.name}"
-        if "HelpBoxProc" in source or "HelpBoxInfo" in source:
+        if "HelpBoxProc" in source or "HelpBoxInfo" in source or "DECL_INFO" in source:
             for token in re.findall(
                 r"(?:->|\.)mid\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
                 source,
@@ -1825,10 +3423,28 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 < target < target_count:
                     found[target] = f"HelpBoxProc.mid help-box consumer in {path.name}"
+            if target_count == 3414:
+                for hb_body in re.findall(
+                    r"\b(?:DECL_INFO|struct\s+HelpBoxInfo(?:\s+CONST_DATA)?)\s+[A-Za-z_]\w*\s*=\s*\{([^}]+)\}",
+                    source,
+                    re.DOTALL,
+                ):
+                    hb_fields = [p.strip() for p in hb_body.split(",") if p.strip()]
+                    if len(hb_fields) >= 7 and not hb_fields[6].startswith("."):
+                        tok = hb_fields[6]
+                        if re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", tok):
+                            target = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                            if target is not None and 0 < target < target_count:
+                                found[target] = f"HelpBoxInfo.mid help-box consumer in {path.name}"
         if "StartHelpBox" in source or "MenuFrozenHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)
-            for sym in ("gSupplyHelpTextIndexLookup", "msg_list"):
+            hb_syms = (
+                ("gSupplyHelpTextIndexLookup", "msg_list", "gHelpTextIds_PrepItemScreen", "gHelpTextIds_GMapItemScreen")
+                if target_count == 3414
+                else ("gSupplyHelpTextIndexLookup", "msg_list")
+            )
+            for sym in hb_syms:
                 for arr_match in re.finditer(
                     rf"\b{sym}\s*\[[^\]]*\]\s*=\s*\{{([^}}]+)\}}",
                     cleaned,
@@ -2009,10 +3625,14 @@ def classify_targets(
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box_max_rows: Mapping[int, int] | None = None,
+    compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
+    compiled_direct_box_profiles: Mapping[int, Sequence[Tuple[int, int, int, int | None]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
@@ -2045,7 +3665,14 @@ def classify_targets(
                 int | None,
                 bool,
                 bool,
-                Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...],
+                Tuple[
+                    Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int],
+                    ...,
+                ],
+                int | None,
+                int | None,
+                int | None,
+                Tuple[Tuple[int, int], ...],
             ],
             set[str],
         ],
@@ -2053,8 +3680,10 @@ def classify_targets(
 
     def _norm_dynamic_allocs(
         raw_allocs: Sequence[Any],
-    ) -> Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...]:
-        norm: list[Tuple[str, Tuple[str, ...], int, int, int]] = []
+    ) -> Tuple[Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int], ...]:
+        norm: list[
+            Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int]
+        ] = []
         for entry in raw_allocs:
             if isinstance(entry, Mapping):
                 norm.append((
@@ -2063,6 +3692,18 @@ def classify_targets(
                     int(entry.get("const_px", 0)),
                     int(entry.get("cursor_px", 0)),
                     int(entry.get("extra_tiles", 0)),
+                    tuple(str(t) for t in entry.get("prior_terms", ())),
+                    int(entry.get("center_slack_px", 0)),
+                ))
+            elif isinstance(entry, tuple) and len(entry) == 7:
+                norm.append((
+                    str(entry[0]),
+                    tuple(str(t) for t in entry[1]),
+                    int(entry[2]),
+                    int(entry[3]),
+                    int(entry[4]),
+                    tuple(str(t) for t in entry[5]),
+                    int(entry[6]),
                 ))
             elif isinstance(entry, tuple) and len(entry) == 5:
                 norm.append((
@@ -2071,6 +3712,8 @@ def classify_targets(
                     int(entry[2]),
                     int(entry[3]),
                     int(entry[4]),
+                    (),
+                    0,
                 ))
             else:
                 norm.append((
@@ -2079,6 +3722,8 @@ def classify_targets(
                     int(entry.const_px),
                     int(entry.cursor_px),
                     int(entry.extra_tiles),
+                    tuple(str(t) for t in getattr(entry, "prior_terms", ())),
+                    int(getattr(entry, "center_slack_px", 0)),
                 ))
         return tuple(sorted(set(norm)))
 
@@ -2098,15 +3743,29 @@ def classify_targets(
         strlen_sized: bool = False,
         bytewise_ascii: bool = False,
         dynamic_allocs: Sequence[Any] = (),
+        box_clear_rows: int | None = None,
+        box_nl2_clear_rows: int | None = None,
+        box_initial_page_rows: int | None = None,
+        cg_auto_right_anchors: Sequence[Tuple[int, int]] = (),
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
                 f"{source}: target 0x{target:04X} is outside the active target set"
             )
+        resolved_style = (
+            style
+            if style is not None
+            else _NATIVE_RENDERER_DEFAULT_STYLE.get(
+                renderer, registry.contexts[context].style
+            )
+        )
+        norm_cg_right = tuple(
+            sorted({(int(x) & 0xFF, int(off) & 0xFFFF) for x, off in cg_auto_right_anchors})
+        )
         key = (
             context,
             renderer,
-            registry.contexts[context].style if style is None else style,
+            resolved_style,
             measure_only,
             max_pixels,
             max_lines,
@@ -2116,6 +3775,10 @@ def classify_targets(
             strlen_sized,
             bytewise_ascii,
             _norm_dynamic_allocs(dynamic_allocs) if dynamic_allocs else (),
+            box_clear_rows,
+            box_nl2_clear_rows,
+            box_initial_page_rows,
+            norm_cg_right,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -2250,13 +3913,35 @@ def classify_targets(
         for model in models:
             if compiled_models is None and is_dynamic_event_message(model.start_kind, target_id):
                 continue
-            try:
-                rel_src = Path(os.path.relpath(model.source_path, repo_root)).as_posix()
-            except ValueError:
-                rel_src = str(model.source_path)
+            src_path_obj = Path(model.source_path)
+            if not src_path_obj.is_absolute():
+                rel_src = src_path_obj.as_posix()
+            else:
+                try:
+                    rel_src = Path(os.path.relpath(src_path_obj, repo_root)).as_posix()
+                except ValueError:
+                    rel_src = str(model.source_path)
             source = f"event mode {model.text_mode.value}: {model.start_kind}@{rel_src}"
             if model.text_mode.value >= 3:
-                add(target_id, registry.box_context, TextRenderer.BOX, source)
+                # src/eventscr.c:Event1B_TEXTSHOW: mode 3 (TUTORIAL_BOX) sets flags=0x10 (5 rows
+                # initialized, 5 clear rows, [2NL] clears), mode 4 (SOLO_BOX, flags=0) sets 3 rows
+                # (3 clear rows, [2NL] scrolls), and mode 5 (BOX_TYPE5, flags=0x10|0x20) sets 3 rows
+                # (3 clear rows, [2NL] clears).
+                if model.text_mode.value == 3:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 5, 5, 5
+                elif model.text_mode.value == 5:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 3, 3, 3
+                else:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 3, 3, 0
+                add(
+                    target_id,
+                    registry.box_context,
+                    TextRenderer.BOX,
+                    source,
+                    max_lines=box_rows,
+                    box_clear_rows=box_clear_rows,
+                    box_nl2_clear_rows=box_nl2_clear_rows,
+                )
                 add(
                     target_id,
                     registry.box_context,
@@ -2273,14 +3958,24 @@ def classify_targets(
                     measure_only=True,
                 )
             elif model.text_mode.value == 2:
-                # Event mode 2 (CG) calls EventText_StartCgTextMsg -> StartCgText with fixed boxHeight=4 (4925751650).
-                add(target_id, registry.cg_context, TextRenderer.CG, source, cg_box_height=4)
+                # Event mode 2 (CG) calls EventText_StartCgTextMsg -> StartCgText with fixed
+                # width=0x14 (160px) and boxHeight=4 (src/eventscr.c:971, 4925751650).
+                cg_event_max_px = min(registry.contexts[registry.cg_context].max_pixels, 160)
+                add(
+                    target_id,
+                    registry.cg_context,
+                    TextRenderer.CG,
+                    source,
+                    max_pixels=cg_event_max_px,
+                    cg_box_height=4,
+                )
                 add(
                     target_id,
                     registry.cg_context,
                     TextRenderer.CG_MEASURE,
                     source + " Talk-font box measurement",
                     measure_only=True,
+                    max_pixels=cg_event_max_px,
                     cg_box_height=4,
                 )
             else:
@@ -2432,16 +4127,63 @@ def classify_targets(
     )
 
     if compiled_direct_box is not None:
-        box_items = [
-            (tid, reason)
-            for tid, reasons in compiled_direct_box.items()
-            if tid in uses
-            for reason in reasons
-        ]
+        box_row_caps = compiled_direct_box_max_rows or {}
+        box_cfg_map = compiled_direct_box_configs or {}
+        box_prof_map = compiled_direct_box_profiles or {}
+        box_items: list[tuple[int, str, int, int, int, int | None]] = []
+        for tid, reasons in compiled_direct_box.items():
+            if tid not in uses:
+                continue
+            profs = box_prof_map.get(tid)
+            if profs:
+                eff_profs = tuple(
+                    (int(p[0]), int(p[1]), int(p[2]), None if p[3] is None else int(p[3]))
+                    for p in profs
+                )
+            else:
+                cfgs = box_cfg_map.get(tid)
+                if cfgs:
+                    eff_profs = tuple(
+                        (
+                            int(c[0]),
+                            int(c[1]),
+                            int(c[2]),
+                            None if len(c) < 4 or c[3] is None else int(c[3]),
+                        )
+                        for c in cfgs
+                    )
+                else:
+                    eff_profs = ((box_row_caps.get(tid, 3), 3, 0, None),)
+            for reason in reasons:
+                for init_rows, clr_rows, nl2_clr_rows, init_page_rows in eff_profs:
+                    box_items.append(
+                        (tid, reason, init_rows, clr_rows, nl2_clr_rows, init_page_rows)
+                    )
     else:
-        box_items = list(_direct_box_target_ids(repo_root, target_count).items())
-    for target_id, reason in box_items:
-        add(target_id, registry.box_context, TextRenderer.BOX, reason)
+        box_items = [
+            (tid, reason, 5, 5, 5, None)
+            if "tutorial-box" in reason
+            else (tid, reason, 3, 3, 0, None)
+            for tid, reason in _direct_box_target_ids(repo_root, target_count).items()
+        ]
+    for (
+        target_id,
+        reason,
+        box_rows,
+        box_clear_rows,
+        box_nl2_clear_rows,
+        box_init_page_rows,
+    ) in box_items:
+        add(
+            target_id,
+            registry.box_context,
+            TextRenderer.BOX,
+            reason,
+            max_lines=box_rows,
+            box_clear_rows=box_clear_rows,
+            box_nl2_clear_rows=box_nl2_clear_rows,
+            box_initial_page_rows=box_init_page_rows,
+        )
         add(
             target_id,
             registry.box_context,
@@ -2479,15 +4221,18 @@ def classify_targets(
         ]
         cg_widths = compiled_direct_cg_widths or {}
         cg_auto_ids = frozenset(compiled_direct_cg_auto_size or ())
+        cg_auto_right_map = compiled_direct_cg_auto_right_anchors or {}
         cg_heights = compiled_direct_cg_heights or {}
     else:
         raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
         cg_items = list(raw_cg.items())
         cg_auto_ids = frozenset()
+        cg_auto_right_map = {}
         cg_heights = {}
     for target_id, reason in cg_items:
         cg_limit = cg_widths.get(target_id)
         is_auto = target_id in cg_auto_ids
+        cg_right = tuple(cg_auto_right_map.get(target_id, ()))
         cg_h = cg_heights.get(target_id)
         add(
             target_id,
@@ -2496,6 +4241,7 @@ def classify_targets(
             reason,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_auto_right_anchors=cg_right,
             cg_box_height=cg_h,
         )
         add(
@@ -2506,6 +4252,7 @@ def classify_targets(
             measure_only=True,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_auto_right_anchors=cg_right,
             cg_box_height=cg_h,
         )
 
@@ -2564,6 +4311,10 @@ def classify_targets(
                 strlen_sized,
                 bytewise_ascii,
                 dynamic_allocs,
+                box_clear_rows,
+                box_nl2_clear_rows,
+                box_initial_page_rows,
+                cg_auto_right_anchors,
             )
             for (
                 context,
@@ -2578,6 +4329,10 @@ def classify_targets(
                 strlen_sized,
                 bytewise_ascii,
                 dynamic_allocs,
+                box_clear_rows,
+                box_nl2_clear_rows,
+                box_initial_page_rows,
+                cg_auto_right_anchors,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -2593,6 +4348,10 @@ def classify_targets(
                     kv[0][9],
                     kv[0][10],
                     kv[0][11],
+                    -1 if kv[0][12] is None else kv[0][12],
+                    -1 if kv[0][13] is None else kv[0][13],
+                    -1 if kv[0][14] is None else kv[0][14],
+                    kv[0][15],
                 ),
             )
         )
@@ -2625,17 +4384,24 @@ def apply_width_contract(
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_cg_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_box_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box_max_rows: Mapping[int, int] | None = None,
+    compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
+    compiled_direct_box_profiles: Mapping[int, Sequence[Tuple[int, int, int, int | None]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
     compiled_ending_title_targets: Iterable[int] | None = None,
     compiled_ending_body_targets: Iterable[int] | None = None,
     compiled_helpbox_max_lines: Mapping[int, int] | None = None,
+    compiled_tactician_grids: Mapping[str, Any] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
     character_name_targets: Iterable[int] | None = None,
@@ -2675,10 +4441,14 @@ def apply_width_contract(
         compiled_direct_talk_single_line=compiled_direct_talk_single_line,
         compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
         compiled_direct_box=compiled_direct_box,
+        compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+        compiled_direct_box_configs=compiled_direct_box_configs,
+        compiled_direct_box_profiles=compiled_direct_box_profiles,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+        compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
         compiled_direct_cg_heights=compiled_direct_cg_heights,
         compiled_direct_subtitle=compiled_direct_subtitle,
         compiled_ending_targets=compiled_ending_targets,
@@ -2726,19 +4496,130 @@ def apply_width_contract(
             character_name_ids=char_ids,
             item_name_ids=item_ids,
             enabled_locales=enabled_locales,
+            compiled_tactician_grids=compiled_tactician_grids,
         )
         for style in ("system", "talk")
     }
+    effective_cg_choice_pairs: Tuple[Tuple[int, int], ...] = (
+        tuple(compiled_cg_choice_pairs)
+        if compiled_cg_choice_pairs is not None
+        else (((0x0843, 0x0844), (0x0847, 0x0848)) if len(target_payloads) == 3414 else ())
+    )
+    effective_box_choice_pairs: Tuple[Tuple[int, int], ...] = (
+        tuple(compiled_box_choice_pairs)
+        if compiled_box_choice_pairs is not None
+        else (((0x0843, 0x0844),) if len(target_payloads) == 3414 else ())
+    )
+
+    def _payload_has_yes_no_choice(raw_p: bytes, label: str) -> bool:
+        if 0x18 not in raw_p and 0x19 not in raw_p:
+            return False
+        return any(
+            tok.kind == "control" and tok.control in (0x18, 0x19)
+            for tok in _tokenize_payload(
+                raw_p, source_name=label, native_english=effective_native_english
+            )
+        )
+
+    def _measure_yes_no_label_width(
+        raw_p: bytes, label: str, talk_metrics: WidthMetrics, talk_sub: SubstitutionBounds
+    ) -> int:
+        toks_yn = list(
+            _tokenize_payload(
+                raw_p, source_name=label, native_english=talk_metrics.is_native_english
+            )
+        )
+        has_end = bool(
+            toks_yn
+            and (
+                toks_yn[-1].kind == "end"
+                or (toks_yn[-1].kind == "control" and toks_yn[-1].control == 0x00)
+            )
+        )
+        trim_len = len(toks_yn) - (1 if has_end else 0)
+        while (
+            has_end
+            and trim_len > 0
+            and toks_yn[trim_len - 1].kind == "control"
+            and toks_yn[trim_len - 1].control == 0x1F
+        ):
+            trim_len -= 1
+        cut_off = (
+            toks_yn[trim_len - 1].offset + toks_yn[trim_len - 1].length
+            if trim_len > 0
+            else 0
+        )
+        for tok_yn in toks_yn[:trim_len]:
+            if tok_yn.kind == "control" and tok_yn.control == 0x01:
+                cut_off = tok_yn.offset
+                break
+        line_p = raw_p[:cut_off] + b"\x00"
+        if _uses_bytewise_ascii_system_renderer(talk_metrics, TextRenderer.TEXT):
+            nl_i = line_p.find(b"\x01")
+            if nl_i != -1:
+                line_p = line_p[:nl_i] + b"\x00"
+        return validate_payload_width(
+            line_p,
+            metrics=talk_metrics,
+            max_pixels=None,
+            source_name=label,
+            renderer=TextRenderer.TEXT,
+            substitution_bounds=talk_sub,
+        )["max_line_width"]
+
+    def _make_choice_cursor_resolver(
+        payloads_src: Sequence[bytes],
+    ):
+        cache: Dict[TextRenderer, int | None] = {}
+
+        def _resolve(renderer: TextRenderer, raw_p: bytes, label: str) -> int | None:
+            if renderer not in (TextRenderer.CG, TextRenderer.BOX):
+                return None
+            if not _payload_has_yes_no_choice(raw_p, label):
+                return None
+            if renderer in cache:
+                return cache[renderer]
+            pairs = (
+                effective_cg_choice_pairs
+                if renderer == TextRenderer.CG
+                else effective_box_choice_pairs
+            )
+            talk_metrics = metrics_by_style["talk"]
+            talk_sub = sub_bounds_by_style["talk"]
+            best: int | None = None
+            for id0, id1 in pairs:
+                if not (0 <= id0 < len(payloads_src) and 0 <= id1 < len(payloads_src)):
+                    continue
+                w0 = _measure_yes_no_label_width(
+                    payloads_src[id0],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                w1 = _measure_yes_no_label_width(
+                    payloads_src[id1],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                cursor = yes_no_choice_post_cursor(w0, w1)
+                best = cursor if best is None else max(best, cursor)
+            cache[renderer] = best
+            return best
+
+        return _resolve
+
+    resolve_wrap_choice_cursor = _make_choice_cursor_resolver(effective)
+    wrapped_effective: list[bytes] = []
     output: list[bytes | None] = []
-    inserted_total = 0
-    max_width = 0
-    line_total = 0
-    records = []
+    inserted_by_target: list[int] = []
+    wrap_error_by_target: list[TextWidthContractError | None] = []
     for target_id, payload in enumerate(target_payloads):
         fallback = payload is None
         requirements = assignments[target_id]
         rewritten = effective[target_id]
         inserted = 0
+        wrap_err: TextWidthContractError | None = None
         may_wrap = rewrite and not fallback and all(
             registry.contexts[item.context].allow_generated_wrap
             and item.max_lines != 1
@@ -2747,48 +4628,90 @@ def apply_width_contract(
             if not item.measure_only
         )
         if may_wrap:
-            for item in requirements:
-                if item.measure_only:
-                    continue
-                context = registry.contexts[item.context]
-                req_max_pixels = (
-                    item.max_pixels if item.max_pixels is not None else context.max_pixels
-                )
-                if item.renderer == TextRenderer.CG:
-                    cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
-                        rewritten,
-                        native_english=effective_native_english,
-                        source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                    )
-                    if cg_name is not None:
-                        wrapped_body, added = insert_safe_line_breaks(
-                            cg_body,
-                            metrics=metrics_by_style[item.style],
-                            max_pixels=req_max_pixels,
-                            source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                            renderer=item.renderer,
-                            substitution_bounds=sub_bounds_by_style[item.style],
-                        )
-                        rewritten = cg_prefix + wrapped_body
-                        inserted += added
+            try:
+                for item in requirements:
+                    if item.measure_only:
                         continue
-                rewritten, added = insert_safe_line_breaks(
-                    rewritten,
-                    metrics=metrics_by_style[item.style],
-                    max_pixels=req_max_pixels,
-                    source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
-                    renderer=item.renderer,
-                    substitution_bounds=sub_bounds_by_style[item.style],
-                )
-                inserted += added
+                    context = registry.contexts[item.context]
+                    req_max_pixels = _effective_requirement_max_pixels(item, context)
+                    wrap_source = f"{locale} target 0x{target_id:04X} ({item.context})"
+                    if item.renderer == TextRenderer.CG:
+                        cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
+                            rewritten,
+                            native_english=effective_native_english,
+                            source_name=wrap_source,
+                        )
+                        if cg_name is not None:
+                            wrapped_body, added = insert_safe_line_breaks(
+                                cg_body,
+                                metrics=metrics_by_style[item.style],
+                                max_pixels=req_max_pixels,
+                                source_name=wrap_source,
+                                renderer=item.renderer,
+                                substitution_bounds=sub_bounds_by_style[item.style],
+                                choice_post_cursor=resolve_wrap_choice_cursor(
+                                    item.renderer, cg_body, wrap_source
+                                ),
+                            )
+                            rewritten = cg_prefix + wrapped_body
+                            inserted += added
+                            continue
+                    rewritten, added = insert_safe_line_breaks(
+                        rewritten,
+                        metrics=metrics_by_style[item.style],
+                        max_pixels=req_max_pixels,
+                        source_name=wrap_source,
+                        renderer=item.renderer,
+                        substitution_bounds=sub_bounds_by_style[item.style],
+                        choice_post_cursor=resolve_wrap_choice_cursor(
+                            item.renderer, rewritten, wrap_source
+                        ),
+                    )
+                    inserted += added
+            except TextWidthContractError as err:
+                wrap_err = err
+        wrapped_effective.append(rewritten)
+        output.append(None if fallback else rewritten)
+        inserted_by_target.append(inserted)
+        wrap_error_by_target.append(wrap_err)
+
+    if any(
+        0 <= tid < len(wrapped_effective)
+        and wrap_error_by_target[tid] is None
+        and wrapped_effective[tid] != effective[tid]
+        for tid in (*char_ids, *item_ids)
+    ):
+        sub_bounds_by_style = {
+            style: compute_substitution_bounds(
+                repo_root,
+                metrics=metrics_by_style[style],
+                target_payloads=wrapped_effective,
+                character_name_ids=char_ids,
+                item_name_ids=item_ids,
+                enabled_locales=enabled_locales,
+                compiled_tactician_grids=compiled_tactician_grids,
+            )
+            for style in ("system", "talk")
+        }
+
+    resolve_final_choice_cursor = _make_choice_cursor_resolver(wrapped_effective)
+    inserted_total = 0
+    max_width = 0
+    line_total = 0
+    records = []
+    for target_id, payload in enumerate(target_payloads):
+        if wrap_error_by_target[target_id] is not None:
+            raise wrap_error_by_target[target_id]
+        fallback = payload is None
+        requirements = assignments[target_id]
+        rewritten = wrapped_effective[target_id]
+        inserted = inserted_by_target[target_id]
 
         observations = []
         target_width = 0
         for item in requirements:
             context = registry.contexts[item.context]
-            effective_limit = (
-                item.max_pixels if item.max_pixels is not None else context.max_pixels
-            )
+            effective_limit = _effective_requirement_max_pixels(item, context)
             max_pixels = (
                 None
                 if item.measure_only or item.renderer == TextRenderer.SUBTITLE
@@ -2828,7 +4751,7 @@ def apply_width_contract(
             eff_max_pixels = max_pixels
             item_dyn_allocs = list(item.dynamic_allocs)
             if item.strlen_sized and not any(a[0] == "strlen" for a in item_dyn_allocs):
-                item_dyn_allocs.append(("strlen", (), 0, 0, 0))
+                item_dyn_allocs.append(("strlen", (), 0, 0, 0, (), 0))
             if item_dyn_allocs:
                 dyn_source = (
                     f"{locale} target 0x{target_id:04X} "
@@ -2838,11 +4761,68 @@ def apply_width_contract(
                 dyn_sub = sub_bounds_by_style[item.style]
 
                 def _measure_first_line_bounds(raw_p: bytes, label: str) -> Tuple[int, int]:
-                    # Mirror src/fontgrp.c:GetStringTextLen: measure single line up to NUL or [NL] (0x01).
-                    nul_i = raw_p.find(b"\x00")
-                    body_p = raw_p[:nul_i] if nul_i != -1 else raw_p
-                    nl_i = body_p.find(b"\x01")
-                    line_p = (body_p[:nl_i] if nl_i != -1 else body_p) + b"\x00"
+                    # Mirror src/fontgrp.c:GetStringTextLen:
+                    # - Localized fonts tokenize via TextUtf8_Next and stop at END or CHAR_NEWLINE (0x01)
+                    #   tokens without splitting inside multi-byte extended/face controls (4936581135).
+                    # - English bytewise GetStringTextLenASCII stops at the first raw 0x00 or 0x01 byte
+                    #   after SetMsgTerminator strips any trailing standalone 0x1F run before [X].
+                    toks_fl = _tokenize_payload(
+                        raw_p,
+                        source_name=label,
+                        native_english=dyn_metrics.is_native_english,
+                    )
+                    if _uses_bytewise_ascii_system_renderer(dyn_metrics, TextRenderer.TEXT):
+                        has_end_tok = bool(
+                            toks_fl
+                            and (
+                                toks_fl[-1].kind == "end"
+                                or (toks_fl[-1].kind == "control" and toks_fl[-1].control == 0x00)
+                            )
+                        )
+                        trim_len = len(toks_fl) - (1 if has_end_tok else 0)
+                        while (
+                            has_end_tok
+                            and trim_len > 0
+                            and toks_fl[trim_len - 1].kind == "control"
+                            and toks_fl[trim_len - 1].control == 0x1F
+                        ):
+                            trim_len -= 1
+                        trimmed_toks = list(toks_fl[:trim_len])
+                        body_p, visible_scs = _tokens_to_raw_body_and_visible_scalars(
+                            trimmed_toks,
+                            raw_payload=raw_p,
+                            native_english=dyn_metrics.is_native_english,
+                        )
+                        nul_i = body_p.find(b"\x00")
+                        if nul_i != -1:
+                            body_p = body_p[:nul_i]
+                        nl_i = body_p.find(b"\x01")
+                        line_bytes = body_p[:nl_i] if nl_i != -1 else body_p
+                        line_vis = tuple(
+                            (o, sc) for o, sc in visible_scs if o < len(line_bytes)
+                        )
+                        st = _validate_bytewise_ascii_bytes(
+                            line_bytes,
+                            metrics=dyn_metrics,
+                            max_pixels=None,
+                            max_lines=None,
+                            source_name=label,
+                            strict_ascii_glyphs=False,
+                            visible_scalars=line_vis,
+                        )
+                        px_v = st["max_line_width"]
+                        return px_v, px_v
+                    cut_fl = len(raw_p)
+                    has_sub = False
+                    for tok_fl in toks_fl:
+                        if tok_fl.kind == "end" or (
+                            tok_fl.kind == "control" and tok_fl.control == 0x01
+                        ):
+                            cut_fl = tok_fl.offset
+                            break
+                        if _is_substitution_token(tok_fl):
+                            has_sub = True
+                    line_p = raw_p[:cut_fl] + b"\x00"
                     max_st = validate_payload_width(
                         line_p,
                         metrics=dyn_metrics,
@@ -2853,7 +4833,7 @@ def apply_width_contract(
                         bytewise_ascii=False,
                     )
                     max_px_v = max_st["max_line_width"]
-                    if b"\x80" in line_p:
+                    if has_sub:
                         min_st = validate_payload_width(
                             line_p,
                             metrics=dyn_metrics,
@@ -2868,7 +4848,44 @@ def apply_width_contract(
                         min_px_v = max_px_v
                     return min_px_v, max_px_v
 
-                for d_kind, d_terms, d_const_px, d_cursor_px, d_extra_tiles in item_dyn_allocs:
+                def _measure_dyn_term(term: str) -> Tuple[int, int]:
+                    if term == "self":
+                        return _measure_first_line_bounds(eval_payload, dyn_source)
+                    if term.startswith("msg:"):
+                        ref_tid = int(term[4:])
+                        if not (0 <= ref_tid < len(wrapped_effective)):
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text allocation references "
+                                f"out-of-range message 0x{ref_tid:04X}"
+                            )
+                        if wrap_error_by_target[ref_tid] is not None:
+                            raise wrap_error_by_target[ref_tid]
+                        return _measure_first_line_bounds(
+                            wrapped_effective[ref_tid],
+                            f"{dyn_source} term 0x{ref_tid:04X}",
+                        )
+                    if term == "helper:GetItemNameWithArticle":
+                        art_max = max(
+                            (
+                                sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
+                                for art in ("", "a ", "an ", "some ", "A ", "An ", "Some ")
+                            ),
+                            default=0,
+                        )
+                        return 0, dyn_sub.item_width_for(TextRenderer.TEXT) + art_max
+                    raise TextWidthContractError(
+                        f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
+                    )
+
+                for (
+                    d_kind,
+                    d_terms,
+                    d_const_px,
+                    d_cursor_px,
+                    d_extra_tiles,
+                    d_prior_terms,
+                    d_center_slack_px,
+                ) in item_dyn_allocs:
                     if d_kind == "strlen":
                         # InitText(th, strlen(str)) allocates (normalized byte length) tiles in u8 Text.tile_width (4928851693, 4932778315).
                         toks_sl = _tokenize_payload(
@@ -2893,45 +4910,40 @@ def apply_width_contract(
                                 f"{dyn_source}: strlen-sized Text allocation produces {sl_tiles} "
                                 "tiles, outside valid u8 Text.tile_width range 1..255"
                             )
-                        avail_px = sl_tiles * 8 - d_cursor_px
-                        if avail_px < 0:
+                        if d_cursor_px < 0 or d_cursor_px > _TEXT_CURSOR_MAX:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: strlen-sized Text cursor {d_cursor_px}px is outside "
+                                f"valid u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
+                            )
+                        alloc_rem = sl_tiles * 8 - d_cursor_px
+                        if alloc_rem < 0:
                             raise TextWidthContractError(
                                 f"{dyn_source}: strlen-sized Text cursor {d_cursor_px}px exceeds "
                                 f"allocated {sl_tiles * 8}px"
                             )
+                        avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - d_cursor_px)
                         eff_max_pixels = (
                             avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
                         )
                     elif d_kind == "auto_div8":
+                        def _canon_dyn_term(raw_t: str) -> str:
+                            return f"msg:{target_id}" if raw_t == "self" else raw_t
+
+                        term_bounds: Dict[str, Tuple[int, int]] = {}
+
+                        def _bounds_for(raw_t: str) -> Tuple[int, int]:
+                            ck = _canon_dyn_term(raw_t)
+                            if ck not in term_bounds:
+                                term_bounds[ck] = _measure_dyn_term(raw_t)
+                            return term_bounds[ck]
+
+                        term_counts: Dict[str, int] = {}
                         total_min_px = 0
                         total_max_px = 0
                         for term in d_terms:
-                            if term == "self":
-                                t_min, t_max = _measure_first_line_bounds(eval_payload, dyn_source)
-                            elif term.startswith("msg:"):
-                                ref_tid = int(term[4:])
-                                if not (0 <= ref_tid < len(effective)):
-                                    raise TextWidthContractError(
-                                        f"{dyn_source}: dynamic Text allocation references "
-                                        f"out-of-range message 0x{ref_tid:04X}"
-                                    )
-                                t_min, t_max = _measure_first_line_bounds(
-                                    effective[ref_tid],
-                                    f"{dyn_source} term 0x{ref_tid:04X}",
-                                )
-                            elif term == "helper:GetItemNameWithArticle":
-                                art_max = max(
-                                    (
-                                        sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
-                                        for art in ("", "a ", "an ", "some ")
-                                    ),
-                                    default=0,
-                                )
-                                t_min, t_max = 0, dyn_sub.item_px + art_max
-                            else:
-                                raise TextWidthContractError(
-                                    f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
-                                )
+                            t_min, t_max = _bounds_for(term)
+                            ck = _canon_dyn_term(term)
+                            term_counts[ck] = term_counts.get(ck, 0) + 1
                             total_min_px += t_min
                             total_max_px += t_max
                         min_tiles = (total_min_px + d_const_px) // 8
@@ -2941,34 +4953,190 @@ def apply_width_contract(
                                 f"{dyn_source}: dynamic Text allocation produces tile count in "
                                 f"{min_tiles}..{max_tiles}, outside valid u8 Text.tile_width range 1..255"
                             )
-                        avail_px = max_tiles * 8 - d_cursor_px
-                        if avail_px < 0:
+                        if d_cursor_px < 0 or d_cursor_px > _TEXT_CURSOR_MAX:
                             raise TextWidthContractError(
-                                f"{dyn_source}: dynamic Text cursor {d_cursor_px}px exceeds "
-                                f"allocated {max_tiles * 8}px"
+                                f"{dyn_source}: dynamic Text cursor {d_cursor_px}px is outside "
+                                f"valid u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
                             )
-                        eff_max_pixels = (
-                            avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
+                        prior_slots: list[Tuple[str, ...]] = []
+                        prior_max_px = 0
+                        for p_term in d_prior_terms:
+                            raw_alts = p_term.split("|") if "|" in p_term else [p_term]
+                            slot_alts: list[str] = []
+                            slot_max = 0
+                            for alt_t in raw_alts:
+                                _, a_max = _bounds_for(alt_t)
+                                slot_max = max(slot_max, a_max)
+                                ck = _canon_dyn_term(alt_t)
+                                if ck not in slot_alts:
+                                    slot_alts.append(ck)
+                            prior_max_px += slot_max
+                            prior_slots.append(tuple(slot_alts))
+
+                        def _min_correlated_alloc_rem(
+                            p_counts: Mapping[str, int],
+                        ) -> int:
+                            # Exact global minimum of 8*((sum(a_k*x_k) + d_const_px)//8) - (d_cursor_px + sum(p_k*x_k))
+                            # over all reachable x_k in [lo_k, hi_k] via mod-8 remainder DP (4940283035).
+                            dp: list[int | None] = [None] * 8
+                            dp[d_const_px % 8] = d_const_px - d_cursor_px
+                            for ck in sorted(set(term_counts) | set(p_counts)):
+                                lo, hi = term_bounds[ck]
+                                a = term_counts.get(ck, 0)
+                                p = p_counts.get(ck, 0)
+                                if ck.startswith("helper:"):
+                                    shared = min(a, p)
+                                    pieces = (
+                                        ([(1, 1)] * shared)
+                                        + ([(1, 0)] * (a - shared))
+                                        + ([(0, 1)] * (p - shared))
+                                    )
+                                else:
+                                    pieces = [(a, p)]
+                                for pa, pp in pieces:
+                                    delta = pa - pp
+                                    if delta < 0:
+                                        cands = range(max(lo, hi - 7), hi + 1)
+                                    else:
+                                        cands = range(lo, min(hi, lo + 7) + 1)
+                                    next_dp: list[int | None] = [None] * 8
+                                    for rem, val in enumerate(dp):
+                                        if val is None:
+                                            continue
+                                        for x_val in cands:
+                                            nrem = (rem + pa * x_val) % 8
+                                            nval = val + delta * x_val
+                                            cur = next_dp[nrem]
+                                            if cur is None or nval < cur:
+                                                next_dp[nrem] = nval
+                                    dp = next_dp
+                            return min(
+                                val - rem for rem, val in enumerate(dp) if val is not None
+                            )
+
+                        eff_cursor_px = d_cursor_px + prior_max_px
+                        combo_count = 1
+                        for slot in prior_slots:
+                            combo_count *= len(slot)
+                        if combo_count <= 256:
+                            prior_combos: list[Dict[str, int]] = [{}]
+                            for slot in prior_slots:
+                                next_combos: list[Dict[str, int]] = []
+                                for combo in prior_combos:
+                                    for alt_ck in slot:
+                                        updated = dict(combo)
+                                        updated[alt_ck] = updated.get(alt_ck, 0) + 1
+                                        next_combos.append(updated)
+                                prior_combos = next_combos
+                            alloc_rem = min(
+                                _min_correlated_alloc_rem(pc) for pc in prior_combos
+                            )
+                        else:
+                            alloc_rem = min_tiles * 8 - eff_cursor_px
+                            prior_combos = []
+
+                        if alloc_rem < 0:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text cursor exceeds allocated width "
+                                f"(minimum remaining {alloc_rem}px across reachable allocations)"
+                            )
+                        u8_cursor_px = eff_cursor_px + d_center_slack_px
+                        if u8_cursor_px > _TEXT_CURSOR_MAX:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text cursor {u8_cursor_px}px exceeds "
+                                f"native u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
+                            )
+                        self_key = f"msg:{target_id}"
+                        self_bounds = term_bounds.get(self_key)
+                        correlated_self_line1 = (
+                            self_bounds is not None
+                            and self_bounds[0] < self_bounds[1]
+                            and term_counts.get(self_key, 0) >= 1
+                            and not item.bytewise_ascii
+                            and not _uses_bytewise_ascii_system_renderer(
+                                dyn_metrics, item.renderer, bytewise_ascii=item.bytewise_ascii
+                            )
+                            and bool(prior_combos)
                         )
+                        if correlated_self_line1:
+                            line1_margin = min(
+                                _min_correlated_alloc_rem({
+                                    **pc,
+                                    self_key: pc.get(self_key, 0) + 1,
+                                })
+                                for pc in prior_combos
+                            )
+                            if line1_margin < 0:
+                                raise TextWidthContractError(
+                                    f"{dyn_source}: dynamic Text first line overflows "
+                                    f"correlated allocation by {-line1_margin}px"
+                                )
+                            if u8_cursor_px + self_bounds[1] > _TEXT_CURSOR_MAX:
+                                raise TextWidthContractError(
+                                    f"{dyn_source}: rendered line is {self_bounds[1]}px, "
+                                    f"exceeding {_TEXT_CURSOR_MAX - u8_cursor_px}px"
+                                )
+                            toks_sp = _tokenize_payload(
+                                eval_payload,
+                                source_name=dyn_source,
+                                native_english=dyn_metrics.is_native_english,
+                            )
+                            first_nl_end = None
+                            for tok_sp in toks_sp:
+                                if tok_sp.kind == "control" and tok_sp.control == 0x01:
+                                    first_nl_end = tok_sp.offset + tok_sp.length
+                                    break
+                            avail_after_line1 = min(
+                                alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px
+                            )
+                            if first_nl_end is not None and first_nl_end < len(eval_payload):
+                                validate_payload_width(
+                                    eval_payload[first_nl_end:],
+                                    metrics=dyn_metrics,
+                                    max_pixels=avail_after_line1,
+                                    source_name=dyn_source,
+                                    renderer=item.renderer,
+                                    substitution_bounds=dyn_sub,
+                                    max_lines=None,
+                                    cg_auto_size=item.cg_auto_size,
+                                    strict_ascii_glyphs=item.strict_ascii_glyphs,
+                                    cg_box_height=item.cg_box_height,
+                                    bytewise_ascii=item.bytewise_ascii,
+                                )
+                        else:
+                            avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px)
+                            eff_max_pixels = (
+                                avail_px
+                                if eff_max_pixels is None
+                                else min(eff_max_pixels, avail_px)
+                            )
                     else:
                         raise TextWidthContractError(
                             f"{dyn_source}: unsupported dynamic Text allocation kind {d_kind!r}"
                         )
+            final_source = (
+                f"{locale} target 0x{target_id:04X} "
+                f"({item.context}/{item.style}/{item.renderer.value})"
+            )
             stats = validate_payload_width(
                 eval_payload,
                 metrics=metrics_by_style[item.style],
                 max_pixels=eff_max_pixels,
-                source_name=(
-                    f"{locale} target 0x{target_id:04X} "
-                    f"({item.context}/{item.style}/{item.renderer.value})"
-                ),
+                source_name=final_source,
                 renderer=item.renderer,
                 substitution_bounds=sub_bounds_by_style[item.style],
                 max_lines=None if item.measure_only else item.max_lines,
                 cg_auto_size=item.cg_auto_size,
+                cg_auto_right_anchors=item.cg_auto_right_anchors,
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
                 cg_box_height=item.cg_box_height,
                 bytewise_ascii=item.bytewise_ascii,
+                box_clear_rows=None if item.measure_only else item.box_clear_rows,
+                box_nl2_clear_rows=None if item.measure_only else item.box_nl2_clear_rows,
+                box_initial_page_rows=None if item.measure_only else item.box_initial_page_rows,
+                choice_post_cursor=resolve_final_choice_cursor(
+                    item.renderer, eval_payload, final_source
+                ),
             )
             observations.append({
                 "context": item.context,
@@ -2984,7 +5152,6 @@ def apply_width_contract(
 
         inserted_total += inserted
         max_width = max(max_width, target_width)
-        output.append(None if fallback else rewritten)
         contexts_for_target = sorted({item.context for item in requirements})
         records.append({
             "context": contexts_for_target[0],
@@ -3006,12 +5173,15 @@ def apply_width_contract(
         if compiled_choice_pairs is not None
         else (((0x843, 0x844), (0x845, 0x846)) if len(target_payloads) == 3414 else ())
     )
-    talk_limit = registry.contexts[registry.talk_context].max_pixels
+    talk_limit = min(
+        registry.contexts[registry.talk_context].max_pixels,
+        _RENDERER_NATIVE_MAX_PIXELS[TextRenderer.TALK],
+    )
     for id0, id1 in effective_choice_pairs:
-        if not (0 <= id0 < len(output) and 0 <= id1 < len(output)):
+        if not (0 <= id0 < len(wrapped_effective) and 0 <= id1 < len(wrapped_effective)):
             continue
-        p0 = output[id0] if output[id0] is not None else effective[id0]
-        p1 = output[id1] if output[id1] is not None else effective[id1]
+        p0 = wrapped_effective[id0]
+        p1 = wrapped_effective[id1]
         s0 = validate_payload_width(
             p0,
             metrics=metrics_by_style["talk"],
