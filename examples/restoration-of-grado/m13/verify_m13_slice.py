@@ -245,6 +245,17 @@ _HTML_BLOCK_INTERRUPT_RE = re.compile(
     r"track|ul)(?:[ \t/>]|$))",
     re.IGNORECASE,
 )
+_HTML_CODE_TAGS = frozenset({"pre", "code", "textarea", "script", "style"})
+_HTML_NESTABLE_CODE_TAGS = frozenset({"pre", "code"})
+_HTML_TAG_START_RE = re.compile(r"<(pre|code|textarea|script|style)(?=(?:[\s/>]|$))", re.IGNORECASE)
+_HTML_CLOSE_TAG_PATS: dict[str, re.Pattern[str]] = {
+    tag: re.compile(rf"</{tag}[ \t]*>", re.IGNORECASE)
+    for tag in _HTML_CODE_TAGS
+}
+_HTML_OPEN_TAG_PATS: dict[str, re.Pattern[str]] = {
+    tag: re.compile(rf"<{tag}(?=(?:[\s/>]|$))", re.IGNORECASE)
+    for tag in _HTML_NESTABLE_CODE_TAGS
+}
 
 
 class M13VerificationError(RuntimeError):
@@ -1611,16 +1622,137 @@ def _advance_blockquote_state(
     return was_in_para, None, 0
 
 
+def _consume_html_open_tag_end(line: str, start: int) -> int:
+    """Advance past an HTML opening tag's attributes and closing `>` on `line`, skipping
+    quoted attribute values, or return `len(line)` if the opening tag continues onto later lines."""
+    i = start
+    n = len(line)
+    quote: str | None = None
+    while i < n:
+        ch = line[i]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == ">":
+            return i + 1
+        i += 1
+    return n
+
+
+def _strip_html_on_line(
+    line: str, html_mode: str | None, html_depth: int
+) -> tuple[str, str | None, int, bool, bool]:
+    """Strip HTML comments (`<!-- ... -->`, including multiline/unclosed) and HTML code/raw-text
+    blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`, case-insensitive, including
+    multiline/unclosed) on one line while respecting single-line backtick code spans.
+    Returns `(cleaned, new_mode, new_depth, touched, opened_block_html)`."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    touched = html_mode is not None
+    opened_block_html = html_mode not in (None, "code")
+
+    while i < n:
+        if html_mode == "comment":
+            end = line.find("-->", i)
+            if end == -1:
+                return "".join(out), html_mode, html_depth, True, opened_block_html
+            i = end + 3
+            html_mode = None
+            html_depth = 0
+            out.append(" ")
+            continue
+
+        if html_mode is not None:
+            close_pat = _HTML_CLOSE_TAG_PATS[html_mode]
+            m_close = close_pat.search(line, i)
+            if html_mode in _HTML_NESTABLE_CODE_TAGS:
+                open_pat = _HTML_OPEN_TAG_PATS[html_mode]
+                m_open = open_pat.search(line, i)
+                if m_open is not None and (m_close is None or m_open.start() < m_close.start()):
+                    html_depth += 1
+                    i = _consume_html_open_tag_end(line, m_open.end())
+                    continue
+            if m_close is None:
+                return "".join(out), html_mode, html_depth, True, opened_block_html
+            i = m_close.end()
+            html_depth -= 1
+            if html_depth <= 0:
+                html_mode = None
+                html_depth = 0
+                out.append(" ")
+            continue
+
+        ch = line[i]
+        if ch == "\\" and i + 1 < n and line[i + 1] in ("`", "\\"):
+            out.append(line[i : i + 2])
+            i += 2
+            continue
+        if ch == "`":
+            run_end = i
+            while run_end < n and line[run_end] == "`":
+                run_end += 1
+            tick_len = run_end - i
+            j = run_end
+            close_end = -1
+            while j < n:
+                if line[j] != "`":
+                    j += 1
+                    continue
+                cand_end = j
+                while cand_end < n and line[cand_end] == "`":
+                    cand_end += 1
+                if cand_end - j == tick_len:
+                    close_end = cand_end
+                    break
+                j = cand_end
+            if close_end != -1:
+                out.append(line[i:close_end])
+                i = close_end
+                continue
+            out.append(line[i:run_end])
+            i = run_end
+            continue
+
+        if ch == "<":
+            if line.startswith("<!--", i):
+                touched = True
+                opened_block_html = True
+                html_mode = "comment"
+                html_depth = 1
+                i += 4
+                continue
+            m_tag = _HTML_TAG_START_RE.match(line, i)
+            if m_tag is not None:
+                touched = True
+                tag_name = m_tag.group(1).lower()
+                if tag_name != "code":
+                    opened_block_html = True
+                html_mode = tag_name
+                html_depth = 1
+                i = _consume_html_open_tag_end(line, m_tag.end())
+                continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out), html_mode, html_depth, touched, opened_block_html
+
+
 def _scan_markdown_outside_quotes_and_fences(
     text: str, *, strip_indented_code: bool
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Shared CommonMark block scanner excluding complete blockquote paragraphs (both `>` lines
     and lazy continuation lines), fenced code blocks (3+ backtick or tilde fences, top-level or
-    nested inside list items), and optionally indented code blocks (4+ columns relative to the
-    active list-container indent). Returns (events, top_level_fenced_blocks) where events are
-    ('line', raw_line), ('blank', ''), ('skipped', ''), or ('skipped_indented', ''). Only genuinely
-    top-level fenced code blocks (outside all list items and blockquotes) are returned in
-    top_level_fenced_blocks."""
+    nested inside list items), HTML comments (`<!-- ... -->`) and HTML code/raw-text blocks
+    (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`), and optionally indented code blocks
+    (4+ columns relative to the active list-container indent). Returns `(events, top_level_fenced_blocks)`
+    where events are `('line', raw_line)`, `('blank', '')`, `('skipped', '')`,
+    `('skipped_indented', '')`, or `('skipped_inline', '')`. Only genuinely top-level fenced code
+    blocks (outside all list items, blockquotes, and HTML comments/code blocks) are returned in
+    `top_level_fenced_blocks`."""
     events: list[tuple[str, str]] = []
     fenced_blocks: list[tuple[str, str]] = []
     fence_char: str | None = None
@@ -1630,6 +1762,8 @@ def _scan_markdown_outside_quotes_and_fences(
     fence_info = ""
     fence_top_level = False
     fence_lines: list[str] = []
+    html_mode: str | None = None
+    html_depth = 0
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
@@ -1637,7 +1771,43 @@ def _scan_markdown_outside_quotes_and_fences(
     list_indents: list[tuple[int, bool]] = []
     in_list_para = False
 
+    def _emit_after_html_filter(prefix: str, content: str, *, update_list_para: bool) -> None:
+        nonlocal html_mode, html_depth, in_list_para
+        cleaned, new_mode, new_depth, touched, opened_block_html = _strip_html_on_line(content, None, 0)
+        if not touched:
+            events.append(("line", prefix + content))
+            return
+        html_mode, html_depth = new_mode, new_depth
+        if not cleaned.strip():
+            if opened_block_html or new_mode not in (None, "code"):
+                if update_list_para:
+                    in_list_para = False
+                events.append(("skipped", ""))
+            else:
+                events.append(("skipped_inline", ""))
+            return
+        if update_list_para and html_mode not in (None, "code"):
+            in_list_para = False
+        events.append(("line", prefix + cleaned))
+
     for raw_line in text.splitlines():
+        if html_mode is not None:
+            prev_mode = html_mode
+            cleaned, html_mode, html_depth, _, _ = _strip_html_on_line(raw_line, html_mode, html_depth)
+            if not cleaned.strip():
+                if prev_mode == "code":
+                    events.append(("skipped_inline", ""))
+                else:
+                    in_list_para = False
+                    events.append(("skipped", ""))
+                continue
+            if html_mode is not None:
+                if html_mode != "code":
+                    in_list_para = False
+                events.append(("line", cleaned.lstrip(" \t")))
+                continue
+            raw_line = cleaned.lstrip(" \t")
+
         indent, first_non_ws = _leading_indent_columns(raw_line)
         rest = raw_line[first_non_ws:]
 
@@ -1711,7 +1881,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 and not is_sibling_list_marker
                 and not _line_interrupts_paragraph(eff_rel_indent, rest)
             ):
-                events.append(("line", raw_line))
+                _emit_after_html_filter("", raw_line, update_list_para=True)
                 continue
             del list_indents[cand_depth:]
             in_list_para = False
@@ -1824,7 +1994,7 @@ def _scan_markdown_outside_quotes_and_fences(
             )
         else:
             in_list_para = False
-        events.append(("line", raw_line))
+        _emit_after_html_filter(raw_line[:cur_idx], cur_rest, update_list_para=bool(list_indents))
 
     return events, fenced_blocks
 
@@ -1893,8 +2063,10 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
                 if isinstance(k, str):
                     _record(k, v)
 
+    first_nonblank = next((ln for ln in body.splitlines() if ln.strip()), None)
+    first_indent = _leading_indent_columns(first_nonblank)[0] if first_nonblank is not None else 0
     stripped = body.strip()
-    if stripped.startswith("{") and stripped.endswith("}"):
+    if first_indent < 4 and stripped.startswith("{") and stripped.endswith("}"):
         _ingest_json(stripped)
 
     events, fenced_blocks = _scan_markdown_outside_quotes_and_fences(body, strip_indented_code=True)
@@ -1910,19 +2082,21 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             return
         cleaned_para = _strip_inline_code_spans("\n".join(text for _, text in para_buf), multiline_only=True)
         for (orig_kind, _), line in zip(para_buf, cleaned_para.split("\n")):
-            processed_events.append(("skipped", "") if orig_kind == "skipped_indented" else ("line", line))
+            processed_events.append(("skipped", "") if orig_kind != "line" else ("line", line))
         para_buf.clear()
 
     for ev_kind, raw_line in events:
         if ev_kind == "line":
             para_buf.append(("line", raw_line))
-        elif ev_kind == "skipped_indented" and para_buf:
-            # CommonMark §4.4: indented code cannot interrupt a paragraph; keep the paragraph
-            # contiguous for multiline code-span scanning while still excluding the indented line.
-            para_buf.append(("skipped_indented", ""))
+        elif ev_kind in ("skipped_indented", "skipped_inline") and para_buf:
+            # CommonMark §4.4/§6.6: indented code and inline HTML cannot interrupt a paragraph;
+            # keep the paragraph contiguous for multiline code-span scanning while still excluding the line.
+            para_buf.append((ev_kind, ""))
         else:
             _flush_para()
-            processed_events.append(("skipped" if ev_kind == "skipped_indented" else ev_kind, raw_line))
+            processed_events.append(
+                ("skipped" if ev_kind in ("skipped_indented", "skipped_inline") else ev_kind, raw_line)
+            )
     _flush_para()
 
     collecting_steps = False
@@ -2287,11 +2461,6 @@ def _reconcile_criterion_timeline(
         ]:
             blockers.append(f"selected acceptance comment #{comp_id} superseded by subsequent owner rejection comment(s) {later_rej}")
 
-    prior_rej = [
-        (k, kind, cid) for k, kind, cid, out in owner_results
-        if out == "rejected" and _comment_strictly_after(comp_key, comp_kind, k, kind)
-    ]
-
     # Scan ALL matching contract-valid activations for (expected_case_id, master_commit, expected_criterion)
     # on the full timeline regardless of artifact SHA-256 so any renewed activation supersedes earlier acceptances.
     all_valid_acts: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]] = []
@@ -2364,15 +2533,7 @@ def _reconcile_criterion_timeline(
                     f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
                     f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
                 )
-            not_after_rej = [
-                rcid for rk, rkind, rcid in prior_rej
-                if not _comment_strictly_after(act_key, exp_kind, rk, rkind)
-            ]
-            if not_after_rej:
-                blockers.append(
-                    f"explicit activation #{exp_id} predates or ties owner rejection(s) {not_after_rej}; fresh activation required"
-                )
-            if not superseded_by and not later_or_tie_acts and not not_after_rej and _comment_strictly_after(
+            if not superseded_by and not later_or_tie_acts and _comment_strictly_after(
                 comp_key, comp_kind, act_key, exp_kind
             ):
                 obs_act_id = exp_id
@@ -2404,17 +2565,8 @@ def _reconcile_criterion_timeline(
                     f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
                 )
             elif len(latest_ts_kinds) == 1:
-                not_after_rej = [
-                    rcid for rk, rkind, rcid in prior_rej
-                    if not _comment_strictly_after(latest_act_key, latest_act_kind, rk, rkind)
-                ]
-                if not_after_rej:
-                    blockers.append(
-                        f"no fresh activation comment after owner rejection(s) {not_after_rej} on issue/PR #{comp_target}"
-                    )
-                else:
-                    obs_act_id = latest_act_id
-                    selected_act = latest_act_obj
+                obs_act_id = latest_act_id
+                selected_act = latest_act_obj
 
     obs_pos_sha: str | None = None
     obs_act_criteria: frozenset[str] | None = None
@@ -3827,16 +3979,17 @@ def _strip_inline_code_spans(paragraph: str, *, multiline_only: bool = False) ->
 def _strip_markdown_code_and_quotes(text: str) -> str:
     """Strip complete CommonMark blockquote paragraphs (both `>` lines and lazy continuations),
     fenced code blocks (3+ backtick or tilde fences with matching delimiter character & minimum
-    closing length), indented code blocks (4+ spaces or leading tab on non-list lines), and inline
-    code spans of any backtick delimiter length so quoted/code examples cannot spoof GitHub closing
-    keywords or owner closing comments."""
+    closing length), HTML comments (`<!-- ... -->`) and HTML code/raw-text blocks (`<pre>`,
+    `<code>`, `<textarea>`, `<script>`, `<style>`), indented code blocks (4+ spaces or leading tab
+    on non-list lines), and inline code spans of any backtick delimiter length so quoted/code
+    examples cannot spoof GitHub closing keywords or owner closing comments."""
     events, _ = _scan_markdown_outside_quotes_and_fences(text, strip_indented_code=True)
     paragraphs: list[list[str]] = []
     cur_para: list[str] = []
     for ev_kind, raw_line in events:
         if ev_kind == "line":
             cur_para.append(raw_line)
-        elif ev_kind == "skipped_indented" and cur_para:
+        elif ev_kind in ("skipped_indented", "skipped_inline") and cur_para:
             cur_para.append("")
         elif cur_para:
             paragraphs.append(list(cur_para))

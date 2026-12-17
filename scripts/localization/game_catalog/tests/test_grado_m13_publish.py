@@ -2927,7 +2927,9 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_live_rej["status"], "pending_manual_handoff")
         self.assertFalse(res_live_rej["manual_handoff_verified"])
 
-        # 11k. Act1 -> Reject1 -> Accept2 WITHOUT fresh activation fails; WITH fresh Act2 passes!
+        # 11k. Finding 4959232247: Act1 -> Reject1 -> Accept2 for the unchanged case/commit/criteria/artifacts
+        # MUST pass WITHOUT requiring an extra reactivation, AND Act1 -> Reject1 -> Act2 -> Accept2 ALSO passes
+        # (binding the newer Act2)!
         def _rej_then_acc_no_fresh_act(manual_obs: dict, sha: str) -> dict:
             mut = copy.deepcopy(manual_obs)
             act1 = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
@@ -2936,17 +2938,32 @@ class GradoM13PublishTests(unittest.TestCase):
             rej1["created_at"] = "2026-06-01T00:10:00Z"
             acc2 = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
             mut["physical_gba_hardware"]["issue_comments"] = [act1, rej1, acc2]
+            mut["originating_issue"]["issue_comments"] = [
+                act1,
+                rej1,
+                acc2,
+                *mut["originating_issue"]["issue_comments"][2:],
+            ]
             return mut
 
-        res_no_fresh = self.verifier.validate_m13_completion_evidence(
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        res_retest_ok = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
             delivery_observer=self._passing_delivery_observer(
                 {"manual_handoff_observations": _rej_then_acc_no_fresh_act}
             ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
         )
-        self.assertEqual(res_no_fresh["status"], "pending_manual_handoff")
-        self.assertFalse(res_no_fresh["manual_handoff_verified"])
+        self.assertEqual(res_retest_ok["status"], "complete", res_retest_ok)
+        self.assertTrue(res_retest_ok["manual_handoff_verified"])
+        self.assertEqual(
+            res_retest_ok["manual_handoff"]["criteria"]["physical_gba_hardware"]["observed_activation_comment_id"],
+            123456700,
+        )
 
         def _rej_then_fresh_act_then_acc(manual_obs: dict, sha: str) -> dict:
             mut = _rej_then_acc_no_fresh_act(manual_obs, sha)
@@ -2954,10 +2971,9 @@ class GradoM13PublishTests(unittest.TestCase):
             act2["id"] = 123456770
             act2["created_at"] = "2026-06-01T00:12:00Z"
             mut["physical_gba_hardware"]["issue_comments"].insert(2, act2)
+            mut["originating_issue"]["issue_comments"].insert(2, copy.deepcopy(act2))
             return mut
 
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
         res_fresh_ok = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
@@ -2970,6 +2986,10 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertEqual(res_fresh_ok["status"], "complete", res_fresh_ok)
         self.assertTrue(res_fresh_ok["manual_handoff_verified"])
+        self.assertEqual(
+            res_fresh_ok["manual_handoff"]["criteria"]["physical_gba_hardware"]["observed_activation_comment_id"],
+            123456770,
+        )
 
         # 11l & 11m. Finding 4948129253 negative controls: BOTH
         # `/pull/<num>#issuecomment-...` AND `/issues/<num>#issuecomment-...` (URL alias for a PR)
@@ -7742,10 +7762,10 @@ class GradoM13PublishTests(unittest.TestCase):
             101,
         )
 
-        # 24b. Negative controls:
-        #   - Same-stream same-second activation #100 -> acceptance #101 -> rejection #102 MUST HOLD.
-        #   - Same-stream same-second rejection #100 -> acceptance #102 WITHOUT a fresh activation
-        #     between them (only earlier activation #99) MUST ALSO HOLD.
+        # 24b. Same-stream same-second controls (Finding 4959232247):
+        #   - Activation #100 -> acceptance #101 -> rejection #102 MUST HOLD.
+        #   - Earlier activation #99 -> same-stream same-second rejection #100 -> accepted retest #102
+        #     (unchanged case/commit/criteria/artifacts) MUST PASS without requiring extra reactivation!
         b100_act = _make_pr_comment(100, kind="issue_comment", author="github-actions[bot]", body=ux_act_body)
         b101_acc = _make_pr_comment(101, kind="issue_comment", author="laqieer", body=ux_acc_body)
         b102_rej = _make_pr_comment(102, kind="issue_comment", author="laqieer", body=ux_rej_body)
@@ -7755,14 +7775,14 @@ class GradoM13PublishTests(unittest.TestCase):
         b100_rej = _make_pr_comment(100, kind="issue_comment", author="laqieer", body=ux_rej_body)
         b102_acc = _make_pr_comment(102, kind="issue_comment", author="laqieer", body=ux_acc_body)
 
-        for label, selected_acc, tl_comments in (
-            ("same_stream_act100_acc101_rej102", b101_acc, [b100_act, b101_acc, b102_rej]),
-            ("same_stream_old_act99_rej100_acc102_no_fresh_act", b102_acc, [b099_old_act, b100_rej, b102_acc]),
+        for label, selected_acc, tl_comments, expect_pass in (
+            ("same_stream_act100_acc101_rej102", b101_acc, [b100_act, b101_acc, b102_rej], False),
+            ("same_stream_old_act99_rej100_acc102_retest", b102_acc, [b099_old_act, b100_rej, b102_acc], True),
         ):
             post_b = copy.deepcopy(post)
             post_b["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = selected_acc["html_url"]
 
-            def _mut_same_stream_hold(
+            def _mut_same_stream_case(
                 manual_obs: dict,
                 _sha: str,
                 _sel: dict = selected_acc,
@@ -7776,14 +7796,24 @@ class GradoM13PublishTests(unittest.TestCase):
             res_b = self.verifier.validate_m13_completion_evidence(
                 post_b,
                 active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_same_stream_hold}),
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_same_stream_case}),
                 expected_package_files=exp_pkg_files,
                 expected_patch_sha256=exp_patch_sha,
                 expected_positive_artifact_sha256=good_sha,
             )
-            self.assertEqual(res_b["status"], "pending_manual_handoff", label)
-            self.assertFalse(res_b["publish_ready_for_closure"], label)
-            self.assertFalse(res_b["manual_handoff_verified"], label)
+            if expect_pass:
+                self.assertEqual(res_b["status"], "complete", (label, res_b))
+                self.assertTrue(res_b["publish_ready_for_closure"], label)
+                self.assertTrue(res_b["manual_handoff_verified"], label)
+                self.assertEqual(
+                    res_b["manual_handoff"]["criteria"]["human_visual_audio_ux"]["observed_activation_comment_id"],
+                    99,
+                    label,
+                )
+            else:
+                self.assertEqual(res_b["status"], "pending_manual_handoff", label)
+                self.assertFalse(res_b["publish_ready_for_closure"], label)
+                self.assertFalse(res_b["manual_handoff_verified"], label)
 
         # 24c. Negative control: cross-stream same-second acceptance vs rejection MUST remain
         # fail-closed regardless of relative numeric ID across issue_comment and pull_review_comment!
@@ -8331,6 +8361,567 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertEqual(res_ok["status"], "complete", (label, res_ok))
             self.assertTrue(res_ok["publish_ready_for_closure"], label)
             self.assertTrue(res_ok["manual_handoff_verified"], label)
+
+    def test_negative_control_28_html_comments_and_code_blocks_excluded(self) -> None:
+        """Finding 4959232103: HTML comments (`<!-- ... -->`, including multiline and unclosed)
+        and HTML code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`,
+        case-insensitive, including multiline/unclosed) MUST be excluded before extracting handoff
+        fields (acceptances & activations) and before matching GitHub closing keywords."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+        repo_name = "laqieer/fireemblem8-expansion"
+
+        raw_acc_kv = (
+            "case_id: TC-GRADO-M13-001\n"
+            f"commit: {master_sha}\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: accepted\n"
+            "actual_result: Hidden HTML template must never count as acceptance.\n"
+            f"evidence_url: {ev_url}\n"
+        )
+        raw_acc_json = json.dumps(
+            {
+                "case_id": "TC-GRADO-M13-001",
+                "commit": master_sha,
+                "manual_criterion": "physical_gba_hardware",
+                "outcome": "accepted",
+                "actual_result": "Hidden HTML JSON must never count as acceptance.",
+                "evidence_url": ev_url,
+            },
+            indent=2,
+        )
+        raw_act_kv = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="physical_gba_hardware",
+            positive_artifact_sha256=good_sha,
+        )
+
+        # 28a. Owner acceptance payloads wrapped in HTML comments or HTML code/raw-text blocks MUST
+        # parse zero handoff fields and retain pending_manual_handoff.
+        blocked_acc_bodies = (
+            ("html_comment_multiline", f"Draft template:\n<!--\n{raw_acc_kv}-->\n"),
+            ("html_comment_unclosed", f"<!--\n{raw_acc_kv}"),
+            ("html_comment_fenced_json", f"<!--\n```json\n{raw_acc_json}\n```\n-->\n"),
+            ("html_comment_raw_json", f"<!--\n{raw_acc_json}\n-->\n"),
+            ("html_comment_single_line_kv", "\n".join(f"<!-- {ln} -->" for ln in raw_acc_kv.splitlines())),
+            ("html_pre_block", f"Example output:\n<pre>\n{raw_acc_kv}</pre>\n"),
+            ("html_pre_uppercase_attrs_blank_line", f'<PRE class="lang-yaml" data-x=">">\nHeader\n\n{raw_acc_kv}</PRE>\n'),
+            ("html_pre_unclosed", f"<pre>\n{raw_acc_kv}"),
+            ("html_pre_fenced_json", f"<pre>\n```json\n{raw_acc_json}\n```\n</pre>\n"),
+            ("html_pre_code_nested", f"<pre><code>\n{raw_acc_kv}</code></pre>\n"),
+            ("html_code_multiline", f"<code>\n{raw_acc_kv}</code>\n"),
+            ("html_code_single_line_kv", "\n".join(f"<code>{ln}</code>" for ln in raw_acc_kv.splitlines())),
+            ("html_textarea_block", f'<textarea rows="6">\n{raw_acc_kv}</textarea>\n'),
+            ("html_script_block", f'<script type="text/plain">\n{raw_acc_kv}</script>\n'),
+            ("html_style_block", f"<style>\n{raw_acc_kv}</style>\n"),
+            ("html_details_with_pre", f"<details><summary>Template</summary>\n<pre>\n{raw_acc_kv}</pre>\n</details>\n"),
+            ("html_list_lazy_code", f"- Example:\n<code>\n{raw_acc_kv}</code>\n"),
+        )
+        for label, body_text in blocked_acc_bodies:
+            parsed, _ = self.verifier._parse_handoff_comment_body(body_text)
+            self.assertNotIn("outcome", parsed, (label, parsed))
+            self.assertNotIn("case_id", parsed, (label, parsed))
+            self.assertNotIn("actual_result", parsed, (label, parsed))
+
+            def _mut_html_acc(manual_obs: dict, _sha: str, b: str = body_text) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_html_acc}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+
+        # 28b. Activation payloads hidden inside <pre>, <code>, or <!-- ... --> MUST NOT satisfy
+        # activation requirements (including @laqieer mention).
+        for label, act_body in (
+            ("act_in_html_comment", f"<!--\n{raw_act_kv}\n-->\n"),
+            ("act_in_pre", f"<pre>\n{raw_act_kv}\n</pre>\n"),
+            ("act_in_code", f"<code>\n{raw_act_kv}\n</code>\n"),
+        ):
+            parsed_act, _ = self.verifier._parse_handoff_comment_body(act_body)
+            self.assertNotIn("case_id", parsed_act, (label, parsed_act))
+            self.assertFalse(parsed_act.get("_mention_present"), (label, parsed_act))
+
+            def _mut_html_act(manual_obs: dict, _sha: str, b: str = act_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["issue_comments"][0]["body"] = b
+                mut["originating_issue"]["issue_comments"][0]["body"] = b
+                return mut
+
+            res_act = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_html_act}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_act["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_act["manual_handoff_verified"], label)
+
+        # 28c. Closing-keyword matching MUST exclude HTML comments and HTML code/raw-text blocks,
+        # while preserving real closing keywords outside closed HTML comments/code blocks.
+        def _xref(pr_num: int, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": "docs: html example",
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{pr_num}",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        },
+                    }
+                },
+            }
+
+        for label, bad_close_body in (
+            ("html_comment_single_close", "<!-- Closes #340 -->"),
+            ("html_comment_multi_close", "<!--\nCloses #340\n-->"),
+            ("html_comment_unclosed_close", "<!--\nCloses #340"),
+            ("html_pre_close", "<pre>\nCloses #340\n</pre>"),
+            ("html_code_close", "<code>Closes #340</code>"),
+            ("html_textarea_close", "<textarea>\nCloses #340\n</textarea>"),
+            ("html_script_close", "<script>\n// Closes #340\n</script>"),
+            ("html_style_close", "<style>\n/* Closes #340 */\n</style>"),
+        ):
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(555, bad_close_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+        for label, ok_close_body in (
+            ("after_closed_html_comment", "<!-- Closes #999 -->\nCloses #340.\n"),
+            ("after_closed_pre", "<pre>\nCloses #999\n</pre>\nCloses #340.\n"),
+        ):
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(555, ok_close_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertEqual(pr_num, 555, label)
+            self.assertIsNone(err, label)
+
+        # 28d. Positive controls: real owner acceptance AFTER closed <!-- ... --> / <pre>...</pre>
+        # blocks (even if those blocks contain `outcome: rejected`), or mentioning `<!--` / `<pre>`
+        # / `<code>` inside inline backtick code spans, MUST pass cleanly!
+        good_html_neighbor_bodies = (
+            (
+                "real_acc_after_closed_comment_and_pre",
+                (
+                    "<!--\noutcome: rejected\n-->\n"
+                    "<pre>\noutcome: rejected\n</pre>\n"
+                    "case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Verified on GBA SP after closed template comment and pre block.\n"
+                    f"evidence_url: {ev_url}\n"
+                ),
+            ),
+            (
+                "real_acc_with_html_tags_in_inline_backticks",
+                (
+                    "case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Verified `<!--`, `<pre>`, and `<code>` rendering in debug string.\n"
+                    f"evidence_url: {ev_url}\n"
+                ),
+            ),
+        )
+        for label, ok_body in good_html_neighbor_bodies:
+            def _mut_ok_html(manual_obs: dict, _sha: str, b: str = ok_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_ok = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_ok_html}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
+            self.assertTrue(res_ok["manual_handoff_verified"], label)
+
+    def test_negative_control_29_indented_raw_json_rejected(self) -> None:
+        """Finding 4959232156: Raw JSON completion objects whose first nonblank line is indented by
+        4+ columns (4+ spaces, leading tab, or space+tab expanding to >=4 columns per CommonMark
+        tab stops) are indented code blocks and MUST NOT be parsed as raw JSON or clear the hold."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+
+        payload = {
+            "case_id": "TC-GRADO-M13-001",
+            "commit": master_sha,
+            "manual_criterion": "physical_gba_hardware",
+            "outcome": "accepted",
+            "actual_result": "Indented code block raw JSON example.",
+            "evidence_url": ev_url,
+        }
+        pretty_2 = json.dumps(payload, indent=2)
+        pretty_4 = json.dumps(payload, indent=4)
+        compact = json.dumps(payload)
+
+        def _indent_all(text: str, prefix: str) -> str:
+            return "\n".join(f"{prefix}{ln}" for ln in text.splitlines())
+
+        blocked_indented_json = (
+            ("four_spaces_multiline", _indent_all(pretty_2, "    ")),
+            ("four_spaces_after_blank_lines", "\n\n" + _indent_all(pretty_2, "    ") + "\n"),
+            ("four_spaces_single_line", "    " + compact),
+            ("tab_multiline", _indent_all(pretty_2, "\t")),
+            ("tab_after_blank_lines", "\n   \n" + _indent_all(pretty_2, "\t") + "\n"),
+            ("tab_single_line", "\t" + compact),
+            ("mixed_two_spaces_and_tab", _indent_all(pretty_2, "  \t")),
+        )
+        for label, bad_body in blocked_indented_json:
+            parsed, errs = self.verifier._parse_handoff_comment_body(bad_body)
+            self.assertNotIn("outcome", parsed, (label, parsed, errs))
+            self.assertNotIn("case_id", parsed, (label, parsed, errs))
+            self.assertNotIn("actual_result", parsed, (label, parsed, errs))
+
+            def _mut_indented_json(manual_obs: dict, _sha: str, b: str = bad_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_indented_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+
+        # Positive controls: unindented (indent=2 and indent=4) and 3-space-indented raw JSON PASS!
+        for label, ok_body in (
+            ("unindented_pretty_2", pretty_2),
+            ("unindented_pretty_4", pretty_4),
+            ("three_spaces_compact", "   " + compact),
+        ):
+            def _mut_ok_json(manual_obs: dict, _sha: str, b: str = ok_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_ok = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_ok_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
+            self.assertTrue(res_ok["manual_handoff_verified"], label)
+
+    def test_negative_control_30_packaged_readme_includes_standalone_bps1_and_checkout_prereq(self) -> None:
+        """Finding 4959232195: The staged 5-file package README.md audited by M12/M13 MUST include
+        BOTH Option A standalone BPS1 patcher instructions (download-only players, no source checkout)
+        AND Option B explicit fireemblem8-expansion source-checkout prerequisite, and substituting
+        an old repo-only, empty, or unrelated README MUST fail the M13 package audit."""
+        head_commit = self.m12._git_head_sha(REPO_ROOT)
+        syn_base, syn_contract = self.m12.make_synthetic_fe8u_base()
+        target_bytes = self.m12._make_synthetic_primary_target(REPO_ROOT, head_commit)
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-pkg-readme-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            pkg_dir = td / "pkg"
+            base_path = td / "syn_base.gba"
+            base_path.write_bytes(syn_base)
+            manifest = self.m12.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            readme_text = (pkg_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("Option A", readme_text)
+            self.assertIn("no source checkout required", readme_text.lower())
+            self.assertIn("Floating IPS / Flips", readme_text)
+            self.assertIn("RomPatcher.js", readme_text)
+            self.assertIn(manifest["target_rom_sha256"], readme_text)
+            self.assertIn("Option B", readme_text)
+            self.assertIn("source checkout", readme_text.lower())
+            self.assertIn("ModuleNotFoundError", readme_text)
+            self.assertIn("scripts/modernize/bps_patch.py apply", readme_text)
+            self.assertIn("cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch apply", readme_text)
+
+            ok_res = self.verifier.check_m13_release_manifest(
+                REPO_ROOT,
+                package_dir=pkg_dir,
+                base_rom_path=base_path,
+                base_contract=syn_contract,
+            )
+            self.assertTrue(ok_res["m12_package_audit_passed"])
+
+            old_repo_only_readme = (
+                "# Restoration of Grado\n"
+                "```bash\n"
+                "sha256sum -c SHA256SUMS.txt\n"
+                "python3 -m scripts.modernize.bps_patch apply \\\n"
+                "  --source /path/to/legal-fe8u-rev0.gba \\\n"
+                f"  --patch {self.m12.RC_PATCH_FILENAME} \\\n"
+                "  --output /path/to/restoration-of-grado-primary.gba\n"
+                "```\n"
+            ).encode("utf-8")
+
+            for label, bad_bytes in (
+                ("old_repo_only_readme", old_repo_only_readme),
+                ("empty_readme", b""),
+                ("unrelated_readme", b"# Unrelated\n"),
+            ):
+                with self.subTest(readme=label):
+                    (pkg_dir / "README.md").write_bytes(bad_bytes)
+                    (pkg_dir / "SHA256SUMS.txt").write_bytes(self.m12._format_sha256sums(pkg_dir))
+                    with self.assertRaisesRegex(
+                        self.verifier.M13VerificationError,
+                        r"README\.md does not match deterministic RC package README renderer",
+                    ):
+                        self.verifier.check_m13_release_manifest(
+                            REPO_ROOT,
+                            package_dir=pkg_dir,
+                            base_rom_path=base_path,
+                            base_contract=syn_contract,
+                        )
+
+    def test_control_31_activation_rejection_accepted_retest_without_reactivation(self) -> None:
+        """Finding 4959232247: Activation A -> Owner Rejection B -> Accepted Retest C for the
+        unchanged (case_id, commit, criteria, artifacts) MUST pass in BOTH auto-discovery and
+        explicit activation-URL modes without requiring an extra reactivation, while preserving
+        subsequent-rejection and superseded-activation holds."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+
+        rej_body = self._format_completion_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="physical_gba_hardware",
+            outcome="rejected",
+            actual_result="First flashcart boot attempt failed due to dirty cartridge pins.",
+            evidence_url=None,
+        )
+
+        # 31a. Positive controls: Activation A -> Rejection B -> Accepted Retest C passes in BOTH
+        # auto-discovery mode AND explicit activation_comment_url=A mode!
+        for mode_label, use_explicit_act_url in (
+            ("auto_discovery", False),
+            ("explicit_activation_url", True),
+        ):
+            ev = copy.deepcopy(post)
+            if use_explicit_act_url:
+                ev["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["activation_comment_url"] = (
+                    "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700"
+                )
+
+            def _mut_a_b_c(manual_obs: dict, _sha: str, with_explicit: bool = use_explicit_act_url) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                act_a = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
+                rej_b = {
+                    "id": 123456750,
+                    "kind": "issue_comment",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456750",
+                    "author": "laqieer",
+                    "body": rej_body,
+                    "created_at": "2026-06-01T00:10:00Z",
+                }
+                acc_c = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
+                mut["physical_gba_hardware"]["issue_comments"] = [act_a, rej_b, acc_c]
+                if with_explicit:
+                    mut["physical_gba_hardware"]["activation_comment"] = copy.deepcopy(act_a)
+                mut["originating_issue"]["issue_comments"] = [
+                    act_a,
+                    copy.deepcopy(rej_b),
+                    acc_c,
+                    *mut["originating_issue"]["issue_comments"][2:],
+                ]
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                ev,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_a_b_c}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "complete", (mode_label, res))
+            self.assertTrue(res["publish_ready_for_closure"], mode_label)
+            self.assertTrue(res["manual_handoff_verified"], mode_label)
+            self.assertEqual(
+                res["manual_handoff"]["criteria"]["physical_gba_hardware"]["observed_activation_comment_id"],
+                123456700,
+                mode_label,
+            )
+
+        # 31b. Negative controls: Activation A -> Acceptance B -> Rejection C MUST STILL HOLD in
+        # BOTH auto-discovery and explicit activation-URL modes!
+        for mode_label, use_explicit_act_url in (
+            ("auto_discovery_later_rejection", False),
+            ("explicit_activation_url_later_rejection", True),
+        ):
+            ev = copy.deepcopy(post)
+            if use_explicit_act_url:
+                ev["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["activation_comment_url"] = (
+                    "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700"
+                )
+
+            def _mut_a_acc_rej(manual_obs: dict, _sha: str, with_explicit: bool = use_explicit_act_url) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                act_a = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
+                acc_b = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
+                rej_c = {
+                    "id": 123456900,
+                    "kind": "issue_comment",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456900",
+                    "author": "laqieer",
+                    "body": rej_body,
+                    "created_at": "2026-06-01T00:25:00Z",
+                }
+                mut["physical_gba_hardware"]["issue_comments"] = [act_a, acc_b, rej_c]
+                if with_explicit:
+                    mut["physical_gba_hardware"]["activation_comment"] = copy.deepcopy(act_a)
+                mut["originating_issue"]["issue_comments"] = [
+                    act_a,
+                    acc_b,
+                    copy.deepcopy(rej_c),
+                    *mut["originating_issue"]["issue_comments"][2:],
+                ]
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                ev,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_a_acc_rej}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", mode_label)
+            self.assertFalse(res["publish_ready_for_closure"], mode_label)
+            self.assertFalse(res["manual_handoff_verified"], mode_label)
+
+        # 31c. Negative control: superseded activation STILL holds (Activation A -> Rejection B ->
+        # Accepted Retest C -> Renewed Activation D, AND explicit stale A1 when A2 exists)!
+        for mode_label, use_explicit_act_url, add_after_acc in (
+            ("auto_discovery_renewed_act_after_acc", False, True),
+            ("explicit_stale_act_before_renewed_act", True, False),
+        ):
+            ev = copy.deepcopy(post)
+            if use_explicit_act_url:
+                ev["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["activation_comment_url"] = (
+                    "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700"
+                )
+
+            def _mut_superseded(
+                manual_obs: dict,
+                _sha: str,
+                with_explicit: bool = use_explicit_act_url,
+                after_acc: bool = add_after_acc,
+            ) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                act_a1 = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
+                rej_b = {
+                    "id": 123456750,
+                    "kind": "issue_comment",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456750",
+                    "author": "laqieer",
+                    "body": rej_body,
+                    "created_at": "2026-06-01T00:10:00Z",
+                }
+                acc_c = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
+                act_a2 = copy.deepcopy(act_a1)
+                act_a2["id"] = 123456950 if after_acc else 123456770
+                act_a2["html_url"] = f"https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-{act_a2['id']}"
+                act_a2["created_at"] = "2026-06-01T00:25:00Z" if after_acc else "2026-06-01T00:12:00Z"
+                tl = [act_a1, rej_b, acc_c, act_a2] if after_acc else [act_a1, rej_b, act_a2, acc_c]
+                mut["physical_gba_hardware"]["issue_comments"] = tl
+                if with_explicit:
+                    mut["physical_gba_hardware"]["activation_comment"] = copy.deepcopy(act_a1)
+                mut["originating_issue"]["issue_comments"] = [
+                    *copy.deepcopy(tl),
+                    *mut["originating_issue"]["issue_comments"][2:],
+                ]
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                ev,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_superseded}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", mode_label)
+            self.assertFalse(res["manual_handoff_verified"], mode_label)
+            self.assertTrue(
+                any(
+                    "superseded_activation" in b
+                    for b in res["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]
+                ),
+                (mode_label, res["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]),
+            )
 
 
 if __name__ == "__main__":

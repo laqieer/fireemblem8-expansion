@@ -166,8 +166,11 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `(case_id, commit)` per `completion.comment.required_per_cleanup_target`,
 >   while permitting issue-only completion when no linked open implementation PR
 >   exists per `queue.issue_only_when_no_open_implementation_pr`). Complete CommonMark
->   blockquote paragraphs (including lazy continuation lines) and Markdown code
->   constructs are excluded from both handoff-comment parsing and closing-keyword
+>   blockquote paragraphs (including lazy continuation lines), Markdown code
+>   constructs (fences, indented code blocks including 4-space/tab-indented raw
+>   JSON, and multiline code spans), HTML comments (`<!-- ... -->`), and HTML
+>   code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`)
+>   are excluded from both handoff-comment parsing and closing-keyword
 >   matching. Non-owner comments, 404/nonexistent URLs, omitted
 >   observed `evidence_url`, missing/mismatched `manual_criterion` /
 >   `manual_criteria` (`cross_criterion_replay`), incomplete activations or
