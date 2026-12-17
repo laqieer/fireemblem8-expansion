@@ -2790,8 +2790,8 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
-            # 5. StartCgText(..., -1, 4, msg, ...) is recognized as automatic sizing (<= 224px),
-            #    accepting valid short messages and rejecting genuinely unknown dynamic widths!
+            # 5. StartCgText(..., -1, 4, msg, ...) is recognized as automatic sizing,
+            #    bounded by CgText_AdjustBoxPosition (x=3 -> adj_x=5 -> 40px origin -> 200px)!
             src_b.write_text('#include "global.h"\n', encoding="ascii")
             src_a.write_text(
                 '#include "global.h"\n'
@@ -2803,11 +2803,11 @@ class RendererQualificationTests(unittest.TestCase):
                 ctx, target_count=3, return_renderer_observations=True
             )
             self.assertIn(1, robs_cg["direct_cg"])
-            self.assertEqual(robs_cg["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_cg["direct_cg_widths"].get(1), 200)
             self.assertIn(1, robs_cg["direct_cg_auto_size"])
 
             # 6 (Round-18). StartCgText(..., 20, -1, msg, ...): all_auto_height ignores supplied width (20 -> 160px)
-            #    and uses automatic 224px bound + cg_auto_size height validation!
+            #    and uses automatic position-aware bound (x=3 -> 200px) + cg_auto_size height validation!
             src_a.write_text(
                 '#include "global.h"\n'
                 "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
@@ -2817,7 +2817,7 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_ah = validate_compiled_references(
                 ctx, target_count=3, return_renderer_observations=True
             )
-            self.assertEqual(robs_ah["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_ah["direct_cg_widths"].get(1), 200)
             self.assertIn(1, robs_ah["direct_cg_auto_size"])
 
             # 7 (Round-18). Auto-sized CG enforces 6-slot CgTextSt.texts height capacity (<= 5 lines/page),
@@ -8455,7 +8455,7 @@ class RendererQualificationTests(unittest.TestCase):
                     "shadowed_EndCgText",
                     "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
                     "    {\n"
-                    "        void (*EndCgText)(void) = cb;\n"
+                    "        void (*EndCgText)(void) = DummyNoop;\n"
                     "        EndCgText();\n"
                     "    }\n"
                     "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
@@ -8464,7 +8464,8 @@ class RendererQualificationTests(unittest.TestCase):
                 with self.subTest(case=f"cg-not-ended-{label}"):
                     src_a.write_text(
                         cg_hdr
-                        + f"void ShowNotEnded(int flag, void (*cb)(void)) {{\n    (void)flag; (void)cb;\n    {body}}}\n",
+                        + "static void DummyNoop(void) {}\n"
+                        + f"void ShowNotEnded(int flag) {{\n    (void)flag;\n    {body}}}\n",
                         encoding="ascii",
                     )
                     _, _, robs_ne = validate_compiled_references(
@@ -12372,6 +12373,379 @@ class RendererQualificationTests(unittest.TestCase):
             # In 192px BOX viewport: 80px cursor + 19*6px(114px) = 194px > 192px overflows!
             with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*194px.*192px"):
                 _apply(b"Q\x00", b"Q\x01\x18" + b"A" * 19 + b"\x00")
+
+    def test_review_6385186415_cg_viewport_position_flags_bgoffset_and_reuse(self):
+        """PR #531 Review 6385186415 finding 4957310385: derive StartCgText /
+        EventText_StartCgTextMsg available horizontal viewport from selected x,
+        boxWidth, bubble/alignment flags (SetCgTextFlags/SetCgTextFlag/ClearCgTextFlag),
+        BG scroll offset (BG_SetPosition / bgoffset), and retained proc geometry on reuse."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        # 8px per ASCII glyph -> 28*'A'=224px, 30*'A'=240px, 26*'A'=208px, 23*'A'=184px, 21*'A'=168px.
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+        cg_hdr = (
+            '#include "global.h"\n'
+            '#include "hardware.h"\n'
+            '#include "proc.h"\n'
+            '#include "cgtext.h"\n'
+        )
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "cg_vp.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/cg_vp.c",
+                        source_path=src,
+                        object_path=work / "cg_vp.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+
+            def _apply_cg(robs: dict, payloads: tuple[bytes, ...]):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    fallback_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # 1. Exact finding case: StartCgText(0, 7, 30, 4, id, ...) with initial flags
+            #    (bubble ON, BG_1) and zero BG offset -> adj_x=2 (16px) -> 224px viewport.
+            #    240px line MUST be rejected; 224px line MUST be admitted!
+            src.write_text(
+                cg_hdr
+                + "void ShowFinding(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_f = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_f["direct_cg_widths"].get(1), 224)
+            _apply_cg(robs_f, (b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"240px.*224px"):
+                _apply_cg(robs_f, (b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            # 2. Bubble-off via SetCgTextFlags / SetCgTextFlag / helper -> screen_x == 0 -> 240px ADMITTED!
+            #    Clearing CG_TEXT_FLAG_0 back restores 224px. Same-frame BG_SetPosition on a fresh
+            #    StartCgText is overwritten to 0 by CgText_Init (src/cgtext.c:401) -> still 224px!
+            src.write_text(
+                cg_hdr
+                + "static void HelperNoBubble(void) { SetCgTextFlag(CG_TEXT_FLAG_0); }\n"
+                "void ShowVariants(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    HelperNoBubble();\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 3, 0, -1, 0);\n"
+                "    SetCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "    ClearCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 4, 0, -1, 0);\n"
+                "    BG_SetPosition(BG_1, 16, 0);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_v = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_v["direct_cg_widths"].get(1), 240)
+            self.assertEqual(robs_v["direct_cg_widths"].get(2), 240)
+            self.assertEqual(robs_v["direct_cg_widths"].get(3), 224)
+            self.assertEqual(robs_v["direct_cg_widths"].get(4), 224)
+            _apply_cg(
+                robs_v,
+                (
+                    b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"A" * 28 + b"\x00",
+                    b"A" * 28 + b"\x00",
+                    b"\x00",
+                ),
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*240px.*224px"):
+                _apply_cg(
+                    robs_v,
+                    (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*240px.*224px"):
+                _apply_cg(
+                    robs_v,
+                    (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A\x00", b"A" * 30 + b"\x00", b"\x00"),
+                )
+
+            # 3. Right-aligned (CG_TEXT_FLAG_1) and shifted x positions:
+            #    - msg 1: StartCgText(5, 7, 25, 4) left bubble -> adj_x=7 (56px), 240-56=184px
+            #    - msg 2: StartCgText(0x16, 0x12, 0x12, 4) right bubble (stock classchg) -> adj_x=3 (24px) -> 144px
+            #    - msg 3: StartCgText(35, 7, 25, 4) right bubble -> adj_x=9 (72px), 240-72=168px
+            #    - msg 4: StartCgText(25, 7, 25, 4) right bubble -> adj_x=255 (-8px left-clipped!) -> 0px
+            #    - msg 5: StartCgText(31, 7, 30, 4) right bubble -> adj_x=0 (0px) -> 240px
+            src.write_text(
+                cg_hdr
+                + "void ShowPositions(void) {\n"
+                "    StartCgText(5, 7, 25, 4, 1, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0x16, 0x12, 0x12, 4, 2, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1 | CG_TEXT_FLAG_3);\n"
+                "    EndCgText();\n"
+                "    StartCgText(35, 7, 25, 4, 3, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "    StartCgText(25, 7, 25, 4, 4, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "    StartCgText(31, 7, 30, 4, 5, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_p = validate_compiled_references(
+                ctx, target_count=7, return_renderer_observations=True
+            )
+            self.assertEqual(robs_p["direct_cg_widths"].get(1), 184)
+            self.assertEqual(robs_p["direct_cg_widths"].get(2), 144)
+            self.assertEqual(robs_p["direct_cg_widths"].get(3), 168)
+            self.assertEqual(robs_p["direct_cg_widths"].get(4), 0)
+            self.assertEqual(robs_p["direct_cg_widths"].get(5), 240)
+            _apply_cg(
+                robs_p,
+                (
+                    b"\x00",
+                    b"A" * 23 + b"\x00",
+                    b"A" * 18 + b"\x00",
+                    b"A" * 21 + b"\x00",
+                    b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"\x00",
+                ),
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*192px.*184px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A" * 24 + b"\x00", b"A\x00", b"A\x00", b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*176px.*168px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A\x00", b"A\x00", b"A" * 22 + b"\x00", b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*8px.*0px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00", b"\x00"),
+                )
+
+            # 4. Reused existing CgTextMainProc inherits tightened 224px viewport (even if
+            #    follow-up tries SetCgTextFlag(CG_TEXT_FLAG_0) without ending the prior proc)!
+            src.write_text(
+                cg_hdr
+                + "void ShowReused(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    SetCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_r["direct_cg_widths"].get(2), 224)
+            _apply_cg(robs_r, (b"\x00", b"A" * 28 + b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0002.*240px.*224px"):
+                _apply_cg(robs_r, (b"\x00", b"A" * 28 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            # 5. Post-init BG scroll offset via ProcCmd script:
+            #    (a) Reuse-only under `if (CgTextExists())` after PROC_SLEEP(2) with
+            #        BG_SetPosition(BG_1, 16, 0) shifts screen_x from 16 -> 0 -> 240px ADMITTED for msg 2!
+            src.write_text(
+                cg_hdr
+                + "static void OpenFirst(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ReuseShiftedZero(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    if (CgTextExists()) {\n"
+                "        BG_SetPosition(BG_1, 16, 0);\n"
+                "        StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    }\n"
+                "}\n"
+                "const struct ProcCmd gProcReuseBg0[] = {\n"
+                "    PROC_CALL(OpenFirst),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ReuseShiftedZero),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_bg0 = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_bg0["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_bg0["direct_cg_widths"].get(2), 240)
+            _apply_cg(robs_bg0, (b"\x00", b"A" * 28 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*240px.*224px"):
+                _apply_cg(robs_bg0, (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            #    (b) Post-init BG scroll right (`-16` -> screen_x=32 -> 208px) tightens active msg 1,
+            #        and scrolling past left edge (`24` -> screen_x=-8 -> 0px) rejects visible text!
+            src.write_text(
+                cg_hdr
+                + "static void OpenActive(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ScrollRight(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 0xFFF0, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScrollRight[] = {\n"
+                "    PROC_CALL(OpenActive),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollRight),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_sr = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sr["direct_cg_widths"].get(1), 208)
+            _apply_cg(robs_sr, (b"\x00", b"A" * 26 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*224px.*208px"):
+                _apply_cg(robs_sr, (b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+
+            src.write_text(
+                cg_hdr
+                + "static void OpenActiveL(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ScrollLeftClip(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 24, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScrollLeft[] = {\n"
+                "    PROC_CALL(OpenActiveL),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollLeftClip),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_sl = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sl["direct_cg_widths"].get(1), 0)
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*8px.*0px"):
+                _apply_cg(robs_sl, (b"\x00", b"A\x00", b"\x00"))
+
+            # 6. Negative controls fail closed (dynamic x, dynamic flags, dynamic EventText flags,
+            #    dynamic BG scroll while active, and switching BG on reuse without BG_SetPosition).
+            for bad_label, bad_code in (
+                (
+                    "dynamic_x",
+                    "void BadDynX(int dx) { StartCgText(dx, 7, 30, 4, 1, 0, -1, 0); }\n",
+                ),
+                (
+                    "dynamic_flags",
+                    "void BadDynFlags(int df) {\n"
+                    "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                    "    SetCgTextFlags(df);\n"
+                    "}\n",
+                ),
+                (
+                    "dynamic_event_cg_flags",
+                    "extern void EventText_StartCgTextMsg(void *proc, u16 id, u32 flags);\n"
+                    "void BadEvFlags(void *p, u32 df) { EventText_StartCgTextMsg(p, 1, df); }\n",
+                ),
+                (
+                    "dynamic_bg_offset_active",
+                    "extern int gDynScroll;\n"
+                    "static void OpenDyn(ProcPtr p) { (void)p; StartCgText(0, 7, 30, 4, 1, 0, -1, 0); }\n"
+                    "static void ShiftDyn(ProcPtr p) { (void)p; BG_SetPosition(BG_1, gDynScroll, 0); }\n"
+                    "const struct ProcCmd gProcDynBg[] = {\n"
+                    "    PROC_CALL(OpenDyn),\n"
+                    "    PROC_SLEEP(2),\n"
+                    "    PROC_CALL(ShiftDyn),\n"
+                    "    PROC_WHILE(CgTextExists),\n"
+                    "    PROC_END,\n"
+                    "};\n",
+                ),
+                (
+                    "reuse_switch_bg_unproven",
+                    "void BadBgSwitch(void) {\n"
+                    "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                    "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                    "    SetCgTextFlags(CG_TEXT_FLAG_0);\n"
+                    "}\n",
+                ),
+            ):
+                with self.subTest(bad=bad_label):
+                    src.write_text(cg_hdr + bad_code, encoding="ascii")
+                    with self.assertRaises(CompiledInputError):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
 
 
 if __name__ == "__main__":

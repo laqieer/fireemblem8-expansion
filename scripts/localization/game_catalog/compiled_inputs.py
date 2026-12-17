@@ -78,7 +78,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 69
+OBSERVATION_SCHEMA_VERSION = 70
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -1258,6 +1258,8 @@ _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_Star
 _CG_START_CALL_RE = re.compile(r"\b(StartCgText|EventText_StartCgTextMsg)\s*\(")
 _CG_END_CALL_RE = re.compile(r"\b(EndCgText|Proc_End|Proc_EndEach)\s*\(")
 _CG_PROC_GOTO_RE = re.compile(r"\b(Proc_Goto|Proc_GotoScript)\s*\(")
+_CG_FLAGS_CALL_RE = re.compile(r"\b(SetCgTextFlags|SetCgTextFlag|ClearCgTextFlag)\s*\(")
+_BG_SET_POS_CALL_RE = re.compile(r"\b(BG_SetPosition)\s*\(")
 _CG_PRIMITIVE_NAMES = frozenset((
     "StartCgText",
     "EventText_StartCgTextMsg",
@@ -1269,27 +1271,252 @@ _CG_PRIMITIVE_NAMES = frozenset((
     "ClearCgTextFlag",
     "GetCgTextFlags",
 ))
+_CG_STATE_PRIMITIVE_CALLS: frozenset[str] = frozenset((
+    "StartCgText",
+    "EventText_StartCgTextMsg",
+    "SetCgTextFlags",
+    "SetCgTextFlag",
+    "ClearCgTextFlag",
+    "EndCgText",
+    "BG_SetPosition",
+))
+_CG_SAFE_NOOP_PRIMITIVES: frozenset[str] = frozenset((
+    "CgTextExists",
+    "FadeOutCgText",
+    "GetCgTextFlags",
+    "SetCgTextBlendControl",
+    "SetCgTextBlendAlpha",
+    "IsCgTextBlocking",
+    "GetStringFromIndex",
+    "GetStringFromIndexInBuffer",
+    "GetStringFromIndexInBufferWithLimit",
+    "InitText",
+    "InitTextDb",
+    "InitSpriteText",
+    "ClearText",
+    "Text_SetCursor",
+    "Text_Skip",
+    "Text_SetColor",
+    "Text_SetParams",
+    "Text_DrawString",
+    "Text_DrawStringASCII",
+    "Text_InsertDrawString",
+    "Text_AppendString",
+    "Text_DrawNumber",
+    "PutDrawText",
+    "PutDrawTextCentered",
+    "GetStringTextLen",
+    "GetStringTextCenteredPos",
+    "SetTextFont",
+    "SetTextFontGlyphs",
+    "Proc_Find",
+    "Proc_End",
+    "Proc_EndEach",
+    "Proc_Goto",
+    "Proc_GotoScript",
+    "Proc_Start",
+    "Proc_StartBlocking",
+    "Proc_Break",
+    "BG_EnableSyncByMask",
+    "SetWinEnable",
+    "LoadObjUIGfx",
+    "InitTalk",
+    "StartTalkFace",
+    "StartTalkExt",
+    "StartTalkMsg",
+    "StartHelpBox",
+    "StartHelpBox_Unk",
+    "StartHelpBoxExt_Unk",
+    "StartHelpBoxTextInit",
+    "StartPrepErrorHelpbox",
+    "StartHelpoxDirect",
+    "StartBonusClaimHelpBox",
+    "StartPopupHelpBox",
+    "StartSaveMenuPopupHelpBox",
+    "MenuFrozenHelpBox",
+    "StartSubtitleHelp",
+    "PutSioText",
+    "SetPrepScreenMenuItem",
+))
+# Horizontal viewport bits in gCgTextSt.flags (include/cgtext.h, src/cgtext.c):
+# - bit 0 (CG_TEXT_FLAG_0): no talk bubble; CgText_AdjustBoxPosition leaves proc->x unchanged
+# - bit 1 (CG_TEXT_FLAG_1): right-aligned talk bubble when FLAG_0 is clear (proc->x += ~boxWidth)
+# - bits 14..15 (CG_TEXT_BG_MASK): BG index (0..3) whose bgoffset[bg].x CgText_Display subtracts
+_CG_FLAG_NO_BUBBLE = 0x0001
+_CG_FLAG_RIGHT_ALIGN = 0x0002
+_CG_FLAG_BG_MASK = 0xC000
+_CG_VIEWPORT_FLAG_MASK = _CG_FLAG_NO_BUBBLE | _CG_FLAG_RIGHT_ALIGN | _CG_FLAG_BG_MASK
+_CG_INIT_DEFAULT_FLAGS = 0x4000  # CG_TEXT_BG(BG_1), src/cgtext.c:639
+_CG_SCREEN_WIDTH_PX = 240  # DISPLAY_WIDTH
+_CG_FLAGS_ID_TABLE: tuple[int, ...] = tuple(1 << i for i in range(16))
+_CG_ALL_BG_UNTOUCHED: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+)
+_CG_ST_FLAGS_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gCgTextSt\s*\)\s*->)|(?:\bgCgTextSt\s*\.))\s*flags\b"
+)
+_CG_ST_WHOLE_WRITE_RE = re.compile(r"\bgCgTextSt\b(?!\s*\.)\s*=(?!=)")
+_CG_ST_ADDR_RE = re.compile(r"&\s*\(*\s*gCgTextSt\b")
+_LCD_BGOFFSET_X_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gLCDControlBuffer\s*\)\s*->)|(?:\bgLCDControlBuffer\s*\.))\s*bgoffset\s*\[([^\]]+)\]\s*\.\s*x\b"
+)
+_LCD_BGOFFSET_ELEM_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gLCDControlBuffer\s*\)\s*->)|(?:\bgLCDControlBuffer\s*\.))\s*bgoffset\s*\[([^\]]+)\](?!\s*\.\s*[xy]\b)"
+)
+_LCD_WHOLE_WRITE_RE = re.compile(r"\bgLCDControlBuffer\b(?!\s*\.)\s*=(?!=)")
+_LCD_ADDR_RE = re.compile(r"&\s*\(*\s*gLCDControlBuffer\b")
+_LCD_SAFE_NON_BGOFFSET_FIELDS = frozenset((
+    "dispcnt",
+    "dispstat",
+    "bg0cnt",
+    "bg1cnt",
+    "bg2cnt",
+    "bg3cnt",
+    "win0_right",
+    "win0_left",
+    "win1_right",
+    "win1_left",
+    "win0_bottom",
+    "win0_top",
+    "win1_bottom",
+    "win1_top",
+    "wincnt",
+    "mosaic",
+    "bldcnt",
+    "blendCoeffA",
+    "blendCoeffB",
+    "blendY",
+    "bg2affin",
+    "bg3affin",
+    "colorAddition",
+))
+
+
+def _pack_cg_flags(flags: int) -> int:
+    """Pack horizontal-viewport bits {0, 1, 14, 15} of gCgTextSt.flags into 0..15."""
+    return (flags & 0x3) | (((flags >> 14) & 0x3) << 2)
+
+
+def _unpack_cg_flags(idx: int) -> int:
+    """Unpack a 4-bit index 0..15 back to gCgTextSt.flags bits {0, 1, 14, 15}."""
+    return (idx & 0x3) | (((idx >> 2) & 0x3) << 14)
+
+
+def _cg_adjusted_tile_x(x_u8: int, box_width: int, flags: int) -> int:
+    """Mirror CgText_AdjustBoxPosition (src/cgtext.c:899-915) on u8 proc->x."""
+    if flags & _CG_FLAG_NO_BUBBLE:
+        return x_u8 & 0xFF
+    if flags & _CG_FLAG_RIGHT_ALIGN:
+        return (x_u8 + (~box_width)) & 0xFF
+    return (x_u8 + 2) & 0xFF
+
+
+def _cg_fixed_viewport_for_adj_x(adj_x: int, box_width: int, bg_off_x: int = 0) -> int:
+    """Mirror CgText_Display (src/cgtext.c:1054-1115) horizontal visibility in [0, 240)."""
+    screen_x = (((adj_x & 0xFF) * 8) - (bg_off_x & 0xFFFF)) & 0x1FF
+    if screen_x >= _CG_SCREEN_WIDTH_PX:
+        return 0
+    return min(box_width * 8, _CG_SCREEN_WIDTH_PX - screen_x)
+
+
+def _cg_auto_viewport(x_u8: int, flags: int, bg_off_x: int = 0) -> int:
+    """Return max on-screen line width for auto-sized CG text (boxWidth < 0 or boxHeight < 0)."""
+    x_b = x_u8 & 0xFF
+    off = bg_off_x & 0xFFFF
+    if flags & _CG_FLAG_NO_BUBBLE:
+        screen_x = ((x_b * 8) - off) & 0x1FF
+        return 0 if screen_x >= _CG_SCREEN_WIDTH_PX else (_CG_SCREEN_WIDTH_PX - screen_x)
+    if flags & _CG_FLAG_RIGHT_ALIGN:
+        # Right edge of auto-sized text is at tile (x - 1); for W = ceil(px / 8),
+        # text spans [(x - 1 - W)*8 - off, (x - 1)*8 - off) mod 512.
+        right_x = (((x_b - 1) * 8) - off) & 0x1FF
+        if right_x == 0 or right_x >= _CG_SCREEN_WIDTH_PX + 8:
+            return 0
+        if right_x > _CG_SCREEN_WIDTH_PX:
+            return (_CG_SCREEN_WIDTH_PX + 8) - right_x
+        return min(_CG_AUTO_MAX_PIXELS, (right_x // 8) * 8)
+    adj_x = (x_b + 2) & 0xFF
+    screen_x = ((adj_x * 8) - off) & 0x1FF
+    if screen_x >= _CG_SCREEN_WIDTH_PX:
+        return 0
+    return min(_CG_AUTO_MAX_PIXELS, _CG_SCREEN_WIDTH_PX - screen_x)
+
+
+def _cg_viewport_from_spec_and_flags(
+    spec: Mapping[str, Any],
+    flags_mask: int,
+    bg_off_x: int = 0,
+) -> tuple[int | None, str | None]:
+    """Compute worst-case visible viewport width in pixels for a parsed CG call spec & flag mask."""
+    unres = spec.get("unresolved")
+    if unres is not None:
+        return None, str(unres)
+    x_vals = spec.get("x_vals")
+    if not x_vals:
+        return None, "missing CG x position"
+    fixed_widths = spec.get("fixed_widths", ())
+    auto_size = bool(spec.get("auto_size", False))
+    if not fixed_widths and not auto_size:
+        return None, "missing CG box width"
+    if not flags_mask:
+        return None, "empty CG flags state"
+    best_min: int | None = None
+    for f_idx in range(16):
+        if not (flags_mask & (1 << f_idx)):
+            continue
+        flags = _unpack_cg_flags(f_idx)
+        for x_u8 in x_vals:
+            for w in fixed_widths:
+                adj_x = _cg_adjusted_tile_x(x_u8, w, flags)
+                avail = _cg_fixed_viewport_for_adj_x(adj_x, w, bg_off_x)
+                best_min = avail if best_min is None else min(best_min, avail)
+            if auto_size:
+                avail = _cg_auto_viewport(x_u8, flags, bg_off_x)
+                best_min = avail if best_min is None else min(best_min, avail)
+    return best_min, None
 
 
 def _parse_cg_call_geometry(
     func_name: str,
     raw_args: Sequence[str],
     eval_finite_int_expr: Any,
-) -> tuple[int | None, int | None, bool, str | None]:
-    """Return (viewport_px, box_height, auto_size, unresolved) for StartCgText/EventText_StartCgTextMsg."""
-    cg_viewport_px: int | None = None
-    cg_viewport_unresolved: str | None = None
-    cg_auto_size: bool = False
-    cg_box_height: int | None = None
-    if func_name == "StartCgText" and len(raw_args) > 2:
+    *,
+    use_pos: int | None = None,
+) -> dict[str, Any]:
+    """Return structured CG geometry spec for StartCgText / EventText_StartCgTextMsg."""
+    def _eval_arg(expr_s: str) -> Any:
+        if use_pos is not None:
+            return eval_finite_int_expr(expr_s, use_pos=use_pos)
+        return eval_finite_int_expr(expr_s)
+
+    spec: dict[str, Any] = {
+        "func_name": func_name,
+        "x_vals": None,
+        "fixed_widths": [],
+        "auto_size": False,
+        "box_height": None,
+        "init_flags": [_pack_cg_flags(_CG_INIT_DEFAULT_FLAGS)],
+        "unresolved": None,
+    }
+    if func_name == "StartCgText":
         def _to_s8(v: int) -> int:
             b = v & 0xFF
             return b - 0x100 if (b & 0x80) else b
 
-        raw_w_vals = eval_finite_int_expr(raw_args[2])
-        raw_h_vals = (
-            eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
-        )
+        if len(raw_args) < 3:
+            spec["unresolved"] = "missing StartCgText geometry arguments"
+            return spec
+        raw_x_vals = _eval_arg(raw_args[0])
+        if not raw_x_vals:
+            spec["unresolved"] = f"x {raw_args[0].strip()}"
+            return spec
+        spec["x_vals"] = sorted({int(v) & 0xFF for v in raw_x_vals})
+
+        raw_w_vals = _eval_arg(raw_args[2])
+        raw_h_vals = _eval_arg(raw_args[3]) if len(raw_args) > 3 else None
         # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
         # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
         # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
@@ -1301,39 +1528,48 @@ def _parse_cg_call_geometry(
         any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
         fixed_heights = [h for h in (height_vals or ()) if h >= 0]
         if not all_auto_width and height_vals is None and len(raw_args) > 3:
-            cg_viewport_unresolved = f"height {raw_args[3].strip()}"
+            spec["unresolved"] = f"height {raw_args[3].strip()}"
         elif not all_auto_width and height_vals is not None and any(
             h >= 0 and (h // 2) >= 6 for h in height_vals
         ):
-            cg_viewport_unresolved = (
+            spec["unresolved"] = (
                 f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
             )
         elif all_auto_height:
-            cg_viewport_px = _CG_AUTO_MAX_PIXELS
-            cg_auto_size = True
+            spec["auto_size"] = True
         elif width_vals is None or any(w == 0 for w in width_vals):
-            cg_viewport_unresolved = raw_args[2].strip()
+            spec["unresolved"] = raw_args[2].strip()
         elif any(w > _CG_FIXED_MAX_TILES for w in width_vals):
-            cg_viewport_unresolved = (
+            spec["unresolved"] = (
                 f"width {raw_args[2].strip()} (exceeds {_CG_FIXED_MAX_TILES}-tile/240px "
                 "CG viewport and u8 Text.x capacity)"
             )
         else:
-            cand_px = [w * 8 for w in width_vals if w > 0]
-            if any(w < 0 for w in width_vals) or any_auto_height:
-                cand_px.append(_CG_AUTO_MAX_PIXELS)
-                cg_auto_size = True
-            if cand_px:
-                cg_viewport_px = min(cand_px)
+            fixed_ws = sorted({w for w in width_vals if w > 0})
+            has_auto = any(w < 0 for w in width_vals) or any_auto_height
+            if not fixed_ws and not has_auto:
+                spec["unresolved"] = raw_args[2].strip()
             else:
-                cg_viewport_unresolved = raw_args[2].strip()
-            if fixed_heights and not all_auto_width:
-                cg_box_height = min(fixed_heights)
+                spec["fixed_widths"] = fixed_ws
+                spec["auto_size"] = has_auto
+                if fixed_heights and not all_auto_width:
+                    spec["box_height"] = min(fixed_heights)
     elif func_name == "EventText_StartCgTextMsg":
-        # EventText_StartCgTextMsg invokes StartCgText with width=0x14 (160px), boxHeight=4 (src/eventscr.c:971).
-        cg_viewport_px = 160
-        cg_box_height = 4
-    return cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved
+        # EventText_StartCgTextMsg invokes StartCgText(3, 0x12, 0x14, 4, ...) then SetCgTextFlags(flags)
+        # (src/eventscr.c:971-976; OR'd bits 0x0400/0x0040/0x2820 do not touch 0xC003).
+        spec["x_vals"] = [3]
+        spec["fixed_widths"] = [20]
+        spec["box_height"] = 4
+        if len(raw_args) > 2:
+            raw_f_vals = _eval_arg(raw_args[2])
+            if not raw_f_vals:
+                spec["init_flags"] = None
+                spec["unresolved"] = f"flags {raw_args[2].strip()}"
+            else:
+                spec["init_flags"] = sorted({_pack_cg_flags(int(v)) for v in raw_f_vals})
+        else:
+            spec["init_flags"] = [0]
+    return spec
 
 
 _BOX_CONFIG_CALL_RE = re.compile(r"\b(SetDialogueBoxConfig)\s*\(")
@@ -2013,8 +2249,13 @@ def _build_box_cfg(
     masked_block: str,
     fn_body_open: int,
     action_events: Sequence[tuple[int, int, int, str, Any]],
+    *,
+    site_kinds: frozenset[str] = frozenset(("box_start", "box_draw")),
+    direct_write_kinds: frozenset[str] = frozenset(("set",)),
+    tuple_payload_kinds: frozenset[str] = frozenset(("set", "box_start")),
+    unit_payload_kinds: frozenset[str] = frozenset(("box_draw",)),
 ) -> tuple[list[list[Any]], list[list[int]], dict[tuple[str, int], list[int]]]:
-    """Build a compacted sound control-flow graph over BoxDialogue action events.
+    """Build a compacted sound control-flow graph over BoxDialogue / CG action events.
 
     Preserves C statement and sequenced-expression order (comma, `&&`, `||`, `?:`,
     nested call arguments before enclosing call) while branching across all permitted
@@ -2027,7 +2268,7 @@ def _build_box_cfg(
       - nodes `1..K` correspond to `nodes[0..K-1]`
       - node `K + 1` is EXIT
       - `edges[u]` lists sorted successor node IDs for `u in 0..K`
-      - `site_nodes[(kind, ev_start)]` lists all compacted 1-based node IDs for `box_start`/`box_draw`.
+      - `site_nodes[(kind, ev_start)]` lists all compacted 1-based node IDs for `site_kinds`.
     """
     n_actions = len(action_events)
     if n_actions == 0:
@@ -2035,17 +2276,17 @@ def _build_box_cfg(
 
     def _encode_event(ev_idx: int) -> list[Any]:
         _ev_close, _ev_start, _ev_ord, ev_kind, ev_pay = action_events[ev_idx]
-        if ev_kind in ("set", "box_start"):
-            return [ev_kind, ev_pay[0], ev_pay[1]]
-        if ev_kind == "box_draw":
-            return ["box_draw"]
+        if ev_kind in tuple_payload_kinds:
+            return [ev_kind, *ev_pay]
+        if ev_kind in unit_payload_kinds:
+            return [ev_kind]
         return [ev_kind, ev_pay]
 
     event_payloads: list[list[Any]] = [_encode_event(i) for i in range(n_actions)]
     event_dedup_keys: list[Any] = []
     for i in range(n_actions):
         ev_kind = action_events[i][3]
-        if ev_kind in ("box_start", "box_draw"):
+        if ev_kind in site_kinds:
             event_dedup_keys.append(("site", i))
         else:
             event_dedup_keys.append(json.dumps(event_payloads[i], sort_keys=True))
@@ -2081,7 +2322,7 @@ def _build_box_cfg(
         placed.add(ev_idx)
         ev_kind = action_events[ev_idx][3]
         ev_start = action_events[ev_idx][1]
-        skey = (ev_kind, ev_start) if ev_kind in ("box_start", "box_draw") else None
+        skey = (ev_kind, ev_start) if ev_kind in site_kinds else None
         action_node_info[nid] = (ev_idx, skey)
         return nid
 
@@ -2144,7 +2385,7 @@ def _build_box_cfg(
             direct_write_evs = [
                 ev
                 for ev in lhs_evs
-                if action_events[ev][3] == "set" and action_events[ev][0] >= first_oe
+                if action_events[ev][3] in direct_write_kinds and action_events[ev][0] >= first_oe
             ]
             if direct_write_evs:
                 dw_set = frozenset(direct_write_evs)
@@ -2500,7 +2741,7 @@ def _build_box_cfg(
             direct_write_evs = [
                 ev
                 for ev in lhs_evs
-                if action_events[ev][3] == "set" and action_events[ev][0] >= first_oe
+                if action_events[ev][3] in direct_write_kinds and action_events[ev][0] >= first_oe
             ]
             if direct_write_evs:
                 dw_set = frozenset(direct_write_evs)
@@ -3504,6 +3745,581 @@ def _collect_direct_box_conf_writes(
         if re.match(r"^\.\s*(?:font|texts|unk_40)\b", tail):
             continue
         found.append((pos, am.end(), None, "gBoxDialogueConf address escape"))
+    return found
+
+
+def _cg_flags_apply_op(mask: int, op: str, vals: Sequence[int] | None) -> int:
+    """Apply a packed 4-bit CG flag op (`set`/`or`/`clear`/`and`) to a 16-bit flag mask."""
+    if not mask or not vals:
+        return 0
+    if op == "set":
+        out = 0
+        for v in vals:
+            out |= 1 << (int(v) & 0xF)
+        return out
+    out = 0
+    for b in range(16):
+        if not (mask & (1 << b)):
+            continue
+        for v in vals:
+            iv = int(v) & 0xF
+            if op == "or":
+                out |= 1 << (b | iv)
+            elif op == "clear":
+                out |= 1 << (b & (~iv & 0xF))
+            elif op == "and":
+                out |= 1 << (b & iv)
+    return out
+
+
+def _eval_cg_flags_cfg(
+    oi: int | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    seed_node: int,
+    seed_vec: tuple[int, ...],
+    target_node: int,
+    block_on_cg_boundary: bool,
+    resolve_callee: Any = None,
+) -> tuple[bool, tuple[int, ...], str | None, tuple[int, ...], str | None]:
+    """Run monotone forward dataflow for packed 4-bit CG horizontal-viewport flags (`0xC003`).
+
+    Returns `(reached, out_vec, unresolved, blocked_vec, blocked_unresolved)`.
+    """
+    n_actions = len(nodes)
+    exit_nid = n_actions + 1
+    total = exit_nid + 1
+    zero_vec = (0,) * 16
+    if not (0 <= seed_node < total and 0 <= target_node < total):
+        return (False, zero_vec, None, zero_vec, None)
+
+    in_reached = [False] * total
+    in_vec: list[list[int]] = [[0] * 16 for _ in range(total)]
+    in_unres: list[str | None] = [None] * total
+
+    out_reached = [False] * total
+    out_vec: list[tuple[int, ...]] = [zero_vec] * total
+    out_unres: list[str | None] = [None] * total
+
+    out_reached[seed_node] = True
+    out_vec[seed_node] = tuple(int(m) for m in seed_vec)
+    out_unres[seed_node] = None
+
+    worklist: deque[int] = deque([seed_node])
+    while worklist:
+        u = worklist.popleft()
+        if not out_reached[u] or u >= len(edges):
+            continue
+        u_vec = out_vec[u]
+        u_unres = out_unres[u]
+        for v in edges[u]:
+            if not (0 <= v < total):
+                continue
+            changed = False
+            if not in_reached[v]:
+                in_reached[v] = True
+                changed = True
+            iv = in_vec[v]
+            for i in range(16):
+                nv_i = iv[i] | u_vec[i]
+                if nv_i != iv[i]:
+                    iv[i] = nv_i
+                    changed = True
+            if u_unres is not None and in_unres[v] is None:
+                in_unres[v] = u_unres
+                changed = True
+            if not changed:
+                continue
+            if v == 0 or v == exit_nid or v == seed_node:
+                continue
+
+            node = nodes[v - 1]
+            nkind = str(node[0])
+            cur_v = tuple(in_vec[v])
+            cur_u = in_unres[v]
+            if nkind == "cg_flags":
+                f_op, f_vals, f_u = str(node[1]), node[2], node[3]
+                if f_op == "unres" or f_u is not None or not f_vals:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u or f_u or "<unresolved CG flags>"
+                else:
+                    nr = True
+                    nv = tuple(_cg_flags_apply_op(m, f_op, f_vals) for m in cur_v)
+                    nu = None if f_op == "set" else cur_u
+            elif nkind == "cg_start":
+                if block_on_cg_boundary:
+                    nr = False
+                    nv = zero_vec
+                    nu = None
+                else:
+                    s_vals, s_u = node[1], node[2]
+                    if s_u is not None or not s_vals:
+                        nr = True
+                        nv = zero_vec
+                        nu = s_u or "<unresolved CG start flags>"
+                    else:
+                        nr = True
+                        nv = tuple(_cg_flags_apply_op(m, "set", s_vals) for m in cur_v)
+                        nu = None
+            elif nkind == "cg_end":
+                if block_on_cg_boundary:
+                    nr = False
+                    nv = zero_vec
+                    nu = None
+                else:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u
+            elif nkind == "indirect":
+                desc = str(node[1])
+                nr = True
+                nv = cur_v
+                nu = cur_u or f"indirect call {desc!r} may mutate CG text flags"
+            elif nkind in ("call", "fnptr_targets", "fnptr_ref", "fnptr_bundle", "proc_start"):
+                if resolve_callee is None:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u
+                else:
+                    g_table, g_unres = resolve_callee(oi, node)
+                    if g_unres is None and not any(g_table):
+                        nr = False
+                        nv = zero_vec
+                        nu = None
+                    else:
+                        nr = True
+                        composed: list[int] = [0] * 16
+                        for i in range(16):
+                            src_m = cur_v[i]
+                            if not src_m:
+                                continue
+                            om = 0
+                            for b in range(16):
+                                if src_m & (1 << b):
+                                    om |= g_table[b]
+                            composed[i] = om
+                        nv = tuple(composed)
+                        # A definite constant overwrite across all inputs clears prior unresolved flags.
+                        is_const_set = (
+                            g_unres is None
+                            and g_table[0] != 0
+                            and all(m == g_table[0] for m in g_table)
+                        )
+                        nu = None if is_const_set else (cur_u or g_unres)
+            else:
+                nr = True
+                nv = cur_v
+                nu = cur_u
+
+            if nr != out_reached[v] or nv != out_vec[v] or nu != out_unres[v]:
+                out_reached[v] = nr
+                out_vec[v] = nv
+                out_unres[v] = nu
+                if nr:
+                    worklist.append(v)
+
+    blocked = [0] * 16
+    blocked_unres: str | None = None
+    if block_on_cg_boundary:
+        for v in range(1, n_actions + 1):
+            if v == seed_node:
+                continue
+            if str(nodes[v - 1][0]) in ("cg_start", "cg_end") and in_reached[v]:
+                for i in range(16):
+                    blocked[i] |= in_vec[v][i]
+                if blocked_unres is None and in_unres[v] is not None:
+                    blocked_unres = in_unres[v]
+
+    return (
+        in_reached[target_node],
+        tuple(in_vec[target_node]),
+        in_unres[target_node],
+        tuple(blocked),
+        blocked_unres,
+    )
+
+
+def _merge_bg_state_4(
+    a: tuple[tuple[frozenset[int], bool, str | None], ...],
+    b: tuple[tuple[frozenset[int], bool, str | None], ...],
+) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+    return tuple(
+        (a[i][0] | b[i][0], a[i][1] or b[i][1], a[i][2] or b[i][2])
+        for i in range(4)
+    )
+
+
+def _compose_bg_state_4(
+    cur: tuple[tuple[frozenset[int], bool, str | None], ...],
+    eff: tuple[tuple[frozenset[int], bool, str | None], ...],
+) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+    out: list[tuple[frozenset[int], bool, str | None]] = []
+    for i in range(4):
+        cv, cp, cu = cur[i]
+        ev, ep, eu = eff[i]
+        if eu is not None:
+            out.append((cv | ev, cp if ep else False, cu or eu))
+        elif ep:
+            out.append((cv | ev, cp, cu))
+        elif ev:
+            out.append((ev, False, None))
+        else:
+            out.append((frozenset(), False, None))
+    return tuple(out)
+
+
+def _eval_bg_pos_cfg(
+    oi: int | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    seed_node: int,
+    seed_state: tuple[tuple[frozenset[int], bool, str | None], ...],
+    target_node: int,
+    block_on_cg_boundary: bool,
+    resolve_callee: Any = None,
+) -> tuple[
+    bool,
+    tuple[tuple[frozenset[int], bool, str | None], ...],
+    tuple[tuple[frozenset[int], bool, str | None], ...],
+]:
+    """Run monotone forward dataflow for `gLCDControlBuffer.bgoffset[0..3].x & 0x1FF`."""
+    empty_4: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+        (frozenset(), False, None),
+    ) * 4
+    n_actions = len(nodes)
+    exit_nid = n_actions + 1
+    total = exit_nid + 1
+    if not (0 <= seed_node < total and 0 <= target_node < total):
+        return (False, empty_4, empty_4)
+
+    in_reached = [False] * total
+    in_st: list[tuple[tuple[frozenset[int], bool, str | None], ...]] = [empty_4] * total
+    out_reached = [False] * total
+    out_st: list[tuple[tuple[frozenset[int], bool, str | None], ...]] = [empty_4] * total
+
+    out_reached[seed_node] = True
+    out_st[seed_node] = seed_state
+
+    worklist: deque[int] = deque([seed_node])
+    while worklist:
+        u = worklist.popleft()
+        if not out_reached[u] or u >= len(edges):
+            continue
+        u_st = out_st[u]
+        for v in edges[u]:
+            if not (0 <= v < total):
+                continue
+            merged = _merge_bg_state_4(in_st[v], u_st)
+            if in_reached[v] and merged == in_st[v]:
+                continue
+            in_reached[v] = True
+            in_st[v] = merged
+            if v == 0 or v == exit_nid or v == seed_node:
+                continue
+
+            node = nodes[v - 1]
+            nkind = str(node[0])
+            cur_st = in_st[v]
+            if nkind == "bg_pos":
+                bgs, def_bg, x_vals, u_msg = node[1], bool(node[2]), node[3], node[4]
+                nxt_list = list(cur_st)
+                for bg in bgs:
+                    bi = int(bg)
+                    if not (0 <= bi < 4):
+                        continue
+                    ov, op, ou = cur_st[bi]
+                    if u_msg is not None or x_vals is None:
+                        if def_bg:
+                            nxt_list[bi] = (
+                                frozenset(),
+                                False,
+                                u_msg or "<unresolved BG_SetPosition>",
+                            )
+                        else:
+                            nxt_list[bi] = (
+                                ov,
+                                op,
+                                ou or u_msg or "<unresolved BG_SetPosition>",
+                            )
+                    else:
+                        xs = frozenset(int(x) & 0x1FF for x in x_vals)
+                        if def_bg:
+                            nxt_list[bi] = (xs, False, None)
+                        else:
+                            nxt_list[bi] = (ov | xs, op, ou)
+                nr = True
+                ns = tuple(nxt_list)
+            elif nkind in ("cg_start", "cg_end") and block_on_cg_boundary:
+                nr = False
+                ns = empty_4
+            elif nkind == "indirect":
+                desc = str(node[1])
+                nr = True
+                ns = tuple(
+                    (
+                        cur_st[i][0],
+                        cur_st[i][1],
+                        cur_st[i][2] or f"indirect call {desc!r} may mutate BG scroll offset",
+                    )
+                    for i in range(4)
+                )
+            elif nkind in ("call", "fnptr_targets", "fnptr_ref", "fnptr_bundle", "proc_start"):
+                if resolve_callee is None:
+                    nr = True
+                    ns = cur_st
+                else:
+                    g_eff = resolve_callee(oi, node)
+                    if all(not ev and not ep and eu is None for ev, ep, eu in g_eff):
+                        nr = False
+                        ns = empty_4
+                    else:
+                        nr = True
+                        ns = _compose_bg_state_4(cur_st, g_eff)
+            else:
+                nr = True
+                ns = cur_st
+
+            if nr != out_reached[v] or ns != out_st[v]:
+                out_reached[v] = nr
+                out_st[v] = ns
+                if nr:
+                    worklist.append(v)
+
+    blocked = empty_4
+    if block_on_cg_boundary:
+        for v in range(1, n_actions + 1):
+            if v == seed_node:
+                continue
+            if str(nodes[v - 1][0]) in ("cg_start", "cg_end") and in_reached[v]:
+                blocked = _merge_bg_state_4(blocked, in_st[v])
+
+    return (in_reached[target_node], in_st[target_node], blocked)
+
+
+def _collect_direct_cg_flags_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+) -> list[tuple[int, int, str, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, op, packed_vals, unresolved)` for direct `gCgTextSt.flags` mutations."""
+    if (
+        caller_fn in ("SetCgTextFlags", "SetCgTextFlag", "ClearCgTextFlag", "StartCgText")
+        or "gCgTextSt" not in masked_block
+    ):
+        return []
+    found: list[tuple[int, int, str, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    flags_match_spans: list[tuple[int, int]] = []
+    for m in _CG_ST_FLAGS_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        flags_match_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), "unres", None, "direct gCgTextSt.flags mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, "unres", None, "direct gCgTextSt.flags mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op in ("=", "|=", "&="):
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + len(op))
+            if rhs_info is None:
+                found.append((pos, op_start + len(op), "unres", None, "direct gCgTextSt.flags mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            span = (pos, rhs_end)
+            if span in seen_spans:
+                continue
+            seen_spans.add(span)
+            if not vals:
+                found.append((pos, rhs_end, "unres", None, f"direct gCgTextSt.flags {op} {rhs}"))
+            else:
+                packed = sorted({_pack_cg_flags(int(v)) for v in vals})
+                fop = "set" if op == "=" else ("or" if op == "|=" else "and")
+                if fop == "or" and packed == [0]:
+                    continue
+                if fop == "and" and packed == [0xF]:
+                    continue
+                found.append((pos, rhs_end, fop, packed, None))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), "unres", None, "direct gCgTextSt.flags mutation"))
+
+    for wm in _CG_ST_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), "unres", None, "direct gCgTextSt struct write"))
+
+    for am in _CG_ST_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        if any(u_s <= pos < u_e for u_s, u_e in flags_match_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        if re.match(r"^\.\s*(?:font|texts|bldCnt|bldAlpha)\b", tail):
+            continue
+        found.append((pos, am.end(), "unres", None, "gCgTextSt address escape"))
+    return found
+
+
+def _collect_direct_bgoffset_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+) -> list[tuple[int, int, list[int], bool, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, bgs, definite_bg, x_vals, unresolved)` for direct `bgoffset[].x` writes."""
+    if (
+        caller_fn in ("BG_SetPosition", "SyncDispIo")
+        or "gLCDControlBuffer" not in masked_block
+    ):
+        return []
+    found: list[tuple[int, int, list[int], bool, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    handled_spans: list[tuple[int, int]] = []
+
+    def _eval_bg_index(idx_s: str, pos: int) -> tuple[list[int], bool]:
+        idx_vals = eval_finite_int_expr(idx_s, use_pos=pos)
+        if not idx_vals:
+            return [0, 1, 2, 3], False
+        raw_set = {int(v) & 0xFFFF for v in idx_vals}
+        valid = sorted(b for b in raw_set if 0 <= b < 4)
+        return valid, (len(valid) == 1 and len(raw_set) == 1)
+
+    for m in _LCD_BGOFFSET_X_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        handled_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        bgs, def_bg = _eval_bg_index(m.group(1), pos)
+        if not bgs:
+            continue
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), bgs, def_bg, None, "direct bgoffset.x mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, bgs, def_bg, None, "direct bgoffset.x mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op == "=":
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + 1)
+            if rhs_info is None:
+                found.append((pos, op_start + 1, bgs, def_bg, None, "direct bgoffset.x mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            span = (pos, rhs_end)
+            if span in seen_spans:
+                continue
+            seen_spans.add(span)
+            if not vals:
+                found.append((pos, rhs_end, bgs, def_bg, None, f"direct bgoffset.x = {rhs}"))
+            else:
+                xs = sorted({int(v) & 0x1FF for v in vals})
+                found.append((pos, rhs_end, bgs, def_bg, xs, None))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), bgs, def_bg, None, f"direct bgoffset.x {op} mutation"))
+
+    for m in _LCD_BGOFFSET_ELEM_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        after = masked_block[m.end() :].lstrip()
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        bgs, def_bg = _eval_bg_index(m.group(1), pos)
+        if bgs:
+            found.append((pos, m.end(), bgs, def_bg, None, "direct bgoffset struct write"))
+
+    for wm in _LCD_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), [0, 1, 2, 3], False, None, "direct gLCDControlBuffer struct write"))
+
+    for am in _LCD_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        if any(u_s <= pos < u_e for u_s, u_e in handled_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        m_fld = re.match(r"^\.\s*([A-Za-z_]\w*)\b", tail)
+        if m_fld is not None and m_fld.group(1) in _LCD_SAFE_NON_BGOFFSET_FIELDS:
+            continue
+        # Ignore read-only `(&gLCDControlBuffer)->bgoffset[i].x` / `.y` handled above or read-only.
+        if re.match(r"^\)\s*->\s*([A-Za-z_]\w*)\b", tail):
+            m_arr = re.match(r"^\)\s*->\s*([A-Za-z_]\w*)\b", tail)
+            if m_arr is not None and m_arr.group(1) in _LCD_SAFE_NON_BGOFFSET_FIELDS:
+                continue
+        found.append((pos, am.end(), [0, 1, 2, 3], False, None, "gLCDControlBuffer address escape"))
     return found
 
 
@@ -10168,6 +10984,7 @@ def _parse_tree_original(
     func_font_summaries: dict[str, dict[str, Any]] = {}
     font_initializer_behaviors: dict[str, str] = {}
     func_cg_summaries: dict[str, dict[str, Any]] = {}
+    func_cg_state_summaries: dict[str, dict[str, Any]] = {}
     func_box_config_summaries: dict[str, dict[str, Any]] = {}
     per_fn_box_y_ctx: dict[str, tuple[str, str, Any, Any, int]] = {}
     func_blocks_parsed: list[tuple[str, str, set[str]]] = []
@@ -15821,6 +16638,7 @@ def _parse_tree_original(
 
         cg_start_events: list[tuple[int, dict[str, Any]]] = []
         cg_start_by_pos: dict[int, dict[str, Any]] = {}
+        cg_start_spans: list[tuple[int, int, dict[str, Any]]] = []
         for _cg_m, _cg_open, _cg_close in _iter_engine_call_matches(
             _CG_START_CALL_RE,
             block,
@@ -15829,30 +16647,41 @@ def _parse_tree_original(
         ):
             _cg_fn = _cg_m.group(1)
             _cg_args = _split_call_args_at(_cg_open, _cg_close)
-            _cg_w, _cg_h, _cg_auto, _cg_unres = _parse_cg_call_geometry(
-                _cg_fn, _cg_args, _eval_finite_int_expr
+            _cg_pos = _cg_m.start()
+            _cg_spec = _parse_cg_call_geometry(
+                _cg_fn, _cg_args, _eval_finite_int_expr, use_pos=_cg_pos
             )
+            _cg_init_mask = 0
+            for _fi in (_cg_spec.get("init_flags") or ()):
+                _cg_init_mask |= 1 << int(_fi)
+            _cg_w, _cg_unres = _cg_viewport_from_spec_and_flags(
+                _cg_spec, _cg_init_mask, bg_off_x=0
+            )
+            _cg_h = _cg_spec.get("box_height")
+            _cg_auto = bool(_cg_spec.get("auto_size", False))
             _cg_tid_idx = 4 if _cg_fn == "StartCgText" else 1
             _cg_const_tid: int | None = None
             if _cg_tid_idx < len(_cg_args):
-                _cg_tid_vals = _eval_finite_int_expr(_cg_args[_cg_tid_idx])
+                _cg_tid_vals = _eval_finite_int_expr(_cg_args[_cg_tid_idx], use_pos=_cg_pos)
                 if _cg_tid_vals is not None and len(_cg_tid_vals) == 1:
                     _cg_const_tid = int(_cg_tid_vals[0])
-            _cg_pos = _cg_m.start()
             _cg_in_loop = any(ls <= _cg_pos <= le for ls, le in loop_intervals)
             _cg_rec: dict[str, Any] = {
                 "width_px": _cg_w,
                 "box_height": _cg_h,
                 "auto_size": _cg_auto,
                 "unresolved": _cg_unres,
+                "spec": _cg_spec,
                 "site_pos": _cg_pos,
                 "const_tid": _cg_const_tid,
                 "in_loop": _cg_in_loop,
             }
             cg_start_events.append((_cg_pos, _cg_rec))
             cg_start_by_pos[_cg_pos] = _cg_rec
+            cg_start_spans.append((_cg_pos, _cg_close, _cg_spec))
 
         cg_end_positions: list[int] = []
+        cg_end_spans: list[tuple[int, int]] = []
         for _ce_m, _ce_open, _ce_close in _iter_engine_call_matches(
             _CG_END_CALL_RE,
             block,
@@ -15862,20 +16691,24 @@ def _parse_tree_original(
             _ce_fn = _ce_m.group(1)
             if _ce_fn == "EndCgText":
                 cg_end_positions.append(_ce_m.start())
+                cg_end_spans.append((_ce_m.start(), _ce_close))
             elif _ce_fn == "Proc_EndEach":
                 _ce_args = _split_call_args_at(_ce_open, _ce_close)
                 if _ce_args and _is_cg_proc_scr_expr(_ce_args[0]):
                     cg_end_positions.append(_ce_m.start())
+                    cg_end_spans.append((_ce_m.start(), _ce_close))
             elif _ce_fn == "Proc_End":
                 _ce_args = _split_call_args_at(_ce_open, _ce_close)
                 if _ce_args and _is_cg_exists_expr(_ce_args[0], _ce_m.start()):
                     cg_end_positions.append(_ce_m.start())
+                    cg_end_spans.append((_ce_m.start(), _ce_close))
 
-        # Fresh-proc guards proving Proc_Find(gProcScr_CgTextMain) == NULL:
-        # - cg_fresh_block_guards: (block_start, block_end) where CG is guaranteed inactive at block_start
-        # - cg_fresh_dom_guards: (dom_check_pos, fresh_pos) where CG is guaranteed inactive after fresh_pos
+        # Fresh-proc guards proving Proc_Find(gProcScr_CgTextMain) == NULL, and
+        # active-proc guards proving Proc_Find(gProcScr_CgTextMain) != NULL (reuse-only):
         cg_fresh_block_guards: list[tuple[int, int]] = []
         cg_fresh_dom_guards: list[tuple[int, int]] = []
+        cg_active_block_guards: list[tuple[int, int]] = []
+        cg_active_dom_guards: list[tuple[int, int]] = []
         if "CgTextExists" in masked_block or "gProcScr_CgTextMain" in masked_block:
             _goto_target_counts: dict[str, int] = {}
             for _gm_cnt in _LOOP_GOTO_RE.finditer(masked_block):
@@ -15920,6 +16753,9 @@ def _parse_tree_original(
                     _then_end = _semi
                     _after_then = _semi + 1
                 _then_txt = masked_block[_then_start : _then_end + 1]
+                _t_inner = _then_txt.strip()
+                if _t_inner.startswith("{") and _t_inner.endswith("}"):
+                    _t_inner = _t_inner[1:-1].strip()
                 # Check optional `else` branch immediately following `then`.
                 _else_start: int | None = None
                 _else_end: int | None = None
@@ -15939,13 +16775,15 @@ def _parse_tree_original(
                                 _else_start, _else_end = _ep, _es
                 if _cond_kind == "zero":
                     cg_fresh_block_guards.append((_then_start, _then_end))
+                    if _else_start is not None and _else_end is not None:
+                        cg_active_block_guards.append((_else_start, _else_end))
+                    if re.fullmatch(r"return(?:\s+[^;{}]*)?;", _t_inner):
+                        cg_active_dom_guards.append((_if_pos, _after_then))
                 else:
+                    cg_active_block_guards.append((_then_start, _then_end))
                     if _else_start is not None and _else_end is not None:
                         cg_fresh_block_guards.append((_else_start, _else_end))
                     # Early-exit guard: `if (CgTextExists() != 0) { return ...; }`
-                    _t_inner = _then_txt.strip()
-                    if _t_inner.startswith("{") and _t_inner.endswith("}"):
-                        _t_inner = _t_inner[1:-1].strip()
                     if re.fullmatch(r"return(?:\s+[^;{}]*)?;", _t_inner):
                         cg_fresh_dom_guards.append((_if_pos, _after_then))
                     # Wait-loop exit: `if (CgTextExists() != 0) goto <back>; else goto <exit>; <exit>:;`
@@ -16053,6 +16891,34 @@ def _parse_tree_original(
             if self_site_pos is not None:
                 ctx_out["site_pos"] = self_site_pos
                 ctx_out["in_loop"] = any(ls <= self_site_pos <= le for ls, le in loop_intervals)
+                # Proven active-proc guard (`if (CgTextExists())` / `if (!CgTextExists()) return;`)
+                # with no intervening CG end, callee, or same-function CG start before `self_site_pos`.
+                active_guard_pos = -1
+                for ag_start, ag_end in cg_active_block_guards:
+                    if ag_start <= self_site_pos <= ag_end:
+                        if not any(ls <= self_site_pos <= le and ag_start < ls for ls, le in loop_intervals):
+                            active_guard_pos = max(active_guard_pos, ag_start)
+                for ag_dom, ag_after in cg_active_dom_guards:
+                    if ag_after <= self_site_pos and (
+                        ag_dom == self_site_pos or _event_dominates(ag_dom, self_site_pos)
+                    ):
+                        active_guard_pos = max(active_guard_pos, ag_after)
+                if (
+                    active_guard_pos != -1
+                    and last_dom_end < active_guard_pos
+                    and not any(
+                        active_guard_pos < e_pos < self_site_pos
+                        and not _is_disjoint_if_else(e_pos, self_site_pos)
+                        for e_pos in cg_end_positions
+                    )
+                    and not any(
+                        active_guard_pos < c_pos < self_site_pos
+                        and c_nm != "BG_SetPosition"
+                        and not _is_disjoint_if_else(c_pos, self_site_pos)
+                        for c_pos, c_nm in cg_callee_calls
+                    )
+                ):
+                    ctx_out["reuse_only_guarded"] = True
             return ctx_out
 
         if (
@@ -16898,6 +17764,9 @@ def _parse_tree_original(
         # enclosing call and `return Helper();` orders `Helper()` before `return`.
         # Tuple: (close_pos, start_pos, sub_order, kind, payload)
         _box_raw_events: list[tuple[int, int, int, str, Any]] = []
+        _cg_state_raw_events: list[tuple[int, int, int, str, Any]] = []
+        _cg_state_has_specific = False
+        _box_has_specific = False
         if "SetDialogueBoxConfig" in masked_block:
             for cfg_m, cfg_open, cfg_close in _iter_engine_call_matches(
                 _BOX_CONFIG_CALL_RE,
@@ -16926,6 +17795,7 @@ def _parse_tree_original(
                     "set",
                     (c_caps, c_unres),
                 ))
+                _box_has_specific = True
         for _dw_pos, _dw_end, _dw_caps, _dw_unres in _collect_direct_box_conf_writes(
             caller_fn, block, masked_block, _fn_body_open, _eval_finite_int_expr
         ):
@@ -16936,6 +17806,7 @@ def _parse_tree_original(
                 "set",
                 (_dw_caps, _dw_unres),
             ))
+            _box_has_specific = True
         if (
             "StartBoxDialogue" in masked_block
             or "EventText_StartBoxDialogueMsg" in masked_block
@@ -16974,6 +17845,7 @@ def _parse_tree_original(
                     "box_start",
                     (st_caps, st_unres),
                 ))
+                _box_has_specific = True
         if "StartBoxDialogueDrawText" in masked_block:
             for dr_m, _dr_open, dr_close in _iter_engine_call_matches(
                 re.compile(r"\b(StartBoxDialogueDrawText)\s*\("),
@@ -16988,6 +17860,156 @@ def _parse_tree_original(
                     "box_draw",
                     None,
                 ))
+                _box_has_specific = True
+
+        # Collect CG flag & BG scroll offset action events alongside BoxDialogue events.
+        if (
+            "SetCgTextFlags" in masked_block
+            or "SetCgTextFlag" in masked_block
+            or "ClearCgTextFlag" in masked_block
+        ):
+            for _cf_m, _cf_open, _cf_close in _iter_engine_call_matches(
+                _CG_FLAGS_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _cf_fn = _cf_m.group(1)
+                _cf_args = _split_call_args_at(_cf_open, _cf_close)
+                _cf_raw = _cf_args[0].strip() if _cf_args else ""
+                _cf_vals = (
+                    _eval_finite_int_expr(_cf_raw, use_pos=_cf_m.start())
+                    if _cf_raw
+                    else None
+                )
+                _cg_state_has_specific = True
+                if not _cf_vals:
+                    _cg_state_raw_events.append((
+                        _cf_close,
+                        _cf_m.start(),
+                        0,
+                        "cg_flags",
+                        ("unres", None, f"{_cf_fn}({_cf_raw or '<missing>'})"),
+                    ))
+                else:
+                    _cf_packed = sorted({_pack_cg_flags(int(v)) for v in _cf_vals})
+                    _cf_op = (
+                        "set"
+                        if _cf_fn == "SetCgTextFlags"
+                        else ("or" if _cf_fn == "SetCgTextFlag" else "clear")
+                    )
+                    if _cf_op in ("or", "clear") and _cf_packed == [0]:
+                        continue
+                    _cg_state_raw_events.append((
+                        _cf_close,
+                        _cf_m.start(),
+                        0,
+                        "cg_flags",
+                        (_cf_op, _cf_packed, None),
+                    ))
+        for _cw_pos, _cw_end, _cw_op, _cw_vals, _cw_unres in _collect_direct_cg_flags_writes(
+            caller_fn, block, masked_block, _fn_body_open, _eval_finite_int_expr
+        ):
+            _cg_state_has_specific = True
+            _cg_state_raw_events.append((
+                _cw_end,
+                _cw_pos,
+                0,
+                "cg_flags",
+                (_cw_op, _cw_vals, _cw_unres),
+            ))
+        if "BG_SetPosition" in masked_block:
+            for _bg_m, _bg_open, _bg_close in _iter_engine_call_matches(
+                _BG_SET_POS_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _bg_args = _split_call_args_at(_bg_open, _bg_close)
+                _bg_raw_id = _bg_args[0].strip() if len(_bg_args) > 0 else ""
+                _bg_raw_x = _bg_args[1].strip() if len(_bg_args) > 1 else ""
+                _bg_id_vals = (
+                    _eval_finite_int_expr(_bg_raw_id, use_pos=_bg_m.start())
+                    if _bg_raw_id
+                    else None
+                )
+                _bg_x_vals = (
+                    _eval_finite_int_expr(_bg_raw_x, use_pos=_bg_m.start())
+                    if _bg_raw_x
+                    else None
+                )
+                _cg_state_has_specific = True
+                if not _bg_id_vals:
+                    _bgs_list = [0, 1, 2, 3]
+                    _def_bg = False
+                else:
+                    _raw_bg_set = {int(v) & 0xFFFF for v in _bg_id_vals}
+                    _bgs_list = sorted(b for b in _raw_bg_set if 0 <= b < 4)
+                    if not _bgs_list:
+                        continue
+                    _def_bg = len(_bgs_list) == 1 and len(_raw_bg_set) == 1
+                if not _bg_x_vals:
+                    _cg_state_raw_events.append((
+                        _bg_close,
+                        _bg_m.start(),
+                        0,
+                        "bg_pos",
+                        (_bgs_list, _def_bg, None, f"BG_SetPosition({_bg_raw_id}, {_bg_raw_x})"),
+                    ))
+                else:
+                    _cg_state_raw_events.append((
+                        _bg_close,
+                        _bg_m.start(),
+                        0,
+                        "bg_pos",
+                        (_bgs_list, _def_bg, sorted({int(v) & 0x1FF for v in _bg_x_vals}), None),
+                    ))
+        for (
+            _bw_pos,
+            _bw_end,
+            _bw_bgs,
+            _bw_def,
+            _bw_xs,
+            _bw_unres,
+        ) in _collect_direct_bgoffset_writes(
+            caller_fn, block, masked_block, _fn_body_open, _eval_finite_int_expr
+        ):
+            _cg_state_has_specific = True
+            _cg_state_raw_events.append((
+                _bw_end,
+                _bw_pos,
+                0,
+                "bg_pos",
+                (_bw_bgs, _bw_def, _bw_xs, _bw_unres),
+            ))
+        for _cs_pos, _cs_close, _cs_spec in cg_start_spans:
+            _cg_state_has_specific = True
+            _cs_init_f = _cs_spec.get("init_flags")
+            _cs_init_u = (
+                _cs_spec.get("unresolved")
+                if _cs_spec.get("func_name") == "EventText_StartCgTextMsg" and not _cs_init_f
+                else None
+            )
+            _cg_state_raw_events.append((
+                _cs_close,
+                _cs_pos,
+                0,
+                "cg_start",
+                (_cs_init_f, _cs_init_u),
+            ))
+        _cg_end_start_set: set[int] = set()
+        for _ce_pos, _ce_close in cg_end_spans:
+            _cg_state_has_specific = True
+            _cg_end_start_set.add(_ce_pos)
+            _cg_state_raw_events.append((
+                _ce_close,
+                _ce_pos,
+                0,
+                "cg_end",
+                None,
+            ))
+
+        _common_cfg_events: list[tuple[int, int, int, str, Any]] = []
         for _bcw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
             if _fn_body_open != -1 and _bcw.start() <= _fn_body_open:
                 continue
@@ -17010,7 +18032,7 @@ def _parse_tree_original(
             if _is_member_qualified_callee(masked_block, _bcw.start()):
                 if _bcw_name in ("drawGlyph", "get_draw_dest"):
                     continue
-                _box_raw_events.append((
+                _common_cfg_events.append((
                     _bcw_close,
                     _bcw.start(),
                     1,
@@ -17026,7 +18048,7 @@ def _parse_tree_original(
             )
             if _bcw_is_loc:
                 if _bcw_name in _resolved_static_arrs:
-                    _box_raw_events.append((
+                    _common_cfg_events.append((
                         _bcw_close,
                         _bcw.start(),
                         1,
@@ -17036,7 +18058,7 @@ def _parse_tree_original(
                 elif _bcw_name in _resolved_local_fnptrs:
                     _b_dsyms, _b_drefs = _resolved_local_fnptrs[_bcw_name]
                     if _b_dsyms and not _b_drefs:
-                        _box_raw_events.append((
+                        _common_cfg_events.append((
                             _bcw_close,
                             _bcw.start(),
                             1,
@@ -17044,7 +18066,7 @@ def _parse_tree_original(
                             list(_b_dsyms),
                         ))
                     elif _b_drefs and not _b_dsyms and len(_b_drefs) == 1:
-                        _box_raw_events.append((
+                        _common_cfg_events.append((
                             _bcw_close,
                             _bcw.start(),
                             1,
@@ -17052,7 +18074,7 @@ def _parse_tree_original(
                             list(_b_drefs[0]),
                         ))
                     else:
-                        _box_raw_events.append((
+                        _common_cfg_events.append((
                             _bcw_close,
                             _bcw.start(),
                             1,
@@ -17060,7 +18082,7 @@ def _parse_tree_original(
                             [list(_b_dsyms), [list(_r) for _r in _b_drefs]],
                         ))
                 else:
-                    _box_raw_events.append((
+                    _common_cfg_events.append((
                         _bcw_close,
                         _bcw.start(),
                         1,
@@ -17068,24 +18090,49 @@ def _parse_tree_original(
                         _bcw_name,
                     ))
                 continue
-            if _bcw_name in _BOX_PRIMITIVE_CALLS:
-                continue
             if _bcw_name in file_scope_vars and _bcw_name not in tu_defined_functions:
-                _box_raw_events.append((
-                    _bcw_close,
-                    _bcw.start(),
-                    1,
-                    "fnptr_ref",
-                    ["global_fnptr", _bcw_name],
-                ))
+                _ev_item = (_bcw_close, _bcw.start(), 1, "fnptr_ref", ["global_fnptr", _bcw_name])
             else:
-                _box_raw_events.append((
+                _ev_item = (_bcw_close, _bcw.start(), 1, "call", _bcw_name)
+            _in_box_p = _bcw_name in _BOX_PRIMITIVE_CALLS
+            _in_cg_p = (
+                _bcw_name in _CG_STATE_PRIMITIVE_CALLS
+                or _bcw.start() in _cg_end_start_set
+            )
+            _proc_scr_sym: str | None = None
+            if (
+                not _in_cg_p
+                and _bcw_name in ("Proc_Start", "Proc_StartBlocking")
+                and _bcw_close > _bcw_open
+            ):
+                _ps_args = _split_call_args_at(_bcw_open, _bcw_close)
+                if _ps_args:
+                    _ps_expr = _strip_expr_casts_and_parens(_ps_args[0])
+                    if _ps_expr.startswith("&"):
+                        _ps_expr = _strip_expr_casts_and_parens(_ps_expr[1:])
+                    if (
+                        re.fullmatch(r"[A-Za-z_]\w*", _ps_expr)
+                        and _ps_expr not in _C_KEYWORDS
+                        and _ps_expr not in ident_decl_scopes
+                    ):
+                        _proc_scr_sym = _ps_expr
+            if _proc_scr_sym is not None:
+                _cg_state_has_specific = True
+                _box_raw_events.append(_ev_item)
+                _cg_state_raw_events.append((
                     _bcw_close,
                     _bcw.start(),
                     1,
-                    "call",
-                    _bcw_name,
+                    "proc_start",
+                    _proc_scr_sym,
                 ))
+            elif not _in_box_p and not _in_cg_p:
+                _common_cfg_events.append(_ev_item)
+            else:
+                if not _in_box_p:
+                    _box_raw_events.append(_ev_item)
+                if not _in_cg_p:
+                    _cg_state_raw_events.append(_ev_item)
         for _bm_ind in _PARENS_DEREF_CALL_RE.finditer(masked_block):
             if _fn_body_open != -1 and _bm_ind.start() <= _fn_body_open:
                 continue
@@ -17119,7 +18166,7 @@ def _parse_tree_original(
                     _cr = _ind_before[_oc + 1 :].strip()
                     if _cr and _CAST_TYPE_BEFORE_FNPTR_RE.match(_cr):
                         continue
-            _box_raw_events.append((
+            _common_cfg_events.append((
                 _ind_pclose,
                 _bm_ind.start(),
                 1,
@@ -17131,7 +18178,7 @@ def _parse_tree_original(
                 continue
             _u_open = _bm_unk.end() - 1
             _u_close = _match_close_paren(masked_block, _u_open)
-            _box_raw_events.append((
+            _common_cfg_events.append((
                 _u_close if _u_close >= 0 else _u_open,
                 _bm_unk.start(),
                 1,
@@ -17170,7 +18217,7 @@ def _parse_tree_original(
             _arr_nm = _arr_m.group(1) if _arr_m is not None else None
             _ev_start = _arr_m.start(1) + _s_ls if _arr_m is not None else _bm_sub.start()
             if _arr_nm and _arr_nm in _resolved_static_arrs:
-                _box_raw_events.append((
+                _common_cfg_events.append((
                     _s_close if _s_close >= 0 else _s_open,
                     _ev_start,
                     1,
@@ -17178,7 +18225,7 @@ def _parse_tree_original(
                     list(_resolved_static_arrs[_arr_nm]),
                 ))
             else:
-                _box_raw_events.append((
+                _common_cfg_events.append((
                     _s_close if _s_close >= 0 else _s_open,
                     _ev_start,
                     1,
@@ -17186,10 +18233,16 @@ def _parse_tree_original(
                     f"{_arr_nm}[]" if _arr_nm else "array_fnptr",
                 ))
 
+        _box_raw_events.extend(_common_cfg_events)
+        _cg_state_raw_events.extend(_common_cfg_events)
         _box_raw_events.sort(key=lambda item: (item[0], item[2], item[1]))
+        _cg_state_raw_events.sort(key=lambda item: (item[0], item[2], item[1]))
         _box_cfg_nodes: list[list[Any]] = []
         _box_cfg_edges: list[list[int]] = [[1]]
         _box_site_node: dict[tuple[str, int], list[int]] = {}
+        _cg_cfg_nodes: list[list[Any]] = []
+        _cg_cfg_edges: list[list[int]] = [[1]]
+        _cg_site_node: dict[tuple[str, int], list[int]] = {}
         if caller_fn != "<anon>":
             per_fn_box_y_ctx[caller_fn] = (
                 block,
@@ -17213,6 +18266,33 @@ def _parse_tree_original(
                         "nodes": _sum_nodes,
                         "edges": _sum_edges,
                     }
+        if _cg_state_has_specific or _box_has_specific:
+            if _cg_state_raw_events:
+                _cg_cfg_nodes, _cg_cfg_edges, _cg_site_node = _build_box_cfg(
+                    masked_block,
+                    _fn_body_open,
+                    _cg_state_raw_events,
+                    site_kinds=frozenset(("cg_start",)),
+                    direct_write_kinds=frozenset(("cg_flags", "bg_pos")),
+                    tuple_payload_kinds=frozenset(("cg_flags", "bg_pos", "cg_start")),
+                    unit_payload_kinds=frozenset(("cg_end",)),
+                )
+            if caller_fn != "<anon>":
+                _cg_sn_map = {
+                    str(_sp): list(_nids)
+                    for (_sk, _sp), _nids in _cg_site_node.items()
+                    if _sk == "cg_start"
+                }
+                _cg_st_entry: dict[str, Any] = {
+                    "nodes": _cg_cfg_nodes,
+                    "edges": _cg_cfg_edges,
+                }
+                if _cg_sn_map:
+                    _cg_st_entry["site_nodes"] = _cg_sn_map
+                func_cg_state_summaries[caller_fn] = _cg_st_entry
+        else:
+            _cg_cfg_nodes = _box_cfg_nodes
+            _cg_cfg_edges = _box_cfg_edges
 
         for match, open_idx, close_idx in _iter_engine_call_matches(
             _CALL_NAME_RE,
@@ -17245,10 +18325,53 @@ def _parse_tree_original(
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
             if func_name in ("StartCgText", "EventText_StartCgTextMsg"):
-                cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved = (
-                    _parse_cg_call_geometry(func_name, raw_args, _eval_finite_int_expr)
+                _cg_spec_call = _parse_cg_call_geometry(
+                    func_name, raw_args, _eval_finite_int_expr, use_pos=call_pos
                 )
+                cg_auto_size = bool(_cg_spec_call.get("auto_size", False))
+                cg_box_height = _cg_spec_call.get("box_height")
                 cg_call_context = _cg_context_at(call_pos, self_site_pos=call_pos)
+                cg_call_context["spec"] = _cg_spec_call
+                _cg_site_nids = _cg_site_node.get(("cg_start", call_pos))
+                if _cg_site_nids:
+                    cg_call_context["site_nodes"] = list(_cg_site_nids)
+                # Intra-procedural fallback viewport computed from local CG flags CFG.
+                _cg_init_m = 0
+                for _fi in (_cg_spec_call.get("init_flags") or ()):
+                    _cg_init_m |= 1 << int(_fi)
+                if _cg_spec_call.get("unresolved") is not None:
+                    cg_viewport_px, cg_viewport_unresolved = None, str(_cg_spec_call["unresolved"])
+                else:
+                    _loc_f_mask = _cg_init_m
+                    _loc_f_unres: str | None = None
+                    if _cg_site_nids and _cg_cfg_nodes:
+                        _comb_f_m = 0
+                        for _sn in _cg_site_nids:
+                            _r_f, _v_f, _u_f, _bv_f, _bu_f = _eval_cg_flags_cfg(
+                                None,
+                                _cg_cfg_nodes,
+                                _cg_cfg_edges,
+                                seed_node=_sn,
+                                seed_vec=(_cg_init_m,) + (0,) * 15,
+                                target_node=len(_cg_cfg_nodes) + 1,
+                                block_on_cg_boundary=True,
+                            )
+                            if _r_f:
+                                _comb_f_m |= _v_f[0]
+                                if _loc_f_unres is None and _u_f is not None:
+                                    _loc_f_unres = _u_f
+                            if _bv_f[0]:
+                                _comb_f_m |= _bv_f[0]
+                                if _loc_f_unres is None and _bu_f is not None:
+                                    _loc_f_unres = _bu_f
+                        if _comb_f_m:
+                            _loc_f_mask = _comb_f_m
+                    if _loc_f_unres is not None:
+                        cg_viewport_px, cg_viewport_unresolved = None, _loc_f_unres
+                    else:
+                        cg_viewport_px, cg_viewport_unresolved = _cg_viewport_from_spec_and_flags(
+                            _cg_spec_call, _loc_f_mask, bg_off_x=0
+                        )
             elif func_name in (
                 "StartBoxDialogue",
                 "StartBoxDialogueExt",
@@ -19037,6 +20160,7 @@ def _parse_tree_original(
         fixed_width_surface_resolvers,
         subtitle_help_calls,
         func_cg_summaries,
+        func_cg_state_summaries,
         get_item_data_tables,
         get_item_data_unresolved,
         fnptr_call_refs,
@@ -19098,6 +20222,7 @@ _STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
     "func_font_summaries": dict,
     "font_initializer_behaviors": dict,
     "func_cg_summaries": dict,
+    "func_cg_state_summaries": dict,
     "func_box_config_summaries": dict,
     "cg_proc_scripts": list,
     "referenced_local_functions": list,
@@ -19700,6 +20825,7 @@ def observe_compile_unit(
             fixed_width_surface_resolvers,
             subtitle_help_calls,
             func_cg_summaries,
+            func_cg_state_summaries,
             get_item_data_tables,
             get_item_data_unresolved,
             fnptr_call_refs,
@@ -20023,6 +21149,8 @@ def observe_compile_unit(
                             proc_ops.append(["call", p_op, p_tgt, p_tgt in local_defined_functions])
                     elif p_op in (0x08, 0x09) and p_tgt == "gProcScr_CgTextMain":
                         proc_ops.append(["wait_cg"])
+                    elif p_op == 0x08:
+                        proc_ops.append(["may_yield"])
                     elif p_op == 0x0B:
                         proc_ops.append(["label", p_imm])
                     elif p_op == 0x0C:
@@ -20030,7 +21158,7 @@ def observe_compile_unit(
                     elif p_op == 0x0D and p_tgt:
                         proc_ops.append(["jump", p_tgt, p_tgt in unit_static_defined_names])
                     elif p_op in (0x0E, 0x10):
-                        proc_ops.append(["yield"])
+                        proc_ops.append(["yield", int(p_imm) if p_op == 0x0E else 1])
                 if proc_ops:
                     p_key = (
                         sym["name"]
@@ -20666,6 +21794,7 @@ def observe_compile_unit(
         "func_font_summaries": func_font_summaries,
         "font_initializer_behaviors": font_initializer_behaviors,
         "func_cg_summaries": func_cg_summaries,
+        "func_cg_state_summaries": func_cg_state_summaries,
         "func_box_config_summaries": func_box_config_summaries,
         "cg_proc_scripts": cg_proc_scripts,
         "referenced_local_functions": sorted(referenced_local_functions),
@@ -23286,10 +24415,880 @@ def extract_renderer_observations(
     if _patched_dead_entry:
         _run_entry_style_fp()
 
-    # Interprocedural & ProcCmd CG proc retained-geometry analysis (src/cgtext.c:610-628, 4936580916):
+    # Program-wide function-pointer resolver shared by interprocedural CG state and BoxDialogue analyses.
+    _box_unit_local_fns: dict[int, set[str]] = {}
+    _box_unit_global_fns: dict[int, set[str]] = {}
+    _box_global_fn_def_units: dict[str, list[int]] = {}
+    _box_defined_fns: set[tuple[int | None, str]] = set()
+    _box_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    _cg_state_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for _oi_b, _obs_b in enumerate(observations):
+        _loc_b = set(_obs_b.get("local_defined_functions", ()))
+        _glob_b = {
+            _fn_b
+            for _fn_b in _obs_b.get("global_defined_functions", ())
+            if not elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b)
+        }
+        _box_unit_local_fns[_oi_b] = _loc_b
+        _box_unit_global_fns[_oi_b] = _glob_b
+        for _fn_b in _loc_b:
+            _box_defined_fns.add((_oi_b, _fn_b))
+        for _fn_b in _glob_b:
+            _box_defined_fns.add((None, _fn_b))
+            _box_global_fn_def_units.setdefault(_fn_b, []).append(_oi_b)
+        _obs_box_sums = _obs_b.get("func_box_config_summaries", {})
+        _obs_cg_sums = _obs_b.get("func_cg_state_summaries", {})
+        for _fn_b, _bsum in _obs_box_sums.items():
+            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b):
+                continue
+            _fk_b = _fn_key(_oi_b, _fn_b)
+            _box_defined_fns.add(_fk_b)
+            _box_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
+            if _fn_b not in _obs_cg_sums:
+                _cg_state_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
+        for _fn_c, _csum_st in _obs_cg_sums.items():
+            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_c):
+                continue
+            _fk_c = _fn_key(_oi_b, _fn_c)
+            _box_defined_fns.add(_fk_c)
+            _cg_state_summaries.setdefault(_fk_c, []).append((_oi_b, _csum_st))
+
+    _box_resolved_global_fnptrs, _box_expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations,
+        elf,
+        _box_unit_local_fns,
+        _box_unit_global_fns,
+        _box_global_fn_def_units,
+    )
+
+    # Collect non-overridden ProcCmd scripts early so both synchronous Proc_Start modeling
+    # and ProcCmd CG lifecycle dataflow share the exact same live script table.
+    live_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
+    proc_script_by_key: dict[tuple[int | None, str], int] = {}
+    all_proc_script_fns: set[tuple[int | None, str]] = set()
+    for oi, obs in enumerate(observations):
+        for pscr in obs.get("cg_proc_scripts", ()):
+            p_sym = str(pscr["symbol"])
+            p_bind = str(pscr.get("binding", "global"))
+            if p_bind == "weak":
+                p_win = elf.elf_sym_winner.get(p_sym)
+                if p_win is not None and p_win[0] != oi:
+                    continue
+            p_ops = pscr.get("ops", ())
+            p_idx = len(live_proc_scripts)
+            live_proc_scripts.append((oi, p_sym, p_bind, p_ops))
+            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
+            proc_script_by_key[p_key] = p_idx
+            for op in p_ops:
+                if op and op[0] == "call" and len(op) >= 4:
+                    op_fk = (
+                        (oi, op[2])
+                        if (op[3] or op[2] in _local_only_fns.get(oi, ()))
+                        else (None, op[2])
+                    )
+                    all_proc_script_fns.add(op_fk)
+
+    def _eval_proc_start_flag_effect(
+        oi: int, script_nm: str
+    ) -> tuple[tuple[int, ...], str | None]:
+        """Compute synchronous pre-yield CG flag transfer for Proc_Start(script_nm, ...)."""
+        s_idx = proc_script_by_key.get((oi, script_nm))
+        if s_idx is None:
+            s_idx = proc_script_by_key.get((None, script_nm))
+        if s_idx is None:
+            if (None, "Proc_Start") not in _box_defined_fns:
+                return (_CG_FLAGS_ID_TABLE, None)
+            return ((0,) * 16, f"unresolved Proc_Start({script_nm!r}) may mutate CG text flags")
+        in_map: dict[tuple[int, int], tuple[tuple[int, ...], str | None]] = {
+            (s_idx, 0): (_CG_FLAGS_ID_TABLE, None)
+        }
+        work: deque[tuple[int, int]] = deque([(s_idx, 0)])
+        exit_tbl = [0] * 16
+        exit_u: str | None = None
+
+        def _merge_st(
+            key: tuple[int, int], tbl: tuple[int, ...], u_msg: str | None
+        ) -> None:
+            prev = in_map.get(key)
+            if prev is None:
+                in_map[key] = (tbl, u_msg)
+                work.append(key)
+                return
+            mt = tuple(prev[0][i] | tbl[i] for i in range(16))
+            mu = prev[1] or u_msg
+            if (mt, mu) != prev:
+                in_map[key] = (mt, mu)
+                work.append(key)
+
+        def _add_exit(tbl: tuple[int, ...], u_msg: str | None) -> None:
+            nonlocal exit_u
+            for i in range(16):
+                exit_tbl[i] |= tbl[i]
+            if exit_u is None and u_msg is not None:
+                exit_u = u_msg
+
+        while work:
+            cur_s, idx_op = work.popleft()
+            cur_tbl, cur_u = in_map[(cur_s, idx_op)]
+            s_oi, _psym, _pbind, p_ops = live_proc_scripts[cur_s]
+            if not (0 <= idx_op < len(p_ops)):
+                _add_exit(cur_tbl, cur_u)
+                continue
+            op = p_ops[idx_op]
+            if not op:
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+                continue
+            kind = op[0]
+            if kind in ("end", "yield", "wait_cg"):
+                _add_exit(cur_tbl, cur_u)
+            elif kind == "may_yield":
+                _add_exit(cur_tbl, cur_u)
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+            elif kind == "label":
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+            elif kind == "goto":
+                target_lbl = int(op[1])
+                matched = False
+                for j_op, o2 in enumerate(p_ops):
+                    if o2 and o2[0] == "label" and int(o2[1]) == target_lbl:
+                        _merge_st((cur_s, j_op + 1), cur_tbl, cur_u)
+                        matched = True
+                if not matched:
+                    _add_exit(cur_tbl, cur_u)
+            elif kind == "jump":
+                jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                j_idx = proc_script_by_key.get(jk)
+                if j_idx is None:
+                    return ((0,) * 16, f"unresolved PROC_JUMP({op[1]!r}) in Proc_Start({script_nm!r})")
+                _merge_st((j_idx, 0), cur_tbl, cur_u)
+            elif kind == "call":
+                c_opcode, c_fn = int(op[1]), str(op[2])
+                if c_opcode == 0x03:  # PROC_REPEAT sets idleCb & yields immediately
+                    _add_exit(cur_tbl, cur_u)
+                    continue
+                if c_opcode == 0x04:  # PROC_SET_END_CB only registers destructor
+                    _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+                    continue
+                ct, cu = _resolve_cg_flag_callee_effect(s_oi, c_fn)
+                nxt_tbl_l = [0] * 16
+                for i in range(16):
+                    sm = cur_tbl[i]
+                    om = 0
+                    for b in range(16):
+                        if sm & (1 << b):
+                            om |= ct[b]
+                    nxt_tbl_l[i] = om
+                nxt_tbl = tuple(nxt_tbl_l)
+                is_const_set = cu is None and ct[0] != 0 and all(m == ct[0] for m in ct)
+                nxt_u = None if is_const_set else (cur_u or cu)
+                if c_opcode == 0x14:  # PROC_WHILE may yield after running callback
+                    _add_exit(nxt_tbl, nxt_u)
+                _merge_st((cur_s, idx_op + 1), nxt_tbl, nxt_u)
+        return (tuple(exit_tbl), exit_u)
+
+    def _eval_proc_start_bg_effect(
+        oi: int, script_nm: str
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        """Compute synchronous pre-yield 4-BG offset transfer for Proc_Start(script_nm, ...)."""
+        s_idx = proc_script_by_key.get((oi, script_nm))
+        if s_idx is None:
+            s_idx = proc_script_by_key.get((None, script_nm))
+        if s_idx is None:
+            if (None, "Proc_Start") not in _box_defined_fns:
+                return _CG_ALL_BG_UNTOUCHED
+            return (
+                (frozenset(), False, f"unresolved Proc_Start({script_nm!r}) may mutate BG scroll offset"),
+            ) * 4
+        in_map: dict[
+            tuple[int, int], tuple[tuple[frozenset[int], bool, str | None], ...]
+        ] = {(s_idx, 0): _CG_ALL_BG_UNTOUCHED}
+        work: deque[tuple[int, int]] = deque([(s_idx, 0)])
+        exit_st = _empty_bg_4
+
+        def _merge_st(
+            key: tuple[int, int],
+            st: tuple[tuple[frozenset[int], bool, str | None], ...],
+        ) -> None:
+            prev = in_map.get(key)
+            if prev is None:
+                in_map[key] = st
+                work.append(key)
+                return
+            merged = _merge_bg_state_4(prev, st)
+            if merged != prev:
+                in_map[key] = merged
+                work.append(key)
+
+        while work:
+            cur_s, idx_op = work.popleft()
+            cur_st = in_map[(cur_s, idx_op)]
+            s_oi, _psym, _pbind, p_ops = live_proc_scripts[cur_s]
+            if not (0 <= idx_op < len(p_ops)):
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+                continue
+            op = p_ops[idx_op]
+            if not op:
+                _merge_st((cur_s, idx_op + 1), cur_st)
+                continue
+            kind = op[0]
+            if kind in ("end", "yield", "wait_cg"):
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+            elif kind == "may_yield":
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+                _merge_st((cur_s, idx_op + 1), cur_st)
+            elif kind == "label":
+                _merge_st((cur_s, idx_op + 1), cur_st)
+            elif kind == "goto":
+                target_lbl = int(op[1])
+                matched = False
+                for j_op, o2 in enumerate(p_ops):
+                    if o2 and o2[0] == "label" and int(o2[1]) == target_lbl:
+                        _merge_st((cur_s, j_op + 1), cur_st)
+                        matched = True
+                if not matched:
+                    exit_st = _merge_bg_state_4(exit_st, cur_st)
+            elif kind == "jump":
+                jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                j_idx = proc_script_by_key.get(jk)
+                if j_idx is None:
+                    return (
+                        (frozenset(), False, f"unresolved PROC_JUMP({op[1]!r}) in Proc_Start({script_nm!r})"),
+                    ) * 4
+                _merge_st((j_idx, 0), cur_st)
+            elif kind == "call":
+                c_opcode, c_fn = int(op[1]), str(op[2])
+                if c_opcode == 0x03:  # PROC_REPEAT yields immediately
+                    exit_st = _merge_bg_state_4(exit_st, cur_st)
+                    continue
+                if c_opcode == 0x04:  # PROC_SET_END_CB only registers destructor
+                    _merge_st((cur_s, idx_op + 1), cur_st)
+                    continue
+                nxt_st = _compose_bg_state_4(cur_st, _resolve_bg_callee_effect(s_oi, c_fn))
+                if c_opcode == 0x14:  # PROC_WHILE may yield after callback
+                    exit_st = _merge_bg_state_4(exit_st, nxt_st)
+                _merge_st((cur_s, idx_op + 1), nxt_st)
+        return exit_st
+
+    # Interprocedural CG horizontal-viewport flag (`gCgTextSt.flags & 0xC003`) & BG scroll offset
+    # (`gLCDControlBuffer.bgoffset[0..3].x & 0x1FF`) summaries (src/cgtext.c, finding 4957310385).
+    _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str],
+        tuple[tuple[int, ...], str | None],
+    ] = {
+        (None, "SetCgTextFlags"): (
+            (0,) * 16,
+            "indirect call to SetCgTextFlags with dynamic flags",
+        ),
+        (None, "SetCgTextFlag"): (
+            (0,) * 16,
+            "indirect call to SetCgTextFlag with dynamic flag",
+        ),
+        (None, "ClearCgTextFlag"): (
+            (0,) * 16,
+            "indirect call to ClearCgTextFlag with dynamic flag",
+        ),
+        (None, "EventText_StartCgTextMsg"): (
+            (0,) * 16,
+            "indirect call to EventText_StartCgTextMsg with dynamic flags",
+        ),
+        (None, "StartCgText"): (
+            (1 << _pack_cg_flags(_CG_INIT_DEFAULT_FLAGS),) * 16,
+            None,
+        ),
+    }
+    _BG_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str],
+        tuple[tuple[frozenset[int], bool, str | None], ...],
+    ] = {
+        (None, "BG_SetPosition"): (
+            (frozenset(), False, "indirect call to BG_SetPosition with dynamic offset"),
+        ) * 4,
+        (None, "StartCgText"): _CG_ALL_BG_UNTOUCHED,
+        (None, "EventText_StartCgTextMsg"): _CG_ALL_BG_UNTOUCHED,
+        (None, "SetCgTextFlags"): _CG_ALL_BG_UNTOUCHED,
+        (None, "SetCgTextFlag"): _CG_ALL_BG_UNTOUCHED,
+        (None, "ClearCgTextFlag"): _CG_ALL_BG_UNTOUCHED,
+        (None, "EndCgText"): _CG_ALL_BG_UNTOUCHED,
+    }
+
+    _cg_flag_exit_effect: dict[tuple[int | None, str], tuple[tuple[int, ...], str | None]] = {}
+    _bg_exit_effect: dict[
+        tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]
+    ] = {}
+    _empty_bg_4: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+        (frozenset(), False, None),
+    ) * 4
+    for _fk_c in _box_defined_fns:
+        if _fk_c in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
+            _cg_flag_exit_effect[_fk_c] = _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS[_fk_c]
+        elif _fk_c in _cg_state_summaries:
+            _cg_flag_exit_effect[_fk_c] = ((0,) * 16, None)
+        else:
+            _cg_flag_exit_effect[_fk_c] = (_CG_FLAGS_ID_TABLE, None)
+        if _fk_c in _BG_PRIMITIVE_FNPTR_EFFECTS:
+            _bg_exit_effect[_fk_c] = _BG_PRIMITIVE_FNPTR_EFFECTS[_fk_c]
+        elif _fk_c in _cg_state_summaries:
+            _bg_exit_effect[_fk_c] = _empty_bg_4
+        else:
+            _bg_exit_effect[_fk_c] = _CG_ALL_BG_UNTOUCHED
+    for _pfk, _peff in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS.items():
+        _cg_flag_exit_effect.setdefault(_pfk, _peff)
+    for _pfk, _peff in _BG_PRIMITIVE_FNPTR_EFFECTS.items():
+        _bg_exit_effect.setdefault(_pfk, _peff)
+
+    def _resolve_cg_flag_callee_effect(
+        oi: int,
+        callee_nm: str,
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[tuple[int, ...], str | None]:
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return ((0,) * 16, f"ambiguous global helper {callee_nm!r}")
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in _cg_flag_exit_effect:
+            return _cg_flag_exit_effect[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return (_CG_FLAGS_ID_TABLE, None)
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return ((0,) * 16, f"unresolved global function pointer {callee_nm!r}")
+            acc = [0] * 16
+            unres_u: str | None = None
+            for t_oi, t_fn in targets:
+                tt, tu = _resolve_cg_flag_callee_effect(
+                    t_oi, t_fn, _seen_gfnptrs=_seen_gfnptrs | {callee_nm}
+                )
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        if (
+            callee_nm in _CG_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
+            return (_CG_FLAGS_ID_TABLE, None)
+        return (
+            (0,) * 16,
+            f"unresolved external helper {callee_nm!r} may mutate CG text flags",
+        )
+
+    def _resolve_cg_flag_call_node(
+        oi: int | None, node: Sequence[Any]
+    ) -> tuple[tuple[int, ...], str | None]:
+        if oi is None:
+            return (_CG_FLAGS_ID_TABLE, None)
+        nkind = str(node[0])
+        if nkind == "call":
+            return _resolve_cg_flag_callee_effect(oi, str(node[1]))
+        if nkind == "proc_start":
+            return _eval_proc_start_flag_effect(oi, str(node[1]))
+        if nkind == "fnptr_targets":
+            t_names = list(node[1])
+            if not t_names:
+                return ((0,) * 16, "empty function-pointer dispatch may mutate CG text flags")
+            acc = [0] * 16
+            unres_u: str | None = None
+            for t_nm in t_names:
+                tt, tu = _resolve_cg_flag_callee_effect(oi, str(t_nm))
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        if nkind in ("fnptr_ref", "fnptr_bundle"):
+            if nkind == "fnptr_ref":
+                dsyms_b: list[str] = []
+                drefs_b = [node[1]]
+            else:
+                dsyms_b = [str(s) for s in node[1][0]]
+                drefs_b = list(node[1][1])
+            resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+            failed_ref = False
+            if drefs_b:
+                exp = _box_expand_fnptr_refs(oi, drefs_b)
+                if exp is None:
+                    failed_ref = True
+                else:
+                    resolved_pairs.extend(exp)
+            if failed_ref or not resolved_pairs:
+                return (
+                    (0,) * 16,
+                    f"unresolved function-pointer dispatch {node[1]!r} may mutate CG text flags",
+                )
+            acc = [0] * 16
+            unres_u = None
+            for t_oi, t_nm in resolved_pairs:
+                tt, tu = _resolve_cg_flag_callee_effect(t_oi, t_nm)
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        return (_CG_FLAGS_ID_TABLE, None)
+
+    def _resolve_bg_callee_effect(
+        oi: int,
+        callee_nm: str,
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return ((frozenset(), False, f"ambiguous global helper {callee_nm!r}"),) * 4
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in _bg_exit_effect:
+            return _bg_exit_effect[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return _CG_ALL_BG_UNTOUCHED
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return (
+                    (frozenset(), False, f"unresolved global function pointer {callee_nm!r}"),
+                ) * 4
+            acc = _empty_bg_4
+            for t_oi, t_fn in targets:
+                acc = _merge_bg_state_4(
+                    acc,
+                    _resolve_bg_callee_effect(
+                        t_oi, t_fn, _seen_gfnptrs=_seen_gfnptrs | {callee_nm}
+                    ),
+                )
+            return acc
+        if (
+            callee_nm in _CG_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
+            return _CG_ALL_BG_UNTOUCHED
+        return (
+            (
+                frozenset(),
+                False,
+                f"unresolved external helper {callee_nm!r} may mutate BG scroll offset",
+            ),
+        ) * 4
+
+    def _resolve_bg_call_node(
+        oi: int | None, node: Sequence[Any]
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        if oi is None:
+            return _CG_ALL_BG_UNTOUCHED
+        nkind = str(node[0])
+        if nkind == "call":
+            return _resolve_bg_callee_effect(oi, str(node[1]))
+        if nkind == "proc_start":
+            return _eval_proc_start_bg_effect(oi, str(node[1]))
+        if nkind == "fnptr_targets":
+            t_names = list(node[1])
+            if not t_names:
+                return (
+                    (frozenset(), False, "empty function-pointer dispatch may mutate BG scroll offset"),
+                ) * 4
+            acc = _empty_bg_4
+            for t_nm in t_names:
+                acc = _merge_bg_state_4(acc, _resolve_bg_callee_effect(oi, str(t_nm)))
+            return acc
+        if nkind in ("fnptr_ref", "fnptr_bundle"):
+            if nkind == "fnptr_ref":
+                dsyms_b: list[str] = []
+                drefs_b = [node[1]]
+            else:
+                dsyms_b = [str(s) for s in node[1][0]]
+                drefs_b = list(node[1][1])
+            resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+            failed_ref = False
+            if drefs_b:
+                exp = _box_expand_fnptr_refs(oi, drefs_b)
+                if exp is None:
+                    failed_ref = True
+                else:
+                    resolved_pairs.extend(exp)
+            if failed_ref or not resolved_pairs:
+                return (
+                    (
+                        frozenset(),
+                        False,
+                        f"unresolved function-pointer dispatch {node[1]!r} may mutate BG scroll offset",
+                    ),
+                ) * 4
+            acc = _empty_bg_4
+            for t_oi, t_nm in resolved_pairs:
+                acc = _merge_bg_state_4(acc, _resolve_bg_callee_effect(t_oi, t_nm))
+            return acc
+        return _CG_ALL_BG_UNTOUCHED
+
+    def _run_cg_state_exit_fp() -> None:
+        changed = True
+        while changed:
+            changed = False
+            for fk_c, entries_c in _cg_state_summaries.items():
+                if fk_c not in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
+                    old_tbl, old_u = _cg_flag_exit_effect[fk_c]
+                    new_tbl = list(old_tbl)
+                    new_u = old_u
+                    for oi_c, csum_st in entries_c:
+                        c_nodes = csum_st.get("nodes", ())
+                        c_edges = csum_st.get("edges", ())
+                        if not c_nodes:
+                            for i in range(16):
+                                new_tbl[i] |= 1 << i
+                            continue
+                        r_f, out_v, out_u, _, _ = _eval_cg_flags_cfg(
+                            oi_c,
+                            c_nodes,
+                            c_edges,
+                            seed_node=0,
+                            seed_vec=_CG_FLAGS_ID_TABLE,
+                            target_node=len(c_nodes) + 1,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_cg_flag_call_node,
+                        )
+                        if not r_f:
+                            continue
+                        for i in range(16):
+                            new_tbl[i] |= out_v[i]
+                        if new_u is None and out_u is not None:
+                            new_u = out_u
+                    merged_f = (tuple(new_tbl), new_u)
+                    if merged_f != (old_tbl, old_u):
+                        _cg_flag_exit_effect[fk_c] = merged_f
+                        changed = True
+                if fk_c not in _BG_PRIMITIVE_FNPTR_EFFECTS:
+                    old_bg = _bg_exit_effect[fk_c]
+                    new_bg = old_bg
+                    for oi_c, csum_st in entries_c:
+                        c_nodes = csum_st.get("nodes", ())
+                        c_edges = csum_st.get("edges", ())
+                        if not c_nodes:
+                            new_bg = _merge_bg_state_4(new_bg, _CG_ALL_BG_UNTOUCHED)
+                            continue
+                        r_b, out_b, _ = _eval_bg_pos_cfg(
+                            oi_c,
+                            c_nodes,
+                            c_edges,
+                            seed_node=0,
+                            seed_state=_CG_ALL_BG_UNTOUCHED,
+                            target_node=len(c_nodes) + 1,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_bg_call_node,
+                        )
+                        if not r_b:
+                            continue
+                        new_bg = _merge_bg_state_4(new_bg, out_b)
+                    if new_bg != old_bg:
+                        _bg_exit_effect[fk_c] = new_bg
+                        changed = True
+
+    _run_cg_state_exit_fp()
+    _patched_empty_cg_exit = False
+    for _fk_c, (_ct, _cu) in list(_cg_flag_exit_effect.items()):
+        if not any(_ct) and _cu is None:
+            _cg_flag_exit_effect[_fk_c] = (_CG_FLAGS_ID_TABLE, None)
+            _patched_empty_cg_exit = True
+    for _fk_c, _cb in list(_bg_exit_effect.items()):
+        if all(not v and not p and u is None for v, p, u in _cb):
+            _bg_exit_effect[_fk_c] = _CG_ALL_BG_UNTOUCHED
+            _patched_empty_cg_exit = True
+    if _patched_empty_cg_exit:
+        _run_cg_state_exit_fp()
+
+    _cg_caller_sites: dict[
+        tuple[int | None, str], list[tuple[int, tuple[int | None, str], int, Mapping[str, Any]]]
+    ] = {}
+    for _pfk, _pentries in _cg_state_summaries.items():
+        for _poi, _psum in _pentries:
+            for _pnode_i, _pnode in enumerate(_psum.get("nodes", ())):
+                _pk = str(_pnode[0])
+                _target_fks: list[tuple[int | None, str]] = []
+                if _pk == "call":
+                    _target_fks.append(_fn_key(_poi, str(_pnode[1])))
+                elif _pk == "fnptr_targets":
+                    for _tnm in _pnode[1]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                elif _pk == "fnptr_ref":
+                    _exp = _box_expand_fnptr_refs(_poi, [_pnode[1]])
+                    if _exp:
+                        for _toi, _tnm in _exp:
+                            _target_fks.append(_fn_key(_toi, _tnm))
+                elif _pk == "fnptr_bundle":
+                    for _tnm in _pnode[1][0]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                    if _pnode[1][1]:
+                        _exp = _box_expand_fnptr_refs(_poi, _pnode[1][1])
+                        if _exp:
+                            for _toi, _tnm in _exp:
+                                _target_fks.append(_fn_key(_toi, _tnm))
+                for _tfk in dict.fromkeys(_target_fks):
+                    _cg_caller_sites.setdefault(_tfk, []).append(
+                        (_poi, _pfk, _pnode_i + 1, _psum)
+                    )
+
+    def _get_cg_state_entry(oi: int, fn_nm: str) -> Mapping[str, Any] | None:
+        obs_cur = observations[oi]
+        st = obs_cur.get("func_cg_state_summaries", {}).get(fn_nm)
+        if st is not None:
+            return st
+        return obs_cur.get("func_box_config_summaries", {}).get(fn_nm)
+
+    def _resolve_cg_site_post_flags(
+        oi: int | None,
+        caller_nm: str | None,
+        site_pos: int | None,
+        init_mask: int,
+        init_unres: str | None,
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> tuple[int, str | None]:
+        if init_unres is not None or not init_mask:
+            return 0, init_unres or "<unresolved CG flags>"
+        if oi is None or not caller_nm:
+            return init_mask, None
+        st_entry = _get_cg_state_entry(oi, caller_nm)
+        if st_entry is None:
+            return init_mask, None
+        t_nodes = st_entry.get("nodes", ())
+        t_edges = st_entry.get("edges", ())
+        if explicit_site_nodes:
+            site_nids = [int(n) for n in explicit_site_nodes]
+        elif site_pos is not None:
+            site_nids = [
+                int(n)
+                for n in st_entry.get("site_nodes", {}).get(str(site_pos), ())
+            ]
+        else:
+            site_nids = []
+        if not site_nids or not t_nodes:
+            return init_mask, None
+        seed_v = (init_mask,) + (0,) * 15
+        loc_reached = False
+        exit_mask = 0
+        stopped_mask = 0
+        for snid in site_nids:
+            r_i, v_i, u_i, bv_i, bu_i = _eval_cg_flags_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_vec=seed_v,
+                target_node=len(t_nodes) + 1,
+                block_on_cg_boundary=True,
+                resolve_callee=_resolve_cg_flag_call_node,
+            )
+            if not r_i:
+                if bu_i is not None:
+                    return 0, bu_i
+                stopped_mask |= bv_i[0] if bv_i[0] else init_mask
+            else:
+                if u_i is not None:
+                    return 0, u_i
+                loc_reached = True
+                exit_mask |= v_i[0]
+        if not loc_reached:
+            return (stopped_mask if stopped_mask else init_mask), None
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post_mask = 0
+        visited_post: set[tuple[tuple[int | None, str], int]] = set()
+        work_post: list[tuple[tuple[int | None, str], int]] = [(caller_fk, exit_mask)]
+        while work_post:
+            cur_fk, cur_m = work_post.pop()
+            st_key = (cur_fk, cur_m)
+            if st_key in visited_post:
+                continue
+            visited_post.add(st_key)
+            sites = _cg_caller_sites.get(cur_fk, ())
+            is_direct_entry = (
+                cur_fk[0] is None
+                or cur_fk in _font_addr_taken_fns
+                or not sites
+            )
+            if is_direct_entry:
+                all_post_mask |= cur_m
+            for p_oi, p_fk, p_node_id, p_sum in sites:
+                p_nodes = p_sum.get("nodes", ())
+                pr_i, pv_i, pu_i, pbv_i, pbu_i = _eval_cg_flags_cfg(
+                    p_oi,
+                    p_nodes,
+                    p_sum.get("edges", ()),
+                    seed_node=p_node_id,
+                    seed_vec=(cur_m,) + (0,) * 15,
+                    target_node=len(p_nodes) + 1,
+                    block_on_cg_boundary=True,
+                    resolve_callee=_resolve_cg_flag_call_node,
+                )
+                if not pr_i:
+                    if pbu_i is not None:
+                        return 0, pbu_i
+                    all_post_mask |= pbv_i[0] if pbv_i[0] else cur_m
+                    continue
+                if pu_i is not None:
+                    return 0, pu_i
+                next_m = pv_i[0]
+                if (p_fk, next_m) not in visited_post:
+                    work_post.append((p_fk, next_m))
+                else:
+                    all_post_mask |= next_m
+        final_mask = (all_post_mask if all_post_mask else exit_mask) | stopped_mask
+        return (final_mask if final_mask else init_mask), None
+
+    def _resolve_cg_site_bg_for_reuse(
+        oi: int | None,
+        caller_nm: str | None,
+        site_pos: int | None,
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        """Return 4-BG offset transfer effect on paths through a reusing StartCgText site."""
+        if oi is None or not caller_nm:
+            return _CG_ALL_BG_UNTOUCHED
+        st_entry = _get_cg_state_entry(oi, caller_nm)
+        if st_entry is None:
+            return _CG_ALL_BG_UNTOUCHED
+        t_nodes = st_entry.get("nodes", ())
+        t_edges = st_entry.get("edges", ())
+        if explicit_site_nodes:
+            site_nids = [int(n) for n in explicit_site_nodes]
+        elif site_pos is not None:
+            site_nids = [
+                int(n)
+                for n in st_entry.get("site_nodes", {}).get(str(site_pos), ())
+            ]
+        else:
+            site_nids = []
+        if not site_nids or not t_nodes:
+            return _CG_ALL_BG_UNTOUCHED
+
+        # 1. Pre-site BG writes (0 -> snid), plus caller prefix if entry preserves through.
+        pre_state = _empty_bg_4
+        any_pre_reached = False
+        for snid in site_nids:
+            r_pre, st_pre, _ = _eval_bg_pos_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=0,
+                seed_state=_CG_ALL_BG_UNTOUCHED,
+                target_node=snid,
+                block_on_cg_boundary=False,
+                resolve_callee=_resolve_bg_call_node,
+            )
+            if r_pre:
+                any_pre_reached = True
+                pre_state = _merge_bg_state_4(pre_state, st_pre)
+        if not any_pre_reached:
+            pre_state = _CG_ALL_BG_UNTOUCHED
+        if any(p for _, p, _ in pre_state):
+            caller_fk = _fn_key(oi, caller_nm)
+            sites_pre = _cg_caller_sites.get(caller_fk, ())
+            if sites_pre:
+                caller_pre_acc = _empty_bg_4
+                visited_pre: set[tuple[int | None, str]] = {caller_fk}
+                q_pre: list[tuple[int | None, str]] = [caller_fk]
+                any_root_pre = False
+                while q_pre:
+                    cfk = q_pre.pop()
+                    csites = _cg_caller_sites.get(cfk, ())
+                    if cfk[0] is None or cfk in _font_addr_taken_fns or not csites:
+                        any_root_pre = True
+                    for p_oi, p_fk, p_nid, p_sum in csites:
+                        pr, pst, _ = _eval_bg_pos_cfg(
+                            p_oi,
+                            p_sum.get("nodes", ()),
+                            p_sum.get("edges", ()),
+                            seed_node=0,
+                            seed_state=_CG_ALL_BG_UNTOUCHED,
+                            target_node=p_nid,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_bg_call_node,
+                        )
+                        if not pr:
+                            continue
+                        caller_pre_acc = _merge_bg_state_4(caller_pre_acc, pst)
+                        if any(p for _, p, _ in pst) and p_fk not in visited_pre:
+                            visited_pre.add(p_fk)
+                            q_pre.append(p_fk)
+                if any_root_pre:
+                    caller_pre_acc = _merge_bg_state_4(caller_pre_acc, _CG_ALL_BG_UNTOUCHED)
+                if any(v or p or u is not None for v, p, u in caller_pre_acc):
+                    pre_state = _compose_bg_state_4(caller_pre_acc, pre_state)
+
+        # 2. Post-site BG writes (snid -> exit / boundary), plus caller continuations.
+        exit_state = _empty_bg_4
+        stopped_state = _empty_bg_4
+        any_exit = False
+        for snid in site_nids:
+            r_post, st_post, st_blk = _eval_bg_pos_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_state=pre_state,
+                target_node=len(t_nodes) + 1,
+                block_on_cg_boundary=True,
+                resolve_callee=_resolve_bg_call_node,
+            )
+            if not r_post:
+                stopped_state = _merge_bg_state_4(stopped_state, st_blk)
+            else:
+                any_exit = True
+                exit_state = _merge_bg_state_4(exit_state, st_post)
+        if not any_exit:
+            return stopped_state if any(v or p or u is not None for v, p, u in stopped_state) else pre_state
+
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post = _empty_bg_4
+        visited_post_b: set[
+            tuple[tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]]
+        ] = set()
+        work_post_b: list[
+            tuple[tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]]
+        ] = [(caller_fk, exit_state)]
+        while work_post_b:
+            cur_fk, cur_st = work_post_b.pop()
+            bk = (cur_fk, cur_st)
+            if bk in visited_post_b:
+                continue
+            visited_post_b.add(bk)
+            sites = _cg_caller_sites.get(cur_fk, ())
+            if cur_fk[0] is None or cur_fk in _font_addr_taken_fns or not sites:
+                all_post = _merge_bg_state_4(all_post, cur_st)
+            for p_oi, p_fk, p_nid, p_sum in sites:
+                p_nodes = p_sum.get("nodes", ())
+                pr_b, pst_b, pblk_b = _eval_bg_pos_cfg(
+                    p_oi,
+                    p_nodes,
+                    p_sum.get("edges", ()),
+                    seed_node=p_nid,
+                    seed_state=cur_st,
+                    target_node=len(p_nodes) + 1,
+                    block_on_cg_boundary=True,
+                    resolve_callee=_resolve_bg_call_node,
+                )
+                if not pr_b:
+                    all_post = _merge_bg_state_4(all_post, pblk_b)
+                    continue
+                if (p_fk, pst_b) not in visited_post_b:
+                    work_post_b.append((p_fk, pst_b))
+                else:
+                    all_post = _merge_bg_state_4(all_post, pst_b)
+        combined = _merge_bg_state_4(
+            all_post if any(v or p or u is not None for v, p, u in all_post) else exit_state,
+            stopped_state,
+        )
+        return combined if any(v or p or u is not None for v, p, u in combined) else pre_state
+
+    # Interprocedural & ProcCmd CG proc retained-geometry analysis (src/cgtext.c:610-628,
+    # 4936580916, 4957310385):
     # When gProcScr_CgTextMain is already active, StartCgText replaces proc->str while retaining
-    # the active proc's boxWidth and boxHeight (including initialized CgTextSt.texts choice slots).
-    # Geometry key: (width_px, box_height, auto_size, unresolved, site_oi, site_fn, site_pos, const_tid, in_loop)
+    # the active proc's already-adjusted proc->x, boxWidth, boxHeight, flags BG, and bgoffset.
+    # Geometry key:
+    #   (width_px, box_height, auto_size, unresolved,
+    #    adj_x, box_width, flag_idx, bg_off_x, yield_frames, raw_x,
+    #    site_oi, site_fn, site_pos, const_tid, in_loop)
     _cg_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
     for oi, obs in enumerate(observations):
         for fn_nm, csum in obs.get("func_cg_summaries", {}).items():
@@ -23297,51 +25296,185 @@ def extract_renderer_observations(
                 continue
             _cg_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, csum))
 
-    def _cg_geom_key(
-        oi: int, fn_nm: str, g: Mapping[str, Any]
-    ) -> tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]:
-        return (
-            g.get("width_px"),
-            g.get("box_height"),
-            bool(g.get("auto_size", False)),
-            g.get("unresolved"),
+    CgGeomKey = tuple[
+        int | None,
+        int | None,
+        bool,
+        str | None,
+        int | None,
+        int | None,
+        int | None,
+        int | None,
+        int,
+        int | None,
+        int,
+        str,
+        int,
+        int | None,
+        bool,
+    ]
+
+    def _cg_expand_fresh_geoms(
+        oi: int,
+        fn_nm: str,
+        g: Mapping[str, Any],
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> set[CgGeomKey]:
+        site_pos = int(g.get("site_pos", -1))
+        const_tid = g.get("const_tid")
+        in_loop = bool(g.get("in_loop", False) or g.get("loop_self", False))
+        spec = g.get("spec")
+        if spec is None:
+            return {
+                (
+                    g.get("width_px"),
+                    g.get("box_height"),
+                    bool(g.get("auto_size", False)),
+                    g.get("unresolved"),
+                    None,
+                    None,
+                    None,
+                    0,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        box_h = spec.get("box_height")
+        auto_s = bool(spec.get("auto_size", False))
+        raw_u = spec.get("unresolved")
+        if raw_u is not None:
+            return {
+                (
+                    None,
+                    box_h,
+                    auto_s,
+                    str(raw_u),
+                    None,
+                    None,
+                    None,
+                    None,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        init_fl = spec.get("init_flags") or [_pack_cg_flags(_CG_INIT_DEFAULT_FLAGS)]
+        init_mask = 0
+        for fi in init_fl:
+            init_mask |= 1 << int(fi)
+        flags_mask, flags_u = _resolve_cg_site_post_flags(
             oi,
             fn_nm,
-            int(g.get("site_pos", -1)),
-            g.get("const_tid"),
-            bool(g.get("in_loop", False) or g.get("loop_self", False)),
+            site_pos if site_pos >= 0 else None,
+            init_mask,
+            None,
+            explicit_site_nodes=explicit_site_nodes,
         )
+        if flags_u is not None or not flags_mask:
+            return {
+                (
+                    None,
+                    box_h,
+                    auto_s,
+                    flags_u or "<unresolved CG flags>",
+                    None,
+                    None,
+                    None,
+                    None,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        out_geoms: set[CgGeomKey] = set()
+        x_vals = spec.get("x_vals") or ()
+        fixed_ws = spec.get("fixed_widths") or ()
+        for f_idx in range(16):
+            if not (flags_mask & (1 << f_idx)):
+                continue
+            flags = _unpack_cg_flags(f_idx)
+            for x_u8 in x_vals:
+                x_b = int(x_u8) & 0xFF
+                for w in fixed_ws:
+                    adj_x = _cg_adjusted_tile_x(x_b, w, flags)
+                    w_px = _cg_fixed_viewport_for_adj_x(adj_x, w, 0)
+                    out_geoms.add((
+                        w_px,
+                        box_h,
+                        False,
+                        None,
+                        adj_x,
+                        w,
+                        f_idx,
+                        0,
+                        0,
+                        x_b,
+                        oi,
+                        fn_nm,
+                        site_pos,
+                        const_tid,
+                        in_loop,
+                    ))
+                if auto_s:
+                    w_px = _cg_auto_viewport(x_b, flags, 0)
+                    out_geoms.add((
+                        w_px,
+                        box_h,
+                        True,
+                        None,
+                        x_b,
+                        None,
+                        f_idx,
+                        0,
+                        0,
+                        x_b,
+                        oi,
+                        fn_nm,
+                        site_pos,
+                        const_tid,
+                        in_loop,
+                    ))
+        return out_geoms
 
     # Bottom-up fixed point: compute functions that unconditionally end CG proc (`fn_must_end_cg`)
     # and CG geometries a function may leave active on exit (`fn_exit_cg_geoms`).
     fn_must_end_cg: set[tuple[int | None, str]] = {(None, "EndCgText")}
-    fn_exit_cg_geoms: dict[
-        tuple[int | None, str],
-        set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
-    ] = {}
+    fn_exit_cg_geoms: dict[tuple[int | None, str], set[CgGeomKey]] = {}
     if (None, "EventText_StartCgTextMsg") not in _cg_summaries:
         fn_exit_cg_geoms[(None, "EventText_StartCgTextMsg")] = {
-            (160, 4, False, None, -1, "EventText_StartCgTextMsg", -1, None, False)
+            (160, 4, False, None, 5, 20, 0, 0, 0, 3, -1, "EventText_StartCgTextMsg", -1, None, False)
         }
 
     def _cg_ctx_geoms(
         oi: int,
         caller_nm: str,
         ctx: Mapping[str, Any],
-        entry_geoms: set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
-    ) -> set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]]:
+        entry_geoms: set[CgGeomKey],
+    ) -> set[CgGeomKey]:
         eff_dom_end = -1
         for c_pos, c_nm in ctx.get("dom_pre_callees", ()):
             if _fn_key(oi, c_nm) in fn_must_end_cg:
                 eff_dom_end = max(eff_dom_end, int(c_pos))
         eff_inherits = bool(ctx.get("inherits_entry", True)) and (eff_dom_end == -1)
-        out: set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]] = (
-            set(entry_geoms) if eff_inherits else set()
-        )
+        out: set[CgGeomKey] = set(entry_geoms) if eff_inherits else set()
         for g in ctx.get("local_prev_geoms", ()):
             if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
                 continue
-            out.add(_cg_geom_key(oi, caller_nm, g))
+            out |= _cg_expand_fresh_geoms(oi, caller_nm, g)
         for c_pos, c_nm in ctx.get("pre_callees", ()):
             if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
                 continue
@@ -23366,7 +25499,7 @@ def extract_renderer_observations(
                 for g in csum.get("exit_local_starts", ()):
                     if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
                         continue
-                    cur_geoms.add(_cg_geom_key(oi, fn_nm, g))
+                    cur_geoms |= _cg_expand_fresh_geoms(oi, fn_nm, g)
                     entry_has_after = True
                 for c_pos, c_nm in csum.get("exit_pre_callees", ()):
                     if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
@@ -23400,28 +25533,7 @@ def extract_renderer_observations(
             return True
         return False
 
-    # Collect non-overridden ProcCmd scripts and function reachability sets.
-    live_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
-    proc_script_by_key: dict[tuple[int | None, str], int] = {}
-    all_proc_script_fns: set[tuple[int | None, str]] = set()
-    for oi, obs in enumerate(observations):
-        for pscr in obs.get("cg_proc_scripts", ()):
-            p_sym = str(pscr["symbol"])
-            p_bind = str(pscr.get("binding", "global"))
-            if p_bind == "weak":
-                p_win = elf.elf_sym_winner.get(p_sym)
-                if p_win is not None and p_win[0] != oi:
-                    continue
-            p_ops = pscr.get("ops", ())
-            p_idx = len(live_proc_scripts)
-            live_proc_scripts.append((oi, p_sym, p_bind, p_ops))
-            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
-            proc_script_by_key[p_key] = p_idx
-            for op in p_ops:
-                if op and op[0] == "call" and len(op) >= 4:
-                    op_fk = (oi, op[2]) if (op[3] or op[2] in _local_only_fns.get(oi, ())) else (None, op[2])
-                    all_proc_script_fns.add(op_fk)
-
+    # Function reachability sets (using `live_proc_scripts` / `all_proc_script_fns` built above).
     all_called_fns: set[tuple[int | None, str]] = set()
     all_nonproc_reloc_fns: set[tuple[int | None, str]] = set()
     for fk_c, c_entries in _cg_summaries.items():
@@ -23455,19 +25567,169 @@ def extract_renderer_observations(
             and fk not in all_nonproc_reloc_fns
         )
 
-    global_escaped_cg_geoms: set[
-        tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
-    ] = set()
+    def _cg_with_yield_frames(geoms: Iterable[CgGeomKey], delta: int) -> set[CgGeomKey]:
+        out: set[CgGeomKey] = set()
+        for g in geoms:
+            nyf = 0 if delta == 0 else min(2, g[8] + delta)
+            if nyf == g[8]:
+                out.add(g)
+            else:
+                out.add((*g[:8], nyf, *g[9:]))
+        return out
+
+    def _cg_reset_yield_frames(geoms: Iterable[CgGeomKey]) -> set[CgGeomKey]:
+        return {g if g[8] == 0 else (*g[:8], 0, *g[9:]) for g in geoms}
+
+    # Site-level tightenings when a later ProcCmd callback mutates BG scroll or flags while active.
+    active_cg_site_tightenings: dict[tuple[int, str, int], tuple[int | None, str | None]] = {}
+
+    def _record_active_cg_tightening(
+        site_oi: int, site_fn: str, site_pos: int, w_px: int | None, unres: str | None
+    ) -> None:
+        if site_oi < 0 or site_pos < 0:
+            return
+        sk = (site_oi, site_fn, site_pos)
+        prev_w, prev_u = active_cg_site_tightenings.get(sk, (None, None))
+        new_w = prev_w
+        if w_px is not None:
+            new_w = w_px if prev_w is None else min(prev_w, w_px)
+        new_u = prev_u or unres
+        active_cg_site_tightenings[sk] = (new_w, new_u)
+
+    def _cg_propagate_active_through_callback(
+        cfk: tuple[int | None, str], active_geoms: Iterable[CgGeomKey]
+    ) -> set[CgGeomKey]:
+        """Apply a ProcCmd callback's flag/BG-scroll effects to already-active CG procs."""
+        f_tbl, f_u = _cg_flag_exit_effect.get(cfk, (_CG_FLAGS_ID_TABLE, None))
+        bg_eff = _bg_exit_effect.get(cfk, _CG_ALL_BG_UNTOUCHED)
+        is_flag_id = f_u is None and f_tbl == _CG_FLAGS_ID_TABLE
+        is_bg_id = bg_eff == _CG_ALL_BG_UNTOUCHED
+        if is_flag_id and is_bg_id:
+            return set(active_geoms)
+        out: set[CgGeomKey] = set()
+        for g in active_geoms:
+            (
+                g_w, g_h, g_auto, g_unres,
+                g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                g_oi, g_fn, g_pos, g_ctid, g_loop,
+            ) = g
+            if g_unres is not None or g_fidx is None:
+                out.add(g)
+                continue
+            # Pre-init path (yield_frames in {0, 1}): CgText_Init has not yet run (yf==0) or
+            # may not yet have run (yf==1), so flag mutations change CgText_AdjustBoxPosition
+            # while CgText_Init still zeroes bgoffset[new_bg].x to 0.
+            if g_yf in (0, 1) and not is_flag_id:
+                if f_u is not None:
+                    _record_active_cg_tightening(g_oi, g_fn, g_pos, None, f_u)
+                    out.add((
+                        None, g_h, g_auto, f_u,
+                        g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+                else:
+                    pre_mask = f_tbl[g_fidx] or (1 << g_fidx)
+                    for nfidx in range(16):
+                        if not (pre_mask & (1 << nfidx)):
+                            continue
+                        nflags = _unpack_cg_flags(nfidx)
+                        if not g_auto and g_raw_x is not None and g_box_w is not None:
+                            nadj = _cg_adjusted_tile_x(g_raw_x, g_box_w, nflags)
+                            nw = _cg_fixed_viewport_for_adj_x(nadj, g_box_w, 0)
+                        elif g_auto and g_raw_x is not None:
+                            nadj = g_raw_x
+                            nw = _cg_auto_viewport(g_raw_x, nflags, 0)
+                        else:
+                            nadj = g_adj_x
+                            nw = g_w
+                        if nw is not None and (g_w is None or nw < g_w):
+                            _record_active_cg_tightening(g_oi, g_fn, g_pos, nw, None)
+                        out.add((
+                            nw, g_h, g_auto, None,
+                            nadj, g_box_w, nfidx, 0, g_yf, g_raw_x,
+                            g_oi, g_fn, g_pos, g_ctid, g_loop,
+                        ))
+            elif g_yf == 0:
+                out.add(g)
+            if g_yf == 0:
+                continue
+            # Post-init path (yield_frames >= 1): CgText_AdjustBoxPosition already ran;
+            # flag updates switch BG layer and BG_SetPosition shifts bgoffset[bg].x.
+            old_bg = (g_fidx >> 2) & 0x3
+            if f_u is not None:
+                _record_active_cg_tightening(g_oi, g_fn, g_pos, None, f_u)
+                out.add((
+                    None, g_h, g_auto, f_u,
+                    g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                    g_oi, g_fn, g_pos, g_ctid, g_loop,
+                ))
+                continue
+            new_fmask = f_tbl[g_fidx]
+            new_bgs = {((fi >> 2) & 0x3) for fi in range(16) if new_fmask & (1 << fi)}
+            if not new_bgs:
+                new_bgs = {old_bg}
+            for nbg in new_bgs:
+                bv, bp, bu = bg_eff[nbg]
+                if bu is not None:
+                    _record_active_cg_tightening(g_oi, g_fn, g_pos, None, bu)
+                    out.add((
+                        None, g_h, g_auto, bu,
+                        g_adj_x, g_box_w, (g_fidx & 0x3) | (nbg << 2), None, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+                    continue
+                if nbg == old_bg:
+                    offs = set(bv)
+                    if bp and g_bgoff is not None:
+                        offs.add(g_bgoff)
+                    if not offs and g_bgoff is not None:
+                        offs.add(g_bgoff)
+                else:
+                    if bp or not bv:
+                        u_sw = (
+                            f"active CG proc switched from BG_{old_bg} to BG_{nbg} "
+                            "without proving BG_SetPosition"
+                        )
+                        _record_active_cg_tightening(g_oi, g_fn, g_pos, None, u_sw)
+                        out.add((
+                            None, g_h, g_auto, u_sw,
+                            g_adj_x, g_box_w, (g_fidx & 0x3) | (nbg << 2), None, g_yf, g_raw_x,
+                            g_oi, g_fn, g_pos, g_ctid, g_loop,
+                        ))
+                        continue
+                    offs = set(bv)
+                if g_yf == 1 and nbg == old_bg and g_bgoff is not None:
+                    offs.add(g_bgoff)
+                nfidx = (g_fidx & 0x3) | (nbg << 2)
+                for off_x in offs:
+                    if not g_auto and g_adj_x is not None and g_box_w is not None:
+                        nw = _cg_fixed_viewport_for_adj_x(g_adj_x, g_box_w, off_x)
+                    elif g_auto and g_adj_x is not None:
+                        nw = _cg_auto_viewport(g_adj_x, _unpack_cg_flags(nfidx), off_x)
+                    else:
+                        nw = g_w
+                    if nw is not None and (g_w is None or nw < g_w):
+                        _record_active_cg_tightening(g_oi, g_fn, g_pos, nw, None)
+                    out.add((
+                        nw, g_h, g_auto, None,
+                        g_adj_x, g_box_w, nfidx, off_x, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+        return out
+
+    global_escaped_cg_geoms: set[CgGeomKey] = set()
     for fk, ex_geoms in fn_exit_cg_geoms.items():
         if not ex_geoms or fk not in _cg_summaries or _is_dead_cg_fn(fk) or _is_proccmd_only_cg_fn(fk):
             continue
+        # EventText_StartCgTextMsg is a primitive whose callers supply concrete flags at each
+        # call site (e.g. Event1B_TEXTSHOW passes zeroFlag=0); only escape its parameterized body
+        # if its address is taken as an indirect callback.
+        if fk == (None, "EventText_StartCgTextMsg") and fk not in all_nonproc_reloc_fns:
+            continue
         if fk[0] is None or fk not in all_called_fns or fk in all_nonproc_reloc_fns:
-            global_escaped_cg_geoms |= ex_geoms
+            global_escaped_cg_geoms |= _cg_reset_yield_frames(ex_geoms)
 
-    fn_entry_cg_geoms: dict[
-        tuple[int | None, str],
-        set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
-    ] = {}
+    fn_entry_cg_geoms: dict[tuple[int | None, str], set[CgGeomKey]] = {}
 
     # Top-down + ProcCmd dataflow fixed point until global_escaped_cg_geoms & fn_entry_cg_geoms stabilize.
     _cg_td_fp = True
@@ -23486,16 +25748,18 @@ def extract_renderer_observations(
 
         # Forward dataflow over every live ProcCmd script (respecting PROC_WHILE(CgTextExists),
         # PROC_WHILE_EXISTS/PROC_END_EACH(gProcScr_CgTextMain), PROC_REPEAT, PROC_GOTO/JUMP,
-        # and callback-initiated Proc_Goto skipping wait_cg).
+        # PROC_SLEEP/PROC_YIELD frame boundaries, BG/flag mutations while active, and
+        # callback-initiated Proc_Goto skipping wait_cg).
         if live_proc_scripts:
-            scr_in: list[
-                list[set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]]]
-            ] = [
+            scr_local_in: list[list[set[CgGeomKey]]] = [
+                [set() for _ in p_ops] for _oi, _psym, _pbind, p_ops in live_proc_scripts
+            ]
+            scr_esc_in: list[list[set[CgGeomKey]]] = [
                 [set() for _ in p_ops] for _oi, _psym, _pbind, p_ops in live_proc_scripts
             ]
             for s_idx, (_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
                 if p_ops and global_escaped_cg_geoms:
-                    scr_in[s_idx][0] |= global_escaped_cg_geoms
+                    scr_esc_in[s_idx][0] |= global_escaped_cg_geoms
             scr_labels: list[dict[int, list[int]]] = []
             for _oi, _psym, _pbind, p_ops in live_proc_scripts:
                 lmap: dict[int, list[int]] = {}
@@ -23507,51 +25771,85 @@ def extract_renderer_observations(
             while _ps_fp:
                 _ps_fp = False
                 for s_idx, (s_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
-                    s_in = scr_in[s_idx]
+                    s_loc = scr_local_in[s_idx]
+                    s_esc = scr_esc_in[s_idx]
                     lmap = scr_labels[s_idx]
                     n_ops = len(p_ops)
                     for idx_op, op in enumerate(p_ops):
                         if not op:
                             continue
-                        cur_g = s_in[idx_op]
+                        cur_loc = s_loc[idx_op]
+                        cur_esc = s_esc[idx_op]
+                        cur_g = cur_loc | cur_esc
                         kind = op[0]
                         if kind == "end":
-                            if cur_g and not cur_g.issubset(global_escaped_cg_geoms):
-                                global_escaped_cg_geoms |= cur_g
+                            esc_g = _cg_reset_yield_frames(cur_loc)
+                            if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= esc_g
                                 _cg_td_fp = True
                         elif kind == "wait_cg":
                             pass  # Clears active CG proc: out = set()
                         elif kind == "yield":
-                            if cur_g and not cur_g.issubset(global_escaped_cg_geoms):
-                                global_escaped_cg_geoms |= cur_g
+                            esc_g = _cg_reset_yield_frames(cur_loc)
+                            if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= esc_g
                                 _cg_td_fp = True
-                            if idx_op + 1 < n_ops and cur_g and not cur_g.issubset(s_in[idx_op + 1]):
-                                s_in[idx_op + 1] |= cur_g
-                                _ps_fp = True
+                            y_frames = max(1, int(op[1])) if len(op) > 1 else 1
+                            if idx_op + 1 < n_ops:
+                                adv_loc = _cg_with_yield_frames(cur_loc, y_frames)
+                                adv_esc = _cg_with_yield_frames(cur_esc, y_frames)
+                                if adv_loc and not adv_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= adv_loc
+                                    _ps_fp = True
+                                if adv_esc and not adv_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= adv_esc
+                                    _ps_fp = True
+                        elif kind == "may_yield":
+                            if idx_op + 1 < n_ops:
+                                if cur_loc and not cur_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= cur_loc
+                                    _ps_fp = True
+                                if cur_esc and not cur_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= cur_esc
+                                    _ps_fp = True
                         elif kind == "label":
-                            if idx_op + 1 < n_ops and not cur_g.issubset(s_in[idx_op + 1]):
-                                s_in[idx_op + 1] |= cur_g
-                                _ps_fp = True
+                            if idx_op + 1 < n_ops:
+                                if cur_loc and not cur_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= cur_loc
+                                    _ps_fp = True
+                                if cur_esc and not cur_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= cur_esc
+                                    _ps_fp = True
                         elif kind == "goto":
                             tgts = lmap.get(int(op[1]), ())
                             if tgts:
                                 for ti in tgts:
-                                    if not cur_g.issubset(s_in[ti]):
-                                        s_in[ti] |= cur_g
+                                    if cur_loc and not cur_loc.issubset(s_loc[ti]):
+                                        s_loc[ti] |= cur_loc
                                         _ps_fp = True
-                            elif cur_g and not cur_g.issubset(global_escaped_cg_geoms):
-                                global_escaped_cg_geoms |= cur_g
-                                _cg_td_fp = True
+                                    if cur_esc and not cur_esc.issubset(s_esc[ti]):
+                                        s_esc[ti] |= cur_esc
+                                        _ps_fp = True
+                            else:
+                                esc_g = _cg_reset_yield_frames(cur_loc)
+                                if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_g
+                                    _cg_td_fp = True
                         elif kind == "jump":
                             jk = (s_oi, op[1]) if op[2] else (None, op[1])
                             j_idx = proc_script_by_key.get(jk)
                             if j_idx is not None and live_proc_scripts[j_idx][3]:
-                                if not cur_g.issubset(scr_in[j_idx][0]):
-                                    scr_in[j_idx][0] |= cur_g
+                                if cur_loc and not cur_loc.issubset(scr_local_in[j_idx][0]):
+                                    scr_local_in[j_idx][0] |= cur_loc
                                     _ps_fp = True
-                            elif cur_g and not cur_g.issubset(global_escaped_cg_geoms):
-                                global_escaped_cg_geoms |= cur_g
-                                _cg_td_fp = True
+                                if cur_esc and not cur_esc.issubset(scr_esc_in[j_idx][0]):
+                                    scr_esc_in[j_idx][0] |= cur_esc
+                                    _ps_fp = True
+                            else:
+                                esc_g = _cg_reset_yield_frames(cur_loc)
+                                if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_g
+                                    _cg_td_fp = True
                         elif kind == "call":
                             c_opcode, c_fn, c_is_loc = int(op[1]), str(op[2]), bool(op[3])
                             cfk = (
@@ -23565,38 +25863,60 @@ def extract_renderer_observations(
                                     c_ent |= cur_g
                                     _cg_td_fp = True
                             if cfk in fn_must_end_cg:
-                                out_g: set[
-                                    tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
-                                ] = set()
+                                out_loc: set[CgGeomKey] = set()
+                                out_esc: set[CgGeomKey] = set()
                             elif not _fn_cg_exit_inherits_entry(cfk):
-                                out_g = set(fn_exit_cg_geoms.get(cfk, set()))
+                                out_loc = set(fn_exit_cg_geoms.get(cfk, set()))
+                                out_esc = set()
                             else:
-                                out_g = cur_g | fn_exit_cg_geoms.get(cfk, set())
-                            if c_opcode == 0x03 and out_g:  # PROC_REPEAT loops on itself
-                                if not out_g.issubset(s_in[idx_op]):
-                                    s_in[idx_op] |= out_g
-                                    _ps_fp = True
+                                # Only propagate flag/BG-scroll callbacks onto CG procs originated
+                                # by this ProcCmd script, not unrelated global_escaped_cg_geoms
+                                # passing passively through non-CG ProcCmd scripts.
+                                prop_loc = (
+                                    _cg_propagate_active_through_callback(cfk, cur_loc)
+                                    if cur_loc
+                                    else set()
+                                )
+                                out_loc = prop_loc | fn_exit_cg_geoms.get(cfk, set())
+                                out_esc = set(cur_esc)
+                            if c_opcode == 0x03:  # PROC_REPEAT loops on itself (1 frame/tick)
+                                if out_loc:
+                                    rep_loc = _cg_with_yield_frames(out_loc, 1)
+                                    if not rep_loc.issubset(s_loc[idx_op]):
+                                        s_loc[idx_op] |= rep_loc
+                                        _ps_fp = True
+                                if out_esc:
+                                    rep_esc = _cg_with_yield_frames(out_esc, 1)
+                                    if not rep_esc.issubset(s_esc[idx_op]):
+                                        s_esc[idx_op] |= rep_esc
+                                        _ps_fp = True
                             # If callback calls Proc_Goto/Proc_GotoScript while CG proc can be active,
                             # it may bypass a following PROC_WHILE(CgTextExists).
                             for g_oi, g_csum in _cg_summaries.get(cfk, ()):
                                 for gctx in g_csum.get("goto_contexts", ()):
-                                    g_geoms = _cg_ctx_geoms(g_oi, c_fn, gctx, cur_g)
+                                    g_geoms = _cg_ctx_geoms(g_oi, c_fn, gctx, cur_loc)
                                     if g_geoms:
                                         for l_indices in lmap.values():
                                             for li in l_indices:
-                                                if not g_geoms.issubset(s_in[li]):
-                                                    s_in[li] |= g_geoms
+                                                if not g_geoms.issubset(s_loc[li]):
+                                                    s_loc[li] |= g_geoms
                                                     _ps_fp = True
-                                        if not g_geoms.issubset(global_escaped_cg_geoms):
-                                            global_escaped_cg_geoms |= g_geoms
+                                        esc_gg = _cg_reset_yield_frames(g_geoms)
+                                        if not esc_gg.issubset(global_escaped_cg_geoms):
+                                            global_escaped_cg_geoms |= esc_gg
                                             _cg_td_fp = True
                             if idx_op + 1 < n_ops:
-                                if out_g and not out_g.issubset(s_in[idx_op + 1]):
-                                    s_in[idx_op + 1] |= out_g
+                                if out_loc and not out_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= out_loc
                                     _ps_fp = True
-                            elif out_g and not out_g.issubset(global_escaped_cg_geoms):
-                                global_escaped_cg_geoms |= out_g
-                                _cg_td_fp = True
+                                if out_esc and not out_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= out_esc
+                                    _ps_fp = True
+                            else:
+                                esc_og = _cg_reset_yield_frames(out_loc)
+                                if esc_og and not esc_og.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_og
+                                    _cg_td_fp = True
 
         # Propagate top-down along C call edges.
         for fk, entries in _cg_summaries.items():
@@ -23618,18 +25938,33 @@ def extract_renderer_observations(
         tid: int,
         src: str,
         fn: str,
-        prev_geoms: Iterable[
-            tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
-        ],
+        prev_geoms: Iterable[CgGeomKey],
         *,
         cur_site_key: tuple[int | None, str | None, int | None] = (None, None, None),
         cur_in_loop: bool = False,
+        cur_site_nodes: Sequence[int] | None = None,
+        cur_spec: Mapping[str, Any] | None = None,
     ) -> None:
+        cur_oi, cur_caller, cur_pos = cur_site_key
+        reuse_bg_eff: tuple[tuple[frozenset[int], bool, str | None], ...] | None = None
+        if cur_oi is not None and cur_caller:
+            reuse_bg_eff = _resolve_cg_site_bg_for_reuse(
+                cur_oi,
+                cur_caller,
+                cur_pos,
+                explicit_site_nodes=cur_site_nodes,
+            )
         for (
             p_w,
             p_h,
             p_auto,
             p_unres,
+            p_adj_x,
+            p_box_w,
+            p_fidx,
+            p_bgoff,
+            _p_yf,
+            _p_raw_x,
             p_oi,
             p_fn,
             p_pos,
@@ -23658,9 +25993,79 @@ def extract_renderer_observations(
                     f"{src}: {fn} target 0x{tid:04X} may reuse an active auto-sized CG proc "
                     f"(from {p_fn}) without establishing that the previous CG proc ended"
                 )
-            if isinstance(p_w, int) and p_w > 0:
+            eff_widths: list[int] = []
+            if (
+                p_adj_x is not None
+                and p_box_w is not None
+                and p_fidx is not None
+                and cur_oi is not None
+                and cur_caller
+            ):
+                p_bg = (p_fidx >> 2) & 0x3
+                # On reuse, StartCgText does not reset gCgTextSt.flags, whereas
+                # EventText_StartCgTextMsg always calls SetCgTextFlags(flags) after StartCgText.
+                if fn == "EventText_StartCgTextMsg":
+                    ev_init_fl = (cur_spec or {}).get("init_flags") or [0]
+                    ev_init_u = (
+                        (cur_spec or {}).get("unresolved")
+                        if not (cur_spec or {}).get("init_flags")
+                        else None
+                    )
+                    seed_m = 0
+                    for fi in ev_init_fl:
+                        seed_m |= 1 << int(fi)
+                    rf_mask, rf_u = _resolve_cg_site_post_flags(
+                        cur_oi,
+                        cur_caller,
+                        cur_pos,
+                        seed_m,
+                        ev_init_u,
+                        explicit_site_nodes=cur_site_nodes,
+                    )
+                else:
+                    rf_mask, rf_u = _resolve_cg_site_post_flags(
+                        cur_oi,
+                        cur_caller,
+                        cur_pos,
+                        1 << p_fidx,
+                        None,
+                        explicit_site_nodes=cur_site_nodes,
+                    )
+                if rf_u is not None or not rf_mask:
+                    raise CompiledInputError(
+                        f"{src}: {fn} target 0x{tid:04X} reuses active CG proc with "
+                        f"unresolved flags ({rf_u or '<empty>'})"
+                    )
+                reused_bgs = {((fi >> 2) & 0x3) for fi in range(16) if rf_mask & (1 << fi)}
+                bg_eff_use = reuse_bg_eff if reuse_bg_eff is not None else _CG_ALL_BG_UNTOUCHED
+                for nbg in reused_bgs:
+                    bv, bp, bu = bg_eff_use[nbg]
+                    if bu is not None:
+                        raise CompiledInputError(
+                            f"{src}: {fn} target 0x{tid:04X} reuses active CG proc with "
+                            f"unresolved BG scroll offset ({bu})"
+                        )
+                    if nbg == p_bg:
+                        offs = set(bv)
+                        if bp and p_bgoff is not None:
+                            offs.add(p_bgoff)
+                        if not offs and p_bgoff is not None:
+                            offs.add(p_bgoff)
+                    else:
+                        if bp or not bv:
+                            raise CompiledInputError(
+                                f"{src}: {fn} target 0x{tid:04X} reuses active CG proc and "
+                                f"switches BG_{p_bg} -> BG_{nbg} without proving BG_SetPosition"
+                            )
+                        offs = set(bv)
+                    for off_x in offs:
+                        eff_widths.append(_cg_fixed_viewport_for_adj_x(p_adj_x, p_box_w, off_x))
+            elif isinstance(p_w, int) and p_w >= 0:
+                eff_widths.append(p_w)
+
+            for ew in eff_widths:
                 prev_w = direct_cg_widths.get(tid)
-                direct_cg_widths[tid] = p_w if prev_w is None else min(prev_w, p_w)
+                direct_cg_widths[tid] = ew if prev_w is None else min(prev_w, ew)
             if isinstance(p_h, int) and p_h >= 0:
                 prev_h = direct_cg_heights.get(tid)
                 direct_cg_heights[tid] = p_h if prev_h is None else min(prev_h, p_h)
@@ -23674,39 +26079,6 @@ def extract_renderer_observations(
     #      callee effects after StartBoxDialogue* (or before StartBoxDialogueDrawText) and
     #      caller effects around wrappers before choosing row capacity, failing closed on
     #      any unresolved/invalid config or unproven indirect/external helper.
-    _box_unit_local_fns: dict[int, set[str]] = {}
-    _box_unit_global_fns: dict[int, set[str]] = {}
-    _box_global_fn_def_units: dict[str, list[int]] = {}
-    _box_defined_fns: set[tuple[int | None, str]] = set()
-    _box_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
-    for _oi_b, _obs_b in enumerate(observations):
-        _loc_b = set(_obs_b.get("local_defined_functions", ()))
-        _glob_b = {
-            _fn_b
-            for _fn_b in _obs_b.get("global_defined_functions", ())
-            if not elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b)
-        }
-        _box_unit_local_fns[_oi_b] = _loc_b
-        _box_unit_global_fns[_oi_b] = _glob_b
-        for _fn_b in _loc_b:
-            _box_defined_fns.add((_oi_b, _fn_b))
-        for _fn_b in _glob_b:
-            _box_defined_fns.add((None, _fn_b))
-            _box_global_fn_def_units.setdefault(_fn_b, []).append(_oi_b)
-        for _fn_b, _bsum in _obs_b.get("func_box_config_summaries", {}).items():
-            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b):
-                continue
-            _fk_b = _fn_key(_oi_b, _fn_b)
-            _box_defined_fns.add(_fk_b)
-            _box_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
-
-    _box_resolved_global_fnptrs, _box_expand_fnptr_refs = _build_program_fnptr_resolver(
-        observations,
-        elf,
-        _box_unit_local_fns,
-        _box_unit_global_fns,
-        _box_global_fn_def_units,
-    )
 
     _BOX_PRIMITIVE_FNPTR_EFFECTS: Mapping[
         tuple[int | None, str],
@@ -24469,26 +26841,6 @@ def extract_renderer_observations(
                 helpbox_max_lines[tid] = rows if prev_rows is None else min(prev_rows, rows)
         elif family == "cg":
             direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-            if viewport_unresolved:
-                raise CompiledInputError(
-                    f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
-                    f"expression {viewport_unresolved!r}"
-                )
-            if isinstance(viewport_px, int) and viewport_px > 0:
-                prev = direct_cg_widths.get(tid)
-                direct_cg_widths[tid] = (
-                    viewport_px if prev is None else min(prev, viewport_px)
-                )
-            if cg_auto_size:
-                direct_cg_auto_size.add(tid)
-            eff_cg_h = cg_box_height
-            if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
-                eff_cg_h = 4
-            if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
-                prev_h = direct_cg_heights.get(tid)
-                direct_cg_heights[tid] = (
-                    eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
-                )
             if cg_context is not None and obs_idx is not None and caller:
                 c_fk_cg = _fn_key(obs_idx, caller)
                 prev_cg = _cg_ctx_geoms(
@@ -24497,14 +26849,110 @@ def extract_renderer_observations(
                     cg_context,
                     fn_entry_cg_geoms.get(c_fk_cg, set()),
                 )
+                cur_spec = cg_context.get("spec")
+                cur_sn = cg_context.get("site_nodes")
+                cur_pos = cg_context.get("site_pos")
+                reuse_only = (
+                    bool(cg_context.get("reuse_only_guarded", False))
+                    and bool(prev_cg)
+                    and all(int(pg[8]) >= 2 for pg in prev_cg)
+                )
+                if not reuse_only:
+                    if cur_spec is not None:
+                        fresh_geoms = _cg_expand_fresh_geoms(
+                            obs_idx,
+                            caller,
+                            {
+                                "spec": cur_spec,
+                                "site_pos": cur_pos if cur_pos is not None else -1,
+                                "in_loop": bool(cg_context.get("in_loop", False)),
+                            },
+                            explicit_site_nodes=cur_sn,
+                        )
+                        for fg in fresh_geoms:
+                            fg_w, fg_h, fg_auto, fg_u = fg[0], fg[1], fg[2], fg[3]
+                            if fg_u:
+                                raise CompiledInputError(
+                                    f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                                    f"expression {fg_u!r}"
+                                )
+                            if isinstance(fg_w, int) and fg_w >= 0:
+                                prev = direct_cg_widths.get(tid)
+                                direct_cg_widths[tid] = fg_w if prev is None else min(prev, fg_w)
+                            if fg_auto:
+                                direct_cg_auto_size.add(tid)
+                            eff_cg_h = fg_h
+                            if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                                eff_cg_h = 4
+                            if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                                prev_h = direct_cg_heights.get(tid)
+                                direct_cg_heights[tid] = (
+                                    eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
+                                )
+                    else:
+                        if viewport_unresolved:
+                            raise CompiledInputError(
+                                f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                                f"expression {viewport_unresolved!r}"
+                            )
+                        if isinstance(viewport_px, int) and viewport_px >= 0:
+                            prev = direct_cg_widths.get(tid)
+                            direct_cg_widths[tid] = (
+                                viewport_px if prev is None else min(prev, viewport_px)
+                            )
+                        if cg_auto_size:
+                            direct_cg_auto_size.add(tid)
+                        eff_cg_h = cg_box_height
+                        if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                            eff_cg_h = 4
+                        if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                            prev_h = direct_cg_heights.get(tid)
+                            direct_cg_heights[tid] = (
+                                eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
+                            )
+                if cur_pos is not None:
+                    t_w, t_u = active_cg_site_tightenings.get(
+                        (obs_idx, caller, int(cur_pos)), (None, None)
+                    )
+                    if t_u is not None:
+                        raise CompiledInputError(
+                            f"{src}: {fn} target 0x{tid:04X} active CG viewport invalidated "
+                            f"by later callback ({t_u})"
+                        )
+                    if isinstance(t_w, int) and t_w >= 0:
+                        prev = direct_cg_widths.get(tid)
+                        direct_cg_widths[tid] = t_w if prev is None else min(prev, t_w)
                 if prev_cg:
                     _apply_retained_cg_geoms(
                         tid,
                         src,
                         fn,
                         prev_cg,
-                        cur_site_key=(obs_idx, caller, cg_context.get("site_pos")),
+                        cur_site_key=(obs_idx, caller, cur_pos),
                         cur_in_loop=bool(cg_context.get("in_loop", False)),
+                        cur_site_nodes=cur_sn,
+                        cur_spec=cur_spec,
+                    )
+            else:
+                if viewport_unresolved:
+                    raise CompiledInputError(
+                        f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                        f"expression {viewport_unresolved!r}"
+                    )
+                if isinstance(viewport_px, int) and viewport_px >= 0:
+                    prev = direct_cg_widths.get(tid)
+                    direct_cg_widths[tid] = (
+                        viewport_px if prev is None else min(prev, viewport_px)
+                    )
+                if cg_auto_size:
+                    direct_cg_auto_size.add(tid)
+                eff_cg_h = cg_box_height
+                if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                    eff_cg_h = 4
+                if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                    prev_h = direct_cg_heights.get(tid)
+                    direct_cg_heights[tid] = (
+                        eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
                     )
 
     # Resolve ItemData attributes strictly from the selected table(s) consumed by
