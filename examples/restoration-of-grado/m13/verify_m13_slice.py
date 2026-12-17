@@ -230,6 +230,7 @@ _HANDOFF_COMMENT_KEYS = frozenset({
 _REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
 _BT_FENCE_OPEN_RE = re.compile(r"^(`{3,})([^`]*)$")
 _TILDE_FENCE_OPEN_RE = re.compile(r"^(~{3,})(.*)$")
+_LIST_MARKER_RE = re.compile(r"^([-*+]|[0-9]{1,9}[.)])(?=[ \t]|$)")
 _LIST_ITEM_PREFIX_RE = re.compile(r"^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|$)")
 _THEMATIC_BREAK_RE = re.compile(r"^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
@@ -1385,21 +1386,25 @@ def _strip_md_scalar(raw: str) -> str:
     return val
 
 
-def _leading_indent_columns(line: str) -> tuple[int, int]:
-    """Return (indent_columns, first_non_ws_index) expanding tabs to 4-column stops (CommonMark §2.2)."""
-    cols = 0
-    idx = 0
+def _advance_ws_columns(line: str, idx: int, col: int) -> tuple[int, int]:
+    """Advance past spaces/tabs starting at (idx, col) and return (new_col, new_idx)
+    using CommonMark §2.2 4-column tab stops."""
     while idx < len(line):
         ch = line[idx]
         if ch == " ":
-            cols += 1
+            col += 1
             idx += 1
         elif ch == "\t":
-            cols += 4 - (cols % 4)
+            col += 4 - (col % 4)
             idx += 1
         else:
             break
-    return cols, idx
+    return col, idx
+
+
+def _leading_indent_columns(line: str) -> tuple[int, int]:
+    """Return (indent_columns, first_non_ws_index) expanding tabs to 4-column stops (CommonMark §2.2)."""
+    return _advance_ws_columns(line, 0, 0)
 
 
 def _parse_manual_criteria_value(raw_val: Any, *, allow_multiple: bool) -> tuple[frozenset[str] | None, list[str]]:
@@ -1526,13 +1531,13 @@ def _line_interrupts_paragraph(indent: int, rest: str) -> bool:
     )
 
 
-def _strip_blockquote_prefix(line: str) -> tuple[bool, str]:
+def _strip_blockquote_prefix(line: str, *, start_col: int = 0) -> tuple[bool, str]:
     """Strip an optional <=3-space-indented '>' marker and optional single following space
     (expanding a following tab to 4-column stops per CommonMark §2.2/§5.1)."""
-    indent, idx = _leading_indent_columns(line)
-    if indent > 3 or idx >= len(line) or line[idx] != ">":
+    col_after_ws, idx = _advance_ws_columns(line, 0, start_col)
+    if col_after_ws - start_col > 3 or idx >= len(line) or line[idx] != ">":
         return False, line
-    col = indent + 1
+    col = col_after_ws + 1
     nxt = idx + 1
     if nxt < len(line):
         if line[nxt] == " ":
@@ -1611,136 +1616,249 @@ def _scan_markdown_outside_quotes_and_fences(
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Shared CommonMark block scanner excluding complete blockquote paragraphs (both `>` lines
     and lazy continuation lines), fenced code blocks (3+ backtick or tilde fences, top-level or
-    inside list items), and optionally indented code blocks (4+ spaces / leading tab on non-list
-    lines). Returns (events, top_level_fenced_blocks) where events are ('line', raw_line),
-    ('blank', ''), ('skipped', ''), or ('skipped_indented', '')."""
+    nested inside list items), and optionally indented code blocks (4+ columns relative to the
+    active list-container indent). Returns (events, top_level_fenced_blocks) where events are
+    ('line', raw_line), ('blank', ''), ('skipped', ''), or ('skipped_indented', ''). Only genuinely
+    top-level fenced code blocks (outside all list items and blockquotes) are returned in
+    top_level_fenced_blocks."""
     events: list[tuple[str, str]] = []
     fenced_blocks: list[tuple[str, str]] = []
     fence_char: str | None = None
     fence_len = 0
     fence_max_close_indent = 3
+    fence_container_indent = 0
     fence_info = ""
     fence_top_level = False
     fence_lines: list[str] = []
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
-    in_list = False
-    list_content_indent = 0
+    # Stack of active list-item containers as (content_col, has_content).
+    list_indents: list[tuple[int, bool]] = []
+    in_list_para = False
 
     for raw_line in text.splitlines():
         indent, first_non_ws = _leading_indent_columns(raw_line)
         rest = raw_line[first_non_ws:]
 
         if fence_char is not None:
-            if (
-                indent <= fence_max_close_indent
-                and rest.startswith(fence_char * fence_len)
-                and not rest.lstrip(fence_char).strip(" \t")
-            ):
-                if fence_top_level:
-                    fenced_blocks.append((fence_info, "\n".join(fence_lines)))
-                fence_char, fence_len, fence_max_close_indent = None, 0, 3
+            if rest and fence_container_indent > 0 and indent < fence_container_indent:
+                # CommonMark §5.2/§4.5: non-blank line indented less than the enclosing
+                # list item terminates the list item and closes the nested fence.
+                fence_char, fence_len, fence_max_close_indent, fence_container_indent = None, 0, 3, 0
                 fence_info, fence_top_level, fence_lines = "", False, []
-            elif fence_top_level:
-                fence_lines.append(raw_line)
-            continue
+            else:
+                if (
+                    rest
+                    and indent <= fence_max_close_indent
+                    and rest.startswith(fence_char * fence_len)
+                    and not rest.lstrip(fence_char).strip(" \t")
+                ):
+                    if fence_top_level:
+                        fenced_blocks.append((fence_info, "\n".join(fence_lines)))
+                    fence_char, fence_len, fence_max_close_indent, fence_container_indent = None, 0, 3, 0
+                    fence_info, fence_top_level, fence_lines = "", False, []
+                elif fence_top_level:
+                    fence_lines.append(raw_line)
+                continue
 
         if not rest:
             in_blockquote_para = False
             bq_fence_char, bq_fence_len = None, 0
+            in_list_para = False
+            while list_indents and not list_indents[-1][1]:
+                list_indents.pop()
             events.append(("blank", ""))
             continue
 
-        if indent <= 3 and rest.startswith(">"):
-            in_list = False
-            _, inner = _strip_blockquote_prefix(raw_line)
+        cand_depth = len(list_indents)
+        while cand_depth > 0 and indent < list_indents[cand_depth - 1][0]:
+            cand_depth -= 1
+        eff_base = list_indents[cand_depth - 1][0] if cand_depth > 0 else 0
+        eff_rel_indent = indent - eff_base
+
+        if eff_rel_indent <= 3 and rest.startswith(">"):
+            exited_inner_list = cand_depth < len(list_indents)
+            del list_indents[cand_depth:]
+            if list_indents:
+                list_indents[-1] = (list_indents[-1][0], True)
+            in_list_para = False
+            _, inner = _strip_blockquote_prefix(raw_line[first_non_ws:], start_col=indent)
             in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
                 inner,
-                was_in_para=in_blockquote_para,
-                bq_fence_char=bq_fence_char,
-                bq_fence_len=bq_fence_len,
+                was_in_para=(False if exited_inner_list else in_blockquote_para),
+                bq_fence_char=(None if exited_inner_list else bq_fence_char),
+                bq_fence_len=(0 if exited_inner_list else bq_fence_len),
             )
             events.append(("skipped", ""))
             continue
 
         bq_fence_char, bq_fence_len = None, 0
         if in_blockquote_para:
-            if not _line_interrupts_paragraph(indent, rest):
+            if not _line_interrupts_paragraph(eff_rel_indent, rest):
                 events.append(("skipped", ""))
                 continue
             in_blockquote_para = False
 
-        if indent <= 3:
-            if (m_bt := _BT_FENCE_OPEN_RE.match(rest)) is not None:
-                in_list = False
-                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), 3
-                fence_info, fence_top_level, fence_lines = m_bt.group(2).strip(), True, []
-                events.append(("skipped", ""))
-                continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(rest)) is not None:
-                in_list = False
-                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), 3
-                fence_info, fence_top_level, fence_lines = m_ti.group(2).strip(), True, []
-                events.append(("skipped", ""))
-                continue
-
-        m_list = _LIST_ITEM_PREFIX_RE.match(rest)
-        if indent >= 4:
-            if in_list and m_list is not None and indent < list_content_indent + 4:
-                list_content_indent = indent + len(m_list.group(0))
-                after_list = rest[len(m_list.group(0)) :]
-                if after_list.startswith(">"):
-                    _, inner = _strip_blockquote_prefix(after_list)
-                    in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
-                        inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
-                    )
-                    events.append(("skipped", ""))
-                    continue
-                if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
-                    fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
-                    fence_info, fence_top_level, fence_lines = "", False, []
-                    events.append(("skipped", ""))
-                    continue
-                if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
-                    fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
-                    fence_info, fence_top_level, fence_lines = "", False, []
-                    events.append(("skipped", ""))
-                    continue
+        if cand_depth < len(list_indents):
+            is_sibling_list_marker = (
+                eff_rel_indent <= 3
+                and _THEMATIC_BREAK_RE.match(rest) is None
+                and _LIST_MARKER_RE.match(rest) is not None
+            )
+            if (
+                in_list_para
+                and not is_sibling_list_marker
+                and not _line_interrupts_paragraph(eff_rel_indent, rest)
+            ):
                 events.append(("line", raw_line))
                 continue
+            del list_indents[cand_depth:]
+            in_list_para = False
+
+        base_col = list_indents[-1][0] if list_indents else 0
+        cur_col = indent
+        cur_idx = first_non_ws
+        cur_rest = rest
+        rel_indent = cur_col - base_col
+
+        if rel_indent >= 4:
+            if list_indents:
+                list_indents[-1] = (list_indents[-1][0], True)
+            in_list_para = False
             if strip_indented_code:
                 events.append(("skipped_indented", ""))
                 continue
             events.append(("line", raw_line))
             continue
 
-        if m_list is not None:
-            in_list = True
-            list_content_indent = indent + len(m_list.group(0))
-            after_list = rest[len(m_list.group(0)) :]
-            if after_list.startswith(">"):
-                _, inner = _strip_blockquote_prefix(after_list)
-                in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
-                    inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
-                )
+        consumed_list_marker = False
+        while (
+            rel_indent <= 3
+            and cur_rest
+            and _THEMATIC_BREAK_RE.match(cur_rest) is None
+            and (m_marker := _LIST_MARKER_RE.match(cur_rest)) is not None
+        ):
+            consumed_list_marker = True
+            if list_indents:
+                list_indents[-1] = (list_indents[-1][0], True)
+            marker = m_marker.group(1)
+            after_marker_idx = cur_idx + len(marker)
+            after_marker_col = cur_col + len(marker)
+            next_col, next_idx = _advance_ws_columns(raw_line, after_marker_idx, after_marker_col)
+            spaces_after = next_col - after_marker_col
+            if next_idx >= len(raw_line):
+                content_col = after_marker_col + 1
+                list_indents.append((content_col, False))
+                base_col = content_col
+                cur_col, cur_idx, cur_rest = next_col, next_idx, ""
+                rel_indent = 0
+                break
+            if spaces_after >= 5:
+                content_col = after_marker_col + 1
+                list_indents.append((content_col, True))
+                base_col = content_col
+                cur_col, cur_idx, cur_rest = next_col, next_idx, raw_line[next_idx:]
+                rel_indent = cur_col - base_col
+                break
+            content_col = next_col
+            list_indents.append((content_col, True))
+            base_col = content_col
+            cur_col, cur_idx, cur_rest = next_col, next_idx, raw_line[next_idx:]
+            rel_indent = 0
+
+        if consumed_list_marker and rel_indent >= 4:
+            in_list_para = False
+            if strip_indented_code:
+                events.append(("skipped_indented", ""))
+                continue
+            events.append(("line", raw_line))
+            continue
+
+        if consumed_list_marker and rel_indent <= 3 and cur_rest.startswith(">"):
+            in_list_para = False
+            _, inner = _strip_blockquote_prefix(cur_rest, start_col=cur_col)
+            in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
+                inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
+            )
+            events.append(("skipped", ""))
+            continue
+
+        if rel_indent <= 3 and cur_rest:
+            if (m_bt := _BT_FENCE_OPEN_RE.match(cur_rest)) is not None:
+                if list_indents:
+                    list_indents[-1] = (list_indents[-1][0], True)
+                in_list_para = False
+                is_top_level = not list_indents
+                fence_char, fence_len = "`", len(m_bt.group(1))
+                fence_container_indent = base_col
+                fence_max_close_indent = base_col + 3
+                fence_info = m_bt.group(2).strip() if is_top_level else ""
+                fence_top_level = is_top_level
+                fence_lines = []
                 events.append(("skipped", ""))
                 continue
-            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
-                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
-                fence_info, fence_top_level, fence_lines = "", False, []
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(cur_rest)) is not None:
+                if list_indents:
+                    list_indents[-1] = (list_indents[-1][0], True)
+                in_list_para = False
+                is_top_level = not list_indents
+                fence_char, fence_len = "~", len(m_ti.group(1))
+                fence_container_indent = base_col
+                fence_max_close_indent = base_col + 3
+                fence_info = m_ti.group(2).strip() if is_top_level else ""
+                fence_top_level = is_top_level
+                fence_lines = []
                 events.append(("skipped", ""))
                 continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
-                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
-                fence_info, fence_top_level, fence_lines = "", False, []
-                events.append(("skipped", ""))
-                continue
+
+        if list_indents:
+            if cur_rest:
+                list_indents[-1] = (list_indents[-1][0], True)
+            in_list_para = bool(
+                cur_rest
+                and _THEMATIC_BREAK_RE.match(cur_rest) is None
+                and _ATX_HEADING_RE.match(cur_rest) is None
+                and _HTML_BLOCK_INTERRUPT_RE.match(cur_rest) is None
+                and not (in_list_para and _SETEXT_UNDERLINE_RE.match(cur_rest) is not None)
+            )
         else:
-            in_list = False
+            in_list_para = False
         events.append(("line", raw_line))
 
     return events, fenced_blocks
+
+
+def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
+    """Parse JSON strictly using object_pairs_hook, recording a conflict error for ANY duplicate
+    key in any JSON object (exact duplicates on any key, or case-normalized duplicates on handoff
+    keys) while preserving first-seen values so later duplicates cannot silently override earlier
+    declarations."""
+    dup_errors: list[str] = []
+
+    def _object_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        seen_folded_handoff: dict[str, str] = {}
+        for k, v in pairs:
+            k_norm = k.strip().lower()
+            is_handoff = k_norm in _HANDOFF_COMMENT_KEYS
+            if k in out:
+                dup_errors.append(
+                    f"conflicting duplicate JSON key {(k_norm if is_handoff else k)!r} in comment body"
+                )
+                continue
+            if is_handoff and k_norm in seen_folded_handoff:
+                dup_errors.append(
+                    f"conflicting duplicate JSON key {k_norm!r} in comment body"
+                )
+                continue
+            out[k] = v
+            if is_handoff:
+                seen_folded_handoff[k_norm] = k
+        return out
+
+    obj = json.loads(text, object_pairs_hook=_object_pairs_hook)
+    return obj, dup_errors
 
 
 def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tuple[dict[str, Any], list[str]]:
@@ -1764,10 +1882,13 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
 
     def _ingest_json(text: str) -> None:
         try:
-            obj = json.loads(text)
+            obj, dup_errs = _loads_json_reject_duplicate_keys(text)
         except ValueError:
             return
-        if isinstance(obj, Mapping) and any(k in _HANDOFF_COMMENT_KEYS for k in obj):
+        if isinstance(obj, Mapping) and any(
+            isinstance(k, str) and k.strip().lower() in _HANDOFF_COMMENT_KEYS for k in obj
+        ):
+            errors.extend(dup_errs)
             for k, v in obj.items():
                 if isinstance(k, str):
                     _record(k, v)

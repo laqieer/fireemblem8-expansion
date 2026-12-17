@@ -7853,6 +7853,485 @@ class GradoM13PublishTests(unittest.TestCase):
                 (label, res_c["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]),
             )
 
+    def test_negative_control_25_nested_list_json_fences_not_ingested_as_top_level(self) -> None:
+        """Finding 4958818282: fenced JSON blocks (both backtick and tilde) nested inside list items
+        (e.g. 2-space-indented under `- Example:` or 3/4-space-indented under `1. Example:`) MUST
+        preserve list-container context and MUST NOT be ingested as top-level handoff JSON, while
+        genuinely top-level backtick and tilde JSON fences continue to pass."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+
+        payload = json.dumps(
+            {
+                "case_id": "TC-GRADO-M13-001",
+                "commit": master_sha,
+                "manual_criterion": "physical_gba_hardware",
+                "outcome": "accepted",
+                "actual_result": "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
+                "evidence_url": ev_url,
+            },
+            indent=2,
+        )
+        ind2 = "\n".join("  " + ln for ln in payload.splitlines())
+        ind3 = "\n".join("   " + ln for ln in payload.splitlines())
+        ind4 = "\n".join("    " + ln for ln in payload.splitlines())
+
+        nested_json_bodies = (
+            ("bullet_2sp_backtick_json", f"- Example:\n  ```json\n{ind2}\n  ```\n"),
+            ("bullet_2sp_tilde_json", f"- Example:\n  ~~~json\n{ind2}\n  ~~~\n"),
+            ("bullet_2sp_backtick_noinfo", f"- Example:\n  ```\n{ind2}\n  ```\n"),
+            ("bullet_2sp_tilde_noinfo", f"- Example:\n  ~~~\n{ind2}\n  ~~~\n"),
+            ("bullet_loose_blank_2sp_backtick", f"- Example:\n\n  ```json\n{ind2}\n  ```\n"),
+            ("bullet_multiline_prose_2sp_tilde", f"- Example:\n  Template to copy:\n  ~~~json\n{ind2}\n  ~~~\n"),
+            (
+                "bullet_second_nested_fence_backtick",
+                f"- Example:\n  ```text\n  notes\n  ```\n  ```json\n{ind2}\n  ```\n",
+            ),
+            ("ordered_3sp_backtick_json", f"1. Example:\n   ```json\n{ind3}\n   ```\n"),
+            ("ordered_3sp_tilde_json", f"1. Example:\n   ~~~json\n{ind3}\n   ~~~\n"),
+            ("ordered_4sp_backtick_json", f"1. Example:\n    ```json\n{ind4}\n    ```\n"),
+            ("ordered_4sp_tilde_json", f"1. Example:\n    ~~~json\n{ind4}\n    ~~~\n"),
+            ("nested_bullet_inline_backtick_json", f"- - ```json\n{ind4}\n    ```\n"),
+            ("nested_ordered_bullet_inline_tilde_json", f"1. - ~~~json\n{ind4}\n     ~~~\n"),
+        )
+        for label, nested_body in nested_json_bodies:
+            parsed, _ = self.verifier._parse_handoff_comment_body(nested_body)
+            self.assertNotIn("outcome", parsed, (label, parsed))
+            self.assertNotIn("case_id", parsed, (label, parsed))
+
+            def _mut_nested_json(manual_obs: dict, _sha: str, b: str = nested_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_nested_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+
+        # Positive controls: genuinely top-level ```json and ~~~json fences (including after a list)
+        # MUST continue to parse cleanly and clear the manual hold!
+        for label, top_body in (
+            ("top_level_backtick_after_bullet_list", f"- Checked hardware on GBA SP\n\n```json\n{payload}\n```\n"),
+            ("top_level_tilde_after_ordered_list", f"1. Checked hardware on GBA SP\n\n~~~json\n{payload}\n~~~\n"),
+        ):
+            def _mut_top_json(manual_obs: dict, _sha: str, b: str = top_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_ok = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_top_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
+            self.assertTrue(res_ok["publish_ready_for_closure"], label)
+            self.assertTrue(res_ok["manual_handoff_verified"], label)
+
+    def test_negative_control_26_nested_list_container_prefix_before_blockquote_stripped(self) -> None:
+        """Finding 4958818328: nested list-container prefixes (`- - > ...`, `1. - > ...`, and
+        4-space-indented nested list items) MUST be completely consumed before detecting blockquotes
+        so lazy continuation lines are stripped in BOTH owner handoff parsing AND `Closes #340`
+        delivery-PR discovery & live-body recheck."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+        repo_name = "laqieer/fireemblem8-expansion"
+        design_repo = self.verifier.DESIGN_REPO_NAME
+
+        fields_tail = (
+            "case_id: TC-GRADO-M13-001\n"
+            f"commit: {master_sha}\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: accepted\n"
+            "actual_result: Quoted template inside nested list blockquote.\n"
+            f"evidence_url: {ev_url}\n"
+        )
+        ind4_tail = "\n".join("    " + ln for ln in fields_tail.splitlines()) + "\n"
+
+        # 26a. Owner handoff acceptance inside nested-list blockquote lazy continuations MUST hold.
+        for label, nested_bq_body in (
+            ("bullet_bullet_blockquote_lazy", "- - > Template only:\n" + fields_tail),
+            ("ordered_bullet_blockquote_lazy", "1. - > Template only:\n" + fields_tail),
+            ("indented_nested_bullet_blockquote_lazy", "- Outer:\n    - - > Template only:\n" + ind4_tail),
+            ("ordered_second_item_nested_blockquote_lazy", "1. First item\n2. - > Template only:\n" + fields_tail),
+        ):
+            parsed, _ = self.verifier._parse_handoff_comment_body(nested_bq_body)
+            self.assertNotIn("outcome", parsed, (label, parsed))
+            self.assertNotIn("case_id", parsed, (label, parsed))
+
+            def _mut_nested_bq(manual_obs: dict, _sha: str, b: str = nested_bq_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_nested_bq}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+
+        # 26b. Delivery-PR discovery (`_select_dependent_issue_pr`) MUST reject `Closes #340`
+        # inside lazy continuation lines of nested-list blockquotes (and Design closing comments).
+        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": title,
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        },
+                    }
+                },
+            }
+
+        for label, bad_close_body in (
+            ("bullet_bullet_bq_close", "- - > Template only:\nCloses #340"),
+            ("ordered_bullet_bq_close", "1. - > Template only:\nCloses #340"),
+            ("bullet_bullet_bq_indented_close", "- - > Template only:\n    Closes #340"),
+            ("indented_nested_bullet_bq_close", "- Outer:\n    - - > Template only:\n    Closes #340"),
+            ("ordered_second_item_nested_bq_close", "1. First item\n2. - > Template only:\nCloses #340"),
+        ):
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(repo_name, 555, "docs: nested list quote example", bad_close_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+        d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
+            [
+                _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
+                {
+                    "event": "commented",
+                    "user": {"login": "laqieer"},
+                    "body": f"- - > Quoted example:\nCompleted and merged in {design_repo}#9.",
+                },
+            ],
+            issue_number=317,
+            issue_repo=repo_name,
+            expected_pr_repo=design_repo,
+            hint_pr_number=None,
+            owner_login="laqieer",
+        )
+        self.assertIsNone(d_pr)
+        self.assertIsNone(d_rel)
+        self.assertIsNotNone(d_err)
+
+        # 26c. Live-body recheck in `_observe_dependent_issues`: reject `- - > Template only:\nCloses #340`
+        # and `1. - > Template only:\nCloses #340`, while accepting `- - > Template only:\n\nCloses #340.`!
+        with tempfile.TemporaryDirectory(prefix="grado-m13-nested-bq-live-", dir=self.build_dir) as td_str:
+            root = pathlib.Path(td_str).resolve() / "repo"
+            root.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+
+            def _git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git("init", "-q", "-b", "master")
+            _git("config", "user.email", "m13-nbq@example.invalid")
+            _git("config", "user.name", "M13 NBQ")
+            _git("config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-qm", "master")
+            head_sha = _git("rev-parse", "HEAD")
+            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            repo_obj = wc.Repository(root, [root])
+
+            for label, live_pr_body, expect_accepted in (
+                ("live_bullet_bullet_bq_rejected", "- - > Template only:\nCloses #340", False),
+                ("live_ordered_bullet_bq_rejected", "1. - > Template only:\nCloses #340", False),
+                ("live_bullet_bullet_bq_blank_line_accepted", "- - > Template only:\n\nCloses #340.", True),
+            ):
+                class _LiveNestedBQGitHub(wc.GitHub):
+                    def __init__(self, r: pathlib.Path, body_340: str):
+                        super().__init__(r)
+                        self._body_340 = body_340
+
+                    def graphql(self, _query: str, _variables: dict):
+                        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+
+                    def request(self, endpoint: str):
+                        path, _, _ = endpoint.partition("?")
+                        if path == f"repos/{repo_name}/actions/runs":
+                            return {
+                                "total_count": 1,
+                                "workflow_runs": [
+                                    {
+                                        "id": 7002, "run_number": 1, "run_attempt": 1,
+                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
+                                        "head_sha": head_sha, "status": "completed", "conclusion": "success",
+                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
+                                        "repository": {"full_name": repo_name},
+                                    }
+                                ],
+                            }
+                        d_prefix = f"repos/{design_repo}/pulls/"
+                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                            pnum = int(path.removeprefix(d_prefix))
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
+                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                                "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        i_prefix = f"repos/{repo_name}/pulls/"
+                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                            pnum = int(path.removeprefix(i_prefix))
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
+                                "title": f"PR #{pnum}",
+                                "body": self._body_340 if pnum == 1340 else f"Closes #{pnum - 1000}.",
+                                "merge_commit_sha": head_sha, "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        prefix = f"repos/{repo_name}/issues/"
+                        if path.startswith(prefix) and path.endswith("/timeline"):
+                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                                return [
+                                    {
+                                        "event": "commented", "user": {"login": "laqieer"},
+                                        "body": f"Completed and merged in {design_repo}#{num - 314}.",
+                                    }
+                                ]
+                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
+                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
+                    repo_obj, _LiveNestedBQGitHub(root, live_pr_body), head_sha
+                )
+                self.assertEqual(dep_errs, [], label)
+                if expect_accepted:
+                    self.assertIsNotNone(obs_deps["#340"]["delivery_pr"], label)
+                    self.assertIsNone(obs_deps["#340"]["delivery_error"], label)
+                else:
+                    self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
+                    self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
+
+    def test_negative_control_27_duplicate_json_keys_rejected_in_raw_and_fenced_json(self) -> None:
+        """Finding 4958818371: raw and top-level fenced JSON comment bodies containing duplicate
+        keys (e.g. `"outcome": "rejected", "outcome": "accepted"`, case-variant `"Outcome"`/
+        `"outcome"`, or duplicate `case_id`/`commit`) MUST be rejected via object_pairs_hook and
+        retain the manual hold, while clean raw & fenced JSON without duplicates passes."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        other_sha = "fedcba9876543210fedcba9876543210fedcba98"
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+
+        dup_outcome_raw = (
+            '{\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "outcome": "rejected",\n'
+            '  "outcome": "accepted",\n'
+            '  "actual_result": "Contradictory duplicate outcome key.",\n'
+            f'  "evidence_url": "{ev_url}"\n'
+            '}'
+        )
+        dup_outcome_casefold_raw = (
+            '{\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "Outcome": "rejected",\n'
+            '  "outcome": "accepted",\n'
+            '  "actual_result": "Case-variant duplicate outcome key.",\n'
+            f'  "evidence_url": "{ev_url}"\n'
+            '}'
+        )
+        dup_case_id_raw = (
+            '{\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "outcome": "accepted",\n'
+            '  "actual_result": "Duplicate case_id key.",\n'
+            f'  "evidence_url": "{ev_url}"\n'
+            '}'
+        )
+        dup_commit_raw = (
+            '{\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n'
+            f'  "commit": "{other_sha}",\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "outcome": "accepted",\n'
+            '  "actual_result": "Duplicate conflicting commit key.",\n'
+            f'  "evidence_url": "{ev_url}"\n'
+            '}'
+        )
+
+        dup_cases = (
+            ("raw_dup_outcome", dup_outcome_raw, "outcome"),
+            ("fenced_bt_dup_outcome", f"```json\n{dup_outcome_raw}\n```\n", "outcome"),
+            ("fenced_tilde_dup_outcome", f"~~~json\n{dup_outcome_raw}\n~~~\n", "outcome"),
+            ("raw_dup_outcome_casefold", dup_outcome_casefold_raw, "outcome"),
+            ("fenced_bt_dup_outcome_casefold", f"```json\n{dup_outcome_casefold_raw}\n```\n", "outcome"),
+            ("raw_dup_case_id", dup_case_id_raw, "case_id"),
+            ("fenced_bt_dup_case_id", f"```json\n{dup_case_id_raw}\n```\n", "case_id"),
+            ("raw_dup_commit", dup_commit_raw, "commit"),
+            ("fenced_bt_dup_commit", f"```json\n{dup_commit_raw}\n```\n", "commit"),
+        )
+        for label, bad_body, expected_key in dup_cases:
+            parsed, errs = self.verifier._parse_handoff_comment_body(bad_body)
+            self.assertTrue(
+                any("duplicate JSON key" in e and expected_key in e for e in errs),
+                (label, parsed, errs),
+            )
+            if expected_key == "outcome":
+                self.assertNotEqual(parsed.get("outcome"), "accepted", (label, parsed))
+
+            def _mut_dup_json(manual_obs: dict, _sha: str, b: str = bad_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_dup_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+            self.assertTrue(
+                any("duplicate JSON key" in b for b in res["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]),
+                (label, res["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]),
+            )
+
+        # Timeline reconciliation negative control: a LATER owner raw/fenced JSON comment containing
+        # contradictory `"outcome": "rejected", "outcome": "accepted"` on the same timeline MUST
+        # also block an earlier clean acceptance rather than being silently ignored!
+        for label, later_body in (
+            ("timeline_later_raw_dup_outcome", dup_outcome_raw),
+            ("timeline_later_fenced_dup_outcome", f"```json\n{dup_outcome_raw}\n```\n"),
+        ):
+            def _mut_later_dup(manual_obs: dict, _sha: str, b: str = later_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                later_c = {
+                    "id": 999888,
+                    "kind": "issue_comment",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-999888",
+                    "author": "laqieer",
+                    "body": b,
+                    "created_at": "2026-06-01T00:09:00Z",
+                }
+                mut["physical_gba_hardware"]["issue_comments"].append(copy.deepcopy(later_c))
+                mut["originating_issue"]["issue_comments"].append(copy.deepcopy(later_c))
+                return mut
+
+            res_tl = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_later_dup}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_tl["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_tl["publish_ready_for_closure"], label)
+            self.assertFalse(res_tl["manual_handoff_verified"], label)
+            self.assertTrue(
+                any(
+                    "conflicting outcome declarations" in b
+                    for b in res_tl["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]
+                ),
+                (label, res_tl["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]),
+            )
+
+        # Positive controls: clean raw JSON and clean top-level fenced JSON without duplicates PASS!
+        clean_json_raw = json.dumps(
+            {
+                "case_id": "TC-GRADO-M13-001",
+                "commit": master_sha,
+                "manual_criterion": "physical_gba_hardware",
+                "outcome": "accepted",
+                "actual_result": "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
+                "evidence_url": ev_url,
+            },
+            indent=2,
+        )
+        for label, ok_body in (
+            ("clean_raw_json", clean_json_raw),
+            ("clean_fenced_bt_json", f"```json\n{clean_json_raw}\n```\n"),
+        ):
+            def _mut_clean_json(manual_obs: dict, _sha: str, b: str = ok_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_ok = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_clean_json}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
+            self.assertTrue(res_ok["publish_ready_for_closure"], label)
+            self.assertTrue(res_ok["manual_handoff_verified"], label)
+
 
 if __name__ == "__main__":
     unittest.main()
