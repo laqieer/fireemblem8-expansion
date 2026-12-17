@@ -207,6 +207,9 @@ class GradoM13PublishTests(unittest.TestCase):
     _DEFAULT_COMPLETION_EVIDENCE_URL = (
         "https://github.com/user-attachments/assets/11111111-2222-3333-4444-555555555555"
     )
+    _DEFAULT_POSITIVE_ARTIFACT_SHA256 = (
+        "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    )
 
     @staticmethod
     def _format_activation_comment(
@@ -215,7 +218,7 @@ class GradoM13PublishTests(unittest.TestCase):
         commit: str,
         mention: str = "@laqieer",
         positive_artifact_path: str = "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba",
-        positive_artifact_sha256: str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        positive_artifact_sha256: str = _DEFAULT_POSITIVE_ARTIFACT_SHA256,
         control_artifact_path: str = "build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.gba",
         control_artifact_sha256: str = "1f2e3d4c5b6a798091a2b3c4d5e6f7081f2e3d4c5b6a798091a2b3c4d5e6f708",
         environment: str = "Physical GBA SP (AGS-101) + EverDrive GBA Mini",
@@ -336,14 +339,24 @@ class GradoM13PublishTests(unittest.TestCase):
         }
         return files, files[self.verifier.GRADO_PATCH_FILENAME]["sha256"]
 
-    def _passing_manual_observations(self, master_sha: str) -> dict:
+    def _passing_manual_observations(
+        self,
+        master_sha: str,
+        *,
+        positive_artifact_sha256: str | None = None,
+    ) -> dict:
+        pos_sha = positive_artifact_sha256 or self._DEFAULT_POSITIVE_ARTIFACT_SHA256
         hw_act = {
             "id": 123456700,
             "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
             "repo": "laqieer/fireemblem8-expansion",
             "target_number": 341,
             "author": "github-actions[bot]",
-            "body": self._format_activation_comment(case_id="TC-GRADO-M13-001", commit=master_sha),
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                positive_artifact_sha256=pos_sha,
+            ),
             "created_at": "2026-06-01T00:05:00Z",
         }
         hw_comp = {
@@ -367,7 +380,11 @@ class GradoM13PublishTests(unittest.TestCase):
             "repo": "laqieer/fireemblem8-expansion",
             "target_number": 555,
             "author": "github-actions[bot]",
-            "body": self._format_activation_comment(case_id="TC-GRADO-M13-001", commit=master_sha),
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                positive_artifact_sha256=pos_sha,
+            ),
             "created_at": "2026-06-01T00:06:00Z",
         }
         ux_comp = {
@@ -428,6 +445,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     "delivery_pr": {
                         "repo": self.verifier.DESIGN_REPO_NAME,
                         "number": inum - 314,
+                        "relationship": "owner_closing_comment",
                         "state": "closed",
                         "merged": True,
                         "merge_commit_sha": design_sha,
@@ -446,6 +464,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     "delivery_pr": {
                         "repo": "laqieer/fireemblem8-expansion",
                         "number": 300 + idx,
+                        "relationship": "pr_closing_keyword",
                         "state": "closed",
                         "merged": True,
                         "merge_commit_sha": dep_sha,
@@ -494,7 +513,12 @@ class GradoM13PublishTests(unittest.TestCase):
             "error": None,
         }
 
-    def _passing_delivery_observer(self, overrides: dict | None = None):
+    def _passing_delivery_observer(
+        self,
+        overrides: dict | None = None,
+        *,
+        positive_artifact_sha256: str | None = None,
+    ):
         def _observe(repo_root: pathlib.Path, master_sha: str, run_id: int) -> dict:
             obs = {
                 "origin_master_sha": master_sha,
@@ -516,7 +540,9 @@ class GradoM13PublishTests(unittest.TestCase):
                     "detail": f"Remote completion gate passed: {master_sha} (laqieer/fireemblem8-expansion)",
                 },
                 "dependent_issues": self._passing_dependent_issues_observation(master_sha, run_id),
-                "manual_handoff_observations": self._passing_manual_observations(master_sha),
+                "manual_handoff_observations": self._passing_manual_observations(
+                    master_sha, positive_artifact_sha256=positive_artifact_sha256
+                ),
                 "worktree_cleanup_observation": self._passing_worktree_observation(),
                 "published_release_observation": {
                     "releases": [self._passing_published_release(master_sha)],
@@ -771,10 +797,12 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertFalse(standalone_res["authoritatively_verified"])
         self.assertTrue(standalone_res["authoritative_delivery"]["verified"])
         self.assertTrue(standalone_res["worktree_cleanup_complete"])
-        self.assertTrue(standalone_res["manual_handoff_verified"])
+        self.assertFalse(standalone_res["manual_handoff_verified"])
+        self.assertTrue(standalone_res["manual_handoff"]["timeline_verified"])
+        self.assertFalse(standalone_res["manual_handoff"]["target_artifact_bound"])
 
         # Complete post-merge evidence WITH authoritative delivery verification AND audited
-        # production package identities matching the published GitHub Release passes cleanly!
+        # production package identities + target ROM SHA-256 matching the published GitHub Release!
         default_rel = self._passing_published_release(post["master_commit"])
         exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
         post_res = self.verifier.validate_m13_completion_evidence(
@@ -783,6 +811,7 @@ class GradoM13PublishTests(unittest.TestCase):
             delivery_observer=self._passing_delivery_observer(),
             expected_package_files=exp_pkg_files,
             expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
         )
         self.assertEqual(post_res["status"], "complete")
         self.assertTrue(post_res["publish_ready_for_closure"])
@@ -828,6 +857,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             expected_package_files=exp_pkg_files,
             expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
         )
         self.assertEqual(retained_res["status"], "complete")
         self.assertTrue(retained_res["publish_ready_for_closure"])
@@ -1055,6 +1085,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                         "issue": {
                                             "number": d_pr,
                                             "title": f"Design manuscript for #{num}",
+                                            "body": f"Part of {repo_name}#{num}.",
                                             "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
                                             "pull_request": {
                                                 "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
@@ -1062,7 +1093,15 @@ class GradoM13PublishTests(unittest.TestCase):
                                             },
                                         }
                                     },
-                                }
+                                },
+                                {
+                                    "event": "commented",
+                                    "user": {"login": "laqieer"},
+                                    "body": (
+                                        f"Completed and merged in {GradoM13PublishTests.verifier.DESIGN_REPO_NAME}#{d_pr} "
+                                        f"(`{design_merge_sha}`)."
+                                    ),
+                                },
                             ]
                         i_pr = 1000 + num
                         return [
@@ -1126,11 +1165,13 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertFalse(res_standalone["release_qualified"])
             self.assertFalse(res_standalone["published_artifact_verified"])
             self.assertTrue(res_standalone["authoritative_delivery"]["verified"])
-            self.assertTrue(res_standalone["manual_handoff_verified"])
+            self.assertFalse(res_standalone["manual_handoff_verified"])
+            self.assertTrue(res_standalone["manual_handoff"]["timeline_verified"])
+            self.assertFalse(res_standalone["manual_handoff"]["target_artifact_bound"])
             self.assertTrue(res_standalone["worktree_cleanup_complete"])
 
-            # With audited package identities matching the observed release + peeled annotated tag,
-            # completion succeeds end-to-end.
+            # With audited package identities + target ROM SHA-256 matching the observed release +
+            # peeled annotated tag, completion succeeds end-to-end.
             exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(published_release)
             res = self.verifier.validate_m13_completion_evidence(
                 ev_payload,
@@ -1139,6 +1180,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 delivery_observer=_observer,
                 expected_package_files=exp_pkg_files,
                 expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
             )
             self.assertEqual(res["status"], "complete", res)
             self.assertTrue(res["publish_ready_for_closure"])
@@ -1861,35 +1903,36 @@ class GradoM13PublishTests(unittest.TestCase):
             prod_pkg_ok = td / "prod-pkg-ok"
             prod_pkg_wrong_commit = td / "prod-pkg-wrong-commit"
             prod_pkg_invalid_target = td / "prod-pkg-invalid-target"
-            self.m12.stage_m12_rc_package(
-                prod_base,
-                prod_target,
-                prod_pkg_ok,
-                repo_root=REPO_ROOT,
-                contract=prod_contract,
-                base_mode="fe8u-rev0",
-                commit=master_sha,
-            )
-            self.m12.stage_m12_rc_package(
-                prod_base,
-                other_target,
-                prod_pkg_wrong_commit,
-                repo_root=REPO_ROOT,
-                contract=prod_contract,
-                base_mode="fe8u-rev0",
-                commit=other_sha,
-            )
-            self.m12.stage_m12_rc_package(
-                prod_base,
-                invalid_target,
-                prod_pkg_invalid_target,
-                repo_root=REPO_ROOT,
-                contract=prod_contract,
-                base_mode="fe8u-rev0",
-                commit=master_sha,
-            )
+            prod_target_sha = patch_release.sha256(prod_target)
 
             with patch.object(patch_release, "FE8U_REV0", prod_contract):
+                self.m12.stage_m12_rc_package(
+                    prod_base,
+                    prod_target,
+                    prod_pkg_ok,
+                    repo_root=REPO_ROOT,
+                    contract=prod_contract,
+                    base_mode="fe8u-rev0",
+                    commit=master_sha,
+                )
+                self.m12.stage_m12_rc_package(
+                    prod_base,
+                    other_target,
+                    prod_pkg_wrong_commit,
+                    repo_root=REPO_ROOT,
+                    contract=prod_contract,
+                    base_mode="fe8u-rev0",
+                    commit=other_sha,
+                )
+                self.m12.stage_m12_rc_package(
+                    prod_base,
+                    invalid_target,
+                    prod_pkg_invalid_target,
+                    repo_root=REPO_ROOT,
+                    contract=prod_contract,
+                    base_mode="fe8u-rev0",
+                    commit=master_sha,
+                )
                 # 10d. Production package whose git_commit != master_commit stays non-release
                 # even when bound to its own expected target ROM!
                 res_wrong_commit = self.verifier.check_m13_all(
@@ -1965,7 +2008,8 @@ class GradoM13PublishTests(unittest.TestCase):
 
                 # 10h. Positive control: production package bound byte-for-byte to independently
                 # qualified exact-master --expected-target-rom + matching non-draft published
-                # Grado GitHub Release + all authoritative gates green reaches status='complete'!
+                # Grado GitHub Release + matching activation positive_artifact_sha256 reaches
+                # status='complete'!
                 matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg_ok)
                 obs_with_pub = self._passing_delivery_observer(
                     {
@@ -1974,7 +2018,8 @@ class GradoM13PublishTests(unittest.TestCase):
                             "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                             "error": None,
                         }
-                    }
+                    },
+                    positive_artifact_sha256=prod_target_sha,
                 )
                 res_prod_ok = self.verifier.check_m13_all(
                     REPO_ROOT,
@@ -2009,7 +2054,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         expected_target_rom_path=prod_target_file,
                         evidence_path=ev_path,
                         delivery_observer=self._passing_delivery_observer(
-                            {"published_release_observation": no_rel_obs}
+                            {"published_release_observation": no_rel_obs},
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                     )
                     self.assertEqual(res_no_pub["status"], "pending_release_publication")
@@ -2040,7 +2086,8 @@ class GradoM13PublishTests(unittest.TestCase):
                                     "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                     "error": None,
                                 }
-                            }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                     )
                     self.assertEqual(res_bad_rel["status"], "pending_release_publication", label)
@@ -2079,7 +2126,8 @@ class GradoM13PublishTests(unittest.TestCase):
                                     "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                     "error": None,
                                 }
-                            }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                     )
                     self.assertEqual(res_mismatch["status"], "pending_release_publication", label)
@@ -2131,7 +2179,8 @@ class GradoM13PublishTests(unittest.TestCase):
                                     "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                     "error": None,
                                 }
-                            }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                     )
                     self.assertEqual(res_bad_tag["status"], "pending_release_publication", label)
@@ -2254,7 +2303,8 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                 "error": None,
                             }
-                        }
+                        },
+                        positive_artifact_sha256=prod_target_sha,
                     ),
                 )
                 self.assertEqual(res_annot_ok["status"], "complete")
@@ -2284,7 +2334,8 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                 "error": None,
                             }
-                        }
+                        },
+                        positive_artifact_sha256=prod_target_sha,
                     ),
                 )
                 self.assertEqual(res_annot_spoof["status"], "pending_release_publication")
@@ -2344,7 +2395,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 self.assertFalse(cli_out["release_qualified"])
                 self.assertFalse(cli_out["published_artifact_verified"])
                 self.assertTrue(cli_out["authoritative_delivery"]["verified"])
-                self.assertTrue(cli_out["manual_handoff_verified"])
+                self.assertFalse(cli_out["manual_handoff_verified"])
+                self.assertTrue(cli_out["manual_handoff"]["timeline_verified"])
+                self.assertFalse(cli_out["manual_handoff"]["target_artifact_bound"])
                 self.assertTrue(cli_out["worktree_cleanup_complete"])
 
     def test_negative_control_11_authoritative_manual_handoff_comment_observation(self) -> None:
@@ -2785,6 +2838,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             expected_package_files=exp_pkg_files,
             expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
         )
         self.assertEqual(res_fresh_ok["status"], "complete", res_fresh_ok)
         self.assertTrue(res_fresh_ok["manual_handoff_verified"])
@@ -3074,6 +3128,14 @@ class GradoM13PublishTests(unittest.TestCase):
             mut = _act_a_acc_b_renewed_c_auto(manual_obs, _sha)
             mut["physical_gba_hardware"]["completion_comment"] = copy.deepcopy(fresh_acc_d)
             mut["physical_gba_hardware"]["issue_comments"].append(copy.deepcopy(fresh_acc_d))
+            mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                positive_artifact_path="build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8-rebuilt.gba",
+                positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
+                control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
+                control_artifact_sha256="00112233445566778899ffeeddccbbaa00112233445566778899ffeeddccbbaa",
+            )
             return mut
 
         res_retest_auto = self.verifier.validate_m13_completion_evidence(
@@ -3084,6 +3146,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             expected_package_files=exp_pkg_files,
             expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
         )
         self.assertEqual(res_retest_auto["status"], "complete", res_retest_auto)
         self.assertEqual(
@@ -3112,6 +3175,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             expected_package_files=exp_pkg_files,
             expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
         )
         self.assertEqual(res_d_stale_a["status"], "pending_manual_handoff")
         self.assertTrue(any("superseded_activation" in b for b in res_d_stale_a["manual_handoff"]["blockers"]))
@@ -3270,6 +3334,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": pr_head_obs}),
                 expected_package_files=exp_pkg_files,
                 expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
             )
             if expect_complete:
                 self.assertEqual(res_pr_head["status"], "complete", (pr_url_kind, res_pr_head))
@@ -3651,6 +3716,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                         "issue": {
                                             "number": d_pr,
                                             "title": f"Design manuscript for #{num}",
+                                            "body": f"Closes {repo_name}#{num}",
                                             "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
                                             "pull_request": {
                                                 "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
@@ -3828,10 +3894,13 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertFalse(res_after_standalone["release_qualified"])
             self.assertFalse(res_after_standalone["published_artifact_verified"])
             self.assertTrue(res_after_standalone["worktree_cleanup_complete"])
-            self.assertTrue(res_after_standalone["manual_handoff_verified"])
+            self.assertFalse(res_after_standalone["manual_handoff_verified"])
+            self.assertTrue(res_after_standalone["manual_handoff"]["timeline_verified"])
+            self.assertFalse(res_after_standalone["manual_handoff"]["target_artifact_bound"])
             self.assertTrue(res_after_standalone["authoritative_delivery"]["verified"])
 
-            # With audited package identities bound to the published release, completion succeeds!
+            # With audited package identities + target ROM SHA-256 bound to the published release,
+            # completion succeeds!
             exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(published_rel)
             res_after = self.verifier.validate_m13_completion_evidence(
                 ev_reconciled,
@@ -3840,6 +3909,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 delivery_observer=lambda *_a, **_kw: obs_after,
                 expected_package_files=exp_pkg_files,
                 expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
             )
             self.assertEqual(res_after["status"], "complete", res_after)
             self.assertTrue(res_after["publish_ready_for_closure"])
@@ -3903,20 +3973,22 @@ class GradoM13PublishTests(unittest.TestCase):
             _git(root, "update-ref", "refs/remotes/origin/master", merge_sha)
 
             prod_base, prod_contract, prod_target = self._make_non_synthetic_base_and_target(merge_sha)
+            prod_target_sha = patch_release.sha256(prod_target)
             prod_base_file = sandbox / "prod_fe8u.bin"
             prod_base_file.write_bytes(prod_base)
             prod_target_file = sandbox / "prod_target.gba"
             prod_target_file.write_bytes(prod_target)
             prod_pkg = sandbox / "prod-pkg"
-            self.m12.stage_m12_rc_package(
-                prod_base,
-                prod_target,
-                prod_pkg,
-                repo_root=REPO_ROOT,
-                contract=prod_contract,
-                base_mode="fe8u-rev0",
-                commit=merge_sha,
-            )
+            with patch.object(patch_release, "FE8U_REV0", prod_contract):
+                self.m12.stage_m12_rc_package(
+                    prod_base,
+                    prod_target,
+                    prod_pkg,
+                    repo_root=REPO_ROOT,
+                    contract=prod_contract,
+                    base_mode="fe8u-rev0",
+                    commit=merge_sha,
+                )
             published_rel = self._passing_published_release(
                 merge_sha, package_dir=prod_pkg, omit_resolved_tag_commit=True
             )
@@ -3930,7 +4002,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
                         "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
                         "user": {"login": "github-actions[bot]"},
-                        "body": GradoM13PublishTests._format_activation_comment(commit=merge_sha),
+                        "body": GradoM13PublishTests._format_activation_comment(
+                            commit=merge_sha, positive_artifact_sha256=prod_target_sha
+                        ),
                         "created_at": "2026-06-01T00:05:00Z",
                     }
                     self._hw_comp = {
@@ -3946,7 +4020,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
                         "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
                         "user": {"login": "github-actions[bot]"},
-                        "body": GradoM13PublishTests._format_activation_comment(commit=merge_sha),
+                        "body": GradoM13PublishTests._format_activation_comment(
+                            commit=merge_sha, positive_artifact_sha256=prod_target_sha
+                        ),
                         "created_at": "2026-06-01T00:06:00Z",
                     }
                     self._ux_comp = {
@@ -4026,6 +4102,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                         "issue": {
                                             "number": d_pr,
                                             "title": f"Design manuscript for #{num}",
+                                            "body": f"Closes {repo_name}#{num}",
                                             "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
                                             "pull_request": {
                                                 "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
@@ -4252,6 +4329,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 delivery_observer=lambda *_a, **_kw: obs_with_live_apply,
                 expected_package_files=exp_pkg_files,
                 expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=prod_target_sha,
             )
             self.assertEqual(res_extra_fake["status"], "pending_worktree_cleanup")
             self.assertFalse(res_extra_fake["publish_ready_for_closure"])
@@ -4259,6 +4337,793 @@ class GradoM13PublishTests(unittest.TestCase):
                 res_extra_fake["worktree_cleanup_reconciliation"]["unverified_historical_removals"],
                 ["/workspace/caller-fabricated-removal"],
             )
+
+    def test_negative_control_13_manual_handoff_strict_m13_case_and_target_rom_sha_binding(self) -> None:
+        """Findings 4957359444 & 4957359566: manual-handoff criteria MUST bind strictly to
+        registered M13 release case TC-GRADO-M13-001 (rejecting unrelated valid same-commit
+        cases) AND each accepted activation's positive_artifact_sha256 MUST equal the audited
+        production target_rom_sha256 (rejecting other profiles built from the same commit)."""
+        master_sha = self.commit
+        prod_base, prod_contract, prod_target = self._make_non_synthetic_base_and_target(master_sha)
+        prod_target_sha = patch_release.sha256(prod_target)
+        other_profile_sha = hashlib.sha256(b"same-commit-en-backup-profile-rom").hexdigest()
+        self.assertNotEqual(other_profile_sha, prod_target_sha)
+
+        # 13a. Finding 4957359444: Unrelated valid case IDs (TC-GRADO-M11-001, TC-OTHER-001) on
+        # the EXACT same commit with matching owner-accepted GitHub activation + completion
+        # comments under BOTH criteria MUST fail BOTH schema validation AND authoritative observation!
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        for unrelated_case in ("TC-GRADO-M11-001", "TC-OTHER-001"):
+            ev_other_case = self._valid_post_merge_evidence(master_commit=master_sha)
+            for cname in self.verifier.REQUIRED_MANUAL_CRITERIA:
+                ev_other_case["manual_testing_boundary"]["criteria"][cname]["case_id"] = unrelated_case
+
+            def _unrelated_case_obs(_manual_obs: dict, sha: str, cid: str = unrelated_case) -> dict:
+                hw_act = {
+                    "id": 123456700,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "author": "github-actions[bot]",
+                    "body": self._format_activation_comment(
+                        case_id=cid, commit=sha, positive_artifact_sha256=prod_target_sha
+                    ),
+                    "created_at": "2026-06-01T00:05:00Z",
+                }
+                hw_comp = {
+                    "id": 123456789,
+                    "url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 341,
+                    "author": "laqieer",
+                    "body": self._format_completion_comment(case_id=cid, commit=sha, outcome="accepted"),
+                    "created_at": "2026-06-01T00:15:00Z",
+                }
+                ux_act = {
+                    "id": 987654300,
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 555,
+                    "author": "github-actions[bot]",
+                    "body": self._format_activation_comment(
+                        case_id=cid, commit=sha, positive_artifact_sha256=prod_target_sha
+                    ),
+                    "created_at": "2026-06-01T00:06:00Z",
+                }
+                ux_comp = {
+                    "id": 987654321,
+                    "url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 555,
+                    "author": "laqieer",
+                    "body": self._format_completion_comment(case_id=cid, commit=sha, outcome="accepted"),
+                    "created_at": "2026-06-01T00:20:00Z",
+                }
+                return {
+                    "physical_gba_hardware": {
+                        "completion_comment": hw_comp,
+                        "activation_comment": None,
+                        "issue_comments": [hw_act, hw_comp],
+                        "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
+                        "error": None,
+                    },
+                    "human_visual_audio_ux": {
+                        "completion_comment": ux_comp,
+                        "activation_comment": None,
+                        "issue_comments": [ux_act, ux_comp],
+                        "target_pr": {
+                            "is_pr": True, "number": 555, "state": "closed",
+                            "head_sha": sha, "merged": True, "merge_commit_sha": sha,
+                        },
+                        "error": None,
+                    },
+                }
+
+            res_unrelated = self.verifier.validate_m13_completion_evidence(
+                ev_other_case,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer(
+                    {"manual_handoff_observations": _unrelated_case_obs}
+                ),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=prod_target_sha,
+            )
+            self.assertEqual(res_unrelated["status"], "pending_manual_handoff", unrelated_case)
+            self.assertFalse(res_unrelated["publish_ready_for_closure"], unrelated_case)
+            self.assertFalse(res_unrelated["manual_handoff_verified"], unrelated_case)
+            self.assertFalse(res_unrelated["manual_handoff"]["schema_valid"], unrelated_case)
+            self.assertTrue(
+                any("TC-GRADO-M13-001" in b for b in res_unrelated["manual_handoff"]["schema_blockers"]),
+                unrelated_case,
+            )
+            self.assertTrue(
+                any("TC-GRADO-M13-001" in b for b in res_unrelated["manual_handoff"]["timeline_blockers"]),
+                unrelated_case,
+            )
+
+        # 13b. Finding 4957359566: Valid same-commit TC-GRADO-M13-001 owner-accepted handoff whose
+        # positive_artifact_sha256 belongs to another profile (e.g., en-backup) built from the
+        # SAME commit MUST fail both check_m13_all (production package + --expected-target-rom)
+        # and validate_m13_completion_evidence!
+        with tempfile.TemporaryDirectory(prefix="grado-m13-sha-bind-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            prod_base_file = td / "prod_fe8u.bin"
+            prod_base_file.write_bytes(prod_base)
+            prod_target_file = td / "prod_primary.gba"
+            prod_target_file.write_bytes(prod_target)
+            ev_path = td / "post_merge.json"
+            ev_path.write_text(
+                json.dumps(self._valid_post_merge_evidence(master_commit=master_sha)),
+                encoding="utf-8",
+            )
+            prod_pkg = td / "prod-pkg"
+            with patch.object(patch_release, "FE8U_REV0", prod_contract):
+                self.m12.stage_m12_rc_package(
+                    prod_base,
+                    prod_target,
+                    prod_pkg,
+                    repo_root=REPO_ROOT,
+                    contract=prod_contract,
+                    base_mode="fe8u-rev0",
+                    commit=master_sha,
+                )
+                matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg)
+
+                # Negative control: same-commit en-backup profile SHA-256 in activation comments!
+                obs_wrong_profile = self._passing_delivery_observer(
+                    {
+                        "published_release_observation": {
+                            "releases": [matching_rel],
+                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                            "error": None,
+                        }
+                    },
+                    positive_artifact_sha256=other_profile_sha,
+                )
+                res_wrong_profile = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=obs_wrong_profile,
+                )
+                self.assertEqual(res_wrong_profile["status"], "pending_manual_handoff", res_wrong_profile)
+                self.assertFalse(res_wrong_profile["publish_ready_for_closure"])
+                self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff_verified"])
+                self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_bound"])
+                self.assertTrue(
+                    any(
+                        "positive_artifact_sha256_mismatch" in b
+                        for b in res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_blockers"]
+                    )
+                )
+
+                # Negative control: ONLY ONE criterion mismatches (hardware matches, AV/UX has en-backup hash)
+                def _one_mismatched(manual_obs: dict, sha: str) -> dict:
+                    mut = copy.deepcopy(manual_obs)
+                    mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                        case_id="TC-GRADO-M13-001",
+                        commit=sha,
+                        positive_artifact_sha256=other_profile_sha,
+                    )
+                    return mut
+
+                obs_one_mismatch = self._passing_delivery_observer(
+                    {
+                        "manual_handoff_observations": _one_mismatched,
+                        "published_release_observation": {
+                            "releases": [matching_rel],
+                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                            "error": None,
+                        },
+                    },
+                    positive_artifact_sha256=prod_target_sha,
+                )
+                res_one_mismatch = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=obs_one_mismatch,
+                )
+                self.assertEqual(res_one_mismatch["status"], "pending_manual_handoff")
+                self.assertFalse(res_one_mismatch["publish_ready_for_closure"])
+                self.assertFalse(res_one_mismatch["completion_evidence"]["manual_handoff_verified"])
+
+                # Negative control: control_artifact_sha256 == audited target_rom_sha256 rejected!
+                def _control_eq_target(manual_obs: dict, sha: str) -> dict:
+                    mut = copy.deepcopy(manual_obs)
+                    mut["physical_gba_hardware"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                        case_id="TC-GRADO-M13-001",
+                        commit=sha,
+                        positive_artifact_sha256=other_profile_sha,
+                        control_artifact_sha256=prod_target_sha,
+                    )
+                    return mut
+
+                obs_ctrl_target = self._passing_delivery_observer(
+                    {
+                        "manual_handoff_observations": _control_eq_target,
+                        "published_release_observation": {
+                            "releases": [matching_rel],
+                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                            "error": None,
+                        },
+                    },
+                    positive_artifact_sha256=prod_target_sha,
+                )
+                res_ctrl_target = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=obs_ctrl_target,
+                )
+                self.assertEqual(res_ctrl_target["status"], "pending_manual_handoff")
+                self.assertFalse(res_ctrl_target["publish_ready_for_closure"])
+
+                # Negative control: omitting expected_positive_artifact_sha256 in direct validator
+                # NEVER reports manual_handoff_verified=True or complete even with package identities!
+                pkg_files, patch_sha = self._expected_package_identities_for_release(matching_rel)
+                res_no_target_sha = self.verifier.validate_m13_completion_evidence(
+                    self._valid_post_merge_evidence(master_commit=master_sha),
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer(
+                        {
+                            "published_release_observation": {
+                                "releases": [matching_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            }
+                        },
+                        positive_artifact_sha256=prod_target_sha,
+                    ),
+                    expected_package_files=pkg_files,
+                    expected_patch_sha256=patch_sha,
+                    expected_positive_artifact_sha256=None,
+                )
+                self.assertEqual(res_no_target_sha["status"], "authoritative_evidence_only")
+                self.assertFalse(res_no_target_sha["manual_handoff_verified"])
+                self.assertFalse(res_no_target_sha["publish_ready_for_closure"])
+
+    def test_negative_control_14_dependent_issue_verified_closing_relationship_and_hints(self) -> None:
+        """Finding 4957359488: merged PRs that merely say 'Depends on #N' / 'Part of #N' or
+        unrelated cross-referenced Design PRs MUST BE REJECTED (even when passed as a caller
+        pr_number hint), while verified closing keywords, GraphQL closedByPullRequestsReferences,
+        and owner-authored Design closing comments succeed."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        design_repo = self.verifier.DESIGN_REPO_NAME
+
+        def _xref(pr_repo: str, pr_num: int, title: str, body: str, merged_at: str = "2026-06-01T00:00:00Z") -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": title,
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
+                            "merged_at": merged_at,
+                        },
+                    }
+                },
+            }
+
+        # 14a. Implementation issue #340: merged PR whose body ONLY says "Depends on #340"
+        # (plus Part of / Refs / quoted closing / #3400 prefix collision) MUST BE REJECTED!
+        for bad_title, bad_body, label in (
+            ("feat(grado): M13 publish (#341)", "Depends on #340.", "depends_on"),
+            ("feat(grado): M13 follow-up (#340)", "Part of #340.", "part_of_with_title_ref"),
+            ("chore: reference #340", "Refs #340 and see #340.", "refs_and_see"),
+            ("chore: quote", "> Closes #340\n\n```text\nFixes #340\n```\n", "quoted_and_fenced_close"),
+            ("feat: unrelated", "Does not close #340 and will not fix #340.", "negated_close"),
+            ("feat: unrelated", "Closes #3400", "prefix_collision_3400"),
+        ):
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(repo_name, 555, bad_title, bad_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+            # Even when caller passes hint_pr_number=555, STILL REJECTED!
+            pr_num_h, rel_h, err_h = self.verifier._select_dependent_issue_pr(
+                [_xref(repo_name, 555, bad_title, bad_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=555,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num_h, f"{label}_hint")
+            self.assertIsNone(rel_h, f"{label}_hint")
+            self.assertIsNotNone(err_h, f"{label}_hint")
+
+        # 14b. When BOTH real closing PR #554 ("Closes #340") AND unrelated PR #555 ("Depends on #340")
+        # exist on #340's timeline:
+        # - No hint selects #554 (verified closing PR).
+        # - Hint 554 selects #554.
+        # - Hint 555 (the "Depends on #340" PR) is REJECTED (cannot override real closing PR)!
+        mixed_impl_tl = [
+            _xref(repo_name, 554, "feat(grado): deliver M12 (#340)", "Closes #340.", "2026-06-01T00:00:00Z"),
+            _xref(repo_name, 555, "feat(grado): deliver M13 (#341)", "Depends on #340.", "2026-06-02T00:00:00Z"),
+        ]
+        self.assertEqual(
+            self.verifier._select_dependent_issue_pr(
+                mixed_impl_tl, issue_number=340, issue_repo=repo_name, expected_pr_repo=repo_name,
+                hint_pr_number=None, owner_login="laqieer",
+            ),
+            (554, "pr_closing_keyword", None),
+        )
+        self.assertEqual(
+            self.verifier._select_dependent_issue_pr(
+                mixed_impl_tl, issue_number=340, issue_repo=repo_name, expected_pr_repo=repo_name,
+                hint_pr_number=554, owner_login="laqieer",
+            ),
+            (554, "pr_closing_keyword", None),
+        )
+        bad_hint_pr, bad_hint_rel, bad_hint_err = self.verifier._select_dependent_issue_pr(
+            mixed_impl_tl, issue_number=340, issue_repo=repo_name, expected_pr_repo=repo_name,
+            hint_pr_number=555, owner_login="laqieer",
+        )
+        self.assertIsNone(bad_hint_pr)
+        self.assertIsNone(bad_hint_rel)
+        self.assertIn("555", bad_hint_err or "")
+
+        # 14c. GraphQL closedByPullRequestsReferences selects verified closing PR even without body keyword,
+        # while STILL rejecting a caller hint pointing to a "Depends on #340" PR!
+        gql_only_tl = [
+            _xref(repo_name, 554, "feat(grado): deliver M12", "Implements M12.", "2026-06-01T00:00:00Z"),
+            _xref(repo_name, 555, "feat(grado): deliver M13", "Depends on #340.", "2026-06-02T00:00:00Z"),
+        ]
+        self.assertEqual(
+            self.verifier._select_dependent_issue_pr(
+                gql_only_tl, issue_number=340, issue_repo=repo_name, expected_pr_repo=repo_name,
+                hint_pr_number=None, owner_login="laqieer",
+                closed_by_prs=frozenset({(repo_name, 554)}),
+            ),
+            (554, "graphql_closed_by", None),
+        )
+        gql_bad_pr, _, _ = self.verifier._select_dependent_issue_pr(
+            gql_only_tl, issue_number=340, issue_repo=repo_name, expected_pr_repo=repo_name,
+            hint_pr_number=555, owner_login="laqieer",
+            closed_by_prs=frozenset({(repo_name, 554)}),
+        )
+        self.assertIsNone(gql_bad_pr)
+
+        # 14d. Cross-repository Design PRs (#317): unrelated cross-referenced Design PRs
+        # (Part of / Depends on / bare "Closes #317" without repo prefix / non-owner comment /
+        # quoted owner comment) MUST BE REJECTED (with or without caller hint)!
+        for bad_tl, label in (
+            ([_xref(design_repo, 9, "Draft support manuscripts", f"Part of {repo_name}#317.")], "design_part_of"),
+            ([_xref(design_repo, 9, "Follow-up", f"Depends on {repo_name}#317.")], "design_depends_on"),
+            ([_xref(design_repo, 9, "Design manuscript for #317", "Closes #317")], "design_bare_unqualified_close"),
+            (
+                [
+                    _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
+                    {
+                        "event": "commented",
+                        "user": {"login": "random-user"},
+                        "body": f"Completed and merged in {design_repo}#9.",
+                    },
+                ],
+                "design_non_owner_closing_comment",
+            ),
+            (
+                [
+                    _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
+                    {
+                        "event": "commented",
+                        "user": {"login": "laqieer"},
+                        "body": f"> Completed and merged in {design_repo}#9.",
+                    },
+                ],
+                "design_quoted_owner_comment",
+            ),
+        ):
+            for hint in (None, 9):
+                d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
+                    bad_tl, issue_number=317, issue_repo=repo_name, expected_pr_repo=design_repo,
+                    hint_pr_number=hint, owner_login="laqieer",
+                )
+                self.assertIsNone(d_pr, (label, hint))
+                self.assertIsNone(d_rel, (label, hint))
+                self.assertIsNotNone(d_err, (label, hint))
+
+        # 14e. Positive controls for Design PR #317 (owner closing comment & qualified cross-repo
+        # closing reference), while an invalid hint for unrelated cross-referenced Design PR #9 fails!
+        design_owner_tl = [
+            _xref(design_repo, 3, "Draft early-campaign EN/JA source", f"Part of {repo_name}#317."),
+            _xref(design_repo, 9, "Later support batch", f"Depends on {repo_name}#317."),
+            {
+                "event": "commented",
+                "user": {"login": "laqieer"},
+                "body": f"Completed and merged in {design_repo}#3 (`dc81ff163f99b71f50b3bbc43ad58c0090cf8fa6`).",
+            },
+        ]
+        self.assertEqual(
+            self.verifier._select_dependent_issue_pr(
+                design_owner_tl, issue_number=317, issue_repo=repo_name, expected_pr_repo=design_repo,
+                hint_pr_number=None, owner_login="laqieer",
+            ),
+            (3, "owner_closing_comment", None),
+        )
+        d_bad_hint, _, _ = self.verifier._select_dependent_issue_pr(
+            design_owner_tl, issue_number=317, issue_repo=repo_name, expected_pr_repo=design_repo,
+            hint_pr_number=9, owner_login="laqieer",
+        )
+        self.assertIsNone(d_bad_hint)
+
+        design_kw_tl = [
+            _xref(design_repo, 3, "Draft early-campaign EN/JA source", f"Closes {repo_name}#317."),
+        ]
+        self.assertEqual(
+            self.verifier._select_dependent_issue_pr(
+                design_kw_tl, issue_number=317, issue_repo=repo_name, expected_pr_repo=design_repo,
+                hint_pr_number=None, owner_login="laqieer",
+            ),
+            (3, "pr_closing_keyword", None),
+        )
+
+        # 14f. End-to-end _observe_dependent_issues check in a real disposable Git repo proving:
+        # (a) #340 with ONLY a "Depends on #340" merged PR (even passed as caller pr_number hint!)
+        #     fails delivery verification, AND
+        # (b) #317 with ONLY an unrelated cross-referenced Design PR fails delivery verification!
+        with tempfile.TemporaryDirectory(prefix="grado-m13-dep-rel-", dir=self.build_dir) as td_str:
+            root = pathlib.Path(td_str).resolve() / "repo"
+            root.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+
+            def _git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git("init", "-q", "-b", "master")
+            _git("config", "user.email", "m13-dep@example.invalid")
+            _git("config", "user.name", "M13 Dep")
+            _git("config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-qm", "master")
+            master_sha = _git("rev-parse", "HEAD")
+            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
+
+            class _DepRelGitHub(wc.GitHub):
+                def graphql(self, _query: str, variables: dict):
+                    if variables.get("number") == 312:
+                        return {
+                            "data": {
+                                "repository": {
+                                    "issue": {
+                                        "closedByPullRequestsReferences": {
+                                            "nodes": [
+                                                {
+                                                    "number": 1312,
+                                                    "merged": True,
+                                                    "repository": {"nameWithOwner": repo_name},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    return {
+                        "data": {
+                            "repository": {
+                                "issue": {"closedByPullRequestsReferences": {"nodes": []}}
+                            }
+                        }
+                    }
+
+                def request(self, endpoint: str):
+                    path, _, _ = endpoint.partition("?")
+                    if path == f"repos/{repo_name}/actions/runs":
+                        return {
+                            "total_count": 1,
+                            "workflow_runs": [
+                                {
+                                    "id": 7001, "run_number": 1, "run_attempt": 1,
+                                    "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
+                                    "head_sha": master_sha, "status": "completed", "conclusion": "success",
+                                    "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
+                                    "repository": {"full_name": repo_name},
+                                }
+                            ],
+                        }
+                    d_prefix = f"repos/{design_repo}/pulls/"
+                    if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                        pnum = int(path.removeprefix(d_prefix))
+                        return {
+                            "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
+                            "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    i_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                        pnum = int(path.removeprefix(i_prefix))
+                        return {
+                            "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
+                            "merge_commit_sha": master_sha, "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if num == 340:
+                            # ONLY a "Depends on #340" merged PR (NO closing PR)!
+                            return [_xref(repo_name, 555, "feat(grado): M13 (#341)", "Depends on #340.")]
+                        if num == 317:
+                            # ONLY an unrelated cross-referenced Design PR!
+                            return [_xref(design_repo, 99, "Unrelated Design PR", f"Depends on {repo_name}#317.")]
+                        if num == 312:
+                            # No closing keyword in body, verified purely via GraphQL closedByPullRequestsReferences!
+                            return [_xref(repo_name, 1312, "Reconcile Grado contract", "Implements contract.")]
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                _xref(design_repo, d_pr, f"Design manuscript {num}", f"Part of {repo_name}#{num}."),
+                                {
+                                    "event": "commented", "user": {"login": "laqieer"},
+                                    "body": f"Completed and merged in {design_repo}#{d_pr}.",
+                                },
+                            ]
+                        return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}")]
+                    if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                        num = int(path.removeprefix(prefix))
+                        return {"number": num, "state": "closed", "state_reason": "completed"}
+                    raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+            repo_obj = wc.Repository(root, [root])
+            dep_payload = {
+                issue: {"status": "closed"} for issue in self.verifier.REQUIRED_DEPENDENT_ISSUES
+            }
+            # Caller explicitly hints the bogus "Depends on #340" PR #555 and unrelated Design PR #99!
+            dep_payload["#340"] = {"status": "closed", "pr_number": 555}
+            dep_payload["#317"] = {"status": "closed", "pr_number": 99}
+            observed_deps, dep_errs = self.verifier._observe_dependent_issues(
+                repo_obj, _DepRelGitHub(root), master_sha, dependent_issues_payload=dep_payload
+            )
+            self.assertEqual(dep_errs, [])
+            # #340 ("Depends on #340" + hint 555) and #317 (unrelated Design PR + hint 99) MUST BE REJECTED!
+            self.assertIsNone(observed_deps["#340"]["delivery_pr"])
+            self.assertIsNotNone(observed_deps["#340"]["delivery_error"])
+            self.assertIsNone(observed_deps["#317"]["delivery_pr"])
+            self.assertIsNotNone(observed_deps["#317"]["delivery_error"])
+            # #312 (GraphQL closedByPullRequestsReferences) and #318 (owner Design closing comment) SUCCEED!
+            self.assertEqual(observed_deps["#312"]["delivery_pr"]["number"], 1312)
+            self.assertEqual(observed_deps["#312"]["delivery_pr"]["relationship"], "graphql_closed_by")
+            self.assertEqual(observed_deps["#318"]["delivery_pr"]["relationship"], "owner_closing_comment")
+
+    def test_negative_control_15_opt_in_worktree_apply_gated_on_coordinator_completion_checks(self) -> None:
+        """Finding 4957359534: observe_m13_authoritative_delivery MUST run and validate exact
+        origin/master, GitHub refs/heads/master, green exact-master Build CI, AND passing
+        make remote-completion-check BEFORE invoking any --apply-worktree-cleanup-target runner;
+        on ANY completion-gate failure, apply_calls MUST stay 0 and eligible worktrees remain intact!"""
+        if not (sys.platform == "linux" and pathlib.Path("/proc/self/mountinfo").is_file()):
+            return
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-apply-gate-", dir=self.build_dir) as td_str:
+            sandbox = pathlib.Path(td_str).resolve()
+            root = sandbox / "repo"
+            wt_completed = sandbox / "wt-completed"
+            wt_active = sandbox / "wt-active"
+            root.mkdir()
+
+            def _git(cwd: pathlib.Path, *args: str) -> str:
+                env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(cwd), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git(root, "init", "-q", "-b", "master")
+            _git(root, "config", "user.email", "m13-gate@example.invalid")
+            _git(root, "config", "user.name", "M13 Gate")
+            _git(root, "config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-qm", "base")
+
+            _git(root, "worktree", "add", "-qb", "completed-topic", str(wt_completed))
+            (wt_completed / "README.txt").write_text("done\n", encoding="utf-8")
+            _git(wt_completed, "commit", "-qam", "completed work")
+            head_sha = _git(wt_completed, "rev-parse", "HEAD")
+            _git(root, "merge", "-q", "--no-ff", "completed-topic", "-m", "merge completed")
+            merge_sha = _git(root, "rev-parse", "HEAD")
+            _git(root, "worktree", "add", "-qb", "active-topic", str(wt_active))
+
+            repo_name = "laqieer/fireemblem8-expansion"
+            _git(root, "remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            _git(root, "update-ref", "refs/remotes/origin/master", merge_sha)
+
+            class _GateGitHub(_DeterministicWorktreeGitHub):
+                def __init__(self, r: pathlib.Path, *, ci_conclusion: str = "success"):
+                    super().__init__(r, repo_name, head_sha, merge_sha, branch="completed-topic")
+                    self._ci_conclusion = ci_conclusion
+
+                def request(self, endpoint: str):
+                    path, _, _ = endpoint.partition("?")
+                    if path == f"repos/{repo_name}/actions/runs/202":
+                        run = copy.deepcopy(self._data["/actions/runs/202"])
+                        run["conclusion"] = self._ci_conclusion
+                        return run
+                    if path == f"repos/{repo_name}/releases":
+                        return []
+                    d_prefix = f"repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/"
+                    if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                        pr_num = int(path.removeprefix(d_prefix))
+                        return {
+                            "number": pr_num, "state": "closed", "merged": True, "base": {"ref": "main"},
+                            "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    i_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                        pr_num = int(path.removeprefix(i_prefix))
+                        if pr_num != 101:
+                            return {
+                                "number": pr_num, "state": "closed", "merged": True,
+                                "head": {"sha": head_sha}, "base": {"ref": "master"},
+                                "merge_commit_sha": merge_sha, "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                    prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                {
+                                    "event": "commented", "user": {"login": "laqieer"},
+                                    "body": f"Completed and merged in {GradoM13PublishTests.verifier.DESIGN_REPO_NAME}#{d_pr}.",
+                                }
+                            ]
+                        i_pr = 1000 + num
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": i_pr, "title": f"Deliver #{num}", "body": f"Closes #{num}",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{i_pr}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
+                    if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                        return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                    return super().request(endpoint)
+
+            orig_iterdir = pathlib.Path.iterdir
+
+            def _owned_procs(path_obj: pathlib.Path):
+                if path_obj == pathlib.Path("/proc"):
+                    return iter([path_obj / str(os.getpid())])
+                return orig_iterdir(path_obj)
+
+            real_run = subprocess.run
+            ev_post = self._valid_post_merge_evidence(master_commit=merge_sha, master_build_run_id=202)
+            ev_post["worktree_cleanup"] = {
+                "mode": "dry-run",
+                "repository": repo_name,
+                "results": [
+                    {
+                        "path": str(root), "decision": "retained",
+                        "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                        "allocated_bytes": None,
+                    },
+                    {
+                        "path": str(wt_active), "decision": "retained",
+                        "reasons": ["explicitly preserved active workspace"],
+                        "allocated_bytes": None,
+                    },
+                ],
+            }
+
+            # Case 15a: make remote-completion-check fails (dirty/non-master checkout, exit code 1)
+            # Case 15b: make remote-completion-check exits 0 for wrong commit
+            # Case 15c: exact-master Build CI fails (conclusion == "failure") while rcc passes
+            scenarios = (
+                ("rcc_failed_dirty_checkout", "success", 1, "", "dirty working tree on feature branch"),
+                ("rcc_wrong_commit", "success", 0, f"Remote completion gate passed: {head_sha} ({repo_name})\n", ""),
+                ("master_build_ci_failed", "failure", 0, f"Remote completion gate passed: {merge_sha} ({repo_name})\n", ""),
+            )
+            for label, ci_concl, rcc_rc, rcc_out, rcc_err in scenarios:
+                apply_calls = 0
+
+                def _spy_apply_runner(*_args, **_kwargs):
+                    nonlocal apply_calls
+                    apply_calls += 1
+                    raise AssertionError(f"apply runner MUST NOT be called when {label}")
+
+                def _fake_run(cmd, _rc=rcc_rc, _out=rcc_out, _err=rcc_err, **kwargs):
+                    if cmd == ["make", "remote-completion-check"]:
+                        return subprocess.CompletedProcess(cmd, _rc, stdout=_out, stderr=_err)
+                    return real_run(cmd, **kwargs)
+
+                api = _GateGitHub(root, ci_conclusion=ci_concl)
+                with patch.object(pathlib.Path, "iterdir", _owned_procs), patch.object(
+                    self.verifier.subprocess, "run", side_effect=_fake_run
+                ):
+                    obs = self.verifier.observe_m13_authoritative_delivery(
+                        root,
+                        merge_sha,
+                        202,
+                        preserve_worktree_paths=[root, wt_active],
+                        apply_worktree_cleanup_targets=[wt_completed],
+                        worktree_apply_runner=_spy_apply_runner,
+                        github_adapter=api,
+                    )
+
+                self.assertEqual(apply_calls, 0, label)
+                wt_obs = obs["worktree_cleanup_observation"]
+                self.assertTrue(wt_obs["apply_skipped_due_to_completion_gate_failure"], label)
+                self.assertEqual(wt_obs["applied_targets"], [], label)
+                self.assertTrue(wt_obs["apply_skip_reasons"], label)
+                self.assertIsNone(wt_obs["observed_apply_report"], label)
+                # Eligible worktree MUST remain intact on disk and still registered in Git!
+                self.assertTrue(wt_completed.is_dir(), label)
+                self.assertIn(str(wt_completed), wc.inventory(root), label)
+
+                # Validate through validate_m13_completion_evidence as well
+                res = self.verifier.validate_m13_completion_evidence(
+                    ev_post,
+                    repo_root=REPO_ROOT,
+                    active_worktree_paths=[root, wt_active],
+                    delivery_observer=lambda *_a, **_kw: obs,
+                )
+                self.assertEqual(res["status"], "pending_authoritative_delivery", label)
+                self.assertFalse(res["publish_ready_for_closure"], label)
+                self.assertTrue(
+                    res["worktree_cleanup_reconciliation"]["apply_skipped_due_to_completion_gate_failure"],
+                    label,
+                )
+
+            # Case 15d: Even WITHOUT a custom spy runner (exercising the real default live
+            # worktree_cleanup.cleanup(..., apply=True) path!), failed remote-completion-check
+            # MUST leave wt_completed untouched on disk!
+            def _fail_rcc(cmd, **kwargs):
+                if cmd == ["make", "remote-completion-check"]:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not on master")
+                return real_run(cmd, **kwargs)
+
+            with patch.object(pathlib.Path, "iterdir", _owned_procs), patch.object(
+                self.verifier.subprocess, "run", side_effect=_fail_rcc
+            ):
+                obs_live_default = self.verifier.observe_m13_authoritative_delivery(
+                    root,
+                    merge_sha,
+                    202,
+                    preserve_worktree_paths=[root, wt_active],
+                    apply_worktree_cleanup_targets=[wt_completed],
+                    github_adapter=_GateGitHub(root, ci_conclusion="success"),
+                )
+            self.assertTrue(
+                obs_live_default["worktree_cleanup_observation"]["apply_skipped_due_to_completion_gate_failure"]
+            )
+            self.assertTrue(wt_completed.is_dir())
+            self.assertIn(str(wt_completed), wc.inventory(root))
 
 
 if __name__ == "__main__":
