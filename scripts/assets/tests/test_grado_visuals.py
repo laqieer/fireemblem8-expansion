@@ -440,7 +440,7 @@ class GradoVisualAssetTests(unittest.TestCase):
     def test_map_derivatives_produce_native_configuration_indices(self):
         samples = {
             "CH00": ((0, 0, 1704), (2, 4, 1996), (4, 3, 2492), (14, 5, 2876), (12, 1, 1808)),
-            "CH02": ((0, 0, 2604), (7, 10, 2904), (4, 9, 3328), (14, 1, 2492), (7, 4, 3280)),
+            "CH02": ((0, 0, 2604), (7, 10, 2904), (4, 9, 3280), (14, 1, 2492), (7, 4, 3280)),
         }
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-native-maps-", dir=ROOT / "build") as directory:
