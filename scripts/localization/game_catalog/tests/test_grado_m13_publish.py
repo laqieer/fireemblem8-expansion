@@ -7362,6 +7362,497 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertFalse(res_hist_bad["manual_handoff_verified"], label)
             self.assertFalse(res_hist_bad["manual_handoff"]["targets"]["labeled_cleanup_targets"][0]["verified"], label)
 
+    def test_negative_control_23_multiline_backtick_code_spans_ignored_in_handoff_and_closing_keywords(self) -> None:
+        """Finding 4958549291: complete acceptance payloads inside multiline single- or double-backtick
+        CommonMark code spans (and whole-line single-line backtick-wrapped fields) MUST NOT parse as
+        handoff fields or clear the manual hold after a valid activation, while single-line
+        backtick-formatted scalar values (e.g. ``case_id: `TC-GRADO-M13-001` ``) continue to pass.
+        Closing-keyword stripping MUST likewise strip multiline single- and double-backtick spans."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+        repo_name = "laqieer/fireemblem8-expansion"
+
+        # 23a. Multiline single-backtick, multiline double-backtick, and whole-line backtick-wrapped
+        # owner acceptance payloads posted after a valid activation MUST parse zero fields and retain
+        # the manual hold (pending_manual_handoff).
+        blocked_code_span_bodies = (
+            (
+                "single_backtick_multiline_block",
+                (
+                    "Template to post after testing finishes:\n"
+                    "`\n"
+                    "case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Example multiline single-backtick span.\n"
+                    f"evidence_url: {ev_url}\n"
+                    "`\n"
+                ),
+            ),
+            (
+                "single_backtick_multiline_inline_boundaries",
+                (
+                    "Example: `case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Example starting and ending inline.\n"
+                    f"evidence_url: {ev_url}` (do not count)\n"
+                ),
+            ),
+            (
+                "single_backtick_multiline_with_indented_line",
+                (
+                    "Example: `\n"
+                    "    # indented line inside multiline code span\n"
+                    "case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Indented line must not split multiline code span.\n"
+                    f"evidence_url: {ev_url}\n"
+                    "`\n"
+                ),
+            ),
+            (
+                "double_backtick_multiline_with_nested_single_backticks",
+                (
+                    "Example markdown template:\n"
+                    "``\n"
+                    "- **case_id:** `TC-GRADO-M13-001`\n"
+                    f"- **commit:** `{master_sha}`\n"
+                    "- **manual_criterion:** `physical_gba_hardware`\n"
+                    "- **outcome:** `accepted`\n"
+                    "- **actual_result:** Example multiline double-backtick span.\n"
+                    f"- **evidence_url:** {ev_url}\n"
+                    "``\n"
+                ),
+            ),
+            (
+                "double_backtick_multiline_inline_boundaries",
+                (
+                    "Use ``case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Inline double-backtick multiline span.\n"
+                    f"evidence_url: {ev_url}`` once verified.\n"
+                ),
+            ),
+            (
+                "single_line_whole_kv_backtick_wrapped",
+                (
+                    "`case_id: TC-GRADO-M13-001`\n"
+                    f"`commit: {master_sha}`\n"
+                    "`manual_criterion: physical_gba_hardware`\n"
+                    "`outcome: accepted`\n"
+                    "`actual_result: Entire key-value lines wrapped in backticks.`\n"
+                    f"`evidence_url: {ev_url}`\n"
+                ),
+            ),
+            (
+                "single_line_bullet_whole_kv_backtick_wrapped",
+                (
+                    "- `case_id: TC-GRADO-M13-001`\n"
+                    f"- `commit: {master_sha}`\n"
+                    "- `manual_criterion: physical_gba_hardware`\n"
+                    "- `outcome: accepted`\n"
+                    "- `actual_result: Bulleted inline-code lines.`\n"
+                    f"- `evidence_url: {ev_url}`\n"
+                ),
+            ),
+        )
+        for label, body_text in blocked_code_span_bodies:
+            parsed, _ = self.verifier._parse_handoff_comment_body(body_text)
+            self.assertNotIn("outcome", parsed, (label, parsed))
+            self.assertNotIn("case_id", parsed, (label, parsed))
+            self.assertNotIn("actual_result", parsed, (label, parsed))
+
+            def _mut_hw_code_span(manual_obs: dict, _sha: str, b: str = body_text) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_hw_code_span}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+
+        # 23b. Closing-keyword stripping MUST also ignore multiline single- and double-backtick
+        # code spans (including spans containing nested backticks or indented lines).
+        def _xref(pr_num: int, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": "docs: code span example",
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{pr_num}",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        },
+                    }
+                },
+            }
+
+        for label, bad_close_body in (
+            ("single_bt_multiline_close", "Example:\n`\nCloses #340\n`\n"),
+            ("double_bt_multiline_close", "Example:\n``\nCloses `foo` #340\n``\n"),
+            ("single_bt_multiline_with_indent", "Example: `\n    indented note\nCloses #340\n`\n"),
+        ):
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(555, bad_close_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+        # 23c. Positive controls: single-line backtick-formatted scalar values (plain keys AND
+        # balanced backtick-formatted keys, even alongside an unrelated multiline code-span example)
+        # MUST continue to parse cleanly and clear the manual hold!
+        good_scalar_bodies = (
+            (
+                "plain_keys_backtick_scalars",
+                (
+                    "case_id: `TC-GRADO-M13-001`\n"
+                    f"commit: `{master_sha}`\n"
+                    "manual_criterion: `physical_gba_hardware`\n"
+                    "outcome: `accepted`\n"
+                    "actual_result: `Verified on GBA SP + EverDrive Mini; epoch-256 SRAM persisted.`\n"
+                    f"evidence_url: `{ev_url}`\n"
+                ),
+            ),
+            (
+                "balanced_backtick_keys_and_scalars_with_ignored_multiline_example",
+                (
+                    "`case_id`: `TC-GRADO-M13-001`\n"
+                    f"`commit`: `{master_sha}`\n"
+                    "`manual_criterion`: `physical_gba_hardware`\n"
+                    "`outcome`: `accepted`\n"
+                    "`actual_result`: Verified `save_compat_epoch=256` on GBA SP.\n"
+                    f"`evidence_url`: `{ev_url}`\n"
+                    "\n"
+                    "Ignored rejected example: ``\n"
+                    "outcome: `rejected`\n"
+                    "``\n"
+                ),
+            ),
+        )
+        for label, good_body in good_scalar_bodies:
+            def _mut_hw_good_scalars(manual_obs: dict, _sha: str, b: str = good_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_ok = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_hw_good_scalars}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
+            self.assertTrue(res_ok["publish_ready_for_closure"], label)
+            self.assertTrue(res_ok["manual_handoff_verified"], label)
+
+    def test_negative_control_24_same_stream_same_second_chronological_id_ordering(self) -> None:
+        """Finding 4958549339: same-stream comments sharing GitHub's second-resolution timestamp
+        MUST be ordered strictly chronologically by comment ID (NOT by outcome):
+          (a) Same-stream same-second rejection #100 -> fresh activation #101 -> acceptance #102 PASSES.
+          (b) Same-stream same-second activation #100 -> acceptance #101 -> rejection #102 HOLDS.
+          (c) Cross-stream same-second acceptance vs rejection (in either ID order) HOLDS (fail-closed)."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        repo_name = "laqieer/fireemblem8-expansion"
+        same_ts = "2026-06-01T00:06:00Z"
+
+        def _make_pr_comment(
+            cid: int, *, kind: str, author: str, body: str, created_at: str = same_ts
+        ) -> dict:
+            frag = f"discussion_r{cid}" if kind == "pull_review_comment" else f"issuecomment-{cid}"
+            url = f"https://github.com/{repo_name}/pull/555#{frag}"
+            return {
+                "id": cid,
+                "kind": kind,
+                "url": url,
+                "html_url": url,
+                "repo": repo_name,
+                "target_number": 555,
+                "author": author,
+                "body": body,
+                "created_at": created_at,
+            }
+
+        ux_act_body = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="human_visual_audio_ux",
+            positive_artifact_sha256=good_sha,
+        )
+        ux_rej_body = self._format_completion_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="human_visual_audio_ux",
+            outcome="rejected",
+            actual_result="Earlier visual issue found before fresh retest.",
+        )
+        ux_acc_body = self._format_completion_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="human_visual_audio_ux",
+            outcome="accepted",
+            actual_result="Retested after fresh activation; portraits, CJK text, and BGM verified.",
+        )
+
+        # 24a. Positive control: same-stream same-second rejection #100 -> fresh activation #101 ->
+        # acceptance #102 MUST PASS in both issue_comment and pull_review_comment streams (even when
+        # timeline list order is scrambled and with explicit activation_comment_url).
+        for stream_kind in ("issue_comment", "pull_review_comment"):
+            for use_explicit_act in (False, True):
+                c100_rej = _make_pr_comment(100, kind=stream_kind, author="laqieer", body=ux_rej_body)
+                c101_act = _make_pr_comment(101, kind=stream_kind, author="github-actions[bot]", body=ux_act_body)
+                c102_acc = _make_pr_comment(102, kind=stream_kind, author="laqieer", body=ux_acc_body)
+
+                post_a = copy.deepcopy(post)
+                post_a["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = c102_acc["html_url"]
+                if use_explicit_act:
+                    post_a["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["activation_comment_url"] = c101_act["html_url"]
+
+                def _mut_same_stream_pass(
+                    manual_obs: dict,
+                    _sha: str,
+                    _rej: dict = c100_rej,
+                    _act: dict = c101_act,
+                    _acc: dict = c102_acc,
+                    _exp: bool = use_explicit_act,
+                ) -> dict:
+                    mut = copy.deepcopy(manual_obs)
+                    mut["human_visual_audio_ux"]["completion_comment"] = copy.deepcopy(_acc)
+                    mut["human_visual_audio_ux"]["activation_comment"] = copy.deepcopy(_act) if _exp else None
+                    # Intentionally scramble input order to prove chronological ID sorting.
+                    mut["human_visual_audio_ux"]["issue_comments"] = [
+                        copy.deepcopy(_acc), copy.deepcopy(_rej), copy.deepcopy(_act)
+                    ]
+                    return mut
+
+                res_a = self.verifier.validate_m13_completion_evidence(
+                    post_a,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_same_stream_pass}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                label = (stream_kind, use_explicit_act)
+                self.assertEqual(res_a["status"], "complete", (label, res_a))
+                self.assertTrue(res_a["publish_ready_for_closure"], label)
+                self.assertTrue(res_a["manual_handoff_verified"], label)
+                ux_summary = res_a["manual_handoff"]["criteria"]["human_visual_audio_ux"]
+                self.assertEqual(ux_summary["observed_activation_comment_id"], 101, label)
+                self.assertEqual(ux_summary["observed_completion_comment_id"], 102, label)
+
+        # Also verify the same-stream same-second rejection #100 -> activation #101 -> acceptance #102
+        # scenario passes through originating_issue target reconciliation on issue #341!
+        hw_act_body = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="physical_gba_hardware",
+            positive_artifact_sha256=good_sha,
+        )
+        hw_rej_body = self._format_completion_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="physical_gba_hardware",
+            outcome="rejected",
+            actual_result="Earlier hardware boot issue before fresh activation.",
+        )
+        hw_acc_body = self._format_completion_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criterion="physical_gba_hardware",
+            outcome="accepted",
+            actual_result="Retested on GBA SP after fresh activation; passed.",
+        )
+        i100_rej = {
+            "id": 100, "kind": "issue_comment", "repo": repo_name, "target_number": 341,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-100",
+            "author": "laqieer", "body": hw_rej_body, "created_at": same_ts,
+        }
+        i101_act = {
+            "id": 101, "kind": "issue_comment", "repo": repo_name, "target_number": 341,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-101",
+            "author": "github-actions[bot]", "body": hw_act_body, "created_at": same_ts,
+        }
+        i102_acc = {
+            "id": 102, "kind": "issue_comment", "repo": repo_name, "target_number": 341,
+            "url": f"https://github.com/{repo_name}/issues/341#issuecomment-102",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-102",
+            "author": "laqieer", "body": hw_acc_body, "created_at": same_ts,
+        }
+        post_issue_a = copy.deepcopy(post)
+        post_issue_a["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = i102_acc["html_url"]
+
+        def _mut_issue_same_stream_pass(manual_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["physical_gba_hardware"]["completion_comment"] = copy.deepcopy(i102_acc)
+            mut["physical_gba_hardware"]["issue_comments"] = [i100_rej, i101_act, i102_acc]
+            orig_ux_tail = copy.deepcopy(mut["originating_issue"]["issue_comments"][2:])
+            mut["originating_issue"]["issue_comments"] = [i100_rej, i101_act, i102_acc, *orig_ux_tail]
+            return mut
+
+        res_issue_a = self.verifier.validate_m13_completion_evidence(
+            post_issue_a,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_issue_same_stream_pass}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_issue_a["status"], "complete", res_issue_a)
+        self.assertTrue(res_issue_a["manual_handoff_verified"])
+        self.assertEqual(
+            res_issue_a["manual_handoff"]["criteria"]["physical_gba_hardware"]["observed_activation_comment_id"],
+            101,
+        )
+
+        # 24b. Negative controls:
+        #   - Same-stream same-second activation #100 -> acceptance #101 -> rejection #102 MUST HOLD.
+        #   - Same-stream same-second rejection #100 -> acceptance #102 WITHOUT a fresh activation
+        #     between them (only earlier activation #99) MUST ALSO HOLD.
+        b100_act = _make_pr_comment(100, kind="issue_comment", author="github-actions[bot]", body=ux_act_body)
+        b101_acc = _make_pr_comment(101, kind="issue_comment", author="laqieer", body=ux_acc_body)
+        b102_rej = _make_pr_comment(102, kind="issue_comment", author="laqieer", body=ux_rej_body)
+        b099_old_act = _make_pr_comment(
+            99, kind="issue_comment", author="github-actions[bot]", body=ux_act_body, created_at="2026-06-01T00:05:00Z"
+        )
+        b100_rej = _make_pr_comment(100, kind="issue_comment", author="laqieer", body=ux_rej_body)
+        b102_acc = _make_pr_comment(102, kind="issue_comment", author="laqieer", body=ux_acc_body)
+
+        for label, selected_acc, tl_comments in (
+            ("same_stream_act100_acc101_rej102", b101_acc, [b100_act, b101_acc, b102_rej]),
+            ("same_stream_old_act99_rej100_acc102_no_fresh_act", b102_acc, [b099_old_act, b100_rej, b102_acc]),
+        ):
+            post_b = copy.deepcopy(post)
+            post_b["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = selected_acc["html_url"]
+
+            def _mut_same_stream_hold(
+                manual_obs: dict,
+                _sha: str,
+                _sel: dict = selected_acc,
+                _tl: list[dict] = tl_comments,
+            ) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["human_visual_audio_ux"]["completion_comment"] = copy.deepcopy(_sel)
+                mut["human_visual_audio_ux"]["issue_comments"] = copy.deepcopy(_tl)
+                return mut
+
+            res_b = self.verifier.validate_m13_completion_evidence(
+                post_b,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_same_stream_hold}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_b["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_b["publish_ready_for_closure"], label)
+            self.assertFalse(res_b["manual_handoff_verified"], label)
+
+        # 24c. Negative control: cross-stream same-second acceptance vs rejection MUST remain
+        # fail-closed regardless of relative numeric ID across issue_comment and pull_review_comment!
+        prior_act = _make_pr_comment(
+            90, kind="issue_comment", author="github-actions[bot]", body=ux_act_body, created_at="2026-06-01T00:05:00Z"
+        )
+        cross_cases = (
+            (
+                "cross_stream_issue_acc200_vs_review_rej100",
+                _make_pr_comment(200, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                [
+                    prior_act,
+                    _make_pr_comment(100, kind="pull_review_comment", author="laqieer", body=ux_rej_body),
+                    _make_pr_comment(200, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                ],
+            ),
+            (
+                "cross_stream_issue_acc100_vs_review_rej200",
+                _make_pr_comment(100, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                [
+                    prior_act,
+                    _make_pr_comment(100, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                    _make_pr_comment(200, kind="pull_review_comment", author="laqieer", body=ux_rej_body),
+                ],
+            ),
+            (
+                "cross_stream_review_rej100_with_issue_act150_and_issue_acc200",
+                _make_pr_comment(200, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                [
+                    _make_pr_comment(100, kind="pull_review_comment", author="laqieer", body=ux_rej_body),
+                    _make_pr_comment(150, kind="issue_comment", author="github-actions[bot]", body=ux_act_body),
+                    _make_pr_comment(200, kind="issue_comment", author="laqieer", body=ux_acc_body),
+                ],
+            ),
+        )
+        for label, selected_acc, tl_comments in cross_cases:
+            post_c = copy.deepcopy(post)
+            post_c["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = selected_acc["html_url"]
+
+            def _mut_cross_stream_hold(
+                manual_obs: dict,
+                _sha: str,
+                _sel: dict = selected_acc,
+                _tl: list[dict] = tl_comments,
+            ) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["human_visual_audio_ux"]["completion_comment"] = copy.deepcopy(_sel)
+                mut["human_visual_audio_ux"]["issue_comments"] = copy.deepcopy(_tl)
+                return mut
+
+            res_c = self.verifier.validate_m13_completion_evidence(
+                post_c,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_cross_stream_hold}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_c["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_c["publish_ready_for_closure"], label)
+            self.assertFalse(res_c["manual_handoff_verified"], label)
+            self.assertTrue(
+                any(
+                    "ambiguous_same_second_owner_outcome" in b or "superseded by subsequent owner rejection" in b
+                    for b in res_c["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]
+                ),
+                (label, res_c["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

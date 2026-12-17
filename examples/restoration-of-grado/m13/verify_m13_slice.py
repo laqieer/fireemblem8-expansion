@@ -208,8 +208,18 @@ M13_MANUAL_TESTING_BOUNDARY: dict[str, Any] = {
 _GITHUB_COMMENT_URL_RE = re.compile(
     r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([1-9][0-9]*)#(issuecomment-|discussion_r)([1-9][0-9]*)$"
 )
-_COMMENT_KV_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__|`)?([a-z][a-z0-9_]*)(?::(?:\*\*|__|`)?|(?:\*\*|__|`)?\s*[:=])\s*(.+?)\s*$")
-_STEPS_HEADER_RE = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+)?(?:\*\*|__|`)?steps(?::(?:\*\*|__|`)?|(?:\*\*|__|`)?\s*[:=])\s*(.*?)\s*$")
+_COMMENT_KV_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?"
+    r"(?:(?P<wrap>\*\*|__|`)(?P<k1>[a-z][a-z0-9_]*)(?::(?P=wrap)\s+|(?P=wrap)\s*[:=]\s*)"
+    r"|(?P<k2>[a-z][a-z0-9_]*)\s*[:=]\s*)"
+    r"(?P<val>.+?)\s*$"
+)
+_STEPS_HEADER_RE = re.compile(
+    r"^\s*(?:[-*+]\s+|#{1,6}\s+)?"
+    r"(?:(?P<wrap>\*\*|__|`)steps(?::(?P=wrap)(?:\s+|$)|(?P=wrap)\s*[:=]\s*)"
+    r"|steps\s*[:=]\s*)"
+    r"(?P<trailing>.*?)\s*$"
+)
 _NUMBERED_STEP_RE = re.compile(r"^\s*([1-9][0-9]*)\.\s+(.+?)\s*$")
 _HANDOFF_COMMENT_KEYS = frozenset({
     "case_id", "commit", "outcome", "actual_result", "evidence_url", "merge_hold",
@@ -1603,7 +1613,7 @@ def _scan_markdown_outside_quotes_and_fences(
     and lazy continuation lines), fenced code blocks (3+ backtick or tilde fences, top-level or
     inside list items), and optionally indented code blocks (4+ spaces / leading tab on non-list
     lines). Returns (events, top_level_fenced_blocks) where events are ('line', raw_line),
-    ('blank', ''), or ('skipped', '')."""
+    ('blank', ''), ('skipped', ''), or ('skipped_indented', '')."""
     events: list[tuple[str, str]] = []
     fenced_blocks: list[tuple[str, str]] = []
     fence_char: str | None = None
@@ -1700,7 +1710,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 events.append(("line", raw_line))
                 continue
             if strip_indented_code:
-                events.append(("skipped", ""))
+                events.append(("skipped_indented", ""))
                 continue
             events.append(("line", raw_line))
             continue
@@ -1735,7 +1745,8 @@ def _scan_markdown_outside_quotes_and_fences(
 
 def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tuple[dict[str, Any], list[str]]:
     """Parse raw JSON, top-level fenced JSON, or Markdown key:value + numbered `steps:` while
-    excluding complete CommonMark blockquote paragraphs (including lazy continuations) and code fences."""
+    excluding complete CommonMark blockquote paragraphs (including lazy continuations), code fences,
+    indented code blocks, and multiline backtick code spans (preserving single-line scalar values)."""
     if not isinstance(body, str) or not body.strip():
         return {}, ["comment body is empty"]
 
@@ -1770,6 +1781,29 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
         if info.lower() in ("", "json") and (blk := blk_raw.strip()).startswith("{") and blk.endswith("}"):
             _ingest_json(blk)
 
+    processed_events: list[tuple[str, str]] = []
+    para_buf: list[tuple[str, str]] = []
+
+    def _flush_para() -> None:
+        if not para_buf:
+            return
+        cleaned_para = _strip_inline_code_spans("\n".join(text for _, text in para_buf), multiline_only=True)
+        for (orig_kind, _), line in zip(para_buf, cleaned_para.split("\n")):
+            processed_events.append(("skipped", "") if orig_kind == "skipped_indented" else ("line", line))
+        para_buf.clear()
+
+    for ev_kind, raw_line in events:
+        if ev_kind == "line":
+            para_buf.append(("line", raw_line))
+        elif ev_kind == "skipped_indented" and para_buf:
+            # CommonMark §4.4: indented code cannot interrupt a paragraph; keep the paragraph
+            # contiguous for multiline code-span scanning while still excluding the indented line.
+            para_buf.append(("skipped_indented", ""))
+        else:
+            _flush_para()
+            processed_events.append(("skipped" if ev_kind == "skipped_indented" else ev_kind, raw_line))
+    _flush_para()
+
     collecting_steps = False
     collected_steps: list[str] = []
     expected_num = 1
@@ -1781,13 +1815,17 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             _record("steps", list(collected_steps))
         collecting_steps, collected_steps, expected_num = False, [], 1
 
-    for ev_kind, raw_line in events:
+    for ev_kind, raw_line in processed_events:
         if ev_kind == "skipped":
             _flush_steps()
             continue
         if ev_kind == "blank":
             if collecting_steps and collected_steps:
                 _flush_steps()
+            continue
+        if "\x00" in raw_line:
+            _flush_steps()
+            non_quote_lines.append(raw_line.replace("\x00", " "))
             continue
         non_quote_lines.append(raw_line)
         if collecting_steps:
@@ -1800,7 +1838,7 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
                 continue
             _flush_steps()
         if (m_sh := _STEPS_HEADER_RE.match(raw_line)) is not None:
-            trailing = m_sh.group(1).strip()
+            trailing = m_sh.group("trailing").strip()
             if not trailing:
                 collecting_steps, collected_steps, expected_num = True, [], 1
             elif (m_in := _NUMBERED_STEP_RE.match(trailing)) is not None and int(m_in.group(1)) == 1:
@@ -1809,7 +1847,7 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
                 errors.append("steps must be formatted as a numbered list (1. ...)")
             continue
         if (m_kv := _COMMENT_KV_RE.match(raw_line)) is not None:
-            _record(m_kv.group(1), m_kv.group(2))
+            _record(m_kv.group("k1") or m_kv.group("k2"), m_kv.group("val"))
     _flush_steps()
 
     mention_pat = re.compile(rf"(?:^|[^A-Za-z0-9_-]){re.escape(mention)}(?=$|[^A-Za-z0-9_-])")
@@ -2098,11 +2136,30 @@ def _reconcile_criterion_timeline(
                 else:
                     owner_results.append((ck, ckind, cid, outcome_val))
 
-    owner_results.sort(key=lambda r: (r[0][0], 1 if r[3] == "rejected" else 0, r[0][1], r[1]))
+    owner_results.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
     if owner_results:
-        _, _, latest_cid, latest_out = owner_results[-1]
-        if latest_out != contract["accepted_outcome"]:
-            blockers.append(f"latest owner manual-testing result on issue/PR #{comp_target} is {latest_out!r} (comment #{latest_cid}); hold retained")
+        max_res_ts = owner_results[-1][0][0]
+        latest_per_stream: dict[str, tuple[tuple[datetime, int], str, int, str]] = {}
+        for row in owner_results:
+            if row[0][0] == max_res_ts:
+                latest_per_stream[row[1]] = row
+        non_accepted_latest = [
+            (kind, cid, out)
+            for kind, (_k, _kind, cid, out) in sorted(latest_per_stream.items())
+            if out != contract["accepted_outcome"]
+        ]
+        if len(latest_per_stream) == 1:
+            if non_accepted_latest:
+                _, latest_cid, latest_out = non_accepted_latest[0]
+                blockers.append(
+                    f"latest owner manual-testing result on issue/PR #{comp_target} is {latest_out!r} (comment #{latest_cid}); hold retained"
+                )
+        elif non_accepted_latest:
+            desc = [f"{kind}#{cid} ({out})" for kind, cid, out in non_accepted_latest]
+            blockers.append(
+                f"ambiguous_same_second_owner_outcome: latest owner manual-testing results on issue/PR #{comp_target} "
+                f"at {max_res_ts.isoformat()} span multiple comment streams with non-accepted outcome(s) {desc}; hold retained"
+            )
         if later_rej := [
             cid for k, kind, cid, out in owner_results
             if out == "rejected" and (kind, cid) != comp_ident and not _comment_strictly_after(comp_key, comp_kind, k, kind)
@@ -3594,8 +3651,10 @@ def _extract_timeline_pr_ref(src_issue: Mapping[str, Any]) -> tuple[str | None, 
     return None, None
 
 
-def _strip_inline_code_spans(paragraph: str) -> str:
-    """Strip CommonMark §6.1 inline code spans of any backtick delimiter length."""
+def _strip_inline_code_spans(paragraph: str, *, multiline_only: bool = False) -> str:
+    """Strip CommonMark §6.1 backtick code spans of any delimiter length within a paragraph.
+    When multiline_only=True, preserve single-line inline spans (e.g. scalar values) verbatim and
+    replace multiline spans with sentinel-marked newlines so touched lines cannot forge fields."""
     out: list[str] = []
     i = 0
     n = len(paragraph)
@@ -3628,7 +3687,15 @@ def _strip_inline_code_spans(paragraph: str) -> str:
                 break
             j = cand_end
         if close_end != -1:
-            out.append(" \x00 ")
+            span = paragraph[i:close_end]
+            nl_count = span.count("\n")
+            if multiline_only:
+                if nl_count > 0:
+                    out.append("\x00" + ("\n\x00" * nl_count))
+                else:
+                    out.append(span)
+            else:
+                out.append(" \x00 ")
             i = close_end
         else:
             out.append(paragraph[i:run_end])
@@ -3648,6 +3715,8 @@ def _strip_markdown_code_and_quotes(text: str) -> str:
     for ev_kind, raw_line in events:
         if ev_kind == "line":
             cur_para.append(raw_line)
+        elif ev_kind == "skipped_indented" and cur_para:
+            cur_para.append("")
         elif cur_para:
             paragraphs.append(list(cur_para))
             cur_para.clear()
