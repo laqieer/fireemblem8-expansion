@@ -1964,6 +1964,51 @@ class WidthContractTests(unittest.TestCase):
                         native_english=True,
                     )
 
+    def test_review_6385814332_cg_choice_limited_to_displayed_rows(self):
+        """PR #531 Review 6385814332 finding 4957838409: CgText_Display draws full rows only
+        while iy < boxHeight / 2 (src/cgtext.c:1094), so a 20x2-tile CG box (displayed row 0)
+        MUST reject Q[Yes]/Q[No] at thIndex=1, while a 20x4-tile CG box (displayed rows 0..1)
+        admits Q[Yes]/Q[No] and rejects L1[NL]L2[Yes] at thIndex=2."""
+        ascii_w = {c: 6 for c in range(0x20, 0x7F)}
+        cg_metrics = WidthMetrics("en", "talk", ascii_w, {}, native_english=True)
+        for choice_byte, label in ((b"\x18", "Yes"), (b"\x19", "No")):
+            with self.subTest(choice=label):
+                # Height-2 rejection: displayed row is 0..0; Q[Yes]/[No] advances thIndex to 1 (invisible!).
+                with self.assertRaisesRegex(
+                    TextWidthContractError,
+                    r"CG choice opcode 0x1[89] advances thIndex to 1, exceeding displayed CgTextSt\.texts rows 0\.\.0 \(boxHeight=2\)",
+                ):
+                    validate_payload_width(
+                        b"Q" + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-h2-{label}-invisible",
+                        renderer=TextRenderer.CG,
+                        cg_box_height=2,
+                    )
+                # Height-4 positive control: displayed rows are 0..1; Q[Yes]/[No] lands on visible row 1!
+                validate_payload_width(
+                    b"Q" + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=160,
+                    source_name=f"cg-h4-{label}-visible",
+                    renderer=TextRenderer.CG,
+                    cg_box_height=4,
+                )
+                # Height-4 rejection after [NL]: L1[NL]L2[Yes]/[No] advances thIndex to 2 (invisible!).
+                with self.assertRaisesRegex(
+                    TextWidthContractError,
+                    r"CG choice opcode 0x1[89] advances thIndex to 2, exceeding displayed CgTextSt\.texts rows 0\.\.1 \(boxHeight=4\)",
+                ):
+                    validate_payload_width(
+                        b"L1\x01L2" + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-h4-nl-{label}-invisible",
+                        renderer=TextRenderer.CG,
+                        cg_box_height=4,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

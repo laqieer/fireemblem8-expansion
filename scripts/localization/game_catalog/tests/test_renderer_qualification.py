@@ -4647,8 +4647,9 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r35["direct_cg_heights"].get(1), 4)
 
             # Verify width_contract enforces fixed CG boxHeight=4 [Yes]/[No] slot bounds:
-            # boxHeight=4 initializes pTexts[0..2]; 6 [NL]s scroll safely, [Yes][2NL][Yes] resets
-            # cleanly, while [NL][Yes][Yes] advances thIndex to 3 > 2 and must fail!
+            # boxHeight=4 displays rows 0..1 (`iy < boxHeight / 2`); 6 [NL]s scroll safely,
+            # [Yes][2NL][Yes] resets cleanly to displayed row 1, while [NL][Yes] advances
+            # thIndex to 2 > 1 (undisplayed slot) and must fail!
             validate_payload_width(
                 b"A\x01B\x01C\x01D\x01E\x01F\x01G\x00",
                 metrics=shared_en_5_8,
@@ -4665,7 +4666,7 @@ class RendererQualificationTests(unittest.TestCase):
                 renderer=TextRenderer.CG,
                 cg_box_height=4,
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 2"):
                 validate_payload_width(
                     b"L1\x01L2\x18\x18\x00",
                     metrics=shared_en_5_8,
@@ -4800,7 +4801,7 @@ class RendererQualificationTests(unittest.TestCase):
                 text_mode=EventTextMode.CG,
                 continuation_count=0,
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 2"):
                 apply_width_contract(
                     repo_root=ROOT,
                     locale="en",
@@ -6385,9 +6386,9 @@ class RendererQualificationTests(unittest.TestCase):
                 cjk_widths={},
                 native_english=False,
             )
-            # Adversarial: "A[Yes][A]" * 6 passes height check (max_h=32px, boxHeight=4, slots 0..2),
-            # but [A] does NOT reset thIndex -> 3rd [Yes] reaches thIndex=3 (>2), 6th reaches pTexts[6]!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+            # Adversarial: "A[Yes][A]" * 6 passes height check (max_h=32px, boxHeight=4, displayed rows 0..1),
+            # but [A] does NOT reset thIndex -> 2nd [Yes] reaches undisplayed thIndex=2 (>1)!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=4"):
                 validate_payload_width(
                     b"A\x18\x03" * 6 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -6396,8 +6397,8 @@ class RendererQualificationTests(unittest.TestCase):
                     renderer=TextRenderer.CG,
                     cg_auto_size=True,
                 )
-            # Adversarial: stricter fixed cg_box_height=2 (slots 0..1) is preserved alongside auto height=4!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=2"):
+            # Adversarial: stricter fixed cg_box_height=2 (displayed row 0..0) is preserved alongside auto height=4!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*1.*0\.\.0.*boxHeight=2"):
                 validate_payload_width(
                     b"A\x18\x03" * 2 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -6407,8 +6408,8 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_auto_size=True,
                     cg_box_height=2,
                 )
-            # Adversarial: stricter auto height=4 (slots 0..2) is enforced even if fixed cg_box_height=6!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+            # Adversarial: stricter auto height=4 (displayed rows 0..1) is enforced even if fixed cg_box_height=6!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=4"):
                 validate_payload_width(
                     b"A\x18\x03" * 3 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -8390,10 +8391,10 @@ class RendererQualificationTests(unittest.TestCase):
             # 72px fits 160px (20 tiles) but overflows retained 64px (8 tiles)!
             with self.assertRaisesRegex(TextWidthContractError, r"72px.*64px"):
                 _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"A" * 12 + b"\x00", b"\x00"))
-            # Choice stream `Q[Yes][Yes]` fits boxHeight=4 (slots 0..2), overflows retained boxHeight=2 (slots 0..1)!
+            # Choice stream `Q[Yes]` fits boxHeight=4 (displayed rows 0..1), overflows retained boxHeight=2 (displayed row 0..0)!
             with self.assertRaisesRegex(TextWidthContractError, r"boxHeight=2"):
-                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x18\x00", b"\x00"))
-            _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
+                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
+            _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Hi\x00", b"\x00"))
 
             # (1b) Establishing previous proc ended (EndCgText, Proc_End(Proc_Find(gProcScr_CgTextMain)),
             #      if (!CgTextExists()), or while (CgTextExists())) allows message 2 to use 160px & boxHeight=4!
@@ -8435,7 +8436,7 @@ class RendererQualificationTests(unittest.TestCase):
                     self.assertEqual(robs_e["direct_cg_widths"].get(2), 160)
                     self.assertEqual(robs_e["direct_cg_heights"].get(2), 4)
                     _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"A" * 20 + b"\x00", b"\x00"))
-                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"Q\x18\x18\x00", b"\x00"))
+                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
 
             # (1c) FadeOutCgText(), conditional EndCgText(), and shadowed EndCgText() do NOT establish end!
             for label, body in (

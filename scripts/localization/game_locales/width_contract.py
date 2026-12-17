@@ -2833,15 +2833,19 @@ def validate_payload_width(
     if cg_box_height is not None:
         cg_choice_heights.append(cg_box_height)
     if cg_choice_heights and renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
-        # Mirror src/cgtext.c:356 (`for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(pTexts[i])`),
+        # Mirror src/cgtext.c:1094-1114 (`CgText_Display` draws full rows only while
+        # `iy < boxHeight / 2`, so displayed row indices are `0..(boxHeight // 2) - 1`,
+        # capped at `CgTextSt.texts[0..5]`),
         # src/cgtext.c:1315 (`[NL]` scrolls once `thIndex + 1 >= boxHeight / 2`),
         # src/cgtext.c:1374-1394 & 1532/1553 (`[2NL]` consumes optional `[NL]` and resets `thIndex = 0`),
         # and src/cgtext.c:1258-1290 (`[Yes]` 0x18 / `[No]` 0x19 increment `thIndex++` unconditionally
-        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429, 4932931079).
+        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429,
+        # 4932931079, 4957838409).
         # Note: `[A]` (0x03) waits for input without resetting `thIndex`, so UTF-8 auto-sized boxes
         # must feed their measured auto-size height into this check too (preserving any stricter fixed height).
-        for eff_cg_box_height in dict.fromkeys(cg_choice_heights):
-            max_slots_idx = min(eff_cg_box_height // 2, 5)
+        for eff_cg_box_height in sorted(dict.fromkeys(cg_choice_heights)):
+            displayed_rows = min(eff_cg_box_height // 2, 6)
+            max_displayed_idx = displayed_rows - 1
             th_index = 0
             skip_nl_after_2nl = False
             for tok in tokens:
@@ -2861,11 +2865,16 @@ def validate_payload_width(
                     skip_nl_after_2nl = False
                     if ctrl in (0x18, 0x19):  # [Yes] / [No]
                         th_index += 1
-                        if th_index > max_slots_idx:
+                        if th_index > max_displayed_idx:
+                            row_desc = (
+                                f"0..{max_displayed_idx}"
+                                if max_displayed_idx >= 0
+                                else "none"
+                            )
                             raise TextWidthContractError(
                                 f"{source_name}: CG choice opcode 0x{ctrl:02X} advances thIndex "
-                                f"to {th_index}, exceeding initialized CgTextSt.texts slots "
-                                f"0..{max_slots_idx} (boxHeight={eff_cg_box_height})"
+                                f"to {th_index}, exceeding displayed CgTextSt.texts rows "
+                                f"{row_desc} (boxHeight={eff_cg_box_height})"
                             )
                 else:
                     skip_nl_after_2nl = False
