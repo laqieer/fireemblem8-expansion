@@ -107,6 +107,9 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "bps_header_oversized_target",
             "bps_header_wrong_source_size",
             "header_revision_mismatch_vs_metadata",
+            "manifest_recorded_by_owner_true",
+            "manifest_open_manual_criteria_empty",
+            "manifest_open_manual_criteria_omitted",
         ):
             self.assertIn(key, neg)
             self.assertTrue(neg[key])
@@ -120,10 +123,11 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         self.assertIn("leaked_patch.bps: prohibited-magic-bps-patch", ag["detected_findings"])
 
         bm = res["beta_manual_criteria_status"]
-        self.assertFalse(bm["bypassed"])
-        self.assertFalse(bm["human_native_lqa_claimed"])
-        self.assertFalse(bm["physical_hardware_verified_by_agent"])
-        self.assertEqual(len(bm["open_manual_criteria"]), 2)
+        self.assertIs(bm["recorded_by_owner"], False)
+        self.assertIs(bm["bypassed"], False)
+        self.assertIs(bm["human_native_lqa_claimed"], False)
+        self.assertIs(bm["physical_hardware_verified_by_agent"], False)
+        self.assertEqual(bm["open_manual_criteria"], list(self.verifier.EXPECTED_OPEN_MANUAL_CRITERIA))
 
         if has_built:
             self.assertTrue(res["using_real_built_primary_rom"])
@@ -1443,6 +1447,142 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                             reference_elf=r_elf,
                             run_live_sram_on_patched_rom=False,
                         )
+
+    def test_m12_package_audit_rejects_tampered_beta_manual_criteria(self) -> None:
+        """Finding 4956937156: verify_m12_rc_package MUST reject manifests tampered to claim
+        recorded_by_owner=True, erase/omit open_manual_criteria, coerce non-bool ints, or alter
+        manual-boundary metadata even after refreshing SHA256SUMS.txt."""
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        expected_criteria = list(self.verifier.EXPECTED_OPEN_MANUAL_CRITERIA)
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-bm-tamper-", dir=build_dir) as tmp:
+            pkg_dir = pathlib.Path(tmp) / "rc-pkg"
+            manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            tamper_cases = (
+                ("recorded_by_owner_true", {"recorded_by_owner": True}, r"recorded_by_owner=True != False"),
+                ("recorded_by_owner_int_zero", {"recorded_by_owner": 0}, r"recorded_by_owner=0 != False"),
+                ("bypassed_int_zero", {"bypassed": 0}, r"bypassed=0 != False"),
+                ("open_manual_criteria_empty", {"open_manual_criteria": []}, r"open_manual_criteria"),
+                (
+                    "open_manual_criteria_omit_av_ux",
+                    {"open_manual_criteria": [expected_criteria[0]]},
+                    r"open_manual_criteria",
+                ),
+                (
+                    "open_manual_criteria_omit_hardware",
+                    {"open_manual_criteria": [expected_criteria[1]]},
+                    r"open_manual_criteria",
+                ),
+                ("lqa_authority_tampered", {"lqa_authority": "human-native-lqa"}, r"lqa_authority"),
+                ("waiting_label_cleared", {"waiting_label": ""}, r"waiting_label"),
+                ("unexpected_extra_key", {"extra_approval": True}, r"keys mismatch"),
+            )
+
+            for label, patch_fields, expected_regex in tamper_cases:
+                with self.subTest(case=label):
+                    bad_manifest = {
+                        **manifest,
+                        "beta_manual_criteria_status": {
+                            **manifest["beta_manual_criteria_status"],
+                            **patch_fields,
+                        },
+                    }
+                    (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+                    (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                        self.verifier.verify_m12_rc_package(
+                            syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                        )
+
+            # Restoring the untampered manifest + SHA256SUMS.txt passes audit cleanly
+            (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(manifest))
+            (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+            verified_manifest, _ = self.verifier.verify_m12_rc_package(
+                syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+            )
+            self.assertIs(verified_manifest["beta_manual_criteria_status"]["recorded_by_owner"], False)
+            self.assertEqual(
+                verified_manifest["beta_manual_criteria_status"]["open_manual_criteria"],
+                expected_criteria,
+            )
+
+    def test_m12_regression_suite_requires_default_reference_artifacts(self) -> None:
+        """Finding 4956937202: check_m12_regression_suite MUST unconditionally require BOTH
+        resolved reference ROM and ELF files even with default arguments (no overrides) so
+        standalone check-regression can never silently skip check_m10_profiles_and_budgets."""
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-ref-req-", dir=build_dir) as tmp:
+            fake_repo = pathlib.Path(tmp) / "repo"
+            p_rom = fake_repo / self.verifier.PRIMARY_ROM_REL
+            p_elf = fake_repo / self.verifier.PRIMARY_ELF_REL
+            r_rom = fake_repo / self.verifier.REFERENCE_ROM_REL
+            r_elf = fake_repo / self.verifier.REFERENCE_ELF_REL
+
+            p_rom.parent.mkdir(parents=True, exist_ok=True)
+            p_rom.write_bytes(b"primary-rom-placeholder")
+            p_elf.write_bytes(b"primary-elf-placeholder")
+
+            # 1. Both default reference ROM and ELF missing (default arguments)
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "missing built reference ROM or ELF for M12 regression"
+            ):
+                self.verifier.check_m12_regression_suite(fake_repo)
+
+            # 2. Explicit primary overrides + default reference paths still missing
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "missing built reference ROM or ELF for M12 regression"
+            ):
+                self.verifier.check_m12_regression_suite(
+                    fake_repo, primary_rom=p_rom, primary_elf=p_elf
+                )
+
+            # 3. Only default reference ROM present (reference ELF missing)
+            r_rom.parent.mkdir(parents=True, exist_ok=True)
+            r_rom.write_bytes(b"ref-rom-placeholder")
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "missing built reference ROM or ELF for M12 regression"
+            ):
+                self.verifier.check_m12_regression_suite(fake_repo)
+
+            # 4. Only default reference ELF present (reference ROM missing)
+            r_rom.unlink()
+            r_elf.write_bytes(b"ref-elf-placeholder")
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "missing built reference ROM or ELF for M12 regression"
+            ):
+                self.verifier.check_m12_regression_suite(fake_repo)
+
+            # 5. Standalone CLI check-regression against fake_repo fails closed with exit 1
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with (
+                mock.patch.object(self.verifier, "REPO_ROOT", fake_repo),
+                contextlib.redirect_stdout(out_buf),
+                contextlib.redirect_stderr(err_buf),
+            ):
+                rc = self.verifier.main(["check-regression"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(out_buf.getvalue(), "")
+            self.assertRegex(err_buf.getvalue(), r"^ERROR: missing built reference ROM or ELF for M12 regression")
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):

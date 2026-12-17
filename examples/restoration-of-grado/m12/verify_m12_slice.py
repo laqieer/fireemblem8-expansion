@@ -113,22 +113,72 @@ MIN_TEST_PERF_STACK_HEADROOM_BYTES = 1024
 RC_RELEASE_QUALIFICATION_STATUS = "rc-automated-qualified-pending-beta-manual-hardware-av-ux"
 RC_PENDING_REAL_BASE_STATUS = "pending-real-fe8u-base-rom-roundtrip"
 
-BETA_MANUAL_CRITERIA_STATUS: dict[str, Any] = {
-    "handoff_schema": ".github/manual-testing-handoff.json",
-    "waiting_label": "waiting-for-manual-testing",
-    "recorded_by_owner": False,
-    "bypassed": False,
-    "human_native_lqa_claimed": False,
-    "physical_hardware_verified_by_agent": False,
-    "lqa_authority": (
-        "ai-lqa-accepted (#534-authorized autonomous full-corpus AI linguistic acceptance; "
-        "explicitly distinct from human native-speaker review)"
-    ),
-    "open_manual_criteria": [
-        "Physical GBA hardware / flashcart boot, SRAM battery persistence, and real-hardware timing verification",
-        "Subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment (visual/audio/ux eligibility)",
-    ],
-}
+EXPECTED_OPEN_MANUAL_CRITERIA: tuple[str, ...] = (
+    "Physical GBA hardware / flashcart boot, SRAM battery persistence, and real-hardware timing verification",
+    "Subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment (visual/audio/ux eligibility)",
+)
+
+
+def _expected_beta_manual_criteria_status() -> dict[str, Any]:
+    return {
+        "handoff_schema": ".github/manual-testing-handoff.json",
+        "waiting_label": "waiting-for-manual-testing",
+        "recorded_by_owner": False,
+        "bypassed": False,
+        "human_native_lqa_claimed": False,
+        "physical_hardware_verified_by_agent": False,
+        "lqa_authority": (
+            "ai-lqa-accepted (#534-authorized autonomous full-corpus AI linguistic acceptance; "
+            "explicitly distinct from human native-speaker review)"
+        ),
+        "open_manual_criteria": list(EXPECTED_OPEN_MANUAL_CRITERIA),
+    }
+
+
+BETA_MANUAL_CRITERIA_STATUS: dict[str, Any] = _expected_beta_manual_criteria_status()
+
+
+def _validate_beta_manual_criteria_status(bm_status: Any) -> None:
+    """Validate manifest.beta_manual_criteria_status strictly against the declared
+    Beta manual-testing boundary (exact keys, strict False booleans without int
+    coercion, exact declared open_manual_criteria, and exact boundary metadata)."""
+    expected = _expected_beta_manual_criteria_status()
+    if not isinstance(bm_status, dict):
+        raise M12VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: manifest.beta_manual_criteria_status missing or invalid"
+        )
+    if set(bm_status.keys()) != set(expected.keys()):
+        raise M12VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: manifest.beta_manual_criteria_status keys mismatch "
+            f"(got {sorted(bm_status.keys())!r}, expected {sorted(expected.keys())!r})"
+        )
+    for flag in (
+        "recorded_by_owner",
+        "bypassed",
+        "human_native_lqa_claimed",
+        "physical_hardware_verified_by_agent",
+    ):
+        if bm_status.get(flag) is not False:
+            raise M12VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: manifest.beta_manual_criteria_status.{flag}="
+                f"{bm_status.get(flag)!r} != False (falsely claims owner acceptance or bypasses Beta manual criteria)"
+            )
+    criteria = bm_status.get("open_manual_criteria")
+    if (
+        not isinstance(criteria, list)
+        or not all(isinstance(item, str) for item in criteria)
+        or criteria != list(EXPECTED_OPEN_MANUAL_CRITERIA)
+    ):
+        raise M12VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: manifest.beta_manual_criteria_status.open_manual_criteria "
+            "does not match declared unresolved physical-GBA/AV/UX criteria"
+        )
+    for field in ("handoff_schema", "waiting_label", "lqa_authority"):
+        if bm_status.get(field) != expected[field]:
+            raise M12VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: manifest.beta_manual_criteria_status.{field} "
+                "does not match declared Beta manual-testing boundary"
+            )
 
 # Patterns that must NEVER appear inside any staged RC package text file
 # (secrets, credentials, private base URLs, or private workstation paths).
@@ -1016,7 +1066,7 @@ def stage_m12_rc_package(
         "git_commit": git_commit,
         "embedded_metadata": embedded_json,
         "allowed_files": sorted(RC_ALLOWED_PACKAGE_FILES),
-        "beta_manual_criteria_status": BETA_MANUAL_CRITERIA_STATUS,
+        "beta_manual_criteria_status": _expected_beta_manual_criteria_status(),
     }
 
     readme_bytes = _render_rc_readme(
@@ -1193,14 +1243,7 @@ def verify_m12_rc_package(
     if not isinstance(commit_val, str) or len(commit_val) != 40 or any(c not in "0123456789abcdef" for c in commit_val):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest.git_commit invalid")
 
-    bm_status = manifest.get("beta_manual_criteria_status")
-    if (
-        not isinstance(bm_status, dict)
-        or bm_status.get("bypassed") is not False
-        or bm_status.get("human_native_lqa_claimed") is not False
-        or bm_status.get("physical_hardware_verified_by_agent") is not False
-    ):
-        raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest falsely bypasses Beta manual criteria")
+    _validate_beta_manual_criteria_status(manifest.get("beta_manual_criteria_status"))
 
     expected_base_mode = _expected_base_mode_for_contract(contract)
     if manifest.get("base_mode") != expected_base_mode:
@@ -2001,6 +2044,35 @@ def check_m12_patch_packaging_and_copyright(
         finally:
             shutil.rmtree(pkg_audit_rev1, ignore_errors=True)
 
+        # 10g. Negative Control 3l: Tampering manifest.beta_manual_criteria_status to claim
+        #      owner acceptance (recorded_by_owner=True) or erase/omit unresolved open_manual_criteria
+        #      (even with refreshed SHA256SUMS.txt!) MUST be rejected by verify_m12_rc_package!
+        for neg_key, bm_patch in (
+            ("manifest_recorded_by_owner_true", {"recorded_by_owner": True}),
+            ("manifest_open_manual_criteria_empty", {"open_manual_criteria": []}),
+            ("manifest_open_manual_criteria_omitted", {"open_manual_criteria": [EXPECTED_OPEN_MANUAL_CRITERIA[0]]}),
+        ):
+            pkg_bm = td / f"neg-{neg_key}"
+            shutil.copytree(pkg_dir, pkg_bm)
+            try:
+                bad_manifest = {
+                    **manifest,
+                    "beta_manual_criteria_status": {
+                        **manifest["beta_manual_criteria_status"],
+                        **bm_patch,
+                    },
+                }
+                (pkg_bm / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+                (pkg_bm / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_bm))
+                try:
+                    verify_m12_rc_package(syn_base, pkg_bm, repo_root=repo_root, contract=syn_contract)
+                except M12VerificationError as bm_err:
+                    negative_controls[neg_key] = str(bm_err)
+                else:
+                    raise M12VerificationError(f"negative control {neg_key} unexpectedly passed!")
+            finally:
+                shutil.rmtree(pkg_bm, ignore_errors=True)
+
         # 11. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
         art_guard_report = _verify_artifact_guard_negative_control(repo_root)
 
@@ -2544,7 +2616,7 @@ def check_m12_regression_suite(
     r_elf = (reference_elf if reference_elf is not None else repo_root / REFERENCE_ELF_REL).resolve()
     if not p_rom.is_file() or not p_elf.is_file():
         raise M12VerificationError(f"missing built primary ROM or ELF for M12 regression: {p_rom} / {p_elf}")
-    if (reference_rom is not None or reference_elf is not None) and not (r_rom.is_file() and r_elf.is_file()):
+    if not r_rom.is_file() or not r_elf.is_file():
         raise M12VerificationError(f"missing built reference ROM or ELF for M12 regression: {r_rom} / {r_elf}")
 
     readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
@@ -3167,21 +3239,18 @@ def check_m12_regression_suite(
                 if c18x["gplayst+0x0e"] != 21 or c18x["gplayst+0x08"] != 42300:
                     raise M12VerificationError(f"retained M10 CH-18X->CH-FINAL failed on patched ROM: {c18x}")
 
-            profiles_verified = False
-            if r_rom.is_file() and r_elf.is_file():
-                try:
-                    m10_pb = m10.check_m10_profiles_and_budgets(
-                        repo_root,
-                        primary_rom=patched_rom_path,
-                        primary_elf=p_elf,
-                        reference_rom=r_rom,
-                        reference_elf=r_elf,
-                    )
-                except Exception as err:
-                    raise M12VerificationError(f"retained M10 profiles/budgets check failed: {err}") from err
-                if m10_pb.get("status") != "ok":
-                    raise M12VerificationError(f"retained M10 profiles/budgets non-ok: {m10_pb}")
-                profiles_verified = True
+            try:
+                m10_pb = m10.check_m10_profiles_and_budgets(
+                    repo_root,
+                    primary_rom=patched_rom_path,
+                    primary_elf=p_elf,
+                    reference_rom=r_rom,
+                    reference_elf=r_elf,
+                )
+            except Exception as err:
+                raise M12VerificationError(f"retained M10 profiles/budgets check failed: {err}") from err
+            if m10_pb.get("status") != "ok":
+                raise M12VerificationError(f"retained M10 profiles/budgets non-ok: {m10_pb}")
 
             return {
                 "milestone": "M10",
@@ -3197,7 +3266,7 @@ def check_m12_regression_suite(
                 "assertions": {
                     "ch05_to_ch05x_mnc2": {"chapter_after": c5["gplayst+0x0e"], "gold_persisted": c5["gplayst+0x08"]},
                     "ch18x_to_chfinal_mnc2": {"chapter_after": c18x["gplayst+0x0e"], "gold_persisted": c18x["gplayst+0x08"]},
-                    "profiles_and_budgets_verified": profiles_verified,
+                    "profiles_and_budgets_verified": True,
                     "equivalent_executed_alpha_stages": {
                         "stage1_ch00_trilingual": "patched_rom_emulator_regression.ch00_trilingual",
                         "stage2_ch08_ch15_ch16": "patched_rom_emulator_regression.mid_campaign",

@@ -269,12 +269,13 @@ ARM7TDMI `libmGBA`:
 | `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), but RC qualification stays blocked (`rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom"]`, CLI exit `2`) |
 | Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
 | Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |
+| Tampered `manifest.beta_manual_criteria_status` (`recorded_by_owner: true`, non-bool `0`, `open_manual_criteria: []` or omitted criterion, with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`verify_m12_rc_package` enforces exact declared manual-testing boundary) |
 | Missing primary ELF when live boot verification is enabled (`check-packaging` default) | `TEST-COPYRIGHT-PACKAGING` | Fails closed (`missing primary ELF required for patched ROM live boot verification`) |
 | Stage `.gba` (GBA header magic) & `.bps` in disposable Git repo | `TEST-COPYRIGHT-PACKAGING` | `scripts/artifact_guard.py --index` exits `1` with extension + magic findings |
 | 1-byte ROM drift across builds / `PT_LOAD` ROM tamper / stale default build vs `--two-fresh-roots` in `check-all` | Reproducible Build | Rejected (`reproducible build mismatch` / `PT_LOAD section ... disagrees with ELF` / `check-all ROM hash mismatch`) |
 | Mutated `gGradoCompiledSaveCompatEpoch` in ROM bytes | `TEST-SAVE-COMPAT` | Rejected (`gGradoCompiledSaveCompatEpoch=2 != expected 256`) |
 | Out-of-epoch (`2`) & corrupt multi-bit (`166+167`) SRAM on patched ROM | `TEST-SAVE-COMPAT` | Rejected live on ARM7TDMI (`observed_live_gold == 0`) |
-| Missing primary/reference ROM or ELF | All contracts | Fails closed (`M12VerificationError`) |
+| Missing primary/reference ROM or ELF (including default paths in standalone `check-regression`) | All contracts | Fails closed (`M12VerificationError`; `check-regression` unconditionally requires both reference artifacts and runs `check_m10_profiles_and_budgets`) |
 
 ## Verification Commands
 
