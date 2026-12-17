@@ -2308,6 +2308,196 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-KNOLL.RECRUIT_NOTICE.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0DCF",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CHAR-ODO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CHAR_ODO",
+        "source_key": "UI-DESC-CHAR-ODO",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CHAR-ODO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD0",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CHAR-PERRIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CHAR_PERRIN",
+        "source_key": "UI-DESC-CHAR-PERRIN",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CHAR-PERRIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD1",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CHAR-REVA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-REVA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CHAR_REVA",
+        "source_key": "UI-DESC-CHAR-REVA",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CHAR-REVA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD2",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CHAR-RODERICH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/FACTIONS_AND_ANTAGONISTS.md#CHAR-RODERICH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CHAR_RODERICH",
+        "source_key": "UI-DESC-CHAR-RODERICH",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CHAR-RODERICH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD3",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH02-INGRID"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH02.md#NPC-CH02-INGRID",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH02_INGRID",
+        "source_key": "UI-DESC-NPC-CH02-INGRID",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH02-INGRID.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD4",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-BOSS-CH00-RAIDER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#BOSS-CH00-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_BOSS_CH00_RAIDER",
+        "source_key": "UI-DESC-BOSS-CH00-RAIDER",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-BOSS-CH00-RAIDER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD5",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-BOSS-CH02-DRUS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH02.md#BOSS-CH02-DRUS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_BOSS_CH02_DRUS",
+        "source_key": "UI-DESC-BOSS-CH02-DRUS",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-BOSS-CH02-DRUS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD6",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH00-CORTEGE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#NPC-CH00-CORTEGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH00_CORTEGE",
+        "source_key": "UI-DESC-NPC-CH00-CORTEGE",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH00-CORTEGE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD7",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-ENEMY-CH00-RAIDER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#BOSS-CH00-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER",
+        "source_key": "UI-DESC-ENEMY-CH00-RAIDER",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-CH00-RAIDER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DD8",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT",
+        "source_key": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

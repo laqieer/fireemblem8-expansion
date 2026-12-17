@@ -1,0 +1,174 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1550,
+      "name": "resumed_t2_central",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 4,
+          "value": "0x29290a04"
+        },
+        {
+          "address": "gUnitArrayRed+0x178",
+          "size": 4,
+          "value": "0x2222010e"
+        },
+        {
+          "address": "0x03005252",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005254",
+          "size": 1,
+          "value": "0x50"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x80"
+        }
+      ]
+    },
+    {
+      "frame": 37542,
+      "name": "t8_duessel_on_dais_before_seize",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0008"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 4,
+          "value": "0x2129010e"
+        },
+        {
+          "address": "gUnitArrayRed+0x178",
+          "size": 4,
+          "value": "0x0022010e"
+        },
+        {
+          "address": "0x03005252",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005254",
+          "size": 1,
+          "value": "0x50"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x80"
+        }
+      ]
+    },
+    {
+      "frame": 42847,
+      "name": "ch02_ending_cleared_to_ch03",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 4,
+          "value": "0x292901ff"
+        },
+        {
+          "address": "gUnitArrayRed+0x178",
+          "size": 4,
+          "value": "0x1414060e"
+        },
+        {
+          "address": "0x03005252",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005254",
+          "size": 1,
+          "value": "0x50"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x50"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x08"
+        },
+        {
+          "address": "0x03005268",
+          "size": 1,
+          "value": "0x80"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m1-ch02-seize-ending-resume"
+}

@@ -289,9 +289,72 @@
       "surface": "event_popup_notice",
       "graphic_carrier": false,
       "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-ODO",
+      "owner": "CHAR-ODO",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-PERRIN",
+      "owner": "CHAR-PERRIN",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-REVA",
+      "owner": "CHAR-REVA",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-RODERICH",
+      "owner": "CHAR-RODERICH",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH02-INGRID",
+      "owner": "NPC-CH02-INGRID",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH00-RAIDER",
+      "owner": "BOSS-CH00-RAIDER",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH02-DRUS",
+      "owner": "BOSS-CH02-DRUS",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH00-CORTEGE",
+      "owner": "NPC-CH00-CORTEGE",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-CH00-RAIDER",
+      "owner": "BOSS-CH00-RAIDER",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
     }
   ],
-  "target_count": 122,
+  "target_count": 132,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -2484,6 +2547,170 @@
         "SYSTEM"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-ODO",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x007A",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_ODO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-ODO",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-PERRIN",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x007B",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_PERRIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-PERRIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-REVA",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x007C",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_REVA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/CHARACTER_ARCS.md#CHAR-REVA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-RODERICH",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x007D",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_RODERICH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/03_narrative/FACTIONS_AND_ANTAGONISTS.md#CHAR-RODERICH",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH02-INGRID",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x007E",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH02_INGRID",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH02.md#NPC-CH02-INGRID",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH00-RAIDER",
+      "kind": "ui_desc",
+      "chapter": "CH-00",
+      "msg_id": "0x007F",
+      "macro": "GRADO_MSG_UI_DESC_BOSS_CH00_RAIDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#BOSS-CH00-RAIDER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH02-DRUS",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x0080",
+      "macro": "GRADO_MSG_UI_DESC_BOSS_CH02_DRUS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH02.md#BOSS-CH02-DRUS",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH00-CORTEGE",
+      "kind": "ui_desc",
+      "chapter": "CH-00",
+      "msg_id": "0x0081",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH00_CORTEGE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#NPC-CH00-CORTEGE",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-CH00-RAIDER",
+      "kind": "ui_desc",
+      "chapter": "CH-00",
+      "msg_id": "0x0082",
+      "macro": "GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#BOSS-CH00-RAIDER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT",
+      "kind": "branch",
+      "chapter": "CH-02",
+      "msg_id": "0x0083",
+      "macro": "GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_unavailable",
+        "unit": "NPC-CH02-INGRID"
+      },
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
       "lqa_status": "draft-unreviewed",
       "short_ui_surface": null
     }

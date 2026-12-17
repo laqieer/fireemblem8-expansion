@@ -1,0 +1,27 @@
+{
+  "checkpoints": [
+    {
+      "frame": 6639,
+      "name": "t2_central_suspended",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "0x03005254",
+          "size": 1,
+          "value": "0x50"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m1-ch02-seize-ending-suspend"
+}

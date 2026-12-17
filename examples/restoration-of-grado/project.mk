@@ -7,7 +7,17 @@ _GRADO_VISUAL_CODE_REPLACEMENTS := \
 	src/cg.c=examples/restoration-of-grado/providers/cg.c \
 	src/eventscr2.c=examples/restoration-of-grado/providers/eventscr2.c \
 	src/data/data_bg.c=examples/restoration-of-grado/providers/data_bg.c \
-	src/data/ending/ending_cg.c=examples/restoration-of-grado/providers/ending_cg.c
+	src/data/ending/ending_cg.c=examples/restoration-of-grado/providers/ending_cg.c \
+	src/data/const_data_chapter_maps.c=examples/restoration-of-grado/providers/const_data_chapter_maps.c
+
+_GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
+	src/chapterdata.c=examples/restoration-of-grado/providers/chapterdata.c \
+	src/chapter_title.c=examples/restoration-of-grado/providers/chapter_title.c \
+	src/bmdifficulty.c=examples/restoration-of-grado/providers/bmdifficulty.c \
+	src/bmmenu.c=examples/restoration-of-grado/providers/bmmenu.c \
+	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
+	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
+	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c
 
 _GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \
@@ -73,22 +83,25 @@ FE8_PROJECT_zh-Hans-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
 ifeq ($(_GRADO_PROFILE),en-backup)
 # English-only backup keeps the untouched framework Latin font path with zero CJK tables
 # while compiling, admitting, and embedding the Grado release text provider and consumers.
-FE8_PROJECT_REPLACE := assets code game-text game-mapping game-authored-ja game-authored-zh-Hans
+FE8_PROJECT_REPLACE := assets characters code game-text game-mapping game-authored-ja game-authored-zh-Hans
 else
-FE8_PROJECT_REPLACE := assets code fonts game-text game-mapping game-authored-ja game-authored-zh-Hans
+FE8_PROJECT_REPLACE := assets characters code fonts game-text game-mapping game-authored-ja game-authored-zh-Hans
 FE8_PROJECT_FONT_REPLACEMENTS := \
 	src/data/localized_font_data.c=examples/restoration-of-grado/providers/localized_font_data.c
 endif
 FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
 
 FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
+FE8_PROJECT_SOURCE_characters := examples/restoration-of-grado/data/characters.json
 FE8_PROJECT_TEXT_MAIN := examples/restoration-of-grado/text/release_texts.txt
 FE8_PROJECT_TEXT_DEFS := examples/restoration-of-grado/text/textdefs.txt
 FE8_PROJECT_SOURCE_game-mapping := examples/restoration-of-grado/text/release_mapping.json
 FE8_PROJECT_SOURCE_game-authored-ja := examples/restoration-of-grado/text/release_authored_ja.json
 FE8_PROJECT_SOURCE_game-authored-zh-Hans := examples/restoration-of-grado/text/release_authored_zh_hans.json
-FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_VISUAL_CODE_REPLACEMENTS) $(_GRADO_STATE_CODE_REPLACEMENTS)
+FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_VISUAL_CODE_REPLACEMENTS) $(_GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS) $(_GRADO_STATE_CODE_REPLACEMENTS)
 FE8_PROJECT_C_SOURCES := \
 	$(_GRADO_STATE_C_SOURCES) \
-	examples/restoration-of-grado/src/grado_narrative_consumers.c
+	examples/restoration-of-grado/src/grado_narrative_consumers.c \
+	examples/restoration-of-grado/src/ch00_events.c \
+	examples/restoration-of-grado/src/ch02_events.c
 endif

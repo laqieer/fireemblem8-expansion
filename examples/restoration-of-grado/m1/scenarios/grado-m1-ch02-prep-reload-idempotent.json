@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "name": "grado-m1-ch02-prep-reload-idempotent",
+  "frames": [
+    {
+      "start": 90,
+      "end": 95,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 155,
+      "end": 160,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 220,
+      "end": 225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 285,
+      "end": 290,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 700,
+      "end": 705,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 950,
+      "end": 955,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1160,
+      "end": 1165,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1260,
+      "end": 1265,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1460,
+      "end": 1465,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1520,
+      "end": 1525,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1580,
+      "end": 1585,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1640,
+      "end": 1645,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1700,
+      "end": 1705,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1760,
+      "end": 1765,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1820,
+      "end": 1825,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1880,
+      "end": 1885,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1940,
+      "end": 1945,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 2000,
+      "end": 2005,
+      "keys": [
+        "B"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "savemenu_grado_title_vram",
+      "frame": 1140,
+      "framebuffer": false,
+      "probes": [
+        {
+          "address": "0x06016800",
+          "size": 4
+        },
+        {
+          "address": "0x060168D0",
+          "size": 4
+        },
+        {
+          "address": "0x060168F0",
+          "size": 4
+        },
+        {
+          "address": "0x06016910",
+          "size": 4
+        },
+        {
+          "address": "0x06016950",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "after_prep_reload_no_double_gold",
+      "frame": 2260,
+      "framebuffer": false,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "0x0300525C",
+          "size": 1
+        },
+        {
+          "address": "0x0300525F",
+          "size": 1
+        },
+        {
+          "address": "0x03005270",
+          "size": 4
+        }
+      ]
+    }
+  ]
+}

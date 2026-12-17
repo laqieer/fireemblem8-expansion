@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "name": "grado-m1-ch02-retire-resume",
+  "frames": [
+    {
+      "start": 90,
+      "end": 95,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 155,
+      "end": 160,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 220,
+      "end": 225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 285,
+      "end": 290,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 700,
+      "end": 705,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 950,
+      "end": 955,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1100,
+      "end": 1105,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1220,
+      "end": 1225,
+      "keys": [
+        "A"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "resumed_after_retire_and_choice",
+      "frame": 1620,
+      "framebuffer": false,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 1
+        },
+        {
+          "address": "0x03005259",
+          "size": 1
+        },
+        {
+          "address": "0x0300525C",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x9C",
+          "size": 4
+        },
+        {
+          "address": "gUnitArrayBlue+0xA0",
+          "size": 4
+        }
+      ]
+    }
+  ]
+}

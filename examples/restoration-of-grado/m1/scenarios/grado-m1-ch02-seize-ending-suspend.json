@@ -1,0 +1,370 @@
+{
+  "schema_version": 1,
+  "name": "grado-m1-ch02-seize-ending-suspend",
+  "frames": [
+    {
+      "start": 90,
+      "end": 95,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 155,
+      "end": 160,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 220,
+      "end": 225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 285,
+      "end": 290,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 700,
+      "end": 705,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 950,
+      "end": 955,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1080,
+      "end": 1085,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1180,
+      "end": 1185,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1380,
+      "end": 1385,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1440,
+      "end": 1445,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1500,
+      "end": 1505,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1560,
+      "end": 1565,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1620,
+      "end": 1625,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 1800,
+      "end": 1805,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1920,
+      "end": 1925,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 2080,
+      "end": 2085,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 2104,
+      "end": 2109,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2139,
+      "end": 2144,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 2163,
+      "end": 2168,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3598,
+      "end": 3603,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3678,
+      "end": 3683,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3758,
+      "end": 3763,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3838,
+      "end": 3843,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3978,
+      "end": 3983,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4118,
+      "end": 4123,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4258,
+      "end": 4263,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4398,
+      "end": 4403,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4538,
+      "end": 4543,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4678,
+      "end": 4683,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 4768,
+      "end": 4773,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 4858,
+      "end": 4863,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 4948,
+      "end": 4953,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5038,
+      "end": 5043,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5128,
+      "end": 5133,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5218,
+      "end": 5223,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5308,
+      "end": 5313,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5398,
+      "end": 5403,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5488,
+      "end": 5493,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5578,
+      "end": 5583,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5668,
+      "end": 5673,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5758,
+      "end": 5763,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 5848,
+      "end": 5853,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 6058,
+      "end": 6063,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6082,
+      "end": 6087,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6127,
+      "end": 6132,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6151,
+      "end": 6156,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6175,
+      "end": 6180,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6235,
+      "end": 6240,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 6259,
+      "end": 6264,
+      "keys": [
+        "A"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "t2_central_suspended",
+      "frame": 6639,
+      "framebuffer": false,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "0x03005254",
+          "size": 1
+        }
+      ]
+    }
+  ]
+}

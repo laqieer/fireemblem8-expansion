@@ -1,0 +1,192 @@
+{
+  "checkpoints": [
+    {
+      "frame": 2600,
+      "framebuffer_hash": "fnv1a64-rgb24:3a5a5aff6c5e2304",
+      "name": "turn1-amelia-focused",
+      "probes": [
+        {
+          "address": "gBmMapSize+0x00",
+          "size": 2,
+          "value": "0x0010"
+        },
+        {
+          "address": "gBmMapSize+0x02",
+          "size": 2,
+          "value": "0x000c"
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 4,
+          "value": "0x00050002"
+        },
+        {
+          "address": "gExpansionLanguageMenuProbe+0x07",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x10",
+          "size": 2,
+          "value": "0x0502"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 2,
+          "value": "0x0402"
+        },
+        {
+          "address": "gUnitArrayBlue+0xa0",
+          "size": 2,
+          "value": "0x0602"
+        },
+        {
+          "address": "gUnitArrayGreen+0x10",
+          "size": 2,
+          "value": "0x0501"
+        },
+        {
+          "address": "gUnitArrayRed+0x10",
+          "size": 2,
+          "value": "0x040c"
+        }
+      ]
+    },
+    {
+      "frame": 2720,
+      "framebuffer_hash": "fnv1a64-rgb24:d672bac2db269816",
+      "name": "turn1-after-right",
+      "probes": [
+        {
+          "address": "gBmMapSize+0x00",
+          "size": 2,
+          "value": "0x0010"
+        },
+        {
+          "address": "gBmMapSize+0x02",
+          "size": 2,
+          "value": "0x000c"
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 4,
+          "value": "0x00050003"
+        },
+        {
+          "address": "gExpansionLanguageMenuProbe+0x07",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x10",
+          "size": 2,
+          "value": "0x0502"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 2,
+          "value": "0x0402"
+        },
+        {
+          "address": "gUnitArrayBlue+0xa0",
+          "size": 2,
+          "value": "0x0602"
+        },
+        {
+          "address": "gUnitArrayGreen+0x10",
+          "size": 2,
+          "value": "0x0501"
+        },
+        {
+          "address": "gUnitArrayRed+0x10",
+          "size": 2,
+          "value": "0x040c"
+        }
+      ]
+    },
+    {
+      "frame": 2820,
+      "framebuffer_hash": "fnv1a64-rgb24:ce7b21c19fd0cd3d",
+      "name": "turn1-after-down",
+      "probes": [
+        {
+          "address": "gBmMapSize+0x00",
+          "size": 2,
+          "value": "0x0010"
+        },
+        {
+          "address": "gBmMapSize+0x02",
+          "size": 2,
+          "value": "0x000c"
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 4,
+          "value": "0x00060003"
+        },
+        {
+          "address": "gExpansionLanguageMenuProbe+0x07",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x10",
+          "size": 2,
+          "value": "0x0502"
+        },
+        {
+          "address": "gUnitArrayBlue+0x58",
+          "size": 2,
+          "value": "0x0402"
+        },
+        {
+          "address": "gUnitArrayBlue+0xa0",
+          "size": 2,
+          "value": "0x0602"
+        },
+        {
+          "address": "gUnitArrayGreen+0x10",
+          "size": 2,
+          "value": "0x0501"
+        },
+        {
+          "address": "gUnitArrayRed+0x10",
+          "size": 2,
+          "value": "0x040c"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m1-ch00-turn1-ja"
+}
