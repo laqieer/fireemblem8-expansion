@@ -6087,12 +6087,22 @@ class GradoM13PublishTests(unittest.TestCase):
             ("inline_split_keyword_does_not_merge", "Closes `something` #340"),
             ("indented_4_spaces_standalone", "    Closes #340"),
             ("indented_4_spaces_after_blank", "Example:\n\n    Closes #340\n"),
-            ("indented_4_spaces_after_prose", "Example:\n    Closes #340\n"),
+            ("indented_4_spaces_after_heading", "# Example\n    Closes #340\n"),
             ("indented_leading_tab", "\tCloses #340"),
             ("indented_bullet_outside_list", "Example:\n\n    - Closes #340\n"),
             ("list_item_tilde_fence", "- ~~~\n  Closes #340\n  ~~~\n"),
             ("list_item_blockquote", "- > Closes #340\n"),
             ("blockquote_nested", "   > Closes #340"),
+            ("unmatched_rparen_comment", '](https://example.org "<!--")\nCloses #340\n-->\n'),
+            ("escaped_lbracket_comment", '\\[x](https://example.org "<!--")\nCloses #340\n-->\n'),
+            ("nested_link_deactivates_outer", '[[inner](https://a.example) outer](https://b.example "<!--")\nCloses #340\n-->\n'),
+            ("html_anchor_title_closing", '<a title="Closes #340">Details</a>\n'),
+            ("html_anchor_multiline_title_closing", '<a\n title="\nCloses #340\n">Details</a>\n'),
+            ("md_link_title_closing", 'See [details](https://example.org "Closes #340").\n'),
+            ("md_link_ref_title_closing", '[details]: https://example.org "Closes #340"\n\nSee [details].\n'),
+            ("ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only.\n"),
+            ("ordered_2_nested_in_code_span", "1. Example `quoted\n   2. Closes #340\n   end` only.\n"),
+            ("empty_ordered_1_in_code_span", "Example `quoted\n1.\nCloses #340\nend` only.\n"),
         )
         for label, bad_body in rejected_bodies:
             for hint in (None, 555):
@@ -6152,6 +6162,8 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             ("bullet_list", "- Deliver M12 RC package\n- Closes #340.\n"),
             ("nested_bullet_list", "- Delivery summary\n    - Closes #340.\n"),
+            ("indented_4_spaces_open_paragraph", "Example:\n    Closes #340\n"),
+            ("ordered_1_interrupts_code_span", "Example `quoted\n1. Closes #340\nend` only.\n"),
         ):
             self.assertEqual(
                 self.verifier._select_dependent_issue_pr(
@@ -6198,6 +6210,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 ("live_backtick_fence", "```\nCloses #340\n```"),
                 ("live_inline_backtick", "Example: `Closes #340` and ``Closes #340``"),
                 ("live_indented_4_spaces", "    Closes #340"),
+                ("live_unmatched_rparen_comment", '](https://example.org "<!--")\nCloses #340\n-->'),
+                ("live_html_attr_closing", '<a title="Closes #340">Details</a>'),
+                ("live_ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only."),
             ):
                 class _LiveRecheckGitHub(wc.GitHub):
                     def __init__(self, r: pathlib.Path, bad_live: str):
@@ -7630,12 +7645,12 @@ class GradoM13PublishTests(unittest.TestCase):
                 (
                     "Example markdown template:\n"
                     "``\n"
-                    "- **case_id:** `TC-GRADO-M13-001`\n"
-                    f"- **commit:** `{master_sha}`\n"
-                    "- **manual_criterion:** `physical_gba_hardware`\n"
-                    "- **outcome:** `accepted`\n"
-                    "- **actual_result:** Example multiline double-backtick span.\n"
-                    f"- **evidence_url:** {ev_url}\n"
+                    "case_id: `TC-GRADO-M13-001`\n"
+                    f"commit: `{master_sha}`\n"
+                    "manual_criterion: `physical_gba_hardware`\n"
+                    "outcome: `accepted`\n"
+                    "actual_result: Example multiline double-backtick span.\n"
+                    f"evidence_url: {ev_url}\n"
                     "``\n"
                 ),
             ),
@@ -11734,6 +11749,10 @@ class GradoM13PublishTests(unittest.TestCase):
             ("multiline_md_link_title_backtick_no_blank", 'See [log](https://example.org\n "`").\n' + base_rej + "\nTrailing ` note."),
             ("multiline_ref_link_title_backtick_no_blank", '[log]: https://example.org\n  "`"\n' + base_rej + "\nTrailing ` note."),
             ("pre_non_nesting_rejection", "<pre>\n<pre>\n</pre>\n\n" + base_rej),
+            ("image_in_link_comment_title", 'See [![alt](https://a.example) log](https://b.example "<!--").\n\n' + base_rej),
+            ("balanced_brackets_link_title", 'See [a [b] c](https://example.org "<!--").\n\n' + base_rej),
+            ("html_unclosed_tag_rejection", '<a title="unclosed\n' + base_rej),
+            ("short_html_comment_rejection", "<!-->\n" + base_rej),
             (
                 "open_para_four_space_indented_rejection",
                 "Hardware retest:\n" + "\n".join("    " + ln for ln in base_rej.splitlines()),
@@ -11769,17 +11788,70 @@ class GradoM13PublishTests(unittest.TestCase):
                     (label, res["manual_handoff"]["blockers"]),
                 )
 
-        # Negative control: after a blank line, 4-space-indented lines ARE an indented code block
-        # and MUST still be stripped so quoted/example fields cannot satisfy acceptance!
-        indented_after_blank = (
-            "Hardware retest:\n\n"
-            "    case_id: TC-GRADO-M13-001\n"
-            f"    commit: {master_sha}\n"
-            "    manual_criterion: physical_gba_hardware\n"
-            "    outcome: accepted\n"
+        # Negative controls (Review 6391078564: 4962009792, 4962009852, 4962009897):
+        # Hidden acceptance payloads inside unmatched `](`, escaped `\[`, nested-link-deactivated `[`,
+        # ordinary HTML tag attributes, link titles/ref defs, or ordered-`2.` code spans MUST parse
+        # zero fields AND MUST NOT supersede an earlier owner rejection during reconciliation!
+        fake_acc_raw = (
+            "case_id: TC-GRADO-M13-001\n"
+            f"commit: {master_sha}\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: accepted\n"
+            "actual_result: Hidden fake acceptance.\n"
+            f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-9705"
         )
-        parsed_ind, _ = self.verifier._parse_handoff_comment_body(indented_after_blank, mention="@laqieer")
-        self.assertIsNone(parsed_ind.get("outcome"), parsed_ind)
+        plain_rej = {
+            "id": 9704,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T11:00:00Z",
+            "updated_at": "2026-05-20T11:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9704",
+            "body": base_rej,
+        }
+        for neg_label, hidden_acc_body in (
+            ("unmatched_rparen_html_comment", f'](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
+            ("escaped_lbracket_html_comment", f'\\[x](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
+            ("code_lbracket_html_comment", f'`[`x](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
+            ("nested_link_deactivated_outer", f'[[inner](https://a.example) outer](https://b.example "<!--")\n{fake_acc_raw}\n-->'),
+            ("html_attr_multiline_sq", f"<a title='\n{fake_acc_raw}\n'>Details</a>"),
+            ("html_attr_multiline_dq", f'<a\n title="\n{fake_acc_raw}\n">Details</a>'),
+            ("md_link_multiline_title", f'See [details](https://example.org "\n{fake_acc_raw}\n").'),
+            ("md_link_ref_multiline_title", f'[details]: https://example.org "\n{fake_acc_raw}\n"\n\nSee [details].'),
+            ("ordered_2_in_code_span_handoff", f"Example `quoted\n2. item\n{fake_acc_raw}\nend` only."),
+            ("indented_after_blank", "Hardware retest:\n\n" + "\n".join("    " + ln for ln in fake_acc_raw.splitlines())),
+        ):
+            with self.subTest(hidden_acceptance=neg_label):
+                parsed_neg, _ = self.verifier._parse_handoff_comment_body(hidden_acc_body, mention="@laqieer")
+                self.assertIsNone(parsed_neg.get("outcome"), (neg_label, parsed_neg))
+                fake_later = {
+                    "id": 9705,
+                    "user": {"login": "laqieer"},
+                    "created_at": "2026-05-20T12:00:00Z",
+                    "updated_at": "2026-05-20T12:00:00Z",
+                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9705",
+                    "body": hidden_acc_body,
+                }
+                obs_neg = self.verifier._observe_manual_criteria(
+                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, plain_rej, fake_later]),
+                    repo_name,
+                    post["manual_testing_boundary"],
+                )
+                res_neg = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_neg}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res_neg["manual_handoff_verified"], neg_label)
+                self.assertEqual(res_neg["status"], "pending_manual_handoff", neg_label)
+                self.assertTrue(
+                    any("rejected" in b.lower() for b in res_neg["manual_handoff"]["blockers"]),
+                    (neg_label, res_neg["manual_handoff"]["blockers"]),
+                )
 
 
 if __name__ == "__main__":
