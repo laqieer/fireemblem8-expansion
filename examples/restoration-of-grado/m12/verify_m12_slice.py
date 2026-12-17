@@ -197,10 +197,68 @@ _FORBIDDEN_PACKAGE_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("bearer_token", re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b")),
     ("baserom_url_assignment", re.compile(r"\bBASEROM_URL\s*=")),
+    ("baserom_url_json_key", re.compile(r'"BASEROM_URL"\s*:', re.IGNORECASE)),
     ("private_file_uri", re.compile(r"\bfile:///")),
     ("private_unix_home_path", re.compile(r"(?:/home/|/Users/)[A-Za-z0-9._-]+/")),
     ("private_windows_user_path", re.compile(r"[A-Za-z]:\\Users\\")),
 )
+
+_MANIFEST_PROHIBITED_URI_RE = re.compile(r"(?:https?|ftps?|s3|file)://", re.IGNORECASE)
+
+RC_CONTINGENCY_RATIONALE = (
+    "Primary single trilingual 32 MiB ROM retains >13.5 MiB (14.18 MB) upper .locale_data headroom "
+    "and >248 KiB lower floating headroom; backup split profiles are verified in M11 "
+    "and not required for RC distribution."
+)
+
+RC_MANIFEST_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "project",
+        "milestone",
+        "issue",
+        "case_id",
+        "profile",
+        "locales",
+        "default_locale",
+        "rom_size_bytes",
+        "save_compat_epoch",
+        "msg_count",
+        "contingency_required",
+        "contingency_rationale",
+        "base_mode",
+        "base_rom_sha256",
+        "base",
+        "target_rom_sha256",
+        "target_rom_title",
+        "patch_filename",
+        "patch_size_bytes",
+        "patch_sha256",
+        "patch_producer",
+        "git_commit",
+        "embedded_metadata",
+        "allowed_files",
+        "beta_manual_criteria_status",
+    }
+)
+
+
+def _scan_json_values_for_prohibited_uris(obj: Any, path: str = "manifest") -> None:
+    if isinstance(obj, str):
+        if _MANIFEST_PROHIBITED_URI_RE.search(obj):
+            raise M12VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: prohibited download/remote URI detected in {path}"
+            )
+    elif isinstance(obj, Mapping):
+        for k, v in obj.items():
+            if isinstance(k, str) and _MANIFEST_PROHIBITED_URI_RE.search(k):
+                raise M12VerificationError(
+                    f"TEST-COPYRIGHT-PACKAGING: prohibited download/remote URI in key at {path}"
+                )
+            _scan_json_values_for_prohibited_uris(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            _scan_json_values_for_prohibited_uris(item, f"{path}[{idx}]")
 
 _REQUIRED_NOTICES_MARKERS: tuple[str, ...] = (
     "FEHRR",
@@ -1070,11 +1128,7 @@ def stage_m12_rc_package(
         "save_compat_epoch": RC_SAVE_COMPAT_EPOCH,
         "msg_count": msg_count,
         "contingency_required": False,
-        "contingency_rationale": (
-            "Primary single trilingual 32 MiB ROM retains >13.5 MiB (14.18 MB) upper .locale_data headroom "
-            "and >248 KiB lower floating headroom; backup split profiles are verified in M11 "
-            "and not required for RC distribution."
-        ),
+        "contingency_rationale": RC_CONTINGENCY_RATIONALE,
         "base_mode": base_mode,
         "base_rom_sha256": base_digest,
         "base": patch_release._base_record(base_bytes),
@@ -1239,10 +1293,21 @@ def verify_m12_rc_package(
     if not isinstance(manifest, dict) or patch_release.canonical_json(manifest) != manifest_raw:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest.json is not canonical JSON")
 
+    _scan_json_values_for_prohibited_uris(manifest)
+    manifest_keys = set(manifest.keys())
+    if manifest_keys != RC_MANIFEST_ALLOWED_KEYS:
+        extra_keys = sorted(manifest_keys - RC_MANIFEST_ALLOWED_KEYS)
+        missing_keys = sorted(RC_MANIFEST_ALLOWED_KEYS - manifest_keys)
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: manifest.json schema key mismatch (extra={extra_keys}, missing={missing_keys})"
+        )
+
     required_exact = {
         "schema_version": 1,
         "project": "restoration-of-grado",
         "milestone": "M12",
+        "issue": "#340",
+        "case_id": "TC-GRADO-M12-001",
         "profile": RC_PROFILE_NAME,
         "locales": RC_LOCALES,
         "default_locale": RC_DEFAULT_LOCALE,
@@ -1250,6 +1315,7 @@ def verify_m12_rc_package(
         "save_compat_epoch": RC_SAVE_COMPAT_EPOCH,
         "msg_count": RC_EXPECTED_MSG_COUNT,
         "contingency_required": False,
+        "contingency_rationale": RC_CONTINGENCY_RATIONALE,
         "target_rom_title": RC_ROM_TITLE,
         "patch_filename": RC_PATCH_FILENAME,
         "patch_producer": bps_patch.IDENTITY,

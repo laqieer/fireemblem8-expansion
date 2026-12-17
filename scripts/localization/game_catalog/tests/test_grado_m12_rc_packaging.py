@@ -2204,6 +2204,50 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
                     _run_with_captures(caps)
 
+    def test_m12_package_audit_rejects_extra_manifest_keys_and_urls(self) -> None:
+        """Review 6385756235 triage: manifest.json MUST reject prohibited download URLs
+        (including JSON BASEROM_URL or https:// fields) and any extra top-level keys, even
+        when SHA256SUMS.txt is refreshed."""
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-manifest-url-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            pkg = td / "pkg"
+            self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+            orig_manifest = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+            cases = (
+                ("extra_download_url", {**orig_manifest, "download_url": "https://private.example/fe8u.gba"}, r"prohibited download/remote URI"),
+                ("baserom_url_json_field", {**orig_manifest, "BASEROM_URL": "https://private.example/fe8u.gba"}, r"baserom_url_json_key|prohibited download/remote URI"),
+                ("url_in_rationale", {**orig_manifest, "contingency_rationale": "see https://private.example/fe8u.gba"}, r"prohibited download/remote URI"),
+                ("extra_arbitrary_key", {**orig_manifest, "extra_field": "unexpected"}, r"schema key mismatch"),
+            )
+            for name, bad_manifest, expected_regex in cases:
+                with self.subTest(case=name):
+                    sub_pkg = td / f"bad-{name}"
+                    shutil.copytree(pkg, sub_pkg)
+                    (sub_pkg / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+                    (sub_pkg / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(sub_pkg))
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                        self.verifier.verify_m12_rc_package(
+                            syn_base, sub_pkg, repo_root=REPO_ROOT, contract=syn_contract
+                        )
+
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):
             self.assertTrue(_require_artifacts_enabled())
