@@ -249,7 +249,7 @@ _HTML_BLOCK_INTERRUPT_RE = re.compile(
     re.IGNORECASE,
 )
 _HTML_CODE_TAGS = frozenset({"pre", "code", "textarea", "script", "style"})
-_HTML_NESTABLE_CODE_TAGS = frozenset({"pre", "code"})
+_HTML_NESTABLE_CODE_TAGS = frozenset({"code"})
 _HTML_TAG_START_RE = re.compile(r"<(pre|code|textarea|script|style)(?=(?:[\s/>]|$))", re.IGNORECASE)
 _HTML_CLOSE_TAG_PATS: dict[str, re.Pattern[str]] = {
     tag: re.compile(rf"</{tag}[ \t]*>", re.IGNORECASE)
@@ -2176,6 +2176,7 @@ def _scan_markdown_outside_quotes_and_fences(
     # Stack of active list-item containers as (content_col, has_content).
     list_indents: list[tuple[int, bool]] = []
     in_list_para = False
+    in_open_para = False
     lines = text.splitlines()
 
     def _paragraph_slice_from(start_idx: int) -> tuple[str, list[int]]:
@@ -2261,7 +2262,7 @@ def _scan_markdown_outside_quotes_and_fences(
         prefix: str, content: str, *, update_list_para: bool, is_leaf_block: bool = False
     ) -> None:
         nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
-        nonlocal code_span_tick_len, in_ordinary_tag, ordinary_attr_quote, multiline_link_end, in_list_para
+        nonlocal code_span_tick_len, in_ordinary_tag, ordinary_attr_quote, multiline_link_end, in_list_para, in_open_para
         ev_tag = "leaf_line" if is_leaf_block else "line"
         if (
             not is_leaf_block
@@ -2276,6 +2277,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 ref_l, ref_c = ref_end
                 if ref_l > cur_line_idx:
                     multiline_link_end = (ref_l, ref_c)
+                in_open_para = False
                 events.append((ev_tag, content))
                 return
         prefix_len = len(prefix)
@@ -2316,6 +2318,7 @@ def _scan_markdown_outside_quotes_and_fences(
         ordinary_attr_quote = None if is_leaf_block else new_ord_quote
         multiline_link_end = None if is_leaf_block else new_ml_link_end
         if not touched:
+            in_open_para = (not is_leaf_block) and bool(content.strip())
             events.append((ev_tag, prefix + content))
             return
         html_mode, html_depth, html_open_tag, html_attr_quote = (
@@ -2328,12 +2331,17 @@ def _scan_markdown_outside_quotes_and_fences(
             if opened_block_html or new_mode not in (None, "code"):
                 if update_list_para:
                     in_list_para = False
+                in_open_para = False
                 events.append(("skipped", ""))
             else:
                 events.append(("skipped_inline", ""))
             return
         if update_list_para and html_mode not in (None, "code"):
             in_list_para = False
+        if html_mode not in (None, "code") or is_leaf_block:
+            in_open_para = False
+        else:
+            in_open_para = True
         events.append((ev_tag, prefix + cleaned))
 
     for cur_line_idx, raw_line in enumerate(lines):
@@ -2403,11 +2411,13 @@ def _scan_markdown_outside_quotes_and_fences(
                     events.append(("skipped_inline", ""))
                 else:
                     in_list_para = False
+                    in_open_para = False
                     events.append(("skipped", ""))
                 continue
             if html_mode is not None:
                 if html_mode != "code":
                     in_list_para = False
+                    in_open_para = False
                 events.append(("line", cleaned.lstrip(" \t")))
                 continue
             raw_line = cleaned.lstrip(" \t")
@@ -2440,6 +2450,7 @@ def _scan_markdown_outside_quotes_and_fences(
             in_blockquote_para = False
             bq_fence_char, bq_fence_len = None, 0
             in_list_para = False
+            in_open_para = False
             while list_indents and not list_indents[-1][1]:
                 list_indents.pop()
             events.append(("blank", ""))
@@ -2457,6 +2468,7 @@ def _scan_markdown_outside_quotes_and_fences(
             if list_indents:
                 list_indents[-1] = (list_indents[-1][0], True)
             in_list_para = False
+            in_open_para = False
             _, inner = _strip_blockquote_prefix(raw_line[first_non_ws:], start_col=indent)
             in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
                 inner,
@@ -2470,6 +2482,7 @@ def _scan_markdown_outside_quotes_and_fences(
         bq_fence_char, bq_fence_len = None, 0
         if in_blockquote_para:
             if not _line_interrupts_paragraph(eff_rel_indent, rest):
+                in_open_para = False
                 events.append(("skipped", ""))
                 continue
             in_blockquote_para = False
@@ -2489,6 +2502,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 continue
             del list_indents[cand_depth:]
             in_list_para = False
+            in_open_para = False
 
         base_col = list_indents[-1][0] if list_indents else 0
         cur_col = indent
@@ -2497,9 +2511,15 @@ def _scan_markdown_outside_quotes_and_fences(
         rel_indent = cur_col - base_col
 
         if rel_indent >= 4:
+            if in_open_para:
+                # CommonMark §4.4: an indented code block cannot interrupt a paragraph;
+                # four-space-indented lines inside an open paragraph remain paragraph content.
+                _emit_after_html_filter("", raw_line, update_list_para=bool(list_indents))
+                continue
             if list_indents:
                 list_indents[-1] = (list_indents[-1][0], True)
             in_list_para = False
+            in_open_para = False
             if strip_indented_code:
                 events.append(("skipped_indented", ""))
                 continue
@@ -2563,6 +2583,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 if list_indents:
                     list_indents[-1] = (list_indents[-1][0], True)
                 in_list_para = False
+                in_open_para = False
                 is_top_level = not list_indents
                 fence_char, fence_len = "`", len(m_bt.group(1))
                 fence_container_indent = base_col
@@ -2576,6 +2597,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 if list_indents:
                     list_indents[-1] = (list_indents[-1][0], True)
                 in_list_para = False
+                in_open_para = False
                 is_top_level = not list_indents
                 fence_char, fence_len = "~", len(m_ti.group(1))
                 fence_container_indent = base_col

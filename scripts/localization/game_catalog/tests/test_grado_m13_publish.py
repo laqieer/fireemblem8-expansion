@@ -11733,6 +11733,11 @@ class GradoM13PublishTests(unittest.TestCase):
             ("md_link_title_backtick_no_blank", 'See [log](https://example.org "`").\n' + base_rej + "\nTrailing ` note."),
             ("multiline_md_link_title_backtick_no_blank", 'See [log](https://example.org\n "`").\n' + base_rej + "\nTrailing ` note."),
             ("multiline_ref_link_title_backtick_no_blank", '[log]: https://example.org\n  "`"\n' + base_rej + "\nTrailing ` note."),
+            ("pre_non_nesting_rejection", "<pre>\n<pre>\n</pre>\n\n" + base_rej),
+            (
+                "open_para_four_space_indented_rejection",
+                "Hardware retest:\n" + "\n".join("    " + ln for ln in base_rej.splitlines()),
+            ),
         ):
             with self.subTest(case=label):
                 later_rej = {
@@ -11763,6 +11768,18 @@ class GradoM13PublishTests(unittest.TestCase):
                     any("rejected" in b.lower() for b in res["manual_handoff"]["blockers"]),
                     (label, res["manual_handoff"]["blockers"]),
                 )
+
+        # Negative control: after a blank line, 4-space-indented lines ARE an indented code block
+        # and MUST still be stripped so quoted/example fields cannot satisfy acceptance!
+        indented_after_blank = (
+            "Hardware retest:\n\n"
+            "    case_id: TC-GRADO-M13-001\n"
+            f"    commit: {master_sha}\n"
+            "    manual_criterion: physical_gba_hardware\n"
+            "    outcome: accepted\n"
+        )
+        parsed_ind, _ = self.verifier._parse_handoff_comment_body(indented_after_blank, mention="@laqieer")
+        self.assertIsNone(parsed_ind.get("outcome"), parsed_ind)
 
 
 if __name__ == "__main__":
