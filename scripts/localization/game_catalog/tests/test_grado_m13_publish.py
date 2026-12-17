@@ -10285,10 +10285,25 @@ class GradoM13PublishTests(unittest.TestCase):
             "manual_criterion: physical_gba_hardware<br>"
             "outcome: rejected</p>"
         )
+        blank_line_json_rej = (
+            '{\n'
+            '  "case_id": "TC-GRADO-M13-001",\n'
+            f'  "commit": "{master_sha}",\n\n'
+            '  "manual_criterion": "physical_gba_hardware",\n'
+            '  "outcome": "rejected",\n'
+            '  "actual_result": "Blank-line raw JSON rejection."\n'
+            '}'
+        )
+        blank_line_json_rej_html = (
+            f'<p>{{<br>"case_id": "TC-GRADO-M13-001",<br>"commit": "{master_sha}",</p>\n'
+            '<p>"manual_criterion": "physical_gba_hardware",<br>"outcome": "rejected",<br>'
+            '"actual_result": "Blank-line raw JSON rejection."<br>}</p>'
+        )
         for label, extra_body, extra_html, exp_token in (
             ("split_close_code_tag_rejection", "raw", f"<p><code>x</code\n></p><p>{rej_br}</p>", "rejected"),
             ("escaped_lt_pre_rejection", "raw", f"<p>Retest note: literal &lt;pre token.</p><p>{rej_br}</p>", "rejected"),
             ("div_backticks_rejection", "raw", f"<div>\n`\n{rej_lines}`\n</div>", "rejected"),
+            ("blank_line_raw_json_with_multi_p_html", blank_line_json_rej, blank_line_json_rej_html, "rejected"),
             ("conflicting_case_id_json_rejection", conflicting_id_json_rej, None, "conflicting_identity_declaration"),
             ("conflicting_case_id_md_rejection", "raw", conflicting_id_md_rej_html, "conflicting_identity_declaration"),
             ("missing_body_html_fails_closed", rej_lines, None, "missing_rendered_body_html"),

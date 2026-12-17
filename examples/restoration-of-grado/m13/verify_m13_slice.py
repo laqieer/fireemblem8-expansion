@@ -2062,7 +2062,7 @@ def _parse_handoff_comment_body(
             return True
         return False
 
-    if not has_html_field:
+    if has_body:
         assert isinstance(body, str)
         first_nonblank = next((ln for ln in body.splitlines() if ln.strip()), None)
         first_indent = _leading_indent_columns(first_nonblank)[0] if first_nonblank is not None else 0
@@ -2072,6 +2072,8 @@ def _parse_handoff_comment_body(
             parsed["_all_case_ids"] = frozenset(all_identities["case_id"])
             parsed["_all_commits"] = frozenset(all_identities["commit"])
             return parsed, errors
+
+    if not has_html_field:
         return {}, [
             "missing_rendered_body_html: non-JSON comment body requires GitHub-rendered body_html "
             f"(Accept: {_GITHUB_FULL_JSON_ACCEPT})"
