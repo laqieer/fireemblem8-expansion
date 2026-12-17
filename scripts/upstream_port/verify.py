@@ -2356,7 +2356,7 @@ def _require_target_gate_equivalence(repository_root):
     source_commands = _mirrored_workflow_commands(
         _workflow_gate_contract(source)
     )
-    reviewed_commands = [gate.command for gate in gates(jobs=2)]
+    reviewed_commands = [gate.command for gate in gates(jobs=4)]
     if source_commands != reviewed_commands:
         raise ValueError(
             "source Build workflow gate contract differs from reviewed gates"
@@ -2371,7 +2371,7 @@ class Gate:
     scrubbed_pilot_environment: bool = False
 
 
-def gates(jobs: int = 2) -> List[Gate]:
+def gates(jobs: int = 4) -> List[Gate]:
     """Return the ordered gate list, mirroring build.yml's CI steps.
 
     Kept as data (not hardcoded shell text) so tests can assert on the exact
@@ -2910,7 +2910,7 @@ class GateResult:
 
 def run_gates(
     repository_root: str,
-    jobs: int = 2,
+    jobs: int = 4,
     dry_run: bool = False,
 ) -> List[GateResult]:
     """Execute (or, if dry_run, just describe) every gate at the exact target

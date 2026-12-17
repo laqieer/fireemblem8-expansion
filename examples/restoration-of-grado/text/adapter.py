@@ -1160,10 +1160,14 @@ def emit_grado_build_inputs(
     c_lines.append("")
     c_lines.append("void GradoTestTextConsumers(void) {")
     for seg in segments:
+        if seg["renderer"] == "system_default_240":
+            c_lines.append(f"    GetStringFromIndex({seg['macro']});")
+    c_lines.append("}")
+    c_lines.append("")
+    c_lines.append("void GradoTestBoxTextConsumers(void) {")
+    for seg in segments:
         if seg["renderer"] == "box_dialogue_192":
             c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
-        elif seg["renderer"] == "system_default_240":
-            c_lines.append(f"    GetStringFromIndex({seg['macro']});")
     c_lines.append("}")
     c_lines.append("")
     consumers_c_path = out_dir / "grado_consumers.c"
