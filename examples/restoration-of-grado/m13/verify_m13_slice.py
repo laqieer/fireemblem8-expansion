@@ -1682,6 +1682,74 @@ def _consume_html_open_tag_end(
     return n, True, quote
 
 
+_ORDINARY_HTML_TAG_START_RE = re.compile(r"<[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$)")
+_AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
+_LINK_REF_DEF_RE = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*")
+
+
+def _consume_markdown_link_parens(line: str, open_paren: int) -> int | None:
+    """If `line[open_paren:]` is a valid Markdown inline link `(dest [title])` on `line`,
+    return the index immediately after its closing `)`, else None."""
+    n = len(line)
+    if open_paren >= n or line[open_paren] != "(":
+        return None
+    j = open_paren + 1
+    while j < n and line[j] in (" ", "\t"):
+        j += 1
+    if j >= n:
+        return None
+    if line[j] == ")":
+        return j + 1
+    # Destination: either `<...>` or balanced-paren non-whitespace token.
+    if line[j] == "<":
+        j += 1
+        while j < n and line[j] != ">":
+            if line[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if line[j] == "<":
+                return None
+            j += 1
+        if j >= n or line[j] != ">":
+            return None
+        j += 1
+    else:
+        pdepth = 0
+        while j < n and line[j] not in (" ", "\t"):
+            ch = line[j]
+            if ch == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if ch == "(":
+                pdepth += 1
+            elif ch == ")":
+                if pdepth == 0:
+                    return j + 1
+                pdepth -= 1
+            j += 1
+    while j < n and line[j] in (" ", "\t"):
+        j += 1
+    if j < n and line[j] == ")":
+        return j + 1
+    # Optional quoted/parenthesized link title.
+    if j < n and line[j] in ('"', "'", "("):
+        close_ch = ")" if line[j] == "(" else line[j]
+        j += 1
+        while j < n and line[j] != close_ch:
+            if line[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            j += 1
+        if j >= n or line[j] != close_ch:
+            return None
+        j += 1
+    while j < n and line[j] in (" ", "\t"):
+        j += 1
+    if j < n and line[j] == ")":
+        return j + 1
+    return None
+
+
 def _line_has_exact_backtick_run(line: str, tick_len: int) -> bool:
     """Return True if `line` contains a maximal backtick run of exact length `tick_len`."""
     i = 0
@@ -1707,19 +1775,52 @@ def _strip_html_on_line(
     html_attr_quote: str | None = None,
     code_span_tick_len: int = 0,
     has_multiline_close: Callable[[int], bool] | None = None,
-) -> tuple[str, str | None, int, bool, str | None, int, bool, bool]:
+    in_ordinary_tag: bool = False,
+    ordinary_attr_quote: str | None = None,
+) -> tuple[str, str | None, int, bool, str | None, int, bool, str | None, bool, bool]:
     """Strip HTML comments (`<!-- ... -->`, including multiline/unclosed) and HTML code/raw-text
     blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`, case-insensitive, including
     multiline/unclosed and multiline opening tags with quoted attributes) on one line while
-    respecting single-line and paragraph-spanning multiline backtick code spans.
-    Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, new_code_span_tick_len, touched, opened_block_html)`."""
+    respecting single-line and paragraph-spanning multiline backtick code spans, ordinary HTML
+    tags with quoted attributes, autolinks, and Markdown link destinations/titles.
+    Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, new_code_span_tick_len,
+    new_in_ordinary_tag, new_ordinary_attr_quote, touched, opened_block_html)`."""
     out: list[str] = []
     i = 0
     n = len(line)
     touched = html_mode is not None
     opened_block_html = html_mode not in (None, "code")
 
+    if (
+        html_mode is None
+        and code_span_tick_len == 0
+        and not in_ordinary_tag
+        and _LINK_REF_DEF_RE.match(line) is not None
+    ):
+        return line, None, 0, False, None, 0, False, None, False, False
+
     while i < n:
+        if in_ordinary_tag:
+            end_ord, in_ordinary_tag, ordinary_attr_quote = _consume_html_open_tag_end(
+                line, i, ordinary_attr_quote
+            )
+            out.append(line[i:end_ord])
+            i = end_ord
+            if in_ordinary_tag:
+                return (
+                    "".join(out),
+                    html_mode,
+                    html_depth,
+                    html_open_tag,
+                    html_attr_quote,
+                    code_span_tick_len,
+                    in_ordinary_tag,
+                    ordinary_attr_quote,
+                    touched,
+                    opened_block_html,
+                )
+            continue
+
         if code_span_tick_len > 0:
             j = i
             close_end = -1
@@ -1743,6 +1844,8 @@ def _strip_html_on_line(
                     html_open_tag,
                     html_attr_quote,
                     code_span_tick_len,
+                    False,
+                    None,
                     touched,
                     opened_block_html,
                 )
@@ -1754,7 +1857,7 @@ def _strip_html_on_line(
         if html_mode == "comment":
             end = line.find("-->", i)
             if end == -1:
-                return "".join(out), html_mode, html_depth, False, None, 0, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, False, None, True, opened_block_html
             i = end + 3
             html_mode = None
             html_depth = 0
@@ -1776,6 +1879,8 @@ def _strip_html_on_line(
                         html_open_tag,
                         html_attr_quote,
                         0,
+                        False,
+                        None,
                         True,
                         opened_block_html,
                     )
@@ -1792,7 +1897,7 @@ def _strip_html_on_line(
                     )
                     continue
             if m_close is None:
-                return "".join(out), html_mode, html_depth, False, None, 0, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, False, None, True, opened_block_html
             i = m_close.end()
             html_depth -= 1
             if html_depth <= 0:
@@ -1804,10 +1909,16 @@ def _strip_html_on_line(
             continue
 
         ch = line[i]
-        if ch == "\\" and i + 1 < n and line[i + 1] in ("`", "\\", "<"):
+        if ch == "\\" and i + 1 < n and line[i + 1] in ("`", "\\", "<", "]"):
             out.append(line[i : i + 2])
             i += 2
             continue
+        if ch == "]" and i + 1 < n and line[i + 1] == "(":
+            link_end = _consume_markdown_link_parens(line, i + 1)
+            if link_end is not None:
+                out.append(line[i:link_end])
+                i = link_end
+                continue
         if ch == "`":
             run_end = i
             while run_end < n and line[run_end] == "`":
@@ -1839,6 +1950,8 @@ def _strip_html_on_line(
                     html_open_tag,
                     html_attr_quote,
                     tick_len,
+                    False,
+                    None,
                     touched,
                     opened_block_html,
                 )
@@ -1866,6 +1979,19 @@ def _strip_html_on_line(
                     line, m_tag.end(), None
                 )
                 continue
+            m_auto = _AUTOLINK_RE.match(line, i)
+            if m_auto is not None:
+                out.append(line[i : m_auto.end()])
+                i = m_auto.end()
+                continue
+            m_ord = _ORDINARY_HTML_TAG_START_RE.match(line, i)
+            if m_ord is not None:
+                end_ord, in_ordinary_tag, ordinary_attr_quote = _consume_html_open_tag_end(
+                    line, m_ord.end(), None
+                )
+                out.append(line[i:end_ord])
+                i = end_ord
+                continue
 
         out.append(ch)
         i += 1
@@ -1877,6 +2003,8 @@ def _strip_html_on_line(
         html_open_tag,
         html_attr_quote,
         code_span_tick_len,
+        in_ordinary_tag,
+        ordinary_attr_quote,
         touched,
         opened_block_html,
     )
@@ -1908,6 +2036,8 @@ def _scan_markdown_outside_quotes_and_fences(
     html_open_tag = False
     html_attr_quote: str | None = None
     code_span_tick_len = 0
+    in_ordinary_tag = False
+    ordinary_attr_quote: str | None = None
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
@@ -1941,8 +2071,12 @@ def _scan_markdown_outside_quotes_and_fences(
 
     cur_line_idx = 0
 
-    def _emit_after_html_filter(prefix: str, content: str, *, update_list_para: bool) -> None:
-        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote, code_span_tick_len, in_list_para
+    def _emit_after_html_filter(
+        prefix: str, content: str, *, update_list_para: bool, is_leaf_block: bool = False
+    ) -> None:
+        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
+        nonlocal code_span_tick_len, in_ordinary_tag, ordinary_attr_quote, in_list_para
+        ev_tag = "leaf_line" if is_leaf_block else "line"
         (
             cleaned,
             new_mode,
@@ -1950,6 +2084,8 @@ def _scan_markdown_outside_quotes_and_fences(
             new_open_tag,
             new_attr_quote,
             new_code_ticks,
+            new_ord_tag,
+            new_ord_quote,
             touched,
             opened_block_html,
         ) = _strip_html_on_line(
@@ -1958,12 +2094,20 @@ def _scan_markdown_outside_quotes_and_fences(
             0,
             False,
             None,
-            code_span_tick_len,
-            has_multiline_close=lambda tl: _paragraph_has_closing_backticks(cur_line_idx, tl),
+            0 if is_leaf_block else code_span_tick_len,
+            has_multiline_close=(
+                None
+                if is_leaf_block
+                else (lambda tl: _paragraph_has_closing_backticks(cur_line_idx, tl))
+            ),
+            in_ordinary_tag=False if is_leaf_block else in_ordinary_tag,
+            ordinary_attr_quote=None if is_leaf_block else ordinary_attr_quote,
         )
-        code_span_tick_len = new_code_ticks
+        code_span_tick_len = 0 if is_leaf_block else new_code_ticks
+        in_ordinary_tag = False if is_leaf_block else new_ord_tag
+        ordinary_attr_quote = None if is_leaf_block else new_ord_quote
         if not touched:
-            events.append(("line", prefix + content))
+            events.append((ev_tag, prefix + content))
             return
         html_mode, html_depth, html_open_tag, html_attr_quote = (
             new_mode,
@@ -1981,10 +2125,10 @@ def _scan_markdown_outside_quotes_and_fences(
             return
         if update_list_para and html_mode not in (None, "code"):
             in_list_para = False
-        events.append(("line", prefix + cleaned))
+        events.append((ev_tag, prefix + cleaned))
 
     for cur_line_idx, raw_line in enumerate(lines):
-        if code_span_tick_len > 0:
+        if code_span_tick_len > 0 or in_ordinary_tag:
             c_indent, c_first = _leading_indent_columns(raw_line)
             c_rest = raw_line[c_first:]
             if not c_rest or (
@@ -1999,6 +2143,8 @@ def _scan_markdown_outside_quotes_and_fences(
                 )
             ):
                 code_span_tick_len = 0
+                in_ordinary_tag = False
+                ordinary_attr_quote = None
             else:
                 _emit_after_html_filter("", raw_line, update_list_para=bool(list_indents))
                 continue
@@ -2012,6 +2158,8 @@ def _scan_markdown_outside_quotes_and_fences(
                 html_open_tag,
                 html_attr_quote,
                 code_span_tick_len,
+                in_ordinary_tag,
+                ordinary_attr_quote,
                 _,
                 _,
             ) = _strip_html_on_line(
@@ -2211,19 +2359,33 @@ def _scan_markdown_outside_quotes_and_fences(
                 events.append(("skipped", ""))
                 continue
 
+        is_leaf_block = bool(
+            cur_rest
+            and rel_indent <= 3
+            and (
+                _THEMATIC_BREAK_RE.match(cur_rest) is not None
+                or _ATX_HEADING_RE.match(cur_rest) is not None
+            )
+        )
+        if consumed_list_marker:
+            events.append(("block_sep", ""))
         if list_indents:
             if cur_rest:
                 list_indents[-1] = (list_indents[-1][0], True)
             in_list_para = bool(
                 cur_rest
-                and _THEMATIC_BREAK_RE.match(cur_rest) is None
-                and _ATX_HEADING_RE.match(cur_rest) is None
+                and not is_leaf_block
                 and _HTML_BLOCK_INTERRUPT_RE.match(cur_rest) is None
                 and not (in_list_para and _SETEXT_UNDERLINE_RE.match(cur_rest) is not None)
             )
         else:
             in_list_para = False
-        _emit_after_html_filter(raw_line[:cur_idx], cur_rest, update_list_para=bool(list_indents))
+        _emit_after_html_filter(
+            raw_line[:cur_idx],
+            cur_rest,
+            update_list_para=bool(list_indents),
+            is_leaf_block=is_leaf_block,
+        )
 
     return events, fenced_blocks
 
@@ -2317,6 +2479,13 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
     for ev_kind, raw_line in events:
         if ev_kind == "line":
             para_buf.append(("line", raw_line))
+        elif ev_kind == "leaf_line":
+            _flush_para()
+            processed_events.append(
+                ("line", _strip_inline_code_spans(raw_line, multiline_only=True))
+            )
+        elif ev_kind == "block_sep":
+            _flush_para()
         elif ev_kind in ("skipped_indented", "skipped_inline") and para_buf:
             # CommonMark §4.4/§6.6: indented code and inline HTML cannot interrupt a paragraph;
             # keep the paragraph contiguous for multiline code-span scanning while still excluding the line.
@@ -4717,6 +4886,15 @@ def _strip_markdown_code_and_quotes(text: str) -> str:
     for ev_kind, raw_line in events:
         if ev_kind == "line":
             cur_para.append(raw_line)
+        elif ev_kind == "leaf_line":
+            if cur_para:
+                paragraphs.append(list(cur_para))
+                cur_para.clear()
+            paragraphs.append([raw_line])
+        elif ev_kind == "block_sep":
+            if cur_para:
+                paragraphs.append(list(cur_para))
+                cur_para.clear()
         elif ev_kind in ("skipped_indented", "skipped_inline") and cur_para:
             cur_para.append("")
         elif cur_para:
