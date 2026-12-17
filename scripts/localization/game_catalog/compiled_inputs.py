@@ -613,8 +613,8 @@ def _analyze_unit_iram_and_global_fnptrs(
         if not local_res and fn not in ret_of_targets_needed:
             # Also capture simple `return FuncSym;` helpers returning a TU-defined function.
             if not any(
-                m.group(1) in tu_defined_functions
-                for m in re.finditer(r"\breturn\s+(?:\([^;]*\)\s*)*&?\s*([A-Za-z_]\w*)\s*;", mb)
+                _strip_fnptr_casts(m.group(1)).lstrip("&").strip() in tu_defined_functions
+                for m in re.finditer(r"\breturn\b([^;]*);", mb)
             ):
                 continue
         ret_exprs = [
