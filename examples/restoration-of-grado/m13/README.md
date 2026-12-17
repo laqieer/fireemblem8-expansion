@@ -135,21 +135,27 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `positive_artifact_sha256 == target_rom_sha256`, `environment`,
 >   `clean_state`, numbered `steps`, `expected`, `requested_judgment`,
 >   `merge_hold: true`, `closure_hold: true`); AND (c) chronological
->   reconciliation across all timeline comments on that issue/PR (including when
->   an explicit activation URL is supplied — identifying PR targets regardless of
->   comment kind or `/issues/` vs `/pull/` URL alias and ALWAYS fetching and
->   merging both `issues/{num}/comments` and `pulls/{num}/comments`) proving
->   that (i) acceptance strictly follows a **unique, unambiguous latest**
->   matching activation comment on the full timeline (rejecting
->   `superseded_activation` in both auto-discovery and explicit-URL paths whenever
->   a renewed activation post-dates acceptance or supersedes an older explicit
->   activation, and rejecting `ambiguous_same_second_latest_activation` in
->   auto-discovery whenever incomparable same-second activations exist across
->   `issue_comment` and `pull_review_comment` streams), (ii) no subsequent owner
->   `outcome: "rejected"` comment (including a later `#discussion_r...` PR
->   review comment after an earlier `#issuecomment-...` acceptance, or an
->   unscoped owner rejection omitting `manual_criterion`) for `(case_id, commit)`
->   overrode an earlier acceptance, (iii) live PR metadata
+>   reconciliation across all timeline comments on that issue/PR (preserving
+>   `updated_at` alongside `created_at` in both direct comment fetches and
+>   timeline scans, including when an explicit activation URL is supplied —
+>   identifying PR targets regardless of comment kind or `/issues/` vs `/pull/`
+>   URL alias and ALWAYS fetching and merging both `issues/{num}/comments` and
+>   `pulls/{num}/comments`) proving that (i) acceptance (`created_at`) strictly
+>   follows a **unique, unambiguous latest** matching activation comment's
+>   effective timestamp `max(created_at, updated_at)` on the full timeline
+>   (rejecting `activation_edited_after_completion` whenever an activation is
+>   edited at or after acceptance until a fresh owner acceptance follows the
+>   edit, rejecting `superseded_activation` in both auto-discovery and
+>   explicit-URL paths whenever a renewed activation post-dates acceptance or
+>   supersedes an older explicit activation, and rejecting
+>   `ambiguous_same_second_latest_activation` whenever incomparable same-second
+>   activations exist across comment streams or involving a post-creation edit),
+>   (ii) no subsequent owner `outcome: "rejected"` comment — evaluated by its
+>   effective timestamp `max(created_at, updated_at)` (including a later or
+>   post-acceptance edited rejection, a `#discussion_r...` PR review comment
+>   after an earlier `#issuecomment-...` acceptance, or an unscoped owner
+>   rejection omitting `manual_criterion`) for `(case_id, commit)` overrode an
+>   earlier acceptance, (iii) live PR metadata
 >   (`repos/.../pulls/{num}`) for both direct `/pull/` URLs and `/issues/` PR
 >   aliases satisfies `completion.open_pr_head_validation` (rejecting stale
 >   `open_pr_head_changed` evidence whenever an open PR's current
@@ -160,8 +166,11 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `physical_gba_hardware` and `human_visual_audio_ux` bound to
 >   `(TC-GRADO-M13-001, master_commit, target_rom_sha256)` with valid activations,
 >   owner-authored accepted completion comments, and zero unaddressed rejections;
->   and every closed or superseded labeled cleanup target holding
->   `waiting-for-manual-testing` carrying its required typed owner-authored
+>   and every closed or superseded cleanup target currently OR previously labeled
+>   `waiting-for-manual-testing` or activated for manual testing — discovered
+>   from comment history and `issues/{num}/timeline` `labeled`/`unlabeled` events
+>   even after label and temporary-assignee removal, while still excluding
+>   unrelated historical PRs — carrying its required typed owner-authored
 >   accepted completion comment reconciled against its own latest activation's
 >   `(case_id, commit)` per `completion.comment.required_per_cleanup_target`,
 >   while permitting issue-only completion when no linked open implementation PR
@@ -592,7 +601,7 @@ python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test
   - Corrupted BPS bytes, mismatched ROM/patch SHA-256, `save_compat_epoch != 256`, or `contingency_required == true` fails `verify_m13_release_manifest` loudly.
   - Omitted or `null` `worktree_cleanup` fails loudly; in authoritative mode, evidence JSON listing only the coordinator while another registered worktree exists is rejected (`pending_worktree_cleanup`), any live registered worktree freshly assessed as `eligible` blocks completion even if omitted from the evidence JSON, and any caller-supplied `"removed"` row not bound to a live `worktree_cleanup.py --apply` observation (including extra fabricated `"removed"` rows alongside real `--apply-worktree-cleanup-target` removals) is rejected as `unverified_historical_removal`; `--apply-worktree-cleanup-target` without `--verify-authoritative` or `--preserve` fails loudly without mutating, and if `make remote-completion-check` or exact-`master` Build CI fails, apply is never invoked (`apply_skipped_due_to_completion_gate_failure: true`) and eligible worktrees remain intact; active, dirty, or ambiguous worktrees marked `eligible`/`removed` fail `validate_worktree_cleanup_plan` loudly.
   - Caller-supplied post-merge JSON alone never returns `complete`, `publish_ready_for_closure: true`, `remote_completion_check_passed: true`, `published_artifact_verified: true`, `manual_handoff_verified: true`, or `worktree_cleanup_complete: true` (returns `schema_valid_only`); standalone `check-completion --verify-authoritative` (without audited production package and qualified target ROM) NEVER returns `complete`, `manual_handoff_verified: true`, or `publish_ready_for_closure: true` (returns `authoritative_evidence_only`, `release_qualified: false`, `published_artifact_verified: false`); mismatched authoritative `origin/master` SHA, non-green `Build CI` run, failed `make remote-completion-check` (explicitly reporting `remote_completion_check_passed: false`), or any still-open foundational or milestone dependent issue (e.g. `#317`, `#325`, `#340`, `#375`) blocks completion (`pending_authoritative_delivery`), and any closed dependency missing a verified issue-specific merged delivery PR (rejecting `"Depends on #340"` PRs, closing keywords wrapped in `~~~` / ```` ``` ```` fences, inline backticks of any length, or 4-space/tab indented code blocks in both discovery and live-body recheck, and unrelated cross-referenced Design PRs even when passed as caller `pr_number` hints), master ancestry, or green exact-master Build CI (`#340`) blocks completion (`pending_dependent_delivery_evidence`).
-  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), unrelated-case (`case_id != "TC-GRADO-M13-001"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); in authoritative mode, incomplete activation comments (missing artifact identities, `environment`, `clean_state`, numbered `steps`, `expected`, or `requested_judgment`, or sharing identical positive/control artifact SHA-256/path), missing/unknown/mismatched `manual_criterion` / `manual_criteria` declarations (including replaying a `physical_gba_hardware`-only activation + owner acceptance under `human_visual_audio_ux`, rejected as `cross_criterion_replay`), same-commit activations whose `positive_artifact_sha256` belongs to a different profile instead of the audited production `target_rom_sha256` (`positive_artifact_sha256_mismatch`), owner completion comments omitting `evidence_url`, non-owner (`author != "laqieer"`) completion comments, nonexistent/404 comment URLs, activation `case_id`/`commit` mismatches, incomparable same-second latest activations across `issue_comment` and `pull_review_comment` streams (`ambiguous_same_second_latest_activation`), renewed activations posted after an earlier acceptance (`activation A -> acceptance B -> renewed activation C`, both auto-discovery and explicit `activation_comment_url=A`, rejected as `superseded_activation`), open PRs (both direct `/pull/<num>` URLs and `/issues/<num>` PR aliases) whose live `head.sha` advanced beyond the handoff commit (`open_pr_head_changed`), and any later owner `"rejected"` comment on the same timeline — including a later `#discussion_r...` PR review rejection following either a `/pull/<num>#issuecomment-...` or `/issues/<num>#issuecomment-...` acceptance (both automatic activation discovery and explicit activation URL) — all keep the manual hold active; `bypassed: true` or agent hardware claims fail loudly.
+  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), unrelated-case (`case_id != "TC-GRADO-M13-001"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); in authoritative mode, incomplete activation comments (missing artifact identities, `environment`, `clean_state`, numbered `steps`, `expected`, or `requested_judgment`, or sharing identical positive/control artifact SHA-256/path), missing/unknown/mismatched `manual_criterion` / `manual_criteria` declarations (including replaying a `physical_gba_hardware`-only activation + owner acceptance under `human_visual_audio_ux`, rejected as `cross_criterion_replay`), same-commit activations whose `positive_artifact_sha256` belongs to a different profile instead of the audited production `target_rom_sha256` (`positive_artifact_sha256_mismatch`), owner completion comments omitting `evidence_url`, non-owner (`author != "laqieer"`) completion comments, nonexistent/404 comment URLs, activation `case_id`/`commit` mismatches, malformed `updated_at` timestamps, activation comments edited at or after owner acceptance (`activation_edited_after_completion`, requiring a fresh owner acceptance after the edit), incomparable same-second latest activations across `issue_comment` and `pull_review_comment` streams or involving post-creation edits (`ambiguous_same_second_latest_activation`), renewed activations posted after an earlier acceptance (`activation A -> acceptance B -> renewed activation C`, both auto-discovery and explicit `activation_comment_url=A`, rejected as `superseded_activation`), open PRs (both direct `/pull/<num>` URLs and `/issues/<num>` PR aliases) whose live `head.sha` advanced beyond the handoff commit (`open_pr_head_changed`), closed/superseded linked PRs with prior `waiting-for-manual-testing` label history or handoff activation/rejection comments even after label and temporary-assignee removal, and any later or post-acceptance edited owner `"rejected"` comment on the same timeline — including a later `#discussion_r...` PR review rejection following either a `/pull/<num>#issuecomment-...` or `/issues/<num>#issuecomment-...` acceptance (both automatic activation discovery and explicit activation URL) — all keep the manual hold active; `bypassed: true` or agent hardware claims fail loudly.
   - Synthetic base ROMs, synthetic fixtures, metadata-only `--manifest` checks, missing `--package-dir`, missing `--expected-target-rom`, and packages/targets with `git_commit != master_commit` or `build_commit != master_commit` keep `release_qualified: false` and `publish_ready_for_closure: false`; a locally staged target-bound production package with no observed published Grado GitHub Release, a draft release, a wrong `target_commitish`, a release whose `target_commitish == master_commit` while its resolved tag commit (`resolved_tag_commit`, after peeling annotated tags) differs from `master_commit`, or a release whose `.bps` patch or `manifest.json` SHA-256 differs from the audited package stays `published_artifact_verified: false` and `status: "pending_release_publication"`.
   - Missing/empty/placeholder retrospective sections or fabricated freed-byte fields (`freed_bytes` / `total_freed_bytes`) fail loudly.
 - **Dependencies & conflicts:** Stacked on M12 (`#340`), isolated under `examples/restoration-of-grado/` and tests/docs registries; reuses existing `examples/restoration-of-grado/m12/verify_m12_slice.py`, `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`, `scripts/artifact_guard.py`, `scripts/check_docs.py`, and `scripts/workflow_pilot/worktree_cleanup.py` without altering `FE8_PROJECT=default` or CI workflows.

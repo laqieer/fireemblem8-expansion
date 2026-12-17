@@ -2250,9 +2250,36 @@ def _validate_manual_testing_boundary(boundary: Any, *, label: str) -> None:
                 raise M13VerificationError(f"{label}.criteria.{cname} invalid or bypassed")
 
 
-def _comment_sort_key(comment: Mapping[str, Any]) -> tuple[datetime, int] | None:
-    ts, cid = _parse_iso_timestamp(comment.get("created_at")), comment.get("id")
-    return (ts, cid) if (ts is not None and _is_strict_int(cid) and cid > 0) else None
+def _comment_timestamps(comment: Mapping[str, Any]) -> tuple[datetime, datetime | None] | None:
+    """Parse (created_at, updated_at) for a comment. Fails closed if created_at is
+    missing/unparseable or if updated_at is present (not None) and unparseable."""
+    created_ts = _parse_iso_timestamp(comment.get("created_at"))
+    if created_ts is None:
+        return None
+    raw_updated = comment.get("updated_at")
+    if raw_updated is None:
+        return created_ts, None
+    updated_ts = _parse_iso_timestamp(raw_updated)
+    if updated_ts is None:
+        return None
+    return created_ts, updated_ts
+
+
+def _comment_sort_key(
+    comment: Mapping[str, Any], *, use_updated_at: bool = False
+) -> tuple[datetime, int, bool] | None:
+    """Return (effective_timestamp, comment_id, edited_after_creation) or None if invalid.
+    Always validates updated_at when present so malformed timestamps fail closed.
+    When use_updated_at=True (activations and owner rejections), effective_timestamp is
+    max(created_at, updated_at) and edited_after_creation marks post-creation edits whose
+    effective time is unrelated to creation-time comment IDs."""
+    ts_pair, cid = _comment_timestamps(comment), comment.get("id")
+    if ts_pair is None or not _is_strict_int(cid) or cid <= 0:
+        return None
+    created_ts, updated_ts = ts_pair
+    if use_updated_at and updated_ts is not None and updated_ts > created_ts:
+        return updated_ts, cid, True
+    return created_ts, cid, False
 
 
 def _resolve_registered_m13_case_id(repo_root: Path) -> str:
@@ -2379,21 +2406,28 @@ def _comment_kind(comment: Mapping[str, Any]) -> str:
 
 
 def _comment_strictly_after(
-    a_key: tuple[datetime, int], a_kind: str, b_key: tuple[datetime, int], b_kind: str
+    a_key: tuple[datetime, int, bool], a_kind: str, b_key: tuple[datetime, int, bool], b_kind: str
 ) -> bool:
     """Return True iff comment A is provably strictly newer than comment B (same-second ties across
-    distinct GitHub comment ID spaces are incomparable and therefore fail closed)."""
-    return a_key[0] > b_key[0] or (a_key[0] == b_key[0] and a_kind == b_kind and a_key[1] > b_key[1])
+    distinct GitHub comment ID spaces OR involving a post-creation edit, where comment IDs reflect
+    creation time rather than edit time, are incomparable and therefore fail closed)."""
+    if a_key[0] > b_key[0]:
+        return True
+    if a_key[0] < b_key[0]:
+        return False
+    if a_key[2] or b_key[2]:
+        return False
+    return a_kind == b_kind and a_key[1] > b_key[1]
 
 
 def _validate_activation_comment(
-    act: Any, *, comp_id: int, comp_target: int, comp_key: tuple[datetime, int] | None,
+    act: Any, *, comp_id: int, comp_target: int, comp_key: tuple[datetime, int, bool] | None,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
     comp_kind: str = "issue_comment", check_precedes_completion: bool = True,
     expected_case_id: str | None = M13_CASE_ID,
     expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
-) -> tuple[bool, tuple[datetime, int] | None, list[str]]:
+) -> tuple[bool, tuple[datetime, int, bool] | None, list[str]]:
     """Validate the COMPLETE .github/manual-testing-handoff.json activation contract including
     distinct positive & control artifact paths and SHA-256 digests, required M13 case_id binding,
     manual criterion coverage binding, and optional audited target_rom_sha256 binding."""
@@ -2451,11 +2485,17 @@ def _validate_activation_comment(
                     f"activation comment control_artifact_sha256={ctrl_h!r} must differ from audited target_rom_sha256"
                 )
 
-    act_key = _comment_sort_key(act)
+    act_key = _comment_sort_key(act, use_updated_at=True)
     if act_key is None:
-        reasons.append("activation comment missing valid created_at timestamp")
+        reasons.append("activation comment missing valid created_at/updated_at timestamp")
     elif check_precedes_completion and comp_key is not None and not _comment_strictly_after(comp_key, comp_kind, act_key, act_kind):
-        reasons.append("activation comment post-dates completion comment")
+        if act_key[2]:
+            reasons.append(
+                "activation_edited_after_completion: activation comment was edited at or after completion comment; "
+                "fresh owner acceptance required"
+            )
+        else:
+            reasons.append("activation comment post-dates completion comment")
 
     for bf in contract["bind_to_activation_fields"]:
         av, cv = act_fields.get(bf), comp_fields.get(bf)
@@ -2475,17 +2515,19 @@ def _reconcile_criterion_timeline(
     require_positive_artifact_binding: bool = True,
 ) -> tuple[int | None, str | None, frozenset[str] | None, list[str], list[str]]:
     """Chronologically reconcile ALL matching activations and ALL owner completion results on the
-    target issue/PR for the evaluated manual criterion so any later owner rejection, incomparable
-    same-second cross-stream latest activation, or renewed activation (with different artifact bytes
-    on the same case/commit) overrides earlier acceptance in both auto-discovery and explicit-URL
-    paths, and bind the accepted activation's positive_artifact_sha256 to the audited target ROM SHA-256."""
+    target issue/PR for the evaluated manual criterion so any later owner rejection (including an
+    edited rejection), incomparable same-second cross-stream or edited latest activation, edited
+    activation after acceptance (`updated_at >= completion.created_at`), or renewed activation
+    (with different artifact bytes on the same case/commit) overrides earlier acceptance in both
+    auto-discovery and explicit-URL paths, and bind the accepted activation's
+    positive_artifact_sha256 to the audited target ROM SHA-256."""
     blockers: list[str] = []
     target_blockers: list[str] = []
-    comp_id, comp_target, comp_key = comp["id"], comp["target_number"], _comment_sort_key(comp)
+    comp_id, comp_target, comp_key = comp["id"], comp["target_number"], _comment_sort_key(comp, use_updated_at=False)
     comp_kind = _comment_kind(comp)
     comp_ident = (comp_kind, comp_id)
     if comp_key is None:
-        return None, None, None, ["observed completion comment missing valid created_at timestamp"], target_blockers
+        return None, None, None, ["observed completion comment missing valid created_at/updated_at timestamp"], target_blockers
     if not isinstance(timeline_comments, list):
         return None, None, None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile activations and owner rejections"], target_blockers
 
@@ -2496,7 +2538,7 @@ def _reconcile_criterion_timeline(
             by_ident.setdefault((_comment_kind(raw_c), raw_c["id"]), raw_c)
 
     owner_low = contract["owner_login"].lower()
-    owner_results: list[tuple[tuple[datetime, int], str, int, str]] = []
+    owner_results: list[tuple[tuple[datetime, int, bool], str, int, str]] = []
     for (ckind, cid), item in by_ident.items():
         if not isinstance(item.get("author"), str) or item["author"].strip().lower() != owner_low:
             continue
@@ -2529,35 +2571,43 @@ def _reconcile_criterion_timeline(
                     continue
                 if outcome_val == contract["accepted_outcome"] and not applies_as_acceptance:
                     continue
-                if (ck := _comment_sort_key(item)) is None:
+                if (ck := _comment_sort_key(item, use_updated_at=(outcome_val == "rejected"))) is None:
                     if outcome_val == "rejected":
-                        blockers.append(f"owner rejection comment #{cid} on issue/PR #{comp_target} missing valid created_at")
+                        blockers.append(f"owner rejection comment #{cid} on issue/PR #{comp_target} missing valid created_at/updated_at")
                 else:
                     owner_results.append((ck, ckind, cid, outcome_val))
 
     owner_results.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
     if owner_results:
         max_res_ts = owner_results[-1][0][0]
-        latest_per_stream: dict[str, tuple[tuple[datetime, int], str, int, str]] = {}
-        for row in owner_results:
-            if row[0][0] == max_res_ts:
+        latest_at_max = [row for row in owner_results if row[0][0] == max_res_ts]
+        latest_per_stream: dict[str, tuple[tuple[datetime, int, bool], str, int, str]] = {}
+        for row in latest_at_max:
+            prev = latest_per_stream.get(row[1])
+            if prev is None or (not prev[0][2] and not row[0][2] and row[0][1] > prev[0][1]):
                 latest_per_stream[row[1]] = row
+        has_edited_tie = len(latest_at_max) > 1 and any(row[0][2] for row in latest_at_max)
+        non_accepted_at_max = [
+            (row[1], row[2], row[3])
+            for row in latest_at_max
+            if row[3] != contract["accepted_outcome"]
+        ]
         non_accepted_latest = [
             (kind, cid, out)
             for kind, (_k, _kind, cid, out) in sorted(latest_per_stream.items())
             if out != contract["accepted_outcome"]
         ]
-        if len(latest_per_stream) == 1:
+        if len(latest_per_stream) == 1 and not has_edited_tie:
             if non_accepted_latest:
                 _, latest_cid, latest_out = non_accepted_latest[0]
                 blockers.append(
                     f"latest owner manual-testing result on issue/PR #{comp_target} is {latest_out!r} (comment #{latest_cid}); hold retained"
                 )
-        elif non_accepted_latest:
-            desc = [f"{kind}#{cid} ({out})" for kind, cid, out in non_accepted_latest]
+        elif non_accepted_at_max:
+            desc = [f"{kind}#{cid} ({out})" for kind, cid, out in non_accepted_at_max]
             blockers.append(
                 f"ambiguous_same_second_owner_outcome: latest owner manual-testing results on issue/PR #{comp_target} "
-                f"at {max_res_ts.isoformat()} span multiple comment streams with non-accepted outcome(s) {desc}; hold retained"
+                f"at {max_res_ts.isoformat()} are incomparable with non-accepted outcome(s) {desc}; hold retained"
             )
         if later_rej := [
             cid for k, kind, cid, out in owner_results
@@ -2566,8 +2616,9 @@ def _reconcile_criterion_timeline(
             blockers.append(f"selected acceptance comment #{comp_id} superseded by subsequent owner rejection comment(s) {later_rej}")
 
     # Scan ALL matching contract-valid activations for (expected_case_id, master_commit, expected_criterion)
-    # on the full timeline regardless of artifact SHA-256 so any renewed activation supersedes earlier acceptances.
-    all_valid_acts: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]] = []
+    # on the full timeline regardless of artifact SHA-256 so any renewed or post-acceptance edited
+    # activation supersedes earlier acceptances.
+    all_valid_acts: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any]]] = []
     near_misses: list[str] = []
     for ident, cand in by_ident.items():
         if ident == comp_ident:
@@ -2595,14 +2646,19 @@ def _reconcile_criterion_timeline(
                 or expected_criterion in act_crit
             )
             if ak is None and cf_act.get("case_id") == expected_case_id and cf_act.get("commit") == master_commit and covers_or_unscoped:
-                blockers.append(f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at")
+                blockers.append(f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at/updated_at")
             near_misses.extend(creasons)
     all_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
 
-    later_or_tie_acts = [
+    edited_after_or_tie_acts = [
         cid for ak, akind, cid, _cand in all_valid_acts
-        if not _comment_strictly_after(comp_key, comp_kind, ak, akind)
+        if ak[2] and not _comment_strictly_after(comp_key, comp_kind, ak, akind)
     ]
+    unedited_later_or_tie_acts = [
+        cid for ak, akind, cid, _cand in all_valid_acts
+        if not ak[2] and not _comment_strictly_after(comp_key, comp_kind, ak, akind)
+    ]
+    later_or_tie_acts = edited_after_or_tie_acts + unedited_later_or_tie_acts
 
     obs_act_id: int | None = None
     selected_act: Mapping[str, Any] | None = None
@@ -2631,11 +2687,22 @@ def _reconcile_criterion_timeline(
                     f"is superseded by newer/concurrent matching activation comment(s) {superseded_by}"
                 )
             if not _comment_strictly_after(comp_key, comp_kind, act_key, exp_kind):
-                blockers.append(f"explicit activation #{exp_id} post-dates or ties completion comment #{comp_id}")
-            if later_or_tie_acts:
+                if act_key[2]:
+                    blockers.append(
+                        f"activation_edited_after_completion: explicit activation #{exp_id} on issue/PR #{comp_target} "
+                        f"was edited at or after completion comment #{comp_id}; fresh owner acceptance required"
+                    )
+                else:
+                    blockers.append(f"explicit activation #{exp_id} post-dates or ties completion comment #{comp_id}")
+            if edited_after_or_tie_acts:
+                blockers.append(
+                    f"activation_edited_after_completion: acceptance comment #{comp_id} on issue/PR #{comp_target} "
+                    f"precedes or ties edited activation comment(s) {edited_after_or_tie_acts}; fresh owner acceptance required"
+                )
+            if unedited_later_or_tie_acts:
                 blockers.append(
                     f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
-                    f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
+                    f"strictly follow latest matching activation comment(s) {unedited_later_or_tie_acts}; fresh retest required"
                 )
             if not superseded_by and not later_or_tie_acts and _comment_strictly_after(
                 comp_key, comp_kind, act_key, exp_kind
@@ -2655,20 +2722,28 @@ def _reconcile_criterion_timeline(
             max_act_ts = all_valid_acts[-1][0][0]
             latest_ts_acts = [r for r in all_valid_acts if r[0][0] == max_act_ts]
             latest_ts_kinds = {r[1] for r in latest_ts_acts}
+            is_ambiguous_latest = len(latest_ts_kinds) > 1 or (
+                len(latest_ts_acts) > 1 and any(r[0][2] for r in latest_ts_acts)
+            )
             latest_act_key, latest_act_kind, latest_act_id, latest_act_obj = all_valid_acts[-1]
-            if len(latest_ts_kinds) > 1:
+            if is_ambiguous_latest:
                 ambiguous_desc = [f"{akind}#{cid}" for _ak, akind, cid, _cand in latest_ts_acts]
                 blockers.append(
                     f"ambiguous_same_second_latest_activation: issue/PR #{comp_target} has incomparable "
-                    f"same-second latest activations across comment streams at {max_act_ts.isoformat()}: "
+                    f"same-second latest activations at {max_act_ts.isoformat()}: "
                     f"{ambiguous_desc}; fresh unambiguous activation required"
                 )
-            if later_or_tie_acts:
+            if edited_after_or_tie_acts:
+                blockers.append(
+                    f"activation_edited_after_completion: acceptance comment #{comp_id} on issue/PR #{comp_target} "
+                    f"precedes or ties edited activation comment(s) {edited_after_or_tie_acts}; fresh owner acceptance required"
+                )
+            if unedited_later_or_tie_acts:
                 blockers.append(
                     f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
-                    f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
+                    f"strictly follow latest matching activation comment(s) {unedited_later_or_tie_acts}; fresh retest required"
                 )
-            elif len(latest_ts_kinds) == 1:
+            elif not edited_after_or_tie_acts and not is_ambiguous_latest:
                 obs_act_id = latest_act_id
                 selected_act = latest_act_obj
 
@@ -2846,7 +2921,7 @@ def _evaluate_observed_criterion(
                 t_own, t_reason = False, None
                 if t_has_temp_assignee and isinstance(obs_entry.get("issue_comments"), list):
                     owner_low = contract["owner_login"].lower()
-                    declared_tl: list[tuple[tuple[datetime, int], str, bool, str | None]] = []
+                    declared_tl: list[tuple[tuple[datetime, int, bool], str, bool, str | None]] = []
                     for item in obs_entry["issue_comments"]:
                         if not isinstance(item, Mapping):
                             continue
@@ -2860,7 +2935,7 @@ def _evaluate_observed_criterion(
                         if _validate_completion_fields(cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract):
                             continue
                         if own_flag in cf or own_reason_field in cf:
-                            ck = _comment_sort_key(item)
+                            ck = _comment_sort_key(item, use_updated_at=False)
                             co, cr, cerrs = _validate_ownership_exception(cf, contract=contract)
                             if ck is not None and not cerrs:
                                 declared_tl.append((ck, _comment_kind(item), co, cr))
@@ -3003,16 +3078,16 @@ def _reconcile_handoff_target(
         or (t_kind == "issue" and t_num == M13_ISSUE_NUMBER)
     )
     reconciled_criteria: dict[str, dict[str, Any]] = {}
-    reconciled_comp_records: dict[tuple[str, int], tuple[tuple[datetime, int], str, int, Mapping[str, Any]]] = {}
+    reconciled_comp_records: dict[tuple[str, int], tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any]]] = {}
 
     if is_current_target:
         # Originating issue (#341) and every linked open implementation PR require ALL mandatory
         # release criteria (physical_gba_hardware + human_visual_audio_ux) bound strictly to
         # (expected_case_id, master_commit, expected_positive_artifact_sha256).
-        valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str]]] = []
+        valid_acceptances: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any], dict[str, Any], frozenset[str]]] = []
         invalid_acc_reasons: list[str] = []
-        owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
-        valid_acts_by_crit: dict[str, list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]]] = {
+        owner_rejections: list[tuple[tuple[datetime, int, bool], str, int, frozenset[str] | None]] = []
+        valid_acts_by_crit: dict[str, list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any]]]] = {
             c: [] for c in REQUIRED_MANUAL_CRITERIA
         }
         act_missing_ts_seen: set[tuple[str, int]] = set()
@@ -3031,12 +3106,12 @@ def _reconcile_handoff_target(
                     else:
                         out_val = cf.get("outcome")
                         if out_val == "rejected":
-                            rk = _comment_sort_key(item)
+                            rk = _comment_sort_key(item, use_updated_at=True)
                             rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
                             has_rcrit_err = any("manual_criteri" in e for e in c_errs)
                             scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
                             if rk is None:
-                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
+                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at/updated_at")
                             else:
                                 owner_rejections.append((rk, ckind, cid, scoped_crit))
                         elif out_val == contract["accepted_outcome"]:
@@ -3048,9 +3123,9 @@ def _reconcile_handoff_target(
                             )
                             acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
                             v_errs.extend(acrit_errs)
-                            ck = _comment_sort_key(item)
+                            ck = _comment_sort_key(item, use_updated_at=False)
                             if ck is None:
-                                v_errs.append("missing valid created_at timestamp")
+                                v_errs.append("missing valid created_at/updated_at timestamp")
                             if not v_errs and ck is not None and acrit is not None:
                                 valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
                             else:
@@ -3074,7 +3149,7 @@ def _reconcile_handoff_target(
                         and cf.get("commit") == master_commit
                     ):
                         act_missing_ts_seen.add((ckind, cid))
-                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
+                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at/updated_at")
 
         valid_acceptances.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
         for rk, rkind, rcid, rcrit in owner_rejections:
@@ -3125,7 +3200,7 @@ def _reconcile_handoff_target(
         # Historical closed/superseded labeled cleanup target: reconcile its completion comment
         # against its OWN latest activation's (case_id, commit) per workflow-governance.md:3065-3069
         # (falling back to (expected_case_id, master_commit) only when zero activations exist).
-        hist_valid_acts: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], str, str, frozenset[str] | None]] = []
+        hist_valid_acts: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any], str, str, frozenset[str] | None]] = []
         hist_malformed_acts: list[str] = []
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
@@ -3144,7 +3219,7 @@ def _reconcile_handoff_target(
                     hist_valid_acts.append((ak, ckind, cid, item, cand_case_id, cand_commit, act_crit))
                 elif is_act:
                     if ak is None:
-                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
+                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at/updated_at")
                     hist_malformed_acts.append(f"comment #{cid}: " + "; ".join(act_reasons[:3]))
 
         hist_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
@@ -3152,11 +3227,11 @@ def _reconcile_handoff_target(
             max_act_ts = hist_valid_acts[-1][0][0]
             latest_ts_acts = [r for r in hist_valid_acts if r[0][0] == max_act_ts]
             latest_ts_kinds = {r[1] for r in latest_ts_acts}
-            if len(latest_ts_kinds) > 1:
+            if len(latest_ts_kinds) > 1 or (len(latest_ts_acts) > 1 and any(r[0][2] for r in latest_ts_acts)):
                 ambiguous_desc = [f"{akind}#{cid}" for _ak, akind, cid, *_rest in latest_ts_acts]
                 tl_blockers.append(
                     f"ambiguous_same_second_latest_activation: {role} {t_label} has incomparable "
-                    f"same-second latest activations across comment streams at {max_act_ts.isoformat()}: "
+                    f"same-second latest activations at {max_act_ts.isoformat()}: "
                     f"{ambiguous_desc}; fresh unambiguous activation required"
                 )
             _, _, _, _, bind_case_id, bind_commit, _ = hist_valid_acts[-1]
@@ -3176,9 +3251,9 @@ def _reconcile_handoff_target(
             has_unscoped_hist_act = False
             require_declared_criteria = False
 
-        hist_valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str] | None]] = []
+        hist_valid_acceptances: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any], dict[str, Any], frozenset[str] | None]] = []
         hist_invalid_acc_reasons: list[str] = []
-        hist_owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
+        hist_owner_rejections: list[tuple[tuple[datetime, int, bool], str, int, frozenset[str] | None]] = []
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
                 cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
@@ -3190,12 +3265,12 @@ def _reconcile_handoff_target(
                     else:
                         out_val = cf.get("outcome")
                         if out_val == "rejected":
-                            rk = _comment_sort_key(item)
+                            rk = _comment_sort_key(item, use_updated_at=True)
                             rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
                             has_rcrit_err = any("manual_criteri" in e for e in c_errs)
                             scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
                             if rk is None:
-                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
+                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at/updated_at")
                             else:
                                 hist_owner_rejections.append((rk, ckind, cid, scoped_crit))
                         elif out_val == contract["accepted_outcome"]:
@@ -3209,9 +3284,9 @@ def _reconcile_handoff_target(
                                 cf, required=require_declared_criteria
                             )
                             v_errs.extend(acrit_errs)
-                            ck = _comment_sort_key(item)
+                            ck = _comment_sort_key(item, use_updated_at=False)
                             if ck is None:
-                                v_errs.append("missing valid created_at timestamp")
+                                v_errs.append("missing valid created_at/updated_at timestamp")
                             if not v_errs and ck is not None:
                                 hist_valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
                             else:
@@ -3815,8 +3890,11 @@ def _fetch_github_comment(
         return None, parsed, f"{role} comment {url!r} does not belong to expected issue/PR #{t_num}"
     user = obj.get("user")
     return (
-        {"id": obj["id"], "kind": parsed["kind"], "url": url, "html_url": html_url, "repo": repo_name, "target_number": t_num,
-         "author": user.get("login") if isinstance(user, Mapping) else None, "body": obj.get("body"), "created_at": obj.get("created_at")},
+        {
+            "id": obj["id"], "kind": parsed["kind"], "url": url, "html_url": html_url, "repo": repo_name,
+            "target_number": t_num, "author": user.get("login") if isinstance(user, Mapping) else None,
+            "body": obj.get("body"), "created_at": obj.get("created_at"), "updated_at": obj.get("updated_at"),
+        },
         parsed, None,
     )
 
@@ -3828,8 +3906,81 @@ def _normalize_timeline_comment(
         "id": item.get("id"), "kind": kind, "html_url": item.get("html_url"), "repo": repo_name,
         "target_number": target_number,
         "author": item["user"].get("login") if isinstance(item.get("user"), Mapping) else None,
-        "body": item.get("body"), "created_at": item.get("created_at"),
+        "body": item.get("body"), "created_at": item.get("created_at"), "updated_at": item.get("updated_at"),
     }
+
+
+def _timeline_had_label_event(events: Sequence[Mapping[str, Any]], label_name: str) -> bool:
+    """Return True iff GitHub issue/PR timeline history contains a labeled or unlabeled event for label_name."""
+    for ev in events:
+        if not isinstance(ev, Mapping) or ev.get("event") not in ("labeled", "unlabeled"):
+            continue
+        lb = ev.get("label")
+        if isinstance(lb, Mapping) and lb.get("name") == label_name:
+            return True
+        if isinstance(lb, str) and lb == label_name:
+            return True
+    return False
+
+
+def _inspect_handoff_comment_history(
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    mention: str,
+    owner_login: str,
+    allowed_outcomes: Sequence[str],
+    case_id_pattern: str,
+    expected_case_id: str,
+) -> tuple[bool, bool, bool]:
+    """Inspect a PR's comment timeline for prior manual-testing handoff activation or typed owner
+    handoff outcome comments so previously activated cleanup targets remain discoverable even after
+    `waiting-for-manual-testing` and temporary assignee cleanup.
+
+    Returns `(has_any_handoff, has_expected_case_handoff, has_only_foreign_owner_cases)`.
+    """
+    owner_low = owner_login.strip().lower()
+    case_re = re.compile(case_id_pattern)
+    has_any_handoff = False
+    has_expected_case_handoff = False
+    has_unscoped_or_invalid_case = False
+    owner_foreign_cases: set[str] = set()
+
+    for item in comments:
+        if not isinstance(item, Mapping):
+            continue
+        cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=mention)
+        is_act_shaped = (
+            cf.get("merge_hold") is True
+            and cf.get("closure_hold") is True
+            and (
+                cf.get("_mention_present") is True
+                or (isinstance(cf.get("case_id"), str) and isinstance(cf.get("commit"), str))
+            )
+        )
+        is_owner = isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low
+        raw_case = cf.get("case_id")
+        valid_case = isinstance(raw_case, str) and case_re.fullmatch(raw_case) is not None
+        has_outcome = (cf.get("outcome") in allowed_outcomes) or any("outcome" in e for e in c_errs)
+        is_owner_outcome = is_owner and valid_case and has_outcome
+
+        if not is_act_shaped and not is_owner_outcome:
+            continue
+
+        has_any_handoff = True
+        if valid_case:
+            if raw_case == expected_case_id:
+                has_expected_case_handoff = True
+            elif is_owner_outcome:
+                owner_foreign_cases.add(raw_case)
+        else:
+            has_unscoped_or_invalid_case = True
+
+    has_only_foreign_owner_cases = (
+        bool(owner_foreign_cases)
+        and not has_expected_case_handoff
+        and not has_unscoped_or_invalid_case
+    )
+    return has_any_handoff, has_expected_case_handoff, has_only_foreign_owner_cases
 
 
 def _timeline_sort_key(item: Mapping[str, Any]) -> tuple[int, datetime, int, str]:
@@ -3851,16 +4002,19 @@ def _observe_manual_criteria(
     originating_issue_number: int = M13_ISSUE_NUMBER,
     linked_open_pr_discoverer: Callable[..., Sequence[int]] | None = None,
     labeled_cleanup_target_discoverer: Callable[..., Sequence[int]] | None = None,
+    contract: Mapping[str, Any] | None = None,
+    expected_case_id: str = M13_CASE_ID,
 ) -> dict[str, Any]:
     """Observe owner completion comments, optional explicit activations, live PR state/head metadata
     (for both direct /pull/<num> URLs and /issues/<num> PR aliases per open_pr_head_validation),
     complete chronological issue/PR comment timelines (merging BOTH issues/{num}/comments and
-    pulls/{num}/comments for every PR target), AND ALWAYS discover the complete authoritative
-    .github/manual-testing-handoff.json target set for originating issue #341:
+    pulls/{num}/comments for every PR target and preserving updated_at), AND ALWAYS discover the
+    complete authoritative .github/manual-testing-handoff.json target set for originating issue #341:
       - Originating issue #341,
       - Every linked open implementation PR referencing/closing #341,
-      - Every labeled cleanup target holding `waiting-for-manual-testing` linked to #341
-        (even if closed or superseded)."""
+      - Every cleanup target currently OR previously labeled `waiting-for-manual-testing` or
+        activated for manual testing linked to #341 (even if closed, superseded, or already
+        cleaned of its label/temporary assignee), while excluding unrelated historical PRs."""
     out: dict[str, Any] = {}
     criteria_map = manual_testing_boundary.get("criteria") if isinstance(manual_testing_boundary, Mapping) else None
     pr_meta_cache: dict[int, dict[str, Any]] = {}
@@ -3869,6 +4023,11 @@ def _observe_manual_criteria(
     timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None, dict[str, Any] | None, str | None]] = {}
     criterion_pr_nums: set[int] = set()
     temp_assignee_low = temporary_assignee.strip().lower()
+    resolved_contract = contract if isinstance(contract, Mapping) else _load_manual_handoff_contract(REPO_ROOT)
+    handoff_mention = str(resolved_contract["activation_mention"])
+    handoff_owner = str(resolved_contract["owner_login"])
+    handoff_outcomes = tuple(resolved_contract["allowed_outcomes"])
+    handoff_case_pat = str(resolved_contract["completion_fields"]["case_id"]["pattern"])
 
     def _get_pr_meta(pnum: int) -> dict[str, Any]:
         if pnum not in pr_meta_cache:
@@ -4026,6 +4185,7 @@ def _observe_manual_criteria(
 
     close_orig_pat = _closing_keyword_pattern(originating_issue_number, issue_repo=repo_name, is_cross_repo=False)
     connected_prs: set[int] = set()
+    historical_connected_prs: set[int] = set()
     xref_prs: set[int] = set()
     timeline_closing_kw_prs: set[int] = set()
     graphql_linked_prs: set[int] = set()
@@ -4048,6 +4208,7 @@ def _observe_manual_criteria(
                     if src_repo == repo_name and pr_num is not None:
                         if ev_type == "connected":
                             connected_prs.add(pr_num)
+                            historical_connected_prs.add(pr_num)
                         else:
                             connected_prs.discard(pr_num)
             elif ev_type == "cross-referenced":
@@ -4091,7 +4252,13 @@ def _observe_manual_criteria(
             discovery_errors.append(f"labeled_cleanup_target_discoverer failed: {err}")
 
     candidate_pr_nums = sorted(
-        connected_prs | graphql_linked_prs | xref_prs | criterion_pr_nums | injected_open_prs | injected_labeled_prs
+        connected_prs
+        | historical_connected_prs
+        | graphql_linked_prs
+        | xref_prs
+        | criterion_pr_nums
+        | injected_open_prs
+        | injected_labeled_prs
     )
     for pnum in candidate_pr_nums:
         try:
@@ -4116,6 +4283,17 @@ def _observe_manual_criteria(
         else:
             has_closing_kw = pnum in timeline_closing_kw_prs
 
+        is_open = pmeta["state"] == "open"
+        is_direct_link = (
+            pnum in graphql_linked_prs
+            or pnum in connected_prs
+            or pnum in historical_connected_prs
+            or has_closing_kw
+            or pnum in injected_open_prs
+            or pnum in injected_labeled_prs
+            or pnum in criterion_pr_nums
+        )
+
         if pnum in graphql_linked_prs:
             relationship: str | None = "graphql_closed_by"
         elif pnum in connected_prs:
@@ -4130,28 +4308,81 @@ def _observe_manual_criteria(
             relationship = "injected_labeled_cleanup"
         elif pnum in criterion_pr_nums:
             relationship = "criterion_target"
+        elif not is_open and pnum in historical_connected_prs:
+            relationship = "historical_timeline_connected"
         else:
             relationship = None
 
-        if relationship is None:
-            continue
-
-        is_open = pmeta["state"] == "open"
         is_labeled_cleanup = (
             has_waiting
             or (pnum in injected_labeled_prs)
             or (pnum in criterion_pr_nums and has_temp_assignee)
             or (relationship in ("graphql_closed_by", "timeline_connected", "pr_closing_keyword") and has_temp_assignee)
         )
-        if not is_open and not is_labeled_cleanup:
-            continue
 
         pr_comments: list[dict[str, Any]] | None = None
         pr_comment_err: str | None = None
-        try:
-            pr_comments = _get_target_comments(pnum, is_pr=True)
-        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
-            pr_comment_err = f"failed to fetch PR #{pnum} comment timeline: {err}"
+        had_waiting_label_history = False
+        had_handoff_comment_history = False
+
+        # Discover previously activated or labeled cleanup targets from their GitHub history
+        # (comment timeline + issue timeline labeled/unlabeled events) even after
+        # `waiting-for-manual-testing` and temporary assignee cleanup, while excluding unrelated
+        # historical PRs that were never labeled/activated for manual testing.
+        if (not is_open and not is_labeled_cleanup) or (is_open and relationship is None and pnum in xref_prs):
+            try:
+                pr_comments = _get_target_comments(pnum, is_pr=True)
+            except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+                discovery_errors.append(
+                    f"failed to inspect linked PR #{pnum} comment history for manual-handoff cleanup discovery: {err}"
+                )
+                continue
+
+            has_any_handoff, has_expected_case_handoff, has_only_foreign_owner_cases = _inspect_handoff_comment_history(
+                pr_comments,
+                mention=handoff_mention,
+                owner_login=handoff_owner,
+                allowed_outcomes=handoff_outcomes,
+                case_id_pattern=handoff_case_pat,
+                expected_case_id=expected_case_id,
+            )
+            if is_direct_link:
+                had_handoff_comment_history = has_any_handoff
+            else:
+                had_handoff_comment_history = has_expected_case_handoff or (
+                    has_any_handoff and not has_only_foreign_owner_cases
+                )
+
+            if not had_handoff_comment_history and (is_direct_link or not has_only_foreign_owner_cases):
+                try:
+                    pr_tl_events = _fetch_paginated_list(api, f"repos/{repo_name}/issues/{pnum}/timeline")
+                    had_waiting_label_history = _timeline_had_label_event(pr_tl_events, waiting_label)
+                except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+                    discovery_errors.append(
+                        f"failed to inspect linked PR #{pnum} timeline events for {waiting_label!r} history: {err}"
+                    )
+                    continue
+
+            if had_handoff_comment_history or had_waiting_label_history:
+                is_labeled_cleanup = True
+                if relationship is None:
+                    relationship = (
+                        "historical_handoff_comment_linked"
+                        if had_handoff_comment_history
+                        else "historical_waiting_label_linked"
+                    )
+
+        if relationship is None:
+            continue
+
+        if not is_open and not is_labeled_cleanup:
+            continue
+
+        if pr_comments is None:
+            try:
+                pr_comments = _get_target_comments(pnum, is_pr=True)
+            except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+                pr_comment_err = f"failed to fetch PR #{pnum} comment timeline: {err}"
 
         target_rec = {
             "number": pnum,
@@ -4160,6 +4391,8 @@ def _observe_manual_criteria(
             "merged": pmeta["merged"],
             "head_sha": pmeta["head_sha"],
             "has_waiting_label": has_waiting,
+            "had_waiting_label_history": had_waiting_label_history,
+            "had_handoff_comment_history": had_handoff_comment_history,
             "assignees": pr_assignees,
             "has_temporary_assignee": has_temp_assignee,
             "relationship": relationship,
@@ -4892,6 +5125,7 @@ def observe_m13_authoritative_delivery(
         errors.extend(dep_errors)
 
         contract_root = repo_root if (repo_root / MANUAL_HANDOFF_CONTRACT_REL).is_file() else REPO_ROOT
+        registry_root = repo_root if (repo_root / REGISTRY_REL).is_file() else REPO_ROOT
         handoff_contract = _load_manual_handoff_contract(contract_root)
         manual_obs = _observe_manual_criteria(
             api,
@@ -4902,6 +5136,8 @@ def observe_m13_authoritative_delivery(
             originating_issue_number=M13_ISSUE_NUMBER,
             linked_open_pr_discoverer=linked_open_pr_discoverer,
             labeled_cleanup_target_discoverer=labeled_cleanup_target_discoverer,
+            contract=handoff_contract,
+            expected_case_id=_resolve_registered_m13_case_id(registry_root),
         )
 
         try:
