@@ -2845,6 +2845,16 @@ def validate_payload_width(
         # must feed their measured auto-size height into this check too (preserving any stricter fixed height).
         for eff_cg_box_height in sorted(dict.fromkeys(cg_choice_heights)):
             displayed_rows = min(eff_cg_box_height // 2, 6)
+            if displayed_rows <= 0 and any(
+                _visible_scalar(tok)
+                or _is_substitution_token(tok)
+                or (tok.kind == "control" and tok.control in (0x18, 0x19))
+                for tok in tokens
+            ):
+                raise TextWidthContractError(
+                    f"{source_name}: CG boxHeight={eff_cg_box_height} displays 0 full rows "
+                    "(iy < boxHeight / 2 in CgText_Display), rejecting visible payload"
+                )
             max_displayed_idx = displayed_rows - 1
             th_index = 0
             skip_nl_after_2nl = False

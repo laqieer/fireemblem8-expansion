@@ -2091,6 +2091,39 @@ class WidthContractTests(unittest.TestCase):
                 cg_auto_size=True,
             )
 
+    def test_review_6387572631_cg_heights_0_and_1_reject_visible_text_while_height_2_admits(self):
+        """PR #531 Review 6387572631 finding 4959245564: fixed CG heights 0 and 1 have
+        displayed_rows == boxHeight // 2 == 0 in CgText_Display (src/cgtext.c:1094),
+        so ordinary visible text MUST be rejected while height 2 (displayed_rows == 1) admits it."""
+        ascii_w = {c: 8 for c in range(0x20, 0x7F)}
+        cg_metrics = WidthMetrics("en", "talk", ascii_w, {}, native_english=True)
+        line_160px = b"A" * 20 + b"\x00"  # 20 * 8px = 160px
+
+        for bad_h in (0, 1):
+            with self.subTest(cg_box_height=bad_h):
+                with self.assertRaisesRegex(
+                    TextWidthContractError,
+                    rf"CG boxHeight={bad_h} displays 0 full rows",
+                ):
+                    validate_payload_width(
+                        line_160px,
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-h{bad_h}-visible-rejected",
+                        renderer=TextRenderer.CG,
+                        cg_box_height=bad_h,
+                    )
+        # Positive control: height 2 displays 1 full row (0..0), admitting the 160px line!
+        stats = validate_payload_width(
+            line_160px,
+            metrics=cg_metrics,
+            max_pixels=160,
+            source_name="cg-h2-visible-ok",
+            renderer=TextRenderer.CG,
+            cg_box_height=2,
+        )
+        self.assertEqual(stats["max_line_width"], 160)
+
 
 if __name__ == "__main__":
     unittest.main()
