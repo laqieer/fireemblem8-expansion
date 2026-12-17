@@ -1804,7 +1804,7 @@ def _strip_html_on_line(
             continue
 
         ch = line[i]
-        if ch == "\\" and i + 1 < n and line[i + 1] in ("`", "\\"):
+        if ch == "\\" and i + 1 < n and line[i + 1] in ("`", "\\", "<"):
             out.append(line[i : i + 2])
             i += 2
             continue

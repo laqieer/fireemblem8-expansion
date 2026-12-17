@@ -11503,19 +11503,22 @@ class GradoM13PublishTests(unittest.TestCase):
             def graphql(self, _query: str, _vars=None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
-        # 40a. Later owner rejection preceded by a multiline code span containing literal `<pre>` or `<!--`!
-        for lit_label, lit_token in (("pre_tag", "<pre>"), ("html_comment", "<!--")):
-            with self.subTest(multiline_code_span=lit_label):
-                rej_body = (
-                    f"Saw literal `multiline\n{lit_token}\nspan` in log.\n\n"
-                    + self._format_completion_comment(
-                        case_id="TC-GRADO-M13-001",
-                        commit=master_sha,
-                        manual_criterion="physical_gba_hardware",
-                        outcome="rejected",
-                        actual_result="Audio crackle observed on hardware retest.",
-                        evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
-                    )
+        # 40a. Later owner rejection preceded by a multiline code span OR Markdown-escaped `\<`
+        # containing literal `<pre>` or `<!--`!
+        for lit_label, prefix_snippet in (
+            ("multiline_code_span_pre", "Saw literal `multiline\n<pre>\nspan` in log.\n\n"),
+            ("multiline_code_span_comment", "Saw literal `multiline\n<!--\nspan` in log.\n\n"),
+            ("escaped_lt_pre", r"Saw literal \<pre> in log." + "\n\n"),
+            ("escaped_lt_comment", r"Saw literal \<!-- in log." + "\n\n"),
+        ):
+            with self.subTest(rejection_prefix=lit_label):
+                rej_body = prefix_snippet + self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=master_sha,
+                    manual_criterion="physical_gba_hardware",
+                    outcome="rejected",
+                    actual_result="Audio crackle observed on hardware retest.",
+                    evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
                 )
                 later_rej = {
                     "id": 9604,
@@ -11545,6 +11548,12 @@ class GradoM13PublishTests(unittest.TestCase):
                     any("rejected" in b.lower() for b in res["manual_handoff"]["blockers"]),
                     (lit_label, res["manual_handoff"]["blockers"]),
                 )
+
+        # Negative control: an escaped backslash (`\\<pre>`) leaves `<pre>` unescaped so it STILL strips!
+        parsed_dbl_bs, _ = self.verifier._parse_handoff_comment_body(
+            r"\\<pre>" + "\noutcome: accepted\n</pre>", mention="@laqieer"
+        )
+        self.assertIsNone(parsed_dbl_bs.get("outcome"), parsed_dbl_bs)
 
         # 40b. Activation -> Acceptance -> Incomplete Renewal Activation (omits requested_judgment):
         # MUST keep hold active (`incomplete_renewal_activation`) instead of leaving acceptance valid!
