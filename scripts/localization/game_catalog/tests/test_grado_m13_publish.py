@@ -10859,6 +10859,61 @@ class GradoM13PublishTests(unittest.TestCase):
                     (f"between_{omit_label}", res_between["manual_handoff"]["blockers"]),
                 )
 
+        # Review 6394388770 (4964595328): malformed renewal carrying `outcome: null` or invalid
+        # `outcome: pending` between valid Activation A and Owner Acceptance C MUST still trigger
+        # `incomplete_renewal_activation` instead of falling back to Activation A!
+        for bad_out_label, bad_out_json in (
+            ("null_outcome", None),
+            ("invalid_outcome", "pending"),
+        ):
+            with self.subTest(malformed_renewal_outcome=bad_out_label):
+                bad_out_payload = {
+                    "mention": "@laqieer",
+                    "case_id": "TC-GRADO-M13-001",
+                    "commit": master_sha,
+                    "manual_criteria": ["physical_gba_hardware"],
+                    "positive_artifact_path": "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba",
+                    "positive_artifact_sha256": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f",
+                    "control_artifact_path": "build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.gba",
+                    "control_artifact_sha256": "1f2e3d4c5b6a798091a2b3c4d5e6f7081f2e3d4c5b6a798091a2b3c4d5e6f708",
+                    "environment": "Physical GBA SP + EverDrive",
+                    "clean_state": "Fresh blank SRAM",
+                    "steps": ["Patch ROM and boot on GBA hardware."],
+                    "expected": "Boots cleanly.",
+                    "merge_hold": True,
+                    "closure_hold": True,
+                    "outcome": bad_out_json,
+                }
+                bad_out_renewal = {
+                    "id": 9607,
+                    "user": {"login": "laqieer"},
+                    "created_at": "2026-05-20T09:30:00Z",
+                    "updated_at": "2026-05-20T09:30:00Z",
+                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9607",
+                    "body": json.dumps(bad_out_payload),
+                    "body_html": None,
+                }
+                obs_bo = self.verifier._observe_manual_criteria(
+                    _SingleIssueGitHub([issue_act, bad_out_renewal, issue_acc_hw, issue_acc_ux]),
+                    repo_name,
+                    post["manual_testing_boundary"],
+                )
+                res_bo = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_bo}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res_bo["manual_handoff_verified"], bad_out_label)
+                self.assertEqual(res_bo["status"], "pending_manual_handoff", bad_out_label)
+                self.assertTrue(
+                    any("incomplete_renewal_activation" in b and "#9607" in b for b in res_bo["manual_handoff"]["blockers"]),
+                    (bad_out_label, res_bo["manual_handoff"]["blockers"]),
+                )
+
         obs_ok = self.verifier._observe_manual_criteria(
             _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux]),
             repo_name,

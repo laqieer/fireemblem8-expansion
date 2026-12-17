@@ -2512,8 +2512,9 @@ def _comment_strictly_after(
 def _is_activation_or_renewal_shaped(fields: Mapping[str, Any]) -> bool:
     """Return True if a parsed comment expresses manual-testing handoff activation or renewal
     intent (even if malformed by omitting `merge_hold`, `closure_hold`, `@laqieer`, or
-    `requested_judgment`), while excluding typed owner completion comments (`outcome`)."""
-    if "outcome" in fields:
+    `requested_judgment`, or carrying a null/invalid `outcome`), while excluding recognized
+    typed completion outcomes (`accepted`/`rejected`)."""
+    if fields.get("outcome") in ("accepted", "rejected"):
         return False
     act_field_count = sum(1 for k in _ACTIVATION_SPECIFIC_FIELDS if k in fields)
     if act_field_count == 0:
