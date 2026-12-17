@@ -20,7 +20,7 @@ to verify:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import importlib.util
 import inspect
 import json
@@ -32,6 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import quote
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
@@ -235,9 +236,12 @@ def _parse_iso_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
 
 
 def _load_m12_verifier(repo_root: Path):
@@ -1182,15 +1186,33 @@ def _validate_completion_fields(
     return reasons
 
 
+def _comment_kind(comment: Mapping[str, Any]) -> str:
+    kind = comment.get("kind")
+    if kind in ("issue_comment", "pull_review_comment"):
+        return kind
+    url_s = str(comment.get("html_url") or comment.get("url") or "")
+    return "pull_review_comment" if "#discussion_r" in url_s else "issue_comment"
+
+
+def _comment_strictly_after(
+    a_key: tuple[datetime, int], a_kind: str, b_key: tuple[datetime, int], b_kind: str
+) -> bool:
+    """Return True iff comment A is provably strictly newer than comment B (same-second ties across
+    distinct GitHub comment ID spaces are incomparable and therefore fail closed)."""
+    return a_key[0] > b_key[0] or (a_key[0] == b_key[0] and a_kind == b_kind and a_key[1] > b_key[1])
+
+
 def _validate_activation_comment(
     act: Any, *, comp_id: int, comp_target: int, comp_key: tuple[datetime, int] | None,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
+    comp_kind: str = "issue_comment",
 ) -> tuple[bool, tuple[datetime, int] | None, list[str]]:
     """Validate the COMPLETE .github/manual-testing-handoff.json activation contract including
     distinct positive & control artifact paths and SHA-256 digests."""
     if not isinstance(act, Mapping) or not _is_strict_int(act.get("id")) or act["id"] <= 0:
         return False, None, ["activation comment record malformed or missing valid id"]
-    if act["id"] == comp_id:
+    act_kind = _comment_kind(act)
+    if (act_kind, act["id"]) == (comp_kind, comp_id):
         return False, None, ["activation comment cannot be the same comment as completion comment"]
     if act.get("target_number") != comp_target:
         return False, None, [f"activation comment target #{act.get('target_number')!r} != completion target #{comp_target}"]
@@ -1216,7 +1238,7 @@ def _validate_activation_comment(
     act_key = _comment_sort_key(act)
     if act_key is None:
         reasons.append("activation comment missing valid created_at timestamp")
-    elif comp_key is not None and act_key >= comp_key:
+    elif comp_key is not None and not _comment_strictly_after(comp_key, comp_kind, act_key, act_kind):
         reasons.append("activation comment post-dates completion comment")
 
     for bf in contract["bind_to_activation_fields"]:
@@ -1236,19 +1258,21 @@ def _reconcile_criterion_timeline(
     so any later owner rejection overrides an earlier acceptance (even with explicit activation URL)."""
     blockers: list[str] = []
     comp_id, comp_target, comp_key = comp["id"], comp["target_number"], _comment_sort_key(comp)
+    comp_kind = _comment_kind(comp)
+    comp_ident = (comp_kind, comp_id)
     if comp_key is None:
         return None, ["observed completion comment missing valid created_at timestamp"]
     if not isinstance(timeline_comments, list):
         return None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile subsequent owner rejections"]
 
-    by_id: dict[int, Mapping[str, Any]] = {}
+    by_ident: dict[tuple[str, int], Mapping[str, Any]] = {}
     for raw_c in (*timeline_comments, comp):
         if isinstance(raw_c, Mapping) and raw_c.get("target_number") in (None, comp_target) and _is_strict_int(raw_c.get("id")) and raw_c["id"] > 0:
-            by_id.setdefault(raw_c["id"], raw_c)
+            by_ident.setdefault((_comment_kind(raw_c), raw_c["id"]), raw_c)
 
     owner_low, comp_case_id = contract["owner_login"].lower(), comp_fields.get("case_id")
-    owner_results: list[tuple[tuple[datetime, int], int, str]] = []
-    for cid, item in by_id.items():
+    owner_results: list[tuple[tuple[datetime, int], str, int, str]] = []
+    for (ckind, cid), item in by_ident.items():
         if not isinstance(item.get("author"), str) or item["author"].strip().lower() != owner_low:
             continue
         cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
@@ -1261,51 +1285,63 @@ def _reconcile_criterion_timeline(
                     if cf["outcome"] == "rejected":
                         blockers.append(f"owner rejection comment #{cid} on issue/PR #{comp_target} missing valid created_at")
                 else:
-                    owner_results.append((ck, cid, cf["outcome"]))
+                    owner_results.append((ck, ckind, cid, cf["outcome"]))
 
-    owner_results.sort(key=lambda r: r[0])
+    owner_results.sort(key=lambda r: (r[0][0], 1 if r[3] == "rejected" else 0, r[0][1], r[1]))
     if owner_results:
-        _, latest_cid, latest_out = owner_results[-1]
+        _, _, latest_cid, latest_out = owner_results[-1]
         if latest_out != contract["accepted_outcome"]:
             blockers.append(f"latest owner manual-testing result on issue/PR #{comp_target} is {latest_out!r} (comment #{latest_cid}); hold retained")
-        if later_rej := [cid for k, cid, out in owner_results if k > comp_key and out == "rejected"]:
+        if later_rej := [
+            cid for k, kind, cid, out in owner_results
+            if out == "rejected" and (kind, cid) != comp_ident and not _comment_strictly_after(comp_key, comp_kind, k, kind)
+        ]:
             blockers.append(f"selected acceptance comment #{comp_id} superseded by subsequent owner rejection comment(s) {later_rej}")
 
-    prior_rej = [(k, cid) for k, cid, out in owner_results if k < comp_key and out == "rejected"]
+    prior_rej = [
+        (k, kind, cid) for k, kind, cid, out in owner_results
+        if out == "rejected" and _comment_strictly_after(comp_key, comp_kind, k, kind)
+    ]
     latest_prior_rej = prior_rej[-1] if prior_rej else None
 
     obs_act_id: int | None = None
     if explicit_act is not None:
         _, act_key, act_reasons = _validate_activation_comment(
             explicit_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
-            comp_fields=comp_fields, master_commit=master_commit, contract=contract,
+            comp_fields=comp_fields, master_commit=master_commit, contract=contract, comp_kind=comp_kind,
         )
         if act_reasons:
             blockers.extend(act_reasons)
-        elif latest_prior_rej and act_key and act_key <= latest_prior_rej[0]:
-            blockers.append(f"explicit activation #{explicit_act.get('id')} predates owner rejection #{latest_prior_rej[1]}; fresh activation required")
+        elif latest_prior_rej and act_key and not _comment_strictly_after(
+            act_key, _comment_kind(explicit_act), latest_prior_rej[0], latest_prior_rej[1]
+        ):
+            blockers.append(f"explicit activation #{explicit_act.get('id')} predates owner rejection #{latest_prior_rej[2]}; fresh activation required")
         else:
             obs_act_id = explicit_act.get("id")
     else:
-        valid_acts: list[tuple[tuple[datetime, int], int]] = []
+        valid_acts: list[tuple[tuple[datetime, int], str, int]] = []
         near_misses: list[str] = []
-        for cid, cand in by_id.items():
-            if cid == comp_id:
+        for ident, cand in by_ident.items():
+            if ident == comp_ident:
                 continue
+            cand_kind, cid = ident
             is_act, ak, creasons = _validate_activation_comment(
                 cand, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
-                comp_fields=comp_fields, master_commit=master_commit, contract=contract,
+                comp_fields=comp_fields, master_commit=master_commit, contract=contract, comp_kind=comp_kind,
             )
             if not creasons and ak is not None:
-                valid_acts.append((ak, cid))
+                valid_acts.append((ak, cand_kind, cid))
             elif is_act:
                 near_misses.extend(creasons)
-        valid_acts.sort(key=lambda r: r[0])
-        eligible = [r for r in valid_acts if r[0] > latest_prior_rej[0]] if latest_prior_rej else valid_acts
+        valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+        eligible = (
+            [r for r in valid_acts if _comment_strictly_after(r[0], r[1], latest_prior_rej[0], latest_prior_rej[1])]
+            if latest_prior_rej else valid_acts
+        )
         if eligible:
-            obs_act_id = eligible[-1][1]
+            obs_act_id = eligible[-1][2]
         elif valid_acts and latest_prior_rej:
-            blockers.append(f"no fresh activation comment after owner rejection #{latest_prior_rej[1]} on issue/PR #{comp_target}")
+            blockers.append(f"no fresh activation comment after owner rejection #{latest_prior_rej[2]} on issue/PR #{comp_target}")
         elif near_misses:
             blockers.append(f"no valid activation comment on issue/PR #{comp_target}: " + "; ".join(near_misses[:6]))
         else:
@@ -1338,6 +1374,8 @@ def _evaluate_observed_criterion(
             blockers.append(f"observed completion comment id={comp_id!r} != URL id={exp['comment_id']}")
         if comp_target != exp["target_number"]:
             blockers.append(f"observed completion target #{comp_target!r} != URL target #{exp['target_number']}")
+        if _comment_kind(comp) != exp["kind"]:
+            blockers.append(f"observed completion comment kind={_comment_kind(comp)!r} != URL kind={exp['kind']!r}")
 
     author = comp.get("author")
     if not isinstance(author, str) or author.strip().lower() != contract["owner_login"].lower():
@@ -1448,7 +1486,8 @@ def _normalize_release_record(rel: Mapping[str, Any]) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "id": rel.get("id"), "tag_name": rel.get("tag_name"), "name": rel.get("name"),
         "html_url": rel.get("html_url"), "draft": rel.get("draft"), "prerelease": rel.get("prerelease"),
-        "target_commitish": rel.get("target_commitish"), "published_at": rel.get("published_at"),
+        "target_commitish": rel.get("target_commitish"), "resolved_tag_commit": rel.get("resolved_tag_commit"),
+        "tag_resolution_error": rel.get("tag_resolution_error"), "published_at": rel.get("published_at"),
         "assets": [
             {"id": a.get("id"), "name": a.get("name"), "size": a.get("size"), "state": a.get("state"),
              "sha256": _extract_asset_sha256(a), "browser_download_url": a.get("browser_download_url")}
@@ -1460,16 +1499,81 @@ def _normalize_release_record(rel: Mapping[str, Any]) -> dict[str, Any]:
     return rec
 
 
+def _has_complete_expected_package_identities(expected_package_files: Any, expected_patch_sha256: Any) -> bool:
+    if not isinstance(expected_package_files, Mapping) or frozenset(expected_package_files.keys()) != GRADO_RELEASE_REQUIRED_FILES:
+        return False
+    for fname in GRADO_RELEASE_REQUIRED_FILES:
+        entry = expected_package_files.get(fname)
+        if not isinstance(entry, Mapping) or not _is_strict_int(entry.get("size")) or entry["size"] <= 0 or not _is_valid_sha256_str(entry.get("sha256")):
+            return False
+    return _is_valid_sha256_str(expected_patch_sha256) and expected_package_files[GRADO_PATCH_FILENAME]["sha256"] == expected_patch_sha256
+
+
+def _resolve_release_tag_commit(
+    api: worktree_cleanup.GitHub, prefix: str, tag_name: Any, *, max_depth: int = 8
+) -> tuple[str | None, str | None]:
+    """Resolve repos/{owner}/{repo}/git/ref/tags/{tag_name}, peeling annotated tags up to max_depth."""
+    if not isinstance(tag_name, str) or not tag_name.strip():
+        return None, "release missing valid tag_name"
+    parts = tag_name.split("/")
+    if tag_name != tag_name.strip() or tag_name.startswith("/") or tag_name.endswith("/") or any(p in ("", ".", "..") for p in parts) or any(ord(ch) < 32 for ch in tag_name):
+        return None, f"release tag_name {tag_name!r} is malformed"
+    encoded = quote(tag_name, safe="/")
+    try:
+        ref_obj = api.get(f"{prefix}/git/ref/tags/{encoded}")
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        return None, f"failed to resolve tag ref {tag_name!r}: {err}"
+    expected_ref = f"refs/tags/{tag_name}"
+    if not isinstance(ref_obj, Mapping) or ref_obj.get("ref") != expected_ref:
+        return None, f"tag ref {expected_ref!r} missing or ambiguous"
+
+    obj = ref_obj.get("object")
+    seen_tag_shas: set[str] = set()
+    depth = 0
+    while isinstance(obj, Mapping):
+        obj_type, obj_sha = obj.get("type"), obj.get("sha")
+        if obj_type == "commit":
+            if _is_valid_commit_str(obj_sha):
+                return obj_sha, None
+            return None, f"tag {tag_name!r} resolved to invalid commit SHA {obj_sha!r}"
+        if obj_type != "tag":
+            return None, f"tag {tag_name!r} resolved to non-commit object type {obj_type!r}"
+        if not isinstance(obj_sha, str) or not _SHA1_RE.fullmatch(obj_sha):
+            return None, f"annotated tag {tag_name!r} has invalid tag object SHA {obj_sha!r}"
+        if obj_sha in seen_tag_shas or depth >= max_depth:
+            return None, f"annotated tag {tag_name!r} exceeded peeling depth {max_depth} or hit cycle"
+        seen_tag_shas.add(obj_sha)
+        depth += 1
+        try:
+            tag_obj = api.get(f"{prefix}/git/tags/{obj_sha}")
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+            return None, f"failed to peel annotated tag {tag_name!r} ({obj_sha}): {err}"
+        if not isinstance(tag_obj, Mapping):
+            return None, f"annotated tag {tag_name!r} ({obj_sha}) response malformed"
+        if tag_obj.get("sha") not in (None, obj_sha):
+            return None, f"annotated tag {tag_name!r} sha mismatch ({tag_obj.get('sha')!r} != {obj_sha!r})"
+        obj = tag_obj.get("object")
+    return None, f"tag {tag_name!r} ref object malformed"
+
+
 def _evaluate_published_grado_release(
     release_obs: Any, *, master_commit: str,
     expected_package_files: Mapping[str, Mapping[str, Any]] | None = None,
     expected_patch_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Verify an observed non-draft published Grado GitHub Release at target_commitish ==
-    master_commit whose 5 uploaded assets match the verified package's manifest & patch SHA-256."""
+    """Verify an observed non-draft published Grado GitHub Release whose resolved tag commit
+    (peeling annotated tags) and target_commitish equal master_commit and whose 5 uploaded assets
+    match the audited production package's exact sizes and SHA-256 digests."""
     def _fail(blockers: list[str]) -> dict[str, Any]:
         return {"verified": False, "matched_release": None, "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "blockers": blockers}
 
+    if not _has_complete_expected_package_identities(expected_package_files, expected_patch_sha256):
+        return _fail([
+            "audited production package identities and qualified target ROM binding are required to verify "
+            "published Grado GitHub Release assets (standalone check-completion is evidence-only; run "
+            "check-all with --package-dir, production FE8U rev-0 --base-rom, and exact-master "
+            "--expected-target-rom)"
+        ])
     if not isinstance(release_obs, Mapping):
         return _fail([f"authoritative published Grado GitHub Release observation missing ({FRAMEWORK_CI_PUBLISHER_NOTE})"])
     blockers = [f"published Grado GitHub Release observation failed: {release_obs['error'].strip()}"] if isinstance(release_obs.get("error"), str) and release_obs["error"].strip() else []
@@ -1484,12 +1588,21 @@ def _evaluate_published_grado_release(
         rel = _normalize_release_record(raw_rel)
         tag = rel.get("tag_name") or f"id={rel.get('id')!r}"
         probs: list[str] = []
+        if not isinstance(rel.get("tag_name"), str) or not rel["tag_name"].strip():
+            probs.append(f"release {tag!r} missing valid tag_name")
         if rel.get("draft") is not False:
             probs.append(f"release {tag!r} is a draft (draft={rel.get('draft')!r})")
         if rel.get("prerelease") is not False:
             probs.append(f"release {tag!r} is not a final release (prerelease={rel.get('prerelease')!r})")
         if _parse_iso_timestamp(rel.get("published_at")) is None:
             probs.append(f"release {tag!r} missing valid published_at timestamp")
+        if isinstance(rel.get("tag_resolution_error"), str) and rel["tag_resolution_error"].strip():
+            probs.append(f"release {tag!r} tag resolution failed: {rel['tag_resolution_error'].strip()}")
+        resolved_commit = rel.get("resolved_tag_commit")
+        if not _is_valid_commit_str(resolved_commit):
+            probs.append(f"release {tag!r} missing valid resolved_tag_commit (got {resolved_commit!r})")
+        elif resolved_commit != master_commit:
+            probs.append(f"release {tag!r} resolved_tag_commit={resolved_commit!r} != master_commit={master_commit!r}")
         if rel.get("target_commitish") != master_commit:
             probs.append(f"release {tag!r} target_commitish={rel.get('target_commitish')!r} != master_commit={master_commit!r}")
 
@@ -1509,6 +1622,7 @@ def _evaluate_published_grado_release(
         if present != GRADO_RELEASE_REQUIRED_FILES:
             probs.append(f"release {tag!r} asset allowlist mismatch (missing={sorted(GRADO_RELEASE_REQUIRED_FILES - present)}, extra={sorted(present - GRADO_RELEASE_REQUIRED_FILES)})")
 
+        assert isinstance(expected_package_files, Mapping)
         for fname in sorted(GRADO_RELEASE_REQUIRED_FILES & present):
             asset = by_name[fname]
             if asset.get("state") != "uploaded":
@@ -1517,12 +1631,11 @@ def _evaluate_published_grado_release(
                 probs.append(f"release {tag!r} asset {fname!r} has invalid size {asset.get('size')!r}")
             if not _is_valid_sha256_str(asset.get("sha256")):
                 probs.append(f"release {tag!r} asset {fname!r} missing valid sha256 digest")
-            if isinstance(expected_package_files, Mapping) and fname in expected_package_files:
-                exp = expected_package_files[fname]
-                if asset.get("size") != exp.get("size"):
-                    probs.append(f"release {tag!r} asset {fname!r} size {asset.get('size')!r} != package size {exp.get('size')!r}")
-                if asset.get("sha256") != exp.get("sha256"):
-                    probs.append(f"release {tag!r} asset {fname!r} sha256 {asset.get('sha256')!r} != verified package sha256 {exp.get('sha256')!r}")
+            exp = expected_package_files[fname]
+            if asset.get("size") != exp.get("size"):
+                probs.append(f"release {tag!r} asset {fname!r} size {asset.get('size')!r} != package size {exp.get('size')!r}")
+            if asset.get("sha256") != exp.get("sha256"):
+                probs.append(f"release {tag!r} asset {fname!r} sha256 {asset.get('sha256')!r} != verified package sha256 {exp.get('sha256')!r}")
 
         if expected_patch_sha256 and GRADO_PATCH_FILENAME in by_name and by_name[GRADO_PATCH_FILENAME].get("sha256") != expected_patch_sha256:
             probs.append(f"release {tag!r} patch sha256 disagrees with verified manifest patch_sha256")
@@ -1537,7 +1650,8 @@ def _evaluate_published_grado_release(
                 "verified": True,
                 "matched_release": {
                     "id": rel["id"], "tag_name": rel["tag_name"], "html_url": rel["html_url"],
-                    "target_commitish": rel["target_commitish"], "published_at": rel["published_at"],
+                    "target_commitish": rel["target_commitish"], "resolved_tag_commit": rel["resolved_tag_commit"],
+                    "published_at": rel["published_at"],
                     "asset_digests": {fname: by_name[fname]["sha256"] for fname in sorted(by_name)},
                 },
                 "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "blockers": [],
@@ -1579,20 +1693,41 @@ def _fetch_github_comment(
         return None, parsed, f"{role} comment {url!r} does not belong to expected issue/PR #{t_num}"
     user = obj.get("user")
     return (
-        {"id": obj["id"], "url": url, "html_url": html_url, "repo": repo_name, "target_number": t_num,
+        {"id": obj["id"], "kind": parsed["kind"], "url": url, "html_url": html_url, "repo": repo_name, "target_number": t_num,
          "author": user.get("login") if isinstance(user, Mapping) else None, "body": obj.get("body"), "created_at": obj.get("created_at")},
         parsed, None,
     )
 
 
+def _normalize_timeline_comment(
+    item: Mapping[str, Any], *, repo_name: str, target_number: int, kind: str
+) -> dict[str, Any]:
+    return {
+        "id": item.get("id"), "kind": kind, "html_url": item.get("html_url"), "repo": repo_name,
+        "target_number": target_number,
+        "author": item["user"].get("login") if isinstance(item.get("user"), Mapping) else None,
+        "body": item.get("body"), "created_at": item.get("created_at"),
+    }
+
+
+def _timeline_sort_key(item: Mapping[str, Any]) -> tuple[int, datetime, int, str]:
+    ts = _parse_iso_timestamp(item.get("created_at"))
+    cid = item["id"] if _is_strict_int(item.get("id")) else 0
+    kind = _comment_kind(item)
+    if ts is None:
+        return (1, datetime.max.replace(tzinfo=timezone.utc), cid, kind)
+    return (0, ts, cid, kind)
+
+
 def _observe_manual_criteria(
     api: worktree_cleanup.GitHub, repo_name: str, manual_testing_boundary: Mapping[str, Any] | None
 ) -> dict[str, dict[str, Any]]:
-    """Observe owner completion comments, optional explicit activations, AND ALWAYS the full
-    issue/PR comment timeline so later owner rejections cannot be hidden."""
+    """Observe owner completion comments, optional explicit activations, AND ALWAYS the complete
+    chronological issue/PR comment timeline (merging both issue comments and PR review comments for
+    every PR target regardless of URL/anchor shape) so later owner rejections cannot be hidden."""
     out: dict[str, dict[str, Any]] = {}
     criteria_map = manual_testing_boundary.get("criteria") if isinstance(manual_testing_boundary, Mapping) else None
-    timeline_cache: dict[tuple[int, str], tuple[list[dict[str, Any]] | None, str | None]] = {}
+    timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None]] = {}
 
     for cname in REQUIRED_MANUAL_CRITERIA:
         entry = criteria_map.get(cname) if isinstance(criteria_map, Mapping) else None
@@ -1607,21 +1742,35 @@ def _observe_manual_criteria(
             continue
 
         t_num = comp_parsed["target_number"]
-        cache_key = (t_num, comp_parsed["kind"])
-        if cache_key not in timeline_cache:
+        if t_num not in timeline_cache:
             try:
-                raw_comments = list(api.pages(comp_parsed["timeline_comments_endpoint"]))
-                if comp_parsed["kind"] == "pull_review_comment":
-                    raw_comments.extend(api.pages(f"repos/{repo_name}/pulls/{t_num}/comments"))
-                timeline_cache[cache_key] = ([
-                    {"id": it.get("id"), "html_url": it.get("html_url"), "repo": repo_name, "target_number": t_num,
-                     "author": it["user"].get("login") if isinstance(it.get("user"), Mapping) else None,
-                     "body": it.get("body"), "created_at": it.get("created_at")}
-                    for it in raw_comments if isinstance(it, Mapping)
-                ], None)
+                is_pr = (
+                    comp_parsed["target_type"] == "pull"
+                    or comp_parsed["kind"] == "pull_review_comment"
+                    or str(comp_rec.get("html_url") or "").startswith(f"https://github.com/{repo_name}/pull/{t_num}#")
+                )
+                if not is_pr:
+                    target_obj = api.get(f"repos/{repo_name}/issues/{t_num}")
+                    if not isinstance(target_obj, Mapping) or target_obj.get("number") != t_num:
+                        raise ValueError(f"issue/PR #{t_num} metadata response malformed")
+                    is_pr = "pull_request" in target_obj and target_obj["pull_request"] is not None
+
+                merged: list[dict[str, Any]] = [
+                    _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="issue_comment")
+                    for it in api.pages(f"repos/{repo_name}/issues/{t_num}/comments")
+                    if isinstance(it, Mapping)
+                ]
+                if is_pr:
+                    merged.extend(
+                        _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review_comment")
+                        for it in api.pages(f"repos/{repo_name}/pulls/{t_num}/comments")
+                        if isinstance(it, Mapping)
+                    )
+                merged.sort(key=_timeline_sort_key)
+                timeline_cache[t_num] = (merged, None)
             except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
-                timeline_cache[cache_key] = (None, f"failed to fetch issue/PR #{t_num} timeline comments: {err}")
-        t_comments, t_err = timeline_cache[cache_key]
+                timeline_cache[t_num] = (None, f"failed to fetch issue/PR #{t_num} timeline comments: {err}")
+        t_comments, t_err = timeline_cache[t_num]
 
         act_rec = act_err = None
         if (act_url := entry.get("activation_comment_url")) is not None:
@@ -1707,7 +1856,24 @@ def observe_m13_authoritative_delivery(
 
         try:
             raw_releases = api.pages(f"{prefix}/releases")
-            rel_obs = {"releases": [_normalize_release_record(r) for r in raw_releases if isinstance(r, Mapping)], "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "error": None}
+            tag_cache: dict[str, tuple[str | None, str | None]] = {}
+            observed_releases: list[dict[str, Any]] = []
+            for raw_rel in raw_releases:
+                if not isinstance(raw_rel, Mapping):
+                    continue
+                rec = _normalize_release_record(raw_rel)
+                if rec.get("draft") is False and rec.get("prerelease") is False:
+                    tname = rec.get("tag_name")
+                    if isinstance(tname, str) and tname in tag_cache:
+                        resolved_sha, tag_err = tag_cache[tname]
+                    else:
+                        resolved_sha, tag_err = _resolve_release_tag_commit(api, prefix, tname)
+                        if isinstance(tname, str):
+                            tag_cache[tname] = (resolved_sha, tag_err)
+                    rec["resolved_tag_commit"] = resolved_sha
+                    rec["tag_resolution_error"] = tag_err
+                observed_releases.append(rec)
+            rel_obs = {"releases": observed_releases, "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "error": None}
         except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
             rel_obs["error"] = str(err)
 
@@ -1886,13 +2052,15 @@ def validate_m13_completion_evidence(
     wt_schema_ok = len(unapplied_eligible) == 0
 
     def _build_result(
-        *, status: str, auth_verified: bool, pub_verified: bool, m_sha: str | None, m_run: int | None,
-        rcc_passed: bool, pending_deps: list[str], manual_eval: dict[str, Any], wt_reconcile: dict[str, Any],
-        wt_complete: bool, auth_eval: dict[str, Any], pub_eval: dict[str, Any], pending_gates: list[str],
+        *, status: str, auth_verified: bool, pub_verified: bool, release_qualified: bool, m_sha: str | None,
+        m_run: int | None, rcc_passed: bool, pending_deps: list[str], manual_eval: dict[str, Any],
+        wt_reconcile: dict[str, Any], wt_complete: bool, auth_eval: dict[str, Any], pub_eval: dict[str, Any],
+        pending_gates: list[str],
     ) -> dict[str, Any]:
         return {
             "status": status, "publish_ready_for_closure": status == "complete",
             "authoritatively_verified": auth_verified, "published_artifact_verified": pub_verified,
+            "release_qualified": release_qualified,
             "master_commit": m_sha, "master_build_run_id": m_run, "remote_completion_check_passed": rcc_passed,
             "dependent_issues_checked": len(REQUIRED_DEPENDENT_ISSUES), "pending_dependent_issues": pending_deps,
             "retrospective_sections": retro_counts, "manual_testing_bypassed": False,
@@ -1915,8 +2083,8 @@ def validate_m13_completion_evidence(
             if st not in TERMINAL_ISSUE_STATUSES:
                 non_terminal.append(issue)
         return _build_result(
-            status="pending_master_merge", auth_verified=False, pub_verified=False, m_sha=None, m_run=None,
-            rcc_passed=False, pending_deps=non_terminal,
+            status="pending_master_merge", auth_verified=False, pub_verified=False, release_qualified=False,
+            m_sha=None, m_run=None, rcc_passed=False, pending_deps=non_terminal,
             manual_eval=_evaluate_manual_handoff(payload["manual_testing_boundary"], master_commit=None, repo_root=repo_root, require_authoritative=False),
             wt_reconcile={"verified": False, "mode": "pre_merge_bounded_only", "blockers": ["candidate has not been merged to master"]},
             wt_complete=False,
@@ -1944,6 +2112,7 @@ def validate_m13_completion_evidence(
         raise M13VerificationError(f"post-merge completion evidence has non-terminal dependent issues: {non_term_post}")
 
     auth_requested = verify_authoritative or delivery_observer is not None
+    has_pkg_identities = _has_complete_expected_package_identities(expected_package_files, expected_patch_sha256)
     pending_gates: list[str] = []
 
     if not auth_requested:
@@ -1985,7 +2154,7 @@ def validate_m13_completion_evidence(
             raw_obs.get("published_release_observation") if isinstance(raw_obs, Mapping) else None,
             master_commit=valid_sha, expected_package_files=expected_package_files, expected_patch_sha256=expected_patch_sha256,
         )
-        pub_ok = pub_eval["verified"]
+        pub_ok = has_pkg_identities and pub_eval["verified"]
         if not wt_complete:
             pending_gates.extend(f"worktree_cleanup: {b}" for b in wt_reconcile["blockers"])
         if not manual_eval["verified"]:
@@ -2008,15 +2177,18 @@ def validate_m13_completion_evidence(
         status = "pending_manual_handoff"
     elif not delivery_ok:
         status = "pending_authoritative_delivery"
+    elif not has_pkg_identities:
+        status = "authoritative_evidence_only"
     elif not pub_ok:
         status = "pending_release_publication"
     else:
         status = "complete"
 
     return _build_result(
-        status=status, auth_verified=auth_ok, pub_verified=pub_ok, m_sha=valid_sha, m_run=master_run_id,
-        rcc_passed=True, pending_deps=[], manual_eval=manual_eval, wt_reconcile=wt_reconcile,
-        wt_complete=wt_complete, auth_eval=auth_eval, pub_eval=pub_eval, pending_gates=pending_gates,
+        status=status, auth_verified=auth_ok, pub_verified=pub_ok, release_qualified=status == "complete",
+        m_sha=valid_sha, m_run=master_run_id, rcc_passed=True, pending_deps=[], manual_eval=manual_eval,
+        wt_reconcile=wt_reconcile, wt_complete=wt_complete, auth_eval=auth_eval, pub_eval=pub_eval,
+        pending_gates=pending_gates,
     )
 
 
@@ -2068,11 +2240,19 @@ def check_m13_all(
         evidence_payload = build_pre_merge_completion_evidence(repo_root, worktree_plan=wt_res)
 
     m_ver = manifest_res["manifest_verification"]
+    ev_master = evidence_payload.get("master_commit") if isinstance(evidence_payload, Mapping) else None
+    pkg_identities_eligible = (
+        bool(manifest_res.get("release_qualified"))
+        and isinstance(ev_master, str)
+        and m_ver.get("git_commit") == ev_master
+        and m_ver.get("embedded_build_commit") == ev_master
+        and manifest_res.get("expected_target_build_commit") == ev_master
+    )
     completion_res = validate_m13_completion_evidence(
         evidence_payload, repo_root=repo_root, active_worktree_paths=preserved,
         verify_authoritative=verify_authoritative, delivery_observer=delivery_observer,
-        expected_package_files=manifest_res.get("package_file_identities"),
-        expected_patch_sha256=m_ver.get("patch_sha256") if manifest_res.get("package_file_identities") else None,
+        expected_package_files=manifest_res.get("package_file_identities") if pkg_identities_eligible else None,
+        expected_patch_sha256=m_ver.get("patch_sha256") if pkg_identities_eligible else None,
     )
     if wt_res is None:
         reconcile = completion_res.get("worktree_cleanup_reconciliation") or {}
@@ -2114,7 +2294,7 @@ def check_m13_all(
     combined_pending = list(completion_res.get("pending_gates", [])) + ([] if local_pkg_ok else pkg_reasons)
 
     comp_status = completion_res["status"]
-    if comp_status not in ("complete", "pending_release_publication"):
+    if comp_status not in ("complete", "pending_release_publication", "authoritative_evidence_only"):
         overall_status = comp_status
     elif not local_pkg_ok:
         only_missing_target = (
@@ -2163,7 +2343,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_wt.add_argument("--target", action="append", default=None)
     p_wt.add_argument("--all-registered", action="store_true")
 
-    p_comp = sub.add_parser("check-completion", help="Validate completion-evidence & retrospective payload")
+    p_comp = sub.add_parser(
+        "check-completion",
+        help="Validate completion-evidence & retrospective payload (evidence-only; use check-all with production package & target ROM for closure readiness)",
+    )
     p_comp.add_argument("--evidence", type=Path, default=None)
     p_comp.add_argument("--preserve", action="append", default=[])
     p_comp.add_argument("--verify-authoritative", action="store_true")

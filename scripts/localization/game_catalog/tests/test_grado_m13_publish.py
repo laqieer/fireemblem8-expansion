@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -275,6 +277,9 @@ class GradoM13PublishTests(unittest.TestCase):
         draft: bool = False,
         prerelease: bool = False,
         target_commitish: str | None = None,
+        resolved_tag_commit: str | None = None,
+        omit_resolved_tag_commit: bool = False,
+        tag_resolution_error: str | None = None,
     ) -> dict:
         assets: list[dict] = []
         if package_dir is not None:
@@ -307,7 +312,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         ),
                     }
                 )
-        return {
+        rec: dict = {
             "id": 77001,
             "tag_name": tag_name,
             "name": "Restoration of Grado v1.0.0",
@@ -318,6 +323,18 @@ class GradoM13PublishTests(unittest.TestCase):
             "published_at": "2026-06-01T01:00:00Z",
             "assets": assets,
         }
+        if not omit_resolved_tag_commit:
+            rec["resolved_tag_commit"] = resolved_tag_commit if resolved_tag_commit is not None else master_sha
+        if tag_resolution_error is not None:
+            rec["tag_resolution_error"] = tag_resolution_error
+        return rec
+
+    def _expected_package_identities_for_release(self, rel: dict) -> tuple[dict, str]:
+        files = {
+            a["name"]: {"size": a["size"], "sha256": a["digest"].removeprefix("sha256:")}
+            for a in rel["assets"]
+        }
+        return files, files[self.verifier.GRADO_PATCH_FILENAME]["sha256"]
 
     def _passing_manual_observations(self, master_sha: str) -> dict:
         hw_act = {
@@ -671,14 +688,38 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertTrue(offline_res["manual_handoff"]["schema_valid"])
         self.assertFalse(offline_res["manual_handoff_verified"])
 
-        # Complete post-merge evidence WITH authoritative delivery verification passes cleanly!
-        post_res = self.verifier.validate_m13_completion_evidence(
+        # Standalone completion-evidence verification WITH authoritative delivery observation
+        # (and NO audited production package / qualified target ROM) MUST remain strictly
+        # evidence-only and non-closure-ready (status == "authoritative_evidence_only")!
+        standalone_res = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
             delivery_observer=self._passing_delivery_observer(),
         )
+        self.assertEqual(standalone_res["status"], "authoritative_evidence_only")
+        self.assertFalse(standalone_res["publish_ready_for_closure"])
+        self.assertFalse(standalone_res["release_qualified"])
+        self.assertFalse(standalone_res["published_artifact_verified"])
+        self.assertFalse(standalone_res["authoritatively_verified"])
+        self.assertTrue(standalone_res["authoritative_delivery"]["verified"])
+        self.assertTrue(standalone_res["worktree_cleanup_complete"])
+        self.assertTrue(standalone_res["manual_handoff_verified"])
+
+        # Complete post-merge evidence WITH authoritative delivery verification AND audited
+        # production package identities matching the published GitHub Release passes cleanly!
+        default_rel = self._passing_published_release(post["master_commit"])
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        post_res = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
         self.assertEqual(post_res["status"], "complete")
         self.assertTrue(post_res["publish_ready_for_closure"])
+        self.assertTrue(post_res["release_qualified"])
+        self.assertTrue(post_res["published_artifact_verified"])
         self.assertTrue(post_res["authoritatively_verified"])
         self.assertTrue(post_res["worktree_cleanup_complete"])
         self.assertTrue(post_res["manual_handoff_verified"])
@@ -717,6 +758,8 @@ class GradoM13PublishTests(unittest.TestCase):
             delivery_observer=self._passing_delivery_observer(
                 {"worktree_cleanup_observation": self._passing_worktree_observation(retained_rows)}
             ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
         )
         self.assertEqual(retained_res["status"], "complete")
         self.assertTrue(retained_res["publish_ready_for_closure"])
@@ -821,7 +864,11 @@ class GradoM13PublishTests(unittest.TestCase):
                 "created_at": "2026-06-01T00:12:00Z",
             }
 
-            published_release = self._passing_published_release(master_sha)
+            published_release = self._passing_published_release(
+                master_sha, omit_resolved_tag_commit=True
+            )
+            annotated_tag_sha = "7a6b5c4d3e2f109876543210fedcba9876543210"
+            tag_name = published_release["tag_name"]
 
             class _LiveObserverGitHub(wc.GitHub):
                 def __init__(self, r: pathlib.Path):
@@ -833,6 +880,17 @@ class GradoM13PublishTests(unittest.TestCase):
                     path, _, _ = endpoint.partition("?")
                     if path == f"repos/{repo_name}/git/ref/heads/master":
                         return {"ref": "refs/heads/master", "object": {"type": "commit", "sha": master_sha}}
+                    if path == f"repos/{repo_name}/git/ref/tags/{tag_name}":
+                        return {
+                            "ref": f"refs/tags/{tag_name}",
+                            "object": {"type": "tag", "sha": annotated_tag_sha},
+                        }
+                    if path == f"repos/{repo_name}/git/tags/{annotated_tag_sha}":
+                        return {
+                            "sha": annotated_tag_sha,
+                            "tag": tag_name,
+                            "object": {"type": "commit", "sha": master_sha},
+                        }
                     if path == f"repos/{repo_name}/actions/runs/{run_id}":
                         return {
                             "id": run_id,
@@ -852,6 +910,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(hw_act), copy.deepcopy(hw_comp)]
                     if path == f"repos/{repo_name}/issues/555/comments":
                         return [copy.deepcopy(ux_act), copy.deepcopy(ux_comp)]
+                    if path == f"repos/{repo_name}/pulls/555/comments":
+                        return []
                     if path == f"repos/{repo_name}/releases":
                         return [copy.deepcopy(published_release)]
                     prefix = f"repos/{repo_name}/issues/"
@@ -886,14 +946,36 @@ class GradoM13PublishTests(unittest.TestCase):
             def _observer(_rr, _sha, _rid, **_kw):
                 return obs
 
-            res = self.verifier.validate_m13_completion_evidence(
+            # Standalone validate_m13_completion_evidence without audited package identities
+            # stays strictly evidence-only (authoritative_evidence_only, non-closure-ready).
+            res_standalone = self.verifier.validate_m13_completion_evidence(
                 ev_payload,
                 repo_root=REPO_ROOT,
                 active_worktree_paths=[root, wt_active],
                 delivery_observer=_observer,
             )
+            self.assertEqual(res_standalone["status"], "authoritative_evidence_only", res_standalone)
+            self.assertFalse(res_standalone["publish_ready_for_closure"])
+            self.assertFalse(res_standalone["release_qualified"])
+            self.assertFalse(res_standalone["published_artifact_verified"])
+            self.assertTrue(res_standalone["authoritative_delivery"]["verified"])
+            self.assertTrue(res_standalone["manual_handoff_verified"])
+            self.assertTrue(res_standalone["worktree_cleanup_complete"])
+
+            # With audited package identities matching the observed release + peeled annotated tag,
+            # completion succeeds end-to-end.
+            exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(published_release)
+            res = self.verifier.validate_m13_completion_evidence(
+                ev_payload,
+                repo_root=REPO_ROOT,
+                active_worktree_paths=[root, wt_active],
+                delivery_observer=_observer,
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+            )
             self.assertEqual(res["status"], "complete", res)
             self.assertTrue(res["publish_ready_for_closure"])
+            self.assertTrue(res["release_qualified"])
             self.assertTrue(res["authoritatively_verified"])
             self.assertTrue(res["manual_handoff_verified"])
             self.assertTrue(res["worktree_cleanup_complete"])
@@ -904,9 +986,20 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertIn(f"repos/{repo_name}/issues/340", fake_api.seen_endpoints)
             self.assertIn(f"repos/{repo_name}/issues/375", fake_api.seen_endpoints)
             self.assertTrue(any(ep.startswith(f"repos/{repo_name}/releases") for ep in fake_api.seen_endpoints))
+            self.assertIn(f"repos/{repo_name}/git/ref/tags/{tag_name}", fake_api.seen_endpoints)
+            self.assertIn(f"repos/{repo_name}/git/tags/{annotated_tag_sha}", fake_api.seen_endpoints)
+            self.assertEqual(
+                obs["published_release_observation"]["releases"][0]["resolved_tag_commit"],
+                master_sha,
+            )
+            self.assertTrue(any(ep.startswith(f"repos/{repo_name}/pulls/555/comments") for ep in fake_api.seen_endpoints))
             self.assertIn(f"repos/{repo_name}/issues/comments/123456789", fake_api.seen_endpoints)
             self.assertIn(f"repos/{repo_name}/issues/comments/987654321", fake_api.seen_endpoints)
             self.assertTrue(res["published_artifact_verified"])
+            self.assertEqual(
+                res["published_release"]["matched_release"]["resolved_tag_commit"],
+                master_sha,
+            )
             self.assertEqual(
                 obs["worktree_cleanup_observation"]["registered_worktrees"],
                 sorted([str(root), str(wt_active)]),
@@ -1677,6 +1770,267 @@ class GradoM13PublishTests(unittest.TestCase):
                     self.assertFalse(res_mismatch["published_artifact_verified"], label)
                     self.assertFalse(res_mismatch["publish_ready_for_closure"], label)
 
+                # 10l. Finding 4948129170 negative controls: target_commitish == master_sha
+                # MUST NOT suffice when resolved_tag_commit != master_sha (or is missing / errored)!
+                for bad_tag_rel, label in (
+                    (
+                        self._passing_published_release(
+                            master_sha,
+                            package_dir=prod_pkg_ok,
+                            target_commitish=master_sha,
+                            resolved_tag_commit=other_sha,
+                        ),
+                        "target_commitish_matches_but_resolved_tag_commit_mismatches",
+                    ),
+                    (
+                        self._passing_published_release(
+                            master_sha,
+                            package_dir=prod_pkg_ok,
+                            target_commitish=master_sha,
+                            omit_resolved_tag_commit=True,
+                        ),
+                        "missing_resolved_tag_commit",
+                    ),
+                    (
+                        self._passing_published_release(
+                            master_sha,
+                            package_dir=prod_pkg_ok,
+                            target_commitish=master_sha,
+                            omit_resolved_tag_commit=True,
+                            tag_resolution_error="tag ref missing",
+                        ),
+                        "tag_resolution_error",
+                    ),
+                ):
+                    res_bad_tag = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        evidence_path=ev_path,
+                        delivery_observer=self._passing_delivery_observer(
+                            {
+                                "published_release_observation": {
+                                    "releases": [bad_tag_rel],
+                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                    "error": None,
+                                }
+                            }
+                        ),
+                    )
+                    self.assertEqual(res_bad_tag["status"], "pending_release_publication", label)
+                    self.assertFalse(res_bad_tag["published_artifact_verified"], label)
+                    self.assertFalse(res_bad_tag["release_qualified"], label)
+                    self.assertFalse(res_bad_tag["publish_ready_for_closure"], label)
+
+                # 10m. Finding 4948129170 live annotated-tag peeling tests (single-hop, multi-hop
+                # nested annotated tags, lightweight tag, wrong peeled commit, cycle, non-commit, 404).
+                tag_sha_1 = "aa11bb22cc33dd44ee55ff660011223344556677"
+                tag_sha_2 = "bb22cc33dd44ee55ff6600112233445566778899"
+                tag_sha_bad = "cc33dd44ee55ff660011223344556677889900aa"
+                tag_sha_cyc = "dd44ee55ff660011223344556677889900aabbcc"
+
+                class _TagResolutionGitHub(wc.GitHub):
+                    def __init__(self, responses: dict[str, object]):
+                        super().__init__(REPO_ROOT)
+                        self._responses = responses
+
+                    def request(self, endpoint: str):
+                        path, _, _ = endpoint.partition("?")
+                        if path not in self._responses:
+                            raise wc.Retain(f"HTTP 404 Not Found: {path}")
+                        return copy.deepcopy(self._responses[path])
+
+                prefix = "repos/laqieer/fireemblem8-expansion"
+                tag_api = _TagResolutionGitHub(
+                    {
+                        f"{prefix}/git/ref/tags/v1.0.0-light": {
+                            "ref": "refs/tags/v1.0.0-light",
+                            "object": {"type": "commit", "sha": master_sha},
+                        },
+                        f"{prefix}/git/ref/tags/v1.0.0-annot": {
+                            "ref": "refs/tags/v1.0.0-annot",
+                            "object": {"type": "tag", "sha": tag_sha_1},
+                        },
+                        f"{prefix}/git/tags/{tag_sha_1}": {
+                            "sha": tag_sha_1,
+                            "tag": "v1.0.0-annot",
+                            "object": {"type": "commit", "sha": master_sha},
+                        },
+                        f"{prefix}/git/ref/tags/v1.0.0-nested": {
+                            "ref": "refs/tags/v1.0.0-nested",
+                            "object": {"type": "tag", "sha": tag_sha_2},
+                        },
+                        f"{prefix}/git/tags/{tag_sha_2}": {
+                            "sha": tag_sha_2,
+                            "tag": "v1.0.0-nested",
+                            "object": {"type": "tag", "sha": tag_sha_1},
+                        },
+                        f"{prefix}/git/ref/tags/v1.0.0-spoof": {
+                            "ref": "refs/tags/v1.0.0-spoof",
+                            "object": {"type": "tag", "sha": tag_sha_bad},
+                        },
+                        f"{prefix}/git/tags/{tag_sha_bad}": {
+                            "sha": tag_sha_bad,
+                            "tag": "v1.0.0-spoof",
+                            "object": {"type": "commit", "sha": other_sha},
+                        },
+                        f"{prefix}/git/ref/tags/v1.0.0-cycle": {
+                            "ref": "refs/tags/v1.0.0-cycle",
+                            "object": {"type": "tag", "sha": tag_sha_cyc},
+                        },
+                        f"{prefix}/git/tags/{tag_sha_cyc}": {
+                            "sha": tag_sha_cyc,
+                            "tag": "v1.0.0-cycle",
+                            "object": {"type": "tag", "sha": tag_sha_cyc},
+                        },
+                        f"{prefix}/git/ref/tags/v1.0.0-tree": {
+                            "ref": "refs/tags/v1.0.0-tree",
+                            "object": {"type": "tree", "sha": master_sha},
+                        },
+                    }
+                )
+                self.assertEqual(
+                    self.verifier._resolve_release_tag_commit(tag_api, prefix, "v1.0.0-light"),
+                    (master_sha, None),
+                )
+                peeled_sha, peeled_err = self.verifier._resolve_release_tag_commit(
+                    tag_api, prefix, "v1.0.0-annot"
+                )
+                self.assertEqual((peeled_sha, peeled_err), (master_sha, None))
+                nested_sha, nested_err = self.verifier._resolve_release_tag_commit(
+                    tag_api, prefix, "v1.0.0-nested"
+                )
+                self.assertEqual((nested_sha, nested_err), (master_sha, None))
+                spoof_sha, spoof_err = self.verifier._resolve_release_tag_commit(
+                    tag_api, prefix, "v1.0.0-spoof"
+                )
+                self.assertEqual((spoof_sha, spoof_err), (other_sha, None))
+                for bad_tname, err_sub in (
+                    ("v1.0.0-cycle", "cycle"),
+                    ("v1.0.0-tree", "non-commit"),
+                    ("v1.0.0-missing", "404"),
+                ):
+                    r_sha, r_err = self.verifier._resolve_release_tag_commit(tag_api, prefix, bad_tname)
+                    self.assertIsNone(r_sha, bad_tname)
+                    self.assertIn(err_sub, (r_err or "").lower(), bad_tname)
+
+                # Feed the peeled annotated tag result into check_m13_all: matching peeled commit
+                # passes, whereas spoofed annotated tag (target_commitish==master_sha, peeled==other_sha)
+                # fails closed in pending_release_publication!
+                annot_ok_rel = self._passing_published_release(
+                    master_sha,
+                    package_dir=prod_pkg_ok,
+                    tag_name="v1.0.0-annot",
+                    target_commitish=master_sha,
+                    resolved_tag_commit=peeled_sha,
+                )
+                res_annot_ok = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=self._passing_delivery_observer(
+                        {
+                            "published_release_observation": {
+                                "releases": [annot_ok_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            }
+                        }
+                    ),
+                )
+                self.assertEqual(res_annot_ok["status"], "complete")
+                self.assertTrue(res_annot_ok["publish_ready_for_closure"])
+                self.assertEqual(
+                    res_annot_ok["completion_evidence"]["published_release"]["matched_release"]["resolved_tag_commit"],
+                    master_sha,
+                )
+
+                annot_spoof_rel = self._passing_published_release(
+                    master_sha,
+                    package_dir=prod_pkg_ok,
+                    tag_name="v1.0.0-spoof",
+                    target_commitish=master_sha,
+                    resolved_tag_commit=spoof_sha,
+                )
+                res_annot_spoof = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=self._passing_delivery_observer(
+                        {
+                            "published_release_observation": {
+                                "releases": [annot_spoof_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            }
+                        }
+                    ),
+                )
+                self.assertEqual(res_annot_spoof["status"], "pending_release_publication")
+                self.assertFalse(res_annot_spoof["published_artifact_verified"])
+                self.assertFalse(res_annot_spoof["publish_ready_for_closure"])
+
+                # 10n. Finding 4948129321 negative control: standalone
+                # `check-completion --verify-authoritative` (no audited production package +
+                # qualified target ROM) MUST NEVER return status=='complete' or
+                # publish_ready_for_closure==True, even when every delivery/manual/worktree gate
+                # passes and 5 valid-looking uploaded release assets exist!
+                standalone_ev = self._valid_post_merge_evidence(master_commit=master_sha)
+                standalone_ev["worktree_cleanup"] = {
+                    "mode": "dry-run",
+                    "repository": "laqieer/fireemblem8-expansion",
+                    "results": [
+                        {
+                            "path": str(REPO_ROOT.resolve()),
+                            "decision": "retained",
+                            "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                            "allocated_bytes": None,
+                        }
+                    ],
+                }
+                standalone_ev_path = td / "standalone_post_merge_evidence.json"
+                standalone_ev_path.write_text(json.dumps(standalone_ev), encoding="utf-8")
+                standalone_wt_obs = self._passing_worktree_observation(standalone_ev["worktree_cleanup"]["results"])
+                standalone_obs = self._passing_delivery_observer(
+                    {
+                        "worktree_cleanup_observation": standalone_wt_obs,
+                        "published_release_observation": {
+                            "releases": [matching_rel],
+                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                            "error": None,
+                        },
+                    }
+                )
+                cli_buf = io.StringIO()
+                with patch.object(
+                    self.verifier,
+                    "observe_m13_authoritative_delivery",
+                    side_effect=lambda rr, sha, rid, **_kw: standalone_obs(rr, sha, rid),
+                ), contextlib.redirect_stdout(cli_buf):
+                    rc = self.verifier.main(
+                        [
+                            "check-completion",
+                            "--evidence",
+                            str(standalone_ev_path),
+                            "--verify-authoritative",
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                cli_out = json.loads(cli_buf.getvalue())
+                self.assertEqual(cli_out["status"], "authoritative_evidence_only", cli_out)
+                self.assertNotEqual(cli_out["status"], "complete")
+                self.assertFalse(cli_out["publish_ready_for_closure"])
+                self.assertFalse(cli_out["release_qualified"])
+                self.assertFalse(cli_out["published_artifact_verified"])
+                self.assertTrue(cli_out["authoritative_delivery"]["verified"])
+                self.assertTrue(cli_out["manual_handoff_verified"])
+                self.assertTrue(cli_out["worktree_cleanup_complete"])
+
     def test_negative_control_11_authoritative_manual_handoff_comment_observation(self) -> None:
         post = self._valid_post_merge_evidence()
         master_sha = post["master_commit"]
@@ -2029,6 +2383,8 @@ class GradoM13PublishTests(unittest.TestCase):
                             "created_at": "2026-06-01T00:45:00Z",
                         },
                     ]
+                if path == "repos/laqieer/fireemblem8-expansion/issues/341":
+                    return {"number": 341, "state": "closed", "state_reason": "completed"}
                 if path == "repos/laqieer/fireemblem8-expansion/issues/comments/987654321":
                     return {
                         "id": 987654321,
@@ -2048,6 +2404,8 @@ class GradoM13PublishTests(unittest.TestCase):
                             "created_at": "2026-06-01T00:06:00Z",
                         }
                     ]
+                if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
+                    return []
                 raise AssertionError(f"unexpected endpoint: {endpoint}")
 
         tl_api = _ExplicitActTimelineGitHub()
@@ -2055,6 +2413,7 @@ class GradoM13PublishTests(unittest.TestCase):
             tl_api, "laqieer/fireemblem8-expansion", post_explicit_act["manual_testing_boundary"]
         )
         self.assertTrue(any(ep.startswith("repos/laqieer/fireemblem8-expansion/issues/341/comments") for ep in tl_api.seen))
+        self.assertTrue(any(ep.startswith("repos/laqieer/fireemblem8-expansion/pulls/555/comments") for ep in tl_api.seen))
         res_live_rej = self.verifier.validate_m13_completion_evidence(
             post_explicit_act,
             active_worktree_paths=["/workspace/coordinator"],
@@ -2092,15 +2451,206 @@ class GradoM13PublishTests(unittest.TestCase):
             mut["physical_gba_hardware"]["issue_comments"].insert(2, act2)
             return mut
 
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
         res_fresh_ok = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
             delivery_observer=self._passing_delivery_observer(
                 {"manual_handoff_observations": _rej_then_fresh_act_then_acc}
             ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
         )
         self.assertEqual(res_fresh_ok["status"], "complete", res_fresh_ok)
         self.assertTrue(res_fresh_ok["manual_handoff_verified"])
+
+        # 11l & 11m. Finding 4948129253 negative controls: BOTH
+        # `/pull/<num>#issuecomment-...` AND `/issues/<num>#issuecomment-...` (URL alias for a PR)
+        # MUST identify PR targets regardless of comment kind/URL shape, ALWAYS fetch BOTH
+        # `issues/{num}/comments` AND `pulls/{num}/comments`, and reconcile chronologically so a
+        # later owner `#discussion_r...` rejection overrides the earlier `#issuecomment-...` acceptance!
+        for ux_url_kind, ux_url, ux_html_url, expect_issue_meta_lookup in (
+            (
+                "pull_issuecomment_then_discussion_r_rejection",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                False,
+            ),
+            (
+                "issues_alias_issuecomment_then_discussion_r_rejection",
+                "https://github.com/laqieer/fireemblem8-expansion/issues/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/issues/555#issuecomment-987654321",
+                True,
+            ),
+        ):
+            post_mixed = self._valid_post_merge_evidence()
+            post_mixed["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
+
+            class _MixedPRStreamGitHub(wc.GitHub):
+                def __init__(self, comp_html: str):
+                    super().__init__(REPO_ROOT)
+                    self._comp_html = comp_html
+                    self.seen: list[str] = []
+
+                def request(self, endpoint: str):
+                    self.seen.append(endpoint)
+                    path, _, _ = endpoint.partition("?")
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341":
+                        return {"number": 341, "state": "closed", "state_reason": "completed"}
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/555":
+                        return {
+                            "number": 555,
+                            "state": "closed",
+                            "pull_request": {
+                                "url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/pulls/555"
+                            },
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/comments/123456789":
+                        return {
+                            "id": 123456789,
+                            "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
+                            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                            "user": {"login": "laqieer"},
+                            "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                            "created_at": "2026-06-01T00:15:00Z",
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341/comments":
+                        return [
+                            {
+                                "id": 123456700,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:05:00Z",
+                            },
+                            {
+                                "id": 123456789,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:15:00Z",
+                            },
+                        ]
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/comments/987654321":
+                        return {
+                            "id": 987654321,
+                            "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/555",
+                            "html_url": self._comp_html,
+                            "user": {"login": "laqieer"},
+                            "body": GradoM13PublishTests._format_completion_comment(
+                                commit=master_sha,
+                                outcome="accepted",
+                                actual_result="Initial visual/audio check accepted.",
+                            ),
+                            "created_at": "2026-06-01T00:20:00Z",
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/555/comments":
+                        return [
+                            {
+                                "id": 987654300,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:06:00Z",
+                            },
+                            {
+                                "id": 987654321,
+                                "html_url": self._comp_html,
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha,
+                                    outcome="accepted",
+                                    actual_result="Initial visual/audio check accepted.",
+                                ),
+                                "created_at": "2026-06-01T00:20:00Z",
+                            },
+                        ]
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
+                        return [
+                            {
+                                "id": 987654900,
+                                "pull_request_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/pulls/555",
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#discussion_r987654900",
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha,
+                                    outcome="rejected",
+                                    actual_result="Inline review found CJK portrait palette flicker on CH-04.",
+                                    evidence_url=None,
+                                ),
+                                "created_at": "2026-06-01T00:35:00Z",
+                            }
+                        ]
+                    raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+            mixed_api = _MixedPRStreamGitHub(ux_html_url)
+            mixed_obs = self.verifier._observe_manual_criteria(
+                mixed_api,
+                "laqieer/fireemblem8-expansion",
+                post_mixed["manual_testing_boundary"],
+            )
+            self.assertTrue(
+                any(ep.startswith("repos/laqieer/fireemblem8-expansion/issues/555/comments") for ep in mixed_api.seen),
+                ux_url_kind,
+            )
+            self.assertTrue(
+                any(ep.startswith("repos/laqieer/fireemblem8-expansion/pulls/555/comments") for ep in mixed_api.seen),
+                ux_url_kind,
+            )
+            if expect_issue_meta_lookup:
+                self.assertIn("repos/laqieer/fireemblem8-expansion/issues/555", mixed_api.seen, ux_url_kind)
+
+            res_mixed_rej = self.verifier.validate_m13_completion_evidence(
+                post_mixed,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": mixed_obs}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+            )
+            self.assertEqual(res_mixed_rej["status"], "pending_manual_handoff", ux_url_kind)
+            self.assertFalse(res_mixed_rej["publish_ready_for_closure"], ux_url_kind)
+            self.assertFalse(res_mixed_rej["manual_handoff_verified"], ux_url_kind)
+            self.assertTrue(
+                any("987654900" in b and "rejected" in b for b in res_mixed_rej["manual_handoff"]["blockers"]),
+                ux_url_kind,
+            )
+
+        # 11n. Same-second tie across distinct comment ID spaces (#issuecomment-987654321 accepted vs
+        # #discussion_r1000 rejected with smaller numeric ID at identical timestamp) MUST fail closed!
+        def _same_second_cross_stream_rej(manual_obs: dict, sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["human_visual_audio_ux"]["issue_comments"].append(
+                {
+                    "id": 1000,
+                    "kind": "pull_review_comment",
+                    "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#discussion_r1000",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 555,
+                    "author": "laqieer",
+                    "body": self._format_completion_comment(
+                        commit=sha,
+                        outcome="rejected",
+                        actual_result="Same-second review rejection in pull_review_comment stream.",
+                        evidence_url=None,
+                    ),
+                    "created_at": "2026-06-01T00:20:00Z",
+                }
+            )
+            return mut
+
+        res_tie_rej = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _same_second_cross_stream_rej}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
+        self.assertEqual(res_tie_rej["status"], "pending_manual_handoff")
+        self.assertFalse(res_tie_rej["publish_ready_for_closure"])
+        self.assertFalse(res_tie_rej["manual_handoff_verified"])
 
     def test_negative_control_12_authoritative_all_registered_worktree_reconciliation(self) -> None:
         # 12a. Evidence JSON listing ONLY the coordinator while another registered worktree exists
@@ -2356,7 +2906,8 @@ class GradoM13PublishTests(unittest.TestCase):
             repo_name = "laqieer/fireemblem8-expansion"
             _git(root, "remote", "add", "origin", f"https://github.com/{repo_name}.git")
             _git(root, "update-ref", "refs/remotes/origin/master", merge_sha)
-            published_rel = self._passing_published_release(merge_sha)
+            published_rel = self._passing_published_release(merge_sha, omit_resolved_tag_commit=True)
+            published_tag = published_rel["tag_name"]
 
             class _AllWtGitHub(_DeterministicWorktreeGitHub):
                 def __init__(self, r: pathlib.Path):
@@ -2414,8 +2965,15 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(self._hw_act), copy.deepcopy(self._hw_comp)]
                     if path == f"repos/{repo_name}/issues/555/comments":
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
+                    if path == f"repos/{repo_name}/pulls/555/comments":
+                        return []
                     if path == f"repos/{repo_name}/releases":
                         return [copy.deepcopy(published_rel)]
+                    if path == f"repos/{repo_name}/git/ref/tags/{published_tag}":
+                        return {
+                            "ref": f"refs/tags/{published_tag}",
+                            "object": {"type": "commit", "sha": merge_sha},
+                        }
                     prefix = f"repos/{repo_name}/issues/"
                     if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
                         num = int(path.removeprefix(prefix))
@@ -2554,14 +3112,35 @@ class GradoM13PublishTests(unittest.TestCase):
                     github_adapter=api,
                 )
 
-            res_after = self.verifier.validate_m13_completion_evidence(
+            # Standalone validate_m13_completion_evidence (no audited package identities) confirms
+            # worktree cleanup, manual handoff, and delivery passed while staying evidence-only.
+            res_after_standalone = self.verifier.validate_m13_completion_evidence(
                 ev_reconciled,
                 repo_root=REPO_ROOT,
                 active_worktree_paths=[root, wt_active],
                 delivery_observer=lambda *_a, **_kw: obs_after,
             )
+            self.assertEqual(res_after_standalone["status"], "authoritative_evidence_only", res_after_standalone)
+            self.assertFalse(res_after_standalone["publish_ready_for_closure"])
+            self.assertFalse(res_after_standalone["release_qualified"])
+            self.assertFalse(res_after_standalone["published_artifact_verified"])
+            self.assertTrue(res_after_standalone["worktree_cleanup_complete"])
+            self.assertTrue(res_after_standalone["manual_handoff_verified"])
+            self.assertTrue(res_after_standalone["authoritative_delivery"]["verified"])
+
+            # With audited package identities bound to the published release, completion succeeds!
+            exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(published_rel)
+            res_after = self.verifier.validate_m13_completion_evidence(
+                ev_reconciled,
+                repo_root=REPO_ROOT,
+                active_worktree_paths=[root, wt_active],
+                delivery_observer=lambda *_a, **_kw: obs_after,
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+            )
             self.assertEqual(res_after["status"], "complete", res_after)
             self.assertTrue(res_after["publish_ready_for_closure"])
+            self.assertTrue(res_after["release_qualified"])
             self.assertTrue(res_after["authoritatively_verified"])
             self.assertTrue(res_after["worktree_cleanup_complete"])
             self.assertTrue(res_after["manual_handoff_verified"])
