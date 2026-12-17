@@ -231,6 +231,11 @@ _HANDOFF_COMMENT_KEYS = frozenset({
     "steps", "expected", "requested_judgment", "manual_criterion", "manual_criteria",
     "other_ownership", "ownership_reason",
 })
+_ACTIVATION_SPECIFIC_FIELDS = frozenset({
+    "merge_hold", "closure_hold", "positive_artifact_path", "positive_artifact_sha256",
+    "control_artifact_path", "control_artifact_sha256", "environment", "clean_state",
+    "steps", "expected", "requested_judgment",
+})
 _REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
 _GITHUB_FULL_JSON_ACCEPT = "application/vnd.github.full+json"
 _HTML_VOID_TAGS = frozenset({
@@ -460,6 +465,8 @@ def _read_regular_file(path: Path, *, flag: str) -> bytes:
 def _manifest_check_result(
     *, source_mode: str, pkg_mode: str, qual_status: str, prod_base: bool,
     target_bound: bool, target_sha: str | None, target_commit: str | None,
+    m12_target_qualified: bool = False, m12_qual_commit: str | None = None,
+    m12_qual_summary: dict[str, Any] | None = None,
     package_audit_eligible: bool, release_qualified: bool, audit_passed: bool,
     file_identities: dict[str, Any] | None,
     verified: dict[str, Any], art_guard: dict[str, Any], extra: Mapping[str, Any] = (),
@@ -469,6 +476,9 @@ def _manifest_check_result(
         "package_qualification_mode": pkg_mode, "qualification_status": qual_status,
         "production_base_verified": prod_base, "expected_target_bound": target_bound,
         "expected_target_sha256": target_sha, "expected_target_build_commit": target_commit,
+        "m12_target_qualified": m12_target_qualified,
+        "m12_qualification_commit": m12_qual_commit,
+        "m12_qualification": m12_qual_summary,
         "package_audit_eligible": package_audit_eligible,
         "release_qualified": release_qualified, "m12_package_audit_passed": audit_passed,
         "package_file_identities": file_identities, "manifest_verification": verified,
@@ -477,6 +487,77 @@ def _manifest_check_result(
     if extra:
         out.update(extra)
     return out
+
+
+def _verify_m12_target_qualification(
+    m12: Any,
+    m12_qualification: Mapping[str, Any],
+    *,
+    expected_target_sha256: str,
+    expected_commit: str | None,
+) -> dict[str, Any]:
+    """Bind the supplied target ROM digest strictly to M12's authoritative reproducibility,
+    real FE8U rev-0 packaging, capacity/save-compat, and regression-suite qualification output."""
+    if not isinstance(m12_qualification, Mapping):
+        raise M13VerificationError("TEST-COPYRIGHT-PACKAGING: m12_qualification must be a JSON object")
+    if m12_qualification.get("automated_rc_checks_passed") is not True:
+        raise M13VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: m12_qualification.automated_rc_checks_passed must be true"
+        )
+    repro = m12_qualification.get("reproducible_build")
+    packaging = m12_qualification.get("copyright_packaging")
+    space_save = m12_qualification.get("rom_space_and_save_compat")
+    regression = m12_qualification.get("regression_suite")
+    if not all(isinstance(x, Mapping) for x in (repro, packaging, space_save, regression)):
+        raise M13VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: m12_qualification missing reproducible_build, "
+            "copyright_packaging, rom_space_and_save_compat, or regression_suite sections"
+        )
+    real_fe8u = packaging.get("real_fe8u_base_package")
+    if (
+        not isinstance(real_fe8u, Mapping)
+        or real_fe8u.get("tested") is not True
+        or real_fe8u.get("status") != "ok"
+        or real_fe8u.get("target_roundtrip_exact", True) is not True
+    ):
+        raise M13VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: m12_qualification lacks a passing real FE8U rev-0 base roundtrip"
+        )
+    try:
+        binding = m12.verify_m12_cross_check_rom_hashes(repro, packaging, space_save, regression)
+    except m12.M12VerificationError as err:
+        raise M13VerificationError(f"TEST-COPYRIGHT-PACKAGING: M12 qualification ROM hash binding failed: {err}") from err
+
+    bound_sha = binding["bound_rom_sha256"]
+    if bound_sha != expected_target_sha256:
+        raise M13VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: M12 qualification bound_rom_sha256 ({bound_sha}) "
+            f"!= expected target ROM SHA-256 ({expected_target_sha256})"
+        )
+
+    qual_commit = repro.get("git_commit")
+    if not _is_valid_commit_str(qual_commit):
+        raise M13VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: m12_qualification.reproducible_build.git_commit invalid: {qual_commit!r}"
+        )
+    pkg_commit = real_fe8u.get("git_commit")
+    if pkg_commit is not None and pkg_commit != qual_commit:
+        raise M13VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: m12_qualification real_fe8u_base_package.git_commit "
+            f"({pkg_commit!r}) != reproducible_build.git_commit ({qual_commit!r})"
+        )
+    if expected_commit is not None and qual_commit != expected_commit:
+        raise M13VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: M12 qualification git_commit ({qual_commit}) "
+            f"!= reconstructed ROM build_commit ({expected_commit})"
+        )
+
+    return {
+        "verified": True,
+        "bound_rom_sha256": bound_sha,
+        "git_commit": qual_commit,
+        "executed_retained_regressions_bound": binding["executed_retained_regressions_bound"],
+    }
 
 
 def check_m13_release_manifest(
@@ -488,16 +569,24 @@ def check_m13_release_manifest(
     expected_target_rom_path: Path | None = None,
     expected_target_bytes: bytes | None = None,
     base_contract: patch_release.BaseContract | None = None,
+    m12_qualification_path: Path | None = None,
+    m12_qualification: Mapping[str, Any] | None = None,
+    run_m12_qualification: bool = False,
     revision: str = "HEAD",
     allow_synthetic_if_unbuilt: bool = True,
 ) -> dict[str, Any]:
-    """Verify release manifest, M12 package audit + BPS roundtrip, expected-target-ROM binding,
-    per-file package identities, and tracked artifact_guard."""
+    """Verify release manifest, M12 package audit + BPS roundtrip, expected-target-ROM binding
+    (requiring M12 reproducibility/regression qualification binding before granting
+    `package_audit_eligible=True`), per-file package identities, and tracked artifact_guard."""
     repo_root = repo_root.resolve()
     if package_dir is not None and manifest_path is not None:
         raise M13VerificationError("cannot specify both --package-dir and --manifest")
     if expected_target_rom_path is not None and expected_target_bytes is not None:
         raise M13VerificationError("cannot specify both expected_target_rom_path and expected_target_bytes")
+    if sum(bool(x) for x in (m12_qualification_path is not None, m12_qualification is not None, run_m12_qualification)) > 1:
+        raise M13VerificationError(
+            "cannot combine --m12-qualification, in-memory m12_qualification, and --run-m12-qualification"
+        )
 
     resolved_target = (
         _read_regular_file(expected_target_rom_path, flag="--expected-target-rom")
@@ -541,25 +630,73 @@ def check_m13_release_manifest(
         }
         is_prod_pkg = is_prod_base and manifest.get("base_mode") == "fe8u-rev0" and not _is_synthetic_target_rom(reconstructed)
         target_bound = resolved_target is not None
-        pkg_audit_eligible = is_prod_pkg and target_bound
-        qual_status = (
-            "package_audit_passed_pending_release_gates"
-            if pkg_audit_eligible
-            else ("pending_qualified_target_binding" if is_prod_pkg else "non_release_fixture")
-        )
+        target_sha = patch_release.sha256(resolved_target) if target_bound else None
+
+        loaded_m12_qual: Mapping[str, Any] | None = m12_qualification
+        if m12_qualification_path is not None:
+            q_path = Path(m12_qualification_path).resolve()
+            if not q_path.is_file():
+                raise M13VerificationError(f"missing M12 qualification report: {q_path}")
+            try:
+                loaded_m12_qual = json.loads(q_path.read_text(encoding="utf-8"))
+            except ValueError as err:
+                raise M13VerificationError(f"malformed M12 qualification report {q_path}: {err}") from err
+        elif run_m12_qualification:
+            if not target_bound or expected_target_rom_path is None:
+                raise M13VerificationError(
+                    "TEST-COPYRIGHT-PACKAGING: --run-m12-qualification requires --expected-target-rom"
+                )
+            try:
+                loaded_m12_qual = m12.check_m12_all(
+                    repo_root,
+                    explicit_base_rom=base_rom_path,
+                    primary_rom=expected_target_rom_path,
+                )
+            except m12.M12VerificationError as err:
+                raise M13VerificationError(str(err)) from err
+
+        m12_qual_summary: dict[str, Any] | None = None
+        m12_target_qualified = False
+        m12_qual_commit: str | None = None
+        if loaded_m12_qual is not None:
+            if not target_bound or target_sha is None:
+                raise M13VerificationError(
+                    "TEST-COPYRIGHT-PACKAGING: --m12-qualification requires --expected-target-rom"
+                )
+            m12_qual_summary = _verify_m12_target_qualification(
+                m12,
+                loaded_m12_qual,
+                expected_target_sha256=target_sha,
+                expected_commit=reconstructed_meta["build_commit"],
+            )
+            m12_target_qualified = True
+            m12_qual_commit = m12_qual_summary["git_commit"]
+
+        pkg_audit_eligible = is_prod_pkg and target_bound and m12_target_qualified
+        if pkg_audit_eligible:
+            qual_status = "package_audit_passed_pending_release_gates"
+        elif is_prod_pkg and target_bound:
+            qual_status = "pending_m12_target_qualification"
+        elif is_prod_pkg:
+            qual_status = "pending_qualified_target_binding"
+        else:
+            qual_status = "non_release_fixture"
         return _manifest_check_result(
             source_mode="staged-package-dir",
             pkg_mode="production_package" if is_prod_pkg else "synthetic_fixture",
             qual_status=qual_status, prod_base=is_prod_base, target_bound=target_bound,
-            target_sha=patch_release.sha256(resolved_target) if target_bound else None,
+            target_sha=target_sha,
             target_commit=reconstructed_meta["build_commit"] if target_bound else None,
+            m12_target_qualified=m12_target_qualified,
+            m12_qual_commit=m12_qual_commit,
+            m12_qual_summary=m12_qual_summary,
             package_audit_eligible=pkg_audit_eligible,
             release_qualified=False, audit_passed=True, file_identities=file_identities,
             verified=verified, art_guard=art_guard, extra={"reconstructed_metadata": reconstructed_meta},
         )
 
-    if resolved_target is not None:
-        raise M13VerificationError("TEST-COPYRIGHT-PACKAGING: --expected-target-rom requires --package-dir")
+    if resolved_target is not None or m12_qualification_path is not None or m12_qualification is not None or run_m12_qualification:
+        raise M13VerificationError("TEST-COPYRIGHT-PACKAGING: --expected-target-rom and M12 qualification options require --package-dir")
 
     if manifest_path is not None:
         m_path = manifest_path.resolve()
@@ -2372,6 +2509,23 @@ def _comment_strictly_after(
     return a_kind == b_kind and a_key[1] > b_key[1]
 
 
+def _is_activation_or_renewal_shaped(fields: Mapping[str, Any]) -> bool:
+    """Return True if a parsed comment expresses manual-testing handoff activation or renewal
+    intent (even if malformed by omitting `merge_hold`, `closure_hold`, `@laqieer`, or
+    `requested_judgment`), while excluding typed owner completion comments (`outcome`)."""
+    if "outcome" in fields:
+        return False
+    act_field_count = sum(1 for k in _ACTIVATION_SPECIFIC_FIELDS if k in fields)
+    if act_field_count == 0:
+        return False
+    has_identity_or_mention = (
+        fields.get("_mention_present") is True
+        or isinstance(fields.get("case_id"), str)
+        or isinstance(fields.get("commit"), str)
+    )
+    return has_identity_or_mention or act_field_count >= 2
+
+
 def _validate_activation_comment(
     act: Any, *, comp_id: int, comp_target: int, comp_key: tuple[datetime, int, bool] | None,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
@@ -2394,7 +2548,7 @@ def _validate_activation_comment(
     act_fields, parse_errors = _parse_handoff_comment_body(
         act.get("body"), body_html=act.get("body_html"), mention=contract["activation_mention"]
     )
-    is_act_shaped = act_fields.get("_mention_present") is True and act_fields.get("merge_hold") is True and act_fields.get("closure_hold") is True
+    is_act_shaped = _is_activation_or_renewal_shaped(act_fields)
     reasons = [f"activation comment parse error: {e}" for e in parse_errors]
     if act_fields.get("_mention_present") is not True:
         reasons.append(f"activation comment missing required mention {contract['activation_mention']!r}")
@@ -3994,14 +4148,7 @@ def _inspect_handoff_comment_history(
             raise worktree_cleanup.Retain(
                 f"missing_rendered_body_html: comment #{item.get('id')} lacks GitHub-rendered body_html"
             )
-        is_act_shaped = (
-            cf.get("merge_hold") is True
-            and cf.get("closure_hold") is True
-            and (
-                cf.get("_mention_present") is True
-                or (isinstance(cf.get("case_id"), str) and isinstance(cf.get("commit"), str))
-            )
-        )
+        is_act_shaped = _is_activation_or_renewal_shaped(cf)
         is_owner = isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low
         all_cases = cf.get("_all_case_ids") or (
             frozenset({cf["case_id"]}) if isinstance(cf.get("case_id"), str) else frozenset()
@@ -5715,6 +5862,9 @@ def check_m13_all(
     expected_target_rom_path: Path | None = None,
     expected_target_bytes: bytes | None = None,
     base_contract: patch_release.BaseContract | None = None,
+    m12_qualification_path: Path | None = None,
+    m12_qualification: Mapping[str, Any] | None = None,
+    run_m12_qualification: bool = False,
     evidence_path: Path | None = None,
     preserve_worktree_paths: Sequence[str | Path] = (),
     apply_worktree_cleanup_targets: Sequence[str | Path] = (),
@@ -5734,7 +5884,11 @@ def check_m13_all(
 
     manifest_res = check_m13_release_manifest(
         repo_root, manifest_path=manifest_path, package_dir=package_dir, base_rom_path=base_rom_path,
-        expected_target_rom_path=expected_target_rom_path, expected_target_bytes=expected_target_bytes, base_contract=base_contract,
+        expected_target_rom_path=expected_target_rom_path, expected_target_bytes=expected_target_bytes,
+        base_contract=base_contract,
+        m12_qualification_path=m12_qualification_path,
+        m12_qualification=m12_qualification,
+        run_m12_qualification=run_m12_qualification,
     )
     docs_res = check_m13_release_docs_and_registry(repo_root)
     preserved = list(dict.fromkeys([repo_root, Path.cwd().resolve(), *(Path(p).resolve() for p in preserve_worktree_paths)]))
@@ -5783,6 +5937,7 @@ def check_m13_all(
 
     pkg_mode = manifest_res["package_qualification_mode"]
     target_bound = bool(manifest_res.get("expected_target_bound"))
+    m12_target_qualified = bool(manifest_res.get("m12_target_qualified"))
     master_commit = completion_res.get("master_commit")
     core_auth_without_target_ok = (
         completion_res["authoritative_delivery"].get("verified") is True
@@ -5801,14 +5956,19 @@ def check_m13_all(
         pkg_reasons.append("full M12 RC package directory audit and BPS roundtrip not verified")
     if not target_bound:
         pkg_reasons.append("reconstructed ROM bytes not bound to independently qualified exact-master --expected-target-rom")
+    elif not m12_target_qualified:
+        pkg_reasons.append(
+            "expected target ROM SHA-256 not bound to exact-master M12 reproducibility/regression qualification "
+            "(--m12-qualification <report.json> or --run-m12-qualification required)"
+        )
     if not pkg_audit_eligible and not pkg_reasons:
         pkg_reasons.append("package_audit_eligible is false")
     if master_commit is None:
         pkg_reasons.append("master_commit pending merge; cannot bind package to delivered revision")
     else:
-        if target_bound and not core_auth_ok:
+        if target_bound and m12_target_qualified and not core_auth_ok:
             pkg_reasons.append("master_commit has not been authoritatively verified across delivery, 32 issues, manual handoff (including target ROM SHA-256 binding), and worktrees")
-        elif not target_bound and not core_auth_without_target_ok:
+        elif (not target_bound or not m12_target_qualified) and not core_auth_without_target_ok:
             pkg_reasons.append("master_commit has not been authoritatively verified across delivery, 32 issues, manual handoff, and worktrees")
         if m_ver.get("git_commit") != master_commit:
             pkg_reasons.append(f"package manifest git_commit ({m_ver.get('git_commit')!r}) != master_commit ({master_commit!r})")
@@ -5816,6 +5976,8 @@ def check_m13_all(
             pkg_reasons.append(f"reconstructed ROM embedded build_commit ({m_ver.get('embedded_build_commit')!r}) != master_commit ({master_commit!r})")
         if target_bound and manifest_res.get("expected_target_build_commit") != master_commit:
             pkg_reasons.append(f"expected target ROM embedded build_commit ({manifest_res.get('expected_target_build_commit')!r}) != master_commit ({master_commit!r})")
+        if m12_target_qualified and manifest_res.get("m12_qualification_commit") != master_commit:
+            pkg_reasons.append(f"M12 qualification git_commit ({manifest_res.get('m12_qualification_commit')!r}) != master_commit ({master_commit!r})")
 
     local_pkg_ok = pkg_audit_eligible and len(pkg_reasons) == 0
     combined_pending = list(completion_res.get("pending_gates", [])) + ([] if local_pkg_ok else pkg_reasons)
@@ -5824,13 +5986,18 @@ def check_m13_all(
     if comp_status not in ("complete", "pending_release_publication", "authoritative_evidence_only"):
         overall_status = comp_status
     elif not local_pkg_ok:
-        only_missing_target = (
+        base_pkg_commit_ok = (
             pkg_mode == "production_package" and manifest_res.get("production_base_verified")
             and manifest_res.get("m12_package_audit_passed") and m_ver.get("roundtrip_byte_exact")
-            and not target_bound and core_auth_without_target_ok
+            and core_auth_without_target_ok
             and m_ver.get("git_commit") == master_commit and m_ver.get("embedded_build_commit") == master_commit
         )
-        overall_status = "pending_qualified_target_binding" if only_missing_target else "pending_production_package"
+        if base_pkg_commit_ok and not target_bound:
+            overall_status = "pending_qualified_target_binding"
+        elif base_pkg_commit_ok and target_bound and not m12_target_qualified:
+            overall_status = "pending_m12_target_qualification"
+        else:
+            overall_status = "pending_production_package"
     elif not pub_verified:
         overall_status = "pending_release_publication"
     elif comp_status != "complete":
@@ -5841,6 +6008,7 @@ def check_m13_all(
     release_qualified = (
         overall_status == "complete"
         and pkg_audit_eligible
+        and m12_target_qualified
         and local_pkg_ok
         and pub_verified
         and completion_res["authoritatively_verified"] is True
@@ -5851,6 +6019,7 @@ def check_m13_all(
         "status": overall_status, "publish_ready_for_closure": overall_status == "complete",
         "authoritatively_verified": completion_res["authoritatively_verified"], "published_artifact_verified": pub_verified,
         "package_qualification_mode": pkg_mode, "expected_target_bound": target_bound,
+        "m12_target_qualified": m12_target_qualified,
         "package_audit_eligible": pkg_audit_eligible, "release_qualified": release_qualified,
         "package_qualification_reasons": pkg_reasons, "pending_gates": combined_pending,
         "issue": M13_ISSUE, "case_id": M13_CASE_ID, "contracts": ["TEST-COPYRIGHT-PACKAGING", "TEST-REGRESSION-SUITE"],
@@ -5869,6 +6038,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--package-dir", type=Path, default=None)
         p.add_argument("--base-rom", type=Path, default=None)
         p.add_argument("--expected-target-rom", type=Path, default=None)
+        p.add_argument("--m12-qualification", type=Path, default=None)
+        p.add_argument("--run-m12-qualification", action="store_true")
         if name == "check-manifest":
             p.add_argument("--revision", default="HEAD")
         else:
@@ -5905,7 +6076,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-manifest":
-            out = check_m13_release_manifest(REPO_ROOT, manifest_path=args.manifest, package_dir=args.package_dir, base_rom_path=args.base_rom, expected_target_rom_path=args.expected_target_rom, revision=args.revision)
+            out = check_m13_release_manifest(
+                REPO_ROOT, manifest_path=args.manifest, package_dir=args.package_dir,
+                base_rom_path=args.base_rom, expected_target_rom_path=args.expected_target_rom,
+                m12_qualification_path=args.m12_qualification,
+                run_m12_qualification=args.run_m12_qualification,
+                revision=args.revision,
+            )
         elif args.cmd == "check-docs":
             out = check_m13_release_docs_and_registry(REPO_ROOT)
         elif args.cmd == "check-worktree":
@@ -5929,6 +6106,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = check_m13_all(
                 REPO_ROOT, manifest_path=args.manifest, package_dir=args.package_dir,
                 base_rom_path=args.base_rom, expected_target_rom_path=args.expected_target_rom,
+                m12_qualification_path=args.m12_qualification,
+                run_m12_qualification=args.run_m12_qualification,
                 evidence_path=args.evidence, preserve_worktree_paths=args.preserve,
                 apply_worktree_cleanup_targets=args.apply_worktree_cleanup_target,
                 verify_authoritative=args.verify_authoritative,

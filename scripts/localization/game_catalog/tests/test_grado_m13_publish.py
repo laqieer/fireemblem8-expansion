@@ -514,6 +514,125 @@ class GradoM13PublishTests(unittest.TestCase):
         }
         return files, files[self.verifier.GRADO_PATCH_FILENAME]["sha256"]
 
+    def _passing_m12_qualification(
+        self,
+        rom_sha256: str,
+        commit: str,
+        *,
+        automated_rc_checks_passed: bool = True,
+    ) -> dict:
+        """Build a valid M12 check_m12_all qualification payload bound to (rom_sha256, commit)."""
+        dense_scenes: dict[str, dict] = {}
+        for ch_label in self.m12.REQUIRED_TEST_PERF_CHAPTERS:
+            sc: dict = {
+                "completed_main_loops": 300,
+                "observed_stack_headroom_bytes": self.m12.MIN_TEST_PERF_STACK_HEADROOM_BYTES + 256,
+                "stalls": 0,
+            }
+            if ch_label in self.m12.HEAVY_WORKLOAD_PERF_CHAPTERS:
+                sc["heavy_workload_phase"] = {
+                    "completed_main_loops": 240,
+                    "observed_stack_headroom_bytes": self.m12.MIN_TEST_PERF_STACK_HEADROOM_BYTES + 128,
+                    "stalls": 0,
+                }
+                sc["idle_cursor_baseline"] = {
+                    "completed_main_loops": 120,
+                    "observed_stack_headroom_bytes": self.m12.MIN_TEST_PERF_STACK_HEADROOM_BYTES + 256,
+                    "stalls": 0,
+                }
+            dense_scenes[ch_label] = sc
+        assertions_by_key: dict[str, dict] = {
+            "m1_ch00_ch02_progression_prep_choices_retire_suspend_seize": {
+                "ch00_clear_to_ch02_prep_gold": 2000,
+                "prep_reload_gold": 2000,
+                "title_vram_matches_intro_and_savemenu": True,
+                "choice_branches_verified": list(self.m12.EXPECTED_M1_CHOICE_BRANCHES),
+                "choice_branch_count": len(self.m12.EXPECTED_M1_CHOICE_BRANCHES),
+                "retire_suspend_resume": {"turn": 4, "legitimacy": 1, "natasha_retired": 1},
+                "seize_ending_next_chapter": 3,
+                "sallycursor_provider_binding": {"container_symbol": "gProcScr_SallyCursor"},
+            },
+            "m2_ch01_ch04_titles_banner_escape_and_provider_binding": {
+                "ch01": {"map_size": [17, 12]},
+                "ch03": {"wyvern_kept": 3, "baldric_gone": 1, "suspend_resume_verified": True},
+                "ch04": {"green_ai_civ01_evacuated": 1, "suspend_resume_verified": True, "next_chapter_index": 5},
+                "cp_perform_provider_binding": {"container_symbol": "gProcScr_CpPerform"},
+            },
+            "m3_ch06_ch08_skip_held_a_cancel_and_choices": {
+                "choice_chapters_verified": 2,
+                "ch06_renais": {
+                    "held_a_start_blocked": True,
+                    "b_blocked_on_3way": True,
+                    "confirm_held_a_blocked": True,
+                    "b_cancel_left_unset": True,
+                    "confirmed_onehot": 2,
+                    "next_chapter": 8,
+                },
+                "ch08_saltroad": {
+                    "held_a_start_blocked": True,
+                    "b_blocked_on_3way": True,
+                    "confirm_held_a_blocked": True,
+                    "b_cancel_left_unset": True,
+                    "confirmed_onehot": 4,
+                    "next_chapter": 10,
+                },
+            },
+            "m4_ch09_ch12_medical_truth_ration_and_summons": {
+                "m4_live_scenarios_verified": list(self.m12.EXPECTED_M4_LIVE_SCENARIOS),
+                "m4_live_scenario_count": len(self.m12.EXPECTED_M4_LIVE_SCENARIOS),
+                "ch11_seize_blocked_before_delivery": True,
+                "ch11_choice_ration_cancel_then_confirm": "FRONTIER",
+                "ch11_persisted_gold": 5000,
+                "ch12_denial_cores_sealed": 4,
+                "ch12_denial_cores_knoll_retired": 3,
+            },
+        }
+        executed_regs = {
+            key: {
+                "passed": True,
+                "patched_rom_sha256": rom_sha256,
+                "function": f"verify_{key}",
+                "elapsed_seconds": 0.25,
+                "assertions": assertions_by_key.get(key, {"status": "ok"}),
+            }
+            for key in self.m12.REQUIRED_RETAINED_REGRESSION_KEYS
+        }
+        return {
+            "status": "pending_manual_hardware_av_ux",
+            "rc_qualified": False,
+            "automated_rc_checks_passed": automated_rc_checks_passed,
+            "reproducible_build": {
+                "git_commit": commit,
+                "rom_a_sha256": rom_sha256,
+                "rom_b_sha256": rom_sha256,
+                "pt_load_binding_a": {"rom_sha256": rom_sha256},
+                "pt_load_binding_b": {"rom_sha256": rom_sha256},
+            },
+            "copyright_packaging": {
+                "synthetic_base_package": {"target_rom_sha256": rom_sha256, "roundtrip_byte_exact": True},
+                "real_fe8u_base_package": {
+                    "tested": True,
+                    "status": "ok",
+                    "git_commit": commit,
+                    "target_rom_sha256": rom_sha256,
+                    "target_roundtrip_exact": True,
+                },
+            },
+            "rom_space_and_save_compat": {
+                "primary": {"rom_sha256": rom_sha256, "pt_load_binding": {"rom_sha256": rom_sha256}}
+            },
+            "regression_suite": {
+                "patched_rom_sha256": rom_sha256,
+                "test_perf": {
+                    "status": "ok",
+                    "rom_sha256": rom_sha256,
+                    "elf_rom_binding_verified": True,
+                    "dense_scene_perf": dense_scenes,
+                },
+                "executed_retained_regressions": executed_regs,
+            },
+        }
+
     def _passing_manual_observations(
         self,
         master_sha: str,
@@ -2273,21 +2392,87 @@ class GradoM13PublishTests(unittest.TestCase):
                         delivery_observer=obs,
                     )
 
-                # 10h0. Finding 4959606718: standalone check-manifest MUST separate
-                # package_audit_eligible from release_qualified: even with a valid production
-                # package, real FE8U rev-0 base ROM, and byte-matching --expected-target-rom,
-                # standalone check-manifest MUST report package_audit_eligible=True,
-                # qualification_status='package_audit_passed_pending_release_gates', and
-                # release_qualified=False (reserving release_qualified=True strictly for
-                # completed check_m13_all gates)!
-                standalone_manifest_prod = self.verifier.check_m13_release_manifest(
+                # 10h0. Finding 4959606718 & 4964030432: standalone check-manifest MUST require
+                # M12 reproducibility/regression qualification binding (--m12-qualification) before
+                # granting package_audit_eligible=True, and still reserve release_qualified=True
+                # strictly for completed check_m13_all gates!
+                m12_qual_ok = self._passing_m12_qualification(prod_target_sha, master_sha)
+                m12_qual_file = td / "m12_qual_master.json"
+                m12_qual_file.write_text(json.dumps(m12_qual_ok), encoding="utf-8")
+
+                # Supplying --expected-target-rom WITHOUT M12 qualification holds at
+                # pending_m12_target_qualification (package_audit_eligible=False, release_qualified=False)!
+                unqual_manifest = self.verifier.check_m13_release_manifest(
                     REPO_ROOT,
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
                 )
+                self.assertTrue(unqual_manifest["expected_target_bound"])
+                self.assertFalse(unqual_manifest["m12_target_qualified"])
+                self.assertFalse(unqual_manifest["package_audit_eligible"])
+                self.assertEqual(unqual_manifest["qualification_status"], "pending_m12_target_qualification")
+                self.assertFalse(unqual_manifest["release_qualified"])
+
+                # Attack control (4964030432): a metadata-preserving modified ROM (`invalid_target`)
+                # repackaged and passed as BOTH --package-dir AND --expected-target-rom MUST hold
+                # without M12 qualification AND fail closed against real M12 qualification!
+                invalid_target_file = td / "modified_untested_primary.gba"
+                invalid_target_file.write_bytes(invalid_target)
+                res_mod_no_qual = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_invalid_target,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=invalid_target_file,
+                    evidence_path=ev_path,
+                    delivery_observer=self._passing_delivery_observer(
+                        {
+                            "published_release_observation": {
+                                "releases": [self._passing_published_release(master_sha, package_dir=prod_pkg_invalid_target)],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            }
+                        },
+                        positive_artifact_sha256=patch_release.sha256(invalid_target),
+                    ),
+                )
+                self.assertEqual(res_mod_no_qual["status"], "pending_m12_target_qualification")
+                self.assertFalse(res_mod_no_qual["m12_target_qualified"])
+                self.assertFalse(res_mod_no_qual["release_qualified"])
+                with self.assertRaisesRegex(
+                    self.verifier.M13VerificationError,
+                    r"M12 qualification bound_rom_sha256 .* != expected target ROM SHA-256",
+                ):
+                    self.verifier.check_m13_release_manifest(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_invalid_target,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=invalid_target_file,
+                        m12_qualification_path=m12_qual_file,
+                    )
+                # Mismatched commit in M12 qualification MUST also fail closed!
+                with self.assertRaisesRegex(
+                    self.verifier.M13VerificationError,
+                    r"M12 qualification git_commit .* != reconstructed ROM build_commit",
+                ):
+                    self.verifier.check_m13_release_manifest(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        m12_qualification=self._passing_m12_qualification(prod_target_sha, other_sha),
+                    )
+
+                standalone_manifest_prod = self.verifier.check_m13_release_manifest(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_file,
+                )
                 self.assertEqual(standalone_manifest_prod["package_qualification_mode"], "production_package")
                 self.assertTrue(standalone_manifest_prod["expected_target_bound"])
+                self.assertTrue(standalone_manifest_prod["m12_target_qualified"])
                 self.assertTrue(standalone_manifest_prod["package_audit_eligible"])
                 self.assertEqual(
                     standalone_manifest_prod["qualification_status"],
@@ -2306,10 +2491,13 @@ class GradoM13PublishTests(unittest.TestCase):
                             str(prod_base_file),
                             "--expected-target-rom",
                             str(prod_target_file),
+                            "--m12-qualification",
+                            str(m12_qual_file),
                         ]
                     )
                 self.assertEqual(cli_rc, 0)
                 cli_manifest_out = json.loads(cli_manifest_buf.getvalue())
+                self.assertTrue(cli_manifest_out["m12_target_qualified"])
                 self.assertTrue(cli_manifest_out["package_audit_eligible"])
                 self.assertEqual(
                     cli_manifest_out["qualification_status"],
@@ -2337,23 +2525,24 @@ class GradoM13PublishTests(unittest.TestCase):
                 self.assertEqual(standalone_manifest_meta["qualification_status"], "non_release_fixture")
                 self.assertFalse(standalone_manifest_meta["release_qualified"])
 
-                # Pre-merge check_m13_all with the same audited production package + target ROM
-                # MUST admit package_audit_eligible=True while keeping release_qualified=False!
+                # Pre-merge check_m13_all with the same audited production package + M12-qualified
+                # target ROM MUST admit package_audit_eligible=True while keeping release_qualified=False!
                 res_pre_merge_prod = self.verifier.check_m13_all(
                     REPO_ROOT,
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_file,
                 )
                 self.assertEqual(res_pre_merge_prod["status"], "pending_master_merge")
                 self.assertTrue(res_pre_merge_prod["package_audit_eligible"])
                 self.assertFalse(res_pre_merge_prod["release_qualified"])
                 self.assertFalse(res_pre_merge_prod["publish_ready_for_closure"])
 
-                # 10h. Positive control: production package bound byte-for-byte to independently
-                # qualified exact-master --expected-target-rom + matching non-draft published
-                # Grado GitHub Release + matching activation positive_artifact_sha256 reaches
-                # status='complete' AND sets release_qualified=True ONLY on check_m13_all!
+                # 10h. Positive control: production package bound byte-for-byte to M12-qualified
+                # exact-master --expected-target-rom + matching non-draft published Grado GitHub
+                # Release + matching activation positive_artifact_sha256 reaches status='complete'
+                # AND sets release_qualified=True ONLY on check_m13_all!
                 matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg_ok)
                 obs_with_pub = self._passing_delivery_observer(
                     {
@@ -2370,11 +2559,13 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_file,
                     evidence_path=ev_path,
                     delivery_observer=obs_with_pub,
                 )
                 self.assertEqual(res_prod_ok["package_qualification_mode"], "production_package")
                 self.assertTrue(res_prod_ok["expected_target_bound"])
+                self.assertTrue(res_prod_ok["m12_target_qualified"])
                 self.assertTrue(res_prod_ok["package_audit_eligible"])
                 self.assertTrue(res_prod_ok["release_manifest"]["package_audit_eligible"])
                 self.assertFalse(res_prod_ok["release_manifest"]["release_qualified"])
@@ -2399,6 +2590,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         package_dir=prod_pkg_ok,
                         base_rom_path=prod_base_file,
                         expected_target_rom_path=prod_target_file,
+                        m12_qualification_path=m12_qual_file,
                         evidence_path=ev_path,
                         delivery_observer=self._passing_delivery_observer(
                             {"published_release_observation": no_rel_obs},
@@ -2425,6 +2617,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         package_dir=prod_pkg_ok,
                         base_rom_path=prod_base_file,
                         expected_target_rom_path=prod_target_file,
+                        m12_qualification_path=m12_qual_file,
                         evidence_path=ev_path,
                         delivery_observer=self._passing_delivery_observer(
                             {
@@ -2465,6 +2658,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         package_dir=prod_pkg_ok,
                         base_rom_path=prod_base_file,
                         expected_target_rom_path=prod_target_file,
+                        m12_qualification_path=m12_qual_file,
                         evidence_path=ev_path,
                         delivery_observer=self._passing_delivery_observer(
                             {
@@ -2518,6 +2712,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         package_dir=prod_pkg_ok,
                         base_rom_path=prod_base_file,
                         expected_target_rom_path=prod_target_file,
+                        m12_qualification_path=m12_qual_file,
                         evidence_path=ev_path,
                         delivery_observer=self._passing_delivery_observer(
                             {
@@ -2642,6 +2837,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_file,
                     evidence_path=ev_path,
                     delivery_observer=self._passing_delivery_observer(
                         {
@@ -2673,6 +2869,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_file,
                     evidence_path=ev_path,
                     delivery_observer=self._passing_delivery_observer(
                         {
@@ -4796,6 +4993,11 @@ class GradoM13PublishTests(unittest.TestCase):
                     github_adapter=api,
                 )
 
+            m12_qual_wt_file = prod_pkg.parent / "m12_qual_wt.json"
+            m12_qual_wt_file.write_text(
+                json.dumps(self._passing_m12_qualification(patch_release.sha256(prod_target), merge_sha)),
+                encoding="utf-8",
+            )
             with patch.object(patch_release, "FE8U_REV0", prod_contract), patch.object(
                 pathlib.Path, "iterdir", _owned_procs
             ), patch.object(self.verifier.subprocess, "run", side_effect=_fake_run):
@@ -4804,6 +5006,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification_path=m12_qual_wt_file,
                     evidence_path=ev_truthful_path,
                     preserve_worktree_paths=[root, wt_active],
                     verify_authoritative=True,
@@ -4832,6 +5035,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         str(prod_base_file),
                         "--expected-target-rom",
                         str(prod_target_file),
+                        "--m12-qualification",
+                        str(m12_qual_wt_file),
                         "--evidence",
                         str(ev_truthful_path),
                         "--preserve",
@@ -5067,11 +5272,13 @@ class GradoM13PublishTests(unittest.TestCase):
                     },
                     positive_artifact_sha256=other_profile_sha,
                 )
+                m12_qual_nc13 = self._passing_m12_qualification(prod_target_sha, master_sha)
                 res_wrong_profile = self.verifier.check_m13_all(
                     REPO_ROOT,
                     package_dir=prod_pkg,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification=m12_qual_nc13,
                     evidence_path=ev_path,
                     delivery_observer=obs_wrong_profile,
                 )
@@ -5113,6 +5320,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification=m12_qual_nc13,
                     evidence_path=ev_path,
                     delivery_observer=obs_one_mismatch,
                 )
@@ -5148,6 +5356,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
+                    m12_qualification=m12_qual_nc13,
                     evidence_path=ev_path,
                     delivery_observer=obs_ctrl_target,
                 )
@@ -9797,47 +10006,68 @@ class GradoM13PublishTests(unittest.TestCase):
             res_hist_ed["manual_handoff"]["blockers"],
         )
 
-        # 37h. Review 6391759637 (4962563286): closed cleanup PR #556 with valid activation +
-        # acceptance for commit A (`hist_old_sha`) followed by a malformed renewal activation for
-        # commit B (omitting `requested_judgment`) MUST FAIL CLOSED with
-        # `incomplete_renewal_activation` instead of clearing on commit A's stale acceptance!
+        # 37h. Review 6391759637 (4962563286) & 6393675897 (4964030505): closed cleanup PR #556
+        # with valid activation + acceptance for commit A (`hist_old_sha`) followed by a malformed
+        # renewal activation for commit B (omitting `requested_judgment`, `merge_hold`,
+        # `closure_hold`, or `@laqieer`) MUST FAIL CLOSED with `incomplete_renewal_activation`
+        # instead of clearing on commit A's stale acceptance, and historical comment-history
+        # discovery MUST still detect a malformed activation lacking `merge_hold`/`@laqieer`!
         hist_commit_b = "fedcba0987654321fedcba0987654321fedcba09"
-        pr556_malformed_renewal_b = dict(
-            pr556_act_raw,
-            id=556199,
-            created_at="2026-05-20T11:30:00Z",
-            updated_at="2026-05-20T11:30:00Z",
-            html_url=f"https://github.com/{repo_name}/pull/556#issuecomment-556199",
-            body="\n".join(
-                ln
-                for ln in self._format_activation_comment(
-                    case_id="TC-GRADO-M13-001",
-                    commit=hist_commit_b,
-                    manual_criteria=["physical_gba_hardware"],
-                    positive_artifact_sha256=good_sha,
-                ).splitlines()
-                if "requested_judgment" not in ln.lower()
-            ),
+        full_hist_renewal = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=hist_commit_b,
+            manual_criteria=["physical_gba_hardware"],
+            positive_artifact_sha256=good_sha,
         )
-        api_hist_malformed = _HistoryDiscoveryGitHub(
-            timeline_341=[_tl_xref(556, "Closes #341.")],
-            prs={
-                556: {
-                    "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
-                    "body": "Closes #341.", "head": {"sha": hist_commit_b}, "labels": [], "assignees": [],
-                }
-            },
-            pr_issue_comments={556: [pr556_act_raw, pr556_acc_raw, pr556_malformed_renewal_b]},
-            pr_timelines={556: waiting_label_history_events},
-        )
-        obs_hist_mal, res_hist_mal = _eval(api_hist_malformed)
-        self.assertEqual([c["number"] for c in obs_hist_mal["labeled_cleanup_targets"]], [556])
-        self.assertEqual(res_hist_mal["status"], "pending_manual_handoff")
-        self.assertFalse(res_hist_mal["manual_handoff_verified"])
-        self.assertTrue(
-            any("incomplete_renewal_activation" in b and "#556199" in b for b in res_hist_mal["manual_handoff"]["blockers"]),
-            res_hist_mal["manual_handoff"]["blockers"],
-        )
+        for omit_token in ("requested_judgment", "merge_hold", "closure_hold", "@laqieer"):
+            with self.subTest(hist_malformed_renewal=omit_token):
+                pr556_malformed_renewal_b = dict(
+                    pr556_act_raw,
+                    id=556199,
+                    created_at="2026-05-20T11:30:00Z",
+                    updated_at="2026-05-20T11:30:00Z",
+                    html_url=f"https://github.com/{repo_name}/pull/556#issuecomment-556199",
+                    body="\n".join(
+                        ln for ln in full_hist_renewal.splitlines() if omit_token not in ln.lower()
+                    ),
+                )
+                api_hist_malformed = _HistoryDiscoveryGitHub(
+                    timeline_341=[_tl_xref(556, "Closes #341.")],
+                    prs={
+                        556: {
+                            "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
+                            "body": "Closes #341.", "head": {"sha": hist_commit_b}, "labels": [], "assignees": [],
+                        }
+                    },
+                    pr_issue_comments={556: [pr556_act_raw, pr556_acc_raw, pr556_malformed_renewal_b]},
+                    pr_timelines={556: waiting_label_history_events},
+                )
+                obs_hist_mal, res_hist_mal = _eval(api_hist_malformed)
+                self.assertEqual([c["number"] for c in obs_hist_mal["labeled_cleanup_targets"]], [556], omit_token)
+                self.assertEqual(res_hist_mal["status"], "pending_manual_handoff", omit_token)
+                self.assertFalse(res_hist_mal["manual_handoff_verified"], omit_token)
+                self.assertTrue(
+                    any("incomplete_renewal_activation" in b and "#556199" in b for b in res_hist_mal["manual_handoff"]["blockers"]),
+                    (omit_token, res_hist_mal["manual_handoff"]["blockers"]),
+                )
+
+                # Historical discovery from comment history ALONE (no label events) MUST still discover #556
+                # even when its sole activation comment omits `merge_hold`, `closure_hold`, or `@laqieer`!
+                api_hist_only_malformed = _HistoryDiscoveryGitHub(
+                    timeline_341=[_tl_xref(556, "Closes #341.")],
+                    prs={
+                        556: {
+                            "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
+                            "body": "Closes #341.", "head": {"sha": hist_commit_b}, "labels": [], "assignees": [],
+                        }
+                    },
+                    pr_issue_comments={556: [pr556_malformed_renewal_b]},
+                    pr_timelines={556: []},
+                )
+                obs_hist_only, res_hist_only = _eval(api_hist_only_malformed)
+                self.assertEqual([c["number"] for c in obs_hist_only["labeled_cleanup_targets"]], [556], omit_token)
+                self.assertEqual(res_hist_only["status"], "pending_manual_handoff", omit_token)
+                self.assertFalse(res_hist_only["manual_handoff_verified"], omit_token)
 
         # 37i. Review 6391986296 (4962746258): an open PR connected to #341 and then disconnected
         # MUST NOT be classified as an active linked_open_implementation_pr, MUST STILL be retained
@@ -10517,25 +10747,6 @@ class GradoM13PublishTests(unittest.TestCase):
         post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
         post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
 
-        incomplete_renewal = _attach_fixture_html({
-            "id": 9605,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T11:30:00Z",
-            "updated_at": "2026-05-20T11:30:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9605",
-            "body": "\n".join(
-                ln
-                for ln in self._format_activation_comment(
-                    case_id="TC-GRADO-M13-001",
-                    commit=master_sha,
-                    manual_criteria=["physical_gba_hardware"],
-                    positive_artifact_sha256=good_sha,
-                ).splitlines()
-                if "requested_judgment" not in ln.lower()
-            ),
-        })
-
         class _SingleIssueGitHub:
             def __init__(self, comments):
                 self._comments = comments
@@ -10562,25 +10773,49 @@ class GradoM13PublishTests(unittest.TestCase):
             def graphql(self, _query: str, _vars=None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
-        obs_ren = self.verifier._observe_manual_criteria(
-            _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, incomplete_renewal]),
-            repo_name,
-            post["manual_testing_boundary"],
+        full_renewal_body = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criteria=["physical_gba_hardware"],
+            positive_artifact_sha256=good_sha,
         )
-        res_ren = self.verifier.validate_m13_completion_evidence(
-            post,
-            active_worktree_paths=["/workspace/coordinator"],
-            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_ren}),
-            expected_package_files=exp_pkg_files,
-            expected_patch_sha256=exp_patch_sha,
-            expected_positive_artifact_sha256=good_sha,
-        )
-        self.assertFalse(res_ren["manual_handoff_verified"])
-        self.assertEqual(res_ren["status"], "pending_manual_handoff")
-        self.assertTrue(
-            any("incomplete_renewal_activation" in b and "#9605" in b for b in res_ren["manual_handoff"]["blockers"]),
-            res_ren["manual_handoff"]["blockers"],
-        )
+        for omit_label, omit_token in (
+            ("omit_requested_judgment", "requested_judgment"),
+            ("omit_merge_hold", "merge_hold"),
+            ("omit_closure_hold", "closure_hold"),
+            ("omit_mention", "@laqieer"),
+        ):
+            with self.subTest(malformed_renewal=omit_label):
+                incomplete_renewal = _attach_fixture_html({
+                    "id": 9605,
+                    "user": {"login": "laqieer"},
+                    "created_at": "2026-05-20T11:30:00Z",
+                    "updated_at": "2026-05-20T11:30:00Z",
+                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9605",
+                    "body": "\n".join(
+                        ln for ln in full_renewal_body.splitlines() if omit_token not in ln.lower()
+                    ),
+                })
+                obs_ren = self.verifier._observe_manual_criteria(
+                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, incomplete_renewal]),
+                    repo_name,
+                    post["manual_testing_boundary"],
+                )
+                res_ren = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_ren}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res_ren["manual_handoff_verified"], omit_label)
+                self.assertEqual(res_ren["status"], "pending_manual_handoff", omit_label)
+                self.assertTrue(
+                    any("incomplete_renewal_activation" in b and "#9605" in b for b in res_ren["manual_handoff"]["blockers"]),
+                    (omit_label, res_ren["manual_handoff"]["blockers"]),
+                )
 
         obs_ok = self.verifier._observe_manual_criteria(
             _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux]),

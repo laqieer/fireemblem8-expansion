@@ -558,11 +558,12 @@ make remote-completion-check
 # Run M13 pre-merge / non-release checks (manifest fixture, registry, read-only worktree plan, honest pre-merge status)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all
 
-# Verify a staged production RC package directory against legal FE8U rev-0 base ROM AND exact-master qualified primary ROM
+# Verify a staged production RC package directory against legal FE8U rev-0 base ROM, exact-master qualified primary ROM, and exact-master M12 qualification report (or pass --run-m12-qualification)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest \
   --package-dir /path/to/staged-rc-package \
   --base-rom /path/to/legal-fe8u-rev0.gba \
-  --expected-target-rom /path/to/exact-master-primary.gba
+  --expected-target-rom /path/to/exact-master-primary.gba \
+  --m12-qualification /path/to/m12-check-all-report.json
 
 # Inspect authoritative delivery/manual/worktree evidence standalone (strictly evidence-only: returns authoritative_evidence_only with publish_ready_for_closure=false, release_qualified=false, published_artifact_verified=false)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion \
@@ -575,6 +576,7 @@ python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all \
   --package-dir /path/to/staged-rc-package \
   --base-rom /path/to/legal-fe8u-rev0.gba \
   --expected-target-rom /path/to/exact-master-primary.gba \
+  --m12-qualification /path/to/m12-check-all-report.json \
   --evidence /path/to/post-merge-evidence.json \
   --preserve /absolute/active-agent-worktree \
   --verify-authoritative
