@@ -474,8 +474,16 @@ def _disasm_references_addr(disasm: str, target_addr: int) -> bool:
     return False
 
 
-def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
-    elf = repo_root / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+def check_rom_symbols(
+    repo_root: pathlib.Path = REPO_ROOT,
+    *,
+    elf_path: pathlib.Path | None = None,
+) -> dict:
+    elf = (
+        elf_path.resolve()
+        if elf_path is not None
+        else repo_root / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+    )
     if not elf.is_file():
         raise RuntimeError(
             f"missing primary ARM ELF at {elf}; build prerequisite required: "
@@ -542,10 +550,7 @@ def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
     if native_text_proc_addr is not None and grado_text_proc_addr == native_text_proc_addr:
         raise RuntimeError("gProcScr_EndingBattleDisplay_Text aliases GradoNative_gProcScr_EndingBattleDisplay_Text")
 
-    ending_obj = (
-        repo_root
-        / "build/projects/restoration-of-grado/primary/release/aapcs/src/ending_details.o"
-    )
+    ending_obj = elf.parent / "src/ending_details.o"
     # 1. Verify title lookup bindings
     for fn in ("GetPidTitleTextId", "SoloEndingBattleDisp_Init", "PairedEndingBattleDisp_Init"):
         elf_dis = _disasm_function(elf, fn)

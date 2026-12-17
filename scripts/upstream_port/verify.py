@@ -1068,6 +1068,7 @@ _FULL_MODE_ONLY_JOB_STEPS = {
     ("build", "Build and verify modern target ROMs and linker"),
     ("build", "Boundary/serialization item-ID-expansion + content runtime gate (cap 0xCE)"),
     ("build", "Build and verify all-locales/all-features map menu (issues #49/#168)"),
+    ("build", "Build and verify Grado M12 RC packaging and regression (issue #340)"),
 }
 _SCRUBBED_PILOT_ENV = (
     "BASH_ENV: ''",
@@ -1153,6 +1154,11 @@ _EXPECTED_STEP_ROLES = {
             "gate",
             "Build and verify all-locales/all-features map menu "
             "(issues #49/#168)",
+        ),
+        (
+            "gate",
+            "Build and verify Grado M12 RC packaging and regression "
+            "(issue #340)",
         ),
         ("publisher", "Create and verify patch artifact"),
         ("publisher", "Upload patch-only artifact"),
@@ -2755,6 +2761,56 @@ def gates(jobs: int = 2) -> List[Gate]:
                 "maximal-supported-features profile, then runs issue #168's "
                 "deterministic map-menu presentation scenario without reading "
                 "a base image, creating a patch, or publishing an artifact"
+            ),
+        ),
+        Gate(
+            name="grado-m12-primary-rom",
+            command=[
+                "make",
+                "expansion-modern-rom",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+                "MODERN_CONFIG=release",
+                "MODERN_ABI=aapcs",
+                "-j4",
+            ],
+            applicable_note=(
+                "issue #340 M12 RC packaging: builds the real 32 MiB trilingual "
+                "Restoration of Grado primary release/AAPCS ROM and ELF in the "
+                "artifact-producing build worker"
+            ),
+        ),
+        Gate(
+            name="grado-m12-reference-rom",
+            command=[
+                "make",
+                "expansion-modern-rom",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=reference",
+                "MODERN_CONFIG=release",
+                "MODERN_ABI=aapcs",
+                "-j4",
+            ],
+            applicable_note=(
+                "issue #340 M12 RC packaging: builds the 16 MiB Restoration of "
+                "Grado reference isolation-control ROM and ELF in the "
+                "artifact-producing build worker"
+            ),
+        ),
+        Gate(
+            name="grado-m12-rc-packaging-regression",
+            command=[
+                "GRADO_M12_REQUIRE_ARTIFACTS=1",
+                "python3",
+                "-m",
+                "unittest",
+                "scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging",
+                "-v",
+            ],
+            applicable_note=(
+                "issue #340 M12 RC packaging and live patched-ROM regression "
+                "with GRADO_M12_REQUIRE_ARTIFACTS=1 so missing ROM/ELF/libmGBA "
+                "artifacts fail closed instead of skipping"
             ),
         ),
         Gate(
