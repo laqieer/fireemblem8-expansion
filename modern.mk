@@ -3,6 +3,7 @@
 MODERN_GOALS := \
 	expansion-modern-toolchain-check \
 	expansion-modern-text-inputs \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations \
 	expansion-modern-cohort \
 	expansion-modern-all \
@@ -317,15 +318,23 @@ MODERN_PROJECT_MSG_HEADER := $(MODERN_PROJECT_TEXT_DIR)/include/constants/msg.h
 MODERN_CFLAGS += -I$(MODERN_PROJECT_TEXT_DIR)/include -include $(MODERN_PROJECT_MSG_HEADER)
 
 # The content-stable writer follows actual includes without a second scanner.
+# Avoid grouped target "&:" with .PHONY FORCE_MODERN_PROJECT_TEXT: GNU Make 4.3
+# marks FORCE-triggered grouped targets changed even when mtimes are preserved,
+# causing included src/msg_data.headers.d to loop indefinitely on Re-exec.
+# Instead follow Makefile's non-grouped two-step chain so Make 4.3 re-stats both
+# outputs cleanly while keeping parallel builds serialized on msg_data.c.
 .PHONY: FORCE_MODERN_PROJECT_TEXT
 FORCE_MODERN_PROJECT_TEXT:
 
-$(MODERN_PROJECT_TEXT_C) $(MODERN_PROJECT_MSG_HEADER) &: FORCE_MODERN_PROJECT_TEXT \
+$(MODERN_PROJECT_TEXT_C): FORCE_MODERN_PROJECT_TEXT \
 	$(FE8_PROJECT_TEXT_MAIN) $(FE8_PROJECT_TEXT_DEFS) \
 	$(FE8_PROJECT_DECLARATION) scripts/texttools/textprocess.py scripts/texttools/huffman.py
 	@mkdir -p "$(MODERN_PROJECT_TEXT_DIR)/include/constants"
 	$(PYTHON) scripts/texttools/textprocess.py "$(FE8_PROJECT_TEXT_MAIN)" \
 		"$(FE8_PROJECT_TEXT_DEFS)" "$(MODERN_PROJECT_TEXT_C)" "$(MODERN_PROJECT_MSG_HEADER)" utf8 --grammar native
+
+$(MODERN_PROJECT_MSG_HEADER): FORCE_MODERN_PROJECT_TEXT $(MODERN_PROJECT_TEXT_C)
+	@test -e "$@"
 endif
 
 MODERN_COHORT_SOURCES ?= \
@@ -854,8 +863,12 @@ $(MODERN_PROJECT_DATA_TARGETS): $(FE8_PROJECT_DATA_INPUTS) $(FE8_PROJECT_UI_INPU
 endif
 
 ifneq ($(strip $(MODERN_PROJECT_MSG_HEADER)),)
-$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS) \
-$(MODERN_ALL_C_HEADER_DEPS): $(MODERN_PROJECT_MSG_HEADER)
+$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS): $(MODERN_PROJECT_MSG_HEADER)
+# Order-only on included .headers.d files so FORCE_MODERN_PROJECT_TEXT (&:)
+# cannot trigger an infinite remake-restart loop on GNU Make 4.3 when msg.h
+# is content-stable; msg.h only defines numeric macros and never #includes
+# headers, while all .o targets above keep the normal prerequisite.
+$(MODERN_ALL_C_HEADER_DEPS): | $(MODERN_PROJECT_MSG_HEADER)
 $(MODERN_PROJECT_DATA_TARGETS): $(MODERN_PROJECT_MSG_HEADER)
 generated-data-validate generated-data-generate generated-data-manifest \
 generated-data-manifest-check generated-data-idspace-active \
@@ -1590,6 +1603,7 @@ MODERN_DRY_RUN := $(findstring n,$(filter-out -%,$(firstword $(MAKEFLAGS))))
 MODERN_CLEAN_GOALS := clean clean_fast clean_tools distclean expansion-modern-clean assets-clean
 MODERN_TEXT_NONCONSUMER_GOALS := $(MODERN_CLEAN_GOALS) expansion-modern-toolchain-check \
 	expansion-modern-text-inputs $(MODERN_TEXT_COMPILE_CONTEXT) \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) \
 	game_localization_declarations.h $(ARCHIVAL_KNOWN_GOALS) $(ALL_OBJECTS)
 # Replay target scopes without starting recursive profile builds.
@@ -2575,6 +2589,39 @@ MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
 
 MODERN_TEXT_DATA_OBSERVATION_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.textobs.json)
 MODERN_TEXT_C_OBSERVATION_FILES := $(filter-out $(MODERN_TEXT_DATA_OBSERVATION_FILES),$(MODERN_TEXT_OBSERVATION_FILES))
+MODERN_TEXT_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-observations.stamp
+MODERN_TEXT_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-observations.d
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.stamp
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.d
+MODERN_TEXT_DATA_PRE_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.pre.c)
+MODERN_TEXT_C_LOGICAL_SOURCES := $(patsubst $(MODERN_OUTPUT_DIR)/%.o,%.c,$(filter-out $(MODERN_ALL_DATA_OBJECTS),$(MODERN_TEXT_OBSERVED_OBJECTS)))
+MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES),$(call modern_text_unit_source,$(f))))
+
+.PHONY: expansion-modern-text-observations
+expansion-modern-text-observations: \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$(MODERN_TEXT_C_SOURCE_FILES) \
+		$(filter-out src/data/localized_font_data.c,$(MODERN_ALL_DATA_C_SOURCES)) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
+	@mkdir -p "$(MODERN_OUTPUT_DIR)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-all \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--exclude-logical-source src/data/localized_font_data.c \
+		--stamp "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP)" \
+		--depfile "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP)"
+
+$(MODERN_TEXT_OBSERVATION_STAMP): \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$(MODERN_TEXT_DATA_PRE_FILES) \
+		$(MODERN_TEXT_C_SOURCE_FILES) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
+	@mkdir -p "$(@D)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-all \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--stamp "$@" \
+		--depfile "$(MODERN_TEXT_OBSERVATION_STAMP_DEP)"
 
 $(MODERN_TEXT_C_OBSERVATION_FILES): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
@@ -2609,7 +2656,7 @@ $(MODERN_GAME_LOCALIZATION_CONFIG_H) $(MODERN_GAME_LOCALIZATION_HEADER) \
 $(MODERN_GAME_LOCALIZATION_C) $(MODERN_GAME_LOCALIZATION_REPORT_JSON) \
 $(MODERN_GAME_LOCALIZATION_BUDGET_JSON) &: FORCE_MODERN_GAME_LOCALIZATION \
 	$(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) \
-	$(MODERN_TEXT_COMPILE_CONTEXT) $(MODERN_TEXT_OBSERVATION_FILES) \
+	$(MODERN_TEXT_COMPILE_CONTEXT) $(MODERN_TEXT_OBSERVATION_STAMP) \
 	$(MODERN_TEXT_FONT_OBJECTS) graphics/debug_font.4bpp.h \
 	$(FE8_PROJECT_GAME_INPUTS) $(MODERN_PROJECT_MSG_HEADER) $(FE8_PROJECT_DECLARATION)
 	@mkdir -p "$(MODERN_GAME_LOCALIZATION_GENERATED_DIR)"
@@ -2644,7 +2691,7 @@ expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
 
 $(MODERN_TEXT_ADMISSION_REPORT): \
 		$(MODERN_TEXT_COMPILE_CONTEXT) \
-		$(MODERN_TEXT_OBSERVATION_FILES) \
+		$(MODERN_TEXT_OBSERVATION_STAMP) \
 		$(MODERN_TEXT_FONT_OBJECTS) \
 		$(MODERN_TEXT_ADMISSION_TOOL_DEPS) \
 		$$(or $$(FE8_PROJECT_TEXT_MAIN),$$(TEXT_MAIN) $$(TEXT_SRC)) \
@@ -5101,4 +5148,4 @@ endif
 	expansion-modern-starter-qol-check \
 	expansion-modern-starter-runtime-check
 
--include $(wildcard $(sort $(MODERN_COHORT_DEPS) $(MODERN_ALL_DEPS) $(MODERN_TEXT_OBSERVATION_DEPS) $(MODERN_FE6SIO_OBJ:.o=.d)))
+-include $(wildcard $(sort $(MODERN_COHORT_DEPS) $(MODERN_ALL_DEPS) $(MODERN_TEXT_OBSERVATION_DEPS) $(MODERN_TEXT_OBSERVATION_STAMP_DEP) $(MODERN_FE6SIO_OBJ:.o=.d)))

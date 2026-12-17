@@ -212,7 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
             "ever a full-gate result -- see docs/upstream-porting.md."
         ),
     )
-    p_verify.add_argument("--jobs", type=int, default=2)
+    p_verify.add_argument("--jobs", type=int, default=4)
     p_verify.add_argument(
         "--dry-run", action="store_true",
         help="List the full ordered gate set (commands only) without running them.",

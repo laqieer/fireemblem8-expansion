@@ -49,9 +49,12 @@ not invent that missing provenance.
 For an explicitly selected index in an owned checkout or fixture:
 
 ```bash
+make -f cjk_fonts.mk cjk-fonts-prepare-observations
 python3 -m scripts.fonttools.cjk --root OWNED_ROOT repack-index --index fehrr --format packed
-python3 -m scripts.fonttools.cjk --root OWNED_ROOT repack-index --index runtime-usage --format packed
-python3 -m scripts.fonttools.cjk --root OWNED_ROOT check
+python3 -m scripts.fonttools.cjk --root OWNED_ROOT repack-index --index runtime-usage --format packed \
+    --compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json
+python3 -m scripts.fonttools.cjk --root OWNED_ROOT check \
+    --compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json
 ```
 
 Use `--format plain` to reverse the conversion. The operation validates the
@@ -398,9 +401,11 @@ behavior, and does not qualify rendered fonts or game behavior.
 Run:
 
 ```bash
-python3 -m scripts.fonttools.cjk generate-inventory
-python3 -m scripts.fonttools.cjk check
+make -f cjk_fonts.mk cjk-fonts-generate-inventory
+make -f cjk_fonts.mk cjk-fonts-check
 ```
+
+(Or invoke the CLI directly with `--compile-context build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json` after `make -f cjk_fonts.mk cjk-fonts-prepare-observations`.)
 
 If catalog/source provenance changes but the regenerated CJK corpora remain
 byte-identical to the committed FEBuilder oracle, refresh only the compact
@@ -686,8 +691,7 @@ wrappers.
 Normal stdlib-only verification:
 
 ```bash
-python3 -m scripts.fonttools.cjk check
-python3 -m unittest discover -s scripts/fonttools/cjk/tests -p 'test_*.py' -v
+make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test
 ```
 
 These checks regenerate the inventory, derive expected job/row counts from the

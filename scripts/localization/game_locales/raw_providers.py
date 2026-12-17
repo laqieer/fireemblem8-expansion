@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -161,6 +162,7 @@ def _verify_committed_origin_proof(
 _C_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"', re.DOTALL)
 
 
+@lru_cache(maxsize=64)
 def _strip_c_comments(source: str) -> str:
     output = []
     index = 0
@@ -270,14 +272,45 @@ def _extract_c_anchor_bytes(
     source_anchor: str,
 ) -> bytes | None:
     source = _strip_c_comments(source)
+    if source_anchor not in source:
+        return None
     anchor = re.escape(source_anchor)
-    initializer = re.search(
+    pattern = re.compile(
         rf"(?:^|[;{{}}])\s*"
         rf"(?P<declaration>[^;{{}}]*\b{anchor}\b[^;{{}}]*?)"
         rf"=\s*(?P<body>.*?);",
-        source,
         flags=re.DOTALL | re.MULTILINE,
     )
+    # Jump directly to each word-bounded occurrence of source_anchor instead of
+    # scanning from every ';' / '{' / '}' across the whole C source file.
+    initializer = None
+    search_from = 0
+    anchor_len = len(source_anchor)
+    source_len = len(source)
+    while True:
+        pos = source.find(source_anchor, search_from)
+        if pos < 0:
+            break
+        before_ok = pos == 0 or not (source[pos - 1].isalnum() or source[pos - 1] == "_")
+        after_idx = pos + anchor_len
+        after_ok = after_idx >= source_len or not (
+            source[after_idx].isalnum() or source[after_idx] == "_"
+        )
+        if before_ok and after_ok:
+            stmt_end = source.find(";", after_idx)
+            if stmt_end < 0:
+                break
+            stmt_start = max(
+                source.rfind(";", 0, pos),
+                source.rfind("{", 0, pos),
+                source.rfind("}", 0, pos),
+            )
+            window_start = 0 if stmt_start < 0 else stmt_start
+            cand = pattern.search(source, window_start, stmt_end + 1)
+            if cand is not None:
+                initializer = cand
+                break
+        search_from = after_idx
     if initializer is not None:
         declaration = initializer.group("declaration")
         if re.search(r"\bextern\b", declaration):
