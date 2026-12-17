@@ -149,16 +149,29 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `outcome: "rejected"` comment (including a later `#discussion_r...` PR
 >   review comment after an earlier `#issuecomment-...` acceptance, or an
 >   unscoped owner rejection omitting `manual_criterion`) for `(case_id, commit)`
->   overrode an earlier acceptance, AND (iii) live PR metadata
+>   overrode an earlier acceptance, (iii) live PR metadata
 >   (`repos/.../pulls/{num}`) for both direct `/pull/` URLs and `/issues/` PR
 >   aliases satisfies `completion.open_pr_head_validation` (rejecting stale
 >   `open_pr_head_changed` evidence whenever an open PR's current
->   `head.sha != commit`). Non-owner comments, 404/nonexistent URLs, omitted
+>   `head.sha != commit`), AND (iv) complete `.github/manual-testing-handoff.json`
+>   target-set discovery and reconciliation for originating issue `#341`
+>   (originating issue `#341`, every linked open implementation PR with live
+>   `head.sha == commit` plus its own valid activation and owner-authored
+>   accepted completion comment and zero unaddressed rejections, and every
+>   labeled cleanup target holding `waiting-for-manual-testing` — even if closed
+>   or superseded — carrying its required typed completion comment per
+>   `completion.comment.required_per_cleanup_target`, while permitting
+>   issue-only completion when no linked open implementation PR exists per
+>   `queue.issue_only_when_no_open_implementation_pr`). Complete CommonMark
+>   blockquote paragraphs (including lazy continuation lines) and Markdown code
+>   constructs are excluded from both handoff-comment parsing and closing-keyword
+>   matching. Non-owner comments, 404/nonexistent URLs, omitted
 >   observed `evidence_url`, missing/mismatched `manual_criterion` /
 >   `manual_criteria` (`cross_criterion_replay`), incomplete activations or
 >   identical positive/control artifact identities, activation `case_id`/`commit`
 >   mismatches, incomparable same-second cross-stream latest activations,
->   renewed activations after acceptance, stale open-PR heads, and later owner
+>   renewed activations after acceptance, stale open-PR heads, missing/rejected
+>   linked open-PR or labeled-cleanup-target handoff comments, and later owner
 >   rejections all keep the hold active.
 > - **Linguistic QA Provenance (`#534`):** Full-corpus `TEST-I18N-LQA`
 >   (`1,003 × 3 = 3,009` localized strings across `en`, `ja`, `zh-Hans`;

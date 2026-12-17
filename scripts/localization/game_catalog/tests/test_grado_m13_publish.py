@@ -456,6 +456,17 @@ class GradoM13PublishTests(unittest.TestCase):
                 },
                 "error": None,
             },
+            "originating_issue": {
+                "number": 341,
+                "kind": "issue",
+                "state": "closed",
+                "has_waiting_label": False,
+                "issue_comments": [hw_act, hw_comp],
+                "error": None,
+            },
+            "linked_open_implementation_prs": [],
+            "labeled_cleanup_targets": [],
+            "target_discovery_error": None,
         }
 
     def _passing_dependent_issues_observation(self, master_sha: str, run_id: int) -> dict:
@@ -2806,6 +2817,8 @@ class GradoM13PublishTests(unittest.TestCase):
                     ]
                 if path == "repos/laqieer/fireemblem8-expansion/issues/341":
                     return {"number": 341, "state": "closed", "state_reason": "completed"}
+                if path == "repos/laqieer/fireemblem8-expansion/issues/341/timeline":
+                    return []
                 if path == "repos/laqieer/fireemblem8-expansion/issues/comments/987654321":
                     return {
                         "id": 987654321,
@@ -2932,6 +2945,8 @@ class GradoM13PublishTests(unittest.TestCase):
                     path, _, _ = endpoint.partition("?")
                     if path == "repos/laqieer/fireemblem8-expansion/issues/341":
                         return {"number": 341, "state": "closed", "state_reason": "completed"}
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341/timeline":
+                        return []
                     if path == "repos/laqieer/fireemblem8-expansion/issues/555":
                         return {
                             "number": 555,
@@ -3205,6 +3220,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
                 control_artifact_sha256="00112233445566778899ffeeddccbbaa00112233445566778899ffeeddccbbaa",
             )
+            mut["originating_issue"]["issue_comments"] = copy.deepcopy(
+                mut["physical_gba_hardware"]["issue_comments"]
+            )
             return mut
 
         res_retest_auto = self.verifier.validate_m13_completion_evidence(
@@ -3310,6 +3328,23 @@ class GradoM13PublishTests(unittest.TestCase):
                     path, _, _ = endpoint.partition("?")
                     if path == "repos/laqieer/fireemblem8-expansion/issues/341":
                         return {"number": 341, "state": "closed", "state_reason": "completed"}
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341/timeline":
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": 555,
+                                        "title": "Deliver M13 (#341)",
+                                        "body": "Closes #341.",
+                                        "repository_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion",
+                                        "pull_request": {
+                                            "url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/pulls/555",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
                     if path == "repos/laqieer/fireemblem8-expansion/issues/555":
                         return {
                             "number": 555,
@@ -4517,6 +4552,17 @@ class GradoM13PublishTests(unittest.TestCase):
                         },
                         "error": None,
                     },
+                    "originating_issue": {
+                        "number": 341,
+                        "kind": "issue",
+                        "state": "closed",
+                        "has_waiting_label": False,
+                        "issue_comments": [hw_act, hw_comp],
+                        "error": None,
+                    },
+                    "linked_open_implementation_prs": [],
+                    "labeled_cleanup_targets": [],
+                    "target_discovery_error": None,
                 }
 
             res_unrelated = self.verifier.validate_m13_completion_evidence(
@@ -5543,7 +5589,21 @@ class GradoM13PublishTests(unittest.TestCase):
                 "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
                 "error": None,
             }
-            return {"physical_gba_hardware": copy.deepcopy(shared), "human_visual_audio_ux": copy.deepcopy(shared)}
+            return {
+                "physical_gba_hardware": copy.deepcopy(shared),
+                "human_visual_audio_ux": copy.deepcopy(shared),
+                "originating_issue": {
+                    "number": 341,
+                    "kind": "issue",
+                    "state": "closed",
+                    "has_waiting_label": False,
+                    "issue_comments": copy.deepcopy([comb_act, comb_comp]),
+                    "error": None,
+                },
+                "linked_open_implementation_prs": [],
+                "labeled_cleanup_targets": [],
+                "target_discovery_error": None,
+            }
 
         res_comb = self.verifier.validate_m13_completion_evidence(
             post_replay,
@@ -5643,6 +5703,17 @@ class GradoM13PublishTests(unittest.TestCase):
                     "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
                     "error": None,
                 },
+                "originating_issue": {
+                    "number": 341,
+                    "kind": "issue",
+                    "state": "closed",
+                    "has_waiting_label": False,
+                    "issue_comments": copy.deepcopy(timeline),
+                    "error": None,
+                },
+                "linked_open_implementation_prs": [],
+                "labeled_cleanup_targets": [],
+                "target_discovery_error": None,
             }
 
         res_sep_ok = self.verifier.validate_m13_completion_evidence(
@@ -5895,6 +5966,799 @@ class GradoM13PublishTests(unittest.TestCase):
                 self.assertEqual(dep_errs, [], label)
                 self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
                 self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
+
+    def test_negative_control_19_lazy_blockquote_continuations_rejected_in_handoff_and_closing_keywords(self) -> None:
+        """Finding 4957945675: complete CommonMark blockquote paragraphs (including lazy
+        continuation lines without `>`) MUST be excluded in BOTH handoff-comment parsing and
+        closing-keyword stripping (candidate discovery AND live-body recheck), while genuine
+        unquoted text separated by a blank line or paragraph-interrupting block element passes."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+        repo_name = "laqieer/fireemblem8-expansion"
+        design_repo = self.verifier.DESIGN_REPO_NAME
+
+        # 19a. Lazy blockquote continuations in owner handoff completion comments MUST NOT parse
+        # as a valid acceptance (neither directly in _parse_handoff_comment_body nor end-to-end).
+        lazy_handoff_bodies = (
+            (
+                "plain_lazy_continuation",
+                (
+                    "> Previous result:\n"
+                    f"case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Quoted previous hardware run.\n"
+                    f"evidence_url: {ev_url}\n"
+                ),
+            ),
+            (
+                "bold_lazy_continuation",
+                (
+                    "> Previous result:\n"
+                    "**case_id:** `TC-GRADO-M13-001`\n"
+                    f"**commit:** `{master_sha}`\n"
+                    "**manual_criterion:** `physical_gba_hardware`\n"
+                    "**outcome:** `accepted`\n"
+                    "**actual_result:** Quoted previous hardware run.\n"
+                    f"**evidence_url:** {ev_url}\n"
+                ),
+            ),
+            (
+                "nested_gt_lazy_continuation",
+                (
+                    "> > Quoted from earlier thread:\n"
+                    f"case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Nested quote.\n"
+                    f"evidence_url: {ev_url}\n"
+                ),
+            ),
+            (
+                "blockquote_list_item_lazy_continuation",
+                (
+                    "> - Previous result:\n"
+                    f"case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Quoted bullet.\n"
+                    f"evidence_url: {ev_url}\n"
+                ),
+            ),
+            (
+                "indented_4_space_lazy_continuation",
+                (
+                    "> Previous result:\n"
+                    f"    case_id: TC-GRADO-M13-001\n"
+                    f"    commit: {master_sha}\n"
+                    "    manual_criterion: physical_gba_hardware\n"
+                    "    outcome: accepted\n"
+                    "    actual_result: Indented lazy continuation.\n"
+                    f"    evidence_url: {ev_url}\n"
+                ),
+            ),
+            (
+                "blockquote_followed_by_fence",
+                (
+                    "> Previous result:\n"
+                    "```text\n"
+                    f"case_id: TC-GRADO-M13-001\n"
+                    f"commit: {master_sha}\n"
+                    "manual_criterion: physical_gba_hardware\n"
+                    "outcome: accepted\n"
+                    "actual_result: Fenced after quote.\n"
+                    f"evidence_url: {ev_url}\n"
+                    "```\n"
+                ),
+            ),
+            (
+                "blockquote_fenced_json_spoof",
+                (
+                    "> ```json\n"
+                    + json.dumps(
+                        {
+                            "case_id": "TC-GRADO-M13-001",
+                            "commit": master_sha,
+                            "manual_criterion": "physical_gba_hardware",
+                            "outcome": "accepted",
+                            "actual_result": "Spoofed JSON fence starting inside blockquote.",
+                            "evidence_url": ev_url,
+                        }
+                    )
+                    + "\n```\n"
+                ),
+            ),
+        )
+        for label, lazy_body in lazy_handoff_bodies:
+            parsed, _ = self.verifier._parse_handoff_comment_body(lazy_body)
+            self.assertNotIn("outcome", parsed, (label, parsed))
+            self.assertNotIn("case_id", parsed, (label, parsed))
+
+            def _mut_lazy_hw(manual_obs: dict, _sha: str, b: str = lazy_body) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
+                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
+                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                return mut
+
+            res_lazy = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_lazy_hw}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_lazy["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_lazy["publish_ready_for_closure"], label)
+            self.assertFalse(res_lazy["manual_handoff_verified"], label)
+
+        # Positive control (manual handoff): blockquote separated by a BLANK line from a genuine
+        # owner acceptance STILL parses cleanly and completes!
+        good_after_quote_body = (
+            "> Previous result:\n"
+            "> outcome: rejected\n"
+            "\n"
+            f"case_id: TC-GRADO-M13-001\n"
+            f"commit: {master_sha}\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: accepted\n"
+            "actual_result: Retested on physical GBA SP + EverDrive Mini; epoch-256 SRAM persisted cleanly.\n"
+            f"evidence_url: {ev_url}\n"
+        )
+
+        def _mut_good_after_quote(manual_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["physical_gba_hardware"]["completion_comment"]["body"] = good_after_quote_body
+            mut["physical_gba_hardware"]["issue_comments"][1]["body"] = good_after_quote_body
+            mut["originating_issue"]["issue_comments"][1]["body"] = good_after_quote_body
+            return mut
+
+        res_good_quote = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_good_after_quote}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_good_quote["status"], "complete", res_good_quote)
+        self.assertTrue(res_good_quote["manual_handoff_verified"])
+
+        # 19b. Lazy blockquote continuations in merged PR bodies & owner Design closing comments
+        # MUST be rejected by BOTH delivery discovery (_select_dependent_issue_pr) AND live-body
+        # rechecking (_observe_dependent_issues)!
+        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": title,
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        },
+                    }
+                },
+            }
+
+        lazy_closing_bodies = (
+            ("basic_lazy_blockquote", "> Example:\nCloses #340"),
+            ("nested_lazy_blockquote", "> > Example:\nFixes #340"),
+            ("multiline_lazy_blockquote", "> Example:\nSome quoted line\nResolves #340"),
+            ("list_item_blockquote_lazy", "- > Example:\n  Closes #340"),
+            ("ordered_2_does_not_interrupt", "> Example:\n2. Closes #340"),
+            ("empty_dash_does_not_interrupt", "> Example:\n-\nCloses #340"),
+            ("indented_gt_lazy", "> Example:\n    > still quoted\nCloses #340"),
+            ("blockquote_then_fence", "> Example:\n~~~\nCloses #340\n~~~"),
+        )
+        for label, bad_body in lazy_closing_bodies:
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                [_xref(repo_name, 555, "docs: quote example", bad_body)],
+                issue_number=340,
+                issue_repo=repo_name,
+                expected_pr_repo=repo_name,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+        # Owner Design closing comment inside lazy blockquote continuation MUST also be rejected!
+        d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
+            [
+                _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
+                {
+                    "event": "commented",
+                    "user": {"login": "laqieer"},
+                    "body": f"> Quoted example:\nCompleted and merged in {design_repo}#9.",
+                },
+            ],
+            issue_number=317,
+            issue_repo=repo_name,
+            expected_pr_repo=design_repo,
+            hint_pr_number=None,
+            owner_login="laqieer",
+        )
+        self.assertIsNone(d_pr)
+        self.assertIsNone(d_rel)
+        self.assertIsNotNone(d_err)
+
+        # Positive controls: blockquote followed by a BLANK line (or blank `>` line / heading /
+        # thematic break) then genuine `Closes #340` MUST STILL PASS!
+        for label, good_body in (
+            ("blank_line_after_blockquote", "> Example:\n> quoted context\n\nCloses #340."),
+            ("empty_gt_line_ends_para", "> Example:\n>\nCloses #340."),
+            ("thematic_break_interrupts", "> Example:\n---\nCloses #340."),
+            ("heading_interrupts", "> Example:\n# Delivery\nCloses #340."),
+        ):
+            self.assertEqual(
+                self.verifier._select_dependent_issue_pr(
+                    [_xref(repo_name, 554, "feat(grado): M12", good_body)],
+                    issue_number=340,
+                    issue_repo=repo_name,
+                    expected_pr_repo=repo_name,
+                    hint_pr_number=None,
+                    owner_login="laqieer",
+                ),
+                (554, "pr_closing_keyword", None),
+                label,
+            )
+
+        # Live-body recheck in _observe_dependent_issues: reject `> Example:\nCloses #340` and
+        # accept `> Example:\n\nCloses #340.`!
+        with tempfile.TemporaryDirectory(prefix="grado-m13-bq-live-", dir=self.build_dir) as td_str:
+            root = pathlib.Path(td_str).resolve() / "repo"
+            root.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+
+            def _git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git("init", "-q", "-b", "master")
+            _git("config", "user.email", "m13-bq@example.invalid")
+            _git("config", "user.name", "M13 BQ")
+            _git("config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-qm", "master")
+            head_sha = _git("rev-parse", "HEAD")
+            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            repo_obj = wc.Repository(root, [root])
+
+            for label, live_pr_body, expect_accepted in (
+                ("live_lazy_blockquote_rejected", "> Example:\nCloses #340", False),
+                ("live_blank_line_after_blockquote_accepted", "> Example:\n\nCloses #340.", True),
+            ):
+                class _LiveBQLiveGitHub(wc.GitHub):
+                    def __init__(self, r: pathlib.Path, body_340: str):
+                        super().__init__(r)
+                        self._body_340 = body_340
+
+                    def graphql(self, _query: str, _variables: dict):
+                        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+
+                    def request(self, endpoint: str):
+                        path, _, _ = endpoint.partition("?")
+                        if path == f"repos/{repo_name}/actions/runs":
+                            return {
+                                "total_count": 1,
+                                "workflow_runs": [
+                                    {
+                                        "id": 7001, "run_number": 1, "run_attempt": 1,
+                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
+                                        "head_sha": head_sha, "status": "completed", "conclusion": "success",
+                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
+                                        "repository": {"full_name": repo_name},
+                                    }
+                                ],
+                            }
+                        d_prefix = f"repos/{design_repo}/pulls/"
+                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                            pnum = int(path.removeprefix(d_prefix))
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
+                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                                "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        i_prefix = f"repos/{repo_name}/pulls/"
+                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                            pnum = int(path.removeprefix(i_prefix))
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
+                                "title": f"PR #{pnum}",
+                                "body": self._body_340 if pnum == 1340 else f"Closes #{pnum - 1000}.",
+                                "merge_commit_sha": head_sha, "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        prefix = f"repos/{repo_name}/issues/"
+                        if path.startswith(prefix) and path.endswith("/timeline"):
+                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                                return [
+                                    {
+                                        "event": "commented", "user": {"login": "laqieer"},
+                                        "body": f"Completed and merged in {design_repo}#{num - 314}.",
+                                    }
+                                ]
+                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
+                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
+                    repo_obj, _LiveBQLiveGitHub(root, live_pr_body), head_sha
+                )
+                self.assertEqual(dep_errs, [], label)
+                if expect_accepted:
+                    self.assertIsNotNone(obs_deps["#340"]["delivery_pr"], label)
+                    self.assertIsNone(obs_deps["#340"]["delivery_error"], label)
+                else:
+                    self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
+                    self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
+
+    def test_negative_control_20_manual_handoff_complete_target_set_discovery_and_reconciliation(self) -> None:
+        """Finding 4957945716: _observe_manual_criteria and _evaluate_manual_handoff MUST discover
+        and reconcile the COMPLETE .github/manual-testing-handoff.json target set for originating
+        issue #341 (originating issue #341 + EVERY linked open implementation PR + EVERY labeled
+        cleanup target, even if closed/superseded) before clearing the aggregate manual hold."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post_issue_only = self._valid_post_merge_evidence()
+        master_sha = post_issue_only["master_commit"]
+        advanced_head_h2 = "fedcba9876543210fedcba9876543210fedcba98"
+        other_artifact_sha = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        # Point BOTH submitted manual criteria to originating issue #341 so any failure on a
+        # linked open PR (#555) or closed/superseded labeled cleanup PR (#556) MUST be caught by
+        # complete target-set discovery rather than by submitted completion URLs alone!
+        post_issue_only["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+        post_issue_only["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+
+        orig_act_raw = {
+            "id": 123456700,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
+            "user": {"login": "github-actions[bot]"},
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:05:00Z",
+        }
+        orig_comp_raw = {
+            "id": 123456789,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                outcome="accepted",
+                actual_result="Verified both physical GBA SP hardware and visual/audio/UX on #341.",
+            ),
+            "created_at": "2026-06-01T00:15:00Z",
+        }
+        pr555_act_raw = {
+            "id": 555001,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555001",
+            "user": {"login": "github-actions[bot]"},
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+        pr555_comp_raw = {
+            "id": 555002,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555002",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                outcome="accepted",
+                actual_result="Verified both physical GBA SP hardware and visual/audio/UX on PR #555.",
+            ),
+            "created_at": "2026-06-01T00:16:00Z",
+        }
+        pr555_rej_issue_raw = {
+            "id": 555003,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555003",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                outcome="rejected",
+                actual_result="Owner rejected PR #555 due to BGM loop click.",
+                evidence_url=None,
+            ),
+            "created_at": "2026-06-01T00:25:00Z",
+        }
+        pr555_rej_review_raw = {
+            "id": 555009,
+            "pull_request_url": f"https://api.github.com/repos/{repo_name}/pulls/555",
+            "html_url": f"https://github.com/{repo_name}/pull/555#discussion_r555009",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="rejected",
+                actual_result="Owner rejected PR #555 in inline review after hardware glitch.",
+                evidence_url=None,
+            ),
+            "created_at": "2026-06-01T00:26:00Z",
+        }
+        pr556_comp_raw = {
+            "id": 556002,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/556",
+            "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556002",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                outcome="accepted",
+                actual_result="Superseded PR #556 cleanup recorded after acceptance on final commit.",
+            ),
+            "created_at": "2026-06-01T00:18:00Z",
+        }
+
+        class _TargetSetGitHub(wc.GitHub):
+            def __init__(
+                self,
+                *,
+                timeline_341: list[dict],
+                prs: dict[int, dict],
+                pr_issue_comments: dict[int, list[dict]],
+                pr_review_comments: dict[int, list[dict]],
+            ):
+                super().__init__(REPO_ROOT)
+                self._timeline_341 = timeline_341
+                self._prs = prs
+                self._pr_ic = pr_issue_comments
+                self._pr_rc = pr_review_comments
+                self.seen: list[str] = []
+
+            def request(self, endpoint: str):
+                self.seen.append(endpoint)
+                path, _, _ = endpoint.partition("?")
+                if path == f"repos/{repo_name}/issues/341":
+                    return {"number": 341, "state": "open", "labels": [{"name": "waiting-for-manual-testing"}]}
+                if path == f"repos/{repo_name}/issues/341/timeline":
+                    return copy.deepcopy(self._timeline_341)
+                if path == f"repos/{repo_name}/issues/comments/123456789":
+                    return copy.deepcopy(orig_comp_raw)
+                if path == f"repos/{repo_name}/issues/341/comments":
+                    return [copy.deepcopy(orig_act_raw), copy.deepcopy(orig_comp_raw)]
+                p_pref = f"repos/{repo_name}/pulls/"
+                if path.startswith(p_pref):
+                    rest = path.removeprefix(p_pref)
+                    if rest.endswith("/comments"):
+                        pnum = int(rest.removesuffix("/comments"))
+                        return copy.deepcopy(self._pr_rc.get(pnum, []))
+                    if rest.isdigit():
+                        pnum = int(rest)
+                        return copy.deepcopy(self._prs[pnum])
+                i_pref = f"repos/{repo_name}/issues/"
+                if path.startswith(i_pref) and path.endswith("/comments"):
+                    pnum = int(path.removeprefix(i_pref).removesuffix("/comments"))
+                    return copy.deepcopy(self._pr_ic.get(pnum, []))
+                raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+        def _tl_xref(pnum: int, body: str, title: str = "Grado M13") -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pnum,
+                        "title": title,
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                        "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/{pnum}"},
+                    }
+                },
+            }
+
+        # 20a. Negative control: Acceptance on #341 while linked open implementation PR #555 has a
+        # changed head H2 != master_commit MUST keep the aggregate manual hold active (even when
+        # PR #555 itself has valid activation + acceptance comments for master_commit!).
+        api_head_changed = _TargetSetGitHub(
+            timeline_341=[_tl_xref(555, "Closes #341.")],
+            prs={
+                555: {
+                    "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
+                    "body": "Closes #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                }
+            },
+            pr_issue_comments={555: [pr555_act_raw, pr555_comp_raw]},
+            pr_review_comments={555: []},
+        )
+        obs_head_changed = self.verifier._observe_manual_criteria(
+            api_head_changed, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        self.assertEqual([p["number"] for p in obs_head_changed["linked_open_implementation_prs"]], [555])
+        res_head_changed = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_head_changed}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_head_changed["status"], "pending_manual_handoff")
+        self.assertFalse(res_head_changed["publish_ready_for_closure"])
+        self.assertFalse(res_head_changed["manual_handoff_verified"])
+        self.assertTrue(
+            any("open_pr_head_changed" in b and "#555" in b for b in res_head_changed["manual_handoff"]["blockers"]),
+            res_head_changed["manual_handoff"]["blockers"],
+        )
+
+        # 20b. Negative controls: Acceptance on #341 while linked open implementation PR #555 at
+        # head == master_commit has:
+        #   - owner outcome: rejected in issue comment stream
+        #   - owner outcome: rejected in PR review comment stream (#discussion_r...)
+        #   - missing completion comment (activation only)
+        #   - missing activation comment (completion only)
+        #   - activation with mismatched positive_artifact_sha256
+        bad_act_555 = copy.deepcopy(pr555_act_raw)
+        bad_act_555["body"] = self._format_activation_comment(
+            case_id="TC-GRADO-M13-001",
+            commit=master_sha,
+            manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+            positive_artifact_sha256=other_artifact_sha,
+        )
+        for label, ic_555, rc_555, expected_substr in (
+            ("open_pr_issue_comment_rejected", [pr555_act_raw, pr555_comp_raw, pr555_rej_issue_raw], [], "rejected"),
+            ("open_pr_review_comment_rejected", [pr555_act_raw, pr555_comp_raw], [pr555_rej_review_raw], "rejected"),
+            ("open_pr_missing_completion", [pr555_act_raw], [], "missing valid owner-authored accepted completion"),
+            ("open_pr_missing_activation", [pr555_comp_raw], [], "missing valid activation"),
+            ("open_pr_mismatched_artifact_sha", [bad_act_555, pr555_comp_raw], [], "positive_artifact_sha256_mismatch"),
+        ):
+            api_bad_open = _TargetSetGitHub(
+                timeline_341=[_tl_xref(555, "Closes #341.")],
+                prs={
+                    555: {
+                        "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
+                        "body": "Closes #341.", "head": {"sha": master_sha},
+                        "labels": [{"name": "waiting-for-manual-testing"}],
+                    }
+                },
+                pr_issue_comments={555: ic_555},
+                pr_review_comments={555: rc_555},
+            )
+            obs_bad_open = self.verifier._observe_manual_criteria(
+                api_bad_open, repo_name, post_issue_only["manual_testing_boundary"]
+            )
+            res_bad_open = self.verifier.validate_m13_completion_evidence(
+                post_issue_only,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_bad_open}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_bad_open["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_bad_open["publish_ready_for_closure"], label)
+            self.assertFalse(res_bad_open["manual_handoff_verified"], label)
+            self.assertTrue(
+                any(expected_substr in b for b in res_bad_open["manual_handoff"]["blockers"]),
+                (label, res_bad_open["manual_handoff"]["blockers"]),
+            )
+
+        # 20c. Negative & positive control: Acceptance on #341 while a CLOSED/SUPERSEDED labeled
+        # cleanup PR #556 (holding waiting-for-manual-testing) lacks its required typed completion
+        # comment MUST keep the hold active; adding its owner-authored accepted completion comment
+        # clears cleanly!
+        api_cleanup_missing = _TargetSetGitHub(
+            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            prs={
+                556: {
+                    "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
+                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                }
+            },
+            pr_issue_comments={556: []},
+            pr_review_comments={556: []},
+        )
+        obs_cleanup_missing = self.verifier._observe_manual_criteria(
+            api_cleanup_missing, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        self.assertEqual(obs_cleanup_missing["linked_open_implementation_prs"], [])
+        self.assertEqual([c["number"] for c in obs_cleanup_missing["labeled_cleanup_targets"]], [556])
+        res_cleanup_missing = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_cleanup_missing}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_cleanup_missing["status"], "pending_manual_handoff")
+        self.assertFalse(res_cleanup_missing["publish_ready_for_closure"])
+        self.assertFalse(res_cleanup_missing["manual_handoff_verified"])
+        self.assertTrue(
+            any("required_per_cleanup_target" in b and "#556" in b for b in res_cleanup_missing["manual_handoff"]["blockers"]),
+            res_cleanup_missing["manual_handoff"]["blockers"],
+        )
+
+        api_cleanup_ok = _TargetSetGitHub(
+            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            prs={
+                556: {
+                    "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
+                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                }
+            },
+            pr_issue_comments={556: [pr556_comp_raw]},
+            pr_review_comments={556: []},
+        )
+        obs_cleanup_ok = self.verifier._observe_manual_criteria(
+            api_cleanup_ok, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        res_cleanup_ok = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_cleanup_ok}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_cleanup_ok["status"], "complete", res_cleanup_ok)
+        self.assertTrue(res_cleanup_ok["manual_handoff_verified"])
+        self.assertTrue(res_cleanup_ok["manual_handoff"]["targets"]["verified"])
+
+        # 20d. Positive multi-target control: BOTH #341 AND linked open implementation PR #555 at
+        # head == master_commit have valid activation + acceptance, alongside an unrelated open PR
+        # #559 ('Depends on #341', unlabeled) and a closed unlabeled historical PR #550 -> completes!
+        api_multi_ok = _TargetSetGitHub(
+            timeline_341=[
+                _tl_xref(555, "Closes #341."),
+                _tl_xref(559, "Depends on #341.", title="Unrelated downstream PR"),
+                _tl_xref(550, "Closes #341.", title="Old closed unlabeled PR"),
+            ],
+            prs={
+                555: {
+                    "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
+                    "body": "Closes #341.", "head": {"sha": master_sha},
+                    "labels": [{"name": "waiting-for-manual-testing"}],
+                },
+                559: {
+                    "number": 559, "state": "open", "merged": False, "title": "Unrelated downstream PR",
+                    "body": "Depends on #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [],
+                },
+                550: {
+                    "number": 550, "state": "closed", "merged": False, "title": "Old closed unlabeled PR",
+                    "body": "Closes #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [],
+                },
+            },
+            pr_issue_comments={555: [pr555_act_raw, pr555_comp_raw]},
+            pr_review_comments={555: []},
+        )
+        obs_multi_ok = self.verifier._observe_manual_criteria(
+            api_multi_ok, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        self.assertEqual([p["number"] for p in obs_multi_ok["linked_open_implementation_prs"]], [555])
+        self.assertEqual([c["number"] for c in obs_multi_ok["labeled_cleanup_targets"]], [555])
+        res_multi_ok = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_multi_ok}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_multi_ok["status"], "complete", res_multi_ok)
+        self.assertTrue(res_multi_ok["publish_ready_for_closure"])
+        self.assertTrue(res_multi_ok["manual_handoff_verified"])
+        self.assertTrue(res_multi_ok["manual_handoff"]["targets"]["verified"])
+
+        # 20e. Positive issue-only control (queue.issue_only_when_no_open_implementation_pr: true):
+        # with linked_open_implementation_prs == [] and labeled_cleanup_targets == [], #341 alone suffices!
+        api_issue_only = _TargetSetGitHub(
+            timeline_341=[], prs={}, pr_issue_comments={}, pr_review_comments={},
+        )
+        obs_issue_only = self.verifier._observe_manual_criteria(
+            api_issue_only, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        self.assertEqual(obs_issue_only["linked_open_implementation_prs"], [])
+        self.assertEqual(obs_issue_only["labeled_cleanup_targets"], [])
+        res_issue_only = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_issue_only}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_issue_only["status"], "complete", res_issue_only)
+        self.assertTrue(res_issue_only["manual_handoff_verified"])
+
+        # 20f. Fail-closed check: omitting originating_issue, linked_open_implementation_prs, or
+        # labeled_cleanup_targets from manual_handoff_observations MUST keep the hold active!
+        for omitted_key in ("originating_issue", "linked_open_implementation_prs", "labeled_cleanup_targets"):
+            def _omit_target_key(manual_obs: dict, _sha: str, k: str = omitted_key) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                del mut[k]
+                return mut
+
+            res_omitted = self.verifier.validate_m13_completion_evidence(
+                post_issue_only,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _omit_target_key}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_omitted["status"], "pending_manual_handoff", omitted_key)
+            self.assertFalse(res_omitted["manual_handoff_verified"], omitted_key)
+
+        # 20g. Injectable linked_open_pr_discoverer & labeled_cleanup_target_discoverer hooks:
+        # even when issues/341/timeline is empty, injected targets are inspected and enforced!
+        api_injected = _TargetSetGitHub(
+            timeline_341=[],
+            prs={
+                558: {
+                    "number": 558, "state": "open", "merged": False, "title": "Injected open PR",
+                    "body": "Work in progress", "head": {"sha": advanced_head_h2}, "labels": [],
+                }
+            },
+            pr_issue_comments={558: []},
+            pr_review_comments={558: []},
+        )
+        obs_injected = self.verifier._observe_manual_criteria(
+            api_injected,
+            repo_name,
+            post_issue_only["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda _api, _repo, _inum: [558],
+        )
+        self.assertEqual([p["number"] for p in obs_injected["linked_open_implementation_prs"]], [558])
+        res_injected = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_injected}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_injected["status"], "pending_manual_handoff")
+        self.assertFalse(res_injected["manual_handoff_verified"])
+        self.assertTrue(any("open_pr_head_changed" in b and "#558" in b for b in res_injected["manual_handoff"]["blockers"]))
 
 
 if __name__ == "__main__":

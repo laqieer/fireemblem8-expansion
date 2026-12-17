@@ -45,6 +45,7 @@ from scripts.release_rehearsal import source_guard
 from scripts.workflow_pilot import worktree_cleanup
 
 M13_ISSUE = "#341"
+M13_ISSUE_NUMBER = int(M13_ISSUE.lstrip("#"))
 M13_CASE_ID = "TC-GRADO-M13-001"
 M13_FEATURE_ID = "grado-m13-publish"
 M13_DOC_REL = Path("examples/restoration-of-grado/m13/README.md")
@@ -210,7 +211,6 @@ _GITHUB_COMMENT_URL_RE = re.compile(
 _COMMENT_KV_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__|`)?([a-z][a-z0-9_]*)(?::(?:\*\*|__|`)?|(?:\*\*|__|`)?\s*[:=])\s*(.+?)\s*$")
 _STEPS_HEADER_RE = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+)?(?:\*\*|__|`)?steps(?::(?:\*\*|__|`)?|(?:\*\*|__|`)?\s*[:=])\s*(.*?)\s*$")
 _NUMBERED_STEP_RE = re.compile(r"^\s*([1-9][0-9]*)\.\s+(.+?)\s*$")
-_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
 _HANDOFF_COMMENT_KEYS = frozenset({
     "case_id", "commit", "outcome", "actual_result", "evidence_url", "merge_hold",
     "closure_hold", "mention", "positive_artifact_path", "positive_artifact_sha256",
@@ -221,6 +221,19 @@ _REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
 _BT_FENCE_OPEN_RE = re.compile(r"^(`{3,})([^`]*)$")
 _TILDE_FENCE_OPEN_RE = re.compile(r"^(~{3,})(.*)$")
 _LIST_ITEM_PREFIX_RE = re.compile(r"^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|$)")
+_THEMATIC_BREAK_RE = re.compile(r"^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
+_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
+_SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
+_LIST_INTERRUPT_RE = re.compile(r"^(?:[-*+]|1[.)])[ \t]+\S")
+_HTML_BLOCK_INTERRUPT_RE = re.compile(
+    r"^(?:<(?:pre|script|style|textarea)(?:[ \t>]|$)|<!--|<\?|<!\[CDATA\[|<![A-Za-z]|"
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|"
+    r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|"
+    r"h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|"
+    r"optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|"
+    r"track|ul)(?:[ \t/>]|$))",
+    re.IGNORECASE,
+)
 
 
 class M13VerificationError(RuntimeError):
@@ -1033,18 +1046,33 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
         open_pr_val = raw["completion"].get("open_pr_head_validation")
         if not isinstance(open_pr_val, Mapping) or open_pr_val.get("must_equal_activation_commit") is not True or open_pr_val.get("changed_head_requires_fresh_handoff") is not True:
             raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required completion.open_pr_head_validation contract")
+        queue = raw.get("queue")
+        if not isinstance(queue, Mapping):
+            raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required queue contract")
         contract = {
             "schema": raw["schema"], "waiting_label": act["label"], "owner_login": act["assignee"].strip(),
+            "activation_targets": tuple(act.get("targets") or ()),
+            "activation_required_per_target": act["comment"].get("required_per_target") is True,
             "activation_mention": act["comment"]["mention"].strip(), "activation_fields": dict(act["comment"]["fields"]),
-            "completion_fields": dict(comp["fields"]), "bind_to_activation_fields": tuple(comp["bind_to_activation_fields"]),
+            "completion_fields": dict(comp["fields"]),
+            "completion_required_per_cleanup_target": comp.get("required_per_cleanup_target") is True,
+            "bind_to_activation_fields": tuple(comp["bind_to_activation_fields"]),
             "accepted_shapes": tuple(comp["fields"]["evidence_url"]["accepted_shapes"]),
             "allowed_outcomes": frozenset(comp["fields"]["outcome"]["enum"]), "accepted_outcome": comp["cleanup_allowed_outcome"],
             "open_pr_head_validation": dict(open_pr_val),
+            "remove_label_from": tuple(raw["completion"].get("remove_label_from") or ()),
+            "issue_only_when_no_open_implementation_pr": queue.get("issue_only_when_no_open_implementation_pr") is True,
+            "require_every_linked_open_implementation_pr": queue.get("require_every_linked_open_implementation_pr") is True,
+            "exclude_closed_implementation_prs": queue.get("exclude_closed_implementation_prs") is True,
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
         raise M13VerificationError(f"malformed {MANUAL_HANDOFF_CONTRACT_REL}: {err}") from err
     if not contract["owner_login"] or not contract["activation_mention"] or not {"case_id", "commit"}.issubset(contract["bind_to_activation_fields"]):
         raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required owner/mention/binding fields")
+    if not {"originating_issue", "each_open_implementation_pr"}.issubset(contract["activation_targets"]):
+        raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required activation.targets")
+    if not contract["activation_required_per_target"] or not contract["completion_required_per_cleanup_target"] or not contract["require_every_linked_open_implementation_pr"]:
+        raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required per-target/open-PR/cleanup contract flags")
     if unknown := [s for s in contract["accepted_shapes"] if s not in GITHUB_EVIDENCE_URL_PATTERNS]:
         raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} declares unsupported shapes: {unknown}")
     return contract
@@ -1216,8 +1244,243 @@ def _normalize_comment_field(key: str, raw_val: Any) -> Any:
     return _strip_md_scalar(raw_val) if isinstance(raw_val, str) else raw_val
 
 
+def _line_interrupts_paragraph(indent: int, rest: str) -> bool:
+    """Return True iff a line at (indent, rest) interrupts a CommonMark paragraph."""
+    if not rest:
+        return True
+    if indent > 3:
+        return False
+    return (
+        rest.startswith(">")
+        or _THEMATIC_BREAK_RE.match(rest) is not None
+        or _ATX_HEADING_RE.match(rest) is not None
+        or _BT_FENCE_OPEN_RE.match(rest) is not None
+        or _TILDE_FENCE_OPEN_RE.match(rest) is not None
+        or _LIST_INTERRUPT_RE.match(rest) is not None
+        or _HTML_BLOCK_INTERRUPT_RE.match(rest) is not None
+    )
+
+
+def _strip_blockquote_prefix(line: str) -> tuple[bool, str]:
+    """Strip an optional <=3-space-indented '>' marker and optional single following space
+    (expanding a following tab to 4-column stops per CommonMark §2.2/§5.1)."""
+    indent, idx = _leading_indent_columns(line)
+    if indent > 3 or idx >= len(line) or line[idx] != ">":
+        return False, line
+    col = indent + 1
+    nxt = idx + 1
+    if nxt < len(line):
+        if line[nxt] == " ":
+            return True, line[nxt + 1 :]
+        if line[nxt] == "\t":
+            rem = (4 - (col % 4)) - 1
+            return True, (" " * rem) + line[nxt + 1 :]
+    return True, line[nxt:]
+
+
+def _advance_blockquote_state(
+    inner: str,
+    *,
+    was_in_para: bool,
+    bq_fence_char: str | None,
+    bq_fence_len: int,
+) -> tuple[bool, str | None, int]:
+    """Inspect the text after the outermost '>' of a blockquote line (unwrapping nested '>' and
+    list-item prefixes) and return (in_blockquote_para, bq_fence_char, bq_fence_len)."""
+    cur = inner
+    while True:
+        stripped, nxt = _strip_blockquote_prefix(cur)
+        if not stripped:
+            break
+        cur = nxt
+
+    in_indent, in_idx = _leading_indent_columns(cur)
+    in_rest = cur[in_idx:]
+
+    if bq_fence_char is not None:
+        if (
+            in_indent <= 3
+            and in_rest.startswith(bq_fence_char * bq_fence_len)
+            and not in_rest.lstrip(bq_fence_char).strip(" \t")
+        ):
+            return False, None, 0
+        return False, bq_fence_char, bq_fence_len
+
+    if not in_rest:
+        return False, None, 0
+    if in_indent <= 3 and _THEMATIC_BREAK_RE.match(in_rest) is not None:
+        return False, None, 0
+
+    while in_indent <= 3 and (m_list := _LIST_ITEM_PREFIX_RE.match(in_rest)) is not None:
+        cur = in_rest[len(m_list.group(0)) :]
+        while True:
+            stripped, nxt = _strip_blockquote_prefix(cur)
+            if not stripped:
+                break
+            cur = nxt
+        in_indent, in_idx = _leading_indent_columns(cur)
+        in_rest = cur[in_idx:]
+        if in_indent <= 3 and _THEMATIC_BREAK_RE.match(in_rest) is not None:
+            return False, None, 0
+
+    if not in_rest:
+        return False, None, 0
+    if in_indent <= 3:
+        if (m_bt := _BT_FENCE_OPEN_RE.match(in_rest)) is not None:
+            return False, "`", len(m_bt.group(1))
+        if (m_ti := _TILDE_FENCE_OPEN_RE.match(in_rest)) is not None:
+            return False, "~", len(m_ti.group(1))
+        if (
+            _THEMATIC_BREAK_RE.match(in_rest) is not None
+            or _ATX_HEADING_RE.match(in_rest) is not None
+            or _HTML_BLOCK_INTERRUPT_RE.match(in_rest) is not None
+            or (was_in_para and _SETEXT_UNDERLINE_RE.match(in_rest) is not None)
+        ):
+            return False, None, 0
+        return True, None, 0
+    return was_in_para, None, 0
+
+
+def _scan_markdown_outside_quotes_and_fences(
+    text: str, *, strip_indented_code: bool
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Shared CommonMark block scanner excluding complete blockquote paragraphs (both `>` lines
+    and lazy continuation lines), fenced code blocks (3+ backtick or tilde fences, top-level or
+    inside list items), and optionally indented code blocks (4+ spaces / leading tab on non-list
+    lines). Returns (events, top_level_fenced_blocks) where events are ('line', raw_line),
+    ('blank', ''), or ('skipped', '')."""
+    events: list[tuple[str, str]] = []
+    fenced_blocks: list[tuple[str, str]] = []
+    fence_char: str | None = None
+    fence_len = 0
+    fence_max_close_indent = 3
+    fence_info = ""
+    fence_top_level = False
+    fence_lines: list[str] = []
+    in_blockquote_para = False
+    bq_fence_char: str | None = None
+    bq_fence_len = 0
+    in_list = False
+    list_content_indent = 0
+
+    for raw_line in text.splitlines():
+        indent, first_non_ws = _leading_indent_columns(raw_line)
+        rest = raw_line[first_non_ws:]
+
+        if fence_char is not None:
+            if (
+                indent <= fence_max_close_indent
+                and rest.startswith(fence_char * fence_len)
+                and not rest.lstrip(fence_char).strip(" \t")
+            ):
+                if fence_top_level:
+                    fenced_blocks.append((fence_info, "\n".join(fence_lines)))
+                fence_char, fence_len, fence_max_close_indent = None, 0, 3
+                fence_info, fence_top_level, fence_lines = "", False, []
+            elif fence_top_level:
+                fence_lines.append(raw_line)
+            continue
+
+        if not rest:
+            in_blockquote_para = False
+            bq_fence_char, bq_fence_len = None, 0
+            events.append(("blank", ""))
+            continue
+
+        if indent <= 3 and rest.startswith(">"):
+            in_list = False
+            _, inner = _strip_blockquote_prefix(raw_line)
+            in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
+                inner,
+                was_in_para=in_blockquote_para,
+                bq_fence_char=bq_fence_char,
+                bq_fence_len=bq_fence_len,
+            )
+            events.append(("skipped", ""))
+            continue
+
+        bq_fence_char, bq_fence_len = None, 0
+        if in_blockquote_para:
+            if not _line_interrupts_paragraph(indent, rest):
+                events.append(("skipped", ""))
+                continue
+            in_blockquote_para = False
+
+        if indent <= 3:
+            if (m_bt := _BT_FENCE_OPEN_RE.match(rest)) is not None:
+                in_list = False
+                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), 3
+                fence_info, fence_top_level, fence_lines = m_bt.group(2).strip(), True, []
+                events.append(("skipped", ""))
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(rest)) is not None:
+                in_list = False
+                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), 3
+                fence_info, fence_top_level, fence_lines = m_ti.group(2).strip(), True, []
+                events.append(("skipped", ""))
+                continue
+
+        m_list = _LIST_ITEM_PREFIX_RE.match(rest)
+        if indent >= 4:
+            if in_list and m_list is not None and indent < list_content_indent + 4:
+                list_content_indent = indent + len(m_list.group(0))
+                after_list = rest[len(m_list.group(0)) :]
+                if after_list.startswith(">"):
+                    _, inner = _strip_blockquote_prefix(after_list)
+                    in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
+                        inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
+                    )
+                    events.append(("skipped", ""))
+                    continue
+                if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
+                    fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
+                    fence_info, fence_top_level, fence_lines = "", False, []
+                    events.append(("skipped", ""))
+                    continue
+                if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
+                    fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
+                    fence_info, fence_top_level, fence_lines = "", False, []
+                    events.append(("skipped", ""))
+                    continue
+                events.append(("line", raw_line))
+                continue
+            if strip_indented_code:
+                events.append(("skipped", ""))
+                continue
+            events.append(("line", raw_line))
+            continue
+
+        if m_list is not None:
+            in_list = True
+            list_content_indent = indent + len(m_list.group(0))
+            after_list = rest[len(m_list.group(0)) :]
+            if after_list.startswith(">"):
+                _, inner = _strip_blockquote_prefix(after_list)
+                in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
+                    inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
+                )
+                events.append(("skipped", ""))
+                continue
+            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
+                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
+                fence_info, fence_top_level, fence_lines = "", False, []
+                events.append(("skipped", ""))
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
+                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
+                fence_info, fence_top_level, fence_lines = "", False, []
+                events.append(("skipped", ""))
+                continue
+        else:
+            in_list = False
+        events.append(("line", raw_line))
+
+    return events, fenced_blocks
+
+
 def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tuple[dict[str, Any], list[str]]:
-    """Parse raw JSON, fenced JSON, or Markdown key:value + numbered `steps:` while ignoring blockquotes."""
+    """Parse raw JSON, top-level fenced JSON, or Markdown key:value + numbered `steps:` while
+    excluding complete CommonMark blockquote paragraphs (including lazy continuations) and code fences."""
     if not isinstance(body, str) or not body.strip():
         return {}, ["comment body is empty"]
 
@@ -1246,12 +1509,12 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
     stripped = body.strip()
     if stripped.startswith("{") and stripped.endswith("}"):
         _ingest_json(stripped)
-    for m_json in _FENCED_JSON_RE.finditer(body):
-        if (blk := m_json.group(1).strip()).startswith("{") and blk.endswith("}"):
+
+    events, fenced_blocks = _scan_markdown_outside_quotes_and_fences(body, strip_indented_code=True)
+    for info, blk_raw in fenced_blocks:
+        if info.lower() in ("", "json") and (blk := blk_raw.strip()).startswith("{") and blk.endswith("}"):
             _ingest_json(blk)
 
-    fence_char: str | None = None
-    fence_len = 0
     collecting_steps = False
     collected_steps: list[str] = []
     expected_num = 1
@@ -1263,30 +1526,16 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             _record("steps", list(collected_steps))
         collecting_steps, collected_steps, expected_num = False, [], 1
 
-    for raw_line in body.splitlines():
-        indent, first_non_ws = _leading_indent_columns(raw_line)
-        l_strip = raw_line[first_non_ws:]
-        if fence_char is not None:
-            if indent <= 3 and l_strip.startswith(fence_char * fence_len) and not l_strip.lstrip(fence_char).strip(" \t"):
-                fence_char, fence_len = None, 0
+    for ev_kind, raw_line in events:
+        if ev_kind == "skipped":
+            _flush_steps()
             continue
-        if indent <= 3:
-            if (m_bt := _BT_FENCE_OPEN_RE.match(l_strip)) is not None:
+        if ev_kind == "blank":
+            if collecting_steps and collected_steps:
                 _flush_steps()
-                fence_char, fence_len = "`", len(m_bt.group(1))
-                continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(l_strip)) is not None:
-                _flush_steps()
-                fence_char, fence_len = "~", len(m_ti.group(1))
-                continue
-            if l_strip.startswith(">"):
-                continue
+            continue
         non_quote_lines.append(raw_line)
         if collecting_steps:
-            if not l_strip:
-                if collected_steps:
-                    _flush_steps()
-                continue
             if (m_step := _NUMBERED_STEP_RE.match(raw_line)) is not None:
                 step_num = int(m_step.group(1))
                 if step_num != expected_num:
@@ -1886,6 +2135,241 @@ def _evaluate_observed_criterion(
     )
 
 
+def _has_label(labels: Any, label_name: str) -> bool:
+    if not isinstance(labels, list):
+        return False
+    for lb in labels:
+        if isinstance(lb, Mapping) and lb.get("name") == label_name:
+            return True
+        if isinstance(lb, str) and lb == label_name:
+            return True
+    return False
+
+
+def _reconcile_handoff_target(
+    target_obs: Any,
+    *,
+    role: str,
+    master_commit: str | None,
+    contract: Mapping[str, Any],
+    expected_case_id: str,
+    expected_positive_artifact_sha256: str | None,
+    expected_issue_number: int | None = None,
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Reconcile one discovered .github/manual-testing-handoff.json target (originating issue,
+    linked open implementation PR, or labeled cleanup target) across its full chronological
+    comment timeline and applicable current PR head."""
+    tl_blockers: list[str] = []
+    art_blockers: list[str] = []
+    if not isinstance(target_obs, Mapping):
+        msg = f"{role}: missing or malformed target observation"
+        return {"role": role, "verified": False, "blockers": [msg]}, [msg], []
+
+    t_num = target_obs.get("number")
+    t_kind = target_obs.get("kind")
+    t_state = str(target_obs.get("state") or "").strip().lower()
+    t_head = target_obs.get("head_sha")
+    t_label = f"{'PR' if t_kind == 'pr' else 'issue'} #{t_num}"
+
+    if not _is_strict_int(t_num) or t_num <= 0:
+        tl_blockers.append(f"{role}: missing valid target number {t_num!r}")
+    elif expected_issue_number is not None and t_num != expected_issue_number:
+        tl_blockers.append(f"{role}: target number #{t_num} != expected #{expected_issue_number}")
+
+    if role == "originating_issue" and t_kind != "issue":
+        tl_blockers.append(f"{role}: expected kind='issue', got {t_kind!r}")
+    elif role == "linked_open_implementation_pr" and t_kind != "pr":
+        tl_blockers.append(f"{role}: expected kind='pr', got {t_kind!r}")
+    elif role == "labeled_cleanup_target" and t_kind not in ("pr", "issue"):
+        tl_blockers.append(f"{role}: expected kind in ('pr', 'issue'), got {t_kind!r}")
+
+    if isinstance(target_obs.get("error"), str) and target_obs["error"].strip():
+        tl_blockers.append(f"{role} {t_label}: {target_obs['error'].strip()}")
+        return {
+            "role": role, "number": t_num, "kind": t_kind, "state": t_state or None,
+            "head_sha": t_head, "has_waiting_label": bool(target_obs.get("has_waiting_label")),
+            "verified": False, "criteria": {}, "blockers": list(tl_blockers),
+        }, tl_blockers, art_blockers
+
+    comments = target_obs.get("issue_comments")
+    if not isinstance(comments, list):
+        tl_blockers.append(f"{role} {t_label}: missing chronological comment timeline")
+        return {
+            "role": role, "number": t_num, "kind": t_kind, "state": t_state or None,
+            "head_sha": t_head, "has_waiting_label": bool(target_obs.get("has_waiting_label")),
+            "verified": False, "criteria": {}, "blockers": list(tl_blockers),
+        }, tl_blockers, art_blockers
+
+    if master_commit is None:
+        tl_blockers.append(f"{role} {t_label}: master_commit is not yet established")
+        return {
+            "role": role, "number": t_num, "kind": t_kind, "state": t_state or None,
+            "head_sha": t_head, "has_waiting_label": bool(target_obs.get("has_waiting_label")),
+            "verified": False, "criteria": {}, "blockers": list(tl_blockers),
+        }, tl_blockers, art_blockers
+
+    is_open_pr = (t_kind == "pr") and (role == "linked_open_implementation_pr" or t_state == "open")
+    if role == "linked_open_implementation_pr" and t_state != "open":
+        tl_blockers.append(f"{role} {t_label}: expected open PR state, got {target_obs.get('state')!r}")
+    if is_open_pr:
+        if not _is_valid_commit_str(t_head):
+            tl_blockers.append(f"open_pr_head_changed: {role} {t_label} missing valid current head_sha")
+        elif t_head != master_commit:
+            tl_blockers.append(
+                f"open_pr_head_changed: {role} {t_label} current head_sha={t_head!r} != "
+                f"handoff commit {master_commit!r}; fresh handoff required after head change"
+            )
+
+    by_ident: dict[tuple[str, int], dict[str, Any]] = {}
+    for raw_c in comments:
+        if not isinstance(raw_c, Mapping) or not _is_strict_int(raw_c.get("id")) or raw_c["id"] <= 0:
+            continue
+        if _is_strict_int(t_num) and raw_c.get("target_number") not in (None, t_num):
+            continue
+        c_copy = dict(raw_c)
+        if c_copy.get("target_number") is None and _is_strict_int(t_num):
+            c_copy["target_number"] = t_num
+        by_ident.setdefault((_comment_kind(c_copy), c_copy["id"]), c_copy)
+    norm_comments = list(by_ident.values())
+
+    owner_low = contract["owner_login"].lower()
+    valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str]]] = []
+    invalid_acc_reasons: list[str] = []
+    owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
+    valid_acts_by_crit: dict[str, list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]]] = {
+        c: [] for c in REQUIRED_MANUAL_CRITERIA
+    }
+    act_missing_ts_seen: set[tuple[str, int]] = set()
+
+    if _is_strict_int(t_num) and t_num > 0:
+        for (ckind, cid), item in by_ident.items():
+            cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+            if (
+                isinstance(item.get("author"), str)
+                and item["author"].strip().lower() == owner_low
+                and cf.get("case_id") == expected_case_id
+                and cf.get("commit") == master_commit
+            ):
+                if any("outcome" in e for e in c_errs):
+                    tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
+                else:
+                    out_val = cf.get("outcome")
+                    if out_val == "rejected":
+                        rk = _comment_sort_key(item)
+                        rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
+                        has_rcrit_err = any("manual_criteri" in e for e in c_errs)
+                        scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
+                        if rk is None:
+                            tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
+                        else:
+                            owner_rejections.append((rk, ckind, cid, scoped_crit))
+                    elif out_val == contract["accepted_outcome"]:
+                        v_errs = [f"parse error: {e}" for e in c_errs]
+                        v_errs.extend(
+                            _validate_completion_fields(
+                                cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract
+                            )
+                        )
+                        acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
+                        v_errs.extend(acrit_errs)
+                        ck = _comment_sort_key(item)
+                        if ck is None:
+                            v_errs.append("missing valid created_at timestamp")
+                        if not v_errs and ck is not None and acrit is not None:
+                            valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
+                        else:
+                            invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
+
+            for cname in REQUIRED_MANUAL_CRITERIA:
+                is_act, ak, act_reasons = _validate_activation_comment(
+                    item, comp_id=-1, comp_target=t_num, comp_key=None,
+                    comp_fields={"case_id": expected_case_id, "commit": master_commit},
+                    master_commit=master_commit, contract=contract, comp_kind="issue_comment",
+                    check_precedes_completion=False, expected_case_id=expected_case_id,
+                    expected_criterion=cname, expected_positive_artifact_sha256=None,
+                )
+                if not act_reasons and ak is not None:
+                    valid_acts_by_crit[cname].append((ak, ckind, cid, item))
+                elif (
+                    is_act
+                    and ak is None
+                    and (ckind, cid) not in act_missing_ts_seen
+                    and cf.get("case_id") == expected_case_id
+                    and cf.get("commit") == master_commit
+                ):
+                    act_missing_ts_seen.add((ckind, cid))
+                    tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
+
+    valid_acceptances.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+    require_activation = role in ("originating_issue", "linked_open_implementation_pr") or is_open_pr
+
+    for rk, rkind, rcid, rcrit in owner_rejections:
+        affected = rcrit if rcrit is not None else _REQUIRED_MANUAL_CRITERIA_SET
+        for cname in sorted(affected):
+            later_accs = [
+                a for a in valid_acceptances
+                if cname in a[5] and _comment_strictly_after(a[0], a[1], rk, rkind)
+            ]
+            if not later_accs:
+                tl_blockers.append(f"{role} {t_label}: unaddressed owner rejection comment #{rcid} for {cname!r}; hold retained")
+
+    accepted_criteria = {c for _ck, _ckind, _cid, _item, _cf, acrit in valid_acceptances for c in acrit}
+    activated_criteria = {c for c, acts in valid_acts_by_crit.items() if acts}
+    if not valid_acceptances:
+        detail = f" (near-misses: {'; '.join(invalid_acc_reasons[:3])})" if invalid_acc_reasons else ""
+        if role == "labeled_cleanup_target" and not is_open_pr:
+            tl_blockers.append(
+                f"labeled_cleanup_target {t_label}: missing required typed owner-authored accepted completion comment "
+                f"for ({expected_case_id!r}, {master_commit!r}) per {MANUAL_HANDOFF_CONTRACT_REL} "
+                f"(completion.comment.required_per_cleanup_target){detail}"
+            )
+        else:
+            tl_blockers.append(
+                f"{role} {t_label}: missing valid owner-authored accepted completion comment "
+                f"for ({expected_case_id!r}, {master_commit!r}){detail}"
+            )
+    if require_activation and not activated_criteria:
+        tl_blockers.append(
+            f"{role} {t_label}: missing valid activation comment for ({expected_case_id!r}, {master_commit!r}) "
+            f"per {MANUAL_HANDOFF_CONTRACT_REL} (activation.comment.required_per_target)"
+        )
+
+    reconciled_criteria: dict[str, dict[str, Any]] = {}
+    criteria_to_reconcile = sorted(accepted_criteria | activated_criteria) if require_activation else sorted(activated_criteria)
+    for cname in criteria_to_reconcile:
+        matching_accs = [a for a in valid_acceptances if cname in a[5]]
+        if not matching_accs:
+            tl_blockers.append(f"{role} {t_label}: activation for {cname!r} has no valid owner-authored acceptance")
+            continue
+        _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+        obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
+            latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
+            master_commit=master_commit, contract=contract,
+            expected_case_id=expected_case_id, expected_criterion=cname,
+            expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+        )
+        tl_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_tl_b)
+        art_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_art_b)
+        reconciled_criteria[cname] = {
+            "activation_comment_id": obs_aid,
+            "completion_comment_id": latest_acc_id,
+            "positive_artifact_sha256": obs_pos,
+        }
+
+    summary = {
+        "role": role,
+        "number": t_num,
+        "kind": t_kind,
+        "state": t_state or None,
+        "head_sha": t_head,
+        "has_waiting_label": bool(target_obs.get("has_waiting_label")),
+        "verified": len(tl_blockers) == 0 and len(art_blockers) == 0,
+        "criteria": reconciled_criteria,
+        "blockers": tl_blockers + art_blockers,
+    }
+    return summary, tl_blockers, art_blockers
+
+
 def _evaluate_manual_handoff(
     boundary: Mapping[str, Any], *, master_commit: str | None, repo_root: Path = REPO_ROOT,
     label: str = "manual_testing_boundary", authoritative_observations: Mapping[str, Any] | None = None,
@@ -1979,6 +2463,97 @@ def _evaluate_manual_handoff(
         timeline_auth_blockers.extend(f"{cname}: {m}" for m in cab_timeline)
         target_auth_blockers.extend(f"{cname}: {m}" for m in cab_target)
 
+    target_set_tl_blockers: list[str] = []
+    target_set_art_blockers: list[str] = []
+    orig_summary: dict[str, Any] | None = None
+    open_pr_summaries: list[dict[str, Any]] = []
+    cleanup_summaries: list[dict[str, Any]] = []
+
+    if require_authoritative and isinstance(authoritative_observations, Mapping):
+        if isinstance(disc_err := authoritative_observations.get("target_discovery_error"), str) and disc_err.strip():
+            target_set_tl_blockers.append(f"target_discovery_error: {disc_err.strip()}")
+
+        evaluated_targets: dict[tuple[str, int], tuple[Mapping[str, Any], dict[str, Any]]] = {}
+
+        if "originating_issue" not in authoritative_observations or authoritative_observations.get("originating_issue") is None:
+            target_set_tl_blockers.append(
+                f"missing authoritative originating_issue (#{M13_ISSUE_NUMBER}) observation required by {MANUAL_HANDOFF_CONTRACT_REL}"
+            )
+        else:
+            orig_raw = authoritative_observations["originating_issue"]
+            orig_summary, orig_tl, orig_art = _reconcile_handoff_target(
+                orig_raw, role="originating_issue", master_commit=master_commit, contract=contract,
+                expected_case_id=registered_case_id,
+                expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+                expected_issue_number=M13_ISSUE_NUMBER,
+            )
+            target_set_tl_blockers.extend(orig_tl)
+            target_set_art_blockers.extend(orig_art)
+            if isinstance(orig_raw, Mapping) and orig_raw.get("kind") == "issue" and _is_strict_int(orig_raw.get("number")):
+                evaluated_targets[("issue", orig_raw["number"])] = (orig_raw, orig_summary)
+
+        raw_open_prs = authoritative_observations.get("linked_open_implementation_prs")
+        if not isinstance(raw_open_prs, list):
+            target_set_tl_blockers.append(
+                f"missing authoritative linked_open_implementation_prs discovery list for issue #{M13_ISSUE_NUMBER} "
+                f"(required by {MANUAL_HANDOFF_CONTRACT_REL} queue.require_every_linked_open_implementation_pr)"
+            )
+        else:
+            for open_pr_raw in raw_open_prs:
+                pr_sum, pr_tl, pr_art = _reconcile_handoff_target(
+                    open_pr_raw, role="linked_open_implementation_pr", master_commit=master_commit, contract=contract,
+                    expected_case_id=registered_case_id,
+                    expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+                )
+                open_pr_summaries.append(pr_sum)
+                target_set_tl_blockers.extend(pr_tl)
+                target_set_art_blockers.extend(pr_art)
+                if isinstance(open_pr_raw, Mapping) and open_pr_raw.get("kind") == "pr" and _is_strict_int(open_pr_raw.get("number")):
+                    evaluated_targets[("pr", open_pr_raw["number"])] = (open_pr_raw, pr_sum)
+
+        raw_cleanup = authoritative_observations.get("labeled_cleanup_targets")
+        if not isinstance(raw_cleanup, list):
+            target_set_tl_blockers.append(
+                f"missing authoritative labeled_cleanup_targets discovery list for issue #{M13_ISSUE_NUMBER} "
+                f"(required by {MANUAL_HANDOFF_CONTRACT_REL} completion.comment.required_per_cleanup_target)"
+            )
+        else:
+            for ct_raw in raw_cleanup:
+                if (
+                    isinstance(ct_raw, Mapping)
+                    and ct_raw.get("kind") in ("pr", "issue")
+                    and _is_strict_int(ct_raw.get("number"))
+                    and not (isinstance(ct_raw.get("error"), str) and ct_raw["error"].strip())
+                    and (ct_key := (ct_raw["kind"], ct_raw["number"])) in evaluated_targets
+                ):
+                    prev_raw, prev_sum = evaluated_targets[ct_key]
+                    if (
+                        prev_raw.get("state") == ct_raw.get("state")
+                        and prev_raw.get("head_sha") == ct_raw.get("head_sha")
+                        and prev_raw.get("issue_comments") == ct_raw.get("issue_comments")
+                    ):
+                        cleanup_summaries.append(dict(prev_sum, role="labeled_cleanup_target"))
+                        continue
+                ct_sum, ct_tl, ct_art = _reconcile_handoff_target(
+                    ct_raw, role="labeled_cleanup_target", master_commit=master_commit, contract=contract,
+                    expected_case_id=registered_case_id,
+                    expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+                )
+                cleanup_summaries.append(ct_sum)
+                target_set_tl_blockers.extend(ct_tl)
+                target_set_art_blockers.extend(ct_art)
+
+    timeline_auth_blockers.extend(target_set_tl_blockers)
+    target_auth_blockers.extend(target_set_art_blockers)
+
+    targets_summary = {
+        "originating_issue": orig_summary,
+        "linked_open_implementation_prs": open_pr_summaries,
+        "labeled_cleanup_targets": cleanup_summaries,
+        "verified": require_authoritative and len(target_set_tl_blockers) == 0 and len(target_set_art_blockers) == 0,
+        "blockers": target_set_tl_blockers + target_set_art_blockers,
+    }
+
     schema_valid = len(schema_blockers) == 0
     timeline_verified = require_authoritative and schema_valid and len(timeline_auth_blockers) == 0
     target_artifact_bound = timeline_verified and _is_valid_sha256_str(expected_positive_artifact_sha256) and len(target_auth_blockers) == 0
@@ -1990,6 +2565,7 @@ def _evaluate_manual_handoff(
         "recorded_by_owner": boundary["recorded_by_owner"], "schema_valid": schema_valid,
         "timeline_verified": timeline_verified, "target_artifact_bound": target_artifact_bound,
         "authoritatively_verified": auth_verified, "verified": auth_verified, "criteria": criteria_summary,
+        "targets": targets_summary,
         "schema_blockers": schema_blockers, "timeline_blockers": timeline_auth_blockers,
         "target_artifact_blockers": target_auth_blockers, "authoritative_blockers": auth_blockers,
         "blockers": schema_blockers + auth_blockers,
@@ -2245,15 +2821,79 @@ def _timeline_sort_key(item: Mapping[str, Any]) -> tuple[int, datetime, int, str
 
 
 def _observe_manual_criteria(
-    api: worktree_cleanup.GitHub, repo_name: str, manual_testing_boundary: Mapping[str, Any] | None
-) -> dict[str, dict[str, Any]]:
+    api: worktree_cleanup.GitHub,
+    repo_name: str,
+    manual_testing_boundary: Mapping[str, Any] | None,
+    *,
+    waiting_label: str = "waiting-for-manual-testing",
+    originating_issue_number: int = M13_ISSUE_NUMBER,
+    linked_open_pr_discoverer: Callable[..., Sequence[int]] | None = None,
+    labeled_cleanup_target_discoverer: Callable[..., Sequence[int]] | None = None,
+) -> dict[str, Any]:
     """Observe owner completion comments, optional explicit activations, live PR state/head metadata
     (for both direct /pull/<num> URLs and /issues/<num> PR aliases per open_pr_head_validation),
-    AND ALWAYS the complete chronological issue/PR comment timeline (merging both issue comments and
-    PR review comments for every PR target regardless of URL/anchor shape)."""
-    out: dict[str, dict[str, Any]] = {}
+    complete chronological issue/PR comment timelines (merging BOTH issues/{num}/comments and
+    pulls/{num}/comments for every PR target), AND ALWAYS discover the complete authoritative
+    .github/manual-testing-handoff.json target set for originating issue #341:
+      - Originating issue #341,
+      - Every linked open implementation PR referencing/closing #341,
+      - Every labeled cleanup target holding `waiting-for-manual-testing` linked to #341
+        (even if closed or superseded)."""
+    out: dict[str, Any] = {}
     criteria_map = manual_testing_boundary.get("criteria") if isinstance(manual_testing_boundary, Mapping) else None
+    pr_meta_cache: dict[int, dict[str, Any]] = {}
+    issue_meta_cache: dict[int, dict[str, Any]] = {}
+    comments_cache: dict[tuple[bool, int], list[dict[str, Any]]] = {}
     timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None, dict[str, Any] | None, str | None]] = {}
+    criterion_pr_nums: set[int] = set()
+
+    def _get_pr_meta(pnum: int) -> dict[str, Any]:
+        if pnum not in pr_meta_cache:
+            pr_obj = api.get(f"repos/{repo_name}/pulls/{pnum}")
+            if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != pnum:
+                raise ValueError(f"PR #{pnum} metadata response malformed")
+            pr_state = str(pr_obj.get("state") or "").strip().lower()
+            if pr_state not in ("open", "closed"):
+                raise ValueError(f"PR #{pnum} has invalid state {pr_obj.get('state')!r}")
+            head_obj = pr_obj.get("head")
+            head_sha = head_obj.get("sha") if isinstance(head_obj, Mapping) else None
+            if not _is_valid_commit_str(head_sha):
+                raise ValueError(f"PR #{pnum} missing valid head.sha: {head_sha!r}")
+            pr_meta_cache[pnum] = {
+                "is_pr": True, "number": pnum, "state": pr_state, "head_sha": head_sha,
+                "merged": pr_obj.get("merged") is True, "merge_commit_sha": pr_obj.get("merge_commit_sha"),
+                "labels": list(pr_obj.get("labels")) if isinstance(pr_obj.get("labels"), list) else [],
+                "has_body_or_title": ("body" in pr_obj or "title" in pr_obj),
+                "title": str(pr_obj.get("title") or ""),
+                "body": str(pr_obj.get("body") or ""),
+            }
+        return pr_meta_cache[pnum]
+
+    def _get_issue_meta(inum: int) -> dict[str, Any]:
+        if inum not in issue_meta_cache:
+            iobj = api.get(f"repos/{repo_name}/issues/{inum}")
+            if not isinstance(iobj, Mapping) or iobj.get("number") != inum:
+                raise ValueError(f"issue/PR #{inum} metadata response malformed")
+            issue_meta_cache[inum] = dict(iobj)
+        return issue_meta_cache[inum]
+
+    def _get_target_comments(t_num: int, *, is_pr: bool) -> list[dict[str, Any]]:
+        key = (is_pr, t_num)
+        if key not in comments_cache:
+            merged: list[dict[str, Any]] = [
+                _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="issue_comment")
+                for it in api.pages(f"repos/{repo_name}/issues/{t_num}/comments")
+                if isinstance(it, Mapping)
+            ]
+            if is_pr:
+                merged.extend(
+                    _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review_comment")
+                    for it in api.pages(f"repos/{repo_name}/pulls/{t_num}/comments")
+                    if isinstance(it, Mapping)
+                )
+            merged.sort(key=_timeline_sort_key)
+            comments_cache[key] = merged
+        return list(comments_cache[key])
 
     for cname in REQUIRED_MANUAL_CRITERIA:
         entry = criteria_map.get(cname) if isinstance(criteria_map, Mapping) else None
@@ -2281,25 +2921,15 @@ def _observe_manual_criteria(
                 )
                 target_obj: Mapping[str, Any] | None = None
                 if not is_pr:
-                    target_obj = api.get(f"repos/{repo_name}/issues/{t_num}")
-                    if not isinstance(target_obj, Mapping) or target_obj.get("number") != t_num:
-                        raise ValueError(f"issue/PR #{t_num} metadata response malformed")
+                    target_obj = _get_issue_meta(t_num)
                     is_pr = "pull_request" in target_obj and target_obj["pull_request"] is not None
 
                 if is_pr:
-                    pr_obj = api.get(f"repos/{repo_name}/pulls/{t_num}")
-                    if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != t_num:
-                        raise ValueError(f"PR #{t_num} metadata response malformed")
-                    pr_state = str(pr_obj.get("state") or "").strip().lower()
-                    if pr_state not in ("open", "closed"):
-                        raise ValueError(f"PR #{t_num} has invalid state {pr_obj.get('state')!r}")
-                    head_obj = pr_obj.get("head")
-                    head_sha = head_obj.get("sha") if isinstance(head_obj, Mapping) else None
-                    if not _is_valid_commit_str(head_sha):
-                        raise ValueError(f"PR #{t_num} missing valid head.sha: {head_sha!r}")
+                    criterion_pr_nums.add(t_num)
+                    pmeta = _get_pr_meta(t_num)
                     target_pr = {
-                        "is_pr": True, "number": t_num, "state": pr_state, "head_sha": head_sha,
-                        "merged": pr_obj.get("merged") is True, "merge_commit_sha": pr_obj.get("merge_commit_sha"),
+                        "is_pr": True, "number": t_num, "state": pmeta["state"], "head_sha": pmeta["head_sha"],
+                        "merged": pmeta["merged"], "merge_commit_sha": pmeta["merge_commit_sha"],
                     }
                 else:
                     target_pr = {
@@ -2308,19 +2938,7 @@ def _observe_manual_criteria(
                         "head_sha": None,
                     }
 
-                merged: list[dict[str, Any]] = [
-                    _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="issue_comment")
-                    for it in api.pages(f"repos/{repo_name}/issues/{t_num}/comments")
-                    if isinstance(it, Mapping)
-                ]
-                if is_pr:
-                    merged.extend(
-                        _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review_comment")
-                        for it in api.pages(f"repos/{repo_name}/pulls/{t_num}/comments")
-                        if isinstance(it, Mapping)
-                    )
-                merged.sort(key=_timeline_sort_key)
-                t_comments = merged
+                t_comments = _get_target_comments(t_num, is_pr=is_pr)
             except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
                 t_err = f"failed to fetch issue/PR #{t_num} metadata or timeline comments: {err}"
                 target_pr_err = t_err
@@ -2338,6 +2956,177 @@ def _observe_manual_criteria(
             "activation_error": act_err, "timeline_error": t_err, "issue_comments": t_comments,
             "target_pr": target_pr, "target_pr_error": target_pr_err, "error": None,
         }
+
+    # Always observe originating issue (#341) + discover every linked open implementation PR
+    # and every labeled cleanup target linked to #341 per .github/manual-testing-handoff.json.
+    originating_issue_obs: dict[str, Any]
+    try:
+        orig_meta = _get_issue_meta(originating_issue_number)
+        if "pull_request" in orig_meta and orig_meta["pull_request"] is not None:
+            raise ValueError(f"originating issue #{originating_issue_number} unexpectedly returned a PR")
+        orig_comments = _get_target_comments(originating_issue_number, is_pr=False)
+        originating_issue_obs = {
+            "number": originating_issue_number,
+            "kind": "issue",
+            "state": str(orig_meta.get("state") or "").strip().lower() or None,
+            "has_waiting_label": _has_label(orig_meta.get("labels"), waiting_label),
+            "issue_comments": orig_comments,
+            "error": None,
+        }
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        originating_issue_obs = {
+            "number": originating_issue_number,
+            "kind": "issue",
+            "state": None,
+            "has_waiting_label": False,
+            "issue_comments": None,
+            "error": f"failed to observe originating issue #{originating_issue_number}: {err}",
+        }
+
+    linked_open_prs_obs: list[dict[str, Any]] = []
+    labeled_cleanup_obs: list[dict[str, Any]] = []
+    discovery_errors: list[str] = []
+
+    close_orig_pat = _closing_keyword_pattern(originating_issue_number, issue_repo=repo_name, is_cross_repo=False)
+    connected_prs: set[int] = set()
+    xref_prs: set[int] = set()
+    timeline_closing_kw_prs: set[int] = set()
+    graphql_linked_prs: set[int] = set()
+    injected_open_prs: set[int] = set()
+    injected_labeled_prs: set[int] = set()
+
+    try:
+        timeline_events = _fetch_paginated_list(api, f"repos/{repo_name}/issues/{originating_issue_number}/timeline")
+        for ev in timeline_events:
+            ev_type = ev.get("event")
+            if ev_type in ("connected", "disconnected"):
+                source = ev.get("source")
+                src_obj = (
+                    source.get("issue")
+                    if isinstance(source, Mapping) and isinstance(source.get("issue"), Mapping)
+                    else (ev.get("subject") if isinstance(ev.get("subject"), Mapping) else None)
+                )
+                if isinstance(src_obj, Mapping):
+                    src_repo, pr_num = _extract_timeline_pr_ref(src_obj)
+                    if src_repo == repo_name and pr_num is not None:
+                        if ev_type == "connected":
+                            connected_prs.add(pr_num)
+                        else:
+                            connected_prs.discard(pr_num)
+            elif ev_type == "cross-referenced":
+                source = ev.get("source")
+                src_issue = source.get("issue") if isinstance(source, Mapping) else None
+                if not isinstance(src_issue, Mapping) or not isinstance(src_issue.get("pull_request"), Mapping):
+                    continue
+                src_repo, pr_num = _extract_timeline_pr_ref(src_issue)
+                if src_repo != repo_name or pr_num is None:
+                    continue
+                xref_prs.add(pr_num)
+                t_title = _strip_markdown_code_and_quotes(str(src_issue.get("title") or ""))
+                t_body = _strip_markdown_code_and_quotes(str(src_issue.get("body") or ""))
+                if _has_closing_keyword(t_body, close_orig_pat) or _has_closing_keyword(t_title, close_orig_pat):
+                    timeline_closing_kw_prs.add(pr_num)
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        discovery_errors.append(
+            f"failed to fetch timeline for originating issue #{originating_issue_number}: {err}"
+        )
+
+    for prepo, pnum in _query_closed_by_prs_graphql(api, repo_name, originating_issue_number, include_unmerged=True):
+        if prepo == repo_name:
+            graphql_linked_prs.add(pnum)
+
+    if linked_open_pr_discoverer is not None:
+        try:
+            for raw_n in linked_open_pr_discoverer(api, repo_name, originating_issue_number):
+                if not _is_strict_int(raw_n) or raw_n <= 0:
+                    raise ValueError(f"invalid PR number from linked_open_pr_discoverer: {raw_n!r}")
+                injected_open_prs.add(raw_n)
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+            discovery_errors.append(f"linked_open_pr_discoverer failed: {err}")
+
+    if labeled_cleanup_target_discoverer is not None:
+        try:
+            for raw_n in labeled_cleanup_target_discoverer(api, repo_name, originating_issue_number, waiting_label):
+                if not _is_strict_int(raw_n) or raw_n <= 0:
+                    raise ValueError(f"invalid target number from labeled_cleanup_target_discoverer: {raw_n!r}")
+                injected_labeled_prs.add(raw_n)
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+            discovery_errors.append(f"labeled_cleanup_target_discoverer failed: {err}")
+
+    candidate_pr_nums = sorted(
+        connected_prs | graphql_linked_prs | xref_prs | criterion_pr_nums | injected_open_prs | injected_labeled_prs
+    )
+    for pnum in candidate_pr_nums:
+        try:
+            pmeta = _get_pr_meta(pnum)
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+            discovery_errors.append(f"failed to inspect linked PR #{pnum} metadata: {err}")
+            continue
+
+        pr_labels = pmeta["labels"]
+        if not pr_labels and pnum in issue_meta_cache:
+            pr_labels = issue_meta_cache[pnum].get("labels") or []
+        has_waiting = _has_label(pr_labels, waiting_label)
+        if pmeta["has_body_or_title"]:
+            has_closing_kw = (
+                _has_closing_keyword(_strip_markdown_code_and_quotes(pmeta["body"]), close_orig_pat)
+                or _has_closing_keyword(_strip_markdown_code_and_quotes(pmeta["title"]), close_orig_pat)
+            )
+        else:
+            has_closing_kw = pnum in timeline_closing_kw_prs
+
+        if pnum in graphql_linked_prs:
+            relationship: str | None = "graphql_closed_by"
+        elif pnum in connected_prs:
+            relationship = "timeline_connected"
+        elif has_closing_kw:
+            relationship = "pr_closing_keyword"
+        elif pnum in injected_open_prs:
+            relationship = "injected_open_pr"
+        elif has_waiting and (pnum in xref_prs or pnum in criterion_pr_nums or pnum in injected_labeled_prs):
+            relationship = "waiting_label_linked"
+        elif pnum in injected_labeled_prs:
+            relationship = "injected_labeled_cleanup"
+        elif pnum in criterion_pr_nums:
+            relationship = "criterion_target"
+        else:
+            relationship = None
+
+        if relationship is None:
+            continue
+
+        is_open = pmeta["state"] == "open"
+        is_labeled_cleanup = has_waiting or (pnum in injected_labeled_prs)
+        if not is_open and not is_labeled_cleanup:
+            continue
+
+        pr_comments: list[dict[str, Any]] | None = None
+        pr_comment_err: str | None = None
+        try:
+            pr_comments = _get_target_comments(pnum, is_pr=True)
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+            pr_comment_err = f"failed to fetch PR #{pnum} comment timeline: {err}"
+
+        target_rec = {
+            "number": pnum,
+            "kind": "pr",
+            "state": pmeta["state"],
+            "merged": pmeta["merged"],
+            "head_sha": pmeta["head_sha"],
+            "has_waiting_label": has_waiting,
+            "relationship": relationship,
+            "issue_comments": pr_comments,
+            "error": pr_comment_err,
+        }
+        if is_open:
+            linked_open_prs_obs.append(dict(target_rec))
+        if is_labeled_cleanup:
+            labeled_cleanup_obs.append(dict(target_rec))
+
+    out["originating_issue"] = originating_issue_obs
+    out["linked_open_implementation_prs"] = linked_open_prs_obs
+    out["labeled_cleanup_targets"] = labeled_cleanup_obs
+    out["target_discovery_error"] = "; ".join(discovery_errors) if discovery_errors else None
     return out
 
 
@@ -2417,95 +3206,22 @@ def _strip_inline_code_spans(paragraph: str) -> str:
 
 
 def _strip_markdown_code_and_quotes(text: str) -> str:
-    """Strip Markdown blockquotes (`>`), fenced code blocks (3+ backtick or tilde fences with
-    matching delimiter character & minimum closing length), indented code blocks (4+ spaces or
-    leading tab on non-list lines), and inline code spans of any backtick delimiter length so
-    quoted/code examples cannot spoof GitHub closing keywords or owner closing comments."""
+    """Strip complete CommonMark blockquote paragraphs (both `>` lines and lazy continuations),
+    fenced code blocks (3+ backtick or tilde fences with matching delimiter character & minimum
+    closing length), indented code blocks (4+ spaces or leading tab on non-list lines), and inline
+    code spans of any backtick delimiter length so quoted/code examples cannot spoof GitHub closing
+    keywords or owner closing comments."""
+    events, _ = _scan_markdown_outside_quotes_and_fences(text, strip_indented_code=True)
     paragraphs: list[list[str]] = []
     cur_para: list[str] = []
-
-    def _flush_para() -> None:
-        if cur_para:
+    for ev_kind, raw_line in events:
+        if ev_kind == "line":
+            cur_para.append(raw_line)
+        elif cur_para:
             paragraphs.append(list(cur_para))
             cur_para.clear()
-
-    fence_char: str | None = None
-    fence_len = 0
-    fence_max_close_indent = 3
-    in_list = False
-    list_content_indent = 0
-
-    for raw_line in text.splitlines():
-        indent, first_non_ws = _leading_indent_columns(raw_line)
-        rest = raw_line[first_non_ws:]
-
-        if fence_char is not None:
-            if indent <= fence_max_close_indent and rest.startswith(fence_char * fence_len) and not rest.lstrip(fence_char).strip(" \t"):
-                fence_char, fence_len, fence_max_close_indent = None, 0, 3
-            continue
-
-        if not rest:
-            _flush_para()
-            continue
-
-        if indent <= 3 and rest.startswith(">"):
-            _flush_para()
-            in_list = False
-            continue
-
-        if indent <= 3:
-            if (m_bt := _BT_FENCE_OPEN_RE.match(rest)) is not None:
-                _flush_para()
-                in_list = False
-                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), 3
-                continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(rest)) is not None:
-                _flush_para()
-                in_list = False
-                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), 3
-                continue
-
-        m_list = _LIST_ITEM_PREFIX_RE.match(rest)
-        if indent >= 4:
-            if not (in_list and m_list is not None and indent < list_content_indent + 4):
-                _flush_para()
-                continue
-            list_content_indent = indent + len(m_list.group(0))
-            after_list = rest[len(m_list.group(0)) :]
-            if after_list.startswith(">"):
-                _flush_para()
-                continue
-            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
-                _flush_para()
-                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
-                continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
-                _flush_para()
-                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
-                continue
-            cur_para.append(raw_line)
-            continue
-
-        if m_list is not None:
-            in_list = True
-            list_content_indent = indent + len(m_list.group(0))
-            after_list = rest[len(m_list.group(0)) :]
-            if after_list.startswith(">"):
-                _flush_para()
-                continue
-            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
-                _flush_para()
-                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
-                continue
-            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
-                _flush_para()
-                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
-                continue
-        else:
-            in_list = False
-        cur_para.append(raw_line)
-
-    _flush_para()
+    if cur_para:
+        paragraphs.append(cur_para)
     return "\n\n".join(_strip_inline_code_spans("\n".join(p)) for p in paragraphs)
 
 
@@ -2534,9 +3250,9 @@ def _closing_keyword_pattern(issue_number: int, *, issue_repo: str, is_cross_rep
 
 
 def _query_closed_by_prs_graphql(
-    api: worktree_cleanup.GitHub, repo_name: str, issue_number: int
+    api: worktree_cleanup.GitHub, repo_name: str, issue_number: int, *, include_unmerged: bool = False
 ) -> frozenset[tuple[str, int]]:
-    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative merged closing PRs."""
+    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative closing PRs."""
     if "/" not in repo_name:
         return frozenset()
     owner, name = repo_name.split("/", 1)
@@ -2565,7 +3281,7 @@ def _query_closed_by_prs_graphql(
         return frozenset()
     out: set[tuple[str, int]] = set()
     for node in nodes:
-        if not isinstance(node, Mapping) or node.get("merged") is not True:
+        if not isinstance(node, Mapping) or (not include_unmerged and node.get("merged") is not True):
             continue
         pnum = node.get("number")
         prepo = node.get("repository", {}).get("nameWithOwner") if isinstance(node.get("repository"), Mapping) else None
@@ -2918,6 +3634,8 @@ def observe_m13_authoritative_delivery(
     worktree_apply_runner: Callable[..., Mapping[str, Any]] | None = None,
     observed_worktree_apply_report: Mapping[str, Any] | None = None,
     github_adapter: worktree_cleanup.GitHub | None = None,
+    linked_open_pr_discoverer: Callable[..., Sequence[int]] | None = None,
+    labeled_cleanup_target_discoverer: Callable[..., Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """Observe live local Git, GitHub master ref/Build CI/32 dependent issues + issue-specific
     delivery & exact-master CI/manual timelines & open-PR heads/releases, `make remote-completion-check`,
@@ -2993,7 +3711,17 @@ def observe_m13_authoritative_delivery(
         )
         errors.extend(dep_errors)
 
-        manual_obs = _observe_manual_criteria(api, repo.name, manual_testing_boundary)
+        contract_root = repo_root if (repo_root / MANUAL_HANDOFF_CONTRACT_REL).is_file() else REPO_ROOT
+        waiting_label = _load_manual_handoff_contract(contract_root)["waiting_label"]
+        manual_obs = _observe_manual_criteria(
+            api,
+            repo.name,
+            manual_testing_boundary,
+            waiting_label=waiting_label,
+            originating_issue_number=M13_ISSUE_NUMBER,
+            linked_open_pr_discoverer=linked_open_pr_discoverer,
+            labeled_cleanup_target_discoverer=labeled_cleanup_target_discoverer,
+        )
 
         try:
             raw_releases = api.pages(f"{prefix}/releases")
