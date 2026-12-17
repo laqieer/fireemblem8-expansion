@@ -578,6 +578,12 @@ class SubstitutionBounds:
     tact_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
     item_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
     char_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+    # Exact correlated `(CG_MEASURE width, CG draw width)` pairs for auto-sized CG
+    # validation (4960935509), preserving cross-locale replacements where drawing
+    # advances wider than GetCgTextBoxDimensions measures.
+    cg_tact_states: Tuple[Tuple[int, int], ...] = ()
+    cg_item_states: Tuple[Tuple[int, int], ...] = ()
+    cg_char_states: Tuple[Tuple[int, int], ...] = ()
 
     def tact_width_for(self, renderer: TextRenderer | None) -> int:
         if renderer is not None and self.tact_px_by_renderer:
@@ -969,14 +975,68 @@ def compute_substitution_bounds(
     tact_px_by_renderer = tuple((r, tact_px_map[r]) for r in TextRenderer)
     tact_scalars = tuple(sorted(set(permitted_ascii_tact) | own_tact_set | extra_fallback_scalars))
 
+    def _compute_correlated_cg_tact_states() -> Tuple[Tuple[int, int], ...]:
+        """Return exact correlated `(CG_MEASURE px, CG draw px)` states for valid <=10-byte [Tact] names."""
+        # Collect best draw width per `(blen, meas_w)` over all permitted ASCII and CJK tactician scalars.
+        pair_by_blen: dict[tuple[int, int], int] = {}
+        for s in permitted_ascii_tact:
+            w = metrics.ascii_widths.get(s, 0)
+            if w > 0 and w > pair_by_blen.get((1, w), -1):
+                pair_by_blen[(1, w)] = w
+        for s in reachable_cjk_grid:
+            encoded = chr(s).encode("utf-8")
+            blen = len(encoded)
+            if blen > _TACTICIAN_NAME_MAX_BYTES:
+                continue
+            if metrics.locale == "en":
+                if not metrics.is_native_english and encoded == b"\xE3\x80\x80":
+                    wm, wd = 16, 16
+                elif not metrics.is_native_english:
+                    wm = _en_byte_width(encoded[0])
+                    wd = sum(_en_byte_width(b) for b in encoded)
+                else:
+                    w = sum(_en_byte_width(b) for b in encoded)
+                    wm, wd = w, w
+            else:
+                try:
+                    wm = _scalar_width(s, metrics, renderer=TextRenderer.CG_MEASURE)
+                    wd = _scalar_width(s, metrics, renderer=TextRenderer.CG)
+                except TextWidthContractError:
+                    if s not in own_tact_set and 0x3F in metrics.ascii_widths:
+                        q_w = metrics.ascii_widths[0x3F]
+                        wm, wd = q_w, q_w
+                    else:
+                        continue
+            key = (blen, wm)
+            if wd > pair_by_blen.get(key, -1):
+                pair_by_blen[key] = wd
+
+        # Exact byte-budget DP: for each byte length 0..10 and achievable CG_MEASURE width m,
+        # record the maximum achievable CG draw width d.
+        dp_states: list[dict[int, int]] = [{} for _ in range(_TACTICIAN_NAME_MAX_BYTES + 1)]
+        dp_states[0][0] = 0
+        for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+            cur = dict(dp_states[b - 1])
+            for (blen, wm), wd in pair_by_blen.items():
+                if blen <= b:
+                    for pm, pd in dp_states[b - blen].items():
+                        nm, nd = pm + wm, pd + wd
+                        if nd > cur.get(nm, -1):
+                            cur[nm] = nd
+            dp_states[b] = cur
+        return tuple(sorted(dp_states[_TACTICIAN_NAME_MAX_BYTES].items()))
+
+    cg_tact_states = _compute_correlated_cg_tact_states()
+
     def _measure_name_set(
         ids: Iterable[int],
-    ) -> Tuple[int, Tuple[int, ...], Tuple[Tuple[TextRenderer, int], ...]]:
+    ) -> Tuple[int, Tuple[int, ...], Tuple[Tuple[TextRenderer, int], ...], Tuple[Tuple[int, int], ...]]:
         if target_payloads is None:
-            return 0, (), ()
+            return 0, (), (), ()
         max_px = 0
         max_px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
         scalars_seen: set[int] = set()
+        cg_pairs: dict[int, int] = {0: 0}
         for tid in ids:
             if not (0 <= tid < len(target_payloads)):
                 continue
@@ -990,6 +1050,9 @@ def compute_substitution_bounds(
             )
             px = 0
             px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
+            tact_count = 0
+            base_cg_m = 0
+            base_cg_d = 0
             for tok in toks:
                 if _visible_scalar(tok):
                     assert tok.scalar is not None
@@ -1004,9 +1067,15 @@ def compute_substitution_bounds(
                             pass
                         for r in TextRenderer:
                             try:
-                                px_by_renderer[r] += _scalar_width(tok.scalar, metrics, renderer=r)
+                                rw = _scalar_width(tok.scalar, metrics, renderer=r)
                             except TextWidthContractError:
                                 pass
+                            else:
+                                px_by_renderer[r] += rw
+                                if r == TextRenderer.CG_MEASURE:
+                                    base_cg_m += rw
+                                elif r == TextRenderer.CG:
+                                    base_cg_d += rw
                     else:
                         try:
                             w = _scalar_width(tok.scalar, metrics)
@@ -1015,12 +1084,24 @@ def compute_substitution_bounds(
                             pass
                         else:
                             px += w
+                            base_cg_m += w
+                            base_cg_d += w
                             for r in TextRenderer:
                                 px_by_renderer[r] += w
                 elif tok.kind == "extended" and tok.scalar == 0x20:
+                    tact_count += 1
                     px += tact_px
                     for r in TextRenderer:
                         px_by_renderer[r] += tact_px_map[r]
+            if tact_count > 0:
+                for tm, td in cg_tact_states:
+                    cm = base_cg_m + tact_count * tm
+                    cd = base_cg_d + tact_count * td
+                    if cd > cg_pairs.get(cm, -1):
+                        cg_pairs[cm] = cd
+            else:
+                if base_cg_d > cg_pairs.get(base_cg_m, -1):
+                    cg_pairs[base_cg_m] = base_cg_d
             if px > max_px:
                 max_px = px
             for r in TextRenderer:
@@ -1030,10 +1111,11 @@ def compute_substitution_bounds(
             max_px,
             tuple(sorted(scalars_seen)),
             tuple((r, max_px_by_renderer[r]) for r in TextRenderer),
+            tuple(sorted(cg_pairs.items())),
         )
 
-    char_px, char_scalars, char_px_by_renderer = _measure_name_set(character_name_ids)
-    item_px, item_scalars, item_px_by_renderer = _measure_name_set(item_name_ids)
+    char_px, char_scalars, char_px_by_renderer, cg_char_states = _measure_name_set(character_name_ids)
+    item_px, item_scalars, item_px_by_renderer, cg_item_states = _measure_name_set(item_name_ids)
     return SubstitutionBounds(
         tact_px=tact_px,
         item_px=item_px,
@@ -1046,6 +1128,9 @@ def compute_substitution_bounds(
         tact_px_by_renderer=tact_px_by_renderer,
         item_px_by_renderer=item_px_by_renderer,
         char_px_by_renderer=char_px_by_renderer,
+        cg_tact_states=cg_tact_states,
+        cg_item_states=cg_item_states,
+        cg_char_states=cg_char_states,
     )
 
 
@@ -2944,101 +3029,166 @@ def validate_payload_width(
         # Mirror CgText_Init (src/cgtext.c:302-308): when boxWidth < 0, native sizing
         # calls GetCgTextBoxDimensions (ignoring Yes/No choice labels and resetting on [A])
         # and rounds boxWidth = (width + 7) / 8, so CgText_Display clips rendered rows at
-        # boxWidth * 8 px. Measure the minimum guaranteed auto-width (zero substitutions)
-        # and validate rendered rows (including choices, suffixes, and [A] continuations)
-        # against it (4959056351).
-        zero_subs = SubstitutionBounds()
-        auto_measure = validate_token_widths(
-            tokens,
-            metrics=metrics,
-            max_pixels=None,
-            source_name=source_name,
-            renderer=TextRenderer.CG_MEASURE,
-            substitution_bounds=zero_subs,
-            max_lines=None,
-            raw_payload=payload,
-            strict_ascii_glyphs=strict_ascii_glyphs,
-            bytewise_ascii=bytewise_ascii,
+        # boxWidth * 8 px (or the right-aligned visible viewport). Validate every supported
+        # correlated substitution state `(CG_MEASURE width, CG draw width)` against its own
+        # measured-and-rounded box width, not only empty substitutions or independent maxima
+        # (4959056351, 4960207706, 4960935509).
+        has_tact = any(tok.kind == "extended" and tok.scalar == 0x20 for tok in tokens)
+        has_item = any(tok.kind == "extended" and tok.scalar == 0x22 for tok in tokens)
+        has_char = any(
+            tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15)
+            for tok in tokens
         )
-        auto_box_px = ((auto_measure["max_line_width"] + 7) // 8) * 8
-        validate_token_widths(
-            tokens,
-            metrics=metrics,
-            max_pixels=auto_box_px,
-            source_name=source_name,
-            renderer=TextRenderer.CG,
-            substitution_bounds=zero_subs,
-            max_lines=None,
-            raw_payload=payload,
-            strict_ascii_glyphs=strict_ascii_glyphs,
-            bytewise_ascii=bytewise_ascii,
-            choice_post_cursor=choice_post_cursor,
+        has_num = any(tok.kind == "extended" and tok.scalar == 0x05 for tok in tokens)
+
+        def _select_cg_states(
+            raw_states: Sequence[Tuple[int, int]],
+            fallback_m: int,
+            fallback_d: int,
+        ) -> Tuple[Tuple[int, int], ...]:
+            by_m: dict[int, int] = {0: 0}
+            if raw_states:
+                for sm, sd in raw_states:
+                    if sd > by_m.get(sm, -1):
+                        by_m[sm] = sd
+            if fallback_d > by_m.get(fallback_m, -1):
+                by_m[fallback_m] = fallback_d
+            ordered = sorted(by_m.items())
+            if cg_auto_right_anchors:
+                return tuple(ordered)
+            # Without right-aligned anchors, keep every state with draw > meas (divergent
+            # cross-locale expansions) plus exact Pareto-undominated endpoints `(0, 0)` and
+            # max draw so validation is both exact and bounded.
+            kept: list[Tuple[int, int]] = []
+            max_d_so_far = -1
+            for sm, sd in ordered:
+                if sd > max_d_so_far:
+                    kept.append((sm, sd))
+                    max_d_so_far = sd
+            return tuple(kept) if kept else ((0, 0),)
+
+        sub = substitution_bounds
+        tact_opts = (
+            _select_cg_states(
+                sub.cg_tact_states,
+                sub.tact_width_for(TextRenderer.CG_MEASURE),
+                sub.tact_width_for(TextRenderer.CG),
+            )
+            if (has_tact and sub is not None)
+            else ((0, 0),)
         )
-        if cg_auto_right_anchors:
-            min_meas = auto_measure["max_line_width"]
-            if substitution_bounds is not None:
-                max_measure = validate_token_widths(
-                    tokens,
-                    metrics=metrics,
-                    max_pixels=None,
-                    source_name=source_name,
-                    renderer=TextRenderer.CG_MEASURE,
-                    substitution_bounds=substitution_bounds,
-                    max_lines=None,
-                    raw_payload=payload,
-                    strict_ascii_glyphs=strict_ascii_glyphs,
-                    bytewise_ascii=bytewise_ascii,
-                )
-                max_meas = max_measure["max_line_width"]
-            else:
-                max_meas = min_meas
-            min_box_w = (min_meas + 7) // 8
-            max_box_w = (max_meas + 7) // 8
-            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
-                min_vis = _cg_right_anchor_visible_px(anchor_x, anchor_bg_off_x, min_box_w)
-                validate_token_widths(
-                    tokens,
-                    metrics=metrics,
-                    max_pixels=min_vis,
-                    source_name=source_name,
-                    renderer=TextRenderer.CG,
-                    substitution_bounds=zero_subs,
-                    max_lines=None,
-                    raw_payload=payload,
-                    strict_ascii_glyphs=strict_ascii_glyphs,
-                    bytewise_ascii=bytewise_ascii,
-                    choice_post_cursor=choice_post_cursor,
-                )
-                if substitution_bounds is not None and max_meas != min_meas:
-                    max_vis = _cg_right_anchor_visible_px(
-                        anchor_x, anchor_bg_off_x, max_box_w
-                    )
-                    validate_token_widths(
-                        tokens,
-                        metrics=metrics,
-                        max_pixels=max_vis,
-                        source_name=source_name,
-                        renderer=TextRenderer.CG,
-                        substitution_bounds=substitution_bounds,
-                        max_lines=None,
-                        raw_payload=payload,
-                        strict_ascii_glyphs=strict_ascii_glyphs,
-                        bytewise_ascii=bytewise_ascii,
-                        choice_post_cursor=choice_post_cursor,
-                    )
-                    for w_tile in range(max(1, min_box_w), max_box_w + 1):
-                        reach_px = min(max_meas, w_tile * 8)
-                        if reach_px >= min_meas:
-                            vis_w = _cg_right_anchor_visible_px(
-                                anchor_x, anchor_bg_off_x, w_tile
-                            )
-                            if reach_px > vis_w:
-                                raise TextWidthContractError(
-                                    f"{source_name}: right-aligned auto-sized CG box at "
-                                    f"x={anchor_x}, bg_off_x=0x{anchor_bg_off_x:04X} "
-                                    f"exceeds visible viewport ({reach_px}px > {vis_w}px "
-                                    f"for boxWidth={w_tile})"
+        item_opts = (
+            _select_cg_states(
+                sub.cg_item_states,
+                sub.item_width_for(TextRenderer.CG_MEASURE),
+                sub.item_width_for(TextRenderer.CG),
+            )
+            if (has_item and sub is not None)
+            else ((0, 0),)
+        )
+        char_opts = (
+            _select_cg_states(
+                sub.cg_char_states,
+                sub.char_width_for(TextRenderer.CG_MEASURE),
+                sub.char_width_for(TextRenderer.CG),
+            )
+            if (has_char and sub is not None)
+            else ((0, 0),)
+        )
+        num_opts = (
+            _select_cg_states((), sub.number_px, sub.number_px)
+            if (has_num and sub is not None)
+            else ((0, 0),)
+        )
+
+        min_meas_seen: int | None = None
+        max_meas_seen: int | None = None
+        for tm, td in tact_opts:
+            for im, id_ in item_opts:
+                for cm, cd in char_opts:
+                    for nm, _nd in num_opts:
+                        state_sub = SubstitutionBounds(
+                            tact_px=td,
+                            item_px=id_,
+                            char_px=cd,
+                            number_px=nm,
+                            tact_scalars=sub.tact_scalars if (sub is not None and (tm or td)) else (),
+                            item_scalars=sub.item_scalars if (sub is not None and (im or id_)) else (),
+                            char_scalars=sub.char_scalars if (sub is not None and (cm or cd)) else (),
+                            number_scalars=sub.number_scalars if (sub is not None and nm) else (),
+                            tact_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, tm),
+                                (TextRenderer.CG, td),
+                            ),
+                            item_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, im),
+                                (TextRenderer.CG, id_),
+                            ),
+                            char_px_by_renderer=(
+                                (TextRenderer.CG_MEASURE, cm),
+                                (TextRenderer.CG, cd),
+                            ),
+                        )
+                        st_meas_res = validate_token_widths(
+                            tokens,
+                            metrics=metrics,
+                            max_pixels=None,
+                            source_name=source_name,
+                            renderer=TextRenderer.CG_MEASURE,
+                            substitution_bounds=state_sub,
+                            max_lines=None,
+                            raw_payload=payload,
+                            strict_ascii_glyphs=strict_ascii_glyphs,
+                            bytewise_ascii=bytewise_ascii,
+                        )
+                        st_meas = st_meas_res["max_line_width"]
+                        min_meas_seen = st_meas if min_meas_seen is None else min(min_meas_seen, st_meas)
+                        max_meas_seen = st_meas if max_meas_seen is None else max(max_meas_seen, st_meas)
+                        st_box_w = (st_meas + 7) // 8
+                        st_limit = st_box_w * 8
+                        if cg_auto_right_anchors:
+                            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                                vis = _cg_right_anchor_visible_px(
+                                    anchor_x, anchor_bg_off_x, st_box_w
                                 )
+                                if vis < st_limit:
+                                    st_limit = vis
+                        validate_token_widths(
+                            tokens,
+                            metrics=metrics,
+                            max_pixels=st_limit,
+                            source_name=source_name,
+                            renderer=TextRenderer.CG,
+                            substitution_bounds=state_sub,
+                            max_lines=None,
+                            raw_payload=payload,
+                            strict_ascii_glyphs=strict_ascii_glyphs,
+                            bytewise_ascii=bytewise_ascii,
+                            choice_post_cursor=choice_post_cursor,
+                        )
+
+        if (
+            cg_auto_right_anchors
+            and min_meas_seen is not None
+            and max_meas_seen is not None
+            and max_meas_seen > min_meas_seen
+        ):
+            min_box_w = (min_meas_seen + 7) // 8
+            max_box_w = (max_meas_seen + 7) // 8
+            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                for w_tile in range(max(1, min_box_w), max_box_w + 1):
+                    reach_px = min(max_meas_seen, w_tile * 8)
+                    if reach_px >= min_meas_seen:
+                        vis_w = _cg_right_anchor_visible_px(
+                            anchor_x, anchor_bg_off_x, w_tile
+                        )
+                        if reach_px > vis_w:
+                            raise TextWidthContractError(
+                                f"{source_name}: right-aligned auto-sized CG box at "
+                                f"x={anchor_x}, bg_off_x=0x{anchor_bg_off_x:04X} "
+                                f"exceeds visible viewport ({reach_px}px > {vis_w}px "
+                                f"for boxWidth={w_tile})"
+                            )
 
     return validate_token_widths(
         tokens,

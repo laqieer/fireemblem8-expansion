@@ -2294,6 +2294,95 @@ class WidthContractTests(unittest.TestCase):
         self.assertEqual(talk_val["records"][1]["requirements"][0]["style"], "talk")
         self.assertEqual(talk_val["records"][1]["requirements"][0]["max_line_width"], 60)
 
+    def test_review_6389674954_auto_cg_validates_correlated_cross_locale_tact_substitution_states(
+        self,
+    ):
+        """PR #531 Review 6389674954 finding 4960935509: auto-sized CG boxes must validate
+        every supported correlated `(CG_MEASURE width, CG draw width)` substitution state
+        against its own measured-and-rounded box width, rejecting cross-locale [Tact]
+        replacements (e.g., English selected with Japanese enabled) that draw wider than
+        GetCgTextBoxDimensions measures, even when both empty and independent-max states fit."""
+        from scripts.localization.game_locales.width_contract import (
+            compute_substitution_bounds,
+        )
+
+        # Shared-UTF-8 English (native_english=False) with Japanese enabled:
+        # ASCII glyphs 6px each; 3-byte Japanese 'あ' (0xE3 0x81 0x82) measures byte 0 only (6px)
+        # in GetCgTextBoxDimensions (CG_MEASURE) while drawing all 3 bytes (18px) in CG!
+        # Over TACTICIAN_NAME_MAX_BYTES=10:
+        #   - 10 ASCII chars -> (meas=60, draw=60)
+        #   - 3 Japanese chars (9 bytes) -> (meas=18, draw=54)
+        #   - 3 Japanese chars + 1 ASCII (10 bytes) -> (meas=24, draw=60)
+        ascii_w = {c: 6 for c in range(0x20, 0x100)}
+        en_utf8_metrics = WidthMetrics("en", "talk", ascii_w, {}, native_english=False)
+        bounds_en_ja = compute_substitution_bounds(
+            ROOT,
+            metrics=en_utf8_metrics,
+            renderer=TextRenderer.CG,
+            enabled_locales=("en", "ja"),
+            compiled_tactician_grids={"ja": (("sTacticianGridJa", "あ"),)},
+        )
+        # Correlated Japanese [Tact] state (18, 54) and (24, 60) must be captured alongside (60, 60)!
+        self.assertIn((18, 54), bounds_en_ja.cg_tact_states)
+        self.assertIn((24, 60), bounds_en_ja.cg_tact_states)
+        self.assertIn((60, 60), bounds_en_ja.cg_tact_states)
+
+        # Single-line auto-sized CG "Hi [Tact]" (prefix 18px):
+        # - empty (0, 0): meas=18 -> box=24, draw=18 <= 24 (passes)
+        # - independent max (60, 60): meas=78 -> box=80, draw=78 <= 80 (passes)
+        # - 1-char Japanese [Tact] (6, 18): meas=24 -> box=24, draw=36 > 24 -> MUST REJECT!
+        hi_tact = b"Hi \x80\x20\x00"
+        with self.assertRaisesRegex(TextWidthContractError, r"36px.*24px"):
+            validate_payload_width(
+                hi_tact,
+                metrics=en_utf8_metrics,
+                max_pixels=224,
+                source_name="cg-auto-en-ja-tact-clip",
+                renderer=TextRenderer.CG,
+                substitution_bounds=bounds_en_ja,
+                cg_auto_size=True,
+            )
+
+        # Positive control 1: English-only build has no CJK [Tact] divergence -> ADMITTED!
+        bounds_en_only = compute_substitution_bounds(
+            ROOT,
+            metrics=en_utf8_metrics,
+            renderer=TextRenderer.CG,
+            enabled_locales=("en",),
+        )
+        validate_payload_width(
+            hi_tact,
+            metrics=en_utf8_metrics,
+            max_pixels=224,
+            source_name="cg-auto-en-only-tact-ok",
+            renderer=TextRenderer.CG,
+            substitution_bounds=bounds_en_only,
+            cg_auto_size=True,
+        )
+
+        # Positive control 2: Multi-line auto-sized CG whose first line already widens the
+        # measured box to >= 80px (14 * 6px = 84px -> box=88px >= max draw 78px) -> ADMITTED,
+        # while a narrower first line (10 * 6px = 60px -> box=64px < 72px) -> REJECTED!
+        validate_payload_width(
+            b"A" * 14 + b"\x01Hi \x80\x20\x00",
+            metrics=en_utf8_metrics,
+            max_pixels=224,
+            source_name="cg-auto-en-ja-wide-line1-ok",
+            renderer=TextRenderer.CG,
+            substitution_bounds=bounds_en_ja,
+            cg_auto_size=True,
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"72px.*64px"):
+            validate_payload_width(
+                b"A" * 10 + b"\x01Hi \x80\x20\x00",
+                metrics=en_utf8_metrics,
+                max_pixels=224,
+                source_name="cg-auto-en-ja-narrow-line1-clip",
+                renderer=TextRenderer.CG,
+                substitution_bounds=bounds_en_ja,
+                cg_auto_size=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
