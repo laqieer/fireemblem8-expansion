@@ -442,6 +442,48 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
             self.assertEqual(pri_slots[slot], provider_path)
         self.assertTrue(m2_event_sources.issubset(pri_srcs))
 
+    def test_m2_red_units_do_not_use_escape_only_ai_without_escape_points(self) -> None:
+        """PR #542 Review 6402353068 (4970916441): Red enemy units in CH-01/03/04 must not use
+        AI_B_0C (escape-only AI) because red escape-point lists are empty, while all 4 CH-04
+        Green civilians must retain AI_B_0C for western evacuation."""
+        arr_re = re.compile(r"struct\s+UnitDefinition\s+\w+\s*\[\s*\]\s*=\s*\{")
+        alg_re = re.compile(r"\.allegiance\s*=\s*(FACTION_ID_[A-Z]+)\b")
+        ai_re = re.compile(r"\.ai\s*=\s*\{([^}]+)\}")
+        green_escape_count = 0
+        for rel in (
+            "examples/restoration-of-grado/src/ch01_events.c",
+            "examples/restoration-of-grado/src/ch03_events.c",
+            "examples/restoration-of-grado/src/ch04_events.c",
+        ):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            for m_arr in arr_re.finditer(src):
+                idx = m_arr.end()
+                depth = 1
+                start = None
+                while idx < len(src) and depth > 0:
+                    ch = src[idx]
+                    if ch == "{":
+                        if depth == 1:
+                            start = idx + 1
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 1 and start is not None:
+                            entry = src[start:idx]
+                            am = alg_re.search(entry)
+                            aim = ai_re.search(entry)
+                            if am and aim and "AI_B_0C" in aim.group(1):
+                                self.assertEqual(
+                                    am.group(1),
+                                    "FACTION_ID_GREEN",
+                                    f"{rel}: non-green unit uses AI_B_0C without escape points: {entry[:120]}",
+                                )
+                                self.assertTrue(rel.endswith("ch04_events.c"), rel)
+                                green_escape_count += 1
+                            start = None
+                    idx += 1
+        self.assertEqual(green_escape_count, 4)
+
 
 if __name__ == "__main__":
     unittest.main()
