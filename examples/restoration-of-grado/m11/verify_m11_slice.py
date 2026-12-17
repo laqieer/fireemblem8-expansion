@@ -72,6 +72,8 @@ from scripts.modernize.verify_rom_header import (
 )
 from scripts.texttools.multilang_codec import build_catalog
 
+DEFAULT_LQA_REVIEW_RECORD_REL = Path("examples/restoration-of-grado/m11/lqa_review_record.json")
+
 PROFILE_ARTIFACT_SPECS: Mapping[str, Mapping[str, Any]] = {
     "primary": {
         "rom": Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"),
@@ -856,16 +858,24 @@ def _compute_lqa_corpus_sha256(
     bindings_doc: Mapping[str, Any],
     catalogs: Mapping[str, Mapping[str, str]],
 ) -> str:
-    """Compute canonical SHA-256 fingerprint of the trilingual corpus (segment bindings +
-    all en/ja/zh-Hans strings) to bind #534 AI linguistic acceptance to the exact reviewed candidate."""
+    """Compute canonical SHA-256 fingerprint of the trilingual corpus (segment semantic
+    bindings including chapter/condition/continuations/short_ui_surface/msg_id/macro/
+    speakers, speaker definitions, and all en/ja/zh-Hans strings) to bind #534 AI
+    linguistic acceptance to the exact reviewed candidate."""
     h = hashlib.sha256()
-    h.update(b"fe8.grado.m11.lqa-corpus.v1\n")
+    h.update(b"fe8.grado.m11.lqa-corpus.v2\n")
     seg_rows = sorted(
         (
             {
                 "segment_id": s["segment_id"],
                 "kind": s.get("kind"),
+                "chapter": s.get("chapter"),
+                "msg_id": s.get("msg_id"),
+                "macro": s.get("macro"),
                 "renderer": s.get("renderer"),
+                "continuations": s.get("continuations"),
+                "condition": s.get("condition"),
+                "short_ui_surface": s.get("short_ui_surface"),
                 "speaker": s.get("speaker"),
                 "speakers": s.get("speakers"),
             }
@@ -874,6 +884,9 @@ def _compute_lqa_corpus_sha256(
         key=lambda r: r["segment_id"],
     )
     h.update(json.dumps(seg_rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    h.update(b"\n")
+    speakers_doc = bindings_doc.get("speakers")
+    h.update(json.dumps(speakers_doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     h.update(b"\n")
     for loc in ("en", "ja", "zh-Hans"):
         cat_rows = sorted(catalogs[loc].items())
@@ -959,7 +972,7 @@ def check_m11_i18n_lqa(
     rec_path = (
         review_record_path
         if review_record_path is not None
-        else repo_root / "examples/restoration-of-grado/m11/lqa_review_record.json"
+        else repo_root / DEFAULT_LQA_REVIEW_RECORD_REL
     ).resolve()
     adapter = _load_py("grado_text_adapter_m11", "examples/restoration-of-grado/text/adapter.py", repo_root)
 
@@ -1178,18 +1191,33 @@ def check_m11_i18n_lqa(
     }
 
 
-def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+def check_m11_i18n_lqa_negative_controls(
+    repo_root: Path = REPO_ROOT,
+    *,
+    text_dir: Path | None = None,
+    review_record_path: Path | None = None,
+) -> dict[str, Any]:
     """Prove:
       1) Automated TEST-I18N-LQA fails closed on English leakage, mismatched face ID,
          broken terminology, Japanese calques, and malformed control tokens WITH
          require_current_review=False (decoupled from digest invalidation!).
       2) Mutating a gameplay reward number preserves automated checks while failing strict
          #534 corpus-digest acceptance.
-      3) Recording non-zero or invalid open_s1_defects / open_s2_defects with an otherwise
-         valid, current-digest review record is rejected by the acceptance predicate!"""
+      3) Mutating ONLY a segment's semantic condition binding (leaving all prose bytes
+         identical) preserves automated checks while failing strict #534 corpus-digest
+         acceptance (`review-required`).
+      4) Recording non-zero or invalid open_s1_defects / open_s2_defects with an otherwise
+         valid, current-digest review record (seeded from the selected review_record_path)
+         is rejected by the acceptance predicate!"""
     repo_root = repo_root.resolve()
-    src_tdir = repo_root / "examples/restoration-of-grado/text"
-    src_rec = repo_root / "examples/restoration-of-grado/m11/lqa_review_record.json"
+    src_tdir = (text_dir if text_dir is not None else repo_root / "examples/restoration-of-grado/text").resolve()
+    src_rec = (
+        review_record_path
+        if review_record_path is not None
+        else repo_root / DEFAULT_LQA_REVIEW_RECORD_REL
+    ).resolve()
+    if not src_rec.is_file():
+        raise M11VerificationError(f"missing LQA review record: {src_rec}")
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
@@ -1250,6 +1278,7 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
                 check_m11_i18n_lqa(
                     repo_root,
                     text_dir=td,
+                    review_record_path=src_rec,
                     verify_release_providers=False,
                     require_current_review=False,
                 )
@@ -1286,6 +1315,7 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
         non_strict = check_m11_i18n_lqa(
             repo_root,
             text_dir=td,
+            review_record_path=src_rec,
             verify_release_providers=False,
             require_current_review=False,
         )
@@ -1302,6 +1332,7 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
             check_m11_i18n_lqa(
                 repo_root,
                 text_dir=td,
+                review_record_path=src_rec,
                 verify_release_providers=False,
                 require_current_review=True,
             )
@@ -1313,6 +1344,72 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
             }
         else:
             raise M11VerificationError("mutated reward number unexpectedly passed strict check_m11_i18n_lqa!")
+
+    # Condition-only negative control (#534 branch-binding proof):
+    # Mutating ONLY CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM's semantic condition from
+    # CENTRAL/1 to LOCAL/3 leaves all en/ja/zh-Hans prose bytes identical and still passes
+    # adapter/automated checks, yet MUST invalidate the corpus digest to review-required!
+    with tempfile.TemporaryDirectory(prefix="grado_m11_lqaneg_cond_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        for item in ("bindings.json", "catalog.en.json", "catalog.ja.json", "catalog.zh-Hans.json", "textdefs.txt"):
+            shutil.copy2(src_tdir / item, td / item)
+        bdoc_mut = json.loads((td / "bindings.json").read_text(encoding="utf-8"))
+        mutated_target = False
+        for seg in bdoc_mut["segments"]:
+            if seg["segment_id"] == "CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM":
+                cond = seg.get("condition")
+                if not isinstance(cond, dict) or cond.get("alias") != "GRADO_FLAG_CH02_CENTRAL" or cond.get("value") != 1:
+                    raise M11VerificationError(
+                        f"unexpected baseline condition on CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM: {cond!r}"
+                    )
+                seg["condition"] = {
+                    "kind": "choice_option",
+                    "field": "GRADO_STATE_LEGITIMACY",
+                    "alias": "GRADO_FLAG_CH02_LOCAL",
+                    "value": 3,
+                }
+                mutated_target = True
+                break
+        if not mutated_target:
+            raise M11VerificationError("missing CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM in bindings.json")
+        (td / "bindings.json").write_text(json.dumps(bdoc_mut, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        non_strict_cond = check_m11_i18n_lqa(
+            repo_root,
+            text_dir=td,
+            review_record_path=src_rec,
+            verify_release_providers=False,
+            require_current_review=False,
+        )
+        if (
+            non_strict_cond["status"] != "review-required"
+            or non_strict_cond["automated_lqa_checks"]["status"] != "ok"
+            or non_strict_cond["ai_lqa_acceptance"]["status"] != "stale-review-required"
+            or non_strict_cond["ai_lqa_acceptance"]["is_current"] is not False
+            or non_strict_cond["ai_lqa_acceptance"]["open_s1_defects"] is not None
+            or non_strict_cond["ai_lqa_acceptance"]["open_s2_defects"] is not None
+        ):
+            raise M11VerificationError(
+                f"condition-only negative control did not invalidate AI acceptance to review-required: {non_strict_cond}"
+            )
+
+        try:
+            check_m11_i18n_lqa(
+                repo_root,
+                text_dir=td,
+                review_record_path=src_rec,
+                verify_release_providers=False,
+                require_current_review=True,
+            )
+        except M11VerificationError as err:
+            results["mutated_condition_invalidates_ai_acceptance"] = {
+                "top_level_status": non_strict_cond["status"],
+                "automated_lqa_status": non_strict_cond["automated_lqa_checks"]["status"],
+                "ai_lqa_status": non_strict_cond["ai_lqa_acceptance"]["status"],
+                "strict_error": str(err)[:160],
+            }
+        else:
+            raise M11VerificationError("mutated segment condition unexpectedly passed strict check_m11_i18n_lqa!")
 
     # Recorded S1/S2 blocker negative controls (exact matching corpus digest + ai-lqa-accepted status!):
     base_rec = json.loads(src_rec.read_text(encoding="utf-8"))
@@ -1332,6 +1429,7 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
 
             non_strict = check_m11_i18n_lqa(
                 repo_root,
+                text_dir=src_tdir,
                 review_record_path=rec_p,
                 verify_release_providers=False,
                 require_current_review=False,
@@ -1348,6 +1446,7 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
             try:
                 check_m11_i18n_lqa(
                     repo_root,
+                    text_dir=src_tdir,
                     review_record_path=rec_p,
                     verify_release_providers=False,
                     require_current_review=True,
@@ -1835,6 +1934,8 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if (
             res.get("status") != "ok"
             or not res["skip_safe"].get("production_event_handlers_linked")
+            or not res["skip_safe"].get("production_event0d_asmcall_linked")
+            or res["skip_safe"].get("event0d_asmcall_invocations", 0) < 40
             or res["skip_safe"]["chapters_verified"] != 22
             or res["skip_safe"]["irreversible_choice_locks_verified"] != 10
             or res["skip_safe"]["held_a_confirmations_rejected"] < 22
@@ -1842,6 +1943,7 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res["skip_safe"]["fresh_a_confirmations_accepted"] < 21
             or res["skip_safe"]["b_blocked_on_primary_choice"] < 1
             or res["skip_safe"]["b_cancelled_on_confirm_loop"] < 1
+            or not res["skip_safe"].get("asmc2_skip_negative_control_passed")
             or res["save_compat"]["compiled_epoch"] != 256
             or res["save_compat"]["checks_passed"] != 7
             or not res["softlock_and_difficulty"].get("cleared_via_production_victory_triggers")
@@ -1891,13 +1993,14 @@ def _verify_profile_rom_identity(
     prof: str,
     rom_path: Path,
     elf_path: Path,
-    objcopy: str,
+    objcopy: str | None,
     build_dir: Path,
     *,
     expected_build_commit: str | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Verify exact GBA ROM header, embedded ExpansionMetadata (INCLUDING exact candidate
-    build_commit matching HEAD!), and bytewise ELF-to-ROM PT_LOAD binding."""
+    """Verify exact GBA ROM header, embedded ExpansionMetadata (INCLUDING release
+    configuration, profile fingerprint, and exact candidate build_commit matching HEAD!),
+    and mandatory bytewise ELF-to-ROM PT_LOAD binding (zero fallback to header-only validation)."""
     spec = PROFILE_ARTIFACT_SPECS[prof]
     ident = load_identity(
         repo_root / "config.mk",
@@ -1928,6 +2031,14 @@ def _verify_profile_rom_identity(
             f"profile {prof}: ROM header/metadata check failed: {err}"
         ) from err
 
+    if elf_path is None or not elf_path.is_file():
+        raise M11VerificationError(
+            f"profile {prof}: missing matching ELF for bytewise ROM binding: {elf_path}"
+        )
+    if not objcopy:
+        raise M11VerificationError(
+            f"profile {prof}: arm-none-eabi-objcopy is required for ELF-to-ROM binding"
+        )
     rom_bytes = _verify_elf_matches_rom(rom_path, elf_path, objcopy, f"profile {prof}", build_dir)
     embedded_meta = parse_expansion_metadata(rom_bytes)
     return rom_bytes, embedded_meta
@@ -2280,6 +2391,34 @@ def _run_libmgba_perf_scene(
     }
 
 
+def _validate_ch00_perf_result(
+    r0: Mapping[str, Any],
+    *,
+    min_completed_main_loops: int = 220,
+) -> tuple[int, int]:
+    """Require CH-00 qualification to reach actual Turn 1 gameplay
+    (gPlaySt.chapterIndex == 0 AND gPlaySt.chapterTurnNumber == 1) with real
+    completed main loops — rejecting title/menu runs where chapterIndex is 0
+    and chapterTurnNumber remains 0 while OnMain still updates prevVCount."""
+    probes_t1 = r0.get("probes_t1")
+    if not isinstance(probes_t1, Sequence) or isinstance(probes_t1, (str, bytes)) or len(probes_t1) < 3:
+        raise M11VerificationError(f"TEST-PERF CH-00 missing required gPlaySt probes: {probes_t1!r}")
+    chapter_index = int(probes_t1[1])
+    chapter_turn = int(probes_t1[2])
+    completed_main_loops = int(r0.get("completed_main_loops", 0))
+    if chapter_index != 0 or chapter_turn != 1:
+        raise M11VerificationError(
+            f"TEST-PERF CH-00 did not reach CH-00 Turn 1 "
+            f"(chapterIndex={chapter_index}, chapterTurnNumber={chapter_turn}; expected 0, 1)"
+        )
+    if completed_main_loops < min_completed_main_loops:
+        raise M11VerificationError(
+            f"TEST-PERF CH-00 insufficient completed_main_loops={completed_main_loops} "
+            f"(expected >= {min_completed_main_loops})"
+        )
+    return chapter_index, chapter_turn
+
+
 def _perf_window_summary(r: Mapping[str, Any], frames_emulated: int) -> dict[str, Any]:
     return {
         "frames_emulated": frames_emulated,
@@ -2439,10 +2578,10 @@ def check_m11_emulator_perf_and_save(
             max_consecutive_missed_frames=2,
             iwram_sp_usr=m0b.IWRAM_SP_USR,
         )
-        if r0["probes_t1"][1] != 0:
-            raise M11VerificationError(f"TEST-PERF CH-00 unexpected chapter index: {r0['probes_t1'][1]}")
+        ch00_idx, ch00_turn = _validate_ch00_perf_result(r0, min_completed_main_loops=220)
         perf_results["CH-00"] = {
-            "chapter_index": 0,
+            "chapter_index": ch00_idx,
+            "turn": ch00_turn,
             "frames_emulated": 2790,
             "window_frames": r0["window_frames"],
             "vblank_clock_delta": r0["vblank_clock_delta"],
@@ -3345,15 +3484,70 @@ def capture_handoff_evidence(
     repo_root: Path = REPO_ROOT,
     *,
     primary_rom: Path | None = None,
+    primary_elf: Path | None = None,
     reference_rom: Path | None = None,
+    reference_elf: Path | None = None,
+    expected_build_commit: str | None = None,
 ) -> dict[str, Any]:
-    """Hash non-instrumented primary (positive) and reference (control) ROMs and render
-    deterministic 240x160 libmGBA PNG screenshots into caller-specified out_dir (never committed)."""
+    """Validate and hash non-instrumented primary (positive) and reference (control) ROMs
+    against their expected release profile, candidate commit, and ELF PT_LOAD binding,
+    reject identical paths or identical content hashes, and render deterministic 240x160
+    libmGBA PNG screenshots into caller-specified out_dir (never committed)."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
     r_rom = (reference_rom if reference_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["reference"]["rom"]).resolve()
     if not p_rom.is_file() or not r_rom.is_file():
         raise M11VerificationError(f"missing non-instrumented primary or reference ROM: {p_rom} / {r_rom}")
+
+    if p_rom == r_rom:
+        raise M11VerificationError(
+            f"positive and control ROMs must not resolve to the same path: {p_rom}"
+        )
+
+    p_sha256 = _sha256_file(p_rom)
+    r_sha256 = _sha256_file(r_rom)
+    if p_sha256 == r_sha256:
+        raise M11VerificationError(
+            f"positive and control ROMs must not have identical content SHA-256 ({p_sha256}): "
+            f"{p_rom} vs {r_rom}"
+        )
+
+    if primary_elf is not None:
+        p_elf = primary_elf.resolve()
+    elif primary_rom is None:
+        p_elf = (repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
+    else:
+        p_elf = p_rom.with_suffix(".elf")
+
+    if reference_elf is not None:
+        r_elf = reference_elf.resolve()
+    elif reference_rom is None:
+        r_elf = (repo_root / PROFILE_ARTIFACT_SPECS["reference"]["elf"]).resolve()
+    else:
+        r_elf = r_rom.with_suffix(".elf")
+
+    objcopy = shutil.which("arm-none-eabi-objcopy") or shutil.which("objcopy")
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    _, p_meta = _verify_profile_rom_identity(
+        repo_root,
+        "primary",
+        p_rom,
+        p_elf,
+        objcopy,
+        build_dir,
+        expected_build_commit=expected_build_commit,
+    )
+    _, r_meta = _verify_profile_rom_identity(
+        repo_root,
+        "reference",
+        r_rom,
+        r_elf,
+        objcopy,
+        build_dir,
+        expected_build_commit=expected_build_commit,
+    )
 
     cc = shutil.which("gcc") or shutil.which("cc")
     if not cc:
@@ -3363,8 +3557,6 @@ def capture_handoff_evidence(
     out_dir.mkdir(parents=True, exist_ok=True)
     m10 = _load_py("grado_m10_m11_shot", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
 
-    build_dir = repo_root / "build"
-    build_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="grado_m11_shot_", dir=build_dir) as td_str:
         td = Path(td_str)
         src_c = td / "shot.c"
@@ -3459,9 +3651,17 @@ def capture_handoff_evidence(
         "case_id": "TC-GRADO-M11-001",
         "issue": "#339",
         "positive_artifact_path": str(p_rom.relative_to(repo_root)) if p_rom.is_relative_to(repo_root) else str(p_rom),
-        "positive_artifact_sha256": _sha256_file(p_rom),
+        "positive_artifact_sha256": p_sha256,
+        "positive_artifact_profile": "primary",
+        "positive_artifact_config_preset": p_meta["config_preset"],
+        "positive_artifact_build_commit": p_meta["build_commit"],
+        "positive_elf_rom_binding_verified": True,
         "control_artifact_path": str(r_rom.relative_to(repo_root)) if r_rom.is_relative_to(repo_root) else str(r_rom),
-        "control_artifact_sha256": _sha256_file(r_rom),
+        "control_artifact_sha256": r_sha256,
+        "control_artifact_profile": "reference",
+        "control_artifact_config_preset": r_meta["config_preset"],
+        "control_artifact_build_commit": r_meta["build_commit"],
+        "control_elf_rom_binding_verified": True,
         "lqa_authority": LQA_AUTHORITY_STATEMENT,
         "screenshots": shots,
         "manual_testing_handoff": MANUAL_TESTING_HANDOFF_BOUNDARY,
@@ -3481,14 +3681,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("check-emulator", help="Run live ARM7TDMI libmGBA TEST-PERF & SRAM TEST-SAVE-COMPAT")
     p_all = sub.add_parser("check-all", help="Run all M11 Beta qualification checks")
     p_all.add_argument("--review-record", type=Path, default=None, help="Override path to lqa_review_record.json")
-    p_shot = sub.add_parser("capture-handoff-evidence", help="Hash non-instrumented ROMs & capture deterministic PNG screenshots")
+    p_shot = sub.add_parser("capture-handoff-evidence", help="Validate & hash non-instrumented ROMs & capture deterministic PNG screenshots")
     p_shot.add_argument("--out-dir", type=Path, required=True, help="Output directory (outside git tracking) for PNGs & manifest")
+    p_shot.add_argument("--primary-rom", type=Path, default=None, help="Override path to non-instrumented primary (positive) ROM")
+    p_shot.add_argument("--primary-elf", type=Path, default=None, help="Override path to primary ELF for mandatory PT_LOAD binding (defaults to sibling .elf; fails closed if absent)")
+    p_shot.add_argument("--reference-rom", type=Path, default=None, help="Override path to non-instrumented reference (control) ROM")
+    p_shot.add_argument("--reference-elf", type=Path, default=None, help="Override path to reference ELF for mandatory PT_LOAD binding (defaults to sibling .elf; fails closed if absent)")
+    p_shot.add_argument("--expected-build-commit", type=str, default=None, help="Override expected candidate git commit SHA")
     args = parser.parse_args(argv)
 
     if args.cmd == "check-lqa":
         out = {
             "lqa": check_m11_i18n_lqa(REPO_ROOT, review_record_path=args.review_record),
-            "negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
+            "negative_controls": check_m11_i18n_lqa_negative_controls(
+                REPO_ROOT,
+                review_record_path=args.review_record,
+            ),
         }
     elif args.cmd == "check-glyphs":
         out = check_m11_cjk_glyphs(REPO_ROOT)
@@ -3502,13 +3710,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             "emulator_negative_controls": check_m11_emulator_negative_controls(REPO_ROOT),
         }
     elif args.cmd == "capture-handoff-evidence":
-        out = capture_handoff_evidence(args.out_dir, REPO_ROOT)
+        out = capture_handoff_evidence(
+            args.out_dir,
+            REPO_ROOT,
+            primary_rom=args.primary_rom,
+            primary_elf=args.primary_elf,
+            reference_rom=args.reference_rom,
+            reference_elf=args.reference_elf,
+            expected_build_commit=args.expected_build_commit,
+        )
     else:
         out = {
             "status": "ok",
             "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
             "lqa": check_m11_i18n_lqa(REPO_ROOT, review_record_path=args.review_record),
-            "lqa_negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
+            "lqa_negative_controls": check_m11_i18n_lqa_negative_controls(
+                REPO_ROOT,
+                review_record_path=args.review_record,
+            ),
             "cjk_glyphs": check_m11_cjk_glyphs(REPO_ROOT),
             "native_beta_qa": check_m11_native(REPO_ROOT),
             "profiles_and_budgets": check_m11_profile_parity_and_budgets(REPO_ROOT),

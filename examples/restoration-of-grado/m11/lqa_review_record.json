@@ -11,9 +11,10 @@
   ],
   "segments_reviewed": 1003,
   "localized_strings_reviewed": 3009,
-  "reviewed_corpus_sha256": "499b9a00635a3709acb280171aa3c985d6e04966e3a3dcd4c794c8054bfaeb1d",
+  "reviewed_corpus_sha256": "f771449ae7925aad5f23f23aceb3f8bc88c0cbb10794da5e6e956b06fe54c949",
   "review_scope": [
     "Full 1,003 x 3 = 3,009 localized string semantic accuracy and gameplay-fidelity audit (gold rewards, turn deadlines, chapter objectives, choice consequences, character roles)",
+    "Full semantic segment-binding audit across all 1,003 segments (including all 278 conditional branch bindings, choice options, chapter/msg_id/macro/renderer/short_ui_surface/speaker bindings) verifying every branch condition aligns cleanly with its reviewed en/ja/zh-Hans prose",
     "Canonical FE8U/FE8J/Grado proper-noun and terminology audit across all 22 chapters, 44 support chains, and 74 ending scenes",
     "Prose naturalness, calque elimination, punctuation normalization, and speaker-voice coherence"
   ],
