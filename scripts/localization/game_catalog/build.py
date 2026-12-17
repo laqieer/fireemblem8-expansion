@@ -2069,6 +2069,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_cg_choice_pairs = (
+            renderer_observations.get("cg_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_box_choice_pairs = (
+            renderer_observations.get("box_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
         compiled_helpbox_max_lines = _merge_schema_item_helpbox_max_lines(
             repo_root,
             target_count=target_count,
@@ -2105,6 +2115,8 @@ def build_game_catalog(
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
             compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
             compiled_choice_pairs=compiled_choice_pairs,
+            compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+            compiled_box_choice_pairs=compiled_box_choice_pairs,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_box_max_rows=compiled_direct_box_max_rows,
             compiled_direct_box_configs=compiled_direct_box_configs,
@@ -2151,6 +2163,8 @@ def build_game_catalog(
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
                 compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
                 compiled_choice_pairs=compiled_choice_pairs,
+                compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+                compiled_box_choice_pairs=compiled_box_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_box_max_rows=compiled_direct_box_max_rows,
                 compiled_direct_box_configs=compiled_direct_box_configs,
@@ -2715,6 +2729,16 @@ def admit_english_catalog(
             ),
             compiled_choice_pairs=(
                 renderer_observations.get("choice_entry_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_cg_choice_pairs=(
+                renderer_observations.get("cg_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_box_choice_pairs=(
+                renderer_observations.get("box_yes_no_choice_pairs")
                 if renderer_observations is not None
                 else None
             ),

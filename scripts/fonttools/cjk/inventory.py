@@ -251,6 +251,7 @@ def _runtime_catalog_usage(
     root = root.resolve()
     from scripts.localization.game_catalog import build as catalog
     from scripts.localization.game_catalog.compiled_inputs import (
+        RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,
         load_valid_portrait_ids,
         validate_compiled_references,
     )
@@ -301,6 +302,7 @@ def _runtime_catalog_usage(
         target_count=build.target_count,
         valid_portrait_ids=valid_portraits,
         observations_dir=observations_dir,
+        exclude_logical_sources=(RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,),
         return_renderer_observations=True,
     )
 

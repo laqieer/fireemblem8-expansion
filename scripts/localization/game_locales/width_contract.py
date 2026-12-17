@@ -404,7 +404,7 @@ def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) ->
             )
             or (renderer == TextRenderer.TALK and token.control == 0x15)
             or (
-                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG, TextRenderer.CG_MEASURE)
+                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
                 and token.control in (0x18, 0x19)
             )
             or (
@@ -414,6 +414,36 @@ def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) ->
         ))
         or (renderer == TextRenderer.TALK and token.kind == "extended" and token.scalar == 0x04)
     )
+
+
+# InitSpriteText sets th->tile_width = 32 (src/fontgrp.c:1297), so StartYesNoChoice
+# passes limit = th->tile_width * 8 = 256 to GetYesNoChoiceLabelLayout (src/cgtext.c:1707).
+_SPRITE_TEXT_TILE_WIDTH_PX = 32 * 8
+
+
+def yes_no_choice_post_cursor(
+    first_width: int,
+    second_width: int,
+    *,
+    limit: int = _SPRITE_TEXT_TILE_WIDTH_PX,
+) -> int:
+    """Return Text.x cursor left by StartYesNoChoice (src/cgtext.c:1598-1717)."""
+    first_x = 16
+    step = max(40, first_width + 8)
+    second_x = first_x + step
+    right = second_x + second_width
+    if right > limit:
+        first_x -= right - limit
+        if first_x < 0:
+            first_x = 0
+        second_x = first_x + step
+    return second_x + second_width
+
+
+def _effective_choice_post_cursor(choice_post_cursor: int | None) -> int:
+    if choice_post_cursor is not None:
+        return choice_post_cursor
+    return yes_no_choice_post_cursor(0, 0)
 
 
 def _renderer_line_boundaries(
@@ -1278,6 +1308,7 @@ def _wrap_one_line(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     line_boundaries: frozenset[int] | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Tuple[bytes, int | None]:
     """Insert at most one safe NL, returning unchanged bytes when it fits."""
 
@@ -1286,6 +1317,7 @@ def _wrap_one_line(
     )
     if line_boundaries is None:
         line_boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     width = 0
     last_safe: Tuple[int, Any] | None = None
     previous_visible: Any | None = None
@@ -1305,6 +1337,16 @@ def _wrap_one_line(
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
+        elif (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            # StartYesNoChoice (src/cgtext.c:1695-1717, src/helpbox.c:1847-1865) draws
+            # both choice labels and leaves th->x at secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            last_safe = None
+            previous_visible = None
         else:
             raw_adv = _native_raw_control_width(
                 token,
@@ -1340,6 +1382,7 @@ def insert_safe_line_breaks(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Tuple[bytes, int]:
     """Wrap every physical rendering line in O(N) without modifying authored controls."""
 
@@ -1358,6 +1401,7 @@ def insert_safe_line_breaks(
             substitution_bounds=substitution_bounds,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     insert_offsets: list[int] = []
     width = 0
     previous_visible: Any | None = None
@@ -1409,6 +1453,16 @@ def insert_safe_line_breaks(
                 renderer=renderer,
             )
             previous_visible = token
+        elif (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            # StartYesNoChoice (src/cgtext.c:1695-1717, src/helpbox.c:1847-1865) draws
+            # both choice labels and leaves th->x at secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            previous_visible = None
+            last_safe_idx = None
         else:
             width += _inline_control_advance(token, renderer)
         measured = width + _caret_padding(token, renderer)
@@ -2182,6 +2236,7 @@ def validate_token_widths(
     raw_payload: bytes | None = None,
     strict_ascii_glyphs: bool = False,
     bytewise_ascii: bool = False,
+    choice_post_cursor: int | None = None,
 ) -> Dict[str, int]:
     use_bytewise_ascii = _uses_bytewise_ascii_system_renderer(
         metrics, renderer, bytewise_ascii=bytewise_ascii
@@ -2224,6 +2279,7 @@ def validate_token_widths(
             max_lines=max_lines,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
+    eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
     width = 0
     line_count = 0
     physical_row = 0
@@ -2372,6 +2428,38 @@ def validate_token_widths(
                 or (token.kind == "extended" and token.scalar is not None)
             ):
                 continue
+        if (
+            renderer in (TextRenderer.CG, TextRenderer.BOX)
+            and token.kind == "control"
+            and token.control in (0x18, 0x19)
+        ):
+            if saw_visible:
+                max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding "
+                        f"{max_pixels}px"
+                    )
+                if renderer == TextRenderer.CG:
+                    line_count += 1
+            if renderer == TextRenderer.CG:
+                # src/cgtext.c:1258-1290 increments parent->thIndex++ before StartYesNoChoice,
+                # starting a new row and leaving Text.x after the second choice label.
+                physical_row += 1
+            # src/cgtext.c:1695-1717 & src/helpbox.c:1847-1865: StartYesNoChoice draws
+            # both choice labels via Text_InsertDrawString(th, firstX/secondX, ...) on the
+            # active SpriteText row (tile_width=32 -> 256px) and leaves th->x at
+            # secondX + secondWidth (NOT 0).
+            width = eff_choice_cursor
+            saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            max_width = max(max_width, width)
+            if max_pixels is not None and width > max_pixels:
+                raise TextWidthContractError(
+                    f"{source_name}: rendered line is {width}px, exceeding "
+                    f"{max_pixels}px"
+                )
+            continue
         inline_adv = _inline_control_advance(token, renderer)
         if inline_adv:
             width += inline_adv
@@ -2406,6 +2494,8 @@ def validate_token_widths(
             physical_row += 1
             if renderer == TextRenderer.SUBTITLE:
                 saw_subtitle_nl = True
+        elif renderer == TextRenderer.CG and token.kind == "control" and token.control == 0x02:
+            physical_row = 0
         width = 0
         saw_visible = False
         if _ends_rendering(token, renderer):
@@ -2640,6 +2730,7 @@ def validate_payload_width(
     box_clear_rows: int | None = None,
     box_nl2_clear_rows: int | None = None,
     box_initial_page_rows: int | None = None,
+    choice_post_cursor: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -2808,6 +2899,7 @@ def validate_payload_width(
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
         bytewise_ascii=bytewise_ascii,
+        choice_post_cursor=choice_post_cursor,
     )
 
 
@@ -3968,6 +4060,8 @@ def apply_width_contract(
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_cg_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_box_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box_max_rows: Mapping[int, int] | None = None,
     compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
@@ -4080,6 +4174,116 @@ def apply_width_contract(
         )
         for style in ("system", "talk")
     }
+    effective_cg_choice_pairs: Tuple[Tuple[int, int], ...] = (
+        tuple(compiled_cg_choice_pairs)
+        if compiled_cg_choice_pairs is not None
+        else (((0x0843, 0x0844), (0x0847, 0x0848)) if len(target_payloads) == 3414 else ())
+    )
+    effective_box_choice_pairs: Tuple[Tuple[int, int], ...] = (
+        tuple(compiled_box_choice_pairs)
+        if compiled_box_choice_pairs is not None
+        else (((0x0843, 0x0844),) if len(target_payloads) == 3414 else ())
+    )
+
+    def _payload_has_yes_no_choice(raw_p: bytes, label: str) -> bool:
+        if 0x18 not in raw_p and 0x19 not in raw_p:
+            return False
+        return any(
+            tok.kind == "control" and tok.control in (0x18, 0x19)
+            for tok in _tokenize_payload(
+                raw_p, source_name=label, native_english=effective_native_english
+            )
+        )
+
+    def _measure_yes_no_label_width(
+        raw_p: bytes, label: str, talk_metrics: WidthMetrics, talk_sub: SubstitutionBounds
+    ) -> int:
+        toks_yn = list(
+            _tokenize_payload(
+                raw_p, source_name=label, native_english=talk_metrics.is_native_english
+            )
+        )
+        has_end = bool(
+            toks_yn
+            and (
+                toks_yn[-1].kind == "end"
+                or (toks_yn[-1].kind == "control" and toks_yn[-1].control == 0x00)
+            )
+        )
+        trim_len = len(toks_yn) - (1 if has_end else 0)
+        while (
+            has_end
+            and trim_len > 0
+            and toks_yn[trim_len - 1].kind == "control"
+            and toks_yn[trim_len - 1].control == 0x1F
+        ):
+            trim_len -= 1
+        cut_off = (
+            toks_yn[trim_len - 1].offset + toks_yn[trim_len - 1].length
+            if trim_len > 0
+            else 0
+        )
+        for tok_yn in toks_yn[:trim_len]:
+            if tok_yn.kind == "control" and tok_yn.control == 0x01:
+                cut_off = tok_yn.offset
+                break
+        line_p = raw_p[:cut_off] + b"\x00"
+        if _uses_bytewise_ascii_system_renderer(talk_metrics, TextRenderer.TEXT):
+            nl_i = line_p.find(b"\x01")
+            if nl_i != -1:
+                line_p = line_p[:nl_i] + b"\x00"
+        return validate_payload_width(
+            line_p,
+            metrics=talk_metrics,
+            max_pixels=None,
+            source_name=label,
+            renderer=TextRenderer.TEXT,
+            substitution_bounds=talk_sub,
+        )["max_line_width"]
+
+    def _make_choice_cursor_resolver(
+        payloads_src: Sequence[bytes],
+    ):
+        cache: Dict[TextRenderer, int | None] = {}
+
+        def _resolve(renderer: TextRenderer, raw_p: bytes, label: str) -> int | None:
+            if renderer not in (TextRenderer.CG, TextRenderer.BOX):
+                return None
+            if not _payload_has_yes_no_choice(raw_p, label):
+                return None
+            if renderer in cache:
+                return cache[renderer]
+            pairs = (
+                effective_cg_choice_pairs
+                if renderer == TextRenderer.CG
+                else effective_box_choice_pairs
+            )
+            talk_metrics = metrics_by_style["talk"]
+            talk_sub = sub_bounds_by_style["talk"]
+            best: int | None = None
+            for id0, id1 in pairs:
+                if not (0 <= id0 < len(payloads_src) and 0 <= id1 < len(payloads_src)):
+                    continue
+                w0 = _measure_yes_no_label_width(
+                    payloads_src[id0],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                w1 = _measure_yes_no_label_width(
+                    payloads_src[id1],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                cursor = yes_no_choice_post_cursor(w0, w1)
+                best = cursor if best is None else max(best, cursor)
+            cache[renderer] = best
+            return best
+
+        return _resolve
+
+    resolve_wrap_choice_cursor = _make_choice_cursor_resolver(effective)
     wrapped_effective: list[bytes] = []
     output: list[bytes | None] = []
     inserted_by_target: list[int] = []
@@ -4104,20 +4308,24 @@ def apply_width_contract(
                         continue
                     context = registry.contexts[item.context]
                     req_max_pixels = _effective_requirement_max_pixels(item, context)
+                    wrap_source = f"{locale} target 0x{target_id:04X} ({item.context})"
                     if item.renderer == TextRenderer.CG:
                         cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
                             rewritten,
                             native_english=effective_native_english,
-                            source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                            source_name=wrap_source,
                         )
                         if cg_name is not None:
                             wrapped_body, added = insert_safe_line_breaks(
                                 cg_body,
                                 metrics=metrics_by_style[item.style],
                                 max_pixels=req_max_pixels,
-                                source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                                source_name=wrap_source,
                                 renderer=item.renderer,
                                 substitution_bounds=sub_bounds_by_style[item.style],
+                                choice_post_cursor=resolve_wrap_choice_cursor(
+                                    item.renderer, cg_body, wrap_source
+                                ),
                             )
                             rewritten = cg_prefix + wrapped_body
                             inserted += added
@@ -4126,9 +4334,12 @@ def apply_width_contract(
                         rewritten,
                         metrics=metrics_by_style[item.style],
                         max_pixels=req_max_pixels,
-                        source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                        source_name=wrap_source,
                         renderer=item.renderer,
                         substitution_bounds=sub_bounds_by_style[item.style],
+                        choice_post_cursor=resolve_wrap_choice_cursor(
+                            item.renderer, rewritten, wrap_source
+                        ),
                     )
                     inserted += added
             except TextWidthContractError as err:
@@ -4157,6 +4368,7 @@ def apply_width_contract(
             for style in ("system", "talk")
         }
 
+    resolve_final_choice_cursor = _make_choice_cursor_resolver(wrapped_effective)
     inserted_total = 0
     max_width = 0
     line_total = 0
@@ -4576,14 +4788,15 @@ def apply_width_contract(
                         raise TextWidthContractError(
                             f"{dyn_source}: unsupported dynamic Text allocation kind {d_kind!r}"
                         )
+            final_source = (
+                f"{locale} target 0x{target_id:04X} "
+                f"({item.context}/{item.style}/{item.renderer.value})"
+            )
             stats = validate_payload_width(
                 eval_payload,
                 metrics=metrics_by_style[item.style],
                 max_pixels=eff_max_pixels,
-                source_name=(
-                    f"{locale} target 0x{target_id:04X} "
-                    f"({item.context}/{item.style}/{item.renderer.value})"
-                ),
+                source_name=final_source,
                 renderer=item.renderer,
                 substitution_bounds=sub_bounds_by_style[item.style],
                 max_lines=None if item.measure_only else item.max_lines,
@@ -4594,6 +4807,9 @@ def apply_width_contract(
                 box_clear_rows=None if item.measure_only else item.box_clear_rows,
                 box_nl2_clear_rows=None if item.measure_only else item.box_nl2_clear_rows,
                 box_initial_page_rows=None if item.measure_only else item.box_initial_page_rows,
+                choice_post_cursor=resolve_final_choice_cursor(
+                    item.renderer, eval_payload, final_source
+                ),
             )
             observations.append({
                 "context": item.context,

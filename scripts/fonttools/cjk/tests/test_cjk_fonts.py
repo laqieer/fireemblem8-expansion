@@ -1337,6 +1337,190 @@ class CjkFontTests(unittest.TestCase):
             self.assertTrue(ja_fb[0][1].startswith("あい龍"))
             self.assertTrue(ja_fb[1][1].startswith("アイ"))
 
+    def test_review_6373607771_inventory_observation_decoupled_from_final_atlas_outputs(self):
+        """PR #531 Review 6373607771 finding 4947812874: removing owned final CJK atlas
+        outputs must NOT block cjk-fonts-generate-inventory / expansion-modern-text-observations,
+        while final build/qualification (without exclusion) still observes the real atlas unit."""
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled CJK inventory observation")
+
+        from scripts.fonttools.cjk.inventory import build_generated_files, collect_inventory
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,
+            observe_all_units,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_renderer_qualification import (
+            _write_minimal_fixture,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        # 1. Dry-run Make plan for expansion-modern-text-observations (localized CJK profile)
+        #    must NOT depend on localized_font_data.pre.c or any graphics/fonts/cjk/* atlas file,
+        #    and must exclude src/data/localized_font_data.c via --exclude-logical-source.
+        obs_plan = subprocess.run(
+            [
+                "make", "-f", "Makefile", "-n", "expansion-modern-text-observations",
+                "FE8_PROJECT=default",
+                "FE8_PROJECT_PROFILE=default",
+                "MODERN_CONFIG=release",
+                "MODERN_ABI=aapcs",
+                "MODERN_BUILD_ROOT=build/expansion-modern-locale-en-ja-zh-hans",
+                "MODERN_ROM_SIZE=32M",
+                "EXPANSION_DEFAULT_LOCALE=en",
+                "EXPANSION_PSEUDO_LOCALE=0",
+                "EXPANSION_HQ_MIXER=0",
+                "EXPANSION_ENABLED_LOCALES=en,ja,zh-Hans",
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertNotIn("localized_font_data.pre.c", obs_plan)
+        self.assertNotIn("graphics/fonts/cjk/", obs_plan)
+        self.assertIn("--exclude-logical-source src/data/localized_font_data.c", obs_plan)
+        self.assertIn("selected-text-source-observations.stamp", obs_plan)
+
+        # 2. Isolated regeneration with ALL owned final CJK atlas outputs DELETED and
+        #    src/data/localized_font_data.c (with INCBIN_U8 + sizeof assertions) present in
+        #    the compile context: source-only observe-all + generate-inventory MUST succeed
+        #    and discover glyphs from scratch, whereas non-excluded observation fails closed!
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".missing_atlas_", dir=self.SCRATCH) as tmp:
+            work = Path(tmp)
+            root = work / "root"
+            for relative in ("fonts/cjk", "src", "include", "texts", "assets"):
+                shutil.copytree(
+                    ROOT / relative,
+                    root / relative,
+                    ignore=shutil.ignore_patterns("*.o", "__pycache__"),
+                )
+            for git_args in (("init", "--quiet"), ("add", "--", "src", "include")):
+                subprocess.run(["git", "-C", str(root), *git_args], check=True)
+            # Owned final CJK atlas directory is completely absent!
+            self.assertFalse((root / "graphics/fonts/cjk").exists())
+
+            fix = _write_minimal_fixture(
+                work / "fix",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Atlas[X]")],
+                ja_texts=["あ", "鶴"],
+            )
+            fix["zh_indexed"].write_text("#0x0000\n啊\n#0x0001\n鹤\n", encoding="utf-8")
+            caller_src = work / "atlas_caller.c"
+            caller_src.write_text(
+                '#include "global.h"\n'
+                "void StartTalkMsg(int x, int y, int msg);\n"
+                "void UseTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="ascii",
+            )
+            atlas_unit = _unit_dict(
+                compiler,
+                logical_source=RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,
+                source_path=root / "src/data/localized_font_data.c",
+                object_path=work / "localized_font_data.o",
+                extra_flags=("-O0", "-g2", "-DMODERN=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x7u"),
+            )
+            atlas_unit["compiler_input"] = str(work / "localized_font_data.pre.c")
+            atlas_unit["compiler_argv"][atlas_unit["compiler_argv"].index("-c") + 1] = atlas_unit["compiler_input"]
+            atlas_unit["preprocessor_argv"] = [
+                str(ROOT / "tools/preproc/preproc"),
+                str(root / "src/data/localized_font_data.c"),
+            ]
+            ctx_path = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/atlas_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "atlas_caller.o",
+                        extra_flags=("-O0", "-g2", "-DMODERN=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x7u"),
+                    ),
+                    atlas_unit,
+                ],
+            )
+            obs_dir = work / "obs"
+            stamp_path = work / "source-obs.stamp"
+            dep_path = work / "source-obs.d"
+
+            # Source-only observe-all excluding the resource-only atlas unit succeeds with no .pre.c and no atlas files.
+            obs_summary = observe_all_units(
+                ctx_path,
+                observations_dir=obs_dir,
+                stamp_path=stamp_path,
+                depfile_path=dep_path,
+                exclude_logical_sources=(RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,),
+            )
+            self.assertEqual(obs_summary["unit_count"], 1)
+            self.assertTrue(stamp_path.is_file())
+
+            # Negative control 1: full observation (final build / qualification path, without exclusion)
+            # STILL rejects missing preprocessed localized_font_data.pre.c because of sizeof(INCBIN).
+            with self.assertRaisesRegex(CompiledInputError, r"sizeof/alignof over stubbed INCBIN"):
+                observe_all_units(ctx_path, observations_dir=work / "obs_full")
+            with self.assertRaisesRegex(CompiledInputError, r"sizeof/alignof over stubbed INCBIN"):
+                validate_compiled_references(
+                    ctx_path, target_count=2, observations_dir=work / "obs_full"
+                )
+
+            # Negative control 2: arbitrary gameplay units cannot be excluded from observation.
+            with self.assertRaisesRegex(CompiledInputError, r"only the resource-only font atlas unit"):
+                observe_all_units(
+                    ctx_path,
+                    observations_dir=obs_dir,
+                    exclude_logical_sources=("src/atlas_caller.c",),
+                )
+
+            # Inventory glyph discovery & full regeneration succeed completely without graphics/fonts/cjk/*.
+            overrides = {
+                "english_texts_path": fix["texts"],
+                "english_definitions_path": fix["defs"],
+                "ja_indexed_path": fix["ja_indexed"],
+                "ja_raw_path": fix["ja_raw"],
+                "zh_indexed_path": fix["zh_indexed"],
+                "zh_raw_path": fix["zh_raw"],
+                "mapping_path": fix["mapping"],
+                "target_header_path": fix["header"],
+                "authored_paths": {},
+                "ja_raw_expected_repository": None,
+                "ja_raw_expected_revision": None,
+            }
+            inv = collect_inventory(
+                root,
+                compile_context_path=ctx_path,
+                observations_dir=obs_dir,
+                catalog_overrides=overrides,
+            )
+            self.assertIn(ord("鶴"), set(inv["locale_glyphs"]["ja"]["talk"]))
+            self.assertIn(ord("鹤"), set(inv["locale_glyphs"]["zh-Hans"]["talk"]))
+
+            # Regenerate full real-catalog inventory files with graphics/fonts/cjk/ completely absent!
+            real_ctx = (
+                ROOT
+                / "build/expansion-modern-locale-en-ja-zh-hans/release/aapcs/selected-text-inputs.json"
+            )
+            if not real_ctx.is_file():
+                subprocess.run(
+                    ["make", "-f", "cjk_fonts.mk", "cjk-fonts-prepare-observations"],
+                    cwd=ROOT,
+                    check=True,
+                )
+            gen_files = build_generated_files(root, compile_context_path=real_ctx)
+            self.assertEqual(
+                gen_files["fonts/cjk/corpora/ja.talk.txt"],
+                (ROOT / "fonts/cjk/corpora/ja.talk.txt").read_bytes(),
+            )
+            self.assertEqual(
+                gen_files["fonts/cjk/corpora/zh-Hans.talk.txt"],
+                (ROOT / "fonts/cjk/corpora/zh-Hans.talk.txt").read_bytes(),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20875,6 +20875,24 @@ def _write_unit_observation_task(
     return index, depfile_path_str
 
 
+RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE = "src/data/localized_font_data.c"
+
+
+def _validate_excluded_logical_sources(
+    exclude_logical_sources: Iterable[str],
+) -> frozenset[str]:
+    """Allow excluding only the resource-only font atlas unit during source-only inventory observation."""
+    excluded = frozenset(exclude_logical_sources)
+    unsupported = excluded - {RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE}
+    if unsupported:
+        raise CompiledInputError(
+            "only the resource-only font atlas unit "
+            f"{RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE!r} may be excluded from "
+            f"source-only observation, got {sorted(unsupported)!r}"
+        )
+    return excluded
+
+
 def observe_all_units(
     context_path: Path,
     *,
@@ -20882,15 +20900,20 @@ def observe_all_units(
     stamp_path: Path | None = None,
     depfile_path: Path | None = None,
     generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
     max_workers: int | None = None,
 ) -> dict[str, int]:
     """Observe all selected units in parallel, reusing fresh per-unit .textobs.json caches."""
     context = load_compile_context(context_path)
     root = Path(context["source_root"])
+    excluded = _validate_excluded_logical_sources(exclude_logical_sources)
     units = [
         unit for unit in context["units"]
-        if unit["logical_source"] != "src/localized_game_text-catalog.c"
-        or generated_catalog_dir is not None
+        if (
+            unit["logical_source"] != "src/localized_game_text-catalog.c"
+            or generated_catalog_dir is not None
+        )
+        and unit["logical_source"] not in excluded
     ]
     obs_paths: list[Path] = []
     dep_paths: list[Path] = []
@@ -21107,14 +21130,19 @@ def collect_compiled_observations(
     *,
     observations_dir: Path | None = None,
     generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
     max_workers: int | None = None,
 ) -> tuple[CompileContext, list[dict[str, Any]]]:
     context = load_compile_context(context_path)
     root = Path(context["source_root"])
+    excluded = _validate_excluded_logical_sources(exclude_logical_sources)
     units = [
         unit for unit in context["units"]
-        if unit["logical_source"] != "src/localized_game_text-catalog.c"
-        or generated_catalog_dir is not None
+        if (
+            unit["logical_source"] != "src/localized_game_text-catalog.c"
+            or generated_catalog_dir is not None
+        )
+        and unit["logical_source"] not in excluded
     ]
     results: list[dict[str, Any] | None] = [None] * len(units)
     pending: list[tuple[int, CompileUnit, bool]] = []
@@ -24984,6 +25012,28 @@ def extract_renderer_observations(
                 for v1 in wild_vals:
                     choice_entry_pairs.add((v0, v1))
 
+    cg_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    box_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    for _yn_sym, _yn_dest in (
+        ("gTextIds_YesNo", cg_yes_no_choice_pairs),
+        ("gTextIds_AskExit", cg_yes_no_choice_pairs),
+        ("gHelpbox_2", box_yes_no_choice_pairs),
+    ):
+        if _yn_sym in ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"StartYesNoChoice label table {_yn_sym}: {ambiguous_global_arrays[_yn_sym]}"
+            )
+        _yn_entry = global_arrays.get(_yn_sym)
+        if _yn_entry is not None and len(_yn_entry[1]) >= 2:
+            _v0, _v1 = _yn_entry[1][0], _yn_entry[1][1]
+            if (
+                isinstance(_v0, int)
+                and isinstance(_v1, int)
+                and 0 <= _v0 < target_count
+                and 0 <= _v1 < target_count
+            ):
+                _yn_dest.add((_v0, _v1))
+
     # Compiler-observed event popups (NOTIFY -> NewPopup_VerySimple, BROWNBOXTEXT -> StartBrownTextBoxCore)
     # render in single-line System font and must retain System requirements alongside any Talk uses.
     redecoded_map = cross_unit_event_results or {}
@@ -25296,6 +25346,8 @@ def extract_renderer_observations(
         },
         "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
+        "cg_yes_no_choice_pairs": tuple(sorted(cg_yes_no_choice_pairs)),
+        "box_yes_no_choice_pairs": tuple(sorted(box_yes_no_choice_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_box_max_rows": dict(sorted(direct_box_max_rows.items())),
         "direct_box_configs": {
@@ -25442,6 +25494,7 @@ def validate_compiled_references(
     valid_portrait_ids: frozenset[int] | None = None,
     observations_dir: Path | None = None,
     generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
     return_renderer_observations: bool = False,
 ):
     """Validate all compiler-selected message/portrait/event references."""
@@ -25449,6 +25502,7 @@ def validate_compiled_references(
         context_path,
         observations_dir=observations_dir,
         generated_catalog_dir=generated_catalog_dir,
+        exclude_logical_sources=exclude_logical_sources,
     )
 
     # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >

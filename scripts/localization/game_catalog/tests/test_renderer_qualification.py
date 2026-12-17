@@ -12254,6 +12254,125 @@ class RendererQualificationTests(unittest.TestCase):
                     font_metrics=synth_fonts,
                 )
 
+    def test_review_6373607771_cg_and_box_choice_post_cursor_end_to_end(self):
+        """PR #531 Review 6373607771 finding 4947812995: compiled gTextIds_YesNo /
+        gTextIds_AskExit / gHelpbox_2 flow through validate_compiled_references ->
+        apply_width_contract / build_game_catalog to enforce exact post-choice cursor width."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+            yes_no_choice_post_cursor,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 6 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12, ord("い"): 12}, "talk": {ord("あ"): 12, ord("い"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "cg_choice_layout.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "cgtext.h"\n'
+                '#include "helpbox.h"\n'
+                "int CONST_DATA gTextIds_YesNo[] = { 1, 2 };\n"
+                "int CONST_DATA gTextIds_AskExit[] = { 1, 2 };\n"
+                "int CONST_DATA gHelpbox_2[] = { 1, 2 };\n"
+                "void ShowCg(void) {\n"
+                "    StartCgText(3, 0x12, 0x14, 4, 3, (void *)0x06011000, -1, 0);\n"
+                "}\n"
+                "void ShowBox(void) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/cg_choice_layout.c",
+                        source_path=src,
+                        object_path=work / "cg_choice_layout.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs["cg_yes_no_choice_pairs"], ((1, 2),))
+            self.assertEqual(robs["box_yes_no_choice_pairs"], ((1, 2),))
+
+            # Selected labels: label[0]="Yes" (18px), label[1]="Nope" (24px) ->
+            # GetYesNoChoiceLabelLayout: firstX=16, step=max(40, 26)=40, secondX=56, cursor=80px!
+            expected_cursor = yes_no_choice_post_cursor(18, 24)
+            self.assertEqual(expected_cursor, 80)
+
+            def _apply(cg_msg: bytes, box_msg: bytes, *, locale: str = "en"):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=(b"\x00", b"Yes\x00", b"Nope\x00", cg_msg, box_msg),
+                    fallback_payloads=(b"\x00", b"Yes\x00", b"Nope\x00", cg_msg, box_msg),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_cg_choice_pairs=robs["cg_yes_no_choice_pairs"],
+                    compiled_box_choice_pairs=robs["box_yes_no_choice_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # In 160px CG viewport: 80px cursor + 13*6px(78px) = 158px fits; 80 + 14*6(84) = 164px overflows!
+            _apply(b"Q\x18" + b"A" * 13 + b"\x00", b"Q\x01\x18" + b"A" * 18 + b"\x00")
+            # [Yes][NL] + 120px fits on next row!
+            _apply(b"Q\x18\x01" + b"A" * 20 + b"\x00", b"Q\x01\x18\x01" + b"A" * 25 + b"\x00")
+            # [Yes] + 84px (or 120px) suffix overflows 160px CG viewport!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*164px.*160px"):
+                _apply(b"Q\x18" + b"A" * 14 + b"\x00", b"Q\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*200px.*160px"):
+                _apply(b"Q\x18" + b"A" * 20 + b"\x00", b"Q\x00")
+            # In 192px BOX viewport: 80px cursor + 19*6px(114px) = 194px > 192px overflows!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*194px.*192px"):
+                _apply(b"Q\x00", b"Q\x01\x18" + b"A" * 19 + b"\x00")
+
 
 if __name__ == "__main__":
     unittest.main()

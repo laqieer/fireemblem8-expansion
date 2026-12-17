@@ -660,6 +660,7 @@ def cmd_observe_all(args: argparse.Namespace) -> int:
         observations_dir=args.observations_dir,
         stamp_path=args.stamp,
         depfile_path=args.depfile,
+        exclude_logical_sources=tuple(args.exclude_logical_source or ()),
         max_workers=args.max_workers,
     )
     return 0
@@ -857,6 +858,12 @@ def build_parser() -> argparse.ArgumentParser:
     observe_all_p.add_argument("--observations-dir", type=Path)
     observe_all_p.add_argument("--stamp", type=Path)
     observe_all_p.add_argument("--depfile", type=Path)
+    observe_all_p.add_argument(
+        "--exclude-logical-source",
+        action="append",
+        default=None,
+        help="exclude resource-only logical source(s) such as src/data/localized_font_data.c for source-only observation",
+    )
     observe_all_p.add_argument("--max-workers", type=int)
     observe_all_p.set_defaults(handler=cmd_observe_all)
 

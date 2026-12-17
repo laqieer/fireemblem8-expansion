@@ -1655,6 +1655,165 @@ class WidthContractTests(unittest.TestCase):
             renderer=TextRenderer.TALK,
         )
 
+    def test_review_6373607771_cg_and_box_yes_no_choice_post_cursor(self):
+        """PR #531 Review 6373607771 finding 4947812995: CG (and sibling BOX) [Yes]/[No]
+        StartYesNoChoice leaves Text.x after the second choice label (src/cgtext.c:1598-1717),
+        NOT at 0. Visible suffixes after [Yes]/[No] without [NL]/[2NL] accumulate from that cursor."""
+        from scripts.localization.game_locales.width_contract import (
+            yes_no_choice_post_cursor,
+        )
+
+        # 1. Verify exact GetYesNoChoiceLabelLayout + StartYesNoChoice pixel arithmetic:
+        #    normal: firstX=16, step=max(40, w0+8), secondX=16+step, cursor=secondX+w1.
+        self.assertEqual(yes_no_choice_post_cursor(0, 0), 56)       # 16 + 40 + 0
+        self.assertEqual(yes_no_choice_post_cursor(16, 11), 67)     # EN Yes(16)/No(11): 16 + 40 + 11
+        self.assertEqual(yes_no_choice_post_cursor(16, 19), 75)     # EN Ask(16)/Exit(19): 16 + 40 + 19
+        self.assertEqual(yes_no_choice_post_cursor(18, 27), 83)     # JA はい(18)/いいえ(27): 16 + 40 + 27
+        self.assertEqual(yes_no_choice_post_cursor(40, 20), 84)     # wide first: step=48, 16 + 48 + 20
+        self.assertEqual(yes_no_choice_post_cursor(120, 120), 256)  # right=264>256 -> shift firstX=8, cursor=256
+        self.assertEqual(yes_no_choice_post_cursor(160, 120), 288)  # right=304>256 -> clamp firstX=0, cursor=168+120
+
+        # 2. CG rendering in a 160px viewport with 6px 'A' glyphs (20 * 6px = 120px):
+        ascii_w = {c: 6 for c in range(0x20, 0x7F)}
+        cg_metrics = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_w,
+            cjk_widths={},
+            native_english=False,
+        )
+        en_yes_no_cursor = yes_no_choice_post_cursor(16, 11)  # 67px
+
+        for choice_byte, label in ((b"\x18", "Yes"), (b"\x19", "No")):
+            with self.subTest(choice=label):
+                # (a) [Yes]/[No] + 120px visible suffix (no newline/page clear) MUST be rejected!
+                with self.assertRaisesRegex(TextWidthContractError, r"187px.*160px"):
+                    validate_payload_width(
+                        choice_byte + b"A" * 20 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-120px-overflow",
+                        renderer=TextRenderer.CG,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+                # Even without explicit choice_post_cursor, minimum layout cursor (56px) rejects 120px!
+                with self.assertRaisesRegex(TextWidthContractError, r"176px.*160px"):
+                    validate_payload_width(
+                        choice_byte + b"A" * 20 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-120px-default-overflow",
+                        renderer=TextRenderer.CG,
+                    )
+
+                # (b) [Yes]/[No] followed by [NL], [2NL], or [A][2NL] + 120px on next row/page is ADMITTED!
+                for sep_name, sep_bytes in (
+                    ("NL", b"\x01"),
+                    ("2NL", b"\x02"),
+                    ("A+2NL", b"\x03\x02"),
+                ):
+                    st = validate_payload_width(
+                        choice_byte + sep_bytes + b"A" * 20 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-{sep_name}-120px-ok",
+                        renderer=TextRenderer.CG,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+                    self.assertEqual(st["max_line_width"], 120)
+
+                # (c) [Yes]/[No] + [A] alone does NOT clear or advance the row in src/cgtext.c:1396-1415!
+                with self.assertRaisesRegex(TextWidthContractError, r"187px.*160px"):
+                    validate_payload_width(
+                        choice_byte + b"\x03" + b"A" * 20 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-A-no-clear-overflow",
+                        renderer=TextRenderer.CG,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+
+                # (d) Tiny suffix after [Yes]/[No] matches exact cursor arithmetic:
+                #     67px + 15*6px(90px) = 157px <= 160px (admitted), + 1*3px(3px) = 160px (exact),
+                #     + 16*6px(96px) = 163px > 160px (rejected).
+                exact_metrics = WidthMetrics(
+                    locale="en",
+                    style="talk",
+                    ascii_widths={**ascii_w, ord("!"): 3},
+                    cjk_widths={},
+                    native_english=False,
+                )
+                st_fit = validate_payload_width(
+                    choice_byte + b"A" * 15 + b"!" + b"\x00",
+                    metrics=exact_metrics,
+                    max_pixels=160,
+                    source_name=f"cg-{label}-exact-160",
+                    renderer=TextRenderer.CG,
+                    choice_post_cursor=en_yes_no_cursor,
+                )
+                self.assertEqual(st_fit["max_line_width"], 160)
+                with self.assertRaisesRegex(TextWidthContractError, r"163px.*160px"):
+                    validate_payload_width(
+                        choice_byte + b"A" * 16 + b"\x00",
+                        metrics=exact_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-over-163",
+                        renderer=TextRenderer.CG,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+
+                # (e) Sibling BOX renderer (src/helpbox.c:1847-1865 calls StartYesNoChoice on current_line):
+                #     67px + 21*6px(126px) = 193px > 192px is REJECTED; [NL] resets cursor to 0 (ADMITTED).
+                with self.assertRaisesRegex(TextWidthContractError, r"193px.*192px"):
+                    validate_payload_width(
+                        b"Q\x01" + choice_byte + b"A" * 21 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=192,
+                        source_name=f"box-{label}-over-193",
+                        renderer=TextRenderer.BOX,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+                st_box_fit = validate_payload_width(
+                    b"Q\x01" + choice_byte + b"A" * 20 + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=192,
+                    source_name=f"box-{label}-fit-187",
+                    renderer=TextRenderer.BOX,
+                    choice_post_cursor=en_yes_no_cursor,
+                )
+                self.assertEqual(st_box_fit["max_line_width"], 187)
+                st_box_nl = validate_payload_width(
+                    b"Q\x01" + choice_byte + b"\x01" + b"A" * 25 + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=192,
+                    source_name=f"box-{label}-nl-150-ok",
+                    renderer=TextRenderer.BOX,
+                    choice_post_cursor=en_yes_no_cursor,
+                )
+                self.assertEqual(st_box_nl["max_line_width"], 150)
+
+                # (f) Auto-wrapper insert_safe_line_breaks respects post-choice cursor too!
+                #     67px + 16*6px = 163px exceeds 160px at the 16th 'A' with no break point.
+                with self.assertRaisesRegex(TextWidthContractError, r"163px.*160px"):
+                    insert_safe_line_breaks(
+                        choice_byte + b"A" * 20 + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=160,
+                        source_name=f"cg-{label}-wrap-unbreakable",
+                        renderer=TextRenderer.CG,
+                        choice_post_cursor=en_yes_no_cursor,
+                    )
+                wrapped, added = insert_safe_line_breaks(
+                    choice_byte + b"AA " + b"B" * 20 + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=160,
+                    source_name=f"cg-{label}-wrap-breakable",
+                    renderer=TextRenderer.CG,
+                    choice_post_cursor=en_yes_no_cursor,
+                )
+                self.assertEqual(added, 1)
+                self.assertEqual(wrapped, choice_byte + b"AA \x01" + b"B" * 20 + b"\x00")
+
 
 if __name__ == "__main__":
     unittest.main()

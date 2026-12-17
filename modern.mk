@@ -2579,6 +2579,8 @@ MODERN_TEXT_DATA_OBSERVATION_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.textobs.json
 MODERN_TEXT_C_OBSERVATION_FILES := $(filter-out $(MODERN_TEXT_DATA_OBSERVATION_FILES),$(MODERN_TEXT_OBSERVATION_FILES))
 MODERN_TEXT_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-observations.stamp
 MODERN_TEXT_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-observations.d
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.stamp
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.d
 MODERN_TEXT_DATA_PRE_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.pre.c)
 MODERN_TEXT_C_LOGICAL_SOURCES := $(patsubst $(MODERN_OUTPUT_DIR)/%.o,%.c,$(filter-out $(MODERN_ALL_DATA_OBJECTS),$(MODERN_TEXT_OBSERVED_OBJECTS)))
 MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES),$(call modern_text_unit_source,$(f))))
@@ -2586,16 +2588,16 @@ MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES
 .PHONY: expansion-modern-text-observations
 expansion-modern-text-observations: \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
-		$(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.pre.c) \
 		$(MODERN_TEXT_C_SOURCE_FILES) \
-		$(MODERN_ALL_DATA_C_SOURCES) \
+		$(filter-out src/data/localized_font_data.c,$(MODERN_ALL_DATA_C_SOURCES)) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
 	@mkdir -p "$(MODERN_OUTPUT_DIR)"
 	@$(PYTHON) -m scripts.localization.game_catalog observe-all \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
-		--stamp "$(MODERN_TEXT_OBSERVATION_STAMP)" \
-		--depfile "$(MODERN_TEXT_OBSERVATION_STAMP_DEP)"
+		--exclude-logical-source src/data/localized_font_data.c \
+		--stamp "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP)" \
+		--depfile "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP)"
 
 $(MODERN_TEXT_OBSERVATION_STAMP): \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
