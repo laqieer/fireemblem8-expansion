@@ -2916,6 +2916,41 @@ def validate_payload_width(
             source_name=source_name,
         )
 
+    if cg_auto_size and renderer == TextRenderer.CG:
+        # Mirror CgText_Init (src/cgtext.c:302-308): when boxWidth < 0, native sizing
+        # calls GetCgTextBoxDimensions (ignoring Yes/No choice labels and resetting on [A])
+        # and rounds boxWidth = (width + 7) / 8, so CgText_Display clips rendered rows at
+        # boxWidth * 8 px. Measure the minimum guaranteed auto-width (zero substitutions)
+        # and validate rendered rows (including choices, suffixes, and [A] continuations)
+        # against it (4959056351).
+        zero_subs = SubstitutionBounds()
+        auto_measure = validate_token_widths(
+            tokens,
+            metrics=metrics,
+            max_pixels=None,
+            source_name=source_name,
+            renderer=TextRenderer.CG_MEASURE,
+            substitution_bounds=zero_subs,
+            max_lines=None,
+            raw_payload=payload,
+            strict_ascii_glyphs=strict_ascii_glyphs,
+            bytewise_ascii=bytewise_ascii,
+        )
+        auto_box_px = ((auto_measure["max_line_width"] + 7) // 8) * 8
+        validate_token_widths(
+            tokens,
+            metrics=metrics,
+            max_pixels=auto_box_px,
+            source_name=source_name,
+            renderer=TextRenderer.CG,
+            substitution_bounds=zero_subs,
+            max_lines=None,
+            raw_payload=payload,
+            strict_ascii_glyphs=strict_ascii_glyphs,
+            bytewise_ascii=bytewise_ascii,
+            choice_post_cursor=choice_post_cursor,
+        )
+
     return validate_token_widths(
         tokens,
         metrics=metrics,

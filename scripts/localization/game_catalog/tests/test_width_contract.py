@@ -2009,6 +2009,88 @@ class WidthContractTests(unittest.TestCase):
                         cg_box_height=4,
                     )
 
+    def test_review_6387327149_auto_sized_cg_validates_choices_against_measured_box_width(self):
+        """PR #531 Review 6387327149 finding 4959056351: auto-sized CG boxes derive
+        boxWidth = (GetCgTextBoxDimensions.width + 7) // 8 (src/cgtext.c:302-308) while
+        ignoring choice labels, so rendered rows (including choices, choice suffixes, and
+        [A] continuations) MUST fit within boxWidth * 8 px."""
+        from scripts.localization.game_locales.width_contract import (
+            yes_no_choice_post_cursor,
+        )
+
+        ascii_w = {c: 6 for c in range(0x20, 0x7F)}
+        cg_metrics = WidthMetrics("en", "talk", ascii_w, {}, native_english=True)
+        en_cursor = yes_no_choice_post_cursor(16, 11)  # 67px
+
+        for choice_byte, label in ((b"\x18", "Yes"), (b"\x19", "No")):
+            with self.subTest(choice=label):
+                # 1. Exact finding case: A[Yes]/[No][X] with 6px 'A' -> auto box width = ((6+7)//8)*8 = 8px,
+                #    so 67px choice labels MUST be rejected as clipped!
+                with self.assertRaisesRegex(TextWidthContractError, r"67px.*8px"):
+                    validate_payload_width(
+                        b"A" + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=224,
+                        source_name=f"cg-auto-short-{label}-clip",
+                        renderer=TextRenderer.CG,
+                        cg_auto_size=True,
+                        choice_post_cursor=en_cursor,
+                    )
+                # 2. Sufficiently wide prompt: 12 * 6px = 72px -> auto box width = 72px >= 67px -> ADMITTED!
+                validate_payload_width(
+                    b"A" * 12 + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=224,
+                    source_name=f"cg-auto-wide-{label}-ok",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    choice_post_cursor=en_cursor,
+                )
+                # 3. Choice suffix overflowing the 72px auto-box (67px + 2*6px = 79px > 72px) -> REJECTED!
+                with self.assertRaisesRegex(TextWidthContractError, r"79px.*72px"):
+                    validate_payload_width(
+                        b"A" * 12 + choice_byte + b"BB\x00",
+                        metrics=cg_metrics,
+                        max_pixels=224,
+                        source_name=f"cg-auto-wide-{label}-suffix-clip",
+                        renderer=TextRenderer.CG,
+                        cg_auto_size=True,
+                        choice_post_cursor=en_cursor,
+                    )
+                # 4. Rounding boundary: 11 * 6px = 66px -> ((66+7)//8)*8 = 72px >= 67px -> ADMITTED,
+                #    while 10 * 6px = 60px -> ((60+7)//8)*8 = 64px < 67px -> REJECTED!
+                validate_payload_width(
+                    b"A" * 11 + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=224,
+                    source_name=f"cg-auto-round-up-{label}-ok",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    choice_post_cursor=en_cursor,
+                )
+                with self.assertRaisesRegex(TextWidthContractError, r"67px.*64px"):
+                    validate_payload_width(
+                        b"A" * 10 + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=224,
+                        source_name=f"cg-auto-round-64-{label}-clip",
+                        renderer=TextRenderer.CG,
+                        cg_auto_size=True,
+                        choice_post_cursor=en_cursor,
+                    )
+
+        # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,
+        #    while CgText continues drawing on the same row (6 + 48 = 54px > 48px) -> REJECTED!
+        with self.assertRaisesRegex(TextWidthContractError, r"54px.*48px"):
+            validate_payload_width(
+                b"A\x03" + b"B" * 8 + b"\x00",
+                metrics=cg_metrics,
+                max_pixels=224,
+                source_name="cg-auto-a-continuation-clip",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

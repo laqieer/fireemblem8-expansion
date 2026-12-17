@@ -6419,9 +6419,10 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_auto_size=True,
                     cg_box_height=6,
                 )
-            # Positive control: [2NL] DOES reset thIndex, so "A[Yes][2NL]" * 6 passes!
+            # Positive control: [2NL] DOES reset thIndex, and a 72px prompt sizes the
+            # auto-sized box wide enough (>= 56px minimum choice cursor) so 6 pages pass!
             validate_payload_width(
-                b"A\x18\x02" * 6 + b"\x00",
+                b"AAAAAAAAAAAA\x18\x02" * 6 + b"\x00",
                 metrics=utf8_cg_metrics,
                 max_pixels=224,
                 source_name="cg_auto_yes_2nl_ok",
