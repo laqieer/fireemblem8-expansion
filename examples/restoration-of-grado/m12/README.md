@@ -9,18 +9,24 @@ final automated regression suite across all four tester-facing M12 contracts:
 **`TEST-ROM-SPACE`**, and **`TEST-SAVE-COMPAT`**.
 
 > **Honest Real-FE8U Qualification & Beta Manual-Testing Boundaries (Not Bypassed):**
-> - **Real FE8U Base-ROM Roundtrip Gate (`rc_qualified` vs `pending_real_fe8u_base`):**
->   `verify_m12_slice.py check-all` reports `"rc_qualified": true` and
->   `"status": "rc_qualified"` (`release_qualification_status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`)
+> - **Automated RC Checks vs Manual Hold (`automated_rc_checks_passed` vs `rc_qualified`):**
+>   `verify_m12_slice.py check-all` sets `"automated_rc_checks_passed": true`
+>   (`release_qualification_status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`)
 >   **only** after an actual clean 16 MiB FE8U rev-0 base ROM roundtrip
 >   succeeds (`real_fe8u_base_package.tested == true` and
->   `real_fe8u_base_package.status == "ok"`). When no clean FE8U rev-0 base ROM
->   is available locally or in CI, `check-all` still executes the deterministic
->   synthetic 16 MiB base control (`synthetic_ci_control.passed == true`) for
->   host/CI coverage, but explicitly holds RC qualification with
->   `"rc_qualified": false`, `"status": "pending_real_fe8u_base"`,
->   `"hold_reasons": ["missing_clean_fe8u_base_rom"]`, and CLI exit code `2`
->   (unless `--allow-pending-real-base` is passed solely for host inspection).
+>   `real_fe8u_base_package.status == "ok"`). Because physical GBA/flashcart
+>   and subjective human visual/audio/UX criteria remain open until accepted
+>   owner-recorded evidence exists for the exact artifact, `check-all` preserves
+>   `"rc_qualified": false`, `"manual_criteria_verified": false`,
+>   `"status": "pending_manual_hardware_av_ux"`,
+>   `"hold_reasons": ["open_manual_hardware_and_av_ux_criteria"]`, and CLI exit
+>   code `2` (unless `--allow-pending-holds` is passed solely for automated
+>   inspection). When no clean FE8U rev-0 base ROM is available locally or in CI,
+>   `check-all` still executes the deterministic synthetic 16 MiB base control
+>   (`synthetic_ci_control.passed == true`) for host/CI coverage, while reporting
+>   `"automated_rc_checks_passed": false`, `"rc_qualified": false`,
+>   `"status": "pending_real_fe8u_base"`, and
+>   `"hold_reasons": ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`.
 >   An explicitly supplied `--base-rom` is validated fail-closed with a
 >   sanitized error (never falling back to automatic discovery or synthetic
 >   `status: ok`).
@@ -130,8 +136,11 @@ synthetic 16 MiB FE8U-header base image (`synthetic_ci_control.passed == true`,
 yielding a `33,680,537`-byte synthetic-control `.bps` that reconstructs the
 `33,554,432`-byte `primary` ROM bit-for-bit), while `check-all` honestly
 holds `"rc_qualified": false` (`"status": "pending_real_fe8u_base"`,
-`"hold_reasons": ["missing_clean_fe8u_base_rom"]`) until a real FE8U rev-0
-roundtrip succeeds (`"rc_qualified": true`, `"status": "rc_qualified"`).
+`"hold_reasons": ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`)
+until a real FE8U rev-0 roundtrip succeeds (`"automated_rc_checks_passed": true`,
+`"status": "pending_manual_hardware_av_ux"`, `"rc_qualified": false`) and
+accepted owner-recorded manual hardware/AV/UX evidence exists for the exact
+artifact.
 
 ## Measured Reproducibility, `TEST-ROM-SPACE` & `TEST-SAVE-COMPAT` Evidence
 
@@ -286,7 +295,8 @@ ARM7TDMI `libmGBA`:
 | Replace `README.md` with empty or unrelated text (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`staged README.md does not match deterministic RC package README renderer`) |
 | Debug ROM or wrong `config_fingerprint` ROM whose metadata is copied verbatim into `manifest.embedded_metadata` (with matching `README.md` & `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected independently of manifest by both `stage_m12_rc_package` (even with `expected_metadata=None`) and standalone `verify_m12_rc_package` |
 | Explicit `--base-rom` pointing to missing, unreadable, wrong-size/corrupted, or wrong-revision 16 MiB image | `TEST-COPYRIGHT-PACKAGING` | Immediately raises unchained sanitized `M12VerificationError` (`from None`) and CLI exits `1` with `ERROR: ...` only on stderr (no traceback, no path/byte leak, no fallback) |
-| `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), but RC qualification stays blocked (`rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom"]`, CLI exit `2`) |
+| `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), while automated RC qualification and manual holds stay blocked (`automated_rc_checks_passed: false`, `rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`, CLI exit `2`) |
+| `check-all` with a real clean FE8U rev-0 base ROM while manual hardware/AV/UX criteria remain open | `TEST-COPYRIGHT-PACKAGING` / `TEST-REGRESSION-SUITE` | Automated RC checks pass (`automated_rc_checks_passed: true`), while manual hold remains active (`manual_criteria_verified: false`, `rc_qualified: false`, `status: "pending_manual_hardware_av_ux"`, `hold_reasons: ["open_manual_hardware_and_av_ux_criteria"]`, CLI exit `2`) |
 | Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
 | Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |
 | Tampered `manifest.beta_manual_criteria_status` (`recorded_by_owner: true`, non-bool `0`, `open_manual_criteria: []` or omitted criterion, with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`verify_m12_rc_package` enforces exact declared manual-testing boundary) |
@@ -301,8 +311,8 @@ ARM7TDMI `libmGBA`:
 
 ```bash
 # Run complete M12 RC qualification checks (including two fresh MODERN_BUILD_ROOT builds;
-# supply --base-rom /path/to/legal-fe8u-rev0.gba for rc_qualified=true, or pass
-# --allow-pending-real-base for host-only synthetic inspection)
+# supply --base-rom /path/to/legal-fe8u-rev0.gba for automated_rc_checks_passed=true,
+# or pass --allow-pending-holds for automated inspection while manual holds remain open)
 python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots --base-rom /path/to/legal-fe8u-rev0.gba
 
 # Run M12 unittest suite (GRADO_M12_REQUIRE_ARTIFACTS=1 fails closed if ROM/ELF/libmGBA are missing;

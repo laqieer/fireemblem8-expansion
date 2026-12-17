@@ -959,8 +959,13 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         ):
             pending_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
             self.assertFalse(pending_out["rc_qualified"])
+            self.assertFalse(pending_out["automated_rc_checks_passed"])
+            self.assertFalse(pending_out["manual_criteria_verified"])
             self.assertEqual(pending_out["status"], "pending_real_fe8u_base")
-            self.assertEqual(pending_out["hold_reasons"], ["missing_clean_fe8u_base_rom"])
+            self.assertEqual(
+                pending_out["hold_reasons"],
+                ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"],
+            )
             self.assertEqual(
                 pending_out["release_qualification_status"],
                 self.verifier.RC_PENDING_REAL_BASE_STATUS,
@@ -975,6 +980,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertEqual(rc_pending, 2)
             cli_pending = json.loads(buf.getvalue())
             self.assertFalse(cli_pending["rc_qualified"])
+            self.assertFalse(cli_pending["automated_rc_checks_passed"])
             self.assertEqual(cli_pending["status"], "pending_real_fe8u_base")
 
         # Real FE8U tested=True with non-ok status MUST still block RC qualification!
@@ -998,10 +1004,17 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         ):
             not_ok_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
             self.assertFalse(not_ok_out["rc_qualified"])
+            self.assertFalse(not_ok_out["automated_rc_checks_passed"])
             self.assertEqual(not_ok_out["status"], "pending_real_fe8u_base")
-            self.assertEqual(not_ok_out["hold_reasons"], ["real_fe8u_base_roundtrip_not_ok"])
+            self.assertEqual(
+                not_ok_out["hold_reasons"],
+                ["real_fe8u_base_roundtrip_not_ok", "open_manual_hardware_and_av_ux_criteria"],
+            )
 
-        # Only tested=True AND status=="ok" qualifies RC!
+        # Even with tested=True AND status=="ok" on a real FE8U base ROM,
+        # automated_rc_checks_passed becomes True while rc_qualified stays False
+        # with pending_manual_hardware_av_ux hold (and CLI exit 2) until accepted
+        # owner-recorded hardware/AV/UX evidence exists for the exact artifact!
         packaging_real_ok = {
             "status": "ok",
             "synthetic_base_package": {"target_rom_sha256": repro_sha, "roundtrip_byte_exact": True},
@@ -1022,22 +1035,34 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
         ):
             qual_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
-            self.assertTrue(qual_out["rc_qualified"])
-            self.assertEqual(qual_out["status"], "rc_qualified")
-            self.assertEqual(qual_out["hold_reasons"], [])
+            self.assertTrue(qual_out["automated_rc_checks_passed"])
+            self.assertFalse(qual_out["manual_criteria_verified"])
+            self.assertFalse(qual_out["rc_qualified"])
+            self.assertEqual(qual_out["status"], "pending_manual_hardware_av_ux")
+            self.assertEqual(qual_out["hold_reasons"], ["open_manual_hardware_and_av_ux_criteria"])
             self.assertEqual(
                 qual_out["release_qualification_status"],
                 self.verifier.RC_RELEASE_QUALIFICATION_STATUS,
             )
             self.assertTrue(qual_out["synthetic_ci_control"]["passed"])
 
-            buf_ok = io.StringIO()
-            with contextlib.redirect_stdout(buf_ok):
-                rc_ok = self.verifier.main(["check-all", "--two-fresh-roots"])
-            self.assertEqual(rc_ok, 0)
-            cli_ok = json.loads(buf_ok.getvalue())
-            self.assertTrue(cli_ok["rc_qualified"])
-            self.assertEqual(cli_ok["status"], "rc_qualified")
+            buf_hold = io.StringIO()
+            with contextlib.redirect_stdout(buf_hold):
+                rc_hold = self.verifier.main(["check-all", "--two-fresh-roots"])
+            self.assertEqual(rc_hold, 2)
+            cli_hold = json.loads(buf_hold.getvalue())
+            self.assertTrue(cli_hold["automated_rc_checks_passed"])
+            self.assertFalse(cli_hold["rc_qualified"])
+            self.assertEqual(cli_hold["status"], "pending_manual_hardware_av_ux")
+
+            buf_allow = io.StringIO()
+            with contextlib.redirect_stdout(buf_allow):
+                rc_allow = self.verifier.main(["check-all", "--two-fresh-roots", "--allow-pending-holds"])
+            self.assertEqual(rc_allow, 0)
+            cli_allow = json.loads(buf_allow.getvalue())
+            self.assertTrue(cli_allow["automated_rc_checks_passed"])
+            self.assertFalse(cli_allow["rc_qualified"])
+            self.assertEqual(cli_allow["status"], "pending_manual_hardware_av_ux")
 
     def test_m12_rejects_debug_and_wrong_fingerprint_rom_copied_into_manifest(self) -> None:
         head_commit = self.verifier._git_head_sha(REPO_ROOT)

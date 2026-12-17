@@ -4176,20 +4176,31 @@ def check_m12_all(
         and real_fe8u.get("status") == "ok"
         and real_fe8u.get("target_roundtrip_exact", True) is True
     )
-    if real_fe8u_ok:
-        rc_qualified = True
-        overall_status = "rc_qualified"
-        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
-        hold_reasons: list[str] = []
-    else:
-        rc_qualified = False
+    automated_rc_checks_passed = bool(real_fe8u_ok)
+    # Physical GBA/flashcart and subjective human visual/audio/UX criteria are
+    # non-agent-verifiable and remain open until accepted owner-recorded
+    # handoff evidence exists for this exact target ROM SHA-256.
+    manual_criteria_verified = False
+    hold_reasons: list[str] = []
+    if not real_fe8u_ok:
+        hold_reasons.append(
+            "missing_clean_fe8u_base_rom"
+            if not real_fe8u_tested
+            else "real_fe8u_base_roundtrip_not_ok"
+        )
+    if not manual_criteria_verified:
+        hold_reasons.append("open_manual_hardware_and_av_ux_criteria")
+
+    rc_qualified = bool(automated_rc_checks_passed and manual_criteria_verified)
+    if not real_fe8u_ok:
         overall_status = "pending_real_fe8u_base"
         release_qual_status = RC_PENDING_REAL_BASE_STATUS
-        hold_reasons = (
-            ["missing_clean_fe8u_base_rom"]
-            if not real_fe8u_tested
-            else ["real_fe8u_base_roundtrip_not_ok"]
-        )
+    elif not manual_criteria_verified:
+        overall_status = "pending_manual_hardware_av_ux"
+        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
+    else:
+        overall_status = "rc_qualified"
+        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
 
     syn_pkg = packaging.get("synthetic_base_package")
     synthetic_ci_control = {
@@ -4203,6 +4214,8 @@ def check_m12_all(
     return {
         "status": overall_status,
         "rc_qualified": rc_qualified,
+        "automated_rc_checks_passed": automated_rc_checks_passed,
+        "manual_criteria_verified": manual_criteria_verified,
         "hold_reasons": hold_reasons,
         "release_qualification_status": release_qual_status,
         "synthetic_ci_control": synthetic_ci_control,
@@ -4242,9 +4255,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_all.add_argument("--base-rom", type=Path, default=None, help="Explicit local legal FE8U rev-0 base ROM (validated fail-closed; never logged)")
     p_all.add_argument("--jobs", type=int, default=None)
     p_all.add_argument(
+        "--allow-pending-holds",
         "--allow-pending-real-base",
+        dest="allow_pending_holds",
         action="store_true",
-        help="Return exit code 0 when synthetic CI control passes without a clean FE8U rev-0 base ROM (still reports rc_qualified=false)",
+        help="Return exit code 0 when automated checks pass while non-automated holds remain open (still reports rc_qualified=false)",
     )
 
     args = parser.parse_args(argv)
@@ -4279,7 +4294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 explicit_base_rom=args.base_rom,
                 jobs=args.jobs,
             )
-            if not out.get("rc_qualified") and not args.allow_pending_real_base:
+            if not out.get("rc_qualified") and not args.allow_pending_holds:
                 exit_code = 2
     except M12VerificationError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
