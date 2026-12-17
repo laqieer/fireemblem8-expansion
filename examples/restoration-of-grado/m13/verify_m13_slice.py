@@ -1682,18 +1682,37 @@ def _consume_html_open_tag_end(
     return n, True, quote
 
 
+def _line_has_exact_backtick_run(line: str, tick_len: int) -> bool:
+    """Return True if `line` contains a maximal backtick run of exact length `tick_len`."""
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] != "`":
+            i += 1
+            continue
+        end = i
+        while end < n and line[end] == "`":
+            end += 1
+        if end - i == tick_len:
+            return True
+        i = end
+    return False
+
+
 def _strip_html_on_line(
     line: str,
     html_mode: str | None,
     html_depth: int,
     html_open_tag: bool = False,
     html_attr_quote: str | None = None,
-) -> tuple[str, str | None, int, bool, str | None, bool, bool]:
+    code_span_tick_len: int = 0,
+    has_multiline_close: Callable[[int], bool] | None = None,
+) -> tuple[str, str | None, int, bool, str | None, int, bool, bool]:
     """Strip HTML comments (`<!-- ... -->`, including multiline/unclosed) and HTML code/raw-text
     blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`, case-insensitive, including
     multiline/unclosed and multiline opening tags with quoted attributes) on one line while
-    respecting single-line backtick code spans.
-    Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, touched, opened_block_html)`."""
+    respecting single-line and paragraph-spanning multiline backtick code spans.
+    Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, new_code_span_tick_len, touched, opened_block_html)`."""
     out: list[str] = []
     i = 0
     n = len(line)
@@ -1701,10 +1720,41 @@ def _strip_html_on_line(
     opened_block_html = html_mode not in (None, "code")
 
     while i < n:
+        if code_span_tick_len > 0:
+            j = i
+            close_end = -1
+            while j < n:
+                if line[j] != "`":
+                    j += 1
+                    continue
+                cand_end = j
+                while cand_end < n and line[cand_end] == "`":
+                    cand_end += 1
+                if cand_end - j == code_span_tick_len:
+                    close_end = cand_end
+                    break
+                j = cand_end
+            if close_end == -1:
+                out.append(line[i:])
+                return (
+                    "".join(out),
+                    html_mode,
+                    html_depth,
+                    html_open_tag,
+                    html_attr_quote,
+                    code_span_tick_len,
+                    touched,
+                    opened_block_html,
+                )
+            out.append(line[i:close_end])
+            i = close_end
+            code_span_tick_len = 0
+            continue
+
         if html_mode == "comment":
             end = line.find("-->", i)
             if end == -1:
-                return "".join(out), html_mode, html_depth, False, None, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, True, opened_block_html
             i = end + 3
             html_mode = None
             html_depth = 0
@@ -1725,6 +1775,7 @@ def _strip_html_on_line(
                         html_depth,
                         html_open_tag,
                         html_attr_quote,
+                        0,
                         True,
                         opened_block_html,
                     )
@@ -1741,7 +1792,7 @@ def _strip_html_on_line(
                     )
                     continue
             if m_close is None:
-                return "".join(out), html_mode, html_depth, False, None, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, True, opened_block_html
             i = m_close.end()
             html_depth -= 1
             if html_depth <= 0:
@@ -1779,6 +1830,18 @@ def _strip_html_on_line(
                 out.append(line[i:close_end])
                 i = close_end
                 continue
+            if has_multiline_close is not None and has_multiline_close(tick_len):
+                out.append(line[i:])
+                return (
+                    "".join(out),
+                    html_mode,
+                    html_depth,
+                    html_open_tag,
+                    html_attr_quote,
+                    tick_len,
+                    touched,
+                    opened_block_html,
+                )
             out.append(line[i:run_end])
             i = run_end
             continue
@@ -1813,6 +1876,7 @@ def _strip_html_on_line(
         html_depth,
         html_open_tag,
         html_attr_quote,
+        code_span_tick_len,
         touched,
         opened_block_html,
     )
@@ -1843,18 +1907,61 @@ def _scan_markdown_outside_quotes_and_fences(
     html_depth = 0
     html_open_tag = False
     html_attr_quote: str | None = None
+    code_span_tick_len = 0
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
     # Stack of active list-item containers as (content_col, has_content).
     list_indents: list[tuple[int, bool]] = []
     in_list_para = False
+    lines = text.splitlines()
+
+    def _paragraph_has_closing_backticks(start_idx: int, tick_len: int) -> bool:
+        """Look ahead within the current paragraph (before blank lines or block interruptions,
+        without treating literal HTML tags inside a code span as block interruptions) for an
+        exact closing run of `tick_len` backticks (CommonMark §6.1)."""
+        for k in range(start_idx + 1, len(lines)):
+            nxt = lines[k]
+            n_indent, n_first = _leading_indent_columns(nxt)
+            n_rest = nxt[n_first:]
+            if not n_rest:
+                return False
+            if n_indent <= 3 and (
+                n_rest.startswith(">")
+                or _BT_FENCE_OPEN_RE.match(n_rest) is not None
+                or _TILDE_FENCE_OPEN_RE.match(n_rest) is not None
+                or _ATX_HEADING_RE.match(n_rest) is not None
+                or _THEMATIC_BREAK_RE.match(n_rest) is not None
+                or _LIST_MARKER_RE.match(n_rest) is not None
+            ):
+                return False
+            if _line_has_exact_backtick_run(n_rest, tick_len):
+                return True
+        return False
+
+    cur_line_idx = 0
 
     def _emit_after_html_filter(prefix: str, content: str, *, update_list_para: bool) -> None:
-        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote, in_list_para
-        cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, touched, opened_block_html = (
-            _strip_html_on_line(content, None, 0, False, None)
+        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote, code_span_tick_len, in_list_para
+        (
+            cleaned,
+            new_mode,
+            new_depth,
+            new_open_tag,
+            new_attr_quote,
+            new_code_ticks,
+            touched,
+            opened_block_html,
+        ) = _strip_html_on_line(
+            content,
+            None,
+            0,
+            False,
+            None,
+            code_span_tick_len,
+            has_multiline_close=lambda tl: _paragraph_has_closing_backticks(cur_line_idx, tl),
         )
+        code_span_tick_len = new_code_ticks
         if not touched:
             events.append(("line", prefix + content))
             return
@@ -1876,13 +1983,45 @@ def _scan_markdown_outside_quotes_and_fences(
             in_list_para = False
         events.append(("line", prefix + cleaned))
 
-    for raw_line in text.splitlines():
+    for cur_line_idx, raw_line in enumerate(lines):
+        if code_span_tick_len > 0:
+            c_indent, c_first = _leading_indent_columns(raw_line)
+            c_rest = raw_line[c_first:]
+            if not c_rest or (
+                c_indent <= 3
+                and (
+                    c_rest.startswith(">")
+                    or _BT_FENCE_OPEN_RE.match(c_rest) is not None
+                    or _TILDE_FENCE_OPEN_RE.match(c_rest) is not None
+                    or _ATX_HEADING_RE.match(c_rest) is not None
+                    or _THEMATIC_BREAK_RE.match(c_rest) is not None
+                    or _LIST_MARKER_RE.match(c_rest) is not None
+                )
+            ):
+                code_span_tick_len = 0
+            else:
+                _emit_after_html_filter("", raw_line, update_list_para=bool(list_indents))
+                continue
+
         if html_mode is not None:
             prev_mode = html_mode
-            cleaned, html_mode, html_depth, html_open_tag, html_attr_quote, _, _ = (
-                _strip_html_on_line(
-                    raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                )
+            (
+                cleaned,
+                html_mode,
+                html_depth,
+                html_open_tag,
+                html_attr_quote,
+                code_span_tick_len,
+                _,
+                _,
+            ) = _strip_html_on_line(
+                raw_line,
+                html_mode,
+                html_depth,
+                html_open_tag,
+                html_attr_quote,
+                0,
+                has_multiline_close=lambda tl: _paragraph_has_closing_backticks(cur_line_idx, tl),
             )
             if not cleaned.strip():
                 if prev_mode == "code":
@@ -2696,8 +2835,20 @@ def _reconcile_criterion_timeline(
                 or act_crit is None
                 or expected_criterion in act_crit
             )
-            if ak is None and cf_act.get("case_id") == expected_case_id and cf_act.get("commit") == master_commit and covers_or_unscoped:
-                blockers.append(f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at/updated_at")
+            if (
+                cf_act.get("case_id") == expected_case_id
+                and (cf_act.get("commit") == master_commit or cf_act.get("commit") is None)
+                and covers_or_unscoped
+            ):
+                if ak is None:
+                    blockers.append(
+                        f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at/updated_at"
+                    )
+                elif not _comment_strictly_after(comp_key, comp_kind, ak, cand_kind):
+                    blockers.append(
+                        f"incomplete_renewal_activation: matching activation-shaped comment #{cid} on issue/PR #{comp_target} "
+                        f"post-dates or ties acceptance comment #{comp_id} with schema errors ({'; '.join(creasons)}); hold retained"
+                    )
             near_misses.extend(creasons)
     all_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
 

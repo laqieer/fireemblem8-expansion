@@ -11412,6 +11412,198 @@ class GradoM13PublishTests(unittest.TestCase):
                 self.assertFalse(res["manual_handoff_verified"], mode_label)
                 self.assertEqual(res["status"], "pending_manual_handoff", mode_label)
 
+    def test_control_40_multiline_code_span_html_and_incomplete_renewal_activation(self) -> None:
+        """PR #555 Review 6390038431 (4961229959 & 4961230035):
+        1. Multiline backtick code spans containing literal `<pre>` or `<!--` MUST NOT
+           open HTML stripping state and hide real fields (such as a later owner rejection)
+           that follow the closing backtick.
+        2. A renewed activation-shaped comment for the same case, commit, and criterion
+           posted after owner acceptance that has schema errors (e.g. omits
+           `requested_judgment`) MUST keep the hold active rather than leaving the earlier
+           acceptance valid."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        issue_act = {
+            "id": 9601,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T09:00:00Z",
+            "updated_at": "2026-05-20T09:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9601",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+        }
+        issue_acc_hw = {
+            "id": 9602,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:00:00Z",
+            "updated_at": "2026-05-20T10:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9602",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="accepted",
+                actual_result="Physical GBA flashcart verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9602",
+            ),
+        }
+        issue_acc_ux = {
+            "id": 9603,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:05:00Z",
+            "updated_at": "2026-05-20T10:05:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9603",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                outcome="accepted",
+                actual_result="Visual/audio/UX verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9603",
+            ),
+        }
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
+
+        class _SingleIssueGitHub:
+            def __init__(self, comments):
+                self._comments = comments
+
+            def get(self, endpoint: str):
+                base = endpoint.split("?", 1)[0]
+                if "page=2" in endpoint:
+                    return []
+                if base == f"repos/{repo_name}/issues/341":
+                    return {"number": 341, "state": "open", "labels": [], "assignees": []}
+                if base == f"repos/{repo_name}/issues/341/comments":
+                    return list(self._comments)
+                if base == f"repos/{repo_name}/issues/comments/9602":
+                    return issue_acc_hw
+                if base == f"repos/{repo_name}/issues/comments/9603":
+                    return issue_acc_ux
+                if base == f"repos/{repo_name}/issues/341/timeline":
+                    return []
+                return []
+
+            def pages(self, endpoint: str):
+                return self.get(endpoint)
+
+            def graphql(self, _query: str, _vars=None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+
+        # 40a. Later owner rejection preceded by a multiline code span containing literal `<pre>` or `<!--`!
+        for lit_label, lit_token in (("pre_tag", "<pre>"), ("html_comment", "<!--")):
+            with self.subTest(multiline_code_span=lit_label):
+                rej_body = (
+                    f"Saw literal `multiline\n{lit_token}\nspan` in log.\n\n"
+                    + self._format_completion_comment(
+                        case_id="TC-GRADO-M13-001",
+                        commit=master_sha,
+                        manual_criterion="physical_gba_hardware",
+                        outcome="rejected",
+                        actual_result="Audio crackle observed on hardware retest.",
+                        evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
+                    )
+                )
+                later_rej = {
+                    "id": 9604,
+                    "user": {"login": "laqieer"},
+                    "created_at": "2026-05-20T11:00:00Z",
+                    "updated_at": "2026-05-20T11:00:00Z",
+                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
+                    "body": rej_body,
+                }
+                obs = self.verifier._observe_manual_criteria(
+                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, later_rej]),
+                    repo_name,
+                    post["manual_testing_boundary"],
+                )
+                res = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res["manual_handoff_verified"], lit_label)
+                self.assertEqual(res["status"], "pending_manual_handoff", lit_label)
+                self.assertTrue(
+                    any("rejected" in b.lower() for b in res["manual_handoff"]["blockers"]),
+                    (lit_label, res["manual_handoff"]["blockers"]),
+                )
+
+        # 40b. Activation -> Acceptance -> Incomplete Renewal Activation (omits requested_judgment):
+        # MUST keep hold active (`incomplete_renewal_activation`) instead of leaving acceptance valid!
+        incomplete_renewal_body = "\n".join(
+            ln
+            for ln in self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware"],
+                positive_artifact_sha256=good_sha,
+            ).splitlines()
+            if "requested_judgment" not in ln.lower()
+        )
+        incomplete_renewal = {
+            "id": 9605,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T11:30:00Z",
+            "updated_at": "2026-05-20T11:30:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9605",
+            "body": incomplete_renewal_body,
+        }
+        obs_ren = self.verifier._observe_manual_criteria(
+            _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, incomplete_renewal]),
+            repo_name,
+            post["manual_testing_boundary"],
+        )
+        res_ren = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_ren}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertFalse(res_ren["manual_handoff_verified"])
+        self.assertEqual(res_ren["status"], "pending_manual_handoff")
+        self.assertTrue(
+            any("incomplete_renewal_activation" in b and "#9605" in b for b in res_ren["manual_handoff"]["blockers"]),
+            res_ren["manual_handoff"]["blockers"],
+        )
+
+        # 40c. Positive control: removing the incomplete renewal and later rejection passes cleanly!
+        obs_ok = self.verifier._observe_manual_criteria(
+            _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux]),
+            repo_name,
+            post["manual_testing_boundary"],
+        )
+        res_ok = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_ok}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertTrue(res_ok["manual_handoff_verified"], res_ok["manual_handoff"]["blockers"])
+        self.assertEqual(res_ok["status"], "complete")
+
 
 if __name__ == "__main__":
     unittest.main()
