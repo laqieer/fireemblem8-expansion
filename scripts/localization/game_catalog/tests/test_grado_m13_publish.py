@@ -10158,6 +10158,31 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertEqual(parsed_ok.get("outcome"), "accepted", (label, parsed_ok))
             self.assertEqual(parsed_ok.get("case_id"), "TC-GRADO-M13-001", (label, parsed_ok))
 
+        # 3b. Tight vs loose numbered lists (`<li>Step</li>` vs `<li><p>Step</p></li>`, including
+        # leading inline `<code>` in a loose step) MUST both preserve `steps` identically!
+        tight_steps_html = (
+            "<p>@laqieer Handoff activated.</p>"
+            "<ul><li><strong>steps:</strong><ol>"
+            "<li>Patch clean FE8U rev-0 ROM.</li>"
+            "<li><code>make</code> and verify SRAM on GBA hardware.</li>"
+            "</ol></li></ul>"
+        )
+        loose_steps_html = (
+            "<p>@laqieer Handoff activated.</p>"
+            "<ul><li><p><strong>steps:</strong></p><ol>"
+            "<li>\n<p>Patch clean FE8U rev-0 ROM.</p>\n</li>"
+            "<li>\n<p><code>make</code> and verify SRAM on GBA hardware.</p>\n</li>"
+            "</ol></li></ul>"
+        )
+        expected_steps = [
+            "Patch clean FE8U rev-0 ROM.",
+            "`make` and verify SRAM on GBA hardware.",
+        ]
+        for s_label, s_html in (("tight_ol", tight_steps_html), ("loose_ol", loose_steps_html)):
+            p_steps, e_steps = self.verifier._parse_handoff_comment_body("raw", body_html=s_html)
+            self.assertEqual(e_steps, [], (s_label, e_steps))
+            self.assertEqual(p_steps.get("steps"), expected_steps, (s_label, p_steps))
+
         # 4. Closing-keyword HTML exclusions + PR title single-line backtick stripping.
         for label, bad_close_html in (
             ("blockquote_close", "<blockquote><p>Closes #340</p></blockquote>"),

@@ -1654,6 +1654,7 @@ class _RenderedGitHubHTMLParser(HTMLParser):
         self._cur_mention_line: list[str] = []
         self._cur_code_buf: list[str] = []
         self._code_had_line_prefix = False
+        self._pending_ol_prefix: str | None = None
 
     def _is_skipping_prose(self) -> bool:
         return self._blockquote_depth > 0 or self._raw_skip_depth > 0 or self._pre_depth > 0
@@ -1760,12 +1761,16 @@ class _RenderedGitHubHTMLParser(HTMLParser):
                 self._top_p_had_code = True
             self._code_depth += 1
             if self._code_depth == 1:
+                if self._pending_ol_prefix is not None:
+                    self._cur_line.append(self._pending_ol_prefix)
+                    self._pending_ol_prefix = None
                 self._cur_code_buf = []
                 self._code_had_line_prefix = bool("".join(self._cur_line).strip())
             return
         if t in ("ul", "ol"):
             if not self._is_skipping_prose():
                 self._flush_line()
+                self._pending_ol_prefix = None
             self._list_depth += 1
             if t == "ol":
                 raw_start = attr_map.get("start", "").strip()
@@ -1780,10 +1785,11 @@ class _RenderedGitHubHTMLParser(HTMLParser):
         if t == "li":
             if not self._is_skipping_prose():
                 self._flush_line()
+                self._pending_ol_prefix = None
                 if self._ol_stack and self._ol_stack[-1] is not None:
                     num = self._ol_stack[-1]
                     self._ol_stack[-1] = num + 1
-                    self._cur_line.append(f"{num}. ")
+                    self._pending_ol_prefix = f"{num}. "
             return
         if t == "p":
             if not self._is_skipping_prose():
@@ -1866,11 +1872,17 @@ class _RenderedGitHubHTMLParser(HTMLParser):
         if t in ("ul", "ol"):
             if not self._is_skipping_prose():
                 self._flush_line()
+                self._pending_ol_prefix = None
                 self.events.append(("blank", ""))
             if self._list_depth > 0:
                 self._list_depth -= 1
             if self._ol_stack:
                 self._ol_stack.pop()
+            return
+        if t == "li":
+            if not self._is_skipping_prose():
+                self._flush_line()
+                self._pending_ol_prefix = None
             return
         if t == "p":
             if not self._is_skipping_prose():
@@ -1882,7 +1894,8 @@ class _RenderedGitHubHTMLParser(HTMLParser):
                             self.raw_json_paragraphs.append(raw_p)
                     self._in_top_p = False
                     self._top_p_buf = []
-                self.events.append(("blank", ""))
+                if self._list_depth == 0:
+                    self.events.append(("blank", ""))
             return
         if t in _HTML_BLOCK_BREAK_TAGS and not self._is_skipping_prose():
             self._flush_line()
@@ -1901,6 +1914,9 @@ class _RenderedGitHubHTMLParser(HTMLParser):
         parts = data.split("\n")
         for idx, part in enumerate(parts):
             if part:
+                if self._pending_ol_prefix is not None and part.strip():
+                    self._cur_line.append(self._pending_ol_prefix)
+                    self._pending_ol_prefix = None
                 self._cur_line.append(part)
                 self._cur_mention_line.append(part)
             if idx + 1 < len(parts):

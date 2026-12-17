@@ -181,13 +181,23 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   temporary `laqieer` assignee removed unless explicit `other_ownership: true`
 >   with nonblank `ownership_reason` is declared, rejecting `ownership_reason`
 >   when `other_ownership` is `false` per `ownership_exception.forbidden_when_false`
->   and holding with `temporary_assignee_not_removed` otherwise). Complete CommonMark
->   blockquote paragraphs (including lazy continuation lines), Markdown code
->   constructs (fences, indented code blocks including 4-space/tab-indented raw
->   JSON, and multiline code spans), HTML comments (`<!-- ... -->`), and HTML
->   code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`)
->   are excluded from both handoff-comment parsing and closing-keyword
->   matching. Non-owner comments, 404/nonexistent URLs, omitted
+>   and holding with `temporary_assignee_not_removed` otherwise). Comments and PR
+>   bodies are parsed from GitHub's authoritative server-side `cmark-gfm`
+>   rendered `body_html` (`Accept: application/vnd.github.full+json`, failing
+>   closed with `missing_rendered_body_html` if absent on a non-empty non-JSON
+>   body): blockquotes (`<blockquote>`), non-JSON `<pre>`/`<code>` blocks
+>   (including indented code blocks and list- or blockquote-nested fences),
+>   inline code spans, HTML comments/processing instructions/CDATA/declarations,
+>   raw-text tags (`<script>`, `<style>`, `<textarea>`), and HTML tag/image
+>   attributes are excluded from prose and closing-keyword matching. **Authoritative
+>   structured JSON exception:** a top-level raw JSON object (`{...}` at column 0)
+>   or a top-level ```` ```json ```` code fence (rendered outside blockquotes and
+>   lists as `<div class="highlight highlight-source-json"><pre>`,
+>   `<pre lang="json">`, or `<pre><code class="language-json">`) IS ingested as
+>   an authoritative typed handoff payload; to include a non-authoritative
+>   illustrative example without altering handoff state, place it inside a
+>   blockquote (`>`), a non-JSON fence (e.g., ```` ```text ````), an indented
+>   code block, or a list-nested code fence. Non-owner comments, 404/nonexistent URLs, omitted
 >   observed `evidence_url`, missing/mismatched `manual_criterion` /
 >   `manual_criteria` (`cross_criterion_replay`), incomplete activations or
 >   identical positive/control artifact identities, activation `case_id`/`commit`
