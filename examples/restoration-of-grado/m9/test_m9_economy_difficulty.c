@@ -13,6 +13,7 @@
 #include "bmitemuse.h"
 #include "bmmenu.h"
 #include "bmmind.h"
+#include "bmphase.h"
 #include "bmreliance.h"
 #include "bmsave.h"
 #include "bmshop.h"
@@ -23,6 +24,7 @@
 #include "event.h"
 #include "eventinfo.h"
 #include "eventscript.h"
+#include "expansion_autoplay_internal.h"
 #include "fontgrp.h"
 #include "hardware.h"
 #include "proc.h"
@@ -73,6 +75,7 @@ u8 gPermanentFlagBits[0x20];
 u8 gChapterFlagBits[0x10];
 struct ActionData gActionData;
 struct BmSt gBmSt;
+struct ExpansionAutoplayTelemetry gExpansionAutoplayTelemetry;
 u8 gUnk_63 = 0;
 struct LCDControlBuffer gLCDControlBuffer;
 u8 gGenericBuffer[0x2000];
@@ -192,6 +195,8 @@ static int sLegalTurnEnemyPhaseCombats = 0;
 static int sLegalTurnTurnEventsFired = 0;
 static int sLegalTurnCh16FissuresOpened = 0;
 static int sLegalTurnHealsExecuted = 0;
+static int sLegalTurnTerrainHealsApplied = 0;
+static int sLegalTurnTerrainHpRestored = 0;
 static int sLegalTurnChestsOpened = 0;
 static int sLegalTurnHpDrainHitsObserved = 0;
 static int sLegalTurnTeleportViolations = 0;
@@ -199,6 +204,9 @@ static int sLegalTurnDoubleActionViolations = 0;
 static int sLegalTurnRangeViolations = 0;
 static int sLegalTurnBlockedRouteRejected = 0;
 static int sLegalTurnBlockedRouteControlsVerified = 0;
+static int sLegalTurnSecondaryWeaponControlVerified = 0;
+static int sLegalTurnExposedEscortRejected = 0;
+static int sLegalTurnRegenNegControlVerified = 0;
 static int sNoGrindSimPassed = 0;
 static int sNoGrindStripHealingNegFailed = 0;
 static int sNoGrindStripGoldNegFailed = 0;
@@ -312,6 +320,20 @@ s8 __wrap_Roll2RN(int threshold)
 }
 void DisableAllLightRunes(void) {}
 void EnableAllLightRunes(void) {}
+void ExpansionAutoplay_RecordRelationCheck(int leftSlot, int rightSlot, bool allied)
+{
+    (void)leftSlot;
+    (void)rightSlot;
+    (void)allied;
+}
+int GetTerrainHealAmount(int terrainId)
+{
+    return TerrainTable_HealAmount[terrainId];
+}
+s8 GetTerrainHealsStatus(int terrainId)
+{
+    return TerrainTable_HealsStatus[terrainId];
+}
 void PidStatsRecordBattleRes(void) {}
 void PidStatsAddBattleAmt(struct Unit * unit) { (void)unit; }
 int GetBallistaItemAt(int xPos, int yPos) { (void)xPos; (void)yPos; return 0; }
@@ -5657,6 +5679,8 @@ struct LegalSimChapterReport
     int enemyPhaseCombats;
     int turnEventsFired;
     int healsExecuted;
+    int terrainHealsApplied;
+    int terrainHpRestored;
     int chestsOpened;
     int hpDrainHitsObserved;
     int bossDefeated;
@@ -5708,9 +5732,7 @@ static struct Unit * LegalUnitAt(int x, int y, const struct Unit * ignore)
 
 static int LegalIsHostile(const struct Unit * a, const struct Unit * b)
 {
-    int aRed = (UNIT_FACTION(a) == FACTION_RED) ? 1 : 0;
-    int bRed = (UNIT_FACTION(b) == FACTION_RED) ? 1 : 0;
-    return (aRed != bRed) ? 1 : 0;
+    return !AreUnitsAllied(a->index, b->index) ? 1 : 0;
 }
 
 /* Real FE8 terrain movement cost lookup from linked src/data_classes.c + data_movecost.c.
@@ -6239,8 +6261,49 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
     (void)ch;
 }
 
+static int LegalEstimateEnemyThreatAt(
+    struct Unit * u, int tx, int ty, const struct Unit * killedFoe);
+
+static int LegalIsAmeliaRescueHandoffTile(const struct Unit * am, int x, int y)
+{
+    static const int kRx[4] = { 1, -1, 0, 0 };
+    static const int kRy[4] = { 0, 0, 1, -1 };
+    int ri, rd;
+
+    if (am == NULL || !LegalIsUnitOnMap(am))
+        return 0;
+    for (ri = FACTION_BLUE + 1; ri < FACTION_GREEN; ri++)
+    {
+        struct Unit * r = GetUnit(ri);
+        if (r == am || !LegalIsUnitOnMap(r) || (r->state & US_UNSELECTABLE) != 0)
+            continue;
+        if (UNIT_MOV(r) < 6 || CanUnitRescue(r, (struct Unit *)am) != TRUE)
+            continue;
+        for (rd = 0; rd < 4; rd++)
+        {
+            int rx = x + kRx[rd], ry = y + kRy[rd];
+            int safe = 0;
+            if (!LegalInBounds(rx, ry) || LegalTerrainStepCost(r, rx, ry) < 0)
+                continue;
+            if (LegalUnitAt(rx, ry, r) != NULL)
+                continue;
+            if (LegalManhattan(r->xPos, r->yPos, rx, ry) > UNIT_MOV(r))
+                continue;
+            r->state |= US_RESCUING;
+            if (LegalEstimateEnemyThreatAt(r, rx, ry, NULL) < r->curHP)
+                safe = 1;
+            r->state &= ~US_RESCUING;
+            if (safe)
+                return 1;
+        }
+    }
+    return 0;
+}
+
 /* Estimate worst-case enemy damage that could hit `u` at tile `(tx, ty)` on Enemy Phase,
- * excluding `killedFoe` (if this attack kills `killedFoe`). Keeps Amelia & healers safe! */
+ * excluding `killedFoe` (if this attack kills `killedFoe`). Evaluates EVERY usable weapon
+ * slot on each enemy (matching production AiAttemptOffensiveAction) and takes the maximum
+ * threat per enemy so secondary ranged weapons (e.g. CH-11 Krahl's Longbow) are never missed! */
 static int LegalEstimateEnemyThreatAt(
     struct Unit * u, int tx, int ty, const struct Unit * killedFoe)
 {
@@ -6252,35 +6315,48 @@ static int LegalEstimateEnemyThreatAt(
     for (j = FACTION_RED + 1; j < FACTION_PURPLE; j++)
     {
         struct Unit * foe = GetUnit(j);
-        int foeSlot, minR, maxR, foeMov, d;
-        struct BattleUnit fBu, uBu;
-        int dmg, hits;
+        int foeSlot, foeMov, d, maxFoeThreat = 0;
 
         if (foe == killedFoe || !LegalIsUnitOnMap(foe))
             continue;
-        foeSlot = GetUnitEquippedWeaponSlot(foe);
-        if (foeSlot < 0)
-            continue;
-        minR = GetItemMinRange(foe->items[foeSlot]);
-        maxR = GetItemMaxRange(foe->items[foeSlot]);
         foeMov = (foe->ai2 == AI_B_03) ? 0 : UNIT_MOV(foe);
         d = LegalManhattan(foe->xPos, foe->yPos, tx, ty);
-        if (d > foeMov + maxR)
-            continue;
-        if (foeMov == 0 && (d < minR || d > maxR))
-            continue;
 
-        ComputeProductionBattleStats(foe, foeSlot, &tmpU, (d >= minR && d <= maxR) ? d : minR, &fBu, &uBu);
-        dmg = (fBu.battleAttack > uBu.battleDefense) ? (fBu.battleAttack - uBu.battleDefense) : 0;
-        if (dmg <= 0 || fBu.battleEffectiveHitRate <= 0)
-            continue;
-        hits = (fBu.battleSpeed >= uBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
-        if (fBu.battleEffectiveCritRate > 0 && u->pCharacterData->number == GRADO_CHAR_AMELIA)
-            totalThreat += dmg * (hits + 2);
-        else if (fBu.battleEffectiveCritRate >= 10)
-            totalThreat += dmg * (hits + 1);
-        else
-            totalThreat += dmg * hits;
+        for (foeSlot = 0; foeSlot < UNIT_ITEM_COUNT; foeSlot++)
+        {
+            u16 foeWpn = foe->items[foeSlot];
+            int minR, maxR, evalRange, dmg, hits, slotThreat;
+            struct BattleUnit fBu, uBu;
+
+            if (foeWpn == 0 || GetItemIndex(foeWpn) == ITEM_NIGHTMARE)
+                continue;
+            if (CanUnitUseWeapon(foe, foeWpn) != TRUE)
+                continue;
+            minR = GetItemMinRange(foeWpn);
+            maxR = GetItemMaxRange(foeWpn);
+            if (d > foeMov + maxR)
+                continue;
+            if (foeMov == 0 && (d < minR || d > maxR))
+                continue;
+            if (d + foeMov < minR)
+                continue;
+
+            evalRange = (d >= minR && d <= maxR) ? d : ((d < minR) ? minR : maxR);
+            ComputeProductionBattleStats(foe, foeSlot, &tmpU, evalRange, &fBu, &uBu);
+            dmg = (fBu.battleAttack > uBu.battleDefense) ? (fBu.battleAttack - uBu.battleDefense) : 0;
+            if (dmg <= 0 || fBu.battleEffectiveHitRate <= 0)
+                continue;
+            hits = (fBu.battleSpeed >= uBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
+            if (fBu.battleEffectiveCritRate > 0 && u->pCharacterData->number == GRADO_CHAR_AMELIA)
+                slotThreat = dmg * (hits + 2);
+            else if (fBu.battleEffectiveCritRate >= 10)
+                slotThreat = dmg * (hits + 1);
+            else
+                slotThreat = dmg * hits;
+            if (slotThreat > maxFoeThreat)
+                maxFoeThreat = slotThreat;
+        }
+        totalThreat += maxFoeThreat;
     }
     return totalThreat;
 }
@@ -6715,7 +6791,9 @@ static int LegalActBlueUnit(
             {
                 for (x = 0; x < gBmMapSize.x; x++)
                 {
-                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y) && gDist[y][x] < bestD)
+                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y)
+                        && LegalEstimateEnemyThreatAt(u, x, y, NULL) < u->curHP
+                        && gDist[y][x] < bestD)
                     {
                         bestD = gDist[y][x];
                         bestX = x;
@@ -6776,7 +6854,9 @@ static int LegalActBlueUnit(
             {
                 for (x = 0; x < gBmMapSize.x; x++)
                 {
-                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y) && gDist[y][x] < bestD)
+                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y)
+                        && LegalEstimateEnemyThreatAt(u, x, y, NULL) < u->curHP
+                        && gDist[y][x] < bestD)
                     {
                         bestD = gDist[y][x];
                         bestX = x;
@@ -6818,6 +6898,39 @@ static int LegalActBlueUnit(
                     }
                 }
             }
+        }
+    }
+
+    /* Keep any carrier still holding a green escort safely out of enemy range after delivery */
+    if ((u->state & US_RESCUING) != 0 && u->rescue != 0)
+    {
+        struct Unit * carried = GetUnit(u->rescue);
+        if (carried != NULL && UNIT_FACTION(carried) == FACTION_GREEN)
+        {
+            int bestX = oldX, bestY = oldY, minTh = 999999;
+            for (y = 0; y < gBmMapSize.y; y++)
+            {
+                for (x = 0; x < gBmMapSize.x; x++)
+                {
+                    int th;
+                    if (moveDist[y][x] > UNIT_MOV(u) || !LegalCanStopOn(u, x, y))
+                        continue;
+                    th = LegalEstimateEnemyThreatAt(u, x, y, NULL);
+                    if (th < minTh)
+                    {
+                        minTh = th;
+                        bestX = x;
+                        bestY = y;
+                    }
+                }
+            }
+            if (!LegalVerifyMoveStep(u, oldX, oldY, bestX, bestY, rep))
+                return 0;
+            u->xPos = (s8)bestX;
+            u->yPos = (s8)bestY;
+            u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+            rep->playerPhaseActions++;
+            return 1;
         }
     }
 
@@ -7278,9 +7391,12 @@ static int LegalActBlueUnit(
                          * For Amelia (Lord), assume worst-case miss if Hit < 100% and include crit margin! */
                         int usedHeal = 0;
                         {
+                            u8 atkCid = u->pCharacterData->number;
+                            int isLateHealer = (ch >= GRADO_CHAPTER_CH18 && (atkCid == GRADO_CHAR_SALEH
+                                || atkCid == GRADO_CHAR_LARACHEL || atkCid == GRADO_CHAR_NATASHA)) ? 1 : 0;
                             int worstIncoming = incoming;
                             int certainKill = (kills && aBu.battleEffectiveHitRate >= 100) ? 1 : 0;
-                            if (isAmelia && !certainKill)
+                            if ((isAmelia || isLateHealer) && !certainKill)
                             {
                                 int foeHits = (tBu.battleSpeed >= aBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
                                 worstIncoming = foeDmg * foeHits;
@@ -7289,7 +7405,9 @@ static int LegalActBlueUnit(
                             }
                             if (u->curHP <= worstIncoming + (isAmelia ? 6 : 2))
                                 continue;
-                            threat = LegalEstimateEnemyThreatAt(u, x, y, (isAmelia ? (certainKill ? foe : NULL) : (kills ? foe : NULL)));
+                            threat = LegalEstimateEnemyThreatAt(u, x, y, ((isAmelia || isLateHealer) ? (certainKill ? foe : NULL) : (kills ? foe : NULL)));
+                            if (isLateHealer && (threat > 0 || worstIncoming > 0))
+                                continue;
                             {
                                 int postCombatHp = u->curHP - worstIncoming;
                                 int baseAllowed = (postCombatHp > threat + (isAmelia ? 6 : 0)) ? 1 : 0;
@@ -7367,6 +7485,9 @@ static int LegalActBlueUnit(
         int hasTarget = 0, allowOcc = 1;
         int bestX = oldX, bestY = oldY, bestScore = -999999;
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
+        u8 advCid = u->pCharacterData->number;
+        int isCautiousSupport = (!hasWeapon || (ch >= GRADO_CHAPTER_CH18
+            && (advCid == GRADO_CHAR_SALEH || advCid == GRADO_CHAR_LARACHEL || advCid == GRADO_CHAR_NATASHA))) ? 1 : 0;
         int seizeBlocked = (rom->goalWindowDataType == GOAL_TYPE_SEIZE
             && (LegalUnitAt(rom->destPosX, rom->destPosY, u) != NULL
                 || LegalHasUpcomingRedTurnEvent(grp, turn)
@@ -7448,9 +7569,9 @@ static int LegalActBlueUnit(
             }
             hasTarget = 0;
         }
-        else if (!hasWeapon)
+        else if (isCautiousSupport)
         {
-            /* Unarmed healer/support stays safely behind deployed allies (never charges enemies!) */
+            /* Healers/unarmed support stay safely behind deployed allies (never charging enemies!) */
             int bi;
             for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
             {
@@ -7462,9 +7583,10 @@ static int LegalActBlueUnit(
                 }
             }
         }
-        else if (u->pCharacterData->number == GRADO_CHAR_SALEH && ch == GRADO_CHAPTER_CHFINAL)
+        else if (ch == GRADO_CHAPTER_CHFINAL && (advCid == GRADO_CHAR_SALEH
+                 || advCid == GRADO_CHAR_LARACHEL || advCid == GRADO_CHAR_NATASHA || advCid == GRADO_CHAR_ELNA))
         {
-            /* On CH-FINAL, Saleh moves toward any wounded frontline fighter to keep them healed! */
+            /* On CH-FINAL, healers move toward any wounded frontline fighter to keep them topped up! */
             int bi;
             for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
             {
@@ -7478,12 +7600,21 @@ static int LegalActBlueUnit(
         }
         else if (ch == GRADO_CHAPTER_CHFINAL && u->curHP < GetUnitMaxHp(u))
         {
-            /* Wounded fighter on CH-FINAL moves toward Saleh to get topped up before engaging BOSS-DREAM! */
-            struct Unit * sal = GetUnitFromCharId(GRADO_CHAR_SALEH);
-            if (sal != NULL && LegalIsUnitOnMap(sal))
+            /* Wounded fighter on CH-FINAL moves toward any living healer to top up before engaging BOSS-DREAM! */
+            int bi;
+            for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
             {
-                targetMask[sal->yPos][sal->xPos] = 1;
-                hasTarget = 1;
+                struct Unit * ally = GetUnit(bi);
+                u8 hcid;
+                if (ally == u || !LegalIsUnitOnMap(ally))
+                    continue;
+                hcid = ally->pCharacterData->number;
+                if (hcid == GRADO_CHAR_SALEH || hcid == GRADO_CHAR_LARACHEL
+                    || hcid == GRADO_CHAR_NATASHA || hcid == GRADO_CHAR_ELNA)
+                {
+                    targetMask[ally->yPos][ally->xPos] = 1;
+                    hasTarget = 1;
+                }
             }
         }
         else if (ch == CHAPTER_L_4)
@@ -7595,7 +7726,7 @@ static int LegalActBlueUnit(
                         continue;
                     if (isAmelia && threat >= u->curHP - 6)
                         continue;
-                    if (!hasWeapon && (yieldSafeTileToLeader ? (threat >= u->curHP - 4) : (threat > 0)))
+                    if (isCautiousSupport && (yieldSafeTileToLeader ? (threat >= u->curHP - 4) : (threat > 0)))
                         continue;
                     if (!isAmelia && threat >= u->curHP - 6)
                         continue;
@@ -7612,7 +7743,8 @@ static int LegalActBlueUnit(
                             && (am->state & US_UNSELECTABLE) == 0
                             && LegalManhattan(x, y, am->xPos, am->yPos) <= UNIT_MOV(am)
                             && LegalEstimateEnemyThreatAt(am, am->xPos, am->yPos, NULL) >= am->curHP
-                            && LegalEstimateEnemyThreatAt(am, x, y, NULL) == 0)
+                            && (LegalEstimateEnemyThreatAt(am, x, y, NULL) == 0
+                                || LegalIsAmeliaRescueHandoffTile(am, x, y)))
                             continue;
                     }
                     if (sc > bestScore)
@@ -7657,7 +7789,8 @@ static int LegalActBlueUnit(
                                 && (am->state & US_UNSELECTABLE) == 0
                                 && LegalManhattan(x, y, am->xPos, am->yPos) <= UNIT_MOV(am)
                                 && LegalEstimateEnemyThreatAt(am, am->xPos, am->yPos, NULL) >= am->curHP
-                                && LegalEstimateEnemyThreatAt(am, x, y, NULL) == 0)
+                                && (LegalEstimateEnemyThreatAt(am, x, y, NULL) == 0
+                                    || LegalIsAmeliaRescueHandoffTile(am, x, y)))
                                 continue;
                         }
                         threat = LegalEstimateEnemyThreatAt(u, x, y, NULL);
@@ -7672,7 +7805,20 @@ static int LegalActBlueUnit(
                         }
                         avo = u->pClassData->pTerrainAvoidLookup[gBmMapTerrain[y][x]];
                         retSc = minEd * 20 + avo;
-                        if (threat < minThreat || (threat == minThreat && retSc > bestRetScore))
+                        if (isAmelia && threat >= u->curHP - 2
+                            && LegalIsAmeliaRescueHandoffTile(u, x, y))
+                            retSc += 100000;
+                        if (isAmelia && threat >= u->curHP - 2 && retSc >= 100000)
+                        {
+                            if (bestRetScore < 100000 || threat < minThreat || (threat == minThreat && retSc > bestRetScore))
+                            {
+                                minThreat = threat;
+                                bestRetScore = retSc;
+                                bestX = x;
+                                bestY = y;
+                            }
+                        }
+                        else if (bestRetScore < 100000 && (threat < minThreat || (threat == minThreat && retSc > bestRetScore)))
                         {
                             minThreat = threat;
                             bestRetScore = retSc;
@@ -7694,17 +7840,98 @@ static int LegalActBlueUnit(
     }
 }
 
+/* Production start-of-phase terrain recovery matching src/bm.c:104-110
+ * (gProcScr_TerrainHealDisplay -> src/bmtarget.c::MakeTerrainHealTargetList ->
+ * src/bmusailment.c::ApplyHazardHealing) using REAL linked TerrainTable_HealAmount[]
+ * and TerrainTable_HealsStatus[]. Runs BEFORE phase turn events for each faction. */
+static int LegalApplyStartOfPhaseTerrainRecovery(
+    int faction, struct LegalSimChapterReport * rep)
+{
+    int i, totalHealed = 0;
+
+    for (i = faction + 1; i < faction + 0x40; i++)
+    {
+        struct Unit * unit = GetUnit(i);
+        int terrainId, healPct, amount, maxHp, beforeHp;
+
+        if (!UNIT_IS_VALID(unit))
+            continue;
+        if (unit->state & (US_DEAD | US_NOT_DEPLOYED | US_RESCUED | US_BIT16))
+            continue;
+        if (unit->curHP <= 0 || !LegalInBounds(unit->xPos, unit->yPos))
+            continue;
+
+        terrainId = gBmMapTerrain[unit->yPos][unit->xPos];
+        if (terrainId < 0 || terrainId >= TERRAIN_COUNT)
+            continue;
+
+        healPct = GetTerrainHealAmount(terrainId);
+        maxHp = GetUnitMaxHp(unit);
+        beforeHp = GetUnitCurrentHp(unit);
+        if (healPct != 0 && beforeHp != maxHp)
+        {
+            amount = (healPct * maxHp) / 100;
+            if (amount > 0)
+            {
+                int gained;
+                AddUnitHp(unit, amount);
+                gained = GetUnitCurrentHp(unit) - beforeHp;
+                if (gained > 0)
+                {
+                    totalHealed += gained;
+                    if (rep != NULL)
+                    {
+                        rep->terrainHealsApplied++;
+                        rep->terrainHpRestored += gained;
+                    }
+                }
+            }
+        }
+
+        if (GetTerrainHealsStatus(terrainId) != 0 && unit->statusIndex != UNIT_STATUS_NONE)
+        {
+            if (unit->statusIndex == UNIT_STATUS_13)
+                unit->statusIndex = UNIT_STATUS_PETRIFY;
+            SetUnitStatus(unit, UNIT_STATUS_NONE);
+        }
+    }
+    return totalHealed;
+}
+
+static const char * LegalCheckRequiredLossConditions(u8 ch)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    if (amelia == NULL || (amelia->state & US_DEAD) != 0 || amelia->curHP <= 0)
+        return (gPlaySt.faction == FACTION_RED) ? "amelia_died_enemy_phase" : "amelia_died_player_phase";
+    if (ch == GRADO_CHAPTER_CH11)
+    {
+        GradoCh11_CheckConvoyLoss();
+        if (GradoCh11_IsConvoyLost() || CheckFlag(EVFLAG_GAMEOVER))
+            return "ch11_convoy_lost";
+    }
+    if (ch == GRADO_CHAPTER_CH15)
+    {
+        GradoCh15_CheckPostAction();
+        if (!GradoCh15_IsEnvoyAlive() || CheckFlag(EVFLAG_GAMEOVER))
+            return "ch15_envoy_died";
+    }
+    if (CheckFlag(EVFLAG_GAMEOVER))
+        return "gameover_flag_set";
+    return NULL;
+}
+
 /* Execute ONE legal Enemy Phase action for `foe`: respects AI_B_03 stationary guard AI,
- * real UNIT_MOV(foe) + class terrain cost tables, real weapon ranges, and real linked bmbattle.c! */
+ * real UNIT_MOV(foe) + class terrain cost tables, ALL usable weapon slots, ALL non-allied
+ * targets (FACTION_BLUE and FACTION_GREEN via real AreUnitsAllied), and real linked bmbattle.c! */
 static int LegalActEnemyUnit(
     struct Unit * foe, struct LegalSimChapterReport * rep)
 {
     int moveDist[20][20];
     int oldX = foe->xPos, oldY = foe->yPos;
-    int wpnSlot = GetUnitEquippedWeaponSlot(foe);
     int stationary = (foe->ai2 == AI_B_03) ? 1 : 0;
     int maxMov = stationary ? 0 : UNIT_MOV(foe);
-    int x, y;
+    int x, y, s, hasUsableWeapon = 0;
 
     if ((foe->state & US_UNSELECTABLE) != 0)
     {
@@ -7712,7 +7939,16 @@ static int LegalActEnemyUnit(
         return 0;
     }
 
-    if (wpnSlot < 0)
+    for (s = 0; s < UNIT_ITEM_COUNT; s++)
+    {
+        u16 item = foe->items[s];
+        if (item != 0 && GetItemIndex(item) != ITEM_NIGHTMARE && CanUnitUseWeapon(foe, item) == TRUE)
+        {
+            hasUsableWeapon = 1;
+            break;
+        }
+    }
+    if (!hasUsableWeapon)
     {
         foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
         rep->enemyPhaseActions++;
@@ -7721,61 +7957,71 @@ static int LegalActEnemyUnit(
 
     LegalComputeMoveMapFrom(foe, oldX, oldY, maxMov, moveDist);
 
-    /* 1. Try legal attack on any reachable deployed blue unit within weapon [minRange, maxRange] */
+    /* 1. Try legal attack on ANY reachable non-allied unit (FACTION_BLUE or FACTION_GREEN,
+     *    matching production AiAttemptOffensiveAction -> !AreUnitsAllied) across EVERY usable
+     *    weapon slot in foe->items[0..UNIT_ITEM_COUNT-1]! */
     {
-        u16 wpn = foe->items[wpnSlot];
-        int minR = GetItemMinRange(wpn);
-        int maxR = GetItemMaxRange(wpn);
-        struct Unit * bestBlue = NULL;
-        int bestX = -1, bestY = -1, bestDist = 0, bestScore = -999999;
-        int bi;
+        struct Unit * bestTarget = NULL;
+        int bestX = -1, bestY = -1, bestSlot = -1, bestDist = 0, bestScore = -999999;
+        int ti;
 
-        for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
+        for (s = 0; s < UNIT_ITEM_COUNT; s++)
         {
-            struct Unit * blue = GetUnit(bi);
-            if (!LegalIsUnitOnMap(blue))
+            u16 wpn = foe->items[s];
+            int minR, maxR;
+            if (wpn == 0 || GetItemIndex(wpn) == ITEM_NIGHTMARE || CanUnitUseWeapon(foe, wpn) != TRUE)
                 continue;
-            for (y = 0; y < gBmMapSize.y; y++)
-            {
-                for (x = 0; x < gBmMapSize.x; x++)
-                {
-                    int d, dmg, hits, sc;
-                    struct Unit tmpFoe;
-                    struct BattleUnit fBu, bBu;
-                    if (moveDist[y][x] > maxMov || !LegalCanStopOn(foe, x, y))
-                        continue;
-                    d = LegalManhattan(x, y, blue->xPos, blue->yPos);
-                    if (d < minR || d > maxR)
-                        continue;
+            minR = GetItemMinRange(wpn);
+            maxR = GetItemMaxRange(wpn);
 
-                    tmpFoe = *foe;
-                    tmpFoe.xPos = (s8)x;
-                    tmpFoe.yPos = (s8)y;
-                    ComputeProductionBattleStats(&tmpFoe, wpnSlot, blue, d, &fBu, &bBu);
-                    dmg = (fBu.battleAttack > bBu.battleDefense) ? (fBu.battleAttack - bBu.battleDefense) : 0;
-                    hits = (fBu.battleSpeed >= bBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
-                    sc = dmg * hits * 10 + fBu.battleEffectiveHitRate;
-                    if (dmg * hits >= blue->curHP) sc += 500;
-                    if (!bBu.canCounter) sc += 80;
-                    if (sc > bestScore)
+            for (ti = 1; ti < FACTION_PURPLE; ti++)
+            {
+                struct Unit * target = GetUnit(ti);
+                if (!LegalIsUnitOnMap(target) || AreUnitsAllied(foe->index, target->index))
+                    continue;
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
                     {
-                        bestScore = sc;
-                        bestBlue = blue;
-                        bestX = x;
-                        bestY = y;
-                        bestDist = d;
+                        int d, dmg, hits, sc;
+                        struct Unit tmpFoe;
+                        struct BattleUnit fBu, tBu;
+                        if (moveDist[y][x] > maxMov || !LegalCanStopOn(foe, x, y))
+                            continue;
+                        d = LegalManhattan(x, y, target->xPos, target->yPos);
+                        if (d < minR || d > maxR)
+                            continue;
+
+                        tmpFoe = *foe;
+                        tmpFoe.xPos = (s8)x;
+                        tmpFoe.yPos = (s8)y;
+                        ComputeProductionBattleStats(&tmpFoe, s, target, d, &fBu, &tBu);
+                        dmg = (fBu.battleAttack > tBu.battleDefense) ? (fBu.battleAttack - tBu.battleDefense) : 0;
+                        hits = (fBu.battleSpeed >= tBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
+                        sc = dmg * hits * 10 + fBu.battleEffectiveHitRate;
+                        if (dmg * hits >= target->curHP) sc += 500;
+                        if (!tBu.canCounter) sc += 80;
+                        if (sc > bestScore)
+                        {
+                            bestScore = sc;
+                            bestTarget = target;
+                            bestX = x;
+                            bestY = y;
+                            bestSlot = s;
+                            bestDist = d;
+                        }
                     }
                 }
             }
         }
 
-        if (bestBlue != NULL)
+        if (bestTarget != NULL && bestSlot >= 0)
         {
             if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
                 return 0;
             foe->xPos = (s8)bestX;
             foe->yPos = (s8)bestY;
-            if (!LegalExecuteCombat(foe, wpnSlot, bestBlue, bestDist, rep))
+            if (!LegalExecuteCombat(foe, bestSlot, bestTarget, bestDist, rep))
                 return 0;
             rep->enemyPhaseCombats++;
             foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
@@ -7784,27 +8030,28 @@ static int LegalActEnemyUnit(
         }
     }
 
-    /* 2. Stationary guard holds tile; pursuing enemy advances legally toward nearest reachable blue */
+    /* 2. Stationary guard holds tile; pursuing enemy advances legally toward nearest reachable
+     *    non-allied unit (FACTION_BLUE or FACTION_GREEN via real AreUnitsAllied)! */
     if (!stationary)
     {
-        u8 blueMask[20][20];
+        u8 hostileMask[20][20];
         int gDist[20][20];
-        int bi, hasBlue = 0;
+        int ti, hasHostile = 0;
         int bestX = oldX, bestY = oldY, bestD = 9999;
 
-        memset(blueMask, 0, sizeof(blueMask));
-        for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
+        memset(hostileMask, 0, sizeof(hostileMask));
+        for (ti = 1; ti < FACTION_PURPLE; ti++)
         {
-            struct Unit * blue = GetUnit(bi);
-            if (LegalIsUnitOnMap(blue))
+            struct Unit * target = GetUnit(ti);
+            if (LegalIsUnitOnMap(target) && !AreUnitsAllied(foe->index, target->index))
             {
-                blueMask[blue->yPos][blue->xPos] = 1;
-                hasBlue = 1;
+                hostileMask[target->yPos][target->xPos] = 1;
+                hasHostile = 1;
             }
         }
-        if (hasBlue)
+        if (hasHostile)
         {
-            LegalComputeGlobalDistToTargets(foe, blueMask, 1, gDist);
+            LegalComputeGlobalDistToTargets(foe, hostileMask, 1, gDist);
             for (y = 0; y < gBmMapSize.y; y++)
             {
                 for (x = 0; x < gBmMapSize.x; x++)
@@ -7829,8 +8076,9 @@ static int LegalActEnemyUnit(
     return 1;
 }
 
-/* Run ONE chapter through strict alternating Player Phase / Enemy Phase bounded turn loop.
- * Requires legal movement, 1-action-per-turn, turn events, objective clear, and Amelia alive! */
+/* Run ONE chapter through strict alternating Player / Enemy / NPC Phase bounded turn loop.
+ * Requires legal movement, 1-action-per-turn, start-of-phase terrain recovery before turn
+ * events (src/bm.c:104-110), required-NPC/Lord survival, and objective clear! */
 static int LegalSimRunChapter(
     u8 ch, int maxTurns, struct LegalSimChapterReport * rep)
 {
@@ -7844,7 +8092,7 @@ static int LegalSimRunChapter(
     for (turn = 1; turn <= maxTurns; turn++)
     {
         int i, pass, healsClaimed = 0;
-        struct Unit * amelia;
+        const char * lossReason;
 
         rep->turns++;
         gPlaySt.chapterTurnNumber = (u16)turn;
@@ -7858,7 +8106,14 @@ static int LegalSimRunChapter(
                 u->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
         }
 
+        LegalApplyStartOfPhaseTerrainRecovery(FACTION_BLUE, rep);
         LegalRunTurnEvents(ch, grp, turn, FACTION_BLUE, &clearedByTurnEvent, rep);
+        lossReason = LegalCheckRequiredLossConditions(ch);
+        if (lossReason != NULL)
+        {
+            rep->failReason = lossReason;
+            return 0;
+        }
         if (LegalIsObjectiveCleared(ch, rom, seized, escaped, clearedByTurnEvent))
         {
             rep->bossDefeated = LegalIsBossDead(ch);
@@ -7916,10 +8171,10 @@ static int LegalSimRunChapter(
                     return 0;
                 }
 
-                amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-                if (amelia == NULL || (amelia->state & US_DEAD) != 0 || amelia->curHP <= 0)
+                lossReason = LegalCheckRequiredLossConditions(ch);
+                if (lossReason != NULL)
                 {
-                    rep->failReason = "amelia_died_player_phase";
+                    rep->failReason = lossReason;
                     return 0;
                 }
                 if (LegalIsObjectiveCleared(ch, rom, seized, escaped, clearedByTurnEvent))
@@ -7940,7 +8195,14 @@ static int LegalSimRunChapter(
                 foe->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
         }
 
+        LegalApplyStartOfPhaseTerrainRecovery(FACTION_RED, rep);
         LegalRunTurnEvents(ch, grp, turn, FACTION_RED, &clearedByTurnEvent, rep);
+        lossReason = LegalCheckRequiredLossConditions(ch);
+        if (lossReason != NULL)
+        {
+            rep->failReason = lossReason;
+            return 0;
+        }
 
         for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
         {
@@ -7956,10 +8218,10 @@ static int LegalSimRunChapter(
                 return 0;
             }
 
-            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-            if (amelia == NULL || (amelia->state & US_DEAD) != 0 || amelia->curHP <= 0)
+            lossReason = LegalCheckRequiredLossConditions(ch);
+            if (lossReason != NULL)
             {
-                rep->failReason = "amelia_died_enemy_phase";
+                rep->failReason = lossReason;
                 return 0;
             }
             if (LegalIsObjectiveCleared(ch, rom, seized, escaped, clearedByTurnEvent))
@@ -7968,6 +8230,30 @@ static int LegalSimRunChapter(
                 rep->ok = 1;
                 return 1;
             }
+        }
+
+        /* ==================== NPC PHASE ==================== */
+        gPlaySt.faction = FACTION_GREEN;
+        for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+        {
+            struct Unit * npc = GetUnit(i);
+            if (LegalIsUnitOnMap(npc))
+                npc->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        }
+
+        LegalApplyStartOfPhaseTerrainRecovery(FACTION_GREEN, rep);
+        LegalRunTurnEvents(ch, grp, turn, FACTION_GREEN, &clearedByTurnEvent, rep);
+        lossReason = LegalCheckRequiredLossConditions(ch);
+        if (lossReason != NULL)
+        {
+            rep->failReason = lossReason;
+            return 0;
+        }
+        if (LegalIsObjectiveCleared(ch, rom, seized, escaped, clearedByTurnEvent))
+        {
+            rep->bossDefeated = LegalIsBossDead(ch);
+            rep->ok = 1;
+            return 1;
         }
     }
 
@@ -8073,6 +8359,8 @@ static void RunLegalTurnClearabilitySuite(void)
         sLegalTurnEnemyPhaseCombats += chRep.enemyPhaseCombats;
         sLegalTurnTurnEventsFired += chRep.turnEventsFired;
         sLegalTurnHealsExecuted += chRep.healsExecuted;
+        sLegalTurnTerrainHealsApplied += chRep.terrainHealsApplied;
+        sLegalTurnTerrainHpRestored += chRep.terrainHpRestored;
         sLegalTurnChestsOpened += chRep.chestsOpened;
         sLegalTurnHpDrainHitsObserved += chRep.hpDrainHitsObserved;
         sLegalTurnTeleportViolations += chRep.teleportViolations;
@@ -8144,13 +8432,255 @@ static void RunLegalTurnClearabilitySuite(void)
     EXPECT(sLegalTurnTurnEventsFired > 0);
     EXPECT(sLegalTurnCh16FissuresOpened == 1);
     EXPECT(sLegalTurnHealsExecuted > 0);
+    EXPECT(sLegalTurnTerrainHealsApplied > 0);
+    EXPECT(sLegalTurnTerrainHpRestored > 0);
     EXPECT(sLegalTurnChestsOpened > 0);
     EXPECT(sLegalTurnTeleportViolations == 0);
     EXPECT(sLegalTurnDoubleActionViolations == 0);
     EXPECT(sLegalTurnRangeViolations == 0);
-    sLegalTurnClearabilityPassed = 1;
 
-    /* 2. Blocked-route negative controls (Review 6372207114 Finding 2):
+    /* 2. Secondary-ranged-weapon control (Review 6374177413 Finding 1 / 4948249734):
+     *    CH-11 Krahl carries Steel Axe in slot 0 (range 1) and Longbow in slot 1 (range 2-3).
+     *    Verify BOTH LegalEstimateEnemyThreatAt detects the range 2-3 Longbow threat while
+     *    Steel Axe remains in slot 0 AND LegalActEnemyUnit selects, equips, and fires the
+     *    Longbow at range 3 and range 2 with real durability loss! */
+    {
+        struct Unit * krahl;
+        struct Unit * target;
+        struct LegalSimChapterReport secRep;
+        int i, longbowUsesBefore;
+
+        ResetWorld(GRADO_CHAPTER_CH11, 0, 1);
+        GradoCh11_InitOpeningState();
+        krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+        target = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(krahl != NULL && target != NULL);
+        EXPECT(GetItemIndex(krahl->items[0]) == ITEM_AXE_STEEL);
+        EXPECT(GetItemIndex(krahl->items[1]) == ITEM_BOW_LONGBOW);
+        EXPECT(CanUnitUseWeapon(krahl, krahl->items[1]) == TRUE);
+        EXPECT(krahl->xPos == 11 && krahl->yPos == 6 && krahl->ai2 == AI_B_03);
+
+        /* Isolate Krahl + single deployed target so threat and combat are unambiguously Krahl's */
+        for (i = FACTION_BLUE + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (u != NULL && u != krahl && u != target && u->pCharacterData != NULL)
+                u->state |= US_DEAD;
+        }
+        target->maxHP = 45;
+        target->curHP = 45;
+        target->def = 6;
+        target->spd = 0;
+        target->lck = 0;
+
+        /* Path A: LegalEstimateEnemyThreatAt MUST detect range 1 Steel Axe, range 2 & range 3
+         * Longbow threat while Steel Axe remains in slot 0 (taking max per enemy, not summing
+         * slots), and return 0 at range 4! */
+        EXPECT(LegalEstimateEnemyThreatAt(target, 10, 6, NULL) > 0); /* range 1 (Steel Axe) */
+        EXPECT(LegalEstimateEnemyThreatAt(target, 9, 6, NULL) > 0);  /* range 2 (secondary Longbow) */
+        EXPECT(LegalEstimateEnemyThreatAt(target, 8, 6, NULL) > 0);  /* range 3 (secondary Longbow) */
+        EXPECT(LegalEstimateEnemyThreatAt(target, 7, 6, NULL) == 0); /* range 4 (out of range) */
+
+        /* Path B: LegalActEnemyUnit at range 3 MUST equip Longbow from slot 1 and execute real combat */
+        target->xPos = 8;
+        target->yPos = 6;
+        longbowUsesBefore = ITEM_USES(krahl->items[1]);
+        memset(&secRep, 0, sizeof(secRep));
+        InitRN(0x2468);
+        EXPECT(LegalActEnemyUnit(krahl, &secRep) == 1);
+        EXPECT(secRep.enemyPhaseCombats == 1);
+        EXPECT(secRep.rangeViolations == 0 && secRep.teleportViolations == 0 && secRep.doubleActionViolations == 0);
+        EXPECT(gBattleStats.range == 3);
+        EXPECT(GetItemIndex(gBattleActor.weaponBefore) == ITEM_BOW_LONGBOW);
+        EXPECT(GetItemIndex(krahl->items[0]) == ITEM_BOW_LONGBOW);
+        EXPECT(GetItemIndex(krahl->items[1]) == ITEM_AXE_STEEL);
+        EXPECT(target->curHP < target->maxHP);
+        EXPECT(ITEM_USES(krahl->items[0]) < longbowUsesBefore);
+
+        /* Path C: Re-equip Steel Axe to slot 0 and verify range 2 also selects & equips Longbow */
+        EquipUnitItemSlot(krahl, 1);
+        EXPECT(GetItemIndex(krahl->items[0]) == ITEM_AXE_STEEL);
+        EXPECT(GetItemIndex(krahl->items[1]) == ITEM_BOW_LONGBOW);
+        krahl->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        target->curHP = target->maxHP;
+        target->xPos = 9;
+        target->yPos = 6;
+        longbowUsesBefore = ITEM_USES(krahl->items[1]);
+        memset(&secRep, 0, sizeof(secRep));
+        EXPECT(LegalActEnemyUnit(krahl, &secRep) == 1);
+        EXPECT(secRep.enemyPhaseCombats == 1 && secRep.rangeViolations == 0);
+        EXPECT(gBattleStats.range == 2);
+        EXPECT(GetItemIndex(gBattleActor.weaponBefore) == ITEM_BOW_LONGBOW);
+        EXPECT(GetItemIndex(krahl->items[0]) == ITEM_BOW_LONGBOW);
+        EXPECT(target->curHP < target->maxHP);
+        EXPECT(ITEM_USES(krahl->items[0]) < longbowUsesBefore);
+
+        sLegalTurnSecondaryWeaponControlVerified = 1;
+    }
+
+    /* 3. Exposed-escort negative control (Review 6374177413 Finding 2 / 4948249871):
+     *    Prove enemies both PURSUE and ATTACK/KILL hostile green NPCs (!AreUnitsAllied) and
+     *    fail CH-15 when the required green Rausten Envoy is left unguarded! */
+    {
+        struct Unit * amelia;
+        struct Unit * envoy;
+        struct Unit * fighter = NULL;
+        struct LegalSimChapterReport pursueRep, escortRep;
+        int i;
+
+        /* 3a. Pursuit direction check: place green Envoy WEST (4,3) of CH-15 Fighter (11,3)
+         *     and Amelia EAST (17,11) — Fighter MUST pursue WEST toward the nearer green Envoy! */
+        ResetWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(amelia != NULL && envoy != NULL);
+        for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+        {
+            struct Unit * bu = GetUnit(i);
+            if (bu != NULL && bu != amelia && bu->pCharacterData != NULL)
+                bu->state |= US_DEAD;
+        }
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * ru = GetUnit(i);
+            if (ru != NULL && LegalIsUnitOnMap(ru) && ru->pClassData->number == CLASS_FIGHTER)
+                fighter = ru;
+        }
+        EXPECT(fighter != NULL && fighter->xPos == 11 && fighter->yPos == 3);
+        EXPECT(AreUnitsAllied(fighter->index, envoy->index) == 0);
+        amelia->xPos = 17;
+        amelia->yPos = 11;
+        envoy->xPos = 4;
+        envoy->yPos = 3;
+        memset(&pursueRep, 0, sizeof(pursueRep));
+        EXPECT(LegalActEnemyUnit(fighter, &pursueRep) == 1);
+        EXPECT(pursueRep.enemyPhaseCombats == 0 && pursueRep.teleportViolations == 0);
+        EXPECT(fighter->xPos < 11); /* Pursued WEST toward green Envoy, NOT east toward Amelia! */
+
+        /* 3b. Full-chapter exposed-escort failure: place green Envoy unguarded at (8,3) near
+         *     CH-15 enemies while unarmed Amelia stays safely south-west at (1,10) -> enemies
+         *     MUST target & kill the green Envoy and fail LegalSimRunChapter with ch15_envoy_died! */
+        ResetWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(amelia != NULL && envoy != NULL);
+        for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+        {
+            struct Unit * bu = GetUnit(i);
+            if (bu != NULL && bu != amelia && bu->pCharacterData != NULL)
+                bu->state |= US_DEAD;
+        }
+        UnitClearInventory(amelia);
+        amelia->xPos = 1;
+        amelia->yPos = 10;
+        amelia->maxHP = 40;
+        amelia->curHP = 40;
+        envoy->xPos = 8;
+        envoy->yPos = 3;
+        envoy->curHP = 15;
+        InitRN(0x2468);
+        EXPECT(LegalSimRunChapter(GRADO_CHAPTER_CH15, 10, &escortRep) == 0);
+        EXPECT(escortRep.ok == 0 && escortRep.enemyPhaseCombats > 0);
+        EXPECT(escortRep.failReason != NULL && strcmp(escortRep.failReason, "ch15_envoy_died") == 0);
+        EXPECT(!GradoCh15_IsEnvoyAlive() && CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(!(amelia->state & US_DEAD) && amelia->curHP > 0);
+        EXPECT(escortRep.teleportViolations == 0 && escortRep.doubleActionViolations == 0 && escortRep.rangeViolations == 0);
+
+        sLegalTurnExposedEscortRejected = 1;
+    }
+
+    /* 4. Regeneration-sensitive negative control (Review 6374177413 Finding 3 / 4948249955):
+     *    BOSS-DREAM sits on CHFINAL (10,2) TERRAIN_GATE_CASTLE (10% of 72 maxHP = +7 HP per
+     *    Enemy Phase start, BEFORE phase events per src/bm.c:104-110). Prove a low-DPS attacker
+     *    (100% class-cap-legal Sniper firing Longbow from range 3 for 4 dmg/turn, which would
+     *    kill a 72 HP boss in ~18 hits without recovery) is completely out-healed by start-of-
+     *    phase terrain recovery and FAILS LegalSimRunChapter with 0 Nosferatu drain! */
+    {
+        static const struct UnitDefinition kRegenSniper[] = {
+            { .charIndex = GRADO_CHAR_NEIMI, .classIndex = CLASS_SNIPER_F, .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 10, .yPosition = 5, .items = { ITEM_BOW_LONGBOW, ITEM_BOW_LONGBOW } },
+            { 0 },
+        };
+        struct Unit * dream;
+        struct Unit * amelia;
+        struct Unit * sniper;
+        struct BattleUnit aBu, dBu;
+        struct LegalSimChapterReport healProbe, regenRep;
+        int i, dmgPerHit, hits;
+
+        ResetWorld(GRADO_CHAPTER_CHFINAL, 0, 1);
+        GradoChFinal_InitOpeningState();
+        dream = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(dream != NULL && amelia != NULL);
+        EXPECT(dream->xPos == 10 && dream->yPos == 2);
+        EXPECT(gBmMapTerrain[2][10] == TERRAIN_GATE_CASTLE);
+        EXPECT(GetTerrainHealAmount(TERRAIN_GATE_CASTLE) == 10);
+        EXPECT(dream->maxHP == 72);
+        EXPECT((dream->maxHP * GetTerrainHealAmount(TERRAIN_GATE_CASTLE)) / 100 == 7);
+
+        /* Direct start-of-phase recovery verification: 65 -> 72 (+7 HP) */
+        dream->curHP = 65;
+        memset(&healProbe, 0, sizeof(healProbe));
+        EXPECT(LegalApplyStartOfPhaseTerrainRecovery(FACTION_RED, &healProbe) == 7);
+        EXPECT(dream->curHP == 72 && healProbe.terrainHealsApplied == 1 && healProbe.terrainHpRestored == 7);
+
+        /* Remove non-boss enemies so ONLY BOSS-DREAM remains; park unarmed Amelia safely south */
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * ru = GetUnit(i);
+            if (ru != NULL && ru != dream && ru->pCharacterData != NULL)
+                ru->state |= US_DEAD;
+        }
+        for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+        {
+            struct Unit * gu = GetUnit(i);
+            if (gu != NULL && gu->pCharacterData != NULL)
+                gu->state |= US_DEAD;
+        }
+        UnitClearInventory(amelia);
+        amelia->xPos = 9;
+        amelia->yPos = 13;
+        amelia->maxHP = 40;
+        amelia->curHP = 40;
+
+        LoadUnits(kRegenSniper);
+        sniper = GetUnitFromCharId(GRADO_CHAR_NEIMI);
+        EXPECT(sniper != NULL);
+        sniper->xPos = 10;
+        sniper->yPos = 5;
+        sniper->maxHP = 40;
+        sniper->curHP = 40;
+        sniper->pow = 24; /* Legal within CLASS_SNIPER_F cap (24): 24 + 5 (Longbow) - 25 (22 Def + 3 Gate) = 4 dmg/turn <= 7 HP/turn regen */
+        sniper->skl = 28;
+        sniper->spd = 13; /* 1 hit per Player Phase at range 3 */
+        sniper->lck = 30;
+        sniper->def = 15;
+        sniper->res = 15;
+        sniper->ranks[ITYPE_BOW] = WPN_EXP_A;
+
+        ComputeProductionBattleStats(sniper, 0, dream, 3, &aBu, &dBu);
+        dmgPerHit = (aBu.battleAttack > dBu.battleDefense) ? (aBu.battleAttack - dBu.battleDefense) : 0;
+        hits = (aBu.battleSpeed >= dBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
+        /* Positive damage (4 <= 7) at range 3 (0 counter, 0 Nosferatu drain): without +7 HP/turn
+         * terrain recovery, 25 turns (~23 hits * 4 = 92 dmg) would kill 72 HP BOSS-DREAM! */
+        EXPECT(dmgPerHit > 0 && dmgPerHit <= 7 && hits == 1 && !dBu.canCounter);
+
+        InitRN(0x2468);
+        EXPECT(LegalSimRunChapter(GRADO_CHAPTER_CHFINAL, 25, &regenRep) == 0);
+        EXPECT(regenRep.ok == 0 && regenRep.bossDefeated == 0);
+        EXPECT(regenRep.turns == 25);
+        EXPECT(regenRep.failReason != NULL && strcmp(regenRep.failReason, "turn_limit_exceeded") == 0);
+        EXPECT(regenRep.hpDrainHitsObserved == 0);
+        EXPECT(regenRep.terrainHealsApplied >= 18 && regenRep.terrainHpRestored >= 72);
+        EXPECT(!(dream->state & US_DEAD) && dream->curHP >= 65);
+        EXPECT(regenRep.teleportViolations == 0 && regenRep.doubleActionViolations == 0 && regenRep.rangeViolations == 0);
+
+        sLegalTurnRegenNegControlVerified = 1;
+    }
+
+    /* 5. Blocked-route negative controls (Review 6372207114 Finding 2):
      *    Seal the map with a solid wall of TERRAIN_WALL_REGULAR (impassable to EVERY class,
      *    including fliers!) separating all deployed blue units from the enemy/boss and run
      *    the EXACT SAME LegalSimRunChapter -> MUST FAIL without teleporting! */
@@ -8193,10 +8723,23 @@ static void RunLegalTurnClearabilitySuite(void)
     sLegalTurnBlockedRouteRejected = 1;
     sUseControlledRn = 1;
 
+    /* Qualify legal_turn_clearability_passed ONLY after all 20 chapters AND all 4 control
+     * families (secondary weapon, exposed escort, terrain regeneration, blocked route) succeed! */
+    sLegalTurnClearabilityPassed = (
+        sLegalTurnChaptersCleared == 20
+        && sLegalTurnTeleportViolations == 0
+        && sLegalTurnDoubleActionViolations == 0
+        && sLegalTurnRangeViolations == 0
+        && sLegalTurnSecondaryWeaponControlVerified
+        && sLegalTurnExposedEscortRejected
+        && sLegalTurnRegenNegControlVerified
+        && sLegalTurnBlockedRouteRejected
+    ) ? 1 : 0;
+    EXPECT(sLegalTurnClearabilityPassed == 1);
+
     /* Qualify no_grind_sim_passed ONLY when BOTH resource-budget AND legal-turn clearability
-     * (plus blocked-route negative controls) succeed! */
-    sNoGrindSimPassed = (sResourceBudgetSimPassed && sLegalTurnClearabilityPassed
-        && sLegalTurnBlockedRouteRejected) ? 1 : 0;
+     * (plus all controls) succeed! */
+    sNoGrindSimPassed = (sResourceBudgetSimPassed && sLegalTurnClearabilityPassed) ? 1 : 0;
     EXPECT(sNoGrindSimPassed == 1);
 }
 
@@ -8789,11 +9332,16 @@ int main(void)
         "  \"legal_turn_turn_events_fired\": %d,\n"
         "  \"legal_turn_ch16_fissures_opened\": %s,\n"
         "  \"legal_turn_heals_executed\": %d,\n"
+        "  \"legal_turn_terrain_heals_applied\": %d,\n"
+        "  \"legal_turn_terrain_hp_restored\": %d,\n"
         "  \"legal_turn_chests_opened\": %d,\n"
         "  \"legal_turn_hp_drain_hits_observed\": %d,\n"
         "  \"legal_turn_teleport_violations\": %d,\n"
         "  \"legal_turn_double_action_violations\": %d,\n"
         "  \"legal_turn_range_violations\": %d,\n"
+        "  \"legal_turn_secondary_weapon_control_verified\": %s,\n"
+        "  \"legal_turn_exposed_escort_rejected\": %s,\n"
+        "  \"legal_turn_regen_neg_control_verified\": %s,\n"
         "  \"legal_turn_blocked_route_rejected\": %s,\n"
         "  \"legal_turn_blocked_route_controls_verified\": %d,\n"
         "  \"no_grind_sim_passed\": %s,\n"
@@ -8871,11 +9419,16 @@ int main(void)
         sLegalTurnTurnEventsFired,
         sLegalTurnCh16FissuresOpened ? "true" : "false",
         sLegalTurnHealsExecuted,
+        sLegalTurnTerrainHealsApplied,
+        sLegalTurnTerrainHpRestored,
         sLegalTurnChestsOpened,
         sLegalTurnHpDrainHitsObserved,
         sLegalTurnTeleportViolations,
         sLegalTurnDoubleActionViolations,
         sLegalTurnRangeViolations,
+        sLegalTurnSecondaryWeaponControlVerified ? "true" : "false",
+        sLegalTurnExposedEscortRejected ? "true" : "false",
+        sLegalTurnRegenNegControlVerified ? "true" : "false",
         sLegalTurnBlockedRouteRejected ? "true" : "false",
         sLegalTurnBlockedRouteControlsVerified,
         sNoGrindSimPassed ? "true" : "false",

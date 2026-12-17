@@ -667,6 +667,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
             repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
             repo_root / "src/bmunit.c",
+            repo_root / "src/bmphase.c",
             repo_root / "src/bmbattle.c",
             repo_root / "src/rng.c",
             gen_dir / "data_weapontriangle.c",
@@ -755,10 +756,15 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("legal_turn_turn_events_fired", 0) <= 0
             or res.get("legal_turn_ch16_fissures_opened") is not True
             or res.get("legal_turn_heals_executed", 0) <= 0
+            or res.get("legal_turn_terrain_heals_applied", 0) <= 0
+            or res.get("legal_turn_terrain_hp_restored", 0) <= 0
             or res.get("legal_turn_chests_opened", 0) <= 0
             or res.get("legal_turn_teleport_violations", -1) != 0
             or res.get("legal_turn_double_action_violations", -1) != 0
             or res.get("legal_turn_range_violations", -1) != 0
+            or res.get("legal_turn_secondary_weapon_control_verified") is not True
+            or res.get("legal_turn_exposed_escort_rejected") is not True
+            or res.get("legal_turn_regen_neg_control_verified") is not True
             or res.get("legal_turn_blocked_route_rejected") is not True
             or res.get("legal_turn_blocked_route_controls_verified", 0) < 2
             or res.get("no_grind_sim_passed") is not True
