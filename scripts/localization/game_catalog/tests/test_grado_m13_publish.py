@@ -1234,7 +1234,7 @@ class GradoM13PublishTests(unittest.TestCase):
             real_run = subprocess.run
 
             def _fake_run(cmd, **kwargs):
-                if cmd == ["make", "remote-completion-check"]:
+                if cmd == ["make", "--no-print-directory", "remote-completion-check"]:
                     return subprocess.CompletedProcess(
                         cmd,
                         0,
@@ -1531,6 +1531,8 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertTrue(ok_res["m12_package_audit_passed"])
             self.assertTrue(ok_res["manifest_verification"]["roundtrip_byte_exact"])
             self.assertEqual(ok_res["package_qualification_mode"], "synthetic_fixture")
+            self.assertEqual(ok_res["qualification_status"], "non_release_fixture")
+            self.assertFalse(ok_res["package_audit_eligible"])
             self.assertFalse(ok_res["release_qualified"])
 
             # 6a. Missing --base-rom (None or nonexistent path) MUST fail closed
@@ -2110,10 +2112,87 @@ class GradoM13PublishTests(unittest.TestCase):
                         delivery_observer=obs,
                     )
 
+                # 10h0. Finding 4959606718: standalone check-manifest MUST separate
+                # package_audit_eligible from release_qualified: even with a valid production
+                # package, real FE8U rev-0 base ROM, and byte-matching --expected-target-rom,
+                # standalone check-manifest MUST report package_audit_eligible=True,
+                # qualification_status='package_audit_passed_pending_release_gates', and
+                # release_qualified=False (reserving release_qualified=True strictly for
+                # completed check_m13_all gates)!
+                standalone_manifest_prod = self.verifier.check_m13_release_manifest(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                )
+                self.assertEqual(standalone_manifest_prod["package_qualification_mode"], "production_package")
+                self.assertTrue(standalone_manifest_prod["expected_target_bound"])
+                self.assertTrue(standalone_manifest_prod["package_audit_eligible"])
+                self.assertEqual(
+                    standalone_manifest_prod["qualification_status"],
+                    "package_audit_passed_pending_release_gates",
+                )
+                self.assertFalse(standalone_manifest_prod["release_qualified"])
+
+                cli_manifest_buf = io.StringIO()
+                with contextlib.redirect_stdout(cli_manifest_buf):
+                    cli_rc = self.verifier.main(
+                        [
+                            "check-manifest",
+                            "--package-dir",
+                            str(prod_pkg_ok),
+                            "--base-rom",
+                            str(prod_base_file),
+                            "--expected-target-rom",
+                            str(prod_target_file),
+                        ]
+                    )
+                self.assertEqual(cli_rc, 0)
+                cli_manifest_out = json.loads(cli_manifest_buf.getvalue())
+                self.assertTrue(cli_manifest_out["package_audit_eligible"])
+                self.assertEqual(
+                    cli_manifest_out["qualification_status"],
+                    "package_audit_passed_pending_release_gates",
+                )
+                self.assertFalse(cli_manifest_out["release_qualified"])
+
+                standalone_manifest_unbound = self.verifier.check_m13_release_manifest(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                )
+                self.assertFalse(standalone_manifest_unbound["package_audit_eligible"])
+                self.assertEqual(
+                    standalone_manifest_unbound["qualification_status"],
+                    "pending_qualified_target_binding",
+                )
+                self.assertFalse(standalone_manifest_unbound["release_qualified"])
+
+                standalone_manifest_meta = self.verifier.check_m13_release_manifest(
+                    REPO_ROOT,
+                    manifest_path=prod_pkg_ok / "manifest.json",
+                )
+                self.assertFalse(standalone_manifest_meta["package_audit_eligible"])
+                self.assertEqual(standalone_manifest_meta["qualification_status"], "non_release_fixture")
+                self.assertFalse(standalone_manifest_meta["release_qualified"])
+
+                # Pre-merge check_m13_all with the same audited production package + target ROM
+                # MUST admit package_audit_eligible=True while keeping release_qualified=False!
+                res_pre_merge_prod = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                )
+                self.assertEqual(res_pre_merge_prod["status"], "pending_master_merge")
+                self.assertTrue(res_pre_merge_prod["package_audit_eligible"])
+                self.assertFalse(res_pre_merge_prod["release_qualified"])
+                self.assertFalse(res_pre_merge_prod["publish_ready_for_closure"])
+
                 # 10h. Positive control: production package bound byte-for-byte to independently
                 # qualified exact-master --expected-target-rom + matching non-draft published
                 # Grado GitHub Release + matching activation positive_artifact_sha256 reaches
-                # status='complete'!
+                # status='complete' AND sets release_qualified=True ONLY on check_m13_all!
                 matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg_ok)
                 obs_with_pub = self._passing_delivery_observer(
                     {
@@ -2135,6 +2214,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 )
                 self.assertEqual(res_prod_ok["package_qualification_mode"], "production_package")
                 self.assertTrue(res_prod_ok["expected_target_bound"])
+                self.assertTrue(res_prod_ok["package_audit_eligible"])
+                self.assertTrue(res_prod_ok["release_manifest"]["package_audit_eligible"])
+                self.assertFalse(res_prod_ok["release_manifest"]["release_qualified"])
                 self.assertTrue(res_prod_ok["published_artifact_verified"])
                 self.assertTrue(res_prod_ok["release_qualified"])
                 self.assertTrue(res_prod_ok["authoritatively_verified"])
@@ -4025,7 +4107,7 @@ class GradoM13PublishTests(unittest.TestCase):
             real_run = subprocess.run
 
             def _fake_run(cmd, **kwargs):
-                if cmd == ["make", "remote-completion-check"]:
+                if cmd == ["make", "--no-print-directory", "remote-completion-check"]:
                     return subprocess.CompletedProcess(
                         cmd,
                         0,
@@ -4447,7 +4529,7 @@ class GradoM13PublishTests(unittest.TestCase):
             real_run = subprocess.run
 
             def _fake_run(cmd, **kwargs):
-                if cmd == ["make", "remote-completion-check"]:
+                if cmd == ["make", "--no-print-directory", "remote-completion-check"]:
                     return subprocess.CompletedProcess(
                         cmd,
                         0,
@@ -5382,7 +5464,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     raise AssertionError(f"apply runner MUST NOT be called when {label}")
 
                 def _fake_run(cmd, _rc=rcc_rc, _out=rcc_out, _err=rcc_err, **kwargs):
-                    if cmd == ["make", "remote-completion-check"]:
+                    if cmd == ["make", "--no-print-directory", "remote-completion-check"]:
                         return subprocess.CompletedProcess(cmd, _rc, stdout=_out, stderr=_err)
                     return real_run(cmd, **kwargs)
 
@@ -5428,7 +5510,7 @@ class GradoM13PublishTests(unittest.TestCase):
             # worktree_cleanup.cleanup(..., apply=True) path!), failed remote-completion-check
             # MUST leave wt_completed untouched on disk!
             def _fail_rcc(cmd, **kwargs):
-                if cmd == ["make", "remote-completion-check"]:
+                if cmd == ["make", "--no-print-directory", "remote-completion-check"]:
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not on master")
                 return real_run(cmd, **kwargs)
 
@@ -8698,6 +8780,24 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertIn("ModuleNotFoundError", readme_text)
             self.assertIn("scripts/modernize/bps_patch.py apply", readme_text)
             self.assertIn("cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch apply", readme_text)
+            # Finding 4959606928: packaged README and m13/README.md MUST pin checkout to manifest git_commit
+            # before building because resolve_build_commit embeds HEAD into ExpansionMetadata.
+            checkout_cmd = f"git checkout {head_commit}"
+            self.assertIn(checkout_cmd, readme_text)
+            self.assertIn("resolve_build_commit", readme_text)
+            self.assertIn("ExpansionMetadata", readme_text)
+            self.assertLess(
+                readme_text.index(checkout_cmd),
+                readme_text.index("make expansion-modern-rom"),
+            )
+
+            m13_readme_text = (REPO_ROOT / "examples/restoration-of-grado/m13/README.md").read_text(encoding="utf-8")
+            self.assertIn("git checkout <manifest.git_commit>", m13_readme_text)
+            self.assertIn("resolve_build_commit", m13_readme_text)
+            self.assertLess(
+                m13_readme_text.index("git checkout <manifest.git_commit>"),
+                m13_readme_text.index("make expansion-modern-rom"),
+            )
 
             ok_res = self.verifier.check_m13_release_manifest(
                 REPO_ROOT,
@@ -8706,7 +8806,10 @@ class GradoM13PublishTests(unittest.TestCase):
                 base_contract=syn_contract,
             )
             self.assertTrue(ok_res["m12_package_audit_passed"])
+            self.assertFalse(ok_res["package_audit_eligible"])
+            self.assertFalse(ok_res["release_qualified"])
 
+            unpinned_readme = readme_text.replace(f"{checkout_cmd}\n", "").encode("utf-8")
             old_repo_only_readme = (
                 "# Restoration of Grado\n"
                 "```bash\n"
@@ -8719,6 +8822,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ).encode("utf-8")
 
             for label, bad_bytes in (
+                ("unpinned_source_build_readme", unpinned_readme),
                 ("old_repo_only_readme", old_repo_only_readme),
                 ("empty_readme", b""),
                 ("unrelated_readme", b"# Unrelated\n"),
@@ -8922,6 +9026,271 @@ class GradoM13PublishTests(unittest.TestCase):
                 ),
                 (mode_label, res["manual_handoff"]["criteria"]["physical_gba_hardware"]["blockers"]),
             )
+
+    def test_negative_control_32_make_env_scrubbed_and_dry_run_rcc_rejected(self) -> None:
+        """Finding 4959606833: observe_m13_authoritative_delivery MUST clear inherited Make
+        execution-control env vars (MAKEFLAGS, MFLAGS, GNUMAKEFLAGS, MAKEOVERRIDES, MAKELEVEL,
+        MAKEFILES) before running `make remote-completion-check`, AND MUST require the exact
+        `Remote completion gate passed: <40-hex-sha>` stdout line with zero HEAD fallback so
+        dry-run / non-executing exit-0 runs cannot pass or trigger worktree cleanup apply."""
+        if not (sys.platform == "linux" and pathlib.Path("/proc/self/mountinfo").is_file()):
+            return
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-makeflags-", dir=self.build_dir) as td_str:
+            sandbox = pathlib.Path(td_str).resolve()
+            root = sandbox / "repo"
+            wt_completed = sandbox / "wt-completed"
+            wt_active = sandbox / "wt-active"
+            root.mkdir()
+
+            def _git(cwd: pathlib.Path, *args: str) -> str:
+                env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(cwd), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git(root, "init", "-q", "-b", "master")
+            _git(root, "config", "user.email", "m13-makeflags@example.invalid")
+            _git(root, "config", "user.name", "M13 Makeflags")
+            _git(root, "config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-qm", "base")
+
+            _git(root, "worktree", "add", "-qb", "completed-topic", str(wt_completed))
+            (wt_completed / "README.txt").write_text("done\n", encoding="utf-8")
+            _git(wt_completed, "commit", "-qam", "completed work")
+            head_sha = _git(wt_completed, "rev-parse", "HEAD")
+            _git(root, "merge", "-q", "--no-ff", "completed-topic", "-m", "merge completed")
+            merge_sha = _git(root, "rev-parse", "HEAD")
+            _git(root, "worktree", "add", "-qb", "active-topic", str(wt_active))
+
+            repo_name = "laqieer/fireemblem8-expansion"
+            _git(root, "remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            _git(root, "update-ref", "refs/remotes/origin/master", merge_sha)
+
+            class _MakeGateGitHub(_DeterministicWorktreeGitHub):
+                def __init__(self, r: pathlib.Path):
+                    super().__init__(r, repo_name, head_sha, merge_sha, branch="completed-topic")
+
+                def request(self, endpoint: str):
+                    path, _, _ = endpoint.partition("?")
+                    if path == f"repos/{repo_name}/releases":
+                        return []
+                    d_prefix = f"repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/"
+                    if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                        pr_num = int(path.removeprefix(d_prefix))
+                        return {
+                            "number": pr_num, "state": "closed", "merged": True, "base": {"ref": "main"},
+                            "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    i_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                        pr_num = int(path.removeprefix(i_prefix))
+                        if pr_num != 101:
+                            return {
+                                "number": pr_num, "state": "closed", "merged": True,
+                                "head": {"sha": head_sha}, "base": {"ref": "master"},
+                                "merge_commit_sha": merge_sha, "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                    prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                {
+                                    "event": "commented", "user": {"login": "laqieer"},
+                                    "body": f"Completed and merged in {GradoM13PublishTests.verifier.DESIGN_REPO_NAME}#{d_pr}.",
+                                }
+                            ]
+                        i_pr = 1000 + num
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": i_pr, "title": f"Deliver #{num}", "body": f"Closes #{num}",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{i_pr}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
+                    if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                        return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                    return super().request(endpoint)
+
+            orig_iterdir = pathlib.Path.iterdir
+
+            def _owned_procs(path_obj: pathlib.Path):
+                if path_obj == pathlib.Path("/proc"):
+                    return iter([path_obj / str(os.getpid())])
+                return orig_iterdir(path_obj)
+
+            poisoned_make_env = {
+                "MAKEFLAGS": "n",
+                "MFLAGS": "-n",
+                "GNUMAKEFLAGS": "-n",
+                "MAKEOVERRIDES": "FOO=1",
+                "MAKELEVEL": "3",
+                "MAKEFILES": "/nonexistent.mk",
+            }
+            ev_post = self._valid_post_merge_evidence(master_commit=merge_sha, master_build_run_id=202)
+            ev_post["worktree_cleanup"] = {
+                "mode": "dry-run",
+                "repository": repo_name,
+                "results": [
+                    {
+                        "path": str(root), "decision": "retained",
+                        "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                        "allocated_bytes": None,
+                    },
+                    {
+                        "path": str(wt_active), "decision": "retained",
+                        "reasons": ["explicitly preserved active workspace"],
+                        "allocated_bytes": None,
+                    },
+                ],
+            }
+
+            # 32a. Intercepted make call verifies child env scrubs ALL inherited Make control vars
+            # AND exit-0 dry-run / non-pass-line stdout returns passed=False, checked_commit=None,
+            # skipping worktree cleanup application!
+            real_run = subprocess.run
+            dry_run_outputs = (
+                ("make_n_recipe_echo", 'set -eu; printf \'Remote completion gate passed: %s (%s)\\n\' "$head_sha" "$repo"\n'),
+                ("empty_stdout", ""),
+                ("prefixed_echo_not_pass_line", f"echo Remote completion gate passed: {merge_sha} ({repo_name})\n"),
+            )
+            for label, fake_stdout in dry_run_outputs:
+                captured_make_envs: list[dict[str, str]] = []
+                captured_make_cmds: list[list[str]] = []
+                apply_calls = 0
+
+                def _spy_apply(*_a, **_kw):
+                    nonlocal apply_calls
+                    apply_calls += 1
+                    raise AssertionError(f"apply runner MUST NOT run on dry-run rcc ({label})")
+
+                def _intercept_make(cmd, _out=fake_stdout, **kwargs):
+                    if isinstance(cmd, list) and cmd and cmd[0] == "make":
+                        captured_make_cmds.append(list(cmd))
+                        captured_make_envs.append(dict(kwargs.get("env") or {}))
+                        return subprocess.CompletedProcess(cmd, 0, stdout=_out, stderr="")
+                    return real_run(cmd, **kwargs)
+
+                with patch.dict(os.environ, poisoned_make_env, clear=False), patch.object(
+                    pathlib.Path, "iterdir", _owned_procs
+                ), patch.object(self.verifier.subprocess, "run", side_effect=_intercept_make):
+                    obs = self.verifier.observe_m13_authoritative_delivery(
+                        root,
+                        merge_sha,
+                        202,
+                        preserve_worktree_paths=[root, wt_active],
+                        apply_worktree_cleanup_targets=[wt_completed],
+                        worktree_apply_runner=_spy_apply,
+                        github_adapter=_MakeGateGitHub(root),
+                    )
+
+                self.assertEqual(len(captured_make_cmds), 1, label)
+                self.assertEqual(
+                    captured_make_cmds[0],
+                    ["make", "--no-print-directory", "remote-completion-check"],
+                    label,
+                )
+                child_env = captured_make_envs[0]
+                for var in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "MAKEFILES"):
+                    self.assertNotIn(var, child_env, (label, var))
+
+                rcc = obs["remote_completion_check"]
+                self.assertIs(rcc["passed"], False, (label, rcc))
+                self.assertIsNone(rcc["checked_commit"], (label, rcc))
+                self.assertEqual(apply_calls, 0, label)
+                self.assertTrue(
+                    obs["worktree_cleanup_observation"]["apply_skipped_due_to_completion_gate_failure"],
+                    label,
+                )
+                self.assertTrue(wt_completed.is_dir(), label)
+
+                res = self.verifier.validate_m13_completion_evidence(
+                    ev_post,
+                    repo_root=REPO_ROOT,
+                    active_worktree_paths=[root, wt_active],
+                    delivery_observer=lambda *_a, **_kw: obs,
+                )
+                self.assertEqual(res["status"], "pending_authoritative_delivery", label)
+                self.assertIs(res["remote_completion_check_passed"], False, label)
+                self.assertFalse(res["publish_ready_for_closure"], label)
+
+            # 32b. LIVE real GNU `make` execution (no subprocess mock!) under inherited
+            # MAKEFLAGS=n and GNUMAKEFLAGS=-n proves the recipe actually executes rather than
+            # silently dry-running to exit 0.
+            fail_marker = root / "executed_fail.marker"
+            (root / "Makefile").write_text(
+                ".PHONY: remote-completion-check\n"
+                "remote-completion-check:\n"
+                "\t@touch executed_fail.marker; echo 'error: simulated dirty master' >&2; exit 1\n",
+                encoding="utf-8",
+            )
+            live_apply_calls = 0
+
+            def _spy_live_apply(*_a, **_kw):
+                nonlocal live_apply_calls
+                live_apply_calls += 1
+                raise AssertionError("apply runner MUST NOT run when live make remote-completion-check fails")
+
+            with patch.dict(os.environ, poisoned_make_env, clear=False), patch.object(
+                pathlib.Path, "iterdir", _owned_procs
+            ):
+                obs_live_fail = self.verifier.observe_m13_authoritative_delivery(
+                    root,
+                    merge_sha,
+                    202,
+                    preserve_worktree_paths=[root, wt_active],
+                    apply_worktree_cleanup_targets=[wt_completed],
+                    worktree_apply_runner=_spy_live_apply,
+                    github_adapter=_MakeGateGitHub(root),
+                )
+            self.assertTrue(fail_marker.is_file(), "scrubbed make must execute recipe despite inherited MAKEFLAGS=n")
+            self.assertIs(obs_live_fail["remote_completion_check"]["passed"], False)
+            self.assertNotEqual(obs_live_fail["remote_completion_check"]["exit_code"], 0)
+            self.assertIsNone(obs_live_fail["remote_completion_check"]["checked_commit"])
+            self.assertEqual(live_apply_calls, 0)
+            self.assertTrue(
+                obs_live_fail["worktree_cleanup_observation"]["apply_skipped_due_to_completion_gate_failure"]
+            )
+            self.assertTrue(wt_completed.is_dir())
+
+            # Positive live check under the same inherited MAKEFLAGS=n / GNUMAKEFLAGS=-n:
+            # when the recipe executes and emits the exact pass line, checked_commit binds to stdout.
+            pass_marker = root / "executed_pass.marker"
+            (root / "Makefile").write_text(
+                ".PHONY: remote-completion-check\n"
+                "remote-completion-check:\n"
+                f"\t@touch executed_pass.marker; printf 'Remote completion gate passed: {merge_sha} ({repo_name})\\n'\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, poisoned_make_env, clear=False), patch.object(
+                pathlib.Path, "iterdir", _owned_procs
+            ):
+                obs_live_pass = self.verifier.observe_m13_authoritative_delivery(
+                    root,
+                    merge_sha,
+                    202,
+                    preserve_worktree_paths=[root, wt_active],
+                    github_adapter=_MakeGateGitHub(root),
+                )
+            self.assertTrue(pass_marker.is_file(), "scrubbed make must execute recipe despite inherited MAKEFLAGS=n")
+            self.assertIs(obs_live_pass["remote_completion_check"]["passed"], True)
+            self.assertEqual(obs_live_pass["remote_completion_check"]["exit_code"], 0)
+            self.assertEqual(obs_live_pass["remote_completion_check"]["checked_commit"], merge_sha)
 
 
 if __name__ == "__main__":

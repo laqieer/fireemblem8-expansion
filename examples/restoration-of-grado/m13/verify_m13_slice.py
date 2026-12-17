@@ -472,7 +472,8 @@ def _read_regular_file(path: Path, *, flag: str) -> bytes:
 def _manifest_check_result(
     *, source_mode: str, pkg_mode: str, qual_status: str, prod_base: bool,
     target_bound: bool, target_sha: str | None, target_commit: str | None,
-    release_qualified: bool, audit_passed: bool, file_identities: dict[str, Any] | None,
+    package_audit_eligible: bool, release_qualified: bool, audit_passed: bool,
+    file_identities: dict[str, Any] | None,
     verified: dict[str, Any], art_guard: dict[str, Any], extra: Mapping[str, Any] = (),
 ) -> dict[str, Any]:
     out = {
@@ -480,6 +481,7 @@ def _manifest_check_result(
         "package_qualification_mode": pkg_mode, "qualification_status": qual_status,
         "production_base_verified": prod_base, "expected_target_bound": target_bound,
         "expected_target_sha256": target_sha, "expected_target_build_commit": target_commit,
+        "package_audit_eligible": package_audit_eligible,
         "release_qualified": release_qualified, "m12_package_audit_passed": audit_passed,
         "package_file_identities": file_identities, "manifest_verification": verified,
         "artifact_guard": art_guard,
@@ -551,15 +553,20 @@ def check_m13_release_manifest(
         }
         is_prod_pkg = is_prod_base and manifest.get("base_mode") == "fe8u-rev0" and not _is_synthetic_target_rom(reconstructed)
         target_bound = resolved_target is not None
-        rel_qual = is_prod_pkg and target_bound
-        qual_status = "qualified" if rel_qual else ("pending_qualified_target_binding" if is_prod_pkg else "non_release")
+        pkg_audit_eligible = is_prod_pkg and target_bound
+        qual_status = (
+            "package_audit_passed_pending_release_gates"
+            if pkg_audit_eligible
+            else ("pending_qualified_target_binding" if is_prod_pkg else "non_release_fixture")
+        )
         return _manifest_check_result(
             source_mode="staged-package-dir",
             pkg_mode="production_package" if is_prod_pkg else "synthetic_fixture",
             qual_status=qual_status, prod_base=is_prod_base, target_bound=target_bound,
             target_sha=patch_release.sha256(resolved_target) if target_bound else None,
             target_commit=reconstructed_meta["build_commit"] if target_bound else None,
-            release_qualified=rel_qual, audit_passed=True, file_identities=file_identities,
+            package_audit_eligible=pkg_audit_eligible,
+            release_qualified=False, audit_passed=True, file_identities=file_identities,
             verified=verified, art_guard=art_guard, extra={"reconstructed_metadata": reconstructed_meta},
         )
 
@@ -575,9 +582,9 @@ def check_m13_release_manifest(
         except ValueError as err:
             raise M13VerificationError(f"malformed release manifest {m_path}: {err}") from err
         return _manifest_check_result(
-            source_mode="manifest-json", pkg_mode="metadata_only", qual_status="non_release",
+            source_mode="manifest-json", pkg_mode="metadata_only", qual_status="non_release_fixture",
             prod_base=False, target_bound=False, target_sha=None, target_commit=None,
-            release_qualified=False, audit_passed=False, file_identities=None,
+            package_audit_eligible=False, release_qualified=False, audit_passed=False, file_identities=None,
             verified=verify_m13_release_manifest(manifest), art_guard=art_guard,
         )
 
@@ -616,8 +623,9 @@ def check_m13_release_manifest(
 
     pkg_mode = "none" if (using_real_rom and is_prod_base and not _is_synthetic_target_rom(target_bytes)) else "synthetic_fixture"
     return _manifest_check_result(
-        source_mode=source_mode, pkg_mode=pkg_mode, qual_status="non_release", prod_base=is_prod_base,
-        target_bound=False, target_sha=None, target_commit=None, release_qualified=False, audit_passed=True,
+        source_mode=source_mode, pkg_mode=pkg_mode, qual_status="non_release_fixture", prod_base=is_prod_base,
+        target_bound=False, target_sha=None, target_commit=None, package_audit_eligible=False,
+        release_qualified=False, audit_passed=True,
         file_identities=None, verified=verified, art_guard=art_guard, extra={"using_real_built_primary_rom": using_real_rom},
     )
 
@@ -4396,6 +4404,20 @@ def _validate_coordinator_completion_gates(
     return blockers, rcc_passed_observed
 
 
+_SCRUBBED_MAKE_ENV_VARS: tuple[str, ...] = (
+    "MAKEFLAGS",
+    "MFLAGS",
+    "GNUMAKEFLAGS",
+    "MAKEOVERRIDES",
+    "MAKELEVEL",
+    "MAKEFILES",
+)
+_REMOTE_COMPLETION_PASS_RE = re.compile(
+    r"^Remote completion gate passed:\s*([0-9a-f]{40})(?:\s+\([^\s()]+\))?\s*$",
+    re.MULTILINE,
+)
+
+
 def observe_m13_authoritative_delivery(
     repo_root: Path,
     expected_master_commit: str,
@@ -4428,16 +4450,33 @@ def observe_m13_authoritative_delivery(
     if origin_master_sha is None:
         errors.append(f"git rev-parse refs/remotes/origin/master failed: {cp_origin.stderr.strip() or cp_origin.returncode}")
 
+    make_env = dict(clean_env)
+    for var in _SCRUBBED_MAKE_ENV_VARS:
+        make_env.pop(var, None)
     try:
-        cp_rcc = subprocess.run(["make", "remote-completion-check"], cwd=repo_root, env=clean_env, capture_output=True, text=True, timeout=120, check=False)
-        checked_commit = None
-        if cp_rcc.returncode == 0:
-            m_sha = re.search(r"Remote completion gate passed:\s*([0-9a-f]{40})\b", cp_rcc.stdout)
-            checked_commit = m_sha.group(1) if m_sha else _git_head_sha(repo_root)
-        rcc = {"command": "make remote-completion-check", "passed": cp_rcc.returncode == 0, "exit_code": cp_rcc.returncode,
-               "checked_commit": checked_commit, "detail": (cp_rcc.stdout.strip() or cp_rcc.stderr.strip())[:300]}
+        cp_rcc = subprocess.run(
+            ["make", "--no-print-directory", "remote-completion-check"],
+            cwd=repo_root, env=make_env, capture_output=True, text=True, timeout=120, check=False,
+        )
+        matched_shas = _REMOTE_COMPLETION_PASS_RE.findall(cp_rcc.stdout) if cp_rcc.returncode == 0 else []
+        checked_commit = matched_shas[0] if len(matched_shas) == 1 else None
+        rcc_passed = cp_rcc.returncode == 0 and checked_commit is not None
+        raw_detail = cp_rcc.stdout.strip() or cp_rcc.stderr.strip()
+        if cp_rcc.returncode == 0 and checked_commit is None:
+            missing_msg = "missing required 'Remote completion gate passed: <40-hex-sha>' pass line in stdout"
+            detail = (f"{missing_msg}: {raw_detail}" if raw_detail else missing_msg)[:300]
+        else:
+            detail = raw_detail[:300]
+        rcc = {
+            "command": "make --no-print-directory remote-completion-check",
+            "passed": rcc_passed, "exit_code": cp_rcc.returncode,
+            "checked_commit": checked_commit, "detail": detail,
+        }
     except (OSError, subprocess.TimeoutExpired, M13VerificationError) as err:
-        rcc = {"command": "make remote-completion-check", "passed": False, "exit_code": -1, "checked_commit": None, "detail": str(err)[:300]}
+        rcc = {
+            "command": "make --no-print-directory remote-completion-check",
+            "passed": False, "exit_code": -1, "checked_commit": None, "detail": str(err)[:300],
+        }
 
     repo_name_obs: str | None = None
     github_master_sha: str | None = None
@@ -5048,8 +5087,9 @@ def check_m13_all(
 
     m_ver = manifest_res["manifest_verification"]
     ev_master = evidence_payload.get("master_commit") if isinstance(evidence_payload, Mapping) else None
+    pkg_audit_eligible = bool(manifest_res.get("package_audit_eligible"))
     pkg_identities_eligible = (
-        bool(manifest_res.get("release_qualified"))
+        pkg_audit_eligible
         and isinstance(ev_master, str)
         and m_ver.get("git_commit") == ev_master
         and m_ver.get("embedded_build_commit") == ev_master
@@ -5096,6 +5136,8 @@ def check_m13_all(
         pkg_reasons.append("full M12 RC package directory audit and BPS roundtrip not verified")
     if not target_bound:
         pkg_reasons.append("reconstructed ROM bytes not bound to independently qualified exact-master --expected-target-rom")
+    if not pkg_audit_eligible and not pkg_reasons:
+        pkg_reasons.append("package_audit_eligible is false")
     if master_commit is None:
         pkg_reasons.append("master_commit pending merge; cannot bind package to delivered revision")
     else:
@@ -5110,8 +5152,7 @@ def check_m13_all(
         if target_bound and manifest_res.get("expected_target_build_commit") != master_commit:
             pkg_reasons.append(f"expected target ROM embedded build_commit ({manifest_res.get('expected_target_build_commit')!r}) != master_commit ({master_commit!r})")
 
-    local_pkg_ok = len(pkg_reasons) == 0
-    release_qualified = local_pkg_ok and pub_verified
+    local_pkg_ok = pkg_audit_eligible and len(pkg_reasons) == 0
     combined_pending = list(completion_res.get("pending_gates", [])) + ([] if local_pkg_ok else pkg_reasons)
 
     comp_status = completion_res["status"]
@@ -5127,13 +5168,25 @@ def check_m13_all(
         overall_status = "pending_qualified_target_binding" if only_missing_target else "pending_production_package"
     elif not pub_verified:
         overall_status = "pending_release_publication"
+    elif comp_status != "complete":
+        overall_status = comp_status
     else:
         overall_status = "complete"
+
+    release_qualified = (
+        overall_status == "complete"
+        and pkg_audit_eligible
+        and local_pkg_ok
+        and pub_verified
+        and completion_res["authoritatively_verified"] is True
+        and completion_res["release_qualified"] is True
+    )
 
     return {
         "status": overall_status, "publish_ready_for_closure": overall_status == "complete",
         "authoritatively_verified": completion_res["authoritatively_verified"], "published_artifact_verified": pub_verified,
-        "package_qualification_mode": pkg_mode, "expected_target_bound": target_bound, "release_qualified": release_qualified,
+        "package_qualification_mode": pkg_mode, "expected_target_bound": target_bound,
+        "package_audit_eligible": pkg_audit_eligible, "release_qualified": release_qualified,
         "package_qualification_reasons": pkg_reasons, "pending_gates": combined_pending,
         "issue": M13_ISSUE, "case_id": M13_CASE_ID, "contracts": ["TEST-COPYRIGHT-PACKAGING", "TEST-REGRESSION-SUITE"],
         "release_manifest": manifest_res, "docs_and_registry": docs_res,

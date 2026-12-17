@@ -272,11 +272,23 @@ cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch appl
 Anyone can reproduce the byte-identical 32 MiB `primary` ROM (or any retained
 backup/control profile) directly from a clean checkout using the modern
 `arm-none-eabi` GCC/AAPCS framework (no `tools/agbcc` required; see
-[`../../../docs/quickstart.md`](../../../docs/quickstart.md)):
+[`../../../docs/quickstart.md`](../../../docs/quickstart.md)).
+
+**Check Out the Published Revision First (`manifest.json` `git_commit`):**
+`scripts/modernize/expansion_config.py`'s `resolve_build_commit` embeds the
+checkout's current `HEAD` SHA into `ExpansionMetadata`, so a fresh clone after
+`master` advances (even by a documentation-only commit) produces a different
+ROM SHA-256. To reproduce the published artifact byte-for-byte, check out the
+package manifest's exact `git_commit` (or the verified release tag resolving to
+that `git_commit`) **before** running the build commands below.
 
 ### One-Off Make Invocation (Matching M12 Verification)
 
 ```bash
+# 0. Check out the published package manifest's exact git_commit
+#    (or the verified release tag pointing to that exact commit)
+git checkout <manifest.git_commit>
+
 # 1. Build host asset/text tools once
 make -f make_tools.mk -j$(nproc)
 
@@ -288,15 +300,19 @@ make expansion-modern-rom \
   MODERN_ABI=aapcs -j$(nproc)
 
 # Output: build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba
+# Confirm SHA-256 matches target_rom_sha256 in manifest.json:
+sha256sum build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba
 ```
 
 ### Independent Reproducibility Check (`MODERN_BUILD_ROOT`)
 
-The modern release build is deterministic across independent build directories
+At that exact checked-out revision (`git checkout <manifest.git_commit>`), the
+modern release build is deterministic across independent build directories
 without requiring `SOURCE_DATE_EPOCH` (verified byte-for-byte with ELF
 `PT_LOAD` `PROGBITS` binding in M12 `check-repro --two-fresh-roots`):
 
 ```bash
+git checkout <manifest.git_commit>
 make expansion-modern-rom \
   FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary \
   MODERN_CONFIG=release MODERN_ABI=aapcs MODERN_BUILD_ROOT=build/repro-a -j$(nproc)
@@ -310,6 +326,7 @@ cmp build/repro-a/projects/restoration-of-grado/primary/release/aapcs/fireemblem
 ### Persistent GNU Autoconf Front End (`./configure`)
 
 ```bash
+git checkout <manifest.git_commit>
 ./configure --with-project=restoration-of-grado --with-project-profile=primary
 make expansion-modern-rom MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
 # Or run `make -j$(nproc)` to build and run the default boot check.
@@ -558,7 +575,7 @@ python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test
   4. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion` (evidence-only: reports `pending_master_merge` pre-merge, `schema_valid_only` offline, or `authoritative_evidence_only` with `publish_ready_for_closure: false`, `release_qualified: false`, `published_artifact_verified: false` under `--verify-authoritative`) and `check-all` with `--package-dir <dir> --base-rom <fe8u.gba> --expected-target-rom <primary.gba> --evidence <path> --preserve <active-path> --verify-authoritative` for full authoritative release qualification and closure readiness.
   5. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v`, `python3 scripts/check_docs.py --check`, `python3 scripts/artifact_guard.py --revision HEAD`, and `python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v`.
 - **Observable expected results:**
-  - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, authoritative primary/release/AAPCS embedded metadata + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, explicit `package_qualification_mode` / `expected_target_bound` / `release_qualified`, and `0` `artifact_guard.py` findings on `HEAD`.
+  - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, authoritative primary/release/AAPCS embedded metadata + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, explicit `package_qualification_mode` / `expected_target_bound` / `package_audit_eligible` (`true` with `qualification_status: "package_audit_passed_pending_release_gates"` on a target-bound production package, `false` otherwise) while ALWAYS keeping `release_qualified: false` in standalone `check-manifest` (reserving `release_qualified: true` strictly for completed `check-all` gates), and `0` `artifact_guard.py` findings on `HEAD`.
   - `check-docs` confirms every Grado case from `M0A` through `TC-GRADO-M13-001` is registered and resolves cleanly, all 5 profiles resolve to epoch `256`, and `NOTICES.md` / `m13/README.md` match actual font (`7,829` glyphs: `7,806` FEHRR + `23` FEBuilderGBA fallback) and portrait (`31` packages: `4` aliases + `27` generated including `CHAR-ODO`, `CHAR-PERRIN`, `CHAR-RODERICH`, `CHAR-INGRID`) manifests.
   - `check-worktree` executes `worktree_cleanup.py` in `dry-run` mode only, retains active/coordinator workspaces with explicit reasons, and emits zero fabricated freed-byte totals.
   - `check-completion` / `check-all` returns explicit `"status": "pending_master_merge"` pre-merge, `"schema_valid_only"` (`publish_ready_for_closure: false`, `remote_completion_check_passed: false`, `published_artifact_verified: false`, `release_qualified: false`, `manual_handoff_verified: false`, `worktree_cleanup_complete: false`) for offline caller JSON without authoritative observation, `"authoritative_evidence_only"` (`publish_ready_for_closure: false`, `release_qualified: false`, `published_artifact_verified: false`, `manual_handoff_verified: false`) for standalone `check-completion --verify-authoritative` without an audited production package and qualified target ROM, `"pending_worktree_cleanup"` when any registered worktree is omitted from the report, freshly assessed as `eligible`, or claims an unobserved `"removed"` row (`unverified_historical_removal`; default `--verify-authoritative` stays read-only while opt-in `--apply-worktree-cleanup-target <path>` paired with `--preserve <path>` executes `worktree_cleanup.py --apply` live ONLY AFTER `origin/master`, GitHub `refs/heads/master`, exact-`master` Build CI, and `make remote-completion-check` all pass, skipping apply and recording `apply_skipped_due_to_completion_gate_failure: true` on any completion-gate failure), `"pending_manual_handoff"` until both `physical_gba_hardware` and `human_visual_audio_ux` are bound strictly to registered case `TC-GRADO-M13-001` with authoritatively observed `laqieer`-authored accepted completion comments (declaring `manual_criterion` / `manual_criteria` covering the evaluated criterion and valid `evidence_url` inside the comment itself) strictly following a unique, unambiguous **latest** matching `.github/manual-testing-handoff.json` activation comment (declaring matching `manual_criterion` / `manual_criteria` and `positive_artifact_sha256` equal to the audited production `target_rom_sha256`, rejecting unrelated cases, `cross_criterion_replay`, `positive_artifact_sha256_mismatch`, `ambiguous_same_second_latest_activation` across incomparable comment streams, and `superseded_activation` in both auto-discovery and explicit-URL paths), reconciled chronologically across both issue comments and PR review comments for every PR target (including `/issues/` URL aliases) with zero later owner rejections, and passing `open_pr_head_validation` (`open_pr_head_changed` rejected on open PRs whose live `head.sha != commit`), `"pending_authoritative_delivery"` when `origin/master`, Build CI, `remote-completion-check` (`remote_completion_check_passed` derived strictly from the observed commit-bound gate result), or any of the 32 dependent issues (`#312`–`#340`, `#369`, `#374`, `#375`) is not green/closed/completed, `"pending_dependent_delivery_evidence"` when any closed dependency lacks its verified issue-specific merged delivery PR (GraphQL `closedByPullRequestsReferences`, closing keyword parsed after stripping CommonMark blockquotes, ```` ``` ````/`~~~` fences, indented code blocks, and inline backtick spans of any length in both discovery and live-body recheck, or owner Design closing comment for `#317`–`#324` — rejecting mere `Depends on #N`/`Part of #N` cross-references and restricting caller hints strictly to verified candidates — plus `git merge-base --is-ancestor` and green exact-master automatic `push` Build CI run for the 24 implementation issues), `"pending_qualified_target_binding"` (`expected_target_bound: false`, `release_qualified: false`) when `--expected-target-rom` is omitted on a production package, `"pending_production_package"` (`release_qualified: false`) for synthetic/metadata-only/unstaged/wrong-commit packages, `"pending_release_publication"` (`published_artifact_verified: false`, `publish_ready_for_closure: false`) when no non-draft published Grado GitHub Release with `resolved_tag_commit == master_commit` (peeling annotated tags via `git/ref/tags/{tag}` and `git/tags/{sha}`) and `target_commitish == master_commit` matches the audited production package's 5 assets and SHA-256 digests, and `"status": "complete"` (`publish_ready_for_closure: true`, `published_artifact_verified: true`, `release_qualified: true`, `expected_target_bound: true`, `authoritatively_verified: true`) **only** via `check-all` when every gate passes.
