@@ -1568,7 +1568,10 @@ _ASCII_PUNCT = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
 _ASCII_ALPHA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 _ASCII_ALNUM = _ASCII_ALPHA | frozenset("0123456789")
 _AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
-_HTML_BLOCK_T1_T2_START_RE = re.compile(r"^(?:<(?:pre|script|style|textarea)(?:[\s/>]|$)|<!--)", re.IGNORECASE)
+_HTML_BLOCK_T1_T2_START_RE = re.compile(
+    r"^(?:<(?:pre|script|style|textarea)(?:[\s/>]|$)|<!--|<\?|<!\[CDATA\[|<![A-Za-z])",
+    re.IGNORECASE,
+)
 
 
 def _normalize_link_label(label: str) -> str:
@@ -2014,13 +2017,16 @@ def _advance_open_html_on_line(
     html_open_tag: bool,
     html_attr_quote: str | None,
 ) -> tuple[str, str | None, int, bool, str | None]:
-    """Advance an already-open multi-paragraph HTML comment or code/raw-text block across `line`.
+    """Advance an already-open multi-paragraph HTML comment, processing instruction, declaration,
+    CDATA section, or code/raw-text block across `line`.
     Returns `(remaining_tail_after_close, new_mode, new_depth, new_open_tag, new_attr_quote)`."""
-    if html_mode == "comment":
-        end = line.find("-->")
+    simple_terminators = {"comment": "-->", "pi": "?>", "cdata": "]]>", "decl": ">"}
+    if html_mode in simple_terminators:
+        term = simple_terminators[html_mode]
+        end = line.find(term)
         if end == -1:
             return "", html_mode, html_depth, False, None
-        return line[end + 3 :], None, 0, False, None
+        return line[end + len(term) :], None, 0, False, None
 
     i = 0
     if html_open_tag:
@@ -2284,6 +2290,18 @@ def _match_markdown_image(para: str, start: int, ref_defs: frozenset[str]) -> in
                     continue
                 j += 1
                 continue
+            if para.startswith("<?", j):
+                pend = para.find("?>", j + 2)
+                j = (pend + 2) if pend != -1 else (j + 1)
+                continue
+            if para.startswith("<![CDATA[", j):
+                cdend = para.find("]]>", j + 9)
+                j = (cdend + 3) if cdend != -1 else (j + 1)
+                continue
+            if para.startswith("<!", j) and j + 2 < n and para[j + 2] in _ASCII_ALPHA:
+                dend = para.find(">", j + 3)
+                j = (dend + 1) if dend != -1 else (j + 1)
+                continue
             end_tag = _match_cm_html_open_tag(para, j)
             if end_tag is not None:
                 j = end_tag
@@ -2432,6 +2450,33 @@ def _strip_paragraph_inlines(
                     continue
                 out.append(_placeholder(para[i:]))
                 return "".join(out), ("comment", 1, False, None)
+
+            if para.startswith("<?", i):
+                end_idx = para.find("?>", i + 2)
+                if end_idx != -1:
+                    out.append(_placeholder(para[i : end_idx + 2]))
+                    i = end_idx + 2
+                    continue
+                out.append(_placeholder(para[i:]))
+                return "".join(out), ("pi", 1, False, None)
+
+            if para.startswith("<![CDATA[", i):
+                end_idx = para.find("]]>", i + 9)
+                if end_idx != -1:
+                    out.append(_placeholder(para[i : end_idx + 3]))
+                    i = end_idx + 3
+                    continue
+                out.append(_placeholder(para[i:]))
+                return "".join(out), ("cdata", 1, False, None)
+
+            if para.startswith("<!", i) and i + 2 < n and para[i + 2] in _ASCII_ALPHA:
+                end_idx = para.find(">", i + 3)
+                if end_idx != -1:
+                    out.append(_placeholder(para[i : end_idx + 1]))
+                    i = end_idx + 1
+                    continue
+                out.append(_placeholder(para[i:]))
+                return "".join(out), ("decl", 1, False, None)
 
             m_tag = _HTML_TAG_START_RE.match(para, i)
             if m_tag is not None:
