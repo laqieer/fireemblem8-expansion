@@ -318,15 +318,23 @@ MODERN_PROJECT_MSG_HEADER := $(MODERN_PROJECT_TEXT_DIR)/include/constants/msg.h
 MODERN_CFLAGS += -I$(MODERN_PROJECT_TEXT_DIR)/include -include $(MODERN_PROJECT_MSG_HEADER)
 
 # The content-stable writer follows actual includes without a second scanner.
+# Avoid grouped target "&:" with .PHONY FORCE_MODERN_PROJECT_TEXT: GNU Make 4.3
+# marks FORCE-triggered grouped targets changed even when mtimes are preserved,
+# causing included src/msg_data.headers.d to loop indefinitely on Re-exec.
+# Instead follow Makefile's non-grouped two-step chain so Make 4.3 re-stats both
+# outputs cleanly while keeping parallel builds serialized on msg_data.c.
 .PHONY: FORCE_MODERN_PROJECT_TEXT
 FORCE_MODERN_PROJECT_TEXT:
 
-$(MODERN_PROJECT_TEXT_C) $(MODERN_PROJECT_MSG_HEADER) &: FORCE_MODERN_PROJECT_TEXT \
+$(MODERN_PROJECT_TEXT_C): FORCE_MODERN_PROJECT_TEXT \
 	$(FE8_PROJECT_TEXT_MAIN) $(FE8_PROJECT_TEXT_DEFS) \
 	$(FE8_PROJECT_DECLARATION) scripts/texttools/textprocess.py scripts/texttools/huffman.py
 	@mkdir -p "$(MODERN_PROJECT_TEXT_DIR)/include/constants"
 	$(PYTHON) scripts/texttools/textprocess.py "$(FE8_PROJECT_TEXT_MAIN)" \
 		"$(FE8_PROJECT_TEXT_DEFS)" "$(MODERN_PROJECT_TEXT_C)" "$(MODERN_PROJECT_MSG_HEADER)" utf8 --grammar native
+
+$(MODERN_PROJECT_MSG_HEADER): FORCE_MODERN_PROJECT_TEXT $(MODERN_PROJECT_TEXT_C)
+	@test -e "$@"
 endif
 
 MODERN_COHORT_SOURCES ?= \
