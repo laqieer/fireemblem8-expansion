@@ -215,8 +215,12 @@ _HANDOFF_COMMENT_KEYS = frozenset({
     "case_id", "commit", "outcome", "actual_result", "evidence_url", "merge_hold",
     "closure_hold", "mention", "positive_artifact_path", "positive_artifact_sha256",
     "control_artifact_path", "control_artifact_sha256", "environment", "clean_state",
-    "steps", "expected", "requested_judgment",
+    "steps", "expected", "requested_judgment", "manual_criterion", "manual_criteria",
 })
+_REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
+_BT_FENCE_OPEN_RE = re.compile(r"^(`{3,})([^`]*)$")
+_TILDE_FENCE_OPEN_RE = re.compile(r"^(~{3,})(.*)$")
+_LIST_ITEM_PREFIX_RE = re.compile(r"^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|$)")
 
 
 class M13VerificationError(RuntimeError):
@@ -1088,6 +1092,113 @@ def _strip_md_scalar(raw: str) -> str:
     return val
 
 
+def _leading_indent_columns(line: str) -> tuple[int, int]:
+    """Return (indent_columns, first_non_ws_index) expanding tabs to 4-column stops (CommonMark §2.2)."""
+    cols = 0
+    idx = 0
+    while idx < len(line):
+        ch = line[idx]
+        if ch == " ":
+            cols += 1
+            idx += 1
+        elif ch == "\t":
+            cols += 4 - (cols % 4)
+            idx += 1
+        else:
+            break
+    return cols, idx
+
+
+def _parse_manual_criteria_value(raw_val: Any, *, allow_multiple: bool) -> tuple[frozenset[str] | None, list[str]]:
+    """Parse and strictly validate manual_criterion (single) or manual_criteria (list/CSV)."""
+    field_name = "manual_criteria" if allow_multiple else "manual_criterion"
+    if not allow_multiple:
+        if not isinstance(raw_val, str):
+            return None, [f"{field_name}: expected string in {list(REQUIRED_MANUAL_CRITERIA)!r}, got {type(raw_val).__name__}"]
+        val = _strip_md_scalar(raw_val)
+        if val not in _REQUIRED_MANUAL_CRITERIA_SET:
+            return None, [f"{field_name}={val!r} not in allowed manual criteria {list(REQUIRED_MANUAL_CRITERIA)!r}"]
+        return frozenset({val}), []
+
+    items: list[Any]
+    if isinstance(raw_val, list):
+        items = raw_val
+    elif isinstance(raw_val, str):
+        s = _strip_md_scalar(raw_val)
+        if not s:
+            return None, [f"{field_name}: must list at least one criterion from {list(REQUIRED_MANUAL_CRITERIA)!r}"]
+        if s.startswith("[") or s.endswith("]"):
+            if not (s.startswith("[") and s.endswith("]")):
+                return None, [f"{field_name}={raw_val!r}: unbalanced brackets"]
+            try:
+                decoded = json.loads(s)
+            except ValueError:
+                inner = s[1:-1].strip()
+                if not inner:
+                    return None, [f"{field_name}: must list at least one criterion from {list(REQUIRED_MANUAL_CRITERIA)!r}"]
+                items = [part.strip() for part in inner.split(",")]
+            else:
+                if not isinstance(decoded, list):
+                    return None, [f"{field_name}: expected list of manual criteria"]
+                items = decoded
+        else:
+            items = [part.strip() for part in s.split(",")]
+    else:
+        return None, [f"{field_name}: expected string or list of criteria, got {type(raw_val).__name__}"]
+
+    if not items:
+        return None, [f"{field_name}: must list at least one criterion from {list(REQUIRED_MANUAL_CRITERIA)!r}"]
+
+    parsed: set[str] = set()
+    errs: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            errs.append(f"{field_name}: invalid non-string criterion {item!r}")
+            continue
+        tok = _strip_md_scalar(item)
+        if tok not in _REQUIRED_MANUAL_CRITERIA_SET:
+            errs.append(f"{field_name}: unknown or invalid manual criterion {tok!r} (allowed: {list(REQUIRED_MANUAL_CRITERIA)!r})")
+            continue
+        if tok in parsed:
+            errs.append(f"{field_name}: duplicate manual criterion {tok!r}")
+            continue
+        parsed.add(tok)
+    if errs:
+        return None, errs
+    return frozenset(parsed), []
+
+
+def _extract_declared_manual_criteria(
+    fields: Mapping[str, Any], *, required: bool = True
+) -> tuple[frozenset[str] | None, list[str]]:
+    """Extract and cross-check declared manual_criterion / manual_criteria from parsed handoff fields."""
+    has_single = "manual_criterion" in fields and fields["manual_criterion"] is not None
+    has_multi = "manual_criteria" in fields and fields["manual_criteria"] is not None
+    if not has_single and not has_multi:
+        if required:
+            return None, [
+                "missing required manual_criterion/manual_criteria declaration "
+                f"(must cover {list(REQUIRED_MANUAL_CRITERIA)!r})"
+            ]
+        return None, []
+    errs: list[str] = []
+    single_set: frozenset[str] | None = None
+    multi_set: frozenset[str] | None = None
+    if has_single:
+        single_set, s_errs = _parse_manual_criteria_value(fields["manual_criterion"], allow_multiple=False)
+        errs.extend(s_errs)
+    if has_multi:
+        multi_set, m_errs = _parse_manual_criteria_value(fields["manual_criteria"], allow_multiple=True)
+        errs.extend(m_errs)
+    if errs:
+        return None, errs
+    if single_set is not None and multi_set is not None and single_set != multi_set:
+        return None, [
+            f"conflicting manual_criterion={sorted(single_set)!r} and manual_criteria={sorted(multi_set)!r} declarations"
+        ]
+    return (single_set if single_set is not None else multi_set), []
+
+
 def _normalize_comment_field(key: str, raw_val: Any) -> Any:
     if key in ("merge_hold", "closure_hold"):
         if type(raw_val) is bool:
@@ -1097,6 +1208,11 @@ def _normalize_comment_field(key: str, raw_val: Any) -> Any:
         return raw_val
     if key == "steps" and isinstance(raw_val, list):
         return [_strip_md_scalar(x) if isinstance(x, str) else x for x in raw_val]
+    if key == "manual_criteria":
+        parsed, errs = _parse_manual_criteria_value(raw_val, allow_multiple=True)
+        if not errs and parsed is not None:
+            return [c for c in REQUIRED_MANUAL_CRITERIA if c in parsed]
+        return raw_val
     return _strip_md_scalar(raw_val) if isinstance(raw_val, str) else raw_val
 
 
@@ -1134,7 +1250,9 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
         if (blk := m_json.group(1).strip()).startswith("{") and blk.endswith("}"):
             _ingest_json(blk)
 
-    in_fence = collecting_steps = False
+    fence_char: str | None = None
+    fence_len = 0
+    collecting_steps = False
     collected_steps: list[str] = []
     expected_num = 1
     non_quote_lines: list[str] = []
@@ -1146,13 +1264,23 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
         collecting_steps, collected_steps, expected_num = False, [], 1
 
     for raw_line in body.splitlines():
-        l_strip = raw_line.lstrip()
-        if l_strip.startswith("```"):
-            _flush_steps()
-            in_fence = not in_fence
+        indent, first_non_ws = _leading_indent_columns(raw_line)
+        l_strip = raw_line[first_non_ws:]
+        if fence_char is not None:
+            if indent <= 3 and l_strip.startswith(fence_char * fence_len) and not l_strip.lstrip(fence_char).strip(" \t"):
+                fence_char, fence_len = None, 0
             continue
-        if in_fence or l_strip.startswith(">"):
-            continue
+        if indent <= 3:
+            if (m_bt := _BT_FENCE_OPEN_RE.match(l_strip)) is not None:
+                _flush_steps()
+                fence_char, fence_len = "`", len(m_bt.group(1))
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(l_strip)) is not None:
+                _flush_steps()
+                fence_char, fence_len = "~", len(m_ti.group(1))
+                continue
+            if l_strip.startswith(">"):
+                continue
         non_quote_lines.append(raw_line)
         if collecting_steps:
             if not l_strip:
@@ -1322,11 +1450,12 @@ def _validate_activation_comment(
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
     comp_kind: str = "issue_comment", check_precedes_completion: bool = True,
     expected_case_id: str | None = M13_CASE_ID,
+    expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
 ) -> tuple[bool, tuple[datetime, int] | None, list[str]]:
     """Validate the COMPLETE .github/manual-testing-handoff.json activation contract including
     distinct positive & control artifact paths and SHA-256 digests, required M13 case_id binding,
-    and optional audited target_rom_sha256 binding."""
+    manual criterion coverage binding, and optional audited target_rom_sha256 binding."""
     if not isinstance(act, Mapping) or not _is_strict_int(act.get("id")) or act["id"] <= 0:
         return False, None, ["activation comment record malformed or missing valid id"]
     act_kind = _comment_kind(act)
@@ -1348,6 +1477,17 @@ def _validate_activation_comment(
 
     if isinstance(expected_case_id, str) and isinstance(act_fields.get("case_id"), str) and act_fields["case_id"] != expected_case_id:
         reasons.append(f"activation comment case_id={act_fields['case_id']!r} != required M13 case_id={expected_case_id!r}")
+
+    act_criteria, act_crit_errs = _extract_declared_manual_criteria(
+        act_fields, required=expected_criterion is not None
+    )
+    if act_crit_errs:
+        reasons.extend(f"activation comment {e}" for e in act_crit_errs)
+    elif expected_criterion is not None and (act_criteria is None or expected_criterion not in act_criteria):
+        reasons.append(
+            f"cross_criterion_replay: activation comment manual_criteria={sorted(act_criteria or ())!r} "
+            f"does not cover required criterion {expected_criterion!r}"
+        )
 
     pos_p, ctrl_p = act_fields.get("positive_artifact_path"), act_fields.get("control_artifact_path")
     pos_h, ctrl_h = act_fields.get("positive_artifact_sha256"), act_fields.get("control_artifact_sha256")
@@ -1389,21 +1529,23 @@ def _reconcile_criterion_timeline(
     comp: Mapping[str, Any], explicit_act: Any, timeline_comments: Any, *,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
     expected_case_id: str = M13_CASE_ID,
+    expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
-) -> tuple[int | None, str | None, list[str], list[str]]:
+) -> tuple[int | None, str | None, frozenset[str] | None, list[str], list[str]]:
     """Chronologically reconcile ALL matching activations and ALL owner completion results on the
-    target issue/PR so any later owner rejection OR renewed activation (with different artifact bytes
-    on the same case/commit) overrides earlier acceptance in both auto-discovery and explicit-URL paths,
-    and bind the accepted activation's positive_artifact_sha256 to the audited target ROM SHA-256."""
+    target issue/PR for the evaluated manual criterion so any later owner rejection, incomparable
+    same-second cross-stream latest activation, or renewed activation (with different artifact bytes
+    on the same case/commit) overrides earlier acceptance in both auto-discovery and explicit-URL
+    paths, and bind the accepted activation's positive_artifact_sha256 to the audited target ROM SHA-256."""
     blockers: list[str] = []
     target_blockers: list[str] = []
     comp_id, comp_target, comp_key = comp["id"], comp["target_number"], _comment_sort_key(comp)
     comp_kind = _comment_kind(comp)
     comp_ident = (comp_kind, comp_id)
     if comp_key is None:
-        return None, None, ["observed completion comment missing valid created_at timestamp"], target_blockers
+        return None, None, None, ["observed completion comment missing valid created_at timestamp"], target_blockers
     if not isinstance(timeline_comments, list):
-        return None, None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile activations and owner rejections"], target_blockers
+        return None, None, None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile activations and owner rejections"], target_blockers
 
     by_ident: dict[tuple[str, int], Mapping[str, Any]] = {}
     extra_items: tuple[Any, ...] = (explicit_act,) if isinstance(explicit_act, Mapping) else ()
@@ -1418,15 +1560,38 @@ def _reconcile_criterion_timeline(
             continue
         cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
         if cf.get("case_id") == expected_case_id and cf.get("commit") == master_commit:
+            declared_crit, crit_errs = _extract_declared_manual_criteria(cf, required=False)
+            has_crit_parse_err = any("manual_criteri" in e for e in c_errs)
+            # Fail-closed criterion scoping:
+            # - Rejections and conflicting outcome comments apply to expected_criterion whenever
+            #   expected_criterion is covered OR criterion declaration is omitted/ambiguous/conflicting.
+            # - Acceptances apply to expected_criterion ONLY when validly declaring expected_criterion.
+            applies_fail_closed = (
+                expected_criterion is None
+                or has_crit_parse_err
+                or bool(crit_errs)
+                or declared_crit is None
+                or expected_criterion in declared_crit
+            )
+            applies_as_acceptance = (
+                expected_criterion is None
+                or (not has_crit_parse_err and not crit_errs and declared_crit is not None and expected_criterion in declared_crit)
+            )
             if any("outcome" in e for e in c_errs):
-                blockers.append(f"owner comment #{cid} on issue/PR #{comp_target} has conflicting outcome declarations")
+                if applies_fail_closed:
+                    blockers.append(f"owner comment #{cid} on issue/PR #{comp_target} has conflicting outcome declarations")
                 continue
-            if cf.get("outcome") in contract["allowed_outcomes"]:
+            outcome_val = cf.get("outcome")
+            if outcome_val in contract["allowed_outcomes"]:
+                if outcome_val == "rejected" and not applies_fail_closed:
+                    continue
+                if outcome_val == contract["accepted_outcome"] and not applies_as_acceptance:
+                    continue
                 if (ck := _comment_sort_key(item)) is None:
-                    if cf["outcome"] == "rejected":
+                    if outcome_val == "rejected":
                         blockers.append(f"owner rejection comment #{cid} on issue/PR #{comp_target} missing valid created_at")
                 else:
-                    owner_results.append((ck, ckind, cid, cf["outcome"]))
+                    owner_results.append((ck, ckind, cid, outcome_val))
 
     owner_results.sort(key=lambda r: (r[0][0], 1 if r[3] == "rejected" else 0, r[0][1], r[1]))
     if owner_results:
@@ -1443,10 +1608,9 @@ def _reconcile_criterion_timeline(
         (k, kind, cid) for k, kind, cid, out in owner_results
         if out == "rejected" and _comment_strictly_after(comp_key, comp_kind, k, kind)
     ]
-    latest_prior_rej = prior_rej[-1] if prior_rej else None
 
-    # Scan ALL matching contract-valid activations for (expected_case_id, master_commit) on the full
-    # timeline regardless of artifact SHA-256 so any renewed activation supersedes earlier acceptances.
+    # Scan ALL matching contract-valid activations for (expected_case_id, master_commit, expected_criterion)
+    # on the full timeline regardless of artifact SHA-256 so any renewed activation supersedes earlier acceptances.
     all_valid_acts: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]] = []
     near_misses: list[str] = []
     for ident, cand in by_ident.items():
@@ -1457,13 +1621,24 @@ def _reconcile_criterion_timeline(
             cand, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
             comp_fields=comp_fields, master_commit=master_commit, contract=contract,
             comp_kind=comp_kind, check_precedes_completion=False,
-            expected_case_id=expected_case_id, expected_positive_artifact_sha256=None,
+            expected_case_id=expected_case_id,
+            expected_criterion=expected_criterion,
+            expected_positive_artifact_sha256=None,
         )
         if not creasons and ak is not None:
             all_valid_acts.append((ak, cand_kind, cid, cand))
         elif is_act:
-            cf_act, _ = _parse_handoff_comment_body(cand.get("body"), mention=contract["activation_mention"])
-            if ak is None and cf_act.get("case_id") == expected_case_id and cf_act.get("commit") == master_commit:
+            cf_act, act_parse_errs = _parse_handoff_comment_body(cand.get("body"), mention=contract["activation_mention"])
+            act_crit, act_crit_errs = _extract_declared_manual_criteria(cf_act, required=False)
+            has_act_crit_err = any("manual_criteri" in e for e in act_parse_errs)
+            covers_or_unscoped = (
+                expected_criterion is None
+                or has_act_crit_err
+                or bool(act_crit_errs)
+                or act_crit is None
+                or expected_criterion in act_crit
+            )
+            if ak is None and cf_act.get("case_id") == expected_case_id and cf_act.get("commit") == master_commit and covers_or_unscoped:
                 blockers.append(f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at")
             near_misses.extend(creasons)
     all_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
@@ -1480,7 +1655,9 @@ def _reconcile_criterion_timeline(
             explicit_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
             comp_fields=comp_fields, master_commit=master_commit, contract=contract,
             comp_kind=comp_kind, check_precedes_completion=False,
-            expected_case_id=expected_case_id, expected_positive_artifact_sha256=None,
+            expected_case_id=expected_case_id,
+            expected_criterion=expected_criterion,
+            expected_positive_artifact_sha256=None,
         )
         if act_reasons:
             blockers.extend(act_reasons)
@@ -1504,12 +1681,16 @@ def _reconcile_criterion_timeline(
                     f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
                     f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
                 )
-            if latest_prior_rej and not _comment_strictly_after(
-                act_key, exp_kind, latest_prior_rej[0], latest_prior_rej[1]
-            ):
-                blockers.append(f"explicit activation #{exp_id} predates owner rejection #{latest_prior_rej[2]}; fresh activation required")
-            if not superseded_by and not later_or_tie_acts and _comment_strictly_after(comp_key, comp_kind, act_key, exp_kind) and (
-                not latest_prior_rej or _comment_strictly_after(act_key, exp_kind, latest_prior_rej[0], latest_prior_rej[1])
+            not_after_rej = [
+                rcid for rk, rkind, rcid in prior_rej
+                if not _comment_strictly_after(act_key, exp_kind, rk, rkind)
+            ]
+            if not_after_rej:
+                blockers.append(
+                    f"explicit activation #{exp_id} predates or ties owner rejection(s) {not_after_rej}; fresh activation required"
+                )
+            if not superseded_by and not later_or_tie_acts and not not_after_rej and _comment_strictly_after(
+                comp_key, comp_kind, act_key, exp_kind
             ):
                 obs_act_id = exp_id
                 selected_act = explicit_act
@@ -1518,27 +1699,47 @@ def _reconcile_criterion_timeline(
             if near_misses:
                 blockers.append(f"no valid activation comment on issue/PR #{comp_target}: " + "; ".join(near_misses[:6]))
             else:
-                blockers.append(f"no matching activation comment on issue/PR #{comp_target} for ({expected_case_id!r}, {master_commit!r})")
+                blockers.append(
+                    f"no matching activation comment on issue/PR #{comp_target} for "
+                    f"({expected_case_id!r}, {master_commit!r}, {expected_criterion!r})"
+                )
         else:
+            max_act_ts = all_valid_acts[-1][0][0]
+            latest_ts_acts = [r for r in all_valid_acts if r[0][0] == max_act_ts]
+            latest_ts_kinds = {r[1] for r in latest_ts_acts}
             latest_act_key, latest_act_kind, latest_act_id, latest_act_obj = all_valid_acts[-1]
+            if len(latest_ts_kinds) > 1:
+                ambiguous_desc = [f"{akind}#{cid}" for _ak, akind, cid, _cand in latest_ts_acts]
+                blockers.append(
+                    f"ambiguous_same_second_latest_activation: issue/PR #{comp_target} has incomparable "
+                    f"same-second latest activations across comment streams at {max_act_ts.isoformat()}: "
+                    f"{ambiguous_desc}; fresh unambiguous activation required"
+                )
             if later_or_tie_acts:
                 blockers.append(
                     f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
                     f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
                 )
-            elif latest_prior_rej and not _comment_strictly_after(
-                latest_act_key, latest_act_kind, latest_prior_rej[0], latest_prior_rej[1]
-            ):
-                blockers.append(f"no fresh activation comment after owner rejection #{latest_prior_rej[2]} on issue/PR #{comp_target}")
-            else:
-                obs_act_id = latest_act_id
-                selected_act = latest_act_obj
+            elif len(latest_ts_kinds) == 1:
+                not_after_rej = [
+                    rcid for rk, rkind, rcid in prior_rej
+                    if not _comment_strictly_after(latest_act_key, latest_act_kind, rk, rkind)
+                ]
+                if not_after_rej:
+                    blockers.append(
+                        f"no fresh activation comment after owner rejection(s) {not_after_rej} on issue/PR #{comp_target}"
+                    )
+                else:
+                    obs_act_id = latest_act_id
+                    selected_act = latest_act_obj
 
     obs_pos_sha: str | None = None
+    obs_act_criteria: frozenset[str] | None = None
     if selected_act is not None:
         sel_fields, _ = _parse_handoff_comment_body(selected_act.get("body"), mention=contract["activation_mention"])
         raw_pos = sel_fields.get("positive_artifact_sha256")
         obs_pos_sha = raw_pos if _is_valid_sha256_str(raw_pos) else None
+        obs_act_criteria, _ = _extract_declared_manual_criteria(sel_fields, required=False)
         if expected_positive_artifact_sha256 is None:
             target_blockers.append(
                 "audited target_rom_sha256 required to bind manual-handoff activation positive_artifact_sha256"
@@ -1549,6 +1750,7 @@ def _reconcile_criterion_timeline(
                 comp_fields=comp_fields, master_commit=master_commit, contract=contract,
                 comp_kind=comp_kind, check_precedes_completion=False,
                 expected_case_id=expected_case_id,
+                expected_criterion=expected_criterion,
                 expected_positive_artifact_sha256=expected_positive_artifact_sha256,
             )
             target_blockers.extend(bind_reasons)
@@ -1556,23 +1758,24 @@ def _reconcile_criterion_timeline(
         target_blockers.append(
             "audited target_rom_sha256 required to bind manual-handoff activation positive_artifact_sha256"
         )
-    return obs_act_id, obs_pos_sha, blockers, target_blockers
+    return obs_act_id, obs_pos_sha, obs_act_criteria, blockers, target_blockers
 
 
 def _evaluate_observed_criterion(
     entry: Mapping[str, Any], obs_entry: Any, *, master_commit: str | None, contract: Mapping[str, Any],
     expected_case_id: str = M13_CASE_ID,
+    expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
-) -> tuple[int | None, str | None, int | None, str | None, list[str], list[str]]:
+) -> tuple[int | None, str | None, int | None, str | None, frozenset[str] | None, frozenset[str] | None, list[str], list[str]]:
     if not isinstance(obs_entry, Mapping):
-        return None, None, None, None, ["missing authoritative GitHub comment observation for criterion"], []
+        return None, None, None, None, None, None, ["missing authoritative GitHub comment observation for criterion"], []
     blockers: list[str] = []
     target_blockers: list[str] = []
     if isinstance(obs_entry.get("error"), str) and obs_entry["error"].strip():
         blockers.append(obs_entry["error"].strip())
     comp = obs_entry.get("completion_comment")
     if not isinstance(comp, Mapping):
-        return None, None, None, None, blockers or ["observed GitHub completion comment missing or could not be fetched"], target_blockers
+        return None, None, None, None, None, None, blockers or ["observed GitHub completion comment missing or could not be fetched"], target_blockers
 
     comp_id, comp_target = comp.get("id"), comp.get("target_number")
     obs_comp_id = comp_id if _is_strict_int(comp_id) else None
@@ -1603,6 +1806,16 @@ def _evaluate_observed_criterion(
             contract=contract, prefix="observed completion comment ",
         )
     )
+    comp_criteria, comp_crit_errs = _extract_declared_manual_criteria(
+        comp_fields, required=expected_criterion is not None
+    )
+    if comp_crit_errs:
+        blockers.extend(f"observed completion comment {e}" for e in comp_crit_errs)
+    elif expected_criterion is not None and (comp_criteria is None or expected_criterion not in comp_criteria):
+        blockers.append(
+            f"cross_criterion_replay: observed completion comment manual_criteria={sorted(comp_criteria or ())!r} "
+            f"does not cover required criterion {expected_criterion!r}"
+        )
     if comp_url is not None and comp_url != entry.get("evidence_url") and comp_fields.get("evidence_url") != entry.get("evidence_url"):
         blockers.append(f"observed completion comment evidence_url={comp_fields.get('evidence_url')!r} != criterion evidence_url={entry.get('evidence_url')!r}")
 
@@ -1650,16 +1863,27 @@ def _evaluate_observed_criterion(
 
     obs_act_id: int | None = None
     obs_pos_sha: str | None = None
+    obs_act_criteria: frozenset[str] | None = None
     if _is_strict_int(comp_id) and _is_strict_int(comp_target) and master_commit is not None and not obs_entry.get("activation_error") and not obs_entry.get("timeline_error"):
-        obs_act_id, obs_pos_sha, tl_blockers, t_blockers = _reconcile_criterion_timeline(
+        obs_act_id, obs_pos_sha, obs_act_criteria, tl_blockers, t_blockers = _reconcile_criterion_timeline(
             comp, obs_entry.get("activation_comment"), obs_entry.get("issue_comments"),
             comp_fields=comp_fields, master_commit=master_commit, contract=contract,
             expected_case_id=expected_case_id,
+            expected_criterion=expected_criterion,
             expected_positive_artifact_sha256=expected_positive_artifact_sha256,
         )
         blockers.extend(tl_blockers)
         target_blockers.extend(t_blockers)
-    return obs_comp_id, (author if isinstance(author, str) else None), obs_act_id, obs_pos_sha, blockers, target_blockers
+    return (
+        obs_comp_id,
+        (author if isinstance(author, str) else None),
+        obs_act_id,
+        obs_pos_sha,
+        comp_criteria,
+        obs_act_criteria,
+        blockers,
+        target_blockers,
+    )
 
 
 def _evaluate_manual_handoff(
@@ -1688,6 +1912,7 @@ def _evaluate_manual_handoff(
                 "schema_valid": False, "timeline_verified": False, "target_artifact_bound": False,
                 "authoritatively_verified": False, "verified": False, "recorded_by_owner": False,
                 "outcome": None, "evidence_url_shape": None, "observed_positive_artifact_sha256": None,
+                "observed_completion_criteria": None, "observed_activation_criteria": None,
                 "blockers": ["missing criterion entry"],
             }
             schema_blockers.append(f"{cname}: missing criterion entry")
@@ -1703,11 +1928,21 @@ def _evaluate_manual_handoff(
                 entry, expected_case_id=registered_case_id, master_commit=master_commit, contract=contract
             )
         )
+        entry_criteria, entry_crit_errs = _extract_declared_manual_criteria(entry, required=False)
+        if entry_crit_errs:
+            csb.extend(entry_crit_errs)
+        elif entry_criteria is not None and cname not in entry_criteria:
+            csb.append(
+                f"cross_criterion_replay: criterion entry manual_criteria={sorted(entry_criteria)!r} "
+                f"does not cover {cname!r}"
+            )
         for url_field in ("completion_comment_url", "activation_comment_url"):
             if entry.get(url_field) is not None and _match_github_evidence_url(entry[url_field], comment_shapes) is None:
                 csb.append(f"{url_field} {entry[url_field]!r} is not an accepted comment URL")
 
         obs_cid = obs_auth = obs_aid = obs_pos_sha = None
+        obs_comp_criteria: frozenset[str] | None = None
+        obs_act_criteria: frozenset[str] | None = None
         cab_timeline: list[str] = []
         cab_target: list[str] = []
         if not require_authoritative:
@@ -1715,9 +1950,13 @@ def _evaluate_manual_handoff(
         elif not isinstance(authoritative_observations, Mapping):
             cab_timeline = ["authoritative GitHub manual-handoff comment observations missing"]
         else:
-            obs_cid, obs_auth, obs_aid, obs_pos_sha, cab_timeline, cab_target = _evaluate_observed_criterion(
+            (
+                obs_cid, obs_auth, obs_aid, obs_pos_sha, obs_comp_criteria, obs_act_criteria,
+                cab_timeline, cab_target,
+            ) = _evaluate_observed_criterion(
                 entry, authoritative_observations.get(cname), master_commit=master_commit, contract=contract,
                 expected_case_id=registered_case_id,
+                expected_criterion=cname,
                 expected_positive_artifact_sha256=expected_positive_artifact_sha256,
             )
 
@@ -1732,6 +1971,8 @@ def _evaluate_manual_handoff(
             "commit": entry.get("commit"), "evidence_url_shape": _match_github_evidence_url(entry.get("evidence_url"), contract["accepted_shapes"]),
             "observed_completion_comment_id": obs_cid, "observed_completion_author": obs_auth,
             "observed_activation_comment_id": obs_aid, "observed_positive_artifact_sha256": obs_pos_sha,
+            "observed_completion_criteria": sorted(obs_comp_criteria) if obs_comp_criteria is not None else None,
+            "observed_activation_criteria": sorted(obs_act_criteria) if obs_act_criteria is not None else None,
             "blockers": csb + cab_timeline + cab_target,
         }
         schema_blockers.extend(f"{cname}: {m}" for m in csb)
@@ -2133,19 +2374,139 @@ def _extract_timeline_pr_ref(src_issue: Mapping[str, Any]) -> tuple[str | None, 
     return None, None
 
 
-def _strip_md_quotes_and_fences(text: str) -> str:
-    """Strip fenced code blocks and blockquote lines so quoted/code text cannot spoof closing links."""
+def _strip_inline_code_spans(paragraph: str) -> str:
+    """Strip CommonMark §6.1 inline code spans of any backtick delimiter length."""
     out: list[str] = []
-    in_fence = False
-    for line in text.splitlines():
-        s = line.lstrip()
-        if s.startswith("```"):
-            in_fence = not in_fence
+    i = 0
+    n = len(paragraph)
+    while i < n:
+        ch = paragraph[i]
+        if ch == "\\" and i + 1 < n and paragraph[i + 1] in ("`", "\\"):
+            out.append(paragraph[i : i + 2])
+            i += 2
             continue
-        if in_fence or s.startswith(">"):
+        if ch != "`":
+            out.append(ch)
+            i += 1
             continue
-        out.append(line)
-    return "\n".join(out)
+        run_end = i
+        while run_end < n and paragraph[run_end] == "`":
+            run_end += 1
+        tick_len = run_end - i
+        # Inside a code span, backslashes are literal; find the first maximal run of exact length tick_len.
+        j = run_end
+        close_end = -1
+        while j < n:
+            if paragraph[j] != "`":
+                j += 1
+                continue
+            cand_end = j
+            while cand_end < n and paragraph[cand_end] == "`":
+                cand_end += 1
+            if cand_end - j == tick_len:
+                close_end = cand_end
+                break
+            j = cand_end
+        if close_end != -1:
+            out.append(" \x00 ")
+            i = close_end
+        else:
+            out.append(paragraph[i:run_end])
+            i = run_end
+    return "".join(out)
+
+
+def _strip_markdown_code_and_quotes(text: str) -> str:
+    """Strip Markdown blockquotes (`>`), fenced code blocks (3+ backtick or tilde fences with
+    matching delimiter character & minimum closing length), indented code blocks (4+ spaces or
+    leading tab on non-list lines), and inline code spans of any backtick delimiter length so
+    quoted/code examples cannot spoof GitHub closing keywords or owner closing comments."""
+    paragraphs: list[list[str]] = []
+    cur_para: list[str] = []
+
+    def _flush_para() -> None:
+        if cur_para:
+            paragraphs.append(list(cur_para))
+            cur_para.clear()
+
+    fence_char: str | None = None
+    fence_len = 0
+    fence_max_close_indent = 3
+    in_list = False
+    list_content_indent = 0
+
+    for raw_line in text.splitlines():
+        indent, first_non_ws = _leading_indent_columns(raw_line)
+        rest = raw_line[first_non_ws:]
+
+        if fence_char is not None:
+            if indent <= fence_max_close_indent and rest.startswith(fence_char * fence_len) and not rest.lstrip(fence_char).strip(" \t"):
+                fence_char, fence_len, fence_max_close_indent = None, 0, 3
+            continue
+
+        if not rest:
+            _flush_para()
+            continue
+
+        if indent <= 3 and rest.startswith(">"):
+            _flush_para()
+            in_list = False
+            continue
+
+        if indent <= 3:
+            if (m_bt := _BT_FENCE_OPEN_RE.match(rest)) is not None:
+                _flush_para()
+                in_list = False
+                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), 3
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(rest)) is not None:
+                _flush_para()
+                in_list = False
+                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), 3
+                continue
+
+        m_list = _LIST_ITEM_PREFIX_RE.match(rest)
+        if indent >= 4:
+            if not (in_list and m_list is not None and indent < list_content_indent + 4):
+                _flush_para()
+                continue
+            list_content_indent = indent + len(m_list.group(0))
+            after_list = rest[len(m_list.group(0)) :]
+            if after_list.startswith(">"):
+                _flush_para()
+                continue
+            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
+                _flush_para()
+                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
+                _flush_para()
+                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
+                continue
+            cur_para.append(raw_line)
+            continue
+
+        if m_list is not None:
+            in_list = True
+            list_content_indent = indent + len(m_list.group(0))
+            after_list = rest[len(m_list.group(0)) :]
+            if after_list.startswith(">"):
+                _flush_para()
+                continue
+            if (m_bt := _BT_FENCE_OPEN_RE.match(after_list)) is not None:
+                _flush_para()
+                fence_char, fence_len, fence_max_close_indent = "`", len(m_bt.group(1)), list_content_indent + 3
+                continue
+            if (m_ti := _TILDE_FENCE_OPEN_RE.match(after_list)) is not None:
+                _flush_para()
+                fence_char, fence_len, fence_max_close_indent = "~", len(m_ti.group(1)), list_content_indent + 3
+                continue
+        else:
+            in_list = False
+        cur_para.append(raw_line)
+
+    _flush_para()
+    return "\n\n".join(_strip_inline_code_spans("\n".join(p)) for p in paragraphs)
 
 
 _NEGATED_CLOSE_PREFIX_RE = re.compile(
@@ -2260,7 +2621,7 @@ def _select_dependent_issue_pr(
             user_obj = ev.get("user") if isinstance(ev.get("user"), Mapping) else (ev.get("actor") if isinstance(ev.get("actor"), Mapping) else None)
             author = user_obj.get("login") if isinstance(user_obj, Mapping) else None
             if isinstance(author, str) and author.strip().lower() == owner_low:
-                cleaned_comment = _strip_md_quotes_and_fences(str(ev.get("body") or ""))
+                cleaned_comment = _strip_markdown_code_and_quotes(str(ev.get("body") or ""))
                 for m in owner_design_pat.finditer(cleaned_comment):
                     owner_design_closed_prs.add(int(m.group(1)))
 
@@ -2278,8 +2639,8 @@ def _select_dependent_issue_pr(
         src_repo, pr_num = _extract_timeline_pr_ref(src_issue)
         if src_repo != expected_pr_repo or pr_num is None:
             continue
-        title = str(src_issue.get("title") or "")
-        body = _strip_md_quotes_and_fences(str(src_issue.get("body") or ""))
+        title = _strip_markdown_code_and_quotes(str(src_issue.get("title") or ""))
+        body = _strip_markdown_code_and_quotes(str(src_issue.get("body") or ""))
         if pr_num in graphql_prs:
             tier, basis = 4, "graphql_closed_by"
         elif pr_num in connected_prs:
@@ -2443,8 +2804,8 @@ def _observe_dependent_issues(
 
             if relationship == "pr_closing_keyword" and ("body" in pr_obj or "title" in pr_obj):
                 close_pat = _closing_keyword_pattern(inum, issue_repo=repo.name, is_cross_repo=is_design)
-                live_body = _strip_md_quotes_and_fences(str(pr_obj.get("body") or ""))
-                live_title = str(pr_obj.get("title") or "")
+                live_body = _strip_markdown_code_and_quotes(str(pr_obj.get("body") or ""))
+                live_title = _strip_markdown_code_and_quotes(str(pr_obj.get("title") or ""))
                 if not (_has_closing_keyword(live_body, close_pat) or _has_closing_keyword(live_title, close_pat)):
                     rec["delivery_error"] = (
                         f"delivery PR {expected_pr_repo}#{pr_num} live body/title lacks verified closing keyword for {issue_label}"

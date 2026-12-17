@@ -216,6 +216,8 @@ class GradoM13PublishTests(unittest.TestCase):
         *,
         case_id: str = "TC-GRADO-M13-001",
         commit: str,
+        manual_criterion: str | None = None,
+        manual_criteria: list[str] | tuple[str, ...] | str | None = None,
         mention: str = "@laqieer",
         positive_artifact_path: str = "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba",
         positive_artifact_sha256: str = _DEFAULT_POSITIVE_ARTIFACT_SHA256,
@@ -234,10 +236,20 @@ class GradoM13PublishTests(unittest.TestCase):
             "Boot on GBA hardware, select language, start CH-00, save, power-cycle, and reload.",
         ]
         rendered_steps = "\n".join(f"  {i}. {text}" for i, text in enumerate(step_lines, 1))
+        crit_lines: list[str] = []
+        if manual_criterion is not None:
+            crit_lines.append(f"- **manual_criterion:** `{manual_criterion}`")
+        if manual_criteria is not None:
+            if isinstance(manual_criteria, str):
+                crit_lines.append(f"- **manual_criteria:** {manual_criteria}")
+            else:
+                crit_lines.append(f"- **manual_criteria:** [{', '.join(manual_criteria)}]")
+        crit_block = ("\n".join(crit_lines) + "\n") if crit_lines else ""
         return (
             f"{mention} Manual-testing handoff activated.\n\n"
             f"- **case_id:** `{case_id}`\n"
             f"- **commit:** `{commit}`\n"
+            f"{crit_block}"
             f"- **positive_artifact_path:** `{positive_artifact_path}`\n"
             f"- **positive_artifact_sha256:** `{positive_artifact_sha256}`\n"
             f"- **control_artifact_path:** `{control_artifact_path}`\n"
@@ -257,6 +269,8 @@ class GradoM13PublishTests(unittest.TestCase):
         *,
         case_id: str = "TC-GRADO-M13-001",
         commit: str,
+        manual_criterion: str | None = None,
+        manual_criteria: list[str] | tuple[str, ...] | str | None = None,
         outcome: str = "accepted",
         actual_result: str = "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
         evidence_url: str | None = _DEFAULT_COMPLETION_EVIDENCE_URL,
@@ -264,9 +278,18 @@ class GradoM13PublishTests(unittest.TestCase):
         lines = [
             f"- **case_id:** `{case_id}`",
             f"- **commit:** `{commit}`",
+        ]
+        if manual_criterion is not None:
+            lines.append(f"- **manual_criterion:** `{manual_criterion}`")
+        if manual_criteria is not None:
+            if isinstance(manual_criteria, str):
+                lines.append(f"- **manual_criteria:** {manual_criteria}")
+            else:
+                lines.append(f"- **manual_criteria:** [{', '.join(manual_criteria)}]")
+        lines.extend([
             f"- **outcome:** `{outcome}`",
             f"- **actual_result:** {actual_result}",
-        ]
+        ])
         if evidence_url is not None:
             lines.append(f"- **evidence_url:** {evidence_url}")
         return "\n".join(lines) + "\n"
@@ -355,6 +378,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_activation_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="physical_gba_hardware",
                 positive_artifact_sha256=pos_sha,
             ),
             "created_at": "2026-06-01T00:05:00Z",
@@ -369,6 +393,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_completion_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="physical_gba_hardware",
                 outcome="accepted",
                 actual_result="Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
             ),
@@ -383,6 +408,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_activation_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
                 positive_artifact_sha256=pos_sha,
             ),
             "created_at": "2026-06-01T00:06:00Z",
@@ -397,6 +423,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_completion_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
                 outcome="accepted",
                 actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing.",
             ),
@@ -935,7 +962,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
                 "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
                 "user": {"login": "github-actions[bot]"},
-                "body": self._format_activation_comment(case_id="TC-GRADO-M13-001", commit=master_sha),
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001", commit=master_sha, manual_criterion="physical_gba_hardware"
+                ),
                 "created_at": "2026-06-01T00:05:00Z",
             }
             hw_comp = {
@@ -943,7 +972,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
                 "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
                 "user": {"login": "laqieer"},
-                "body": self._format_completion_comment(case_id="TC-GRADO-M13-001", commit=master_sha),
+                "body": self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001", commit=master_sha, manual_criterion="physical_gba_hardware"
+                ),
                 "created_at": "2026-06-01T00:10:00Z",
             }
             ux_act = {
@@ -951,7 +982,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
                 "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
                 "user": {"login": "github-actions[bot]"},
-                "body": self._format_activation_comment(case_id="TC-GRADO-M13-001", commit=master_sha),
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001", commit=master_sha, manual_criterion="human_visual_audio_ux"
+                ),
                 "created_at": "2026-06-01T00:06:00Z",
             }
             ux_comp = {
@@ -962,6 +995,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 "body": self._format_completion_comment(
                     case_id="TC-GRADO-M13-001",
                     commit=master_sha,
+                    manual_criterion="human_visual_audio_ux",
                     actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing.",
                 ),
                 "created_at": "2026-06-01T00:12:00Z",
@@ -2461,7 +2495,7 @@ class GradoM13PublishTests(unittest.TestCase):
         def _bad_act_case(manual_obs: dict, sha: str) -> dict:
             mut = copy.deepcopy(manual_obs)
             mut["physical_gba_hardware"]["issue_comments"][0]["body"] = self._format_activation_comment(
-                case_id="TC-GRADO-M12-001", commit=sha
+                case_id="TC-GRADO-M12-001", commit=sha, manual_criterion="physical_gba_hardware"
             )
             return mut
 
@@ -2481,7 +2515,7 @@ class GradoM13PublishTests(unittest.TestCase):
         def _bad_act_commit(manual_obs: dict, _sha: str) -> dict:
             mut = copy.deepcopy(manual_obs)
             mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
-                case_id="TC-GRADO-M13-001", commit=stale_sha
+                case_id="TC-GRADO-M13-001", commit=stale_sha, manual_criterion="human_visual_audio_ux"
             )
             return mut
 
@@ -2502,6 +2536,7 @@ class GradoM13PublishTests(unittest.TestCase):
             mut["physical_gba_hardware"]["completion_comment"]["body"] = self._format_completion_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=sha,
+                manual_criterion="physical_gba_hardware",
                 outcome="rejected",
                 actual_result="SRAM failed persistence check on physical GBA SP after power cycle.",
             )
@@ -2525,6 +2560,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 + self._format_completion_comment(
                     case_id="TC-GRADO-M13-001",
                     commit=sha,
+                    manual_criterion="human_visual_audio_ux",
                     outcome="rejected",
                     actual_result="Audio clipping observed in Chapter 9.",
                 )
@@ -2558,24 +2594,31 @@ class GradoM13PublishTests(unittest.TestCase):
             f"@laqieer Manual-testing handoff activated.\n\n"
             f"- **case_id:** `TC-GRADO-M13-001`\n"
             f"- **commit:** `{master_sha}`\n"
+            f"- **manual_criterion:** `physical_gba_hardware`\n"
             f"- **merge_hold:** `true`\n"
             f"- **closure_hold:** `true`\n"
         )
-        unnumbered_steps_act = self._format_activation_comment(commit=master_sha).replace(
+        unnumbered_steps_act = self._format_activation_comment(
+            commit=master_sha, manual_criterion="physical_gba_hardware"
+        ).replace(
             "  1. ", "  - "
         ).replace("  2. ", "  - ")
         no_judgment_act = "\n".join(
             line
-            for line in self._format_activation_comment(commit=master_sha).splitlines()
+            for line in self._format_activation_comment(
+                commit=master_sha, manual_criterion="physical_gba_hardware"
+            ).splitlines()
             if "requested_judgment" not in line
         )
         same_sha_act = self._format_activation_comment(
             commit=master_sha,
+            manual_criterion="physical_gba_hardware",
             positive_artifact_sha256="a1b2c3d4" * 8,
             control_artifact_sha256="a1b2c3d4" * 8,
         )
         same_path_act = self._format_activation_comment(
             commit=master_sha,
+            manual_criterion="physical_gba_hardware",
             positive_artifact_path="build/projects/restoration-of-grado/primary/fireemblem8.gba",
             control_artifact_path="./build\\projects\\restoration-of-grado\\primary\\fireemblem8.gba",
         )
@@ -2613,6 +2656,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 mut["physical_gba_hardware"]["completion_comment"]["body"] = self._format_completion_comment(
                     case_id="TC-GRADO-M13-001",
                     commit=sha,
+                    manual_criterion="physical_gba_hardware",
                     outcome="accepted",
                     evidence_url=ev_val,
                 )
@@ -2716,7 +2760,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
                         "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                         "user": {"login": "laqieer"},
-                        "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            commit=master_sha, manual_criterion="physical_gba_hardware"
+                        ),
                         "created_at": "2026-06-01T00:15:00Z",
                     }
                 if path == "repos/laqieer/fireemblem8-expansion/issues/comments/123456700":
@@ -2725,7 +2771,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
                         "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
                         "user": {"login": "github-actions[bot]"},
-                        "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                        "body": GradoM13PublishTests._format_activation_comment(
+                            commit=master_sha, manual_criterion="physical_gba_hardware"
+                        ),
                         "created_at": "2026-06-01T00:05:00Z",
                     }
                 if path == "repos/laqieer/fireemblem8-expansion/issues/341/comments":
@@ -2734,14 +2782,18 @@ class GradoM13PublishTests(unittest.TestCase):
                             "id": 123456700,
                             "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
                             "user": {"login": "github-actions[bot]"},
-                            "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                            "body": GradoM13PublishTests._format_activation_comment(
+                                commit=master_sha, manual_criterion="physical_gba_hardware"
+                            ),
                             "created_at": "2026-06-01T00:05:00Z",
                         },
                         {
                             "id": 123456789,
                             "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                             "user": {"login": "laqieer"},
-                            "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                            "body": GradoM13PublishTests._format_completion_comment(
+                                commit=master_sha, manual_criterion="physical_gba_hardware"
+                            ),
                             "created_at": "2026-06-01T00:15:00Z",
                         },
                         {
@@ -2760,7 +2812,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/555",
                         "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
                         "user": {"login": "laqieer"},
-                        "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            commit=master_sha, manual_criterion="human_visual_audio_ux"
+                        ),
                         "created_at": "2026-06-01T00:20:00Z",
                     }
                 if path == "repos/laqieer/fireemblem8-expansion/issues/555/comments":
@@ -2769,7 +2823,9 @@ class GradoM13PublishTests(unittest.TestCase):
                             "id": 987654300,
                             "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
                             "user": {"login": "github-actions[bot]"},
-                            "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                            "body": GradoM13PublishTests._format_activation_comment(
+                                commit=master_sha, manual_criterion="human_visual_audio_ux"
+                            ),
                             "created_at": "2026-06-01T00:06:00Z",
                         }
                     ]
@@ -2890,7 +2946,9 @@ class GradoM13PublishTests(unittest.TestCase):
                             "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
                             "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                             "user": {"login": "laqieer"},
-                            "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                            "body": GradoM13PublishTests._format_completion_comment(
+                                commit=master_sha, manual_criterion="physical_gba_hardware"
+                            ),
                             "created_at": "2026-06-01T00:15:00Z",
                         }
                     if path == "repos/laqieer/fireemblem8-expansion/issues/341/comments":
@@ -2899,14 +2957,18 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "id": 123456700,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
                                 "user": {"login": "github-actions[bot]"},
-                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="physical_gba_hardware"
+                                ),
                                 "created_at": "2026-06-01T00:05:00Z",
                             },
                             {
                                 "id": 123456789,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                                 "user": {"login": "laqieer"},
-                                "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha, manual_criterion="physical_gba_hardware"
+                                ),
                                 "created_at": "2026-06-01T00:15:00Z",
                             },
                         ]
@@ -2918,6 +2980,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             "user": {"login": "laqieer"},
                             "body": GradoM13PublishTests._format_completion_comment(
                                 commit=master_sha,
+                                manual_criterion="human_visual_audio_ux",
                                 outcome="accepted",
                                 actual_result="Initial visual/audio check accepted.",
                             ),
@@ -2929,7 +2992,9 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "id": 987654300,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
                                 "user": {"login": "github-actions[bot]"},
-                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="human_visual_audio_ux"
+                                ),
                                 "created_at": "2026-06-01T00:06:00Z",
                             },
                             {
@@ -2938,6 +3003,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "user": {"login": "laqieer"},
                                 "body": GradoM13PublishTests._format_completion_comment(
                                     commit=master_sha,
+                                    manual_criterion="human_visual_audio_ux",
                                     outcome="accepted",
                                     actual_result="Initial visual/audio check accepted.",
                                 ),
@@ -3051,6 +3117,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_activation_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="physical_gba_hardware",
                 positive_artifact_path="build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8-rebuilt.gba",
                 positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
                 control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
@@ -3116,6 +3183,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "body": self._format_completion_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="physical_gba_hardware",
                 outcome="accepted",
                 actual_result="Retested renewed artifact bytes on GBA SP + flashcart; SRAM persistence verified.",
             ),
@@ -3131,6 +3199,7 @@ class GradoM13PublishTests(unittest.TestCase):
             mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
                 case_id="TC-GRADO-M13-001",
                 commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
                 positive_artifact_path="build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8-rebuilt.gba",
                 positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
                 control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
@@ -3263,7 +3332,9 @@ class GradoM13PublishTests(unittest.TestCase):
                             "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
                             "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                             "user": {"login": "laqieer"},
-                            "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                            "body": GradoM13PublishTests._format_completion_comment(
+                                commit=master_sha, manual_criterion="physical_gba_hardware"
+                            ),
                             "created_at": "2026-06-01T00:15:00Z",
                         }
                     if path == "repos/laqieer/fireemblem8-expansion/issues/341/comments":
@@ -3272,14 +3343,18 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "id": 123456700,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
                                 "user": {"login": "github-actions[bot]"},
-                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="physical_gba_hardware"
+                                ),
                                 "created_at": "2026-06-01T00:05:00Z",
                             },
                             {
                                 "id": 123456789,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
                                 "user": {"login": "laqieer"},
-                                "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha, manual_criterion="physical_gba_hardware"
+                                ),
                                 "created_at": "2026-06-01T00:15:00Z",
                             },
                         ]
@@ -3291,6 +3366,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             "user": {"login": "laqieer"},
                             "body": GradoM13PublishTests._format_completion_comment(
                                 commit=master_sha,
+                                manual_criterion="human_visual_audio_ux",
                                 outcome="accepted",
                                 actual_result="Reviewed visual/audio/UX on candidate PR.",
                             ),
@@ -3302,7 +3378,9 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "id": 987654300,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
                                 "user": {"login": "github-actions[bot]"},
-                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="human_visual_audio_ux"
+                                ),
                                 "created_at": "2026-06-01T00:06:00Z",
                             },
                             {
@@ -3311,6 +3389,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "user": {"login": "laqieer"},
                                 "body": GradoM13PublishTests._format_completion_comment(
                                     commit=master_sha,
+                                    manual_criterion="human_visual_audio_ux",
                                     outcome="accepted",
                                     actual_result="Reviewed visual/audio/UX on candidate PR.",
                                 ),
@@ -3614,7 +3693,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
                         "user": {"login": "github-actions[bot]"},
                         "body": GradoM13PublishTests._format_activation_comment(
-                            case_id="TC-GRADO-M13-001", commit=merge_sha
+                            case_id="TC-GRADO-M13-001", commit=merge_sha, manual_criterion="physical_gba_hardware"
                         ),
                         "created_at": "2026-06-01T00:05:00Z",
                     }
@@ -3624,7 +3703,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
                         "user": {"login": "laqieer"},
                         "body": GradoM13PublishTests._format_completion_comment(
-                            case_id="TC-GRADO-M13-001", commit=merge_sha
+                            case_id="TC-GRADO-M13-001", commit=merge_sha, manual_criterion="physical_gba_hardware"
                         ),
                         "created_at": "2026-06-01T00:10:00Z",
                     }
@@ -3634,7 +3713,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
                         "user": {"login": "github-actions[bot]"},
                         "body": GradoM13PublishTests._format_activation_comment(
-                            case_id="TC-GRADO-M13-001", commit=merge_sha
+                            case_id="TC-GRADO-M13-001", commit=merge_sha, manual_criterion="human_visual_audio_ux"
                         ),
                         "created_at": "2026-06-01T00:06:00Z",
                     }
@@ -3646,6 +3725,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "body": GradoM13PublishTests._format_completion_comment(
                             case_id="TC-GRADO-M13-001",
                             commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
                             actual_result="Reviewed trilingual portraits, CJK boxes, BGM, and pacing.",
                         ),
                         "created_at": "2026-06-01T00:12:00Z",
@@ -4003,7 +4083,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
                         "user": {"login": "github-actions[bot]"},
                         "body": GradoM13PublishTests._format_activation_comment(
-                            commit=merge_sha, positive_artifact_sha256=prod_target_sha
+                            commit=merge_sha,
+                            manual_criterion="physical_gba_hardware",
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                         "created_at": "2026-06-01T00:05:00Z",
                     }
@@ -4012,7 +4094,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
                         "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
                         "user": {"login": "laqieer"},
-                        "body": GradoM13PublishTests._format_completion_comment(commit=merge_sha),
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            commit=merge_sha, manual_criterion="physical_gba_hardware"
+                        ),
                         "created_at": "2026-06-01T00:10:00Z",
                     }
                     self._ux_act = {
@@ -4021,7 +4105,9 @@ class GradoM13PublishTests(unittest.TestCase):
                         "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
                         "user": {"login": "github-actions[bot]"},
                         "body": GradoM13PublishTests._format_activation_comment(
-                            commit=merge_sha, positive_artifact_sha256=prod_target_sha
+                            commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
+                            positive_artifact_sha256=prod_target_sha,
                         ),
                         "created_at": "2026-06-01T00:06:00Z",
                     }
@@ -4032,6 +4118,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "user": {"login": "laqieer"},
                         "body": GradoM13PublishTests._format_completion_comment(
                             commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
                             actual_result="Reviewed trilingual portraits, CJK boxes, BGM, and pacing.",
                         ),
                         "created_at": "2026-06-01T00:12:00Z",
@@ -4367,7 +4454,10 @@ class GradoM13PublishTests(unittest.TestCase):
                     "target_number": 341,
                     "author": "github-actions[bot]",
                     "body": self._format_activation_comment(
-                        case_id=cid, commit=sha, positive_artifact_sha256=prod_target_sha
+                        case_id=cid,
+                        commit=sha,
+                        manual_criterion="physical_gba_hardware",
+                        positive_artifact_sha256=prod_target_sha,
                     ),
                     "created_at": "2026-06-01T00:05:00Z",
                 }
@@ -4378,7 +4468,9 @@ class GradoM13PublishTests(unittest.TestCase):
                     "repo": "laqieer/fireemblem8-expansion",
                     "target_number": 341,
                     "author": "laqieer",
-                    "body": self._format_completion_comment(case_id=cid, commit=sha, outcome="accepted"),
+                    "body": self._format_completion_comment(
+                        case_id=cid, commit=sha, manual_criterion="physical_gba_hardware", outcome="accepted"
+                    ),
                     "created_at": "2026-06-01T00:15:00Z",
                 }
                 ux_act = {
@@ -4388,7 +4480,10 @@ class GradoM13PublishTests(unittest.TestCase):
                     "target_number": 555,
                     "author": "github-actions[bot]",
                     "body": self._format_activation_comment(
-                        case_id=cid, commit=sha, positive_artifact_sha256=prod_target_sha
+                        case_id=cid,
+                        commit=sha,
+                        manual_criterion="human_visual_audio_ux",
+                        positive_artifact_sha256=prod_target_sha,
                     ),
                     "created_at": "2026-06-01T00:06:00Z",
                 }
@@ -4399,7 +4494,9 @@ class GradoM13PublishTests(unittest.TestCase):
                     "repo": "laqieer/fireemblem8-expansion",
                     "target_number": 555,
                     "author": "laqieer",
-                    "body": self._format_completion_comment(case_id=cid, commit=sha, outcome="accepted"),
+                    "body": self._format_completion_comment(
+                        case_id=cid, commit=sha, manual_criterion="human_visual_audio_ux", outcome="accepted"
+                    ),
                     "created_at": "2026-06-01T00:20:00Z",
                 }
                 return {
@@ -4509,6 +4606,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
                         case_id="TC-GRADO-M13-001",
                         commit=sha,
+                        manual_criterion="human_visual_audio_ux",
                         positive_artifact_sha256=other_profile_sha,
                     )
                     return mut
@@ -4542,6 +4640,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     mut["physical_gba_hardware"]["issue_comments"][0]["body"] = self._format_activation_comment(
                         case_id="TC-GRADO-M13-001",
                         commit=sha,
+                        manual_criterion="physical_gba_hardware",
                         positive_artifact_sha256=other_profile_sha,
                         control_artifact_sha256=prod_target_sha,
                     )
@@ -5124,6 +5223,678 @@ class GradoM13PublishTests(unittest.TestCase):
             )
             self.assertTrue(wt_completed.is_dir())
             self.assertIn(str(wt_completed), wc.inventory(root))
+
+    def test_negative_control_16_incomparable_same_second_cross_stream_latest_activations_rejected(self) -> None:
+        """Finding 4957644839: auto-discovery MUST reject same-second latest activations across
+        incomparable GitHub comment streams (issue_comment vs pull_review_comment) as
+        ambiguous_same_second_latest_activation instead of breaking ties by numeric ID."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        other_sha = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"
+
+        # 16a. Both ID orderings (issue_comment ID > review_comment ID AND review_comment ID >
+        # issue_comment ID) with different artifact SHA-256 values at the EXACT same second
+        # followed by owner acceptance MUST fail closed in auto-discovery!
+        for label, ic_id, rc_id, ic_sha, rc_sha in (
+            ("issue_comment_higher_id_good_sha", 987654300, 100, good_sha, other_sha),
+            ("review_comment_higher_id_good_sha", 100, 987654300, other_sha, good_sha),
+            ("both_good_sha_still_incomparable", 987654300, 987654301, good_sha, good_sha),
+        ):
+            def _same_sec_pair(
+                manual_obs: dict,
+                sha: str,
+                _ic_id: int = ic_id,
+                _rc_id: int = rc_id,
+                _ic_sha: str = ic_sha,
+                _rc_sha: str = rc_sha,
+            ) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                ux_comp = copy.deepcopy(mut["human_visual_audio_ux"]["completion_comment"])
+                ic_act = {
+                    "id": _ic_id,
+                    "kind": "issue_comment",
+                    "html_url": f"https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-{_ic_id}",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 555,
+                    "author": "github-actions[bot]",
+                    "body": self._format_activation_comment(
+                        case_id="TC-GRADO-M13-001",
+                        commit=sha,
+                        manual_criterion="human_visual_audio_ux",
+                        positive_artifact_sha256=_ic_sha,
+                    ),
+                    "created_at": "2026-06-01T00:06:00Z",
+                }
+                rc_act = {
+                    "id": _rc_id,
+                    "kind": "pull_review_comment",
+                    "html_url": f"https://github.com/laqieer/fireemblem8-expansion/pull/555#discussion_r{_rc_id}",
+                    "repo": "laqieer/fireemblem8-expansion",
+                    "target_number": 555,
+                    "author": "github-actions[bot]",
+                    "body": self._format_activation_comment(
+                        case_id="TC-GRADO-M13-001",
+                        commit=sha,
+                        manual_criterion="human_visual_audio_ux",
+                        positive_artifact_sha256=_rc_sha,
+                    ),
+                    "created_at": "2026-06-01T00:06:00Z",
+                }
+                mut["human_visual_audio_ux"]["issue_comments"] = [ic_act, rc_act, ux_comp]
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer(
+                    {"manual_handoff_observations": _same_sec_pair}
+                ),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertFalse(res["publish_ready_for_closure"], label)
+            self.assertFalse(res["manual_handoff_verified"], label)
+            self.assertTrue(
+                any(
+                    "ambiguous_same_second_latest_activation" in b
+                    for b in res["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]
+                ),
+                (label, res["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]),
+            )
+
+        # 16b. Explicit activation URL referencing one of the incomparable pair ALSO fails closed.
+        post_exp = copy.deepcopy(post)
+        post_exp["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["activation_comment_url"] = (
+            "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300"
+        )
+
+        def _same_sec_explicit(manual_obs: dict, sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            ux_comp = copy.deepcopy(mut["human_visual_audio_ux"]["completion_comment"])
+            ic_act = copy.deepcopy(mut["human_visual_audio_ux"]["issue_comments"][0])
+            rc_act = {
+                "id": 100,
+                "kind": "pull_review_comment",
+                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#discussion_r100",
+                "repo": "laqieer/fireemblem8-expansion",
+                "target_number": 555,
+                "author": "github-actions[bot]",
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    manual_criterion="human_visual_audio_ux",
+                    positive_artifact_sha256=other_sha,
+                ),
+                "created_at": "2026-06-01T00:06:00Z",
+            }
+            mut["human_visual_audio_ux"]["activation_comment"] = copy.deepcopy(ic_act)
+            mut["human_visual_audio_ux"]["issue_comments"] = [ic_act, rc_act, ux_comp]
+            return mut
+
+        res_exp = self.verifier.validate_m13_completion_evidence(
+            post_exp,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _same_sec_explicit}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_exp["status"], "pending_manual_handoff")
+        self.assertFalse(res_exp["manual_handoff_verified"])
+
+        # 16c. Positive control: a fresh unambiguous activation posted at a strictly later second
+        # before owner acceptance resolves the ambiguity and clears the manual hold cleanly!
+        def _same_sec_then_fresh(manual_obs: dict, sha: str) -> dict:
+            mut = _same_sec_explicit(manual_obs, sha)
+            mut["human_visual_audio_ux"]["activation_comment"] = None
+            fresh_act = {
+                "id": 987654310,
+                "kind": "issue_comment",
+                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654310",
+                "repo": "laqieer/fireemblem8-expansion",
+                "target_number": 555,
+                "author": "github-actions[bot]",
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    manual_criterion="human_visual_audio_ux",
+                    positive_artifact_sha256=good_sha,
+                ),
+                "created_at": "2026-06-01T00:07:00Z",
+            }
+            mut["human_visual_audio_ux"]["issue_comments"].insert(2, fresh_act)
+            return mut
+
+        res_fresh = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _same_sec_then_fresh}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_fresh["status"], "complete", res_fresh)
+        self.assertTrue(res_fresh["manual_handoff_verified"])
+        self.assertEqual(
+            res_fresh["manual_handoff"]["criteria"]["human_visual_audio_ux"]["observed_activation_comment_id"],
+            987654310,
+        )
+
+    def test_negative_control_17_manual_criterion_binding_and_cross_criterion_replay_rejected(self) -> None:
+        """Finding 4957644881: observed activation and owner completion comments MUST bind the
+        covered manual criterion(s) so a physical_gba_hardware-only acceptance cannot be replayed
+        to satisfy human_visual_audio_ux, while explicit combined coverage and separate per-criterion
+        evidence on the same issue work cleanly."""
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+
+        # 17a. Cross-criterion replay attack: hardware-only activation + hardware-only owner
+        # acceptance supplied under BOTH physical_gba_hardware AND human_visual_audio_ux!
+        post_replay = copy.deepcopy(post)
+        post_replay["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"]
+        )
+
+        def _hw_only_replayed_to_ux(manual_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["human_visual_audio_ux"] = copy.deepcopy(mut["physical_gba_hardware"])
+            return mut
+
+        res_replay = self.verifier.validate_m13_completion_evidence(
+            post_replay,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _hw_only_replayed_to_ux}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_replay["status"], "pending_manual_handoff")
+        self.assertFalse(res_replay["publish_ready_for_closure"])
+        self.assertFalse(res_replay["manual_handoff_verified"])
+        self.assertTrue(res_replay["manual_handoff"]["criteria"]["physical_gba_hardware"]["verified"])
+        self.assertFalse(res_replay["manual_handoff"]["criteria"]["human_visual_audio_ux"]["verified"])
+        self.assertTrue(
+            any(
+                "cross_criterion_replay" in b
+                for b in res_replay["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]
+            ),
+            res_replay["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"],
+        )
+
+        # 17b. Asymmetric mismatches & missing/invalid/conflicting criterion declarations:
+        # - Combined activation + hardware-only completion replayed under UX -> REJECTED!
+        # - Hardware-only activation + combined completion replayed under UX -> REJECTED!
+        # - Activation omitting manual_criterion/manual_criteria -> REJECTED!
+        # - Owner completion omitting manual_criterion/manual_criteria -> REJECTED!
+        # - Unknown criterion name / empty list / conflicting manual_criterion + manual_criteria -> REJECTED!
+        invalid_cases = (
+            (
+                "combined_act_hw_only_comp_under_ux",
+                {"manual_criteria": ["physical_gba_hardware", "human_visual_audio_ux"]},
+                {"manual_criterion": "physical_gba_hardware"},
+            ),
+            (
+                "hw_only_act_combined_comp_under_ux",
+                {"manual_criterion": "physical_gba_hardware"},
+                {"manual_criteria": ["physical_gba_hardware", "human_visual_audio_ux"]},
+            ),
+            (
+                "missing_criterion_on_activation",
+                {},
+                {"manual_criterion": "human_visual_audio_ux"},
+            ),
+            (
+                "missing_criterion_on_completion",
+                {"manual_criterion": "human_visual_audio_ux"},
+                {},
+            ),
+            (
+                "unknown_criterion_on_completion",
+                {"manual_criterion": "human_visual_audio_ux"},
+                {"manual_criterion": "gameplay_smoke"},
+            ),
+            (
+                "unknown_criterion_in_list_on_activation",
+                {"manual_criteria": ["human_visual_audio_ux", "bogus_criterion"]},
+                {"manual_criterion": "human_visual_audio_ux"},
+            ),
+            (
+                "empty_criteria_list_on_completion",
+                {"manual_criterion": "human_visual_audio_ux"},
+                {"manual_criteria": "[]"},
+            ),
+            (
+                "conflicting_single_and_multi_on_completion",
+                {"manual_criterion": "human_visual_audio_ux"},
+                {"manual_criterion": "physical_gba_hardware", "manual_criteria": ["human_visual_audio_ux"]},
+            ),
+        )
+        for label, act_kw, comp_kw in invalid_cases:
+            def _mut_ux(manual_obs: dict, sha: str, _akw=act_kw, _ckw=comp_kw) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    positive_artifact_sha256=good_sha,
+                    **_akw,
+                )
+                comp_body = self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    outcome="accepted",
+                    actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing.",
+                    **_ckw,
+                )
+                mut["human_visual_audio_ux"]["completion_comment"]["body"] = comp_body
+                mut["human_visual_audio_ux"]["issue_comments"][1]["body"] = comp_body
+                return mut
+
+            res_bad = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_ux}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_bad["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_bad["publish_ready_for_closure"], label)
+            self.assertFalse(res_bad["manual_handoff_verified"], label)
+            self.assertFalse(res_bad["manual_handoff"]["criteria"]["human_visual_audio_ux"]["verified"], label)
+
+        # 17c. Positive control: BOTH criteria referencing the SAME combined activation and SAME
+        # combined owner completion explicitly declaring [physical_gba_hardware, human_visual_audio_ux]
+        # succeeds cleanly!
+        def _combined_both_criteria(manual_obs: dict, sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            comb_act = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
+            comb_act["body"] = self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            )
+            comb_comp = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
+            comb_comp["body"] = self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                outcome="accepted",
+                actual_result="Verified both GBA SP hardware SRAM persistence and full visual/audio/UX.",
+            )
+            shared = {
+                "completion_comment": comb_comp,
+                "activation_comment": None,
+                "issue_comments": [comb_act, comb_comp],
+                "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
+                "error": None,
+            }
+            return {"physical_gba_hardware": copy.deepcopy(shared), "human_visual_audio_ux": copy.deepcopy(shared)}
+
+        res_comb = self.verifier.validate_m13_completion_evidence(
+            post_replay,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _combined_both_criteria}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_comb["status"], "complete", res_comb)
+        self.assertTrue(res_comb["manual_handoff_verified"])
+        for cname in self.verifier.REQUIRED_MANUAL_CRITERIA:
+            self.assertEqual(
+                res_comb["manual_handoff"]["criteria"][cname]["observed_completion_criteria"],
+                ["human_visual_audio_ux", "physical_gba_hardware"],
+            )
+            self.assertEqual(
+                res_comb["manual_handoff"]["criteria"][cname]["observed_activation_criteria"],
+                ["human_visual_audio_ux", "physical_gba_hardware"],
+            )
+
+        # 17d. Positive + negative control on a SINGLE shared issue #341 hosting separate sequential
+        # activations & acceptances: HW act -> HW acc -> UX act -> UX acc passes cleanly (UX act
+        # does NOT spuriously supersede HW acc), while a later unscoped owner rejection STILL fails closed!
+        post_same_issue = copy.deepcopy(post)
+        post_same_issue["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456820"
+        )
+
+        def _shared_issue_separate_criteria(manual_obs: dict, sha: str, *, add_unscoped_rej: bool = False) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            hw_act = copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"][0])
+            hw_comp = copy.deepcopy(mut["physical_gba_hardware"]["completion_comment"])
+            ux_act = {
+                "id": 123456810,
+                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456810",
+                "repo": "laqieer/fireemblem8-expansion",
+                "target_number": 341,
+                "author": "github-actions[bot]",
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    manual_criterion="human_visual_audio_ux",
+                    positive_artifact_sha256=good_sha,
+                ),
+                "created_at": "2026-06-01T00:25:00Z",
+            }
+            ux_comp = {
+                "id": 123456820,
+                "url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456820",
+                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456820",
+                "repo": "laqieer/fireemblem8-expansion",
+                "target_number": 341,
+                "author": "laqieer",
+                "body": self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=sha,
+                    manual_criterion="human_visual_audio_ux",
+                    outcome="accepted",
+                    actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing.",
+                ),
+                "created_at": "2026-06-01T00:30:00Z",
+            }
+            timeline = [hw_act, hw_comp, ux_act, ux_comp]
+            if add_unscoped_rej:
+                timeline.append(
+                    {
+                        "id": 123456850,
+                        "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456850",
+                        "repo": "laqieer/fireemblem8-expansion",
+                        "target_number": 341,
+                        "author": "laqieer",
+                        "body": self._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=sha,
+                            outcome="rejected",
+                            actual_result="Blanket owner hold re-opened on #341.",
+                            evidence_url=None,
+                        ),
+                        "created_at": "2026-06-01T00:40:00Z",
+                    }
+                )
+            return {
+                "physical_gba_hardware": {
+                    "completion_comment": hw_comp,
+                    "activation_comment": None,
+                    "issue_comments": copy.deepcopy(timeline),
+                    "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
+                    "error": None,
+                },
+                "human_visual_audio_ux": {
+                    "completion_comment": ux_comp,
+                    "activation_comment": None,
+                    "issue_comments": copy.deepcopy(timeline),
+                    "target_pr": {"is_pr": False, "number": 341, "state": "closed", "head_sha": None},
+                    "error": None,
+                },
+            }
+
+        res_sep_ok = self.verifier.validate_m13_completion_evidence(
+            post_same_issue,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _shared_issue_separate_criteria}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_sep_ok["status"], "complete", res_sep_ok)
+        self.assertTrue(res_sep_ok["manual_handoff_verified"])
+
+        res_unscoped_rej = self.verifier.validate_m13_completion_evidence(
+            post_same_issue,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {
+                    "manual_handoff_observations": lambda m, s: _shared_issue_separate_criteria(
+                        m, s, add_unscoped_rej=True
+                    )
+                }
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_unscoped_rej["status"], "pending_manual_handoff")
+        self.assertFalse(res_unscoped_rej["manual_handoff_verified"])
+
+    def test_negative_control_18_markdown_code_stripped_before_closing_keyword_matching(self) -> None:
+        """Finding 4957644911: ALL Markdown code constructs (~~~ and ``` fences of any length,
+        inline backtick spans of any delimiter length, and 4-space / tab indented code blocks)
+        MUST be stripped consistently in BOTH candidate discovery AND live-body recheck while
+        real top-level closing keywords pass."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        design_repo = self.verifier.DESIGN_REPO_NAME
+
+        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": title,
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        },
+                    }
+                },
+            }
+
+        # 18a. Negative controls covering all 4 Markdown code categories (+ edge cases)
+        rejected_bodies = (
+            ("tilde_fence_basic", "Example:\n\n~~~\nCloses #340\n~~~\n"),
+            ("tilde_fence_lang_and_inner_backticks", "~~~markdown\n```\nCloses #340\n```\n~~~\n"),
+            ("tilde_fence_4_with_inner_3", "~~~~\n~~~\nCloses #340\n~~~~\n"),
+            ("backtick_fence_basic", "Example:\n\n```\nCloses #340\n```\n"),
+            ("backtick_fence_4_with_inner_3", "````markdown\n```\nCloses #340\n```\n````\n"),
+            ("inline_single_backtick", "Use `Closes #340` in the delivery PR."),
+            ("inline_double_backtick", "Use ``Closes #340`` in the delivery PR."),
+            ("inline_triple_backtick_single_line", "```Closes #340```"),
+            ("inline_double_containing_single_backtick", "See ``foo ` Closes #340`` for details."),
+            ("inline_multiline_code_span", "Example: `\nCloses #340\n` end."),
+            ("inline_split_keyword_does_not_merge", "Closes `something` #340"),
+            ("indented_4_spaces_standalone", "    Closes #340"),
+            ("indented_4_spaces_after_blank", "Example:\n\n    Closes #340\n"),
+            ("indented_4_spaces_after_prose", "Example:\n    Closes #340\n"),
+            ("indented_leading_tab", "\tCloses #340"),
+            ("indented_bullet_outside_list", "Example:\n\n    - Closes #340\n"),
+            ("list_item_tilde_fence", "- ~~~\n  Closes #340\n  ~~~\n"),
+            ("list_item_blockquote", "- > Closes #340\n"),
+            ("blockquote_nested", "   > Closes #340"),
+        )
+        for label, bad_body in rejected_bodies:
+            for hint in (None, 555):
+                pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                    [_xref(repo_name, 555, "docs: example syntax", bad_body)],
+                    issue_number=340,
+                    issue_repo=repo_name,
+                    expected_pr_repo=repo_name,
+                    hint_pr_number=hint,
+                    owner_login="laqieer",
+                )
+                self.assertIsNone(pr_num, (label, hint))
+                self.assertIsNone(rel, (label, hint))
+                self.assertIsNotNone(err, (label, hint))
+
+        # Inline code span in PR title MUST also be stripped!
+        title_pr, title_rel, title_err = self.verifier._select_dependent_issue_pr(
+            [_xref(repo_name, 555, "docs: document `Closes #340` example", "No real closing keyword.")],
+            issue_number=340,
+            issue_repo=repo_name,
+            expected_pr_repo=repo_name,
+            hint_pr_number=None,
+            owner_login="laqieer",
+        )
+        self.assertIsNone(title_pr)
+        self.assertIsNone(title_rel)
+        self.assertIsNotNone(title_err)
+
+        # Owner Design closing comment inside tilde fence, inline code, or 4-space indent MUST also be rejected!
+        for label, bad_comment in (
+            ("design_tilde_fence", f"~~~\nCompleted and merged in {design_repo}#9.\n~~~"),
+            ("design_inline_code", f"Example: `Completed and merged in {design_repo}#9.`"),
+            ("design_indented_4_spaces", f"    Completed and merged in {design_repo}#9."),
+        ):
+            d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
+                [
+                    _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
+                    {"event": "commented", "user": {"login": "laqieer"}, "body": bad_comment},
+                ],
+                issue_number=317,
+                issue_repo=repo_name,
+                expected_pr_repo=design_repo,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(d_pr, label)
+            self.assertIsNone(d_rel, label)
+            self.assertIsNotNone(d_err, label)
+
+        # 18b. Positive controls: real top-level `Closes #340.` (alone or alongside stripped
+        # code/quote examples, and in real bullet / nested bullet lists) MUST PASS!
+        for label, good_body in (
+            ("top_level_simple", "Closes #340."),
+            (
+                "top_level_with_code_and_quotes",
+                "> Quoted example\n\n~~~text\nFixes #999\n~~~\n\nSee `README.md`.\n\nCloses #340.\n",
+            ),
+            ("bullet_list", "- Deliver M12 RC package\n- Closes #340.\n"),
+            ("nested_bullet_list", "- Delivery summary\n    - Closes #340.\n"),
+        ):
+            self.assertEqual(
+                self.verifier._select_dependent_issue_pr(
+                    [_xref(repo_name, 554, "feat(grado): M12", good_body)],
+                    issue_number=340,
+                    issue_repo=repo_name,
+                    expected_pr_repo=repo_name,
+                    hint_pr_number=None,
+                    owner_login="laqieer",
+                ),
+                (554, "pr_closing_keyword", None),
+                label,
+            )
+
+        # 18c. End-to-end live-body recheck in _observe_dependent_issues: even if the timeline
+        # snapshot showed plain `Closes #340.`, if the live PR body returned by repos/.../pulls/554
+        # wraps `Closes #340` in `~~~`, ```` ``` ````, inline backticks, or 4-space indentation,
+        # _observe_dependent_issues MUST reject it!
+        with tempfile.TemporaryDirectory(prefix="grado-m13-md-live-", dir=self.build_dir) as td_str:
+            root = pathlib.Path(td_str).resolve() / "repo"
+            root.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+
+            def _git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git("init", "-q", "-b", "master")
+            _git("config", "user.email", "m13-md@example.invalid")
+            _git("config", "user.name", "M13 MD")
+            _git("config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-qm", "master")
+            master_sha = _git("rev-parse", "HEAD")
+            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            repo_obj = wc.Repository(root, [root])
+
+            for label, live_pr_body in (
+                ("live_tilde_fence", "~~~\nCloses #340\n~~~"),
+                ("live_backtick_fence", "```\nCloses #340\n```"),
+                ("live_inline_backtick", "Example: `Closes #340` and ``Closes #340``"),
+                ("live_indented_4_spaces", "    Closes #340"),
+            ):
+                class _LiveRecheckGitHub(wc.GitHub):
+                    def __init__(self, r: pathlib.Path, bad_live: str):
+                        super().__init__(r)
+                        self._bad_live = bad_live
+
+                    def graphql(self, _query: str, _variables: dict):
+                        return {
+                            "data": {
+                                "repository": {
+                                    "issue": {"closedByPullRequestsReferences": {"nodes": []}}
+                                }
+                            }
+                        }
+
+                    def request(self, endpoint: str):
+                        path, _, _ = endpoint.partition("?")
+                        if path == f"repos/{repo_name}/actions/runs":
+                            return {
+                                "total_count": 1,
+                                "workflow_runs": [
+                                    {
+                                        "id": 7001, "run_number": 1, "run_attempt": 1,
+                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
+                                        "head_sha": master_sha, "status": "completed", "conclusion": "success",
+                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
+                                        "repository": {"full_name": repo_name},
+                                    }
+                                ],
+                            }
+                        d_prefix = f"repos/{design_repo}/pulls/"
+                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                            pnum = int(path.removeprefix(d_prefix))
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
+                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                                "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        i_prefix = f"repos/{repo_name}/pulls/"
+                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                            pnum = int(path.removeprefix(i_prefix))
+                            pr_body = self._bad_live if pnum == 1340 else f"Closes #{pnum - 1000}."
+                            return {
+                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
+                                "title": f"PR #{pnum}", "body": pr_body,
+                                "merge_commit_sha": master_sha, "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                        prefix = f"repos/{repo_name}/issues/"
+                        if path.startswith(prefix) and path.endswith("/timeline"):
+                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                                d_pr = num - 314
+                                return [
+                                    {
+                                        "event": "commented", "user": {"login": "laqieer"},
+                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
+                                    }
+                                ]
+                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
+                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
+                    repo_obj, _LiveRecheckGitHub(root, live_pr_body), master_sha
+                )
+                self.assertEqual(dep_errs, [], label)
+                self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
+                self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
 
 
 if __name__ == "__main__":
