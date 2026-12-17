@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import shutil
 import struct
+import subprocess
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -673,22 +675,215 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pb_live["flags"]["final_sealed"], 1)
         self.assertEqual(pb_live["flags"]["direction_onehot"], 0x8)
 
-        # Stage 4c: TRUE ZERO-CHEAT legal GBA-keypad gameplay campaign (Finding 4)
-        s4_legal = res["stage4_legal_gameplay_campaign"]
-        self.assertEqual(s4_legal["run_kind"], "legal_gameplay_campaign")
-        self.assertFalse(s4_legal["ram_assisted_transition_smoke"])
-        self.assertEqual(s4_legal["ram_mutations"], 0)
-        self.assertEqual(s4_legal["chapter_index_overwrites"], 0)
-        self.assertTrue(s4_legal["options_set_via_keypad"])
-        self.assertGreaterEqual(s4_legal["chapters_cleared"], 17)
-        self.assertGreaterEqual(s4_legal["cold_sram_reloads"], 17)
-        self.assertTrue(s4_legal["sram_continuity_verified"])
+        # Stage 4c: TRUE ZERO-CHEAT legal GBA-keypad gameplay campaigns — BOTH 22-ch full AND 20-ch main!
+        self.assertTrue(res["legal_playable_alpha_verified"])
+        self.assertEqual(res["remaining_alpha_criteria"], [])
+
+        s4_legal = res["stage4_legal_gameplay_campaigns"]
+
+        lf = s4_legal["legal_full_22ch"]
+        self.assertEqual(lf["run_kind"], "legal_gameplay_campaign")
+        self.assertEqual(lf["mode"], "legal_full")
+        self.assertFalse(lf["ram_assisted_transition_smoke"])
+        self.assertEqual(lf["ram_mutations"], 0)
+        self.assertEqual(lf["chapter_index_overwrites"], 0)
+        self.assertTrue(lf["options_set_via_keypad"])
+        self.assertTrue(lf["legal_playable_alpha_verified"])
+        self.assertTrue(lf["sequence_matches_mode"])
+        self.assertEqual(lf["stop_reason"], "completed")
+        self.assertEqual(lf["failed_chapter"], -1)
+        self.assertEqual(lf["chapters_cleared"], 22)
+        self.assertEqual(lf["chapter_sequence"], list(range(22)))
+        self.assertEqual(lf["cold_sram_reloads"], 21)
+        self.assertTrue(lf["sram_continuity_verified"])
+        self.assertTrue(lf["mnc4_complete"])
+        self.assertTrue(lf["credits_seen"])
+        self.assertTrue(lf["character_endings_active"])
+        self.assertGreaterEqual(lf["ending_entry_index"], 44)
+        self.assertLessEqual(lf["ending_entry_index"], 69)
+        self.assertEqual(lf["flags"]["ch05x_open"], 1)
+        self.assertEqual(lf["flags"]["ch05x_clear"], 1)
+        self.assertEqual(lf["flags"]["ch18x_open"], 1)
+        self.assertEqual(lf["flags"]["ch18x_clear"], 1)
+        self.assertEqual(lf["flags"]["final_sealed"], 1)
+        self.assertEqual(lf["flags"]["direction_onehot"], 0x1)
+
+        lm = s4_legal["legal_main_20ch"]
+        self.assertEqual(lm["run_kind"], "legal_gameplay_campaign")
+        self.assertEqual(lm["mode"], "legal_main")
+        self.assertFalse(lm["ram_assisted_transition_smoke"])
+        self.assertEqual(lm["ram_mutations"], 0)
+        self.assertEqual(lm["chapter_index_overwrites"], 0)
+        self.assertTrue(lm["options_set_via_keypad"])
+        self.assertTrue(lm["legal_playable_alpha_verified"])
+        self.assertTrue(lm["sequence_matches_mode"])
+        self.assertEqual(lm["stop_reason"], "completed")
+        self.assertEqual(lm["failed_chapter"], -1)
+        self.assertEqual(lm["chapters_cleared"], 20)
         self.assertEqual(
-            res["legal_playable_alpha_verified"],
-            s4_legal["legal_playable_alpha_verified"],
+            lm["chapter_sequence"],
+            [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21],
         )
-        if not res["legal_playable_alpha_verified"]:
-            self.assertTrue(len(res["remaining_alpha_criteria"]) >= 1)
+        self.assertEqual(lm["cold_sram_reloads"], 19)
+        self.assertTrue(lm["sram_continuity_verified"])
+        self.assertTrue(lm["mnc4_complete"])
+        self.assertTrue(lm["credits_seen"])
+        self.assertTrue(lm["character_endings_active"])
+        self.assertGreaterEqual(lm["ending_entry_index"], 44)
+        self.assertLessEqual(lm["ending_entry_index"], 69)
+        self.assertEqual(lm["flags"]["ch05x_open"], 0)
+        self.assertEqual(lm["flags"]["ch05x_clear"], 0)
+        self.assertEqual(lm["flags"]["ch18x_open"], 0)
+        self.assertEqual(lm["flags"]["ch18x_clear"], 0)
+        self.assertEqual(lm["flags"]["final_sealed"], 1)
+        self.assertEqual(lm["flags"]["direction_onehot"], 0x8)
+
+    def test_m10_negative_control_incomplete_or_wrong_mode_legal_campaign_rejected(self) -> None:
+        """Findings 4957729774 & 4957729817 negative controls:
+          1. A partial defeated run (e.g. 17 chapters ending in game_over_lord_defeated)
+             MUST fail M10 legal qualification.
+          2. A 20-chapter main-only sequence passed as legal_full (even with
+             legal_playable_alpha_verified spoofed True) MUST fail M10 qualification.
+          3. A 22-chapter full sequence passed as legal_main, or non-zero ram_mutations,
+             MUST fail M10 qualification.
+          4. Executing the live C driver binary in --mode legal_full with --max-chapters 1
+             MUST exit non-zero and emit legal_playable_alpha_verified=false and
+             sequence_matches_mode=false with ram_mutations=0."""
+        base = 0x089A065C
+        valid_solo_ptr = f"0x{base + 44 * 8:08x}"
+
+        def _make_rec(seq: list[int], mode: str, flags: dict[str, int]) -> dict[str, object]:
+            return {
+                "run_kind": "legal_gameplay_campaign",
+                "mode": mode,
+                "ram_assisted_transition_smoke": False,
+                "ram_mutations": 0,
+                "chapter_index_overwrites": 0,
+                "options_set_via_keypad": True,
+                "chapters_cleared": len(seq),
+                "chapter_sequence": list(seq),
+                "sequence_matches_mode": True,
+                "cold_sram_reloads": max(0, len(seq) - 1),
+                "sram_continuity_verified": True,
+                "mnc4_complete": True,
+                "credits_seen": True,
+                "character_endings_active": True,
+                "ending_entry_ptr": valid_solo_ptr,
+                "flags": dict(flags),
+                "legal_playable_alpha_verified": True,
+                "stop_reason": "completed",
+                "failed_chapter": -1,
+                "chapters": [
+                    {
+                        "chapter_index": ch,
+                        "cold_reloaded": (i >= 1),
+                        "sram_state_verified": (i >= 1),
+                        "verified_blue_units": (5 if i >= 1 else 0),
+                    }
+                    for i, ch in enumerate(seq)
+                ],
+            }
+
+        seq_full = self.verifier.EXPECTED_CONTINUOUS_PATH_A_SEQ
+        seq_main = self.verifier.EXPECTED_CONTINUOUS_PATH_B_SEQ
+        flags_full = self.verifier.EXPECTED_LEGAL_PATH_A_FLAGS
+        flags_main = self.verifier.EXPECTED_LEGAL_PATH_B_FLAGS
+
+        # (a) Partial 17-chapter run ending in game_over_lord_defeated MUST fail.
+        partial_17 = _make_rec(seq_main[:17], "legal_main", {**flags_main, "final_sealed": 0})
+        partial_17["legal_playable_alpha_verified"] = False
+        partial_17["sequence_matches_mode"] = False
+        partial_17["mnc4_complete"] = False
+        partial_17["credits_seen"] = False
+        partial_17["character_endings_active"] = False
+        partial_17["ending_entry_ptr"] = "0x00000000"
+        partial_17["stop_reason"] = "game_over_lord_defeated"
+        partial_17["failed_chapter"] = 18
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "incomplete legal campaign"):
+            self.verifier.validate_legal_gameplay_campaign_record(
+                partial_17,
+                expected_mode="legal_main",
+                expected_seq=seq_main,
+                expected_flags=flags_main,
+                char_endings_table_addr=base,
+            )
+
+        # (b) 20-chapter main-only sequence submitted as legal_full (even with spoofed True!) MUST fail.
+        main_as_full = _make_rec(seq_main, "legal_full", flags_full)
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "chapter sequence mismatch"):
+            self.verifier.validate_legal_gameplay_campaign_record(
+                main_as_full,
+                expected_mode="legal_full",
+                expected_seq=seq_full,
+                expected_flags=flags_full,
+                char_endings_table_addr=base,
+            )
+
+        # (c) 22-chapter sequence submitted as legal_main MUST fail.
+        full_as_main = _make_rec(seq_full, "legal_main", flags_main)
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "chapter sequence mismatch"):
+            self.verifier.validate_legal_gameplay_campaign_record(
+                full_as_main,
+                expected_mode="legal_main",
+                expected_seq=seq_main,
+                expected_flags=flags_main,
+                char_endings_table_addr=base,
+            )
+
+        # (d) Non-zero ram_mutations MUST fail.
+        cheated = _make_rec(seq_full, "legal_full", flags_full)
+        cheated["ram_mutations"] = 1
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "ram_mutations=1 != 0"):
+            self.verifier.validate_legal_gameplay_campaign_record(
+                cheated,
+                expected_mode="legal_full",
+                expected_seq=seq_full,
+                expected_flags=flags_full,
+                char_endings_table_addr=base,
+            )
+
+        # (e) Live C driver binary negative control: truncated --mode legal_full --max-chapters 1
+        #     MUST exit non-zero, keep ram_mutations == 0, and fail validation.
+        rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        elf_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        if rom_path.is_file() and elf_path.is_file():
+            with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-legal-neg-") as td_str:
+                td = pathlib.Path(td_str)
+                drv, syms, blank, ce_tbl = self.verifier._compile_m10_driver_and_syms(
+                    td, elf_path, repo_root=REPO_ROOT
+                )
+                cp = subprocess.run(
+                    [
+                        str(drv),
+                        "--rom", str(rom_path),
+                        "--mode", "legal_full",
+                        "--difficulty", "easy",
+                        "--max-chapters", "1",
+                        "--max-wall-sec", "60",
+                        "--sram-in", str(blank),
+                        "--sram-work", str(td / "work.sav"),
+                        "--syms", str(syms),
+                    ],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    check=False,
+                )
+                self.assertNotEqual(cp.returncode, 0)
+                rec = json.loads(cp.stdout.strip())
+                self.assertEqual(rec["ram_mutations"], 0)
+                self.assertFalse(rec["legal_playable_alpha_verified"])
+                self.assertFalse(rec["sequence_matches_mode"])
+                self.assertEqual(rec["chapters_cleared"], 1)
+                with self.assertRaisesRegex(self.verifier.M10VerificationError, "incomplete legal campaign"):
+                    self.verifier.validate_legal_gameplay_campaign_record(
+                        rec,
+                        expected_mode="legal_full",
+                        expected_seq=seq_full,
+                        expected_flags=flags_full,
+                        char_endings_table_addr=ce_tbl,
+                    )
 
 
 if __name__ == "__main__":

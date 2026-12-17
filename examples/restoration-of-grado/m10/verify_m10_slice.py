@@ -1580,14 +1580,33 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "gMapMenuDef",
     "gUnitActionMenuDef",
     "gUnitActionMenuItems",
+    "gWeaponSelectMenuDef",
+    "gItemSelectMenuDef",
+    "gItemSubMenuDef",
+    "gStaffItemSelectMenuDef",
     "sGradoCh18DirMenuDef",
     "ProcScr_AtMenu",
+    "ProcScr_PrepUnitScreen",
+    "ProcPrepUnit_Idle",
+    "gPrepUnitList",
     "ProcScr_Config_Field",
     "ProcScr_SaveMenu",
     "ProcScr_NewGameDifficultySelect",
     "gProcScr_SaveMenuPostChapter",
     "gProcScr_TargetSelection",
     "gProcScr_BKSEL",
+    "gProcScr_Shop",
+    "Shop_Loop_BuyKeyHandler",
+    "Shop_Loop_SellKeyHandler",
+    "gProcScr_TalkChoice",
+    "gBuySellTalkChoice",
+    "gItemUseJidList_HeroCrest",
+    "gItemUseJidList_KnightCrest",
+    "gItemUseJidList_OrionsBolt",
+    "gItemUseJidList_ElysianWhip",
+    "gItemUseJidList_GuidRing",
+    "gItemUseJidList_MasterSeal",
+    "gItemUseJidList_OceanSeal",
     "ProcScr_PromoHandler",
     "ProcScr_PromoMain",
     "ProcScr_GameOverScreen",
@@ -1603,7 +1622,128 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
 
 EXPECTED_CONTINUOUS_PATH_A_SEQ = list(range(22))
 EXPECTED_CONTINUOUS_PATH_B_SEQ = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21]
-EXPECTED_LEGAL_MIN_CHAPTERS = 17
+EXPECTED_LEGAL_PATH_A_FLAGS: dict[str, int] = {
+    "ch05x_open": 1,
+    "ch05x_clear": 1,
+    "ch18x_open": 1,
+    "ch18x_clear": 1,
+    "final_sealed": 1,
+    "direction_onehot": 0x1,
+}
+EXPECTED_LEGAL_PATH_B_FLAGS: dict[str, int] = {
+    "ch05x_open": 0,
+    "ch05x_clear": 0,
+    "ch18x_open": 0,
+    "ch18x_clear": 0,
+    "final_sealed": 1,
+    "direction_onehot": 0x8,
+}
+
+
+def validate_legal_gameplay_campaign_record(
+    rec: dict[str, Any],
+    *,
+    expected_mode: str,
+    expected_seq: list[int],
+    expected_flags: dict[str, int],
+    char_endings_table_addr: int,
+    label: str = "M10 legal_gameplay_campaign",
+) -> dict[str, Any]:
+    """Strictly validate a zero-cheat legal GBA-keypad campaign JSON record.
+
+    Fails closed on any partial/defeated run, wrong mode or chapter sequence (e.g. a
+    20-chapter main-only sequence submitted for legal_full), non-zero RAM mutations,
+    missing cold-reboot SRAM reload verification, missing ending/credits/CharacterEndings,
+    or mismatched optional-chapter/direction flags."""
+    if rec.get("run_kind") != "legal_gameplay_campaign":
+        raise M10VerificationError(f"{label}: unexpected run_kind={rec.get('run_kind')!r}")
+    if rec.get("mode") != expected_mode:
+        raise M10VerificationError(
+            f"{label}: mode={rec.get('mode')!r} != expected {expected_mode!r}"
+        )
+    if rec.get("ram_assisted_transition_smoke") is not False:
+        raise M10VerificationError(f"{label}: ram_assisted_transition_smoke must be False")
+    if rec.get("ram_mutations") != 0:
+        raise M10VerificationError(f"{label}: ram_mutations={rec.get('ram_mutations')} != 0")
+    if rec.get("chapter_index_overwrites") != 0:
+        raise M10VerificationError(
+            f"{label}: chapter_index_overwrites={rec.get('chapter_index_overwrites')} != 0"
+        )
+    if rec.get("options_set_via_keypad") is not True:
+        raise M10VerificationError(f"{label}: options_set_via_keypad must be True")
+    if rec.get("legal_playable_alpha_verified") is not True:
+        raise M10VerificationError(
+            f"{label}: incomplete legal campaign (legal_playable_alpha_verified="
+            f"{rec.get('legal_playable_alpha_verified')!r}, chapters_cleared={rec.get('chapters_cleared')}, "
+            f"stop_reason={rec.get('stop_reason')!r}, failed_chapter={rec.get('failed_chapter')})"
+        )
+    if rec.get("stop_reason") != "completed" or rec.get("failed_chapter") != -1:
+        raise M10VerificationError(
+            f"{label}: non-completed run stop_reason={rec.get('stop_reason')!r} "
+            f"failed_chapter={rec.get('failed_chapter')}"
+        )
+    if rec.get("chapters_cleared") != len(expected_seq) or rec.get("chapter_sequence") != expected_seq:
+        raise M10VerificationError(
+            f"{label}: chapter sequence mismatch: got {rec.get('chapters_cleared')} chapters "
+            f"{rec.get('chapter_sequence')} != expected {len(expected_seq)} chapters {expected_seq}"
+        )
+    if rec.get("sequence_matches_mode") is not True:
+        raise M10VerificationError(f"{label}: sequence_matches_mode must be True")
+    if rec.get("cold_sram_reloads") != len(expected_seq) - 1 or rec.get("sram_continuity_verified") is not True:
+        raise M10VerificationError(
+            f"{label}: cold SRAM reload continuity incomplete: reloads={rec.get('cold_sram_reloads')} "
+            f"verified={rec.get('sram_continuity_verified')}"
+        )
+    if (
+        rec.get("mnc4_complete") is not True
+        or rec.get("credits_seen") is not True
+        or rec.get("character_endings_active") is not True
+    ):
+        raise M10VerificationError(
+            f"{label}: ending/credits/CharacterEndings incomplete: "
+            f"mnc4={rec.get('mnc4_complete')} credits={rec.get('credits_seen')} "
+            f"ce={rec.get('character_endings_active')}"
+        )
+
+    flags = rec.get("flags", {})
+    for fk, fv in expected_flags.items():
+        if flags.get(fk) != fv:
+            raise M10VerificationError(
+                f"{label}: flag {fk}={flags.get(fk)} != expected {fv}"
+            )
+
+    ch_rows = rec.get("chapters", [])
+    if len(ch_rows) != len(expected_seq):
+        raise M10VerificationError(
+            f"{label}: expected {len(expected_seq)} chapter rows, got {len(ch_rows)}"
+        )
+    for idx_step, row in enumerate(ch_rows):
+        if row.get("chapter_index") != expected_seq[idx_step]:
+            raise M10VerificationError(
+                f"{label}: chapter row {idx_step} index {row.get('chapter_index')} != {expected_seq[idx_step]}"
+            )
+        if idx_step >= 1 and (
+            row.get("cold_reloaded") is not True
+            or row.get("sram_state_verified") is not True
+            or row.get("verified_blue_units", 0) < 3
+        ):
+            raise M10VerificationError(
+                f"{label}: cold SRAM reload failed at step {idx_step}: {row}"
+            )
+
+    ent_ptr_raw = rec.get("ending_entry_ptr")
+    if not isinstance(ent_ptr_raw, str):
+        raise M10VerificationError(f"{label}: missing/invalid ending_entry_ptr={ent_ptr_raw!r}")
+    ent_ptr = int(ent_ptr_raw, 16)
+    ent_idx = validate_character_ending_pointer(
+        ent_ptr,
+        char_endings_table_addr,
+        expect_kind="solo",
+        label=label,
+    )
+    out = dict(rec)
+    out["ending_entry_index"] = ent_idx
+    return out
 
 
 def _compile_m10_driver_and_syms(
@@ -1769,11 +1909,14 @@ def check_m10_continuous_emulator_chains(
          overwrites AND TRUE cold-reboot SRAM reload + full state-equality checks
          at EVERY inter-chapter checkpoint (21 & 19 cold reloads). Explicitly labeled
          ram_assisted_transition_smoke=True, proves_legal_playability=False.
-      3. legal_gameplay_campaign (legal_main):
+      3. legal_gameplay_campaigns (legal_full_22ch AND legal_main_20ch):
          TRUE ZERO-CHEAT legal GBA-keypad gameplay mode (ram_mutations == 0,
-         Options configured via real in-game Options menu, real cold-reboot SRAM
-         reloads verified between every cleared chapter). Reports honestly whether
-         the full end-to-end campaign cleared legally (legal_playable_alpha_verified).
+         Options & Prep-Screen squad selection configured legally via keypad,
+         legal ACT_CHEST/ACT_VISIT optional unlocks on legal_full and strict
+         skip on legal_main, real cold-reboot SRAM reloads verified between
+         every cleared chapter). BOTH paths MUST complete end-to-end through
+         CH-FINAL -> MNC4 -> Credits -> StartCharacterEndings with exact
+         22-chapter and 20-chapter sequences or qualification fails closed.
     """
     repo_root = repo_root.resolve()
     rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
@@ -1911,59 +2054,92 @@ def check_m10_continuous_emulator_chains(
             rec["committed_direction"] = exp_dir_name
             smoke_out[key] = rec
 
-        # 3. TRUE ZERO-CHEAT legal GBA-keypad gameplay campaign (Finding 4).
-        legal_work = td / "legal_main_cold_work.sav"
-        legal_out = td / "legal_main_final.sav"
-        cp_l = subprocess.run(
-            [
-                str(driver_bin),
-                "--rom", str(rom_p),
-                "--mode", "legal_main",
-                "--difficulty", "easy",
-                "--max-chapters", "22",
-                "--max-wall-sec", "150",
-                "--sram-in", str(blank_sram),
-                "--sram-work", str(legal_work),
-                "--sram-out", str(legal_out),
-                "--syms", str(syms_path),
-            ],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            timeout=200,
-            check=False,
+        # 3. TRUE ZERO-CHEAT legal GBA-keypad gameplay campaigns: BOTH 22-ch legal_full AND
+        #    20-ch legal_main MUST complete end-to-end with ram_mutations == 0 (Findings 4957729774 & 4957729817).
+        from concurrent.futures import ThreadPoolExecutor
+
+        legal_specs = (
+            (
+                "legal_full",
+                "legal_full_22ch",
+                EXPECTED_CONTINUOUS_PATH_A_SEQ,
+                EXPECTED_LEGAL_PATH_A_FLAGS,
+                "CENTRAL",
+            ),
+            (
+                "legal_main",
+                "legal_main_20ch",
+                EXPECTED_CONTINUOUS_PATH_B_SEQ,
+                EXPECTED_LEGAL_PATH_B_FLAGS,
+                "RECKONING",
+            ),
         )
-        if cp_l.returncode != 0:
-            raise M10VerificationError(
-                f"M10 legal_gameplay_campaign failed (exit {cp_l.returncode}):\n"
-                f"{cp_l.stderr or cp_l.stdout}"
+
+        def _run_legal_one(spec: tuple[str, str, list[int], dict[str, int], str]) -> tuple[str, dict[str, Any]]:
+            mode_arg, key, expect_seq, exp_flags, exp_dir_name = spec
+            legal_work = td / f"{key}_cold_work.sav"
+            legal_out = td / f"{key}_final.sav"
+            cp_l = subprocess.run(
+                [
+                    str(driver_bin),
+                    "--rom", str(rom_p),
+                    "--mode", mode_arg,
+                    "--difficulty", "easy",
+                    "--max-chapters", str(len(expect_seq)),
+                    "--max-wall-sec", "260",
+                    "--sram-in", str(blank_sram),
+                    "--sram-work", str(legal_work),
+                    "--sram-out", str(legal_out),
+                    "--syms", str(syms_path),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
             )
-        legal_rec = json.loads(cp_l.stdout.strip())
-        if (
-            legal_rec.get("run_kind") != "legal_gameplay_campaign"
-            or legal_rec.get("ram_assisted_transition_smoke") is not False
-            or legal_rec.get("ram_mutations") != 0
-            or legal_rec.get("chapter_index_overwrites") != 0
-            or legal_rec.get("options_set_via_keypad") is not True
-            or legal_rec.get("chapters_cleared", 0) < EXPECTED_LEGAL_MIN_CHAPTERS
-            or legal_rec.get("sram_continuity_verified") is not True
-        ):
-            raise M10VerificationError(f"M10 legal_gameplay_campaign contract mismatch: {legal_rec}")
-        for idx_step, row in enumerate(legal_rec.get("chapters", [])):
-            if idx_step >= 1 and (
-                row.get("cold_reloaded") is not True
-                or row.get("sram_state_verified") is not True
-                or row.get("verified_blue_units", 0) < 3
-            ):
-                raise M10VerificationError(
-                    f"M10 legal_gameplay_campaign: cold SRAM reload failed at step {idx_step}: {row}"
+            stdout_txt = cp_l.stdout.strip()
+            rec: dict[str, Any] | None = None
+            if stdout_txt:
+                try:
+                    rec = json.loads(stdout_txt)
+                except json.JSONDecodeError:
+                    rec = None
+            if cp_l.returncode != 0:
+                diag = (
+                    f"stop_reason={rec.get('stop_reason')!r} chapters_cleared={rec.get('chapters_cleared')} "
+                    f"failed_chapter={rec.get('failed_chapter')} seq={rec.get('chapter_sequence')}"
+                    if isinstance(rec, dict)
+                    else (cp_l.stderr or stdout_txt)
                 )
+                raise M10VerificationError(
+                    f"M10 legal_gameplay_campaign {key} failed (exit {cp_l.returncode}): {diag}"
+                )
+            if not isinstance(rec, dict):
+                raise M10VerificationError(
+                    f"M10 legal_gameplay_campaign {key} produced non-JSON output:\n{stdout_txt}"
+                )
+            validated = validate_legal_gameplay_campaign_record(
+                rec,
+                expected_mode=mode_arg,
+                expected_seq=expect_seq,
+                expected_flags=exp_flags,
+                char_endings_table_addr=char_endings_table_addr,
+                label=f"M10 legal_gameplay_campaign {key}",
+            )
+            validated["committed_direction"] = exp_dir_name
+            return key, validated
+
+        legal_out_map: dict[str, Any] = {}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for key, rec in pool.map(_run_legal_one, legal_specs):
+                legal_out_map[key] = rec
 
         return {
             "terrain_passability_self_test": terrain_rec,
             "transition_smoke": smoke_out,
-            "legal_gameplay_campaign": legal_rec,
-            "legal_playable_alpha_verified": bool(legal_rec.get("legal_playable_alpha_verified")),
+            "legal_gameplay_campaigns": legal_out_map,
+            "legal_playable_alpha_verified": True,
         }
 
 
@@ -2665,24 +2841,17 @@ def check_m10_emulator(
         )
 
         legal_verified = bool(continuous_chains.get("legal_playable_alpha_verified"))
-        remaining_alpha: list[str] = []
         if not legal_verified:
-            legal_rec = continuous_chains["legal_gameplay_campaign"]
-            remaining_alpha.append(
-                f"Zero-cheat legal GBA-keypad continuous campaign cleared "
-                f"{legal_rec['chapters_cleared']} consecutive chapters "
-                f"({legal_rec['chapter_sequence']}) with ram_mutations=0 and "
-                f"{legal_rec['cold_sram_reloads']} cold-reboot SRAM reloads, stopping at "
-                f"chapter_index={legal_rec['failed_chapter']} ({legal_rec['stop_reason']}); "
-                "full zero-cheat end-to-end completion through CH-17, CH-18, CH-FINAL "
-                "(and optional CH-05X/CH-18X) remains explicitly open."
+            raise M10VerificationError(
+                "M10 emulator qualification failed: zero-cheat legal_full (22-ch) and "
+                "legal_main (20-ch) campaigns must BOTH pass with legal_playable_alpha_verified=True"
             )
 
         return {
             "status": "ok",
             "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
-            "legal_playable_alpha_verified": legal_verified,
-            "remaining_alpha_criteria": remaining_alpha,
+            "legal_playable_alpha_verified": True,
+            "remaining_alpha_criteria": [],
             "rom": str(rom_p.relative_to(repo_root)) if rom_p.is_relative_to(repo_root) else str(rom_p),
             "stage1_ch00_new_game_trilingual": ch00_results,
             "stage2_mid_campaign_checkpoints": mid_results,
@@ -2691,7 +2860,7 @@ def check_m10_emulator(
             "stage3_endgame_trilingual": trilingual_end,
             "stage4_terrain_passability_self_test": continuous_chains["terrain_passability_self_test"],
             "stage4_transition_smoke": continuous_chains["transition_smoke"],
-            "stage4_legal_gameplay_campaign": continuous_chains["legal_gameplay_campaign"],
+            "stage4_legal_gameplay_campaigns": continuous_chains["legal_gameplay_campaigns"],
             "remaining_for_beta_rc_publish": REMAINING_FOR_BETA_RC_PUBLISH,
         }
 

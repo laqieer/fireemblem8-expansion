@@ -97,25 +97,58 @@
 #define IA_WEAPON                (1u << 0)
 #define IA_MAGIC                 (1u << 1)
 #define IA_STAFF                 (1u << 2)
+#define IA_BRAVE                 (1u << 5)
 #define IA_MAGICDAMAGE           (1u << 6)
 #define IA_UNUSABLE              (1u << 16)
+#define IA_NEGATE_DEFENSE        (1u << 17)
 
+#define ITEM_SWORD_IRON          0x01u
+#define ITEM_SWORD_SILVER        0x04u
+#define ITEM_LANCE_IRON          0x14u
+#define ITEM_LANCE_SILVER        0x17u
+#define ITEM_LANCE_KILLER        0x1Au
+#define ITEM_AXE_IRON            0x1Fu
+#define ITEM_AXE_STEEL           0x20u
+#define ITEM_AXE_SILVER          0x21u
+#define ITEM_BOW_SILVER          0x2Fu
 #define ITEM_STAFF_HEAL          0x4Bu
 #define ITEM_STAFF_MEND          0x4Cu
 #define ITEM_STAFF_RECOVER       0x4Du
 #define ITEM_STAFF_PHYSIC        0x4Eu
+#define ITEM_HEROCREST           0x64u
+#define ITEM_KNIGHTCREST         0x65u
+#define ITEM_ORIONSBOLT          0x66u
+#define ITEM_ELYSIANWHIP         0x67u
+#define ITEM_GUIDINGRING         0x68u
 #define ITEM_CHESTKEY            0x69u
 #define ITEM_LOCKPICK            0x6Bu
 #define ITEM_VULNERARY           0x6Cu
 #define ITEM_ELIXIR              0x6Du
+#define ITEM_MASTERSEAL          0x88u
+#define ITEM_AXE_GARM            0x93u
+#define ITEM_OCEANSEAL           0x97u
 
+#define PID_REIN                 0x0Bu
+#define PID_NATASHA              0x0Du
+#define PID_CORMAG               0x0Eu
 #define PID_AMELIA               0x12u
+#define PID_SALEH                0x17u
+#define PID_LARACHEL             0x19u
+#define PID_DOZLA                0x1Au
+#define PID_DUESSEL              0x1Du
+#define PID_KNOLL                0x1Fu
+#define PID_TANA                 0x22u
 #define PID_BOSS_CH00            0x68u
 #define PID_BOSS_CH07            0x52u
 #define PID_BOSS_CH12            0x57u
 #define PID_BOSS_CHFINAL         0x6Cu
 #define PID_CH11_WAGON           0x9Cu
 #define PID_CH15_ENVOY           0xA5u
+#define PID_PHANTOM_VALTER       0x42u
+#define PID_PHANTOM_SELENA       0x44u
+#define PID_PHANTOM_CAELLACH     0x6Du
+#define PID_PHANTOM_RIEV         0x41u
+#define PID_PHANTOM_GLEN         0x69u
 
 #define ITEM_SPEAR_FULL          ((15u << 8) | 0x1Du)
 #define ITEM_SLANCE_FULL         ((20u << 8) | 0x16u)
@@ -167,14 +200,33 @@ struct Syms {
     uint32_t gMapMenuDef;
     uint32_t gUnitActionMenuDef;
     uint32_t gUnitActionMenuItems;
+    uint32_t gWeaponSelectMenuDef;
+    uint32_t gItemSelectMenuDef;
+    uint32_t gItemSubMenuDef;
+    uint32_t gStaffItemSelectMenuDef;
     uint32_t sGradoCh18DirMenuDef;
     uint32_t ProcScr_AtMenu;
+    uint32_t ProcScr_PrepUnitScreen;
+    uint32_t ProcPrepUnit_Idle;
+    uint32_t gPrepUnitList;
     uint32_t ProcScr_Config_Field;
     uint32_t ProcScr_SaveMenu;
     uint32_t ProcScr_NewGameDifficultySelect;
     uint32_t gProcScr_SaveMenuPostChapter;
     uint32_t gProcScr_TargetSelection;
     uint32_t gProcScr_BKSEL;
+    uint32_t gProcScr_Shop;
+    uint32_t Shop_Loop_BuyKeyHandler;
+    uint32_t Shop_Loop_SellKeyHandler;
+    uint32_t gProcScr_TalkChoice;
+    uint32_t gBuySellTalkChoice;
+    uint32_t gItemUseJidList_HeroCrest;
+    uint32_t gItemUseJidList_KnightCrest;
+    uint32_t gItemUseJidList_OrionsBolt;
+    uint32_t gItemUseJidList_ElysianWhip;
+    uint32_t gItemUseJidList_GuidRing;
+    uint32_t gItemUseJidList_MasterSeal;
+    uint32_t gItemUseJidList_OceanSeal;
     uint32_t ProcScr_PromoHandler;
     uint32_t ProcScr_PromoMain;
     uint32_t ProcScr_GameOverScreen;
@@ -288,14 +340,33 @@ static bool load_syms(const char * path)
         BIND_SYM(gMapMenuDef);
         BIND_SYM(gUnitActionMenuDef);
         BIND_SYM(gUnitActionMenuItems);
+        BIND_SYM(gWeaponSelectMenuDef);
+        BIND_SYM(gItemSelectMenuDef);
+        BIND_SYM(gItemSubMenuDef);
+        BIND_SYM(gStaffItemSelectMenuDef);
         BIND_SYM(sGradoCh18DirMenuDef);
         BIND_SYM(ProcScr_AtMenu);
+        BIND_SYM(ProcScr_PrepUnitScreen);
+        BIND_SYM(ProcPrepUnit_Idle);
+        BIND_SYM(gPrepUnitList);
         BIND_SYM(ProcScr_Config_Field);
         BIND_SYM(ProcScr_SaveMenu);
         BIND_SYM(ProcScr_NewGameDifficultySelect);
         BIND_SYM(gProcScr_SaveMenuPostChapter);
         BIND_SYM(gProcScr_TargetSelection);
         BIND_SYM(gProcScr_BKSEL);
+        BIND_SYM(gProcScr_Shop);
+        BIND_SYM(Shop_Loop_BuyKeyHandler);
+        BIND_SYM(Shop_Loop_SellKeyHandler);
+        BIND_SYM(gProcScr_TalkChoice);
+        BIND_SYM(gBuySellTalkChoice);
+        BIND_SYM(gItemUseJidList_HeroCrest);
+        BIND_SYM(gItemUseJidList_KnightCrest);
+        BIND_SYM(gItemUseJidList_OrionsBolt);
+        BIND_SYM(gItemUseJidList_ElysianWhip);
+        BIND_SYM(gItemUseJidList_GuidRing);
+        BIND_SYM(gItemUseJidList_MasterSeal);
+        BIND_SYM(gItemUseJidList_OceanSeal);
         BIND_SYM(ProcScr_PromoHandler);
         BIND_SYM(ProcScr_PromoMain);
         BIND_SYM(ProcScr_GameOverScreen);
@@ -394,6 +465,17 @@ static uint32_t find_unlocked_menu(struct mCore * core)
     return 0;
 }
 
+static uint32_t find_menu_by_def(struct mCore * core, uint32_t expected_menu_def)
+{
+    for (int i = 0; i < PROC_SLOTS; ++i) {
+        uint32_t p = gSym.sProcArray + (uint32_t)i * PROC_STRIDE;
+        if (rd32(core, p) == gSym.sProc_Menu && rd8(core, p + 0x28u) == 0
+            && rd32(core, p + 0x30u) == expected_menu_def)
+            return p;
+    }
+    return 0;
+}
+
 static void dump_active_procs(struct mCore * core)
 {
     fprintf(stderr, "Active procs at frame %" PRIu32 " (ch=%d faction=%u turn=%u):\n",
@@ -439,6 +521,7 @@ static bool is_player_phase_idle(struct mCore * core)
         || find_proc(core, gSym.ProcScr_Config_Field)
         || find_proc(core, gSym.gProcScr_TargetSelection)
         || find_proc(core, gSym.gProcScr_BKSEL)
+        || find_proc(core, gSym.gProcScr_Shop)
         || find_proc(core, gSym.ProcScr_PromoHandler)
         || find_proc(core, gSym.ProcScr_PromoMain)
         || find_proc(core, gSym.ProcScr_GameOverScreen)
@@ -884,7 +967,7 @@ static bool drive_through_post_chapter_save(struct mCore * core, enum DriverMode
         uint32_t p_menu = find_unlocked_menu(core);
         if (p_menu) {
             uint32_t def = rd32(core, p_menu + 0x30u);
-            if (def == gSym.sGradoCh18DirMenuDef && mode == MODE_SMOKE_PATH_B) {
+            if (def == gSym.sGradoCh18DirMenuDef && (mode == MODE_SMOKE_PATH_B || mode == MODE_LEGAL_MAIN)) {
                 if (rd8(core, p_menu + 0x61u) != 3) tap_key(core, KEY_DOWN, 2, 6);
                 else                                tap_key(core, KEY_A, 2, 10);
             } else {
@@ -1069,7 +1152,7 @@ static bool drive_to_player_phase_idle(struct mCore * core, enum DriverMode mode
         uint32_t p_menu = find_unlocked_menu(core);
         if (p_menu) {
             uint32_t def = rd32(core, p_menu + 0x30u);
-            if (def == gSym.sGradoCh18DirMenuDef && mode == MODE_SMOKE_PATH_B) {
+            if (def == gSym.sGradoCh18DirMenuDef && (mode == MODE_SMOKE_PATH_B || mode == MODE_LEGAL_MAIN)) {
                 uint8_t cur = rd8(core, p_menu + 0x61u);
                 if (cur != 3) tap_key(core, KEY_DOWN, 2, 6);
                 else          tap_key(core, KEY_A, 2, 10);
@@ -1093,6 +1176,80 @@ static bool drive_to_player_phase_idle(struct mCore * core, enum DriverMode mode
 
         uint32_t p_prep = find_proc(core, gSym.ProcScr_AtMenu);
         if (p_prep) {
+            int cur_ch = (int)(int8_t)rd8(core, gSym.gPlaySt + 0x0Eu);
+            if (gLegalMode && cur_ch >= 18 && gSym.ProcScr_PrepUnitScreen && gSym.gPrepUnitList) {
+                /* Legally open Prep Screen -> Pick Units (row 0) and deploy our strongest squad! */
+                if (rd8(core, p_prep + 0x28u) == 0) {
+                    tap_key(core, KEY_A, 2, 12);
+                    uint32_t pw = gFrame;
+                    uint32_t pu = 0;
+                    while (gFrame - pw < 180) {
+                        pu = find_proc(core, gSym.ProcScr_PrepUnitScreen);
+                        if (pu && rd8(core, pu + 0x28u) == 0
+                            && (rd32(core, pu + 0x0Cu) & ~1u) == (gSym.ProcPrepUnit_Idle & ~1u))
+                            break;
+                        step_frames(core, 0, 2);
+                    }
+                    if (pu && (rd32(core, pu + 0x0Cu) & ~1u) == (gSym.ProcPrepUnit_Idle & ~1u)) {
+                        int n = (int)rd32(core, gSym.gPrepUnitList + 0x100u);
+                        int max_dep = (int)rd8(core, pu + 0x2Au);
+                        if (n > 0 && n <= 64 && max_dep > 0 && n > max_dep) {
+                            int score[64];
+                            bool want[64];
+                            memset(want, 0, sizeof(want));
+                            int picked = 0;
+                            for (int i = 0; i < n; ++i) {
+                                uint32_t u = rd32(core, gSym.gPrepUnitList + (uint32_t)i * 4u);
+                                if (!u || !rd32(core, u)) { score[i] = -9999; continue; }
+                                uint8_t pid = rd8(core, rd32(core, u) + 4u);
+                                if (pid == PID_AMELIA) { want[i] = true; ++picked; score[i] = 999999; continue; }
+                                uint32_t pc = rd32(core, u + 4u);
+                                bool prom = pc && ((rd32(core, pc + 0x28u) & (1u << 8)) != 0);
+                                score[i] = (int)rd8(core, u + 0x12u) * 3 + (int)rd8(core, u + 0x17u) * 4
+                                         + (int)rd8(core, u + 0x14u) * 2 + (prom ? 120 : 0)
+                                         + (pid == PID_LARACHEL || pid == PID_SALEH || pid == PID_TANA || pid == PID_DOZLA ? 80 : 0);
+                            }
+                            while (picked < max_dep) {
+                                int bi = -1;
+                                for (int i = 0; i < n; ++i)
+                                    if (!want[i] && (bi < 0 || score[i] > score[bi]))
+                                        bi = i;
+                                if (bi < 0) break;
+                                want[bi] = true;
+                                ++picked;
+                            }
+                            /* Pass 1: un-deploy unwanted units; Pass 2: deploy wanted units. */
+                            for (int pass = 0; pass < 2; ++pass) {
+                                for (int i = 0; i < n; ++i) {
+                                    uint32_t u = rd32(core, gSym.gPrepUnitList + (uint32_t)i * 4u);
+                                    if (!u || !rd32(core, u)) continue;
+                                    bool is_dep = ((rd32(core, u + 0x0Cu) & US_NOT_DEPLOYED) == 0);
+                                    bool toggle = (pass == 0) ? (is_dep && !want[i]) : (!is_dep && want[i]);
+                                    if (!toggle) continue;
+                                    for (int g = 0; g < 60; ++g) {
+                                        pu = find_proc(core, gSym.ProcScr_PrepUnitScreen);
+                                        if (!pu) break;
+                                        while (rd16(core, pu + 0x2Cu) != rd16(core, pu + 0x2Eu))
+                                            step_frames(core, 0, 1);
+                                        int cur = (int)rd16(core, pu + 0x2Eu);
+                                        if (cur == i) { tap_key(core, KEY_A, 2, 8); break; }
+                                        if ((cur & 1) != (i & 1))
+                                            tap_key(core, (i & 1) ? KEY_RIGHT : KEY_LEFT, 1, 4);
+                                        else if (cur < i)
+                                            tap_key(core, KEY_DOWN, 1, 4);
+                                        else
+                                            tap_key(core, KEY_UP, 1, 4);
+                                    }
+                                }
+                            }
+                        }
+                        tap_key(core, KEY_START, 2, 12);
+                    }
+                } else {
+                    step_frames(core, 0, 4);
+                }
+                continue;
+            }
             if (rd8(core, p_prep + 0x28u) == 0)
                 tap_key(core, KEY_START, 2, 12);
             else
@@ -1169,7 +1326,7 @@ static bool drive_to_character_endings(struct mCore * core, enum DriverMode mode
         uint32_t p_menu = find_unlocked_menu(core);
         if (p_menu) {
             uint32_t def = rd32(core, p_menu + 0x30u);
-            if (def == gSym.sGradoCh18DirMenuDef && mode == MODE_SMOKE_PATH_B) {
+            if (def == gSym.sGradoCh18DirMenuDef && (mode == MODE_SMOKE_PATH_B || mode == MODE_LEGAL_MAIN)) {
                 if (rd8(core, p_menu + 0x61u) != 3) tap_key(core, KEY_DOWN, 2, 6);
                 else                                tap_key(core, KEY_A, 2, 10);
             } else {
@@ -1374,8 +1531,8 @@ static bool select_menu_item_by_def(struct mCore * core, uint32_t expected_menu_
 
 static bool select_menu_item_by_override_id(struct mCore * core, uint32_t expected_menu_def, uint8_t override_id)
 {
-    uint32_t menu = find_unlocked_menu(core);
-    if (!menu || rd32(core, menu + 0x30u) != expected_menu_def)
+    uint32_t menu = find_menu_by_def(core, expected_menu_def);
+    if (!menu)
         return false;
     uint8_t item_count = rd8(core, menu + 0x60u);
     int target_row = -1;
@@ -1783,8 +1940,28 @@ static bool legal_configure_options_via_keypad(struct mCore * core)
     return drive_to_player_phase_idle(core, MODE_LEGAL_MAIN, 600, 0, NULL);
 }
 
+struct WeaponSlot {
+    int slot;
+    uint8_t id;
+    uint8_t wtype;
+    uint8_t uses;
+    int min_r;
+    int max_r;
+    int might;
+    int weight;
+    int crit;
+    int pow_bonus;
+    int spd_bonus;
+    bool is_magic;
+    bool negate_def;
+    bool is_brave;
+    uint32_t eff_ptr;
+};
+
 struct WeaponInfo {
     bool has_weapon;
+    int n_weapons;
+    struct WeaponSlot weapons[5];
     int slot;
     int min_r;
     int max_r;
@@ -1795,8 +1972,86 @@ struct WeaponInfo {
     int staff_max_r;
     bool has_heal_item;
     int heal_item_slot;
+    bool has_elixir;
+    int elixir_slot;
     bool has_chest_key;
+    bool has_promo_item;
+    int promo_slot;
+    int item_count;
 };
+
+static bool jid_in_rom_list(struct mCore * core, uint32_t list_ptr, uint8_t jid)
+{
+    if (!list_ptr || !jid)
+        return false;
+    for (int i = 0; i < 64; ++i) {
+        uint8_t v = rd8(core, list_ptr + (uint32_t)i);
+        if (v == 0)
+            return false;
+        if (v == jid)
+            return true;
+    }
+    return false;
+}
+
+static bool can_unit_use_promo_item(struct mCore * core, uint32_t unit, uint8_t item_id)
+{
+    if ((int)rd8(core, unit + 0x08u) < 10)
+        return false;
+    uint32_t pclass = rd32(core, unit + 4u);
+    if (!pclass)
+        return false;
+    uint8_t jid = rd8(core, pclass + 4u);
+    uint32_t list_ptr = 0;
+    switch (item_id) {
+    case ITEM_HEROCREST:   list_ptr = gSym.gItemUseJidList_HeroCrest;   break;
+    case ITEM_KNIGHTCREST: list_ptr = gSym.gItemUseJidList_KnightCrest; break;
+    case ITEM_ORIONSBOLT:  list_ptr = gSym.gItemUseJidList_OrionsBolt;  break;
+    case ITEM_ELYSIANWHIP: list_ptr = gSym.gItemUseJidList_ElysianWhip; break;
+    case ITEM_GUIDINGRING: list_ptr = gSym.gItemUseJidList_GuidRing;    break;
+    case ITEM_MASTERSEAL:  list_ptr = gSym.gItemUseJidList_MasterSeal;  break;
+    case ITEM_OCEANSEAL:   list_ptr = gSym.gItemUseJidList_OceanSeal;   break;
+    default: return false;
+    }
+    return jid_in_rom_list(core, list_ptr, jid);
+}
+
+static int unit_con(struct mCore * core, uint32_t unit)
+{
+    uint32_t pchar = rd32(core, unit);
+    uint32_t pclass = rd32(core, unit + 4u);
+    int con = (pclass ? (int)(int8_t)rd8(core, pclass + 0x11u) : 5)
+            + (pchar ? (int)(int8_t)rd8(core, pchar + 0x13u) : 0)
+            + (int)(int8_t)rd8(core, unit + 0x1Au);
+    return con < 0 ? 0 : con;
+}
+
+static int unit_attack_speed(struct mCore * core, uint32_t unit, int wt, int spd_bonus)
+{
+    int spd = (int)rd8(core, unit + 0x16u) + spd_bonus;
+    if (rd32(core, unit + 0x0Cu) & US_RESCUING)
+        spd /= 2;
+    int con = unit_con(core, unit);
+    int pen = (wt > con) ? (wt - con) : 0;
+    int as = spd - pen;
+    return as < 0 ? 0 : as;
+}
+
+static bool unit_has_item_id(struct mCore * core, uint32_t unit, uint8_t target_id)
+{
+    for (int s = 0; s < 5; ++s) {
+        uint16_t item = rd16(core, unit + 0x1Eu + (uint32_t)s * 2u);
+        if ((uint8_t)(item & 0xFFu) == target_id)
+            return true;
+    }
+    return false;
+}
+
+static bool unit_is_promoted(struct mCore * core, uint32_t unit)
+{
+    uint32_t pclass = rd32(core, unit + 4u);
+    return pclass && ((rd32(core, pclass + 0x28u) & (1u << 8)) != 0); /* CA_PROMOTED */
+}
 
 static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponInfo * out)
 {
@@ -1804,29 +2059,50 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
     out->slot = -1;
     out->staff_slot = -1;
     out->heal_item_slot = -1;
+    out->elixir_slot = -1;
+    out->promo_slot = -1;
 
     uint32_t pchar = rd32(core, unit);
     uint32_t pclass = rd32(core, unit + 4u);
     uint32_t cattr = (pchar ? rd32(core, pchar + 0x28u) : 0u)
                    | (pclass ? rd32(core, pclass + 0x28u) : 0u);
+    int best_staff_rank = -1;
 
     for (int s = 0; s < 5; ++s) {
         uint16_t item = rd16(core, unit + 0x1Eu + (uint32_t)s * 2u);
         uint8_t id = (uint8_t)(item & 0xFFu);
+        uint8_t uses = (uint8_t)((item >> 8) & 0xFFu);
         if (id == 0)
             continue;
+        ++out->item_count;
+
         uint32_t idata = gSym.gItemData + (uint32_t)id * ITEM_DATA_STRIDE;
         uint8_t wtype = rd8(core, idata + 0x07u);
         uint32_t attr = rd32(core, idata + 0x08u);
+        uint32_t bonus_ptr = rd32(core, idata + 0x0Cu);
+        uint32_t eff_ptr = rd32(core, idata + 0x10u);
         uint8_t might = rd8(core, idata + 0x15u);
+        uint8_t wt = rd8(core, idata + 0x17u);
+        uint8_t crit = rd8(core, idata + 0x18u);
         uint8_t enc_r = rd8(core, idata + 0x19u);
         uint8_t wreq = rd8(core, idata + 0x1Cu);
         int min_r = (enc_r >> 4) & 0xFu;
         int max_r = enc_r & 0xFu;
         if (max_r == 0)
             max_r = 1;
+        int pow_bonus = bonus_ptr ? (int)(int8_t)rd8(core, bonus_ptr + 1u) : 0;
+        int spd_bonus = bonus_ptr ? (int)(int8_t)rd8(core, bonus_ptr + 3u) : 0;
 
-        if (id == ITEM_VULNERARY || id == ITEM_ELIXIR) {
+        if (id == ITEM_VULNERARY) {
+            if (!out->has_heal_item) {
+                out->has_heal_item = true;
+                out->heal_item_slot = s;
+            }
+        }
+        if (id == ITEM_ELIXIR) {
+            out->has_elixir = true;
+            if (out->elixir_slot < 0)
+                out->elixir_slot = s;
             if (!out->has_heal_item) {
                 out->has_heal_item = true;
                 out->heal_item_slot = s;
@@ -1835,25 +2111,50 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
         if (id == ITEM_CHESTKEY || (id == ITEM_LOCKPICK && (cattr & (1u << 3)))) {
             out->has_chest_key = true;
         }
+        if (!out->has_promo_item && can_unit_use_promo_item(core, unit, id)) {
+            out->has_promo_item = true;
+            out->promo_slot = s;
+        }
         if ((attr & IA_STAFF) && wtype < 8 && rd8(core, unit + 0x28u + wtype) >= wreq) {
-            if (id == ITEM_STAFF_HEAL || id == ITEM_STAFF_MEND
-                || id == ITEM_STAFF_RECOVER || id == ITEM_STAFF_PHYSIC) {
-                if (!out->has_heal_staff) {
-                    out->has_heal_staff = true;
-                    out->staff_slot = s;
-                    out->staff_max_r = (id == ITEM_STAFF_PHYSIC) ? 5 : 1;
-                }
+            int srank = -1;
+            int smax_r = 1;
+            if (id == ITEM_STAFF_PHYSIC)       { srank = 4; smax_r = 5; }
+            else if (id == ITEM_STAFF_RECOVER) { srank = 3; smax_r = 1; }
+            else if (id == ITEM_STAFF_MEND)    { srank = 2; smax_r = 1; }
+            else if (id == ITEM_STAFF_HEAL)    { srank = 1; smax_r = 1; }
+            if (srank > best_staff_rank) {
+                best_staff_rank = srank;
+                out->has_heal_staff = true;
+                out->staff_slot = s;
+                out->staff_max_r = smax_r;
             }
         }
-        if ((attr & IA_WEAPON) && !(attr & IA_UNUSABLE) && wtype < 8
-            && rd8(core, unit + 0x28u + wtype) >= wreq) {
+        if ((attr & IA_WEAPON) && !(attr & IA_UNUSABLE)
+            && ((wtype < 8 && rd8(core, unit + 0x28u + wtype) >= wreq)
+                || wtype == 10u || wtype == 11u)) {
+            struct WeaponSlot * ws = &out->weapons[out->n_weapons++];
+            ws->slot = s;
+            ws->id = id;
+            ws->wtype = wtype;
+            ws->uses = uses;
+            ws->min_r = min_r;
+            ws->max_r = max_r;
+            ws->might = might;
+            ws->weight = wt;
+            ws->crit = crit;
+            ws->pow_bonus = pow_bonus;
+            ws->spd_bonus = spd_bonus;
+            ws->is_magic = ((attr & (IA_MAGIC | IA_MAGICDAMAGE)) != 0);
+            ws->negate_def = ((attr & IA_NEGATE_DEFENSE) != 0);
+            ws->is_brave = ((attr & IA_BRAVE) != 0);
+            ws->eff_ptr = eff_ptr;
             if (!out->has_weapon) {
                 out->has_weapon = true;
                 out->slot = s;
                 out->min_r = min_r;
                 out->max_r = max_r;
                 out->might = might;
-                out->is_magic = ((attr & (IA_MAGIC | IA_MAGICDAMAGE)) != 0);
+                out->is_magic = ws->is_magic;
             }
         }
     }
@@ -1862,9 +2163,14 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
 struct EnemyThreat {
     int count;
     int x[50], y[50];
-    int atk[50];
-    int spd[50];
+    int pow[50];
+    int might[50];
+    int as[50];
+    uint32_t eff_ptr[50];
     uint8_t is_magic[50];
+    uint8_t negate_def[50];
+    uint8_t is_brave[50];
+    uint8_t melee_only[50];
     uint8_t stationary[50];
     uint8_t hit[50][MAX_MAP_DIM][MAX_MAP_DIM];
     uint8_t hit_strict[50][MAX_MAP_DIM][MAX_MAP_DIM]; /* respects ai2==3 stationary */
@@ -1872,6 +2178,7 @@ struct EnemyThreat {
 
 static struct EnemyThreat gThreat;
 static uint8_t gVisitedTile[MAX_MAP_DIM][MAX_MAP_DIM];
+static uint32_t gShoppedPidMask = 0;
 
 static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct EnemyThreat * dm)
 {
@@ -1898,12 +2205,24 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         if (mov > 10) mov = 10;
         bool is_stat = (rd8(core, e + 0x44u) == 3u);
 
+        const struct WeaponSlot * w0 = &wi.weapons[0];
+        int min_r = w0->min_r, max_r = w0->max_r;
+        for (int k = 1; k < wi.n_weapons; ++k) {
+            if (wi.weapons[k].min_r < min_r) min_r = wi.weapons[k].min_r;
+            if (wi.weapons[k].max_r > max_r) max_r = wi.weapons[k].max_r;
+        }
+
         int idx = dm->count++;
         dm->x[idx] = ex;
         dm->y[idx] = ey;
-        dm->atk[idx] = (int)rd8(core, e + 0x14u) + wi.might;
-        dm->spd[idx] = (int)rd8(core, e + 0x16u);
-        dm->is_magic[idx] = wi.is_magic ? 1 : 0;
+        dm->pow[idx] = (int)rd8(core, e + 0x14u) + w0->pow_bonus;
+        dm->might[idx] = w0->might;
+        dm->as[idx] = unit_attack_speed(core, e, w0->weight, w0->spd_bonus);
+        dm->eff_ptr[idx] = w0->eff_ptr;
+        dm->is_magic[idx] = w0->is_magic ? 1 : 0;
+        dm->negate_def[idx] = w0->negate_def ? 1 : 0;
+        dm->is_brave[idx] = w0->is_brave ? 1 : 0;
+        dm->melee_only[idx] = (max_r == 1) ? 1 : 0;
         dm->stationary[idx] = is_stat ? 1 : 0;
         for (int yy = 0; yy < h; ++yy) {
             memset(dm->hit[idx][yy], 0, (size_t)w);
@@ -1911,12 +2230,12 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         }
 
         /* Stationary attack range from (ex, ey) */
-        for (int ry = ey - wi.max_r; ry <= ey + wi.max_r; ++ry) {
+        for (int ry = ey - max_r; ry <= ey + max_r; ++ry) {
             if (ry < 0 || ry >= h) continue;
-            for (int rx = ex - wi.max_r; rx <= ex + wi.max_r; ++rx) {
+            for (int rx = ex - max_r; rx <= ex + max_r; ++rx) {
                 if (rx < 0 || rx >= w) continue;
                 int md = abs(rx - ex) + abs(ry - ey);
-                if (md >= wi.min_r && md <= wi.max_r)
+                if (md >= min_r && md <= max_r)
                     dm->hit_strict[idx][ry][rx] = 1;
             }
         }
@@ -1931,12 +2250,12 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         while (qh < qt) {
             int cx = qx[qh], cy = qy[qh]; ++qh;
             int cd = dist[cy][cx];
-            for (int ry = cy - wi.max_r; ry <= cy + wi.max_r; ++ry) {
+            for (int ry = cy - max_r; ry <= cy + max_r; ++ry) {
                 if (ry < 0 || ry >= h) continue;
-                for (int rx = cx - wi.max_r; rx <= cx + wi.max_r; ++rx) {
+                for (int rx = cx - max_r; rx <= cx + max_r; ++rx) {
                     if (rx < 0 || rx >= w) continue;
                     int md = abs(rx - cx) + abs(ry - cy);
-                    if (md >= wi.min_r && md <= wi.max_r) {
+                    if (md >= min_r && md <= max_r) {
                         dm->hit[idx][ry][rx] = 1;
                         if (!is_stat)
                             dm->hit_strict[idx][ry][rx] = 1;
@@ -1948,9 +2267,6 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
             for (int dir = 0; dir < 4; ++dir) {
                 int nx = cx + dx4[dir], ny = cy + dy4[dir];
                 if (nx < 0 || ny < 0 || nx >= w || ny >= h)
-                    continue;
-                uint8_t occ = bm_map_unit_get(core, nx, ny);
-                if (occ != 0 && occ < 0x80u)
                     continue;
                 int c = get_unit_terrain_mov_cost(core, e, bm_map_terrain_get(core, nx, ny));
                 if (c <= 0)
@@ -1965,12 +2281,32 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
     }
 }
 
+static int single_enemy_dmg_to_unit(const struct EnemyThreat * dm, int ti, struct mCore * core,
+                                    int udef, int ures, int uas, uint8_t ujid)
+{
+    int mt = dm->might[ti];
+    if (dm->eff_ptr[ti] && jid_in_rom_list(core, dm->eff_ptr[ti], ujid))
+        mt *= 3;
+    int def_stat = dm->negate_def[ti] ? 0 : (dm->is_magic[ti] ? ures : udef);
+    int per_hit = dm->pow[ti] + mt + 2 - def_stat;
+    if (per_hit < 0) per_hit = 0;
+    int hits = (dm->as[ti] >= uas + 4) ? 2 : 1;
+    if (dm->is_brave[ti]) hits *= 2;
+    return per_hit * hits;
+}
+
 static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore * core,
                                     uint32_t unit, int x, int y, bool use_conservative, int * out_cnt)
 {
     int udef = (int)rd8(core, unit + 0x17u);
     int ures = (int)rd8(core, unit + 0x18u);
-    int uspd = (int)rd8(core, unit + 0x16u);
+    struct WeaponInfo uwi;
+    read_unit_weapons(core, unit, &uwi);
+    int uas = uwi.has_weapon
+            ? unit_attack_speed(core, unit, uwi.weapons[0].weight, uwi.weapons[0].spd_bonus)
+            : unit_attack_speed(core, unit, 0, 0);
+    uint32_t pclass = rd32(core, unit + 4u);
+    uint8_t ujid = pclass ? rd8(core, pclass + 4u) : 0u;
     uint8_t terr = bm_map_terrain_get(core, x, y);
     if (terr == 0x0Au || terr == 0x1Fu) udef += 2;
     else if (terr == 0x0Cu || terr == 0x1Du) udef += 1;
@@ -1981,10 +2317,7 @@ static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore 
         if (use_conservative ? !dm->hit[i][y][x] : !dm->hit_strict[i][y][x])
             continue;
         ++cnt;
-        int per_hit = dm->atk[i] + 2 - (dm->is_magic[i] ? ures : udef);
-        if (per_hit < 0) per_hit = 0;
-        int hits = (dm->spd[i] >= uspd + 4) ? 2 : 1;
-        total += per_hit * hits;
+        total += single_enemy_dmg_to_unit(dm, i, core, udef, ures, uas, ujid);
     }
     if (out_cnt)
         *out_cnt = cnt;
@@ -2056,7 +2389,7 @@ static void get_chapter_objective(struct mCore * core, int ch_idx, struct Chapte
     case 16: obj->kind = 4; obj->tx = 15; obj->ty = 5; break; /* Survive Turn 9 or Seize */
     case 17: obj->kind = 3; obj->tx = 1;  obj->ty = 6; break;
     case 18: obj->kind = 1; break;
-    case 19: obj->kind = 4; break; /* Survive Turn 10 or Rout */
+    case 19: obj->kind = 1; break; /* Rout (4 enemies) or Survive Turn 10 */
     case 20: obj->kind = 4; break; /* Survive Turn 9 or 5 memories */
     case 21: obj->kind = 0; obj->boss_pid = PID_BOSS_CHFINAL; break;
     default: obj->kind = 1; break;
@@ -2072,28 +2405,57 @@ static void get_chapter_objective(struct mCore * core, int ch_idx, struct Chapte
 }
 
 enum LegalActKind {
-    ACT_WAIT   = 0,
-    ACT_SEIZE  = 1,
-    ACT_ATTACK = 2,
-    ACT_STAFF  = 3,
-    ACT_ITEM   = 4,
-    ACT_VISIT  = 5,
-    ACT_CHEST  = 6,
-    ACT_RESCUE = 7,
+    ACT_WAIT    = 0,
+    ACT_SEIZE   = 1,
+    ACT_ATTACK  = 2,
+    ACT_STAFF   = 3,
+    ACT_ITEM    = 4,
+    ACT_VISIT   = 5,
+    ACT_CHEST   = 6,
+    ACT_RESCUE  = 7,
+    ACT_TALK    = 8,
+    ACT_PROMOTE = 9,
+    ACT_ARMORY  = 10,
+    ACT_EQUIP   = 11,
 };
 
-static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
+static int count_alive_ch17_phantoms(struct mCore * core)
+{
+    static const uint8_t kPids[5] = {
+        PID_PHANTOM_VALTER, PID_PHANTOM_SELENA, PID_PHANTOM_CAELLACH,
+        PID_PHANTOM_RIEV, PID_PHANTOM_GLEN,
+    };
+    int alive = 0;
+    for (int i = 0; i < 5; ++i)
+        if (find_unit_by_pid(core, gSym.gUnitArrayRed, 50, kPids[i], true))
+            ++alive;
+    return alive;
+}
+
+static bool is_ch17_phantom_pid(uint8_t pid)
+{
+    return (pid == PID_PHANTOM_VALTER || pid == PID_PHANTOM_SELENA
+            || pid == PID_PHANTOM_CAELLACH || pid == PID_PHANTOM_RIEV
+            || pid == PID_PHANTOM_GLEN);
+}
+
+static bool legal_select_submenu_and_target(struct mCore * core, uint32_t submenu_def,
+                                            uint8_t submenu_override_id, uint8_t target_uid)
 {
     uint32_t start = gFrame;
     uint32_t ts = 0;
-    while (gFrame - start < 120) {
+    while (gFrame - start < 150) {
         ts = find_proc(core, gSym.gProcScr_TargetSelection);
         if (ts)
             break;
-        /* If Weapon/Staff submenu is open, press A to accept slot 0. */
         uint32_t m = find_unlocked_menu(core);
         if (m && rd32(core, m + 0x30u) != gSym.gUnitActionMenuDef) {
-            tap_key(core, KEY_A, 2, 6);
+            if (submenu_def && rd32(core, m + 0x30u) == submenu_def && submenu_override_id) {
+                if (!select_menu_item_by_override_id(core, submenu_def, submenu_override_id))
+                    tap_key(core, KEY_A, 2, 6);
+            } else {
+                tap_key(core, KEY_A, 2, 6);
+            }
             continue;
         }
         step_frames(core, 0, 1);
@@ -2105,7 +2467,6 @@ static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
         uint32_t cur_t = rd32(core, ts + 0x30u);
         if (cur_t && rd8(core, cur_t + 2u) == target_uid) {
             tap_key(core, KEY_A, 2, 6);
-            /* Confirm Battle Forecast (BKSEL) if open. */
             uint32_t w0 = gFrame;
             while (gFrame - w0 < 60) {
                 if (find_proc(core, gSym.gProcScr_BKSEL) || find_proc(core, gSym.gProcScr_TargetSelection)) {
@@ -2118,7 +2479,6 @@ static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
         }
         tap_key(core, KEY_RIGHT, 1, 4);
     }
-    /* Fallback: confirm current target rather than hanging. */
     tap_key(core, KEY_A, 2, 6);
     step_frames(core, 0, 6);
     if (find_proc(core, gSym.gProcScr_BKSEL) || find_proc(core, gSym.gProcScr_TargetSelection))
@@ -2126,7 +2486,245 @@ static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
     return true;
 }
 
-static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
+static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
+{
+    return legal_select_submenu_and_target(core, 0, 0, target_uid);
+}
+
+static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch_idx,
+                                      uint8_t out_items[4])
+{
+    int n = 0;
+    uint8_t pid = rd8(core, rd32(core, unit) + 4u);
+    uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
+    uint8_t lance_rank = rd8(core, unit + 0x28u + 1u);
+    uint8_t axe_rank = rd8(core, unit + 0x28u + 2u);
+
+    if (ch_idx == 15) { /* CH-14 Armory (5, 10) */
+        if (pid == PID_CORMAG) {
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_KILLER) && lance_rank >= 71u && gold >= 1200u)
+                out_items[n++] = ITEM_LANCE_KILLER;
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 2400u)
+                out_items[n++] = ITEM_LANCE_SILVER;
+        } else if (pid == PID_DUESSEL) {
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
+                out_items[n++] = ITEM_LANCE_SILVER;
+            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 2200u)
+                out_items[n++] = ITEM_AXE_SILVER;
+        } else if (pid == PID_TANA) {
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
+                out_items[n++] = ITEM_LANCE_SILVER;
+        }
+    } else if (ch_idx == 17) { /* CH-16 Secret Armory (16, 3) */
+        if (pid == PID_CORMAG) {
+            if (!unit_is_promoted(core, unit) && !unit_has_item_id(core, unit, ITEM_MASTERSEAL)
+                && (int)rd8(core, unit + 0x08u) >= 10 && gold >= 20000u)
+                out_items[n++] = ITEM_MASTERSEAL;
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && gold >= 1200u)
+                out_items[n++] = ITEM_LANCE_SILVER;
+            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4200u)
+                out_items[n++] = ITEM_ELIXIR;
+        } else if (pid == PID_DUESSEL) {
+            if (!unit_has_item_id(core, unit, ITEM_CHESTKEY) && !unit_has_item_id(core, unit, ITEM_AXE_GARM) && gold >= 300u)
+                out_items[n++] = ITEM_CHESTKEY;
+            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3300u)
+                out_items[n++] = ITEM_ELIXIR;
+            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 4300u)
+                out_items[n++] = ITEM_AXE_SILVER;
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 5500u)
+                out_items[n++] = ITEM_LANCE_SILVER;
+        } else if (pid == PID_DOZLA) {
+            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 1000u)
+                out_items[n++] = ITEM_AXE_SILVER;
+            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4000u)
+                out_items[n++] = ITEM_ELIXIR;
+        } else if (pid == PID_SALEH) {
+            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3000u)
+                out_items[n++] = ITEM_ELIXIR;
+        }
+    }
+    return n;
+}
+
+static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
+{
+    int best_slot = -1;
+    int best_prio = -1;
+    for (int s = 0; s < 5; ++s) {
+        uint16_t item = rd16(core, unit + 0x1Eu + (uint32_t)s * 2u);
+        uint8_t id = (uint8_t)(item & 0xFFu);
+        uint8_t uses = (uint8_t)((item >> 8) & 0xFFu);
+        if (id == 0)
+            continue;
+        uint32_t idata = gSym.gItemData + (uint32_t)id * ITEM_DATA_STRIDE;
+        uint32_t attr = rd32(core, idata + 0x08u);
+        if (attr & (1u << 4)) /* IA_UNSELLABLE */
+            continue;
+        uint8_t wtype = rd8(core, idata + 0x07u);
+        uint8_t wreq = rd8(core, idata + 0x1Cu);
+        int prio = -1;
+        if ((attr & IA_WEAPON) && (wtype >= 8 || rd8(core, unit + 0x28u + wtype) < wreq))
+            prio = 100; /* unusable weapon drop */
+        else if (id == ITEM_VULNERARY)
+            prio = 80;
+        else if (id == ITEM_SWORD_IRON || id == ITEM_LANCE_IRON || id == ITEM_AXE_IRON)
+            prio = 60;
+        else if ((attr & IA_WEAPON) && uses <= 6u)
+            prio = 50;
+        else if (id == ITEM_KNIGHTCREST || id == ITEM_HEROCREST || id == ITEM_ORIONSBOLT) {
+            if (!can_unit_use_promo_item(core, unit, id))
+                prio = 90;
+        }
+        if (prio > best_prio) {
+            best_prio = prio;
+            best_slot = s;
+        }
+    }
+    return best_slot;
+}
+
+static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
+{
+    uint8_t want[4];
+    int n_want = build_armory_shopping_list(core, unit, ch_idx, want);
+    if (n_want <= 0)
+        return false;
+
+    uint32_t wait_s = gFrame;
+    uint32_t shop = 0;
+    while (gFrame - wait_s < 240) {
+        shop = find_proc(core, gSym.gProcScr_Shop);
+        if (shop)
+            break;
+        step_frames(core, 0, 2);
+    }
+    if (!shop)
+        return false;
+
+    int want_pos = 0;
+    uint32_t loop_start = gFrame;
+    uint32_t tick = 0;
+    while (gFrame - loop_start < 3600) {
+        shop = find_proc(core, gSym.gProcScr_Shop);
+        if (!shop)
+            return true;
+
+        /* Advance past items already owned or unaffordable or absent from shop. */
+        uint8_t shop_cnt = rd8(core, shop + 0x5Au);
+        uint8_t unit_cnt = rd8(core, shop + 0x5Bu);
+        uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
+        int target_shop_idx = -1;
+        while (want_pos < n_want) {
+            uint8_t wid = want[want_pos];
+            if (unit_has_item_id(core, unit, wid)) {
+                ++want_pos;
+                continue;
+            }
+            int found_idx = -1;
+            for (int i = 0; i < (int)shop_cnt && i < 20; ++i) {
+                uint16_t si = rd16(core, shop + 0x30u + (uint32_t)i * 2u);
+                if ((uint8_t)(si & 0xFFu) == wid) {
+                    uint32_t idata = gSym.gItemData + (uint32_t)wid * ITEM_DATA_STRIDE;
+                    uint32_t price = (uint32_t)rd16(core, idata + 0x1Au) * (uint32_t)rd8(core, idata + 0x14u);
+                    if (price <= gold)
+                        found_idx = i;
+                    break;
+                }
+            }
+            if (found_idx >= 0) {
+                target_shop_idx = found_idx;
+                break;
+            }
+            ++want_pos;
+        }
+
+        int sell_slot = (target_shop_idx >= 0 && unit_cnt >= 5) ? find_sellable_junk_slot(core, unit) : -1;
+        bool need_sell = (target_shop_idx >= 0 && unit_cnt >= 5 && sell_slot >= 0);
+        if (target_shop_idx >= 0 && unit_cnt >= 5 && sell_slot < 0)
+            target_shop_idx = -1; /* no room and nothing sellable -> exit shop */
+
+        uint32_t tc = find_proc(core, gSym.gProcScr_TalkChoice);
+        if (tc && rd8(core, tc + 0x28u) == 0) {
+            uint32_t choices = rd32(core, tc + 0x34u);
+            int16_t sel = (int16_t)rd16(core, tc + 0x2Au);
+            if (choices == gSym.gBuySellTalkChoice) {
+                if (need_sell) {
+                    if (sel != 2) tap_key(core, KEY_RIGHT, 2, 6);
+                    else          tap_key(core, KEY_A, 2, 8);
+                } else if (target_shop_idx >= 0) {
+                    if (sel != 1) tap_key(core, KEY_LEFT, 2, 6);
+                    else          tap_key(core, KEY_A, 2, 8);
+                } else {
+                    tap_key(core, KEY_B, 2, 8);
+                }
+            } else {
+                /* Yes/No confirmation prompt: select Yes (1). */
+                if (sel != 1) tap_key(core, KEY_LEFT, 2, 6);
+                else          tap_key(core, KEY_A, 2, 8);
+            }
+            continue;
+        }
+
+        uint32_t idle_cb = rd32(core, shop + 0x0Cu) & ~1u;
+        if (rd8(core, shop + 0x28u) == 0 && idle_cb == (gSym.Shop_Loop_SellKeyHandler & ~1u)) {
+            if (need_sell) {
+                int head = (int)rd8(core, shop + 0x5Cu);
+                if (head < sell_slot)      tap_key(core, KEY_DOWN, 1, 5);
+                else if (head > sell_slot) tap_key(core, KEY_UP, 1, 5);
+                else                       tap_key(core, KEY_A, 2, 8);
+            } else {
+                tap_key(core, KEY_B, 2, 8);
+            }
+            continue;
+        }
+        if (rd8(core, shop + 0x28u) == 0 && idle_cb == (gSym.Shop_Loop_BuyKeyHandler & ~1u)) {
+            if (target_shop_idx >= 0 && unit_cnt < 5) {
+                int head = (int)rd8(core, shop + 0x5Cu);
+                if (head < target_shop_idx)      tap_key(core, KEY_DOWN, 1, 5);
+                else if (head > target_shop_idx) tap_key(core, KEY_UP, 1, 5);
+                else                             tap_key(core, KEY_A, 2, 8);
+            } else {
+                tap_key(core, KEY_B, 2, 8);
+            }
+            continue;
+        }
+
+        if ((tick++ % 3u) == 0u)
+            tap_key(core, KEY_A, 2, 4);
+        else
+            step_frames(core, 0, 2);
+    }
+    /* Failsafe exit with B. */
+    for (int g = 0; g < 30 && find_proc(core, gSym.gProcScr_Shop); ++g)
+        tap_key(core, KEY_B, 2, 8);
+    return true;
+}
+
+static bool amelia_has_safe_tile(struct mCore * core, uint32_t amelia, int w, int h,
+                                 const struct EnemyThreat * dm)
+{
+    int ax = (int)(int8_t)rd8(core, amelia + 0x10u);
+    int ay = (int)(int8_t)rd8(core, amelia + 0x11u);
+    uint32_t pclass = rd32(core, amelia + 4u);
+    int mov = (pclass ? (int)(int8_t)rd8(core, pclass + 0x12u) : 4) + (int)(int8_t)rd8(core, amelia + 0x1Du);
+    if (mov < 1) mov = 4;
+    for (int y = ay - mov; y <= ay + mov; ++y) {
+        if (y < 0 || y >= h) continue;
+        for (int x = ax - mov; x <= ax + mov; ++x) {
+            if (x < 0 || x >= w) continue;
+            if (abs(x - ax) + abs(y - ay) > mov) continue;
+            if (!(x == ax && y == ay) && bm_map_unit_get(core, x, y) != 0) continue;
+            if (!can_unit_cross_terrain(core, amelia, bm_map_terrain_get(core, x, y))) continue;
+            int cnt = 0;
+            estimate_enemy_phase_dmg(dm, core, amelia, x, y, true, &cnt);
+            if (cnt == 0)
+                return true;
+        }
+    }
+    return false;
+}
+
+static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32_t unit, int ch_idx,
                                const struct ChapterObjective * obj,
                                const struct EnemyThreat * dm)
 {
@@ -2145,11 +2743,13 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         return false;
 
     uint8_t my_pid = rd8(core, rd32(core, unit) + 4u);
+    uint8_t my_jid = rd8(core, rd32(core, unit + 4u) + 4u);
     bool is_amelia = (my_pid == PID_AMELIA);
+    bool is_full = (mode == MODE_LEGAL_FULL);
+    int cur_turn = (int)rd16(core, gSym.gPlaySt + 0x10u);
     int my_hp = (int)rd8(core, unit + 0x13u);
     int my_max_hp = (int)rd8(core, unit + 0x12u);
     int my_pow = (int)rd8(core, unit + 0x14u);
-    int my_spd = (int)rd8(core, unit + 0x16u);
     int my_def = (int)rd8(core, unit + 0x17u);
     int my_res = (int)rd8(core, unit + 0x18u);
 
@@ -2177,12 +2777,75 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         return false;
     }
 
-    /* Choose BFS goal for this unit. */
+    /* Determine special chapter / mode goals for this unit. */
     int gx = obj->tx, gy = obj->ty;
     uint32_t escort_npc = 0;
     bool already_carrying_escort = false;
     bool carrying_amelia = false;
     uint32_t rescue_amelia_target = 0;
+
+    /* 1. CH-04 (legal_full): Cormag talks to Rein (13,8), then both escape safely! */
+    uint32_t talk_rein_npc = 0;
+    uint32_t rescue_rein_ally = 0;
+    bool carrying_rein = false;
+    if (is_full && ch_idx == 4) {
+        uint32_t green_rein = find_unit_by_pid(core, gSym.gUnitArrayGreen, 20, PID_REIN, true);
+        if (my_pid == PID_CORMAG && green_rein) {
+            talk_rein_npc = green_rein;
+            gx = (int)(int8_t)rd8(core, green_rein + 0x10u);
+            gy = (int)(int8_t)rd8(core, green_rein + 0x11u);
+        } else if (my_pid == PID_REIN) {
+            gx = 0; gy = 4;
+        }
+    }
+
+    /* 2. CH-05 (legal_full): Chest-key / Lockpick opener (Rein!) opens Lyon Box at (8,2) for CH-05X! */
+    bool need_ch05_chest = (is_full && ch_idx == 5 && read_perm_flag(core, 224) == 0);
+    bool want_ch05_chest = (need_ch05_chest && wi.has_chest_key);
+    if (want_ch05_chest) {
+        gx = 8; gy = 2;
+    }
+
+    /* 3. CH-17: In legal_full visit Prayer Stele (10,2); in BOTH modes let Duessel recover Garm at (3,2)! */
+    bool need_ch17_stele = (is_full && ch_idx == 18 && read_perm_flag(core, 247) == 0);
+    uint32_t ch17_dues = (ch_idx == 18) ? find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true) : 0;
+    bool need_ch17_garm = (ch_idx == 18 && ch17_dues && !gVisitedTile[2][3]
+                           && unit_has_item_id(core, ch17_dues, ITEM_CHESTKEY)
+                           && !unit_has_item_id(core, ch17_dues, ITEM_AXE_GARM));
+    int ch17_phantoms_left = (ch_idx == 18) ? count_alive_ch17_phantoms(core) : 0;
+    bool forbid_last_phantom_kill = ((need_ch17_stele || need_ch17_garm) && ch17_phantoms_left <= 1);
+    bool want_ch17_garm = (need_ch17_garm && my_pid == PID_DUESSEL && ch17_phantoms_left <= 2);
+    bool want_ch17_stele = (need_ch17_stele && !want_ch17_garm && !is_amelia && my_max_hp >= 30 && wi.has_weapon
+                            && (ch17_phantoms_left <= 2 || my_pid == PID_DUESSEL || my_pid == PID_CORMAG));
+    if (want_ch17_garm && ch17_phantoms_left <= 1) {
+        gx = 3; gy = 2;
+    } else if (want_ch17_stele && ch17_phantoms_left <= 1) {
+        gx = 10; gy = 2;
+    }
+
+    /* 4. Armory shopping target on CH-14 (5,10) and CH-16 (16,3)! */
+    uint8_t shop_want[4];
+    int shop_want_n = 0;
+    int shop_x = -1, shop_y = -1;
+    if ((ch_idx == 15 || ch_idx == 17) && !(gShoppedPidMask & (1u << (my_pid & 31u)))) {
+        shop_want_n = build_armory_shopping_list(core, unit, ch_idx, shop_want);
+        if (shop_want_n > 0) {
+            if (ch_idx == 15) { shop_x = 5; shop_y = 10; }
+            else              { shop_x = 16; shop_y = 3; }
+            gx = shop_x; gy = shop_y;
+        }
+    }
+    bool ch16_wait_for_shoppers = false;
+    if (ch_idx == 17 && cur_turn <= 4) {
+        uint32_t corm = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_CORMAG, true);
+        uint32_t dues = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true);
+        uint8_t tmpw[4];
+        if ((corm && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))) && build_armory_shopping_list(core, corm, 17, tmpw) > 0)
+            || (dues && !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u))) && build_armory_shopping_list(core, dues, 17, tmpw) > 0))
+            ch16_wait_for_shoppers = true;
+    }
+
+    /* 5. CH-11 Wagon / CH-15 Envoy legal Rescue-carry escort! */
     if ((ch_idx == 12 || ch_idx == 16) && !is_amelia) {
         uint8_t ep = (ch_idx == 12) ? PID_CH11_WAGON : PID_CH15_ENVOY;
         bool someone_carrying = false;
@@ -2217,9 +2880,11 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             }
         }
     }
-    /* On DefeatBoss / Rout / Survive chapters (not Seize/Escape), a strong mounted tank
-     * may legally Rescue squishy Lv1 Amelia to keep her safe from flyers/reinforcements! */
-    if (!is_amelia && !escort_npc && !already_carrying_escort
+
+    /* 6. Only Rescue Amelia on non-Seize/Escape chapters if Amelia actually lacks a safe tile
+     *    (avoid crippling Cormag's combat speed when Amelia can walk to safety herself!). */
+    if (!is_amelia && !escort_npc && !already_carrying_escort && !talk_rein_npc && !rescue_rein_ally
+        && !want_ch05_chest && shop_want_n == 0
         && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
         uint32_t amelia_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
         if (amelia_u && (int)rd8(core, amelia_u + 0x12u) < 30) {
@@ -2227,11 +2892,11 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             if ((ast & US_RESCUED) && rd8(core, amelia_u + 0x1Bu) == rd8(core, unit + 0x0Bu)) {
                 carrying_amelia = true;
             } else if (!(ast & (US_RESCUED | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16))
-                       && !(st & US_RESCUING) && my_pid != 0x1Du && my_max_hp >= 30 && my_def >= 10) {
+                       && !(st & US_RESCUING)
+                       && my_pid != PID_DUESSEL && my_pid != PID_CORMAG
+                       && !amelia_has_safe_tile(core, amelia_u, w, h, dm)) {
                 uint32_t pclass = rd32(core, unit + 4u);
                 uint32_t cattr = pclass ? rd32(core, pclass + 0x28u) : 0u;
-                /* Bulky non-Duessel mounted/flying bodyguard (Cormag / Tana) rescues squishy Amelia,
-                 * keeping Duessel at full combat speed and L'Arachel healing safely! */
                 if ((cattr & 0x01u) && (ch_idx >= 18)) {
                     rescue_amelia_target = amelia_u;
                 }
@@ -2239,43 +2904,78 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         }
     }
 
-    if (!already_carrying_escort && !escort_npc && (obj->kind == 1 || (obj->kind == 2 && !is_amelia) || obj->kind == 4)) {
-        /* Find nearest living enemy (for non-seizers / rout / defend-counter). */
-        int best_ed = 9999;
-        for (int i = 0; i < 50; ++i) {
-            uint32_t e = gSym.gUnitArrayRed + (uint32_t)i * UNIT_STRIDE;
-            if (!rd32(core, e) || (rd32(core, e + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN)))
+    /* 7. CH-18X memory collection goal (legal_full). */
+    static const int kCh18xMems[5][2] = { { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 } };
+    int ch18x_mem_x = -1, ch18x_mem_y = -1;
+    if (ch_idx == 20 && !is_amelia && !carrying_amelia) {
+        int best_md = 9999;
+        for (int m = 0; m < 5; ++m) {
+            int mx = kCh18xMems[m][0], my = kCh18xMems[m][1];
+            if (gVisitedTile[my][mx])
                 continue;
-            int ex = (int)(int8_t)rd8(core, e + 0x10u);
-            int ey = (int)(int8_t)rd8(core, e + 0x11u);
-            int d = abs(ex - ux) + abs(ey - uy);
-            if (obj->kind == 2 && obj->tx >= 0) {
-                /* On Seize chapters, frontliners prioritize enemies near the Seize gate. */
-                d = abs(ex - obj->tx) + abs(ey - obj->ty);
-            }
-            if (d < best_ed) {
-                best_ed = d;
-                gx = ex;
-                gy = ey;
+            int d = abs(mx - ux) + abs(my - uy);
+            if (d < best_md) {
+                best_md = d;
+                ch18x_mem_x = mx;
+                ch18x_mem_y = my;
             }
         }
-        /* Healers follow Amelia or the most hurt ally! */
-        if (wi.has_heal_staff && !wi.has_weapon) {
-            uint32_t amelia = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
-            if (amelia) {
-                gx = (int)(int8_t)rd8(core, amelia + 0x10u);
-                gy = (int)(int8_t)rd8(core, amelia + 0x11u);
+    }
+
+    /* 8. Standard BFS goal if no override goal was set. */
+    if (!already_carrying_escort && !escort_npc && !talk_rein_npc && !rescue_rein_ally
+        && !carrying_rein && !want_ch05_chest
+        && !(want_ch17_garm && ch17_phantoms_left <= 1)
+        && !(want_ch17_stele && ch17_phantoms_left <= 1)
+        && shop_want_n == 0) {
+        if (obj->kind == 1 || (obj->kind == 2 && !is_amelia) || obj->kind == 4 || (ch_idx == 21 && !is_amelia)) {
+            int best_ed = 9999;
+            for (int i = 0; i < 50; ++i) {
+                uint32_t e = gSym.gUnitArrayRed + (uint32_t)i * UNIT_STRIDE;
+                if (!rd32(core, e) || (rd32(core, e + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN)))
+                    continue;
+                int ex = (int)(int8_t)rd8(core, e + 0x10u);
+                int ey = (int)(int8_t)rd8(core, e + 0x11u);
+                uint8_t epid = rd8(core, rd32(core, e) + 4u);
+                if (ch_idx == 18 && epid == 0x6Bu)
+                    continue; /* Ignore stationary Roderich on CH-17; kill the 5 phantoms! */
+                int d = abs(ex - ux) + abs(ey - uy);
+                if ((ch_idx == 18 || ch_idx == 19 || ch_idx == 21) && rd8(core, e + 0x44u) == 3u)
+                    d += 40; /* Prioritize moving threats before stationary enemies on CH-17/CH-18/CH-FINAL! */
+                if (obj->kind == 2 && obj->tx >= 0) {
+                    d = abs(ex - obj->tx) + abs(ey - obj->ty);
+                    if (need_ch05_chest)
+                        d = abs(ex - 8) + abs(ey - 2);
+                }
+                if (d < best_ed) {
+                    best_ed = d;
+                    gx = ex;
+                    gy = ey;
+                }
             }
+            if (ch_idx == 20 && best_ed == 9999 && ch18x_mem_x >= 0) {
+                gx = ch18x_mem_x;
+                gy = ch18x_mem_y;
+            }
+        }
+        if (wi.has_heal_staff && (!wi.has_weapon || my_pid == PID_LARACHEL || (ch_idx == 21 && my_pid == PID_SALEH))) {
             int worst_miss = 0;
             for (int i = 0; i < 62; ++i) {
                 uint32_t a = gSym.gUnitArrayBlue + (uint32_t)i * UNIT_STRIDE;
-                if (!rd32(core, a) || a == unit || (rd32(core, a + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16)))
+                if (!rd32(core, a) || a == unit || (rd32(core, a + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
                     continue;
                 int miss = (int)rd8(core, a + 0x12u) - (int)rd8(core, a + 0x13u);
                 if (miss > worst_miss) {
                     worst_miss = miss;
                     gx = (int)(int8_t)rd8(core, a + 0x10u);
                     gy = (int)(int8_t)rd8(core, a + 0x11u);
+                }
+            }
+            if (worst_miss == 0) {
+                uint32_t dues = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true);
+                if (dues) {
+                    gx = (int)(int8_t)rd8(core, dues + 0x10u);
+                    gy = (int)(int8_t)rd8(core, dues + 0x11u);
                 }
             }
         }
@@ -2289,6 +2989,10 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
     int best_x = ux, best_y = uy;
     enum LegalActKind best_act = ACT_WAIT;
     uint8_t best_target_uid = 0;
+    int best_wslot = wi.slot;
+    int best_item_slot = wi.heal_item_slot;
+
+    bool is_fragile_support = (!wi.has_weapon || (my_max_hp < 24 && my_def < 8));
 
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -2298,19 +3002,18 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                 continue;
 
             int ep_cnt = 0;
-            bool use_cons = (is_amelia || carrying_amelia) && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4);
+            bool use_cons = (is_amelia || carrying_amelia || (is_fragile_support && ch_idx != 21))
+                          && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4);
             int ep_dmg = estimate_enemy_phase_dmg(dm, core, unit, x, y, use_cons, &ep_cnt);
-            if (carrying_amelia) {
-                /* Rescuing halves carrier's SPD -> conservatively double enemy threat! */
-                ep_dmg *= 2;
-            }
+            if (carrying_amelia)
+                ep_dmg = (ep_dmg * 3) / 2;
             uint8_t terr = bm_map_terrain_get(core, x, y);
             int terr_bonus = 0;
             if (terr == 0x0Au || terr == 0x1Fu) terr_bonus = 450;
             else if (terr == 0x0Cu || terr == 0x1Du) terr_bonus = 250;
 
-            /* 1. Immediate Seize win! */
-            if (obj->kind == 2 && is_amelia && x == obj->tx && y == obj->ty) {
+            /* 1. Immediate Seize win (held back on CH-05 legal_full until Lyon Box chest is opened!). */
+            if (obj->kind == 2 && is_amelia && x == obj->tx && y == obj->ty && !need_ch05_chest) {
                 int sc = 10000000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
@@ -2318,11 +3021,82 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                 }
             }
 
-            /* 2. CH-04 / CH-16 Escape tile! */
+            /* 2. CH-05 legal_full: Open Lyon Box chest (8, 2) via legal ACT_CHEST! */
+            if (want_ch05_chest && x == 8 && y == 2 && ep_dmg < my_hp - 2) {
+                int sc = 9500000 - ep_dmg * 1000;
+                if (sc > best_score) {
+                    best_score = sc; best_x = x; best_y = y;
+                    best_act = ACT_CHEST; best_target_uid = 0;
+                }
+            }
+
+            /* 2a. CH-04 legal_full: Talk to Rein (13, 8) and Rescue Rein to escape! */
+            if (talk_rein_npc) {
+                int rx = (int)(int8_t)rd8(core, talk_rein_npc + 0x10u);
+                int ry = (int)(int8_t)rd8(core, talk_rein_npc + 0x11u);
+                if (abs(rx - x) + abs(ry - y) == 1 && ep_dmg < my_hp - 4) {
+                    int sc = 9200000 - ep_dmg * 1000;
+                    if (sc > best_score) {
+                        best_score = sc; best_x = x; best_y = y;
+                        best_act = ACT_TALK; best_target_uid = rd8(core, talk_rein_npc + 0x0Bu);
+                    }
+                }
+            }
+            if (rescue_rein_ally) {
+                int rx = (int)(int8_t)rd8(core, rescue_rein_ally + 0x10u);
+                int ry = (int)(int8_t)rd8(core, rescue_rein_ally + 0x11u);
+                if (abs(rx - x) + abs(ry - y) == 1 && ep_dmg < my_hp - 4) {
+                    int sc = 8800000 - ep_dmg * 1000;
+                    if (sc > best_score) {
+                        best_score = sc; best_x = x; best_y = y;
+                        best_act = ACT_RESCUE; best_target_uid = rd8(core, rescue_rein_ally + 0x0Bu);
+                    }
+                }
+            }
+
+            /* 2b. CH-17: Duessel recovers Sacred Twin Garm at (3, 2) via legal ACT_CHEST, and
+             *     in legal_full visits Prayer Stele village (10, 2) via legal ACT_VISIT! */
+            if (want_ch17_garm && x == 3 && y == 2 && ep_dmg < my_hp - 4) {
+                int sc = 8900000 - ep_dmg * 2000;
+                if (sc > best_score) {
+                    best_score = sc; best_x = x; best_y = y;
+                    best_act = ACT_CHEST; best_target_uid = 0;
+                }
+            }
+            if (want_ch17_stele && x == 10 && y == 2 && ep_dmg < my_hp - 4) {
+                int sc = 8600000 - ep_dmg * 2000;
+                if (sc > best_score) {
+                    best_score = sc; best_x = x; best_y = y;
+                    best_act = ACT_VISIT; best_target_uid = 0;
+                }
+            }
+
+            /* 2c. Armory shopping at CH-14 (5, 10) or CH-16 (16, 3)! */
+            if (shop_want_n > 0 && x == shop_x && y == shop_y && ep_dmg < my_hp - 4) {
+                int sc = 6500000 - ep_dmg * 2000;
+                if (sc > best_score) {
+                    best_score = sc; best_x = x; best_y = y;
+                    best_act = ACT_ARMORY; best_target_uid = 0;
+                }
+            }
+
+            /* 2d. Legal Promotion via Item -> Use when unit holds a compatible promotion item! */
+            if (wi.has_promo_item && ep_dmg < my_hp - 6 && !(is_amelia && ep_cnt > 0)) {
+                int sc = 5500000 + terr_bonus - ep_dmg * 3000 - ep_cnt * 20000;
+                if (sc > best_score) {
+                    best_score = sc; best_x = x; best_y = y;
+                    best_act = ACT_PROMOTE; best_target_uid = 0;
+                    best_item_slot = wi.promo_slot;
+                }
+            }
+
+            /* 2e. CH-04 / CH-16 Escape tile! */
             if (obj->kind == 3) {
                 bool on_escape = false;
-                if (ch_idx == 4 && x == 0 && y >= 3 && y <= 5) on_escape = true;
-                if (ch_idx == 17 && is_amelia && x == 1 && y >= 4 && y <= 8) on_escape = true;
+                if (ch_idx == 4 && x == 0 && y >= 3 && y <= 5 && !talk_rein_npc && !rescue_rein_ally)
+                    on_escape = true;
+                if (ch_idx == 17 && is_amelia && !ch16_wait_for_shoppers && x == 1 && y >= 4 && y <= 8)
+                    on_escape = true;
                 if (on_escape) {
                     int sc = (ch_idx == 4 && is_amelia && count_alive_blue(core) > 1) ? 400000 : 9000000;
                     if (sc > best_score) {
@@ -2332,7 +3106,7 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                 }
             }
 
-            /* 2b. CH-11 Wagon / CH-15 Envoy legal Rescue-carry escort! */
+            /* 2f. CH-11 Wagon / CH-15 Envoy legal Rescue-carry escort! */
             if (escort_npc) {
                 int nx = (int)(int8_t)rd8(core, escort_npc + 0x10u);
                 int ny = (int)(int8_t)rd8(core, escort_npc + 0x11u);
@@ -2346,6 +3120,8 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             }
             if (already_carrying_escort) {
                 int sc = 4000000 - bfs[y][x] * 5000 - ep_dmg * 1500;
+                if (ch_idx == 16 && x >= 14 && x <= 16 && y >= 4 && y <= 6 && ep_dmg < my_hp - 4)
+                    sc = 6000000 - ep_dmg * 1000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
                     best_act = ACT_WAIT; best_target_uid = 0;
@@ -2363,8 +3139,9 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                 }
             }
 
-            /* 3. Opportunistic Village visit (only once per tile per chapter, never suicidal!). */
-            if (terr == 0x03u && !gVisitedTile[y][x]
+            /* 3. Opportunistic Village visit (NEVER visit CH-17 (10,2) in legal_main, nor detour on CH-18!). */
+            bool forbid_visit = ((ch_idx == 18 && !is_full && x == 10 && y == 2) || ch_idx == 19);
+            if (terr == 0x03u && !forbid_visit && !gVisitedTile[y][x]
                 && ep_dmg < my_hp - 8
                 && !(is_amelia && (ep_cnt > 0 || ep_dmg >= my_hp - 6))) {
                 int sc = 180000 - ep_dmg * 800;
@@ -2378,7 +3155,7 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             if (wi.has_heal_staff) {
                 for (int i = 0; i < 62; ++i) {
                     uint32_t a = gSym.gUnitArrayBlue + (uint32_t)i * UNIT_STRIDE;
-                    if (!rd32(core, a) || a == unit || (rd32(core, a + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16)))
+                    if (!rd32(core, a) || a == unit || (rd32(core, a + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
                         continue;
                     int ahp = (int)rd8(core, a + 0x13u);
                     int amax = (int)rd8(core, a + 0x12u);
@@ -2390,9 +3167,11 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                     if (d >= 1 && d <= wi.staff_max_r) {
                         int miss = amax - ahp;
                         bool ally_is_amelia = (rd8(core, rd32(core, a) + 4u) == PID_AMELIA);
-                        bool ally_low = (ahp * 100 <= amax * 65);
-                        int sc = (ally_low ? 140000 : 60000) + miss * (ally_is_amelia ? 5000 : 2200) + terr_bonus - ep_dmg * 3000 - ep_cnt * 12000;
-                        if (ep_dmg >= my_hp - 4) sc -= 200000;
+                        bool ally_low = (ahp * 100 <= amax * 75);
+                        int sc = (ally_low ? 220000 : 80000) + miss * (ally_is_amelia ? 6000 : 3500) + terr_bonus - ep_dmg * 3000 - ep_cnt * 15000;
+                        if (ch_idx == 21 && miss >= 15 && ep_dmg < my_hp - 1)
+                            sc = 820000 + miss * 4000 - ep_dmg * 3000;
+                        if (ep_dmg >= my_hp - 4) sc -= 350000;
                         if (sc > best_score) {
                             best_score = sc; best_x = x; best_y = y;
                             best_act = ACT_STAFF; best_target_uid = rd8(core, a + 0x0Bu);
@@ -2402,17 +3181,25 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             }
 
             /* 5. Vulnerary / Elixir self-heal when wounded! */
-            if (wi.has_heal_item && my_hp <= (my_max_hp * (is_amelia ? 75 : 58)) / 100) {
-                int sc = 145000 + (my_max_hp - my_hp) * 2000 + terr_bonus - ep_dmg * 3000 - (is_amelia ? ep_cnt * 150000 : 0);
+            int heal_thresh = is_amelia ? 75 : ((my_max_hp >= 38) ? 55 : 65);
+            if (wi.has_heal_item && my_hp <= (my_max_hp * heal_thresh) / 100) {
+                int use_slot = (wi.has_elixir && (my_max_hp - my_hp) >= 14) ? wi.elixir_slot : wi.heal_item_slot;
+                bool crit_low = (my_hp * 100 <= my_max_hp * 52);
+                int sc = (crit_low ? 520000 : 185000) + (my_max_hp - my_hp) * 2800 + terr_bonus - ep_dmg * 2500 - (is_amelia ? ep_cnt * 150000 : 0);
+                /* On CH-FINAL, if Duessel is adjacent to BOSS-DREAM with an Elixir, full-heal in place to keep countering! */
+                if (ch_idx == 21 && wi.has_elixir && abs(x - obj->tx) + abs(y - obj->ty) == 1 && ep_cnt == 1 && ep_dmg < my_max_hp - 6)
+                    sc = 960000;
                 if (is_amelia && ep_dmg >= my_hp + 4) sc -= 500000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
                     best_act = ACT_ITEM; best_target_uid = 0;
+                    best_item_slot = use_slot;
                 }
             }
 
-            /* 6. Attack reachable enemy! */
-            if (wi.has_weapon) {
+            /* 6. Attack reachable enemy with the BEST usable weapon slot! */
+            if (wi.has_weapon && !want_ch05_chest && !talk_rein_npc && !rescue_rein_ally
+                && ch_idx != 4) {
                 for (int i = 0; i < 50; ++i) {
                     uint32_t e = gSym.gUnitArrayRed + (uint32_t)i * UNIT_STRIDE;
                     if (!rd32(core, e) || (rd32(core, e + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN)))
@@ -2420,72 +3207,182 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
                     int ex = (int)(int8_t)rd8(core, e + 0x10u);
                     int ey = (int)(int8_t)rd8(core, e + 0x11u);
                     int d = abs(ex - x) + abs(ey - y);
-                    if (d < wi.min_r || d > wi.max_r)
-                        continue;
 
+                    uint8_t epid = rd8(core, rd32(core, e) + 4u);
+                    uint8_t ejid = rd8(core, rd32(core, e + 4u) + 4u);
                     int ehp = (int)rd8(core, e + 0x13u);
                     int edef = (int)rd8(core, e + 0x17u);
                     int eres = (int)rd8(core, e + 0x18u);
-                    int espd = (int)rd8(core, e + 0x16u);
-                    int hit_dmg = my_pow + wi.might - (wi.is_magic ? eres : edef);
-                    if (hit_dmg < 0) hit_dmg = 0;
-                    int hits = (my_spd >= espd + 4) ? 2 : 1;
-                    int total_dmg = hit_dmg * hits;
-                    bool ohko = (hit_dmg >= ehp);
-                    bool orko = (total_dmg >= ehp);
-                    bool is_boss = (obj->kind == 0 && rd8(core, rd32(core, e) + 4u) == obj->boss_pid);
-                    bool on_seize_gate = (obj->kind == 2 && ex == obj->tx && ey == obj->ty);
+                    uint8_t eterr = bm_map_terrain_get(core, ex, ey);
+                    if (eterr == 0x0Au || eterr == 0x1Fu) edef += 2;
+                    else if (eterr == 0x0Cu || eterr == 0x1Du) edef += 1;
 
-                    int counter = 0;
-                    if (!ohko) {
-                        struct WeaponInfo ewi;
-                        read_unit_weapons(core, e, &ewi);
-                        if (ewi.has_weapon && d >= ewi.min_r && d <= ewi.max_r) {
-                            int ehit = (int)rd8(core, e + 0x14u) + ewi.might + 2 - (ewi.is_magic ? my_res : my_def);
-                            if (ehit < 0) ehit = 0;
-                            int ehits = (espd >= my_spd + 4) ? 2 : 1;
-                            counter = ehit * ehits;
+                    struct WeaponInfo ewi;
+                    read_unit_weapons(core, e, &ewi);
+                    int eas = ewi.has_weapon
+                            ? unit_attack_speed(core, e, ewi.weapons[0].weight, ewi.weapons[0].spd_bonus)
+                            : unit_attack_speed(core, e, 0, 0);
+
+                    /* Evaluate every usable weapon slot in range d. */
+                    for (int wk = 0; wk < wi.n_weapons; ++wk) {
+                        const struct WeaponSlot * ws = &wi.weapons[wk];
+                        if (d < ws->min_r || d > ws->max_r)
+                            continue;
+
+                        int wta = 0;
+                        if (ewi.has_weapon) {
+                            uint8_t ew = ewi.weapons[0].wtype;
+                            if ((ws->wtype == 0 && ew == 2) || (ws->wtype == 1 && ew == 0) || (ws->wtype == 2 && ew == 1)
+                                || (ws->wtype == 5 && ew == 6) || (ws->wtype == 6 && ew == 7) || (ws->wtype == 7 && ew == 5))
+                                wta = 1;
+                            else if ((ew == 0 && ws->wtype == 2) || (ew == 1 && ws->wtype == 0) || (ew == 2 && ws->wtype == 1)
+                                     || (ew == 5 && ws->wtype == 6) || (ew == 6 && ws->wtype == 7) || (ew == 7 && ws->wtype == 5))
+                                wta = -1;
                         }
-                    }
+                        int mt = ws->might + wta;
+                        if (ws->eff_ptr && jid_in_rom_list(core, ws->eff_ptr, ejid))
+                            mt *= 3;
+                        int hit_dmg = my_pow + ws->pow_bonus + mt - (ws->negate_def ? 0 : (ws->is_magic ? eres : edef));
+                        if (hit_dmg < 0) hit_dmg = 0;
+                        int my_as = unit_attack_speed(core, unit, ws->weight, ws->spd_bonus);
+                        int hits = (my_as >= eas + 4) ? 2 : 1;
+                        if (ws->is_brave) hits *= 2;
+                        int total_dmg = hit_dmg * hits;
+                        bool ohko = (hit_dmg >= ehp);
+                        bool orko = (total_dmg >= ehp);
+                        bool is_boss = (obj->kind == 0 && epid == obj->boss_pid);
+                        bool on_seize_gate = (obj->kind == 2 && ex == obj->tx && ey == obj->ty);
 
-                    /* Exact remaining enemy-phase threat excluding e if we kill e! */
-                    int rem_ep = ep_dmg;
-                    int rem_cnt = ep_cnt;
-                    if (orko) {
-                        for (int ti = 0; ti < dm->count; ++ti) {
-                            if (dm->x[ti] == ex && dm->y[ti] == ey && dm->hit[ti][y][x]) {
-                                int p = dm->atk[ti] + 2 - (dm->is_magic[ti] ? my_res : my_def);
-                                if (p < 0) p = 0;
-                                int hh = (dm->spd[ti] >= my_spd + 4) ? 2 : 1;
-                                rem_ep -= p * hh;
-                                if (rem_ep < 0) rem_ep = 0;
-                                --rem_cnt;
-                                break;
+                        /* Hold back killing last CH-17 phantom until Prayer Stele (10,2) is visited in legal_full! */
+                        if (forbid_last_phantom_kill && is_ch17_phantom_pid(epid) && orko)
+                            continue;
+                        /* On CH-17, skip stationary Roderich (0x6B) and ignore stationary Glen (0x69)
+                         * until all 4 moving phantoms (Valter/Selena/Caellach/Riev) are dead! */
+                        if (ch_idx == 18 && epid == 0x6Bu)
+                            continue;
+                        if (ch_idx == 18 && epid == PID_PHANTOM_GLEN && ch17_phantoms_left > 1)
+                            continue;
+                        /* On CH-16, don't kill Weiss while shoppers are still visiting the Armory! */
+                        if (ch16_wait_for_shoppers && epid == 0x53u && orko)
+                            continue;
+
+                        int raw_counter = 0;
+                        if (ewi.has_weapon && d >= ewi.weapons[0].min_r && d <= ewi.weapons[0].max_r) {
+                            const struct WeaponSlot * ew0 = &ewi.weapons[0];
+                            int emt = ew0->might;
+                            if (ew0->eff_ptr && jid_in_rom_list(core, ew0->eff_ptr, my_jid))
+                                emt *= 3;
+                            int def_st = ew0->negate_def ? 0 : (ew0->is_magic ? my_res : my_def);
+                            if (terr == 0x0Au || terr == 0x1Fu) def_st += 2;
+                            else if (terr == 0x0Cu || terr == 0x1Du) def_st += 1;
+                            int ehit = (int)rd8(core, e + 0x14u) + ew0->pow_bonus + emt - def_st;
+                            if (ehit < 0) ehit = 0;
+                            int ehits = (eas >= my_as + 4) ? 2 : 1;
+                            if (ew0->is_brave) ehits *= 2;
+                            raw_counter = ehit * ehits;
+                        }
+                        int counter = ohko ? 0 : raw_counter;
+
+                        /* Remaining enemy-phase threat excluding e if we kill e! */
+                        int rem_ep = ep_dmg;
+                        int rem_cnt = ep_cnt;
+                        if (orko) {
+                            for (int ti = 0; ti < dm->count; ++ti) {
+                                if (dm->x[ti] == ex && dm->y[ti] == ey && dm->hit[ti][y][x]) {
+                                    int my_u_def = my_def + ((terr == 0x0Au || terr == 0x1Fu) ? 2 : ((terr == 0x0Cu || terr == 0x1Du) ? 1 : 0));
+                                    int ed_one = single_enemy_dmg_to_unit(dm, ti, core, my_u_def, my_res, my_as, my_jid);
+                                    rem_ep -= ed_one;
+                                    if (rem_ep < 0) rem_ep = 0;
+                                    --rem_cnt;
+                                    break;
+                                }
                             }
                         }
-                    }
-                    int risk = counter + rem_ep;
+                        int risk = counter + rem_ep;
 
-                    /* HARD SURVIVAL RULE FOR AMELIA: zero tolerance for lethal or multi-enemy exposure! */
-                    if (is_amelia && !(is_boss && ohko)) {
-                        if (risk >= my_hp - 6 || (my_max_hp < 32 && (rem_cnt > 0 || counter >= my_hp / 2)))
+                        /* HARD SURVIVAL RULE FOR AMELIA: zero tolerance for lethal or multi-enemy exposure! */
+                        if (is_amelia && !(is_boss && ohko)) {
+                            if (my_max_hp < 26 || risk >= my_hp - 6 || (my_max_hp < 32 && (rem_cnt > 0 || raw_counter >= my_hp / 2)))
+                                continue;
+                        }
+                        if (carrying_amelia && risk >= my_hp - 8)
                             continue;
-                    }
-                    if (carrying_amelia && risk >= my_hp - 8)
-                        continue;
+                        /* Never gamble a key unit's life on an OHKO miss against a lethal counterattack! */
+                        if (raw_counter >= my_hp - 2 && !(is_boss && ohko))
+                            continue;
+                        /* Never suicide into a lethal counterattack! */
+                        if (counter >= my_hp - 1 && !(is_boss && ohko))
+                            continue;
+                        /* Never commit a wounded non-killing suicide attack into lethal enemy-phase damage! */
+                        if (!is_boss && !orko && my_hp * 100 <= my_max_hp * 55 && risk >= my_hp - 2)
+                            continue;
+                        /* On CH-FINAL, never attack Draco Zombie from inside BOSS-DREAM's range, and
+                         * only let full-HP tanks (Duessel/Dozla >= 42 HP) with a ready nearby healer or ORKO attack! */
+                        if (ch_idx == 21 && !is_boss && ejid == 0x65u && !orko) {
+                            if (abs(x - obj->tx) + abs(y - obj->ty) <= 2)
+                                continue;
+                            if (my_hp < 42 || counter >= my_hp - 10)
+                                continue;
+                            bool healer_near = false;
+                            for (int hi = 0; hi < 62; ++hi) {
+                                uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
+                                uint32_t hst = rd32(core, hu + 0x0Cu);
+                                if (!rd32(core, hu) || hu == unit || (hst & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_HAS_MOVED | US_BIT16 | US_RESCUED)))
+                                    continue;
+                                struct WeaponInfo hwi;
+                                read_unit_weapons(core, hu, &hwi);
+                                if (!hwi.has_heal_staff)
+                                    continue;
+                                int hx = (int)(int8_t)rd8(core, hu + 0x10u);
+                                int hy = (int)(int8_t)rd8(core, hu + 0x11u);
+                                if (abs(hx - x) + abs(hy - y) <= 5) {
+                                    healer_near = true;
+                                    break;
+                                }
+                            }
+                            if (!healer_near)
+                                continue;
+                        }
 
-                    int sc = 20000 + total_dmg * 600 + terr_bonus - counter * 1200 - rem_ep * 600;
-                    if (is_boss && orko)      sc += 600000;
-                    else if (is_boss)         sc += 55000;
-                    else if (on_seize_gate)   sc += 300000;
-                    else if (orko)            sc += 95000;
-                    if (counter == 0)         sc += 15000;
-                    if (risk >= my_hp - 3 && !(is_boss && orko))
-                        sc -= 250000;
+                        int sc = 25000 + total_dmg * 1100 + wta * 14000 + terr_bonus - counter * 1100 - rem_ep * 450;
+                        if (is_boss && orko)      sc += 1500000;
+                        else if (is_boss)         sc += 280000;
+                        else if (on_seize_gate)   sc += 350000;
+                        else if (orko)            sc += 180000;
+                        if (counter == 0)         sc += 10000;
+                        if ((ch_idx == 18 && is_ch17_phantom_pid(epid)) || (ch_idx == 19 || (ch_idx == 21 && !is_boss)))
+                            sc += (rd8(core, e + 0x44u) != 3u) ? 150000 : 50000; /* clear moving threats first! */
+                        if (ws->crit >= 25)       sc += 8000;
 
-                    if (sc > best_score) {
-                        best_score = sc; best_x = x; best_y = y;
-                        best_act = ACT_ATTACK; best_target_uid = rd8(core, e + 0x0Bu);
+                        /* For chapter bosses (CH-12, CH-FINAL, etc.):
+                         * On CH-FINAL, never suicide into BOSS-DREAM on Player Phase — only attack
+                         * when killing (orko) or surviving counter+EP (otherwise Duessel baits on EP!). */
+                        if (is_boss) {
+                            if (ch_idx == 21) {
+                                /* Never gamble on a Player-Phase miss against BOSS-DREAM when counter+EP is
+                                 * lethal — Duessel safely baits BOSS-DREAM on EP with Garm and survives any miss! */
+                                if (raw_counter + ep_dmg >= my_hp - 3)
+                                    sc -= 2000000;
+                            } else {
+                                if (total_dmg < 5 && !orko)
+                                    sc -= 200000;
+                                else if (counter >= my_hp - 4 && !orko)
+                                    sc -= 400000;
+                                else if (risk >= my_hp - 2 && !orko && !(counter < my_hp - 4 && rem_cnt <= 1))
+                                    sc -= 380000;
+                            }
+                        } else if (risk >= my_hp - 3) {
+                            if (ch_idx >= 18 && my_hp >= 38 && counter < my_hp - 10)
+                                sc -= 35000; /* endgame full-HP tank (Duessel/Cormag/Dozla) clears phantoms & Draco Zombie! */
+                            else
+                                sc -= 320000;
+                        }
+
+                        if (sc > best_score) {
+                            best_score = sc; best_x = x; best_y = y;
+                            best_act = ACT_ATTACK; best_target_uid = rd8(core, e + 0x0Bu);
+                            best_wslot = ws->slot;
+                        }
                     }
                 }
             }
@@ -2500,26 +3397,78 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
             if (min_edist == 999) min_edist = 0;
             int sc;
             if ((is_amelia || carrying_amelia) && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
-                int edge_bonus = carrying_amelia ? (abs(x - w / 2) * 900 + y * 200) : 0;
-                int ed_term = carrying_amelia ? (min_edist * 1500 + edge_bonus) : (((min_edist > 10) ? 10 : min_edist) * 350);
-                sc = 15000 + terr_bonus * 2 - ep_cnt * 400000 - ep_dmg * 25000 + ed_term;
+                int edge_bonus = carrying_amelia ? (abs(x - w / 2) * 900 + y * 200) : (y * 150);
+                if (ch_idx == 21 && is_amelia)
+                    edge_bonus += x * 600; /* On CH-FINAL, stay east of the west-side Draco Zombie! */
+                int ed_term = carrying_amelia ? (min_edist * 1500 + edge_bonus) : (((min_edist > 10) ? 10 : min_edist) * 450 + edge_bonus);
+                sc = 15000 + terr_bonus * 2 - ep_cnt * 450000 - ep_dmg * 30000 + ed_term;
+            } else if (talk_rein_npc || rescue_rein_ally || carrying_rein || want_ch05_chest || shop_want_n > 0
+                       || (want_ch17_garm && ch17_phantoms_left <= 1)
+                       || (want_ch17_stele && ch17_phantoms_left <= 1)) {
+                sc = 35000 - gdist * 2500 + terr_bonus - ep_dmg * 400;
+                if (ep_dmg >= my_hp - 4) sc -= 350000;
             } else if (obj->kind == 4) {
-                sc = terr_bonus * 4 - ep_dmg * 600 - gdist * 60;
+                sc = terr_bonus * 4 - ep_dmg * 500 - gdist * 120;
+                if (ch_idx == 20 && ch18x_mem_x >= 0 && x == ch18x_mem_x && y == ch18x_mem_y && ep_dmg < my_hp - 6)
+                    sc += 250000;
                 if (ep_dmg >= my_hp - 4) sc -= 300000;
             } else {
-                sc = 10000 - gdist * 700 + terr_bonus - ep_dmg * (is_amelia ? 8000 : 300);
+                sc = 10000 - gdist * 750 + terr_bonus - ep_dmg * (is_amelia ? 8000 : (is_fragile_support ? 1200 : 280));
                 if (is_amelia) {
                     if (ep_dmg >= my_hp - 6 || (my_max_hp < 32 && ep_cnt > 0))
                         sc -= 600000;
-                } else if (wi.has_heal_staff && !wi.has_weapon) {
-                    if (ep_cnt > 0 || ep_dmg >= my_hp - 6) sc -= 400000;
+                } else if (is_fragile_support) {
+                    if (ep_cnt > 0 || ep_dmg >= my_hp - 6) sc -= 450000;
                 } else if (ep_dmg >= my_hp - 2) {
-                    sc -= 180000;
+                    sc -= (ch_idx >= 18) ? 500000 : 240000;
                 }
             }
             /* NEVER let a non-Amelia ally camp on Amelia's Seize tile and block victory! */
             if (obj->kind == 2 && !is_amelia && x == obj->tx && y == obj->ty)
                 sc -= 1000000;
+            /* On CH-17..CH-FINAL, if Amelia hasn't moved yet, leave her safe nearby tiles open for her! */
+            if (ch_idx >= 18 && !is_amelia && !carrying_amelia) {
+                uint32_t am_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
+                if (am_u && !(rd32(core, am_u + 0x0Cu) & (US_HAS_MOVED | US_RESCUED))) {
+                    int amx = (int)(int8_t)rd8(core, am_u + 0x10u);
+                    int amy = (int)(int8_t)rd8(core, am_u + 0x11u);
+                    if (abs(x - amx) + abs(y - amy) <= 4 && ep_cnt == 0)
+                        sc -= 800000;
+                }
+            }
+            /* On CH-05 Turn 4-5, keep Amelia outside Turn 5 reinforcement reach from (14,9)/(15,8)! */
+            if (ch_idx == 5 && is_amelia && cur_turn >= 4 && cur_turn <= 5
+                && (abs(x - 14) + abs(y - 9) <= 6 || abs(x - 15) + abs(y - 8) <= 6))
+                sc -= 700000;
+            /* On CH-FINAL, once Draco Zombie is dead (or out of reach), a full-HP tank (Duessel)
+             * equips his strongest 1-range weapon (Silver Lance/Axe) and baits stationary BOSS-DREAM
+             * at (10,2) on Enemy Phase, then uses Elixir or steps out for Saleh/L'Arachel Mend! */
+            if (ch_idx == 21 && !is_amelia && wi.has_weapon && obj->tx >= 0) {
+                int bdist = abs(x - obj->tx) + abs(y - obj->ty);
+                int best_melee_idx = 0;
+                for (int wk = 1; wk < wi.n_weapons; ++wk) {
+                    if (wi.weapons[wk].min_r == 1 && wi.weapons[wk].might > wi.weapons[best_melee_idx].might)
+                        best_melee_idx = wk;
+                }
+                int best_melee_mt = wi.weapons[best_melee_idx].might;
+                if (bdist == 1 && ep_cnt == 1 && ep_dmg < my_hp - 6 && wi.weapons[best_melee_idx].min_r == 1
+                    && (my_pow + best_melee_mt) >= 30) {
+                    int bsc = 850000 - ep_dmg * 1000;
+                    if (bsc > best_score) {
+                        best_score = bsc; best_x = x; best_y = y;
+                        if (best_melee_idx > 0) {
+                            best_act = ACT_EQUIP;
+                            best_item_slot = wi.weapons[best_melee_idx].slot;
+                        } else {
+                            best_act = ACT_WAIT;
+                        }
+                        best_target_uid = 0;
+                    }
+                } else if (my_pid == PID_DUESSEL && my_hp < my_max_hp - 8 && ep_cnt == 0 && bdist <= 5) {
+                    /* Step just outside threat range so Saleh/L'Arachel Mend Duessel to full HP! */
+                    sc = 600000 - bdist * 5000;
+                }
+            }
             if (sc > best_score) {
                 best_score = sc; best_x = x; best_y = y;
                 best_act = ACT_WAIT; best_target_uid = 0;
@@ -2527,20 +3476,11 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         }
     }
 
-    /* Execute chosen move via 100% legal D-PAD + A! */
-    if (gTrace && carrying_amelia) {
-        int ec = 0;
-        int ed = estimate_enemy_phase_dmg(dm, core, unit, best_x, best_y, true, &ec);
-        fprintf(stderr, "  CARRY best=(%d,%d) sc=%d ec=%d ed=%d map=%dx%d mov_at_2_13=%u mov_at_16_13=%u\n",
-                best_x, best_y, best_score, ec, ed, w, h,
-                (unsigned)bm_map_movement_get(core, 2, 13),
-                (unsigned)bm_map_movement_get(core, 16, 13));
-    }
     if (gTrace) {
-        fprintf(stderr, "[TRACE ch=%d t=%u f=%" PRIu32 "] pid=0x%02x (%d,%d)->(%d,%d) act=%d tgt=%u hp=%d/%d carry=%d\n",
-                ch_idx, (unsigned)rd16(core, gSym.gPlaySt + 0x10u), gFrame,
-                my_pid, ux, uy, best_x, best_y, (int)best_act, (unsigned)best_target_uid, my_hp, my_max_hp,
-                carrying_amelia ? 1 : 0);
+        fprintf(stderr, "[TRACE ch=%d t=%u f=%" PRIu32 "] pid=0x%02x (%d,%d)->(%d,%d) act=%d w=%d tgt=%u hp=%d/%d carry=%d\n",
+                ch_idx, (unsigned)cur_turn, gFrame,
+                my_pid, ux, uy, best_x, best_y, (int)best_act, best_wslot, (unsigned)best_target_uid,
+                my_hp, my_max_hp, carrying_amelia ? 1 : 0);
     }
     if (!move_cursor_keypad(core, best_x, best_y)) {
         tap_key(core, KEY_B, 2, 4);
@@ -2558,14 +3498,6 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         step_frames(core, 0, 1);
     }
     if (!menu || rd32(core, menu + 0x30u) != gSym.gUnitActionMenuDef) {
-        if (gTrace) {
-            fprintf(stderr, "  menu timeout! cur=(%d,%d) mov=%u menu=0x%08" PRIx32 " def=0x%08" PRIx32 "\n",
-                    (int)(int16_t)rd16(core, gSym.gBmSt + 0x14u),
-                    (int)(int16_t)rd16(core, gSym.gBmSt + 0x16u),
-                    (unsigned)bm_map_movement_get(core, best_x, best_y),
-                    menu, menu ? rd32(core, menu + 0x30u) : 0u);
-            dump_active_procs(core);
-        }
         tap_key(core, KEY_B, 2, 4);
         return false;
     }
@@ -2580,11 +3512,24 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         ok = select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x5Cu);
         break;
     case ACT_CHEST:
+        gVisitedTile[best_y][best_x] = 1;
         ok = select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x5Du);
+        break;
+    case ACT_TALK:
+        if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x5Au))
+            ok = legal_select_target_uid(core, best_target_uid);
+        break;
+    case ACT_ARMORY:
+        if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x5Fu)) {
+            gShoppedPidMask |= (1u << (my_pid & 31u));
+            ok = legal_shop_armory(core, unit, ch_idx);
+        }
         break;
     case ACT_ATTACK:
         if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x4Fu))
-            ok = legal_select_target_uid(core, best_target_uid);
+            ok = legal_select_submenu_and_target(core, gSym.gWeaponSelectMenuDef,
+                                                 (uint8_t)(0x49u + (best_wslot >= 0 ? best_wslot : 0)),
+                                                 best_target_uid);
         break;
     case ACT_RESCUE:
         if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x63u))
@@ -2592,23 +3537,52 @@ static bool legal_act_one_unit(struct mCore * core, uint32_t unit, int ch_idx,
         break;
     case ACT_STAFF:
         if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x51u))
-            ok = legal_select_target_uid(core, best_target_uid);
+            ok = legal_select_submenu_and_target(core, gSym.gStaffItemSelectMenuDef,
+                                                 (uint8_t)(0x3Eu + (wi.staff_slot >= 0 ? wi.staff_slot : 0)),
+                                                 best_target_uid);
         break;
     case ACT_ITEM:
+    case ACT_PROMOTE:
+    case ACT_EQUIP:
         if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x67u)) {
-            step_frames(core, 0, 8);
-            uint32_t im = find_unlocked_menu(core);
-            if (im) {
-                for (int k = 0; k < wi.heal_item_slot && k < 5; ++k)
-                    tap_key(core, KEY_DOWN, 1, 4);
-                tap_key(core, KEY_A, 2, 8); /* select item */
-                tap_key(core, KEY_A, 2, 8); /* Use */
-                ok = true;
+            uint32_t iw = gFrame;
+            while (gFrame - iw < 90) {
+                uint32_t im = find_menu_by_def(core, gSym.gItemSelectMenuDef);
+                if (im) {
+                    if (select_menu_item_by_override_id(core, gSym.gItemSelectMenuDef, (uint8_t)(0x43u + best_item_slot))) {
+                        uint32_t sw = gFrame;
+                        while (gFrame - sw < 90) {
+                            uint32_t sm = find_menu_by_def(core, gSym.gItemSubMenuDef);
+                            if (sm) {
+                                uint8_t sub_id = (best_act == ACT_EQUIP) ? 0x35u : 0x34u;
+                                ok = select_menu_item_by_override_id(core, gSym.gItemSubMenuDef, sub_id);
+                                break;
+                            }
+                            step_frames(core, 0, 1);
+                        }
+                    }
+                    break;
+                }
+                step_frames(core, 0, 1);
+            }
+            if (best_act == ACT_EQUIP && ok) {
+                /* Equip returns to ItemSelectMenu: press B back to gUnitActionMenuDef and Wait! */
+                for (int g = 0; g < 8; ++g) {
+                    step_frames(core, 0, 6);
+                    uint32_t m = find_menu_by_def(core, gSym.gUnitActionMenuDef);
+                    if (m) {
+                        select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x6Bu);
+                        break;
+                    }
+                    tap_key(core, KEY_B, 2, 5);
+                }
             }
         }
         break;
     case ACT_WAIT:
     default:
+        if (ch_idx == 20)
+            gVisitedTile[best_y][best_x] = 1;
         ok = select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x6Bu);
         break;
     }
@@ -2633,13 +3607,13 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                                double deadline_sec, struct timespec t0,
                                int * out_turns, const char ** out_stop_reason)
 {
-    (void)mode;
     memset(gVisitedTile, 0, sizeof(gVisitedTile));
+    gShoppedPidMask = 0;
     int start_turn = (int)rd16(core, gSym.gPlaySt + 0x10u);
     int last_turn = start_turn;
     int skipped_turn = -1;
     uint64_t skipped_slots = 0;
-    int max_turns = 28;
+    int max_turns = (ch_idx == 21) ? 40 : 28;
     *out_turns = 0;
 
     while (true) {
@@ -2685,7 +3659,6 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                         tap_key(core, KEY_UP, 2, 6);
                     tap_key(core, KEY_A, 2, 8);
                 } else {
-                    /* Wait for "Discard this item? [No]" text to finish, then LEFT (Yes) + A! */
                     step_frames(core, 0, 20);
                     tap_key(core, KEY_LEFT, 2, 6);
                     tap_key(core, KEY_A, 2, 10);
@@ -2695,11 +3668,13 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             uint32_t p_menu = find_unlocked_menu(core);
             if (p_menu) {
                 uint32_t def = rd32(core, p_menu + 0x30u);
-                if (def == gSym.gUnitActionMenuDef) {
+                if (def == gSym.sGradoCh18DirMenuDef && mode == MODE_LEGAL_MAIN) {
+                    if (rd8(core, p_menu + 0x61u) != 3u) tap_key(core, KEY_DOWN, 2, 6);
+                    else                                 tap_key(core, KEY_A, 2, 10);
+                } else if (def == gSym.gUnitActionMenuDef) {
                     if (!select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x6Bu))
                         tap_key(core, KEY_B, 2, 5);
                 } else if (def != gSym.gMapMenuDef) {
-                    /* On 6-slot overflow Convoy/Discard menu, select row 5 (overflow item) so we keep equipped weapon! */
                     if (rd8(core, p_menu + 0x60u) == 6u && rd8(core, p_menu + 0x61u) == 0u)
                         tap_key(core, KEY_UP, 2, 5);
                     tap_key(core, KEY_A, 2, 8);
@@ -2724,8 +3699,6 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             uint32_t p_pp = find_proc(core, gSym.gProcScr_PlayerPhase);
             if (p_pp && rd8(core, p_pp + 0x28u) == 0
                 && (rd32(core, p_pp + 0x0Cu) & ~1u) == (gSym.PlayerPhase_RangeDisplayIdle & ~1u)) {
-                /* Mounted unit in Canto: move to safest reachable tile (minimizing enemy threat
-                 * and maximizing distance from enemies) before confirming Wait! */
                 int w = (int)(int16_t)rd16(core, gSym.gBmMapSize);
                 int h = (int)(int16_t)rd16(core, gSym.gBmMapSize + 2u);
                 int cx = (int)(int16_t)rd16(core, gSym.gBmSt + 0x14u);
@@ -2784,8 +3757,16 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
         get_chapter_objective(core, ch_idx, &obj);
         compute_enemy_danger_map(core, w, h, &gThreat);
 
-        uint32_t amelia = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
-        bool amelia_hurt = amelia && ((int)rd8(core, amelia + 0x13u) * 100 < (int)rd8(core, amelia + 0x12u) * 75);
+        bool any_ally_hurt = false;
+        for (int i = 0; i < 62; ++i) {
+            uint32_t a = gSym.gUnitArrayBlue + (uint32_t)i * UNIT_STRIDE;
+            if (!rd32(core, a) || (rd32(core, a + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
+                continue;
+            if ((int)rd8(core, a + 0x13u) * 100 < (int)rd8(core, a + 0x12u) * 75) {
+                any_ally_hurt = true;
+                break;
+            }
+        }
 
         uint32_t order[62];
         int slot_ids[62];
@@ -2798,7 +3779,6 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             uint32_t st = rd32(core, u + 0x0Cu);
             if (!rd32(core, u) || (st & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_UNSELECTABLE | US_HAS_MOVED | US_BIT16 | US_RESCUED)))
                 continue;
-            /* Skip sleeping (2), berserked (4), or petrified (11/13) units! */
             uint8_t status_idx = rd8(core, u + 0x30u) & 0x0Fu;
             if (status_idx == 2u || status_idx == 4u || status_idx == 11u || status_idx == 13u)
                 continue;
@@ -2806,14 +3786,34 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             struct WeaponInfo wi;
             read_unit_weapons(core, u, &wi);
             int p = (int)rd8(core, u + 0x17u) * 4 + (int)rd8(core, u + 0x13u);
-            if (pid == PID_AMELIA)
-                p = (obj.kind == 2 && abs((int)(int8_t)rd8(core, u + 0x10u) - obj.tx) + abs((int)(int8_t)rd8(core, u + 0x11u) - obj.ty) <= 6) ? 900 : -100;
+            if (pid == PID_AMELIA) {
+                bool can_seize_now = (obj.kind == 2 && obj.tx >= 0
+                                      && bm_map_unit_get(core, obj.tx, obj.ty) == 0
+                                      && !(mode == MODE_LEGAL_FULL && ch_idx == 5 && read_perm_flag(core, 224) == 0)
+                                      && abs((int)(int8_t)rd8(core, u + 0x10u) - obj.tx) + abs((int)(int8_t)rd8(core, u + 0x11u) - obj.ty) <= 5);
+                if (can_seize_now)
+                    p = 900;
+                else if (ch_idx >= 18)
+                    p = -150; /* Move AFTER allies vacate and clear Turn-1 threats; allies leave nearby safe tiles open! */
+                else if (obj.kind == 0 || obj.kind == 1 || obj.kind == 4)
+                    p = 60;
+                else
+                    p = -100;
+            }
+            else if (wi.has_promo_item)
+                p = 1500;
+            else if (ch_idx == 17 && pid == PID_CORMAG && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))))
+                p = 1450; /* Cormag shops FIRST at CH-16 Secret Armory for Master Seal + Silver Lance! */
+            else if (mode == MODE_LEGAL_FULL && ch_idx == 5 && wi.has_chest_key && read_perm_flag(core, 224) == 0)
+                p = 1300;
             else if (ch_idx >= 18 && (st & US_RESCUING))
-                p = -200; /* Amelia carrier acts AFTER combat units clear threats! */
-            else if (ch_idx >= 18 && pid != 0x1Du && !wi.has_weapon && (int)rd8(core, u + 0x12u) >= 30 && (int)rd8(core, u + 0x17u) >= 10)
-                p = 1200; /* Bulky flying/mounted bodyguard rescues squishy Amelia first on Turn 1! */
+                p = -200;
+            else if (ch_idx == 21 && wi.has_heal_staff && (pid == PID_SALEH || pid == PID_LARACHEL))
+                p = -30; /* On CH-FINAL, Mend healers act right AFTER Duessel steps out of BOSS-DREAM range! */
+            else if (wi.has_heal_staff && any_ally_hurt && (!wi.has_weapon || pid == PID_LARACHEL))
+                p = 1100;
             else if (wi.has_heal_staff && !wi.has_weapon)
-                p = amelia_hurt ? 1000 : -50;
+                p = -50;
             order[n_ready] = u;
             slot_ids[n_ready] = i;
             prio[n_ready] = p;
@@ -2831,7 +3831,7 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             if (prio[i] > prio[best_idx])
                 best_idx = i;
 
-        if (!legal_act_one_unit(core, order[best_idx], ch_idx, &obj, &gThreat))
+        if (!legal_act_one_unit(core, mode, order[best_idx], ch_idx, &obj, &gThreat))
             skipped_slots |= (1ULL << slot_ids[best_idx]);
         step_frames(core, 0, 4);
     }
@@ -3085,6 +4085,16 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
 {
     gLegalMode = true; /* HARD ENFORCED: ANY wr8/wr16/wr32 CALL ABORTS! */
 
+    static const int kSeqFull[22] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
+    };
+    static const int kSeqMain[20] = {
+        0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21
+    };
+    const bool is_full = (mode == MODE_LEGAL_FULL);
+    const int * expect_seq = is_full ? kSeqFull : kSeqMain;
+    const int expect_len = is_full ? 22 : 20;
+
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
 
@@ -3107,7 +4117,7 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
     const char * stop_reason = "completed";
     int failed_chapter = -1;
 
-    for (int step = 0; step < max_chapters && step < MAX_CHAIN_CHAPTERS; ++step) {
+    for (int step = 0; step < max_chapters && step < expect_len && step < MAX_CHAIN_CHAPTERS; ++step) {
         if (!drive_to_player_phase_idle(core, mode, 12000, difficulty_choice, step == 0 ? &did_diff : NULL)) {
             stop_reason = "failed_entering_player_phase";
             failed_chapter = (int)(int8_t)rd8(core, gSym.gPlaySt + 0x0Eu);
@@ -3119,6 +4129,12 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
         }
 
         int actual_ch = (int)(int8_t)rd8(core, gSym.gPlaySt + 0x0Eu);
+        if (actual_ch != expect_seq[step]) {
+            stop_reason = "unexpected_chapter_transition";
+            failed_chapter = actual_ch;
+            break;
+        }
+
         obs[step].chapter_index = actual_ch;
         obs[step].frame_entered = gFrame;
         obs[step].party_gold = rd32(core, gSym.gPlaySt + 0x08u);
@@ -3176,7 +4192,13 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
             }
             uint32_t p_m = find_unlocked_menu(core);
             if (p_m) {
-                tap_key(core, KEY_A, 2, 10);
+                uint32_t def = rd32(core, p_m + 0x30u);
+                if (def == gSym.sGradoCh18DirMenuDef && mode == MODE_LEGAL_MAIN) {
+                    if (rd8(core, p_m + 0x61u) != 3u) tap_key(core, KEY_DOWN, 2, 6);
+                    else                              tap_key(core, KEY_A, 2, 10);
+                } else {
+                    tap_key(core, KEY_A, 2, 10);
+                }
                 continue;
             }
             tap_key(core, (tick++ % 2 == 0) ? KEY_START : KEY_A, 2, 6);
@@ -3184,6 +4206,11 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
         if (!saw_post_save || next_ch < 0 || next_ch == actual_ch) {
             stop_reason = "post_chapter_save_timeout";
             failed_chapter = actual_ch;
+            break;
+        }
+        if (step + 1 < expect_len && next_ch != expect_seq[step + 1]) {
+            stop_reason = "unexpected_chapter_transition";
+            failed_chapter = next_ch;
             break;
         }
 
@@ -3203,6 +4230,16 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
         }
     }
 
+    int ch05x_open   = core ? read_perm_flag(core, 224) : 0;
+    int ch05x_clear  = core ? read_perm_flag(core, 207) : 0;
+    int ch18x_open   = core ? read_perm_flag(core, 247) : 0;
+    int ch18x_clear  = core ? read_perm_flag(core, 221) : 0;
+    int final_sealed = core ? read_perm_flag(core, 254) : 0;
+    int dir_bits = core ? ((read_perm_flag(core, 166) << 0)
+                         | (read_perm_flag(core, 167) << 1)
+                         | (read_perm_flag(core, 168) << 2)
+                         | (read_perm_flag(core, 169) << 3)) : 0;
+
     if (sram_out && core) {
         uint8_t final_sram[GBA_SRAM_SIZE];
         extract_sram_bytes(core, final_sram);
@@ -3213,31 +4250,53 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
     double wall_sec = (double)(t1.tv_sec - t0.tv_sec)
                     + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
 
-    bool full_legal_verified = (gRamMutations == 0 && all_reloads_ok
-                                && cleared_count >= 20
+    /* Exact-sequence and mode-specific optional-chapter flag predicate (Finding 4957729774). */
+    bool seq_matches = (cleared_count == expect_len);
+    for (int i = 0; seq_matches && i < expect_len; ++i) {
+        if (obs[i].chapter_index != expect_seq[i])
+            seq_matches = false;
+    }
+    bool flags_match = is_full
+        ? (ch05x_open == 1 && ch05x_clear == 1 && ch18x_open == 1 && ch18x_clear == 1 && final_sealed == 1)
+        : (ch05x_open == 0 && ch05x_clear == 0 && ch18x_open == 0 && ch18x_clear == 0 && final_sealed == 1);
+
+    bool full_legal_verified = (gRamMutations == 0
+                                && all_reloads_ok
+                                && seq_matches
+                                && flags_match
                                 && mnc4_complete && credits_seen && ce_active
-                                && cold_reloads == cleared_count - 1);
+                                && cold_reloads == expect_len - 1);
 
     printf("{\n");
     printf("  \"run_kind\": \"legal_gameplay_campaign\",\n");
-    printf("  \"mode\": \"%s\",\n", (mode == MODE_LEGAL_FULL) ? "legal_full" : "legal_main");
+    printf("  \"mode\": \"%s\",\n", is_full ? "legal_full" : "legal_main");
     printf("  \"ram_assisted_transition_smoke\": false,\n");
     printf("  \"ram_mutations\": %" PRIu64 ",\n", gRamMutations);
     printf("  \"keypad_presses\": %" PRIu64 ",\n", gKeypadPresses);
     printf("  \"chapter_index_overwrites\": 0,\n");
     printf("  \"difficulty\": \"%s\",\n", difficulty_choice == 0 ? "easy" : "normal");
     printf("  \"options_set_via_keypad\": %s,\n", options_set ? "true" : "false");
+    printf("  \"expected_chapters\": %d,\n", expect_len);
     printf("  \"chapters_cleared\": %d,\n", cleared_count);
     printf("  \"chapter_sequence\": [");
     for (int i = 0; i < cleared_count; ++i)
         printf("%s%d", i ? ", " : "", obs[i].chapter_index);
     printf("],\n");
+    printf("  \"sequence_matches_mode\": %s,\n", seq_matches ? "true" : "false");
     printf("  \"cold_sram_reloads\": %d,\n", cold_reloads);
     printf("  \"sram_continuity_verified\": %s,\n", (all_reloads_ok && cold_reloads >= (cleared_count > 0 ? cleared_count - 1 : 0)) ? "true" : "false");
     printf("  \"mnc4_complete\": %s,\n", mnc4_complete ? "true" : "false");
     printf("  \"credits_seen\": %s,\n", credits_seen ? "true" : "false");
     printf("  \"character_endings_active\": %s,\n", ce_active ? "true" : "false");
     printf("  \"ending_entry_ptr\": \"0x%08" PRIx32 "\",\n", ending_ptr);
+    printf("  \"flags\": {\n");
+    printf("    \"ch05x_open\": %d,\n", ch05x_open);
+    printf("    \"ch05x_clear\": %d,\n", ch05x_clear);
+    printf("    \"ch18x_open\": %d,\n", ch18x_open);
+    printf("    \"ch18x_clear\": %d,\n", ch18x_clear);
+    printf("    \"final_sealed\": %d,\n", final_sealed);
+    printf("    \"direction_onehot\": %d\n", dir_bits);
+    printf("  },\n");
     printf("  \"legal_playable_alpha_verified\": %s,\n", full_legal_verified ? "true" : "false");
     printf("  \"stop_reason\": \"%s\",\n", stop_reason);
     printf("  \"failed_chapter\": %d,\n", failed_chapter);
@@ -3262,7 +4321,7 @@ static int run_legal_gameplay(enum DriverMode mode, const char * rom_path,
 
     free(fb);
     destroy_core(core);
-    return (gRamMutations == 0 && all_reloads_ok) ? 0 : 1;
+    return full_legal_verified ? 0 : 1;
 }
 
 int main(int argc, char ** argv)
