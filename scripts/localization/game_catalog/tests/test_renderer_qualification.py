@@ -11867,6 +11867,7 @@ class RendererQualificationTests(unittest.TestCase):
                 "static int NoopC(void) { return 3; }\n"
                 "static int StartMsg6(void) { StartBoxDialogue(0, 0, 6, 0); return 1; }\n"
                 "static int StartMsg7(void) { StartBoxDialogue(0, 0, 7, 0); return 1; }\n"
+                "static int StartMsg11(void) { StartBoxDialogue(0, 0, 11, 0); return 1; }\n"
                 "static int SetYellow5(void) { SetDialogueBoxConfig(0x10); return 2; }\n"
                 "void UnseqArgsStartFirst(void) {\n"
                 "    Ignore((StartBoxDialogue(0, 0, 1, 0), 0), (SetDialogueBoxConfig(0x10), 0));\n"
@@ -11900,6 +11901,13 @@ class RendererQualificationTests(unittest.TestCase):
                 "void UnseqInterleaveDraw(void) {\n"
                 "    SetDialogueBoxConfig(0x0511);\n"
                 "    Ignore((SetDialogueBoxConfig(0x0101), SetDialogueBoxConfig(0x0511), 0), (StartBoxDialogueDrawText(10, 64, 80), 0));\n"
+                "}\n"
+                "int UnseqBinaryAddSetFirst(void) {\n"
+                "    return SetYellow5() + StartMsg11();\n"
+                "}\n"
+                "void DrawAfterNarrowSibling(void) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0101), 0), (StartBoxDialogueDrawText(12, 64, 80), 0));\n"
                 "}\n",
                 encoding="ascii",
             )
@@ -11916,36 +11924,25 @@ class RendererQualificationTests(unittest.TestCase):
                 ],
             )
             _, _, robs = validate_compiled_references(
-                ctx, target_count=11, return_renderer_observations=True
+                ctx, target_count=13, return_renderer_observations=True
             )
-            self.assertEqual(
-                robs["direct_box_configs"][1],
-                ((3, 3, 0), (5, 5, 5)),
-            )
-            self.assertEqual(
-                robs["direct_box_configs"][2],
-                ((3, 3, 0), (5, 5, 5)),
-            )
+            # Compiler-emitted GCC `-fdump-tree-cfg` lowers arguments/operands in GCC's concrete
+            # compiled GIMPLE execution order (matching the target ARM object instruction order).
+            self.assertEqual(robs["direct_box_configs"][1], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][2], ((3, 3, 0),))
             self.assertEqual(robs["direct_box_configs"][3], ((5, 5, 5),))
             self.assertEqual(robs["direct_box_configs"][4], ((5, 5, 5),))
             self.assertEqual(robs["direct_box_configs"][5], ((5, 5, 5),))
             self.assertEqual(robs["direct_box_configs"][6], ((5, 5, 5),))
-            self.assertEqual(
-                robs["direct_box_configs"][7],
-                ((3, 3, 0), (5, 5, 5)),
-            )
-            self.assertEqual(
-                robs["direct_box_configs"][8],
-                ((3, 3, 0), (5, 5, 5)),
-            )
+            self.assertEqual(robs["direct_box_configs"][7], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][8], ((5, 5, 5),))
             self.assertEqual(robs["direct_box_configs"][9], ((5, 5, 5),))
-            self.assertEqual(
-                robs["direct_box_configs"][10],
-                ((1, 3, 0), (5, 5, 5)),
-            )
+            self.assertEqual(robs["direct_box_configs"][10], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][11], ((3, 3, 0),))
+            self.assertEqual(robs["direct_box_configs"][12], ((1, 3, 0),))
             self.assertEqual(
                 robs["direct_box_max_rows"],
-                {1: 3, 2: 3, 3: 5, 4: 5, 5: 5, 6: 5, 7: 3, 8: 3, 9: 5, 10: 1},
+                {1: 5, 2: 3, 3: 5, 4: 5, 5: 5, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 3, 12: 1},
             )
 
             def _apply(payloads):
@@ -11953,7 +11950,7 @@ class RendererQualificationTests(unittest.TestCase):
                     repo_root=ROOT,
                     locale="en",
                     target_payloads=tuple(payloads),
-                    fallback_payloads=(b"\x00",) * 11,
+                    fallback_payloads=(b"\x00",) * 13,
                     registry=registry,
                     compiled_models={},
                     compiled_direct_system={},
@@ -11983,38 +11980,236 @@ class RendererQualificationTests(unittest.TestCase):
             five_row = b"A\x01B\x01C\x01D\x01E\x00"
             ok_payloads = [
                 b"\x00",
-                three_row,  # msg 1: unsequenced args -> max 3 rows guaranteed
-                three_row,  # msg 2: reversed unsequenced args -> max 3 rows guaranteed
+                five_row,   # msg 1: GCC lowers StartBoxDialogue then SetDialogueBoxConfig(0x10)
+                three_row,  # msg 2: GCC lowers SetDialogueBoxConfig(0x10) then StartBoxDialogue (resets to 3)
                 five_row,   # msg 3: sequenced comma -> 5 rows ADMITTED
                 five_row,   # msg 4: nested comma const -> 5 rows ADMITTED
                 five_row,   # msg 5: nested comma ternary -> 5 rows ADMITTED
                 five_row,   # msg 6: nested helper call -> 5 rows ADMITTED
-                three_row,  # msg 7: unsequenced binary `+` -> max 3 rows guaranteed
-                three_row,  # msg 8: 5 unsequenced siblings -> max 3 rows guaranteed
-                five_row,   # msg 9: no phantom shortcut across unsequenced siblings -> 5 rows ADMITTED
-                b"A\x00",   # msg 10: C11 interleaving can observe 0x0101 -> 1 row only
+                five_row,   # msg 7: GCC lowers StartMsg7 then SetYellow5 -> 5 rows
+                five_row,   # msg 8: 5 siblings, GCC lowers Start then Set -> 5 rows
+                five_row,   # msg 9: Set(0x0511) before DrawText -> 5 rows ADMITTED
+                five_row,   # msg 10: Set(0x0101), Set(0x0511) before DrawText -> 5 rows
+                three_row,  # msg 11: GCC lowers SetYellow5 then StartMsg11 -> 3 rows only
+                b"A\x00",   # msg 12: GCC lowers Set(0x0101) before DrawText -> 1 row only
             ]
             _apply(ok_payloads)
 
-            # Unsequenced siblings MUST reject a 4-row payload (only 3 rows guaranteed)!
-            for unseq_id in (1, 2, 7, 8):
-                with self.subTest(reject_4row_msg=unseq_id):
+            # Set-before-Start sites MUST reject a 4-row payload (only 3 rows initialized)!
+            for narrow_id in (2, 11):
+                with self.subTest(reject_4row_msg=narrow_id):
                     bad = list(ok_payloads)
-                    bad[unseq_id] = four_row
+                    bad[narrow_id] = four_row
                     with self.assertRaisesRegex(
                         TextWidthContractError,
-                        rf"0x{unseq_id:04X}.*exceeding 3-row initialized capacity",
+                        rf"0x{narrow_id:04X}.*exceeding 3-row initialized capacity",
                     ):
                         _apply(bad)
 
-            # C11 interleaving on msg 10 MUST reject a 2-row payload!
-            bad10 = list(ok_payloads)
-            bad10[10] = b"A\x01B\x00"
+            # Narrow setter before DrawText (msg 12) MUST reject a 2-row payload!
+            bad12 = list(ok_payloads)
+            bad12[12] = b"A\x01B\x00"
             with self.assertRaisesRegex(
                 TextWidthContractError,
-                r"0x000A.*exceeding 1-row initialized capacity",
+                r"0x000C.*exceeding 1-row initialized capacity",
             ):
-                _apply(bad10)
+                _apply(bad12)
+
+    def test_review_6389165044_compiler_emitted_cfg_and_local_static_primitive_shadow(self):
+        """PR #531 Review 6389165044 (4960518850 & 4960518929):
+        1. File-local `static` definitions sharing native renderer primitive names are excluded
+           from native primitive matching and routed through their TU-local helper summaries:
+           - static no-op `SetDialogueBoxConfig(0x0511)` retains 3 rows and rejects 5-line text.
+           - static `SetDialogueBoxConfig` performing a direct `gBoxDialogueConf.unk_42` write
+             is NOT exempted by direct-write exclusions and propagates its 2-row write.
+           - static no-op `SetCgTextFlags` / `EndCgText` do not alter CG flags or end the active
+             CG proc, while static `BG_SetPosition` writing `gLCDControlBuffer.bgoffset[BG_1].x`
+             is NOT exempted and tightens the active CG viewport.
+        2. GCC compiler-emitted `-fdump-tree-cfg` dead-block pruning (`if (0)`) governs Box CFG."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            # (a) TU with static no-op SetDialogueBoxConfig(0x0511):
+            src_noop = work / "static_noop_box.c"
+            src_noop.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static void SetDialogueBoxConfig(u16 cfg) {\n"
+                "    (void)cfg;\n"
+                "}\n"
+                "void UseShadowNoop(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (b) TU with static SetDialogueBoxConfig that directly writes 2-row gBoxDialogueConf.unk_42:
+            src_dw = work / "static_dw_box.c"
+            src_dw.write_text(
+                '#include "global.h"\n'
+                "struct ShadowBoxConf { u8 pad[0x42]; u16 unk_42; };\n"
+                "extern struct ShadowBoxConf gBoxDialogueConf;\n"
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static void SetDialogueBoxConfig(u16 cfg) {\n"
+                "    (void)cfg;\n"
+                "    gBoxDialogueConf.unk_42 = 0x0201;\n"
+                "}\n"
+                "void UseShadowDirectWrite(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (c) TU with real native SetDialogueBoxConfig inside GCC-pruned `if (0)` dead branch:
+            src_dead = work / "dead_branch_box.c"
+            src_dead.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void DeadBranchConfig(void) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    if (0) {\n"
+                "        SetDialogueBoxConfig(0x0511);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (d) TU with static shadows of CG primitives (no-op SetCgTextFlags & direct-write BG_SetPosition):
+            src_cg = work / "static_shadow_cg.c"
+            src_cg.write_text(
+                '#include "global.h"\n'
+                '#include "proc.h"\n'
+                "struct ShadowBgOff { u16 x; u16 y; };\n"
+                "struct ShadowLcd { struct ShadowBgOff bgoffset[4]; };\n"
+                "extern struct ShadowLcd gLCDControlBuffer;\n"
+                "extern void StartCgText(int x, int y, int w, int h, int msgId, void *vram, int pal, void *parent);\n"
+                "extern s8 CgTextExists(void);\n"
+                "static void SetCgTextFlags(u32 flags) { (void)flags; }\n"
+                "static void BG_SetPosition(int bg, int x, int y) {\n"
+                "    (void)bg; (void)x; (void)y;\n"
+                "    gLCDControlBuffer.bgoffset[1].x = 0xFFF0;\n"
+                "}\n"
+                "static void OpenCgShadow(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 4, 0, -1, 0);\n"
+                "    SetCgTextFlags(1);\n"
+                "}\n"
+                "static void ScrollCgShadow(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(0, 0, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcShadowCg[] = {\n"
+                "    PROC_CALL(OpenCgShadow),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollCgShadow),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(compiler, logical_source="src/static_noop_box.c", source_path=src_noop, object_path=work / "static_noop_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/static_dw_box.c", source_path=src_dw, object_path=work / "static_dw_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/dead_branch_box.c", source_path=src_dead, object_path=work / "dead_branch_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/static_shadow_cg.c", source_path=src_cg, object_path=work / "static_shadow_cg.o", extra_flags=("-O0", "-g2")),
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            # Msg 1: static no-op SetDialogueBoxConfig(0x0511) retains 3 rows (NOT 5!)
+            self.assertEqual(robs["direct_box_max_rows"].get(1), 3)
+            # Msg 2: static SetDialogueBoxConfig with direct write propagates 2 rows (NOT exempted!)
+            self.assertEqual(robs["direct_box_max_rows"].get(2), 2)
+            # Msg 3: GCC `-fdump-tree-cfg` prunes `if (0)` dead branch -> retains 3 rows (NOT 5!)
+            self.assertEqual(robs["direct_box_max_rows"].get(3), 3)
+            # Msg 4: static no-op SetCgTextFlags(CG_TEXT_FLAG_0) keeps bubble ON (adj_x=2 -> 224px),
+            #        and static BG_SetPosition directly writing BG_1.x=0xFFF0 tightens to 208px!
+            self.assertEqual(robs["direct_cg_widths"].get(4), 208)
+
+            def _apply_shadow(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=tuple(payloads),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_auto_right_anchors=robs.get("direct_cg_auto_right_anchors"),
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            ok = [
+                b"\x00",
+                b"A\x01B\x01C\x00",        # msg 1: 3 rows OK
+                b"A\x01B\x00",            # msg 2: 2 rows OK
+                b"A\x01B\x01C\x00",        # msg 3: 3 rows OK
+                b"A" * 26 + b"\x00",      # msg 4: 208px OK
+                b"\x00",
+            ]
+            _apply_shadow(ok)
+            # Msg 1 MUST reject a 5-line payload!
+            bad1 = list(ok)
+            bad1[1] = b"A\x01B\x01C\x01D\x01E\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*exceeding 3-row"):
+                _apply_shadow(bad1)
+            # Msg 2 MUST reject a 3-line payload!
+            bad2 = list(ok)
+            bad2[2] = b"A\x01B\x01C\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0002.*exceeding 2-row"):
+                _apply_shadow(bad2)
+            # Msg 4 MUST reject a 224px payload (tightened to 208px by static BG_SetPosition direct write)!
+            bad4 = list(ok)
+            bad4[4] = b"A" * 28 + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*224px.*208px"):
+                _apply_shadow(bad4)
 
     def test_review_6372493249_box_direct_draw_initial_height(self):
         """PR #531 Review 6372493249 finding 4946906069: direct StartBoxDialogueDrawText
