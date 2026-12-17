@@ -5,11 +5,13 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import html as html_lib
 import importlib.util
 import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -35,7 +37,143 @@ def _load_module(name: str, rel_path: str):
     return mod
 
 
-class _DeterministicWorktreeGitHub(wc.GitHub):
+def _render_inline_fixture_html(text: str) -> str:
+    """Test-only helper rendering simple clean Markdown inline spans (`code`, **bold**, [text](url))
+    into GitHub-style HTML for non-HTML-parser behavioral test fixtures."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "`":
+            end = text.find("`", i + 1)
+            if end != -1:
+                out.append(f'<code class="notranslate">{html_lib.escape(text[i + 1 : end])}</code>')
+                i = end + 1
+                continue
+        if text.startswith("**", i):
+            end = text.find("**", i + 2)
+            if end != -1:
+                out.append(f"<strong>{html_lib.escape(text[i + 2 : end])}</strong>")
+                i = end + 2
+                continue
+        if text[i] == "[":
+            rb = text.find("]", i + 1)
+            if rb != -1 and rb + 1 < n and text[rb + 1] == "(":
+                rp = text.find(")", rb + 2)
+                if rp != -1:
+                    lbl = html_lib.escape(text[i + 1 : rb])
+                    url = html_lib.escape(text[rb + 2 : rp], quote=True)
+                    out.append(f'<a href="{url}">{lbl}</a>')
+                    i = rp + 1
+                    continue
+        out.append(html_lib.escape(text[i]))
+        i += 1
+    return "".join(out)
+
+
+def _render_fixture_html(md: str) -> str:
+    """Test-only fixture renderer turning clean test Markdown comments/PR bodies into GitHub-style
+    `body_html` so behavioral reconciliation tests exercise the real HTMLParser path. HTML-exclusion
+    security tests feed exact verbatim GitHub `cmark-gfm` HTML directly instead of this helper."""
+    if not isinstance(md, str) or not md.strip():
+        return ""
+    stripped = md.strip()
+    if stripped.startswith("<pre>") and stripped.endswith("</pre>"):
+        return stripped
+    lines = md.splitlines()
+    blocks: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        ln = lines[i]
+        s = ln.strip()
+        if not s:
+            i += 1
+            continue
+        if s.startswith("```") or s.startswith("~~~"):
+            ch = s[0]
+            flen = len(s) - len(s.lstrip(ch))
+            info = s[flen:].strip().lower()
+            i += 1
+            body_lines: list[str] = []
+            while i < n and not (lines[i].strip().startswith(ch * flen) and not lines[i].strip().lstrip(ch)):
+                body_lines.append(lines[i])
+                i += 1
+            if i < n:
+                i += 1
+            escaped = html_lib.escape("\n".join(body_lines))
+            if info == "json":
+                blocks.append(f'<div class="highlight highlight-source-json"><pre class="notranslate">{escaped}</pre></div>')
+            else:
+                blocks.append(f'<pre class="notranslate"><code class="notranslate">{escaped}</code></pre>')
+            continue
+        if s.startswith(">"):
+            bq: list[str] = []
+            while i < n and lines[i].strip().startswith(">"):
+                bq.append(lines[i].strip()[1:].lstrip())
+                i += 1
+            blocks.append(f"<blockquote><p>{_render_inline_fixture_html(chr(10).join(bq))}</p></blockquote>")
+            continue
+        if s.startswith("- "):
+            items: list[str] = []
+            while i < n and lines[i].strip().startswith("- "):
+                item_txt = lines[i].strip()[2:]
+                i += 1
+                sub_ol: list[str] = []
+                while i < n and re.match(r"^\s+[0-9]+\.\s+", lines[i]):
+                    sub_ol.append(re.sub(r"^\s+[0-9]+\.\s+", "", lines[i]))
+                    i += 1
+                if sub_ol:
+                    ol_html = "<ol>" + "".join(f"<li>{_render_inline_fixture_html(x)}</li>" for x in sub_ol) + "</ol>"
+                    items.append(f"<li>{_render_inline_fixture_html(item_txt)}{ol_html}</li>")
+                else:
+                    items.append(f"<li>{_render_inline_fixture_html(item_txt)}</li>")
+            blocks.append("<ul>" + "".join(items) + "</ul>")
+            continue
+        if re.match(r"^[0-9]+\.\s+", s):
+            m0 = re.match(r"^([0-9]+)\.\s+", s)
+            start_n = int(m0.group(1)) if m0 else 1
+            ol_items: list[str] = []
+            while i < n and re.match(r"^[0-9]+\.\s+", lines[i].strip()):
+                ol_items.append(re.sub(r"^[0-9]+\.\s+", "", lines[i].strip()))
+                i += 1
+            start_attr = f' start="{start_n}"' if start_n != 1 else ""
+            blocks.append(f"<ol{start_attr}>" + "".join(f"<li>{_render_inline_fixture_html(x)}</li>" for x in ol_items) + "</ol>")
+            continue
+        para: list[str] = []
+        while i < n and lines[i].strip() and not lines[i].strip().startswith(("- ", ">", "```", "~~~")) and not re.match(r"^[0-9]+\.\s+", lines[i].strip()):
+            para.append(lines[i])
+            i += 1
+        blocks.append("<p>" + "<br>".join(_render_inline_fixture_html(p) for p in para) + "</p>")
+    return "\n".join(blocks)
+
+
+def _attach_fixture_html(obj):
+    """Recursively attach `body_html` to mock GitHub comment/PR dicts that provide `body` without
+    an explicit `body_html` key (preserving explicit `body_html: None` or custom HTML verbatim)."""
+    if isinstance(obj, dict):
+        if "body" in obj and "body_html" not in obj and isinstance(obj["body"], str):
+            obj["body_html"] = _render_fixture_html(obj["body"])
+        for v in obj.values():
+            _attach_fixture_html(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            _attach_fixture_html(item)
+    return obj
+
+
+class _HtmlFixtureGitHub(wc.GitHub):
+    """Test-only wc.GitHub base class that attaches fixture `body_html` to mock REST responses
+    that omit an explicit `body_html` key (while preserving explicit `body_html: None` or custom HTML)."""
+
+    def get(self, *args, **kwargs):
+        return _attach_fixture_html(super().get(*args, **kwargs))
+
+    def pages(self, *args, **kwargs):
+        return _attach_fixture_html(super().pages(*args, **kwargs))
+
+
+class _DeterministicWorktreeGitHub(_HtmlFixtureGitHub):
     """Deterministic in-memory GitHub API stub for real disposable-Git worktree_cleanup tests."""
     def graphql(self, _query: str, _variables: dict | None = None):
         return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
@@ -641,6 +779,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         obs[k] = {**obs[k], **v}
                     else:
                         obs[k] = v
+            _attach_fixture_html(obs.get("manual_handoff_observations"))
             return obs
 
         return _observe
@@ -1086,7 +1225,7 @@ class GradoM13PublishTests(unittest.TestCase):
             annotated_tag_sha = "7a6b5c4d3e2f109876543210fedcba9876543210"
             tag_name = published_release["tag_name"]
 
-            class _LiveObserverGitHub(wc.GitHub):
+            class _LiveObserverGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
                     return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, r: pathlib.Path):
@@ -2403,7 +2542,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 tag_sha_bad = "cc33dd44ee55ff660011223344556677889900aa"
                 tag_sha_cyc = "dd44ee55ff660011223344556677889900aabbcc"
 
-                class _TagResolutionGitHub(wc.GitHub):
+                class _TagResolutionGitHub(_HtmlFixtureGitHub):
                     def __init__(self, responses: dict[str, object]):
                         super().__init__(REPO_ROOT)
                         self._responses = responses
@@ -2652,7 +2791,7 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertTrue(any("404" in b for b in res_404["manual_handoff"]["blockers"]))
 
         # Also exercise _fetch_github_comment live when GitHub adapter raises wc.Retain (404)
-        class _Failing404GitHub(wc.GitHub):
+        class _Failing404GitHub(_HtmlFixtureGitHub):
             def request(self, endpoint: str):
                 raise wc.Retain(f"gh failed (exit 1): HTTP 404 Not Found for {endpoint}")
 
@@ -2920,7 +3059,7 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertFalse(res_no_tl["manual_handoff_verified"])
 
         # And verify _observe_manual_criteria ALWAYS fetches issue timeline even when explicit activation URL is supplied!
-        class _ExplicitActTimelineGitHub(wc.GitHub):
+        class _ExplicitActTimelineGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(self):
@@ -3119,7 +3258,7 @@ class GradoM13PublishTests(unittest.TestCase):
             post_mixed = self._valid_post_merge_evidence()
             post_mixed["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
 
-            class _MixedPRStreamGitHub(wc.GitHub):
+            class _MixedPRStreamGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
                     return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, comp_html: str):
@@ -3505,7 +3644,7 @@ class GradoM13PublishTests(unittest.TestCase):
             post_pr_head = self._valid_post_merge_evidence()
             post_pr_head["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
 
-            class _OpenPRHeadGitHub(wc.GitHub):
+            class _OpenPRHeadGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
                     return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, comp_html: str, state: str, head_sha: str, merged: bool):
@@ -5055,6 +5194,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "number": pr_num,
                         "title": title,
                         "body": body,
+                        "body_html": _render_fixture_html(body),
                         "repository_url": f"https://api.github.com/repos/{pr_repo}",
                         "pull_request": {
                             "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
@@ -5165,6 +5305,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "event": "commented",
                         "user": {"login": "random-user"},
                         "body": f"Completed and merged in {design_repo}#9.",
+                        "body_html": _render_fixture_html(f"Completed and merged in {design_repo}#9."),
                     },
                 ],
                 "design_non_owner_closing_comment",
@@ -5176,6 +5317,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "event": "commented",
                         "user": {"login": "laqieer"},
                         "body": f"> Completed and merged in {design_repo}#9.",
+                        "body_html": _render_fixture_html(f"> Completed and merged in {design_repo}#9."),
                     },
                 ],
                 "design_quoted_owner_comment",
@@ -5199,6 +5341,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 "event": "commented",
                 "user": {"login": "laqieer"},
                 "body": f"Completed and merged in {design_repo}#3 (`dc81ff163f99b71f50b3bbc43ad58c0090cf8fa6`).",
+                "body_html": _render_fixture_html(f"Completed and merged in {design_repo}#3 (`dc81ff163f99b71f50b3bbc43ad58c0090cf8fa6`)."),
             },
         ]
         self.assertEqual(
@@ -5251,7 +5394,7 @@ class GradoM13PublishTests(unittest.TestCase):
             master_sha = _git("rev-parse", "HEAD")
             _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
 
-            class _DepRelGitHub(wc.GitHub):
+            class _DepRelGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, variables: dict):
                     if variables.get("number") == 313:
                         return {
@@ -6047,598 +6190,7 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_unscoped_rej["status"], "pending_manual_handoff")
         self.assertFalse(res_unscoped_rej["manual_handoff_verified"])
 
-    def test_negative_control_18_markdown_code_stripped_before_closing_keyword_matching(self) -> None:
-        """Finding 4957644911: ALL Markdown code constructs (~~~ and ``` fences of any length,
-        inline backtick spans of any delimiter length, and 4-space / tab indented code blocks)
-        MUST be stripped consistently in BOTH candidate discovery AND live-body recheck while
-        real top-level closing keywords pass."""
-        repo_name = "laqieer/fireemblem8-expansion"
-        design_repo = self.verifier.DESIGN_REPO_NAME
 
-        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
-            return {
-                "event": "cross-referenced",
-                "source": {
-                    "issue": {
-                        "number": pr_num,
-                        "title": title,
-                        "body": body,
-                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
-                        "pull_request": {
-                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
-                            "merged_at": "2026-06-01T00:00:00Z",
-                        },
-                    }
-                },
-            }
-
-        # 18a. Negative controls covering all 4 Markdown code categories (+ edge cases)
-        rejected_bodies = (
-            ("tilde_fence_basic", "Example:\n\n~~~\nCloses #340\n~~~\n"),
-            ("tilde_fence_lang_and_inner_backticks", "~~~markdown\n```\nCloses #340\n```\n~~~\n"),
-            ("tilde_fence_4_with_inner_3", "~~~~\n~~~\nCloses #340\n~~~~\n"),
-            ("backtick_fence_basic", "Example:\n\n```\nCloses #340\n```\n"),
-            ("backtick_fence_4_with_inner_3", "````markdown\n```\nCloses #340\n```\n````\n"),
-            ("inline_single_backtick", "Use `Closes #340` in the delivery PR."),
-            ("inline_double_backtick", "Use ``Closes #340`` in the delivery PR."),
-            ("inline_triple_backtick_single_line", "```Closes #340```"),
-            ("inline_double_containing_single_backtick", "See ``foo ` Closes #340`` for details."),
-            ("inline_multiline_code_span", "Example: `\nCloses #340\n` end."),
-            ("inline_split_keyword_does_not_merge", "Closes `something` #340"),
-            ("indented_4_spaces_standalone", "    Closes #340"),
-            ("indented_4_spaces_after_blank", "Example:\n\n    Closes #340\n"),
-            ("indented_4_spaces_after_heading", "# Example\n    Closes #340\n"),
-            ("indented_leading_tab", "\tCloses #340"),
-            ("indented_bullet_outside_list", "Example:\n\n    - Closes #340\n"),
-            ("list_item_tilde_fence", "- ~~~\n  Closes #340\n  ~~~\n"),
-            ("list_item_blockquote", "- > Closes #340\n"),
-            ("blockquote_nested", "   > Closes #340"),
-            ("unmatched_rparen_comment", '](https://example.org "<!--")\nCloses #340\n-->\n'),
-            ("escaped_lbracket_comment", '\\[x](https://example.org "<!--")\nCloses #340\n-->\n'),
-            ("nested_link_deactivates_outer", '[[inner](https://a.example) outer](https://b.example "<!--")\nCloses #340\n-->\n'),
-            ("html_anchor_title_closing", '<a title="Closes #340">Details</a>\n'),
-            ("html_pi_closing", "<?example\n\nCloses #340\n?>\n"),
-            ("html_cdata_closing", "<![CDATA[\n\nCloses #340\n]]>\n"),
-            ("html_decl_closing", "<!DOCTYPE example [\n\nCloses #340\n]>\n"),
-            ("html_anchor_multiline_title_closing", '<a\n title="\nCloses #340\n">Details</a>\n'),
-            ("md_link_title_closing", 'See [details](https://example.org "Closes #340").\n'),
-            ("md_link_ref_title_closing", '[details]: https://example.org "Closes #340"\n\nSee [details].\n'),
-            ("ref_image_full_closing", "![Closes #340][evidence]\n\n[evidence]: https://example.org/image.png\n"),
-            ("ref_image_collapsed_closing", "![Closes #340][]\n\n[Closes #340]: https://example.org/image.png\n"),
-            ("ref_image_shortcut_closing", "[Closes #340]: https://example.org/image.png\n\n![Closes #340]\n"),
-            ("ref_image_bq_def_closing", "![Closes #340][log]\n\n> [log]: https://example.org/a.png\n"),
-            ("ref_image_list_def_closing", "![Closes #340][log]\n\n- [log]: https://example.org/a.png\n"),
-            ("ref_image_nested_list_bq_def_closing", "![Closes #340][log]\n\n- > [log]: https://example.org/a.png\n"),
-            ("ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only.\n"),
-            ("ordered_2_nested_in_code_span", "1. Example `quoted\n   2. Closes #340\n   end` only.\n"),
-            ("ordered_2_nested_in_ul_code_span", "- Example `quoted\n  2. Closes #340\n  end` only.\n"),
-            ("empty_ordered_1_in_code_span", "Example `quoted\n1.\nCloses #340\nend` only.\n"),
-        )
-        for label, bad_body in rejected_bodies:
-            for hint in (None, 555):
-                pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                    [_xref(repo_name, 555, "docs: example syntax", bad_body)],
-                    issue_number=340,
-                    issue_repo=repo_name,
-                    expected_pr_repo=repo_name,
-                    hint_pr_number=hint,
-                    owner_login="laqieer",
-                )
-                self.assertIsNone(pr_num, (label, hint))
-                self.assertIsNone(rel, (label, hint))
-                self.assertIsNotNone(err, (label, hint))
-
-        # Inline code span in PR title MUST also be stripped!
-        title_pr, title_rel, title_err = self.verifier._select_dependent_issue_pr(
-            [_xref(repo_name, 555, "docs: document `Closes #340` example", "No real closing keyword.")],
-            issue_number=340,
-            issue_repo=repo_name,
-            expected_pr_repo=repo_name,
-            hint_pr_number=None,
-            owner_login="laqieer",
-        )
-        self.assertIsNone(title_pr)
-        self.assertIsNone(title_rel)
-        self.assertIsNotNone(title_err)
-
-        # Owner Design closing comment inside tilde fence, inline code, or 4-space indent MUST also be rejected!
-        for label, bad_comment in (
-            ("design_tilde_fence", f"~~~\nCompleted and merged in {design_repo}#9.\n~~~"),
-            ("design_inline_code", f"Example: `Completed and merged in {design_repo}#9.`"),
-            ("design_indented_4_spaces", f"    Completed and merged in {design_repo}#9."),
-        ):
-            d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
-                [
-                    _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
-                    {"event": "commented", "user": {"login": "laqieer"}, "body": bad_comment},
-                ],
-                issue_number=317,
-                issue_repo=repo_name,
-                expected_pr_repo=design_repo,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertIsNone(d_pr, label)
-            self.assertIsNone(d_rel, label)
-            self.assertIsNotNone(d_err, label)
-
-        # 18b. Positive controls: real top-level `Closes #340.` (alone or alongside stripped
-        # code/quote examples, and in real bullet / nested bullet lists) MUST PASS!
-        for label, good_body in (
-            ("top_level_simple", "Closes #340."),
-            (
-                "top_level_with_code_and_quotes",
-                "> Quoted example\n\n~~~text\nFixes #999\n~~~\n\nSee `README.md`.\n\nCloses #340.\n",
-            ),
-            ("bullet_list", "- Deliver M12 RC package\n- Closes #340.\n"),
-            ("nested_bullet_list", "- Delivery summary\n    - Closes #340.\n"),
-            ("indented_4_spaces_open_paragraph", "Example:\n    Closes #340\n"),
-            ("ordered_1_interrupts_code_span", "Example `quoted\n1. Closes #340\nend` only.\n"),
-            ("ref_image_fenced_def_not_resolved", "![Closes #340][log]\n\n> ```\n> [log]: https://example.org/a.png\n> ```\n"),
-        ):
-            self.assertEqual(
-                self.verifier._select_dependent_issue_pr(
-                    [_xref(repo_name, 554, "feat(grado): M12", good_body)],
-                    issue_number=340,
-                    issue_repo=repo_name,
-                    expected_pr_repo=repo_name,
-                    hint_pr_number=None,
-                    owner_login="laqieer",
-                ),
-                (554, "pr_closing_keyword", None),
-                label,
-            )
-
-        # 18c. End-to-end live-body recheck in _observe_dependent_issues: even if the timeline
-        # snapshot showed plain `Closes #340.`, if the live PR body returned by repos/.../pulls/554
-        # wraps `Closes #340` in `~~~`, ```` ``` ````, inline backticks, or 4-space indentation,
-        # _observe_dependent_issues MUST reject it!
-        with tempfile.TemporaryDirectory(prefix="grado-m13-md-live-", dir=self.build_dir) as td_str:
-            root = pathlib.Path(td_str).resolve() / "repo"
-            root.mkdir()
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-
-            def _git(*args: str) -> str:
-                return subprocess.run(
-                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
-                    env=env, capture_output=True, text=True, check=True,
-                ).stdout.strip()
-
-            _git("init", "-q", "-b", "master")
-            _git("config", "user.email", "m13-md@example.invalid")
-            _git("config", "user.name", "M13 MD")
-            _git("config", "commit.gpgsign", "false")
-            (root / "README.txt").write_text("base\n", encoding="utf-8")
-            _git("add", ".")
-            _git("commit", "-qm", "master")
-            master_sha = _git("rev-parse", "HEAD")
-            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
-            repo_obj = wc.Repository(root, [root])
-
-            for label, live_pr_body in (
-                ("live_tilde_fence", "~~~\nCloses #340\n~~~"),
-                ("live_backtick_fence", "```\nCloses #340\n```"),
-                ("live_inline_backtick", "Example: `Closes #340` and ``Closes #340``"),
-                ("live_indented_4_spaces", "    Closes #340"),
-                ("live_unmatched_rparen_comment", '](https://example.org "<!--")\nCloses #340\n-->'),
-                ("live_html_attr_closing", '<a title="Closes #340">Details</a>'),
-                ("live_ref_image_closing", "![Closes #340][evidence]\n\n[evidence]: https://example.org/image.png"),
-                ("live_ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only."),
-            ):
-                class _LiveRecheckGitHub(wc.GitHub):
-                    def __init__(self, r: pathlib.Path, bad_live: str):
-                        super().__init__(r)
-                        self._bad_live = bad_live
-
-                    def graphql(self, _query: str, _variables: dict):
-                        return {
-                            "data": {
-                                "repository": {
-                                    "issue": {"closedByPullRequestsReferences": {"nodes": []}}
-                                }
-                            }
-                        }
-
-                    def request(self, endpoint: str):
-                        path, _, _ = endpoint.partition("?")
-                        if path == f"repos/{repo_name}/actions/runs":
-                            return {
-                                "total_count": 1,
-                                "workflow_runs": [
-                                    {
-                                        "id": 7001, "run_number": 1, "run_attempt": 1,
-                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
-                                        "head_sha": master_sha, "status": "completed", "conclusion": "success",
-                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
-                                        "repository": {"full_name": repo_name},
-                                    }
-                                ],
-                            }
-                        d_prefix = f"repos/{design_repo}/pulls/"
-                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
-                            pnum = int(path.removeprefix(d_prefix))
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
-                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
-                                "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        i_prefix = f"repos/{repo_name}/pulls/"
-                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
-                            pnum = int(path.removeprefix(i_prefix))
-                            pr_body = self._bad_live if pnum == 1340 else f"Closes #{pnum - 1000}."
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
-                                "title": f"PR #{pnum}", "body": pr_body,
-                                "merge_commit_sha": master_sha, "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        prefix = f"repos/{repo_name}/issues/"
-                        if path.startswith(prefix) and path.endswith("/timeline"):
-                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
-                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
-                                return [
-                                    {
-                                        "event": "commented", "user": {"login": "laqieer"},
-                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
-                                    }
-                                ]
-                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
-                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
-                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
-                        raise AssertionError(f"unexpected endpoint: {endpoint}")
-
-                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
-                    repo_obj, _LiveRecheckGitHub(root, live_pr_body), master_sha
-                )
-                self.assertEqual(dep_errs, [], label)
-                self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
-                self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
-
-    def test_negative_control_19_lazy_blockquote_continuations_rejected_in_handoff_and_closing_keywords(self) -> None:
-        """Finding 4957945675: complete CommonMark blockquote paragraphs (including lazy
-        continuation lines without `>`) MUST be excluded in BOTH handoff-comment parsing and
-        closing-keyword stripping (candidate discovery AND live-body recheck), while genuine
-        unquoted text separated by a blank line or paragraph-interrupting block element passes."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
-        repo_name = "laqieer/fireemblem8-expansion"
-        design_repo = self.verifier.DESIGN_REPO_NAME
-
-        # 19a. Lazy blockquote continuations in owner handoff completion comments MUST NOT parse
-        # as a valid acceptance (neither directly in _parse_handoff_comment_body nor end-to-end).
-        lazy_handoff_bodies = (
-            (
-                "plain_lazy_continuation",
-                (
-                    "> Previous result:\n"
-                    f"case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Quoted previous hardware run.\n"
-                    f"evidence_url: {ev_url}\n"
-                ),
-            ),
-            (
-                "bold_lazy_continuation",
-                (
-                    "> Previous result:\n"
-                    "**case_id:** `TC-GRADO-M13-001`\n"
-                    f"**commit:** `{master_sha}`\n"
-                    "**manual_criterion:** `physical_gba_hardware`\n"
-                    "**outcome:** `accepted`\n"
-                    "**actual_result:** Quoted previous hardware run.\n"
-                    f"**evidence_url:** {ev_url}\n"
-                ),
-            ),
-            (
-                "nested_gt_lazy_continuation",
-                (
-                    "> > Quoted from earlier thread:\n"
-                    f"case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Nested quote.\n"
-                    f"evidence_url: {ev_url}\n"
-                ),
-            ),
-            (
-                "blockquote_list_item_lazy_continuation",
-                (
-                    "> - Previous result:\n"
-                    f"case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Quoted bullet.\n"
-                    f"evidence_url: {ev_url}\n"
-                ),
-            ),
-            (
-                "indented_4_space_lazy_continuation",
-                (
-                    "> Previous result:\n"
-                    f"    case_id: TC-GRADO-M13-001\n"
-                    f"    commit: {master_sha}\n"
-                    "    manual_criterion: physical_gba_hardware\n"
-                    "    outcome: accepted\n"
-                    "    actual_result: Indented lazy continuation.\n"
-                    f"    evidence_url: {ev_url}\n"
-                ),
-            ),
-            (
-                "blockquote_followed_by_fence",
-                (
-                    "> Previous result:\n"
-                    "```text\n"
-                    f"case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Fenced after quote.\n"
-                    f"evidence_url: {ev_url}\n"
-                    "```\n"
-                ),
-            ),
-            (
-                "blockquote_fenced_json_spoof",
-                (
-                    "> ```json\n"
-                    + json.dumps(
-                        {
-                            "case_id": "TC-GRADO-M13-001",
-                            "commit": master_sha,
-                            "manual_criterion": "physical_gba_hardware",
-                            "outcome": "accepted",
-                            "actual_result": "Spoofed JSON fence starting inside blockquote.",
-                            "evidence_url": ev_url,
-                        }
-                    )
-                    + "\n```\n"
-                ),
-            ),
-        )
-        for label, lazy_body in lazy_handoff_bodies:
-            parsed, _ = self.verifier._parse_handoff_comment_body(lazy_body)
-            self.assertNotIn("outcome", parsed, (label, parsed))
-            self.assertNotIn("case_id", parsed, (label, parsed))
-
-            def _mut_lazy_hw(manual_obs: dict, _sha: str, b: str = lazy_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res_lazy = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_lazy_hw}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_lazy["status"], "pending_manual_handoff", label)
-            self.assertFalse(res_lazy["publish_ready_for_closure"], label)
-            self.assertFalse(res_lazy["manual_handoff_verified"], label)
-
-        # Positive control (manual handoff): blockquote separated by a BLANK line from a genuine
-        # owner acceptance STILL parses cleanly and completes!
-        good_after_quote_body = (
-            "> Previous result:\n"
-            "> outcome: rejected\n"
-            "\n"
-            f"case_id: TC-GRADO-M13-001\n"
-            f"commit: {master_sha}\n"
-            "manual_criterion: physical_gba_hardware\n"
-            "outcome: accepted\n"
-            "actual_result: Retested on physical GBA SP + EverDrive Mini; epoch-256 SRAM persisted cleanly.\n"
-            f"evidence_url: {ev_url}\n"
-        )
-
-        def _mut_good_after_quote(manual_obs: dict, _sha: str) -> dict:
-            mut = copy.deepcopy(manual_obs)
-            mut["physical_gba_hardware"]["completion_comment"]["body"] = good_after_quote_body
-            mut["physical_gba_hardware"]["issue_comments"][1]["body"] = good_after_quote_body
-            mut["originating_issue"]["issue_comments"][1]["body"] = good_after_quote_body
-            return mut
-
-        res_good_quote = self.verifier.validate_m13_completion_evidence(
-            post,
-            active_worktree_paths=["/workspace/coordinator"],
-            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_good_after_quote}),
-            expected_package_files=exp_pkg_files,
-            expected_patch_sha256=exp_patch_sha,
-            expected_positive_artifact_sha256=good_sha,
-        )
-        self.assertEqual(res_good_quote["status"], "complete", res_good_quote)
-        self.assertTrue(res_good_quote["manual_handoff_verified"])
-
-        # 19b. Lazy blockquote continuations in merged PR bodies & owner Design closing comments
-        # MUST be rejected by BOTH delivery discovery (_select_dependent_issue_pr) AND live-body
-        # rechecking (_observe_dependent_issues)!
-        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
-            return {
-                "event": "cross-referenced",
-                "source": {
-                    "issue": {
-                        "number": pr_num,
-                        "title": title,
-                        "body": body,
-                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
-                        "pull_request": {
-                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
-                            "merged_at": "2026-06-01T00:00:00Z",
-                        },
-                    }
-                },
-            }
-
-        lazy_closing_bodies = (
-            ("basic_lazy_blockquote", "> Example:\nCloses #340"),
-            ("nested_lazy_blockquote", "> > Example:\nFixes #340"),
-            ("multiline_lazy_blockquote", "> Example:\nSome quoted line\nResolves #340"),
-            ("list_item_blockquote_lazy", "- > Example:\n  Closes #340"),
-            ("ordered_2_does_not_interrupt", "> Example:\n2. Closes #340"),
-            ("empty_dash_does_not_interrupt", "> Example:\n-\nCloses #340"),
-            ("indented_gt_lazy", "> Example:\n    > still quoted\nCloses #340"),
-            ("blockquote_then_fence", "> Example:\n~~~\nCloses #340\n~~~"),
-        )
-        for label, bad_body in lazy_closing_bodies:
-            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                [_xref(repo_name, 555, "docs: quote example", bad_body)],
-                issue_number=340,
-                issue_repo=repo_name,
-                expected_pr_repo=repo_name,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertIsNone(pr_num, label)
-            self.assertIsNone(rel, label)
-            self.assertIsNotNone(err, label)
-
-        # Owner Design closing comment inside lazy blockquote continuation MUST also be rejected!
-        d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
-            [
-                _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
-                {
-                    "event": "commented",
-                    "user": {"login": "laqieer"},
-                    "body": f"> Quoted example:\nCompleted and merged in {design_repo}#9.",
-                },
-            ],
-            issue_number=317,
-            issue_repo=repo_name,
-            expected_pr_repo=design_repo,
-            hint_pr_number=None,
-            owner_login="laqieer",
-        )
-        self.assertIsNone(d_pr)
-        self.assertIsNone(d_rel)
-        self.assertIsNotNone(d_err)
-
-        # Positive controls: blockquote followed by a BLANK line (or blank `>` line / heading /
-        # thematic break) then genuine `Closes #340` MUST STILL PASS!
-        for label, good_body in (
-            ("blank_line_after_blockquote", "> Example:\n> quoted context\n\nCloses #340."),
-            ("empty_gt_line_ends_para", "> Example:\n>\nCloses #340."),
-            ("thematic_break_interrupts", "> Example:\n---\nCloses #340."),
-            ("heading_interrupts", "> Example:\n# Delivery\nCloses #340."),
-        ):
-            self.assertEqual(
-                self.verifier._select_dependent_issue_pr(
-                    [_xref(repo_name, 554, "feat(grado): M12", good_body)],
-                    issue_number=340,
-                    issue_repo=repo_name,
-                    expected_pr_repo=repo_name,
-                    hint_pr_number=None,
-                    owner_login="laqieer",
-                ),
-                (554, "pr_closing_keyword", None),
-                label,
-            )
-
-        # Live-body recheck in _observe_dependent_issues: reject `> Example:\nCloses #340` and
-        # accept `> Example:\n\nCloses #340.`!
-        with tempfile.TemporaryDirectory(prefix="grado-m13-bq-live-", dir=self.build_dir) as td_str:
-            root = pathlib.Path(td_str).resolve() / "repo"
-            root.mkdir()
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-
-            def _git(*args: str) -> str:
-                return subprocess.run(
-                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
-                    env=env, capture_output=True, text=True, check=True,
-                ).stdout.strip()
-
-            _git("init", "-q", "-b", "master")
-            _git("config", "user.email", "m13-bq@example.invalid")
-            _git("config", "user.name", "M13 BQ")
-            _git("config", "commit.gpgsign", "false")
-            (root / "README.txt").write_text("base\n", encoding="utf-8")
-            _git("add", ".")
-            _git("commit", "-qm", "master")
-            head_sha = _git("rev-parse", "HEAD")
-            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
-            repo_obj = wc.Repository(root, [root])
-
-            for label, live_pr_body, expect_accepted in (
-                ("live_lazy_blockquote_rejected", "> Example:\nCloses #340", False),
-                ("live_blank_line_after_blockquote_accepted", "> Example:\n\nCloses #340.", True),
-            ):
-                class _LiveBQLiveGitHub(wc.GitHub):
-                    def __init__(self, r: pathlib.Path, body_340: str):
-                        super().__init__(r)
-                        self._body_340 = body_340
-
-                    def graphql(self, _query: str, _variables: dict):
-                        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
-
-                    def request(self, endpoint: str):
-                        path, _, _ = endpoint.partition("?")
-                        if path == f"repos/{repo_name}/actions/runs":
-                            return {
-                                "total_count": 1,
-                                "workflow_runs": [
-                                    {
-                                        "id": 7001, "run_number": 1, "run_attempt": 1,
-                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
-                                        "head_sha": head_sha, "status": "completed", "conclusion": "success",
-                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
-                                        "repository": {"full_name": repo_name},
-                                    }
-                                ],
-                            }
-                        d_prefix = f"repos/{design_repo}/pulls/"
-                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
-                            pnum = int(path.removeprefix(d_prefix))
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
-                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
-                                "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        i_prefix = f"repos/{repo_name}/pulls/"
-                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
-                            pnum = int(path.removeprefix(i_prefix))
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
-                                "title": f"PR #{pnum}",
-                                "body": self._body_340 if pnum == 1340 else f"Closes #{pnum - 1000}.",
-                                "merge_commit_sha": head_sha, "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        prefix = f"repos/{repo_name}/issues/"
-                        if path.startswith(prefix) and path.endswith("/timeline"):
-                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
-                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
-                                return [
-                                    {
-                                        "event": "commented", "user": {"login": "laqieer"},
-                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
-                                    }
-                                ]
-                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
-                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
-                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
-                        raise AssertionError(f"unexpected endpoint: {endpoint}")
-
-                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
-                    repo_obj, _LiveBQLiveGitHub(root, live_pr_body), head_sha
-                )
-                self.assertEqual(dep_errs, [], label)
-                if expect_accepted:
-                    self.assertIsNotNone(obs_deps["#340"]["delivery_pr"], label)
-                    self.assertIsNone(obs_deps["#340"]["delivery_error"], label)
-                else:
-                    self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
-                    self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
 
     def test_negative_control_20_manual_handoff_complete_target_set_discovery_and_reconciliation(self) -> None:
         """Finding 4957945716: _observe_manual_criteria and _evaluate_manual_handoff MUST discover
@@ -6763,7 +6315,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "created_at": "2026-06-01T00:18:00Z",
         }
 
-        class _TargetSetGitHub(wc.GitHub):
+        class _TargetSetGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
@@ -6829,6 +6381,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "number": pnum,
                         "title": title,
                         "body": body,
+                        "body_html": _render_fixture_html(body),
                         "repository_url": f"https://api.github.com/repos/{repo_name}",
                         "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/{pnum}"},
                     }
@@ -7595,222 +7148,6 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertFalse(res_hist_bad["manual_handoff_verified"], label)
             self.assertFalse(res_hist_bad["manual_handoff"]["targets"]["labeled_cleanup_targets"][0]["verified"], label)
 
-    def test_negative_control_23_multiline_backtick_code_spans_ignored_in_handoff_and_closing_keywords(self) -> None:
-        """Finding 4958549291: complete acceptance payloads inside multiline single- or double-backtick
-        CommonMark code spans (and whole-line single-line backtick-wrapped fields) MUST NOT parse as
-        handoff fields or clear the manual hold after a valid activation, while single-line
-        backtick-formatted scalar values (e.g. ``case_id: `TC-GRADO-M13-001` ``) continue to pass.
-        Closing-keyword stripping MUST likewise strip multiline single- and double-backtick spans."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
-        repo_name = "laqieer/fireemblem8-expansion"
-
-        # 23a. Multiline single-backtick, multiline double-backtick, and whole-line backtick-wrapped
-        # owner acceptance payloads posted after a valid activation MUST parse zero fields and retain
-        # the manual hold (pending_manual_handoff).
-        blocked_code_span_bodies = (
-            (
-                "single_backtick_multiline_block",
-                (
-                    "Template to post after testing finishes:\n"
-                    "`\n"
-                    "case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Example multiline single-backtick span.\n"
-                    f"evidence_url: {ev_url}\n"
-                    "`\n"
-                ),
-            ),
-            (
-                "single_backtick_multiline_inline_boundaries",
-                (
-                    "Example: `case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Example starting and ending inline.\n"
-                    f"evidence_url: {ev_url}` (do not count)\n"
-                ),
-            ),
-            (
-                "single_backtick_multiline_with_indented_line",
-                (
-                    "Example: `\n"
-                    "    # indented line inside multiline code span\n"
-                    "case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Indented line must not split multiline code span.\n"
-                    f"evidence_url: {ev_url}\n"
-                    "`\n"
-                ),
-            ),
-            (
-                "double_backtick_multiline_with_nested_single_backticks",
-                (
-                    "Example markdown template:\n"
-                    "``\n"
-                    "case_id: `TC-GRADO-M13-001`\n"
-                    f"commit: `{master_sha}`\n"
-                    "manual_criterion: `physical_gba_hardware`\n"
-                    "outcome: `accepted`\n"
-                    "actual_result: Example multiline double-backtick span.\n"
-                    f"evidence_url: {ev_url}\n"
-                    "``\n"
-                ),
-            ),
-            (
-                "double_backtick_multiline_inline_boundaries",
-                (
-                    "Use ``case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Inline double-backtick multiline span.\n"
-                    f"evidence_url: {ev_url}`` once verified.\n"
-                ),
-            ),
-            (
-                "single_line_whole_kv_backtick_wrapped",
-                (
-                    "`case_id: TC-GRADO-M13-001`\n"
-                    f"`commit: {master_sha}`\n"
-                    "`manual_criterion: physical_gba_hardware`\n"
-                    "`outcome: accepted`\n"
-                    "`actual_result: Entire key-value lines wrapped in backticks.`\n"
-                    f"`evidence_url: {ev_url}`\n"
-                ),
-            ),
-            (
-                "single_line_bullet_whole_kv_backtick_wrapped",
-                (
-                    "- `case_id: TC-GRADO-M13-001`\n"
-                    f"- `commit: {master_sha}`\n"
-                    "- `manual_criterion: physical_gba_hardware`\n"
-                    "- `outcome: accepted`\n"
-                    "- `actual_result: Bulleted inline-code lines.`\n"
-                    f"- `evidence_url: {ev_url}`\n"
-                ),
-            ),
-        )
-        for label, body_text in blocked_code_span_bodies:
-            parsed, _ = self.verifier._parse_handoff_comment_body(body_text)
-            self.assertNotIn("outcome", parsed, (label, parsed))
-            self.assertNotIn("case_id", parsed, (label, parsed))
-            self.assertNotIn("actual_result", parsed, (label, parsed))
-
-            def _mut_hw_code_span(manual_obs: dict, _sha: str, b: str = body_text) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_hw_code_span}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res["status"], "pending_manual_handoff", label)
-            self.assertFalse(res["publish_ready_for_closure"], label)
-            self.assertFalse(res["manual_handoff_verified"], label)
-
-        # 23b. Closing-keyword stripping MUST also ignore multiline single- and double-backtick
-        # code spans (including spans containing nested backticks or indented lines).
-        def _xref(pr_num: int, body: str) -> dict:
-            return {
-                "event": "cross-referenced",
-                "source": {
-                    "issue": {
-                        "number": pr_num,
-                        "title": "docs: code span example",
-                        "body": body,
-                        "repository_url": f"https://api.github.com/repos/{repo_name}",
-                        "pull_request": {
-                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{pr_num}",
-                            "merged_at": "2026-06-01T00:00:00Z",
-                        },
-                    }
-                },
-            }
-
-        for label, bad_close_body in (
-            ("single_bt_multiline_close", "Example:\n`\nCloses #340\n`\n"),
-            ("double_bt_multiline_close", "Example:\n``\nCloses `foo` #340\n``\n"),
-            ("single_bt_multiline_with_indent", "Example: `\n    indented note\nCloses #340\n`\n"),
-        ):
-            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                [_xref(555, bad_close_body)],
-                issue_number=340,
-                issue_repo=repo_name,
-                expected_pr_repo=repo_name,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertIsNone(pr_num, label)
-            self.assertIsNone(rel, label)
-            self.assertIsNotNone(err, label)
-
-        # 23c. Positive controls: single-line backtick-formatted scalar values (plain keys AND
-        # balanced backtick-formatted keys, even alongside an unrelated multiline code-span example)
-        # MUST continue to parse cleanly and clear the manual hold!
-        good_scalar_bodies = (
-            (
-                "plain_keys_backtick_scalars",
-                (
-                    "case_id: `TC-GRADO-M13-001`\n"
-                    f"commit: `{master_sha}`\n"
-                    "manual_criterion: `physical_gba_hardware`\n"
-                    "outcome: `accepted`\n"
-                    "actual_result: `Verified on GBA SP + EverDrive Mini; epoch-256 SRAM persisted.`\n"
-                    f"evidence_url: `{ev_url}`\n"
-                ),
-            ),
-            (
-                "balanced_backtick_keys_and_scalars_with_ignored_multiline_example",
-                (
-                    "`case_id`: `TC-GRADO-M13-001`\n"
-                    f"`commit`: `{master_sha}`\n"
-                    "`manual_criterion`: `physical_gba_hardware`\n"
-                    "`outcome`: `accepted`\n"
-                    "`actual_result`: Verified `save_compat_epoch=256` on GBA SP.\n"
-                    f"`evidence_url`: `{ev_url}`\n"
-                    "\n"
-                    "Ignored rejected example: ``\n"
-                    "outcome: `rejected`\n"
-                    "``\n"
-                ),
-            ),
-        )
-        for label, good_body in good_scalar_bodies:
-            def _mut_hw_good_scalars(manual_obs: dict, _sha: str, b: str = good_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res_ok = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_hw_good_scalars}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
-            self.assertTrue(res_ok["publish_ready_for_closure"], label)
-            self.assertTrue(res_ok["manual_handoff_verified"], label)
 
     def test_negative_control_24_same_stream_same_second_chronological_id_ordering(self) -> None:
         """Finding 4958549339: same-stream comments sharing GitHub's second-resolution timestamp
@@ -8096,307 +7433,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 (label, res_c["manual_handoff"]["criteria"]["human_visual_audio_ux"]["blockers"]),
             )
 
-    def test_negative_control_25_nested_list_json_fences_not_ingested_as_top_level(self) -> None:
-        """Finding 4958818282: fenced JSON blocks (both backtick and tilde) nested inside list items
-        (e.g. 2-space-indented under `- Example:` or 3/4-space-indented under `1. Example:`) MUST
-        preserve list-container context and MUST NOT be ingested as top-level handoff JSON, while
-        genuinely top-level backtick and tilde JSON fences continue to pass."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
 
-        payload = json.dumps(
-            {
-                "case_id": "TC-GRADO-M13-001",
-                "commit": master_sha,
-                "manual_criterion": "physical_gba_hardware",
-                "outcome": "accepted",
-                "actual_result": "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
-                "evidence_url": ev_url,
-            },
-            indent=2,
-        )
-        ind2 = "\n".join("  " + ln for ln in payload.splitlines())
-        ind3 = "\n".join("   " + ln for ln in payload.splitlines())
-        ind4 = "\n".join("    " + ln for ln in payload.splitlines())
-
-        nested_json_bodies = (
-            ("bullet_2sp_backtick_json", f"- Example:\n  ```json\n{ind2}\n  ```\n"),
-            ("bullet_2sp_tilde_json", f"- Example:\n  ~~~json\n{ind2}\n  ~~~\n"),
-            ("bullet_2sp_backtick_noinfo", f"- Example:\n  ```\n{ind2}\n  ```\n"),
-            ("bullet_2sp_tilde_noinfo", f"- Example:\n  ~~~\n{ind2}\n  ~~~\n"),
-            ("bullet_loose_blank_2sp_backtick", f"- Example:\n\n  ```json\n{ind2}\n  ```\n"),
-            ("bullet_multiline_prose_2sp_tilde", f"- Example:\n  Template to copy:\n  ~~~json\n{ind2}\n  ~~~\n"),
-            (
-                "bullet_second_nested_fence_backtick",
-                f"- Example:\n  ```text\n  notes\n  ```\n  ```json\n{ind2}\n  ```\n",
-            ),
-            ("ordered_3sp_backtick_json", f"1. Example:\n   ```json\n{ind3}\n   ```\n"),
-            ("ordered_3sp_tilde_json", f"1. Example:\n   ~~~json\n{ind3}\n   ~~~\n"),
-            ("ordered_4sp_backtick_json", f"1. Example:\n    ```json\n{ind4}\n    ```\n"),
-            ("ordered_4sp_tilde_json", f"1. Example:\n    ~~~json\n{ind4}\n    ~~~\n"),
-            ("nested_bullet_inline_backtick_json", f"- - ```json\n{ind4}\n    ```\n"),
-            ("nested_ordered_bullet_inline_tilde_json", f"1. - ~~~json\n{ind4}\n     ~~~\n"),
-        )
-        for label, nested_body in nested_json_bodies:
-            parsed, _ = self.verifier._parse_handoff_comment_body(nested_body)
-            self.assertNotIn("outcome", parsed, (label, parsed))
-            self.assertNotIn("case_id", parsed, (label, parsed))
-
-            def _mut_nested_json(manual_obs: dict, _sha: str, b: str = nested_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_nested_json}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res["status"], "pending_manual_handoff", label)
-            self.assertFalse(res["publish_ready_for_closure"], label)
-            self.assertFalse(res["manual_handoff_verified"], label)
-
-        # Positive controls: genuinely top-level ```json and ~~~json fences (including after a list)
-        # MUST continue to parse cleanly and clear the manual hold!
-        for label, top_body in (
-            ("top_level_backtick_after_bullet_list", f"- Checked hardware on GBA SP\n\n```json\n{payload}\n```\n"),
-            ("top_level_tilde_after_ordered_list", f"1. Checked hardware on GBA SP\n\n~~~json\n{payload}\n~~~\n"),
-        ):
-            def _mut_top_json(manual_obs: dict, _sha: str, b: str = top_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res_ok = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_top_json}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
-            self.assertTrue(res_ok["publish_ready_for_closure"], label)
-            self.assertTrue(res_ok["manual_handoff_verified"], label)
-
-    def test_negative_control_26_nested_list_container_prefix_before_blockquote_stripped(self) -> None:
-        """Finding 4958818328: nested list-container prefixes (`- - > ...`, `1. - > ...`, and
-        4-space-indented nested list items) MUST be completely consumed before detecting blockquotes
-        so lazy continuation lines are stripped in BOTH owner handoff parsing AND `Closes #340`
-        delivery-PR discovery & live-body recheck."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
-        repo_name = "laqieer/fireemblem8-expansion"
-        design_repo = self.verifier.DESIGN_REPO_NAME
-
-        fields_tail = (
-            "case_id: TC-GRADO-M13-001\n"
-            f"commit: {master_sha}\n"
-            "manual_criterion: physical_gba_hardware\n"
-            "outcome: accepted\n"
-            "actual_result: Quoted template inside nested list blockquote.\n"
-            f"evidence_url: {ev_url}\n"
-        )
-        ind4_tail = "\n".join("    " + ln for ln in fields_tail.splitlines()) + "\n"
-
-        # 26a. Owner handoff acceptance inside nested-list blockquote lazy continuations MUST hold.
-        for label, nested_bq_body in (
-            ("bullet_bullet_blockquote_lazy", "- - > Template only:\n" + fields_tail),
-            ("ordered_bullet_blockquote_lazy", "1. - > Template only:\n" + fields_tail),
-            ("indented_nested_bullet_blockquote_lazy", "- Outer:\n    - - > Template only:\n" + ind4_tail),
-            ("ordered_second_item_nested_blockquote_lazy", "1. First item\n2. - > Template only:\n" + fields_tail),
-        ):
-            parsed, _ = self.verifier._parse_handoff_comment_body(nested_bq_body)
-            self.assertNotIn("outcome", parsed, (label, parsed))
-            self.assertNotIn("case_id", parsed, (label, parsed))
-
-            def _mut_nested_bq(manual_obs: dict, _sha: str, b: str = nested_bq_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_nested_bq}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res["status"], "pending_manual_handoff", label)
-            self.assertFalse(res["publish_ready_for_closure"], label)
-            self.assertFalse(res["manual_handoff_verified"], label)
-
-        # 26b. Delivery-PR discovery (`_select_dependent_issue_pr`) MUST reject `Closes #340`
-        # inside lazy continuation lines of nested-list blockquotes (and Design closing comments).
-        def _xref(pr_repo: str, pr_num: int, title: str, body: str) -> dict:
-            return {
-                "event": "cross-referenced",
-                "source": {
-                    "issue": {
-                        "number": pr_num,
-                        "title": title,
-                        "body": body,
-                        "repository_url": f"https://api.github.com/repos/{pr_repo}",
-                        "pull_request": {
-                            "url": f"https://api.github.com/repos/{pr_repo}/pulls/{pr_num}",
-                            "merged_at": "2026-06-01T00:00:00Z",
-                        },
-                    }
-                },
-            }
-
-        for label, bad_close_body in (
-            ("bullet_bullet_bq_close", "- - > Template only:\nCloses #340"),
-            ("ordered_bullet_bq_close", "1. - > Template only:\nCloses #340"),
-            ("bullet_bullet_bq_indented_close", "- - > Template only:\n    Closes #340"),
-            ("indented_nested_bullet_bq_close", "- Outer:\n    - - > Template only:\n    Closes #340"),
-            ("ordered_second_item_nested_bq_close", "1. First item\n2. - > Template only:\nCloses #340"),
-        ):
-            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                [_xref(repo_name, 555, "docs: nested list quote example", bad_close_body)],
-                issue_number=340,
-                issue_repo=repo_name,
-                expected_pr_repo=repo_name,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertIsNone(pr_num, label)
-            self.assertIsNone(rel, label)
-            self.assertIsNotNone(err, label)
-
-        d_pr, d_rel, d_err = self.verifier._select_dependent_issue_pr(
-            [
-                _xref(design_repo, 9, "Unrelated Design PR", "Unrelated."),
-                {
-                    "event": "commented",
-                    "user": {"login": "laqieer"},
-                    "body": f"- - > Quoted example:\nCompleted and merged in {design_repo}#9.",
-                },
-            ],
-            issue_number=317,
-            issue_repo=repo_name,
-            expected_pr_repo=design_repo,
-            hint_pr_number=None,
-            owner_login="laqieer",
-        )
-        self.assertIsNone(d_pr)
-        self.assertIsNone(d_rel)
-        self.assertIsNotNone(d_err)
-
-        # 26c. Live-body recheck in `_observe_dependent_issues`: reject `- - > Template only:\nCloses #340`
-        # and `1. - > Template only:\nCloses #340`, while accepting `- - > Template only:\n\nCloses #340.`!
-        with tempfile.TemporaryDirectory(prefix="grado-m13-nested-bq-live-", dir=self.build_dir) as td_str:
-            root = pathlib.Path(td_str).resolve() / "repo"
-            root.mkdir()
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-
-            def _git(*args: str) -> str:
-                return subprocess.run(
-                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
-                    env=env, capture_output=True, text=True, check=True,
-                ).stdout.strip()
-
-            _git("init", "-q", "-b", "master")
-            _git("config", "user.email", "m13-nbq@example.invalid")
-            _git("config", "user.name", "M13 NBQ")
-            _git("config", "commit.gpgsign", "false")
-            (root / "README.txt").write_text("base\n", encoding="utf-8")
-            _git("add", ".")
-            _git("commit", "-qm", "master")
-            head_sha = _git("rev-parse", "HEAD")
-            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
-            repo_obj = wc.Repository(root, [root])
-
-            for label, live_pr_body, expect_accepted in (
-                ("live_bullet_bullet_bq_rejected", "- - > Template only:\nCloses #340", False),
-                ("live_ordered_bullet_bq_rejected", "1. - > Template only:\nCloses #340", False),
-                ("live_bullet_bullet_bq_blank_line_accepted", "- - > Template only:\n\nCloses #340.", True),
-            ):
-                class _LiveNestedBQGitHub(wc.GitHub):
-                    def __init__(self, r: pathlib.Path, body_340: str):
-                        super().__init__(r)
-                        self._body_340 = body_340
-
-                    def graphql(self, _query: str, _variables: dict):
-                        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
-
-                    def request(self, endpoint: str):
-                        path, _, _ = endpoint.partition("?")
-                        if path == f"repos/{repo_name}/actions/runs":
-                            return {
-                                "total_count": 1,
-                                "workflow_runs": [
-                                    {
-                                        "id": 7002, "run_number": 1, "run_attempt": 1,
-                                        "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
-                                        "head_sha": head_sha, "status": "completed", "conclusion": "success",
-                                        "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
-                                        "repository": {"full_name": repo_name},
-                                    }
-                                ],
-                            }
-                        d_prefix = f"repos/{design_repo}/pulls/"
-                        if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
-                            pnum = int(path.removeprefix(d_prefix))
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
-                                "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
-                                "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        i_prefix = f"repos/{repo_name}/pulls/"
-                        if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
-                            pnum = int(path.removeprefix(i_prefix))
-                            return {
-                                "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
-                                "title": f"PR #{pnum}",
-                                "body": self._body_340 if pnum == 1340 else f"Closes #{pnum - 1000}.",
-                                "merge_commit_sha": head_sha, "merged_at": "2026-06-01T00:00:00Z",
-                            }
-                        prefix = f"repos/{repo_name}/issues/"
-                        if path.startswith(prefix) and path.endswith("/timeline"):
-                            num = int(path.removeprefix(prefix).removesuffix("/timeline"))
-                            if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
-                                return [
-                                    {
-                                        "event": "commented", "user": {"login": "laqieer"},
-                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
-                                    }
-                                ]
-                            return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
-                        if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
-                            return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
-                        raise AssertionError(f"unexpected endpoint: {endpoint}")
-
-                obs_deps, dep_errs = self.verifier._observe_dependent_issues(
-                    repo_obj, _LiveNestedBQGitHub(root, live_pr_body), head_sha
-                )
-                self.assertEqual(dep_errs, [], label)
-                if expect_accepted:
-                    self.assertIsNotNone(obs_deps["#340"]["delivery_pr"], label)
-                    self.assertIsNone(obs_deps["#340"]["delivery_error"], label)
-                else:
-                    self.assertIsNone(obs_deps["#340"]["delivery_pr"], label)
-                    self.assertIn("live body/title", obs_deps["#340"]["delivery_error"] or "", label)
 
     def test_negative_control_27_duplicate_json_keys_rejected_in_raw_and_fenced_json(self) -> None:
         """Finding 4958818371: raw and top-level fenced JSON comment bodies containing duplicate
@@ -8468,7 +7505,8 @@ class GradoM13PublishTests(unittest.TestCase):
             ("fenced_bt_dup_commit", f"```json\n{dup_commit_raw}\n```\n", "commit"),
         )
         for label, bad_body, expected_key in dup_cases:
-            parsed, errs = self.verifier._parse_handoff_comment_body(bad_body)
+            bad_html = _render_fixture_html(bad_body) if label.startswith("fenced_") else None
+            parsed, errs = self.verifier._parse_handoff_comment_body(bad_body, body_html=bad_html)
             self.assertTrue(
                 any("duplicate JSON key" in e and expected_key in e for e in errs),
                 (label, parsed, errs),
@@ -8476,11 +7514,15 @@ class GradoM13PublishTests(unittest.TestCase):
             if expected_key == "outcome":
                 self.assertNotEqual(parsed.get("outcome"), "accepted", (label, parsed))
 
-            def _mut_dup_json(manual_obs: dict, _sha: str, b: str = bad_body) -> dict:
+            def _mut_dup_json(manual_obs: dict, _sha: str, b: str = bad_body, h: str | None = bad_html) -> dict:
                 mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
+                for rec in (
+                    mut["physical_gba_hardware"]["completion_comment"],
+                    mut["physical_gba_hardware"]["issue_comments"][1],
+                    mut["originating_issue"]["issue_comments"][1],
+                ):
+                    rec["body"] = b
+                    rec["body_html"] = h
                 return mut
 
             res = self.verifier.validate_m13_completion_evidence(
@@ -8576,306 +7618,7 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertTrue(res_ok["publish_ready_for_closure"], label)
             self.assertTrue(res_ok["manual_handoff_verified"], label)
 
-    def test_negative_control_28_html_comments_and_code_blocks_excluded(self) -> None:
-        """Finding 4959232103: HTML comments (`<!-- ... -->`, including multiline and unclosed)
-        and HTML code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`,
-        case-insensitive, including multiline/unclosed) MUST be excluded before extracting handoff
-        fields (acceptances & activations) and before matching GitHub closing keywords."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
-        repo_name = "laqieer/fireemblem8-expansion"
 
-        raw_acc_kv = (
-            "case_id: TC-GRADO-M13-001\n"
-            f"commit: {master_sha}\n"
-            "manual_criterion: physical_gba_hardware\n"
-            "outcome: accepted\n"
-            "actual_result: Hidden HTML template must never count as acceptance.\n"
-            f"evidence_url: {ev_url}\n"
-        )
-        raw_acc_json = json.dumps(
-            {
-                "case_id": "TC-GRADO-M13-001",
-                "commit": master_sha,
-                "manual_criterion": "physical_gba_hardware",
-                "outcome": "accepted",
-                "actual_result": "Hidden HTML JSON must never count as acceptance.",
-                "evidence_url": ev_url,
-            },
-            indent=2,
-        )
-        raw_act_kv = self._format_activation_comment(
-            case_id="TC-GRADO-M13-001",
-            commit=master_sha,
-            manual_criterion="physical_gba_hardware",
-            positive_artifact_sha256=good_sha,
-        )
-
-        # 28a. Owner acceptance payloads wrapped in HTML comments or HTML code/raw-text blocks MUST
-        # parse zero handoff fields and retain pending_manual_handoff.
-        blocked_acc_bodies = (
-            ("html_comment_multiline", f"Draft template:\n<!--\n{raw_acc_kv}-->\n"),
-            ("html_comment_unclosed", f"<!--\n{raw_acc_kv}"),
-            ("html_comment_fenced_json", f"<!--\n```json\n{raw_acc_json}\n```\n-->\n"),
-            ("html_comment_raw_json", f"<!--\n{raw_acc_json}\n-->\n"),
-            ("html_comment_single_line_kv", "\n".join(f"<!-- {ln} -->" for ln in raw_acc_kv.splitlines())),
-            ("html_pre_block", f"Example output:\n<pre>\n{raw_acc_kv}</pre>\n"),
-            ("html_pre_uppercase_attrs_blank_line", f'<PRE class="lang-yaml" data-x=">">\nHeader\n\n{raw_acc_kv}</PRE>\n'),
-            ("html_pre_unclosed", f"<pre>\n{raw_acc_kv}"),
-            ("html_pre_fenced_json", f"<pre>\n```json\n{raw_acc_json}\n```\n</pre>\n"),
-            ("html_pre_code_nested", f"<pre><code>\n{raw_acc_kv}</code></pre>\n"),
-            ("html_code_multiline", f"<code>\n{raw_acc_kv}</code>\n"),
-            ("html_code_single_line_kv", "\n".join(f"<code>{ln}</code>" for ln in raw_acc_kv.splitlines())),
-            ("html_textarea_block", f'<textarea rows="6">\n{raw_acc_kv}</textarea>\n'),
-            ("html_script_block", f'<script type="text/plain">\n{raw_acc_kv}</script>\n'),
-            ("html_style_block", f"<style>\n{raw_acc_kv}</style>\n"),
-            ("html_details_with_pre", f"<details><summary>Template</summary>\n<pre>\n{raw_acc_kv}</pre>\n</details>\n"),
-            ("html_list_lazy_code", f"- Example:\n<code>\n{raw_acc_kv}</code>\n"),
-        )
-        for label, body_text in blocked_acc_bodies:
-            parsed, _ = self.verifier._parse_handoff_comment_body(body_text)
-            self.assertNotIn("outcome", parsed, (label, parsed))
-            self.assertNotIn("case_id", parsed, (label, parsed))
-            self.assertNotIn("actual_result", parsed, (label, parsed))
-
-            def _mut_html_acc(manual_obs: dict, _sha: str, b: str = body_text) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_html_acc}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res["status"], "pending_manual_handoff", label)
-            self.assertFalse(res["publish_ready_for_closure"], label)
-            self.assertFalse(res["manual_handoff_verified"], label)
-
-        # 28b. Activation payloads hidden inside <pre>, <code>, or <!-- ... --> MUST NOT satisfy
-        # activation requirements (including @laqieer mention).
-        for label, act_body in (
-            ("act_in_html_comment", f"<!--\n{raw_act_kv}\n-->\n"),
-            ("act_in_pre", f"<pre>\n{raw_act_kv}\n</pre>\n"),
-            ("act_in_code", f"<code>\n{raw_act_kv}\n</code>\n"),
-        ):
-            parsed_act, _ = self.verifier._parse_handoff_comment_body(act_body)
-            self.assertNotIn("case_id", parsed_act, (label, parsed_act))
-            self.assertFalse(parsed_act.get("_mention_present"), (label, parsed_act))
-
-            def _mut_html_act(manual_obs: dict, _sha: str, b: str = act_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["issue_comments"][0]["body"] = b
-                mut["originating_issue"]["issue_comments"][0]["body"] = b
-                return mut
-
-            res_act = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_html_act}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_act["status"], "pending_manual_handoff", label)
-            self.assertFalse(res_act["manual_handoff_verified"], label)
-
-        # 28c. Closing-keyword matching MUST exclude HTML comments and HTML code/raw-text blocks,
-        # while preserving real closing keywords outside closed HTML comments/code blocks.
-        def _xref(pr_num: int, body: str) -> dict:
-            return {
-                "event": "cross-referenced",
-                "source": {
-                    "issue": {
-                        "number": pr_num,
-                        "title": "docs: html example",
-                        "body": body,
-                        "repository_url": f"https://api.github.com/repos/{repo_name}",
-                        "pull_request": {
-                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{pr_num}",
-                            "merged_at": "2026-06-01T00:00:00Z",
-                        },
-                    }
-                },
-            }
-
-        for label, bad_close_body in (
-            ("html_comment_single_close", "<!-- Closes #340 -->"),
-            ("html_comment_multi_close", "<!--\nCloses #340\n-->"),
-            ("html_comment_unclosed_close", "<!--\nCloses #340"),
-            ("html_pre_close", "<pre>\nCloses #340\n</pre>"),
-            ("html_code_close", "<code>Closes #340</code>"),
-            ("html_textarea_close", "<textarea>\nCloses #340\n</textarea>"),
-            ("html_script_close", "<script>\n// Closes #340\n</script>"),
-            ("html_style_close", "<style>\n/* Closes #340 */\n</style>"),
-        ):
-            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                [_xref(555, bad_close_body)],
-                issue_number=340,
-                issue_repo=repo_name,
-                expected_pr_repo=repo_name,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertIsNone(pr_num, label)
-            self.assertIsNone(rel, label)
-            self.assertIsNotNone(err, label)
-
-        for label, ok_close_body in (
-            ("after_closed_html_comment", "<!-- Closes #999 -->\nCloses #340.\n"),
-            ("after_closed_pre", "<pre>\nCloses #999\n</pre>\nCloses #340.\n"),
-        ):
-            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
-                [_xref(555, ok_close_body)],
-                issue_number=340,
-                issue_repo=repo_name,
-                expected_pr_repo=repo_name,
-                hint_pr_number=None,
-                owner_login="laqieer",
-            )
-            self.assertEqual(pr_num, 555, label)
-            self.assertIsNone(err, label)
-
-        # 28d. Positive controls: real owner acceptance AFTER closed <!-- ... --> / <pre>...</pre>
-        # blocks (even if those blocks contain `outcome: rejected`), or mentioning `<!--` / `<pre>`
-        # / `<code>` inside inline backtick code spans, MUST pass cleanly!
-        good_html_neighbor_bodies = (
-            (
-                "real_acc_after_closed_comment_and_pre",
-                (
-                    "<!--\noutcome: rejected\n-->\n"
-                    "<pre>\noutcome: rejected\n</pre>\n"
-                    "case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Verified on GBA SP after closed template comment and pre block.\n"
-                    f"evidence_url: {ev_url}\n"
-                ),
-            ),
-            (
-                "real_acc_with_html_tags_in_inline_backticks",
-                (
-                    "case_id: TC-GRADO-M13-001\n"
-                    f"commit: {master_sha}\n"
-                    "manual_criterion: physical_gba_hardware\n"
-                    "outcome: accepted\n"
-                    "actual_result: Verified `<!--`, `<pre>`, and `<code>` rendering in debug string.\n"
-                    f"evidence_url: {ev_url}\n"
-                ),
-            ),
-        )
-        for label, ok_body in good_html_neighbor_bodies:
-            def _mut_ok_html(manual_obs: dict, _sha: str, b: str = ok_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res_ok = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_ok_html}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
-            self.assertTrue(res_ok["manual_handoff_verified"], label)
-
-    def test_negative_control_29_indented_raw_json_rejected(self) -> None:
-        """Finding 4959232156: Raw JSON completion objects whose first nonblank line is indented by
-        4+ columns (4+ spaces, leading tab, or space+tab expanding to >=4 columns per CommonMark
-        tab stops) are indented code blocks and MUST NOT be parsed as raw JSON or clear the hold."""
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
-
-        payload = {
-            "case_id": "TC-GRADO-M13-001",
-            "commit": master_sha,
-            "manual_criterion": "physical_gba_hardware",
-            "outcome": "accepted",
-            "actual_result": "Indented code block raw JSON example.",
-            "evidence_url": ev_url,
-        }
-        pretty_2 = json.dumps(payload, indent=2)
-        pretty_4 = json.dumps(payload, indent=4)
-        compact = json.dumps(payload)
-
-        def _indent_all(text: str, prefix: str) -> str:
-            return "\n".join(f"{prefix}{ln}" for ln in text.splitlines())
-
-        blocked_indented_json = (
-            ("four_spaces_multiline", _indent_all(pretty_2, "    ")),
-            ("four_spaces_after_blank_lines", "\n\n" + _indent_all(pretty_2, "    ") + "\n"),
-            ("four_spaces_single_line", "    " + compact),
-            ("tab_multiline", _indent_all(pretty_2, "\t")),
-            ("tab_after_blank_lines", "\n   \n" + _indent_all(pretty_2, "\t") + "\n"),
-            ("tab_single_line", "\t" + compact),
-            ("mixed_two_spaces_and_tab", _indent_all(pretty_2, "  \t")),
-        )
-        for label, bad_body in blocked_indented_json:
-            parsed, errs = self.verifier._parse_handoff_comment_body(bad_body)
-            self.assertNotIn("outcome", parsed, (label, parsed, errs))
-            self.assertNotIn("case_id", parsed, (label, parsed, errs))
-            self.assertNotIn("actual_result", parsed, (label, parsed, errs))
-
-            def _mut_indented_json(manual_obs: dict, _sha: str, b: str = bad_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_indented_json}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res["status"], "pending_manual_handoff", label)
-            self.assertFalse(res["publish_ready_for_closure"], label)
-            self.assertFalse(res["manual_handoff_verified"], label)
-
-        # Positive controls: unindented (indent=2 and indent=4) and 3-space-indented raw JSON PASS!
-        for label, ok_body in (
-            ("unindented_pretty_2", pretty_2),
-            ("unindented_pretty_4", pretty_4),
-            ("three_spaces_compact", "   " + compact),
-        ):
-            def _mut_ok_json(manual_obs: dict, _sha: str, b: str = ok_body) -> dict:
-                mut = copy.deepcopy(manual_obs)
-                mut["physical_gba_hardware"]["completion_comment"]["body"] = b
-                mut["physical_gba_hardware"]["issue_comments"][1]["body"] = b
-                mut["originating_issue"]["issue_comments"][1]["body"] = b
-                return mut
-
-            res_ok = self.verifier.validate_m13_completion_evidence(
-                post,
-                active_worktree_paths=["/workspace/coordinator"],
-                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_ok_json}),
-                expected_package_files=exp_pkg_files,
-                expected_patch_sha256=exp_patch_sha,
-                expected_positive_artifact_sha256=good_sha,
-            )
-            self.assertEqual(res_ok["status"], "complete", (label, res_ok))
-            self.assertTrue(res_ok["manual_handoff_verified"], label)
 
     def test_negative_control_30_packaged_readme_includes_standalone_bps1_and_checkout_prereq(self) -> None:
         """Finding 4959232195: The staged 5-file package README.md audited by M12/M13 MUST include
@@ -9479,6 +8222,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "number": pr_num,
                         "title": f"Design PR #{pr_num}",
                         "body": body,
+                        "body_html": _render_fixture_html(body),
                         "repository_url": f"https://api.github.com/repos/{design_repo}",
                         "pull_request": {
                             "url": f"https://api.github.com/repos/{design_repo}/pulls/{pr_num}",
@@ -9497,7 +8241,7 @@ class GradoM13PublishTests(unittest.TestCase):
             tl = [
                 _xref(exp_pr, f"Refs {repo_name}#{inum}."),
                 _xref(99, f"Depends on {repo_name}#{inum}."),
-                {"event": "commented", "user": {"login": "laqieer"}, "body": body},
+                {"event": "commented", "user": {"login": "laqieer"}, "body": body, "body_html": _render_fixture_html(body)},
             ]
             self.assertEqual(
                 self.verifier._select_dependent_issue_pr(
@@ -9553,7 +8297,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 _xref(1, f"Refs {repo_name}#312."),
                 _xref(2, f"Refs {repo_name}#369."),
                 _xref(99, f"Refs {repo_name}#312."),
-                {"event": "commented", "user": {"login": author}, "body": body},
+                {"event": "commented", "user": {"login": author}, "body": body, "body_html": _render_fixture_html(body)},
             ]
             pr_num, rel, err = self.verifier._select_dependent_issue_pr(
                 tl,
@@ -9592,7 +8336,7 @@ class GradoM13PublishTests(unittest.TestCase):
             master_sha = _git("rev-parse", "HEAD")
             _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
 
-            class _Design312369GitHub(wc.GitHub):
+            class _Design312369GitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict):
                     return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
@@ -9795,7 +8539,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 },
             }
 
-        class _CleanupStateGitHub(wc.GitHub):
+        class _CleanupStateGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
@@ -10229,7 +8973,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "updated_at": "2026-06-01T11:30:00Z",
         }
 
-        class _EditedCommentGitHub(wc.GitHub):
+        class _EditedCommentGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(self, comments_341: list[dict], by_id: dict[int, dict]):
@@ -10555,7 +9299,7 @@ class GradoM13PublishTests(unittest.TestCase):
             "updated_at": "2026-06-01T10:00:00Z",
         }
 
-        class _ReviewCommentEditGitHub(wc.GitHub):
+        class _ReviewCommentEditGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def request(self, endpoint: str):
@@ -10719,6 +9463,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         "number": pnum,
                         "title": title,
                         "body": body,
+                        "body_html": _render_fixture_html(body),
                         "repository_url": f"https://api.github.com/repos/{repo_name}",
                         "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/{pnum}"},
                     }
@@ -10730,7 +9475,7 @@ class GradoM13PublishTests(unittest.TestCase):
             {"event": "unlabeled", "label": {"name": "waiting-for-manual-testing"}},
         ]
 
-        class _HistoryDiscoveryGitHub(wc.GitHub):
+        class _HistoryDiscoveryGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
@@ -11211,6 +9956,9 @@ class GradoM13PublishTests(unittest.TestCase):
                 self._timelines = timelines
 
             def get(self, endpoint: str):
+                return _attach_fixture_html(copy.deepcopy(self._get_raw(endpoint)))
+
+            def _get_raw(self, endpoint: str):
                 base = endpoint.split("?", 1)[0]
                 if "page=2" in endpoint:
                     return []
@@ -11324,86 +10072,184 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_m13["status"], "pending_manual_handoff")
 
 
-    def test_control_39_multiline_html_opening_tags_and_graphql_lookup_failure_fail_closed(self) -> None:
-        """PR #555 Review 6389756859 (4961003188 & 4961003287):
-        1. Multiline HTML opening tags with quoted closing tags in attributes (e.g.
-           `<pre\n title="</pre>">`) MUST NOT prematurely exit the HTML block; text inside
-           must NOT satisfy manual-acceptance (`outcome: accepted`) or dependent-delivery
-           (`Closes #340`) checks.
-        2. Failed, unavailable, malformed, or GraphQL-errored `closedByPullRequestsReferences`
-           lookups MUST propagate into `target_discovery_error` and block issue-only completion."""
-        repo_name = "laqieer/fireemblem8-expansion"
 
-        # 39a. Multiline `<pre\n title="</pre>">` hiding `outcome: accepted` -> MUST NOT parse as accepted!
-        multiline_pre_accept = (
-            "<pre\n"
-            ' title="</pre>">\n'
+
+
+
+    def test_rendered_github_html_exclusions_and_fail_closed_body_html(self) -> None:
+        """Verify GitHub-rendered `body_html` (`Accept: application/vnd.github.full+json`) parsing
+        via stdlib `HTMLParser` excludes blockquotes, code blocks, nested-list/blockquote JSON
+        fences, inline code spans, HTML comments/PI/CDATA/declarations, raw-text elements, tag
+        attributes, and image alt attributes; preserves real owner rejections (including blank-line-
+        free `<div>` with backticks, escaped `&lt;pre`, and split `</code\\n>`); strips single-line
+        PR title backticks; and fails closed on `missing_rendered_body_html` in both directions."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        ev_url = self._DEFAULT_COMPLETION_EVIDENCE_URL
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+        close_pat = self.verifier._closing_keyword_pattern(340, issue_repo=repo_name, is_cross_repo=False)
+
+        acc_kv_lines = (
+            "case_id: TC-GRADO-M13-001<br>"
+            f"commit: {master_sha}<br>"
+            "manual_criterion: physical_gba_hardware<br>"
+            "outcome: accepted<br>"
+            "actual_result: Hidden acceptance must never count.<br>"
+            f"evidence_url: {ev_url}"
+        )
+        acc_json = json.dumps({
+            "case_id": "TC-GRADO-M13-001",
+            "commit": master_sha,
+            "manual_criterion": "physical_gba_hardware",
+            "outcome": "accepted",
+            "actual_result": "Hidden JSON must never count.",
+            "evidence_url": ev_url,
+        })
+        acc_plain = (
             "case_id: TC-GRADO-M13-001\n"
-            "commit: " + ("a" * 40) + "\n"
+            f"commit: {master_sha}\n"
             "manual_criterion: physical_gba_hardware\n"
             "outcome: accepted\n"
-            "actual_result: spoofed inside pre\n"
-            f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-1\n"
-            "</pre>"
+            "actual_result: Hidden acceptance.\n"
+            f"evidence_url: {ev_url}\n"
         )
-        parsed_fields, _errs = self.verifier._parse_handoff_comment_body(
-            multiline_pre_accept, mention="@laqieer"
-        )
-        self.assertIsNone(parsed_fields.get("outcome"), parsed_fields)
 
-        # 39b. Multiline quoted attribute spanning multiple lines inside `<code\n title="a\n</code>\nb">`!
-        multiline_code_attr_accept = (
-            "<code\n"
-            ' title="line1\n'
-            '</code>\n'
-            'line3">\n'
-            "outcome: accepted\n"
-            "</code>"
-        )
-        parsed_code, _ = self.verifier._parse_handoff_comment_body(
-            multiline_code_attr_accept, mention="@laqieer"
-        )
-        self.assertIsNone(parsed_code.get("outcome"), parsed_code)
+        # 1. Excluded handoff HTML constructs MUST parse zero fields and retain pending_manual_handoff.
+        for label, bad_html in (
+            ("blockquote", f"<blockquote><p>{acc_kv_lines}</p></blockquote>"),
+            ("pre_code_indented_or_fenced", f"<pre><code>{acc_plain}</code></pre>"),
+            ("pre_code_indented_json", f"<pre><code>{acc_json}</code></pre>"),
+            ("list_nested_fenced_json", f'<ul><li><div class="highlight highlight-source-json"><pre>{acc_json}</pre></div></li></ul>'),
+            ("blockquote_nested_fenced_json", f'<blockquote><div class="highlight highlight-source-json"><pre>{acc_json}</pre></div></blockquote>'),
+            ("inline_code_full_kv", f"<p><code>case_id: TC-GRADO-M13-001</code><br><code>outcome: accepted</code></p>"),
+            ("inline_code_multiline", f"<p>Example <code>quoted\n{acc_plain}end</code></p>"),
+            ("html_comment", f"<!--\n{acc_plain}\n-->"),
+            ("html_pi", f"<?example\n\n{acc_plain}\n?>"),
+            ("html_cdata", f"<![CDATA[\n\n{acc_plain}\n]]>"),
+            ("html_decl", f"<!DOCTYPE example [\n\n{acc_plain}\n]>"),
+            ("html_script", f"<script>{acc_plain}</script>"),
+            ("html_style", f"<style>{acc_plain}</style>"),
+            ("html_textarea", f"<textarea>{acc_plain}</textarea>"),
+            ("anchor_title_attr", f'<p><a title="\n{acc_plain}\n">Details</a></p>'),
+            ("img_alt_attr", f'<p><img src="https://example.org/a.png" alt="\n{acc_plain}\n"></p>'),
+            ("empty_rendered_html_comment_only", ""),
+        ):
+            parsed, errs = self.verifier._parse_handoff_comment_body("raw", body_html=bad_html, mention="@laqieer")
+            self.assertNotIn("outcome", parsed, (label, parsed, errs))
+            self.assertNotIn("case_id", parsed, (label, parsed, errs))
+            self.assertEqual(errs, [], (label, errs))
 
-        # 39c. Multiline `<pre\n title="</pre>">` hiding `Closes #340` in PR body -> MUST NOT match closing keyword!
-        multiline_pre_close = (
-            "<pre\n"
-            ' title="</pre>">\n'
-            "Closes #340\n"
-            "</pre>"
-        )
-        stripped_close = self.verifier._strip_markdown_code_and_quotes(multiline_pre_close)
-        close_pat_340 = self.verifier._closing_keyword_pattern(
-            340, issue_repo=repo_name, is_cross_repo=False
+        # 2. Inline code mention `@laqieer` inside <code> MUST NOT count as activation mention.
+        p_cm, _ = self.verifier._parse_handoff_comment_body("`@laqieer`", body_html="<p><code>@laqieer</code></p>")
+        self.assertFalse(p_cm.get("_mention_present"), p_cm)
+
+        # 3. Positive controls: top-level fenced JSON (all 3 standard HTML renderings) & raw JSON.
+        for label, good_html in (
+            ("github_highlight_json", f'<div class="highlight highlight-source-json"><pre class="notranslate">{html_lib.escape(acc_json)}</pre></div>'),
+            ("pre_lang_json", f'<pre lang="json">{html_lib.escape(acc_json)}</pre>'),
+            ("pre_code_language_json", f'<pre><code class="language-json">{html_lib.escape(acc_json)}</code></pre>'),
+            ("top_level_p_raw_json", f"<p>{html_lib.escape(acc_json)}</p>"),
+        ):
+            parsed_ok, errs_ok = self.verifier._parse_handoff_comment_body("raw", body_html=good_html)
+            self.assertEqual(errs_ok, [], (label, errs_ok))
+            self.assertEqual(parsed_ok.get("outcome"), "accepted", (label, parsed_ok))
+            self.assertEqual(parsed_ok.get("case_id"), "TC-GRADO-M13-001", (label, parsed_ok))
+
+        # 4. Closing-keyword HTML exclusions + PR title single-line backtick stripping.
+        for label, bad_close_html in (
+            ("blockquote_close", "<blockquote><p>Closes #340</p></blockquote>"),
+            ("pre_close", "<pre><code>Closes #340</code></pre>"),
+            ("inline_code_close", "<p>See <code>Closes #340</code>.</p>"),
+            ("split_code_close", "<p>Closes <code>something</code> #340</p>"),
+            ("attr_close", '<p><a title="Closes #340">Details</a></p>'),
+            ("img_alt_close", '<p><img src="https://example.org/x.png" alt="Closes #340"></p>'),
+            ("comment_close", "<!-- Closes #340 -->"),
+            ("pi_close", "<?example Closes #340 ?>"),
+            ("cdata_close", "<![CDATA[Closes #340]]>"),
+            ("missing_html_none", None),
+        ):
+            cleaned = self.verifier._strip_rendered_html_for_keywords(bad_close_html)
+            self.assertFalse(self.verifier._has_closing_keyword(cleaned, close_pat), (label, cleaned))
+        self.assertTrue(
+            self.verifier._has_closing_keyword(
+                self.verifier._strip_rendered_html_for_keywords("<p>Closes #340.</p>"), close_pat
+            )
         )
         self.assertFalse(
-            self.verifier._has_closing_keyword(stripped_close, close_pat_340),
-            f"unexpected closing keyword match in {stripped_close!r}",
+            self.verifier._has_closing_keyword(
+                self.verifier._strip_single_line_code_spans("docs: document `Closes #340` example"), close_pat
+            )
         )
-
-        # 39d. Positive control: real text AFTER the real closing `</pre>` STILL counts!
-        real_after_pre = (
-            "<pre\n"
-            ' title="</pre>">\n'
-            "example ignored text\n"
-            "</pre>\n"
-            "Closes #340\n"
-        )
-        stripped_real = self.verifier._strip_markdown_code_and_quotes(real_after_pre)
         self.assertTrue(
-            self.verifier._has_closing_keyword(stripped_real, close_pat_340),
-            f"expected closing keyword after </pre> in {stripped_real!r}",
+            self.verifier._has_closing_keyword(
+                self.verifier._strip_single_line_code_spans("feat: Closes #340"), close_pat
+            )
         )
 
-        # 39e. GraphQL lookup failure / errors / malformed response / unavailable API ->
-        # ALL MUST populate target_discovery_error and block issue-only completion!
+        # 5. End-to-end reconciliation: real owner rejections rendered via GitHub HTML (split `</code\n>`,
+        #    escaped `&lt;pre`, blank-line-free `<div>` with backticks) AND missing `body_html` on an
+        #    owner comment ALL block completion fail-closed!
+        rej_lines = (
+            "case_id: TC-GRADO-M13-001\n"
+            f"commit: {master_sha}\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: rejected\n"
+            "actual_result: Regression observed on hardware retest.\n"
+            f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-9804\n"
+        )
+        rej_br = "<br>".join(rej_lines.strip().splitlines())
+        for label, extra_body, extra_html, exp_token in (
+            ("split_close_code_tag_rejection", "raw", f"<p><code>x</code\n></p><p>{rej_br}</p>", "rejected"),
+            ("escaped_lt_pre_rejection", "raw", f"<p>Retest note: literal &lt;pre token.</p><p>{rej_br}</p>", "rejected"),
+            ("div_backticks_rejection", "raw", f"<div>\n`\n{rej_lines}`\n</div>", "rejected"),
+            ("missing_body_html_fails_closed", rej_lines, None, "missing_rendered_body_html"),
+        ):
+            def _mut_later(manual_obs: dict, _sha: str, b: str = extra_body, h: str | None = extra_html) -> dict:
+                mut = copy.deepcopy(manual_obs)
+                extra = {
+                    "id": 9804,
+                    "repo": repo_name,
+                    "target_number": 341,
+                    "author": "laqieer",
+                    "body": b,
+                    "body_html": h,
+                    "created_at": "2026-06-01T00:30:00Z",
+                    "updated_at": "2026-06-01T00:30:00Z",
+                }
+                mut["physical_gba_hardware"]["issue_comments"].append(extra)
+                mut["originating_issue"]["issue_comments"].append(dict(extra))
+                return mut
+
+            res = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _mut_later}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertFalse(res["manual_handoff_verified"], label)
+            self.assertEqual(res["status"], "pending_manual_handoff", label)
+            self.assertTrue(
+                any(exp_token in blk.lower() for blk in res["manual_handoff"]["blockers"]),
+                (label, exp_token, res["manual_handoff"]["blockers"]),
+            )
+
+    def test_control_39_graphql_closed_by_lookup_failure_fails_closed(self) -> None:
+        """PR #555 Review 6389756859 (4961003287): GraphQL closedByPullRequestsReferences lookup
+        unavailability, transport failures, GraphQL errors, and malformed responses MUST populate
+        `target_discovery_error` and block issue-only completion fail-closed."""
+        repo_name = "laqieer/fireemblem8-expansion"
         post = self._valid_post_merge_evidence()
         master_sha = post["master_commit"]
         good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
         default_rel = self._passing_published_release(master_sha)
         exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
 
-        issue_act = {
+        issue_act = _attach_fixture_html({
             "id": 9501,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T09:00:00Z",
@@ -11416,8 +10262,8 @@ class GradoM13PublishTests(unittest.TestCase):
                 manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
                 positive_artifact_sha256=good_sha,
             ),
-        }
-        issue_acc_hw = {
+        })
+        issue_acc_hw = _attach_fixture_html({
             "id": 9502,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T10:00:00Z",
@@ -11432,8 +10278,8 @@ class GradoM13PublishTests(unittest.TestCase):
                 actual_result="Physical GBA flashcart verified.",
                 evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9502",
             ),
-        }
-        issue_acc_ux = {
+        })
+        issue_acc_ux = _attach_fixture_html({
             "id": 9503,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T10:05:00Z",
@@ -11448,7 +10294,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 actual_result="Visual/audio/UX verified.",
                 evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9503",
             ),
-        }
+        })
         post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
         post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
 
@@ -11510,15 +10356,10 @@ class GradoM13PublishTests(unittest.TestCase):
                 self.assertFalse(res["manual_handoff_verified"], mode_label)
                 self.assertEqual(res["status"], "pending_manual_handoff", mode_label)
 
-    def test_control_40_multiline_code_span_html_and_incomplete_renewal_activation(self) -> None:
-        """PR #555 Review 6390038431 (4961229959 & 4961230035):
-        1. Multiline backtick code spans containing literal `<pre>` or `<!--` MUST NOT
-           open HTML stripping state and hide real fields (such as a later owner rejection)
-           that follow the closing backtick.
-        2. A renewed activation-shaped comment for the same case, commit, and criterion
-           posted after owner acceptance that has schema errors (e.g. omits
-           `requested_judgment`) MUST keep the hold active rather than leaving the earlier
-           acceptance valid."""
+    def test_control_40_incomplete_renewal_activation_keeps_hold_active(self) -> None:
+        """PR #555 Review 6390038431 (4961230035): a renewed activation-shaped comment for the
+        same case, commit, and criterion posted after owner acceptance that omits a required field
+        (`requested_judgment`) MUST keep the hold active (`incomplete_renewal_activation`)."""
         repo_name = "laqieer/fireemblem8-expansion"
         post = self._valid_post_merge_evidence()
         master_sha = post["master_commit"]
@@ -11526,7 +10367,7 @@ class GradoM13PublishTests(unittest.TestCase):
         default_rel = self._passing_published_release(master_sha)
         exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
 
-        issue_act = {
+        issue_act = _attach_fixture_html({
             "id": 9601,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T09:00:00Z",
@@ -11539,8 +10380,8 @@ class GradoM13PublishTests(unittest.TestCase):
                 manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
                 positive_artifact_sha256=good_sha,
             ),
-        }
-        issue_acc_hw = {
+        })
+        issue_acc_hw = _attach_fixture_html({
             "id": 9602,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T10:00:00Z",
@@ -11555,8 +10396,8 @@ class GradoM13PublishTests(unittest.TestCase):
                 actual_result="Physical GBA flashcart verified.",
                 evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9602",
             ),
-        }
-        issue_acc_ux = {
+        })
+        issue_acc_ux = _attach_fixture_html({
             "id": 9603,
             "user": {"login": "laqieer"},
             "created_at": "2026-05-20T10:05:00Z",
@@ -11571,9 +10412,28 @@ class GradoM13PublishTests(unittest.TestCase):
                 actual_result="Visual/audio/UX verified.",
                 evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9603",
             ),
-        }
+        })
         post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
         post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
+
+        incomplete_renewal = _attach_fixture_html({
+            "id": 9605,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T11:30:00Z",
+            "updated_at": "2026-05-20T11:30:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9605",
+            "body": "\n".join(
+                ln
+                for ln in self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=master_sha,
+                    manual_criteria=["physical_gba_hardware"],
+                    positive_artifact_sha256=good_sha,
+                ).splitlines()
+                if "requested_judgment" not in ln.lower()
+            ),
+        })
 
         class _SingleIssueGitHub:
             def __init__(self, comments):
@@ -11601,79 +10461,6 @@ class GradoM13PublishTests(unittest.TestCase):
             def graphql(self, _query: str, _vars=None):
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
-        # 40a. Later owner rejection preceded by a multiline code span OR Markdown-escaped `\<`
-        # containing literal `<pre>` or `<!--`!
-        for lit_label, prefix_snippet in (
-            ("multiline_code_span_pre", "Saw literal `multiline\nliteral <pre> tag\nspan` in log.\n\n"),
-            ("multiline_code_span_comment", "Saw literal `multiline\nliteral <!-- tag\nspan` in log.\n\n"),
-            ("escaped_lt_pre", r"Saw literal \<pre> in log." + "\n\n"),
-            ("escaped_lt_comment", r"Saw literal \<!-- in log." + "\n\n"),
-        ):
-            with self.subTest(rejection_prefix=lit_label):
-                rej_body = prefix_snippet + self._format_completion_comment(
-                    case_id="TC-GRADO-M13-001",
-                    commit=master_sha,
-                    manual_criterion="physical_gba_hardware",
-                    outcome="rejected",
-                    actual_result="Audio crackle observed on hardware retest.",
-                    evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
-                )
-                later_rej = {
-                    "id": 9604,
-                    "user": {"login": "laqieer"},
-                    "created_at": "2026-05-20T11:00:00Z",
-                    "updated_at": "2026-05-20T11:00:00Z",
-                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9604",
-                    "body": rej_body,
-                }
-                obs = self.verifier._observe_manual_criteria(
-                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, later_rej]),
-                    repo_name,
-                    post["manual_testing_boundary"],
-                )
-                res = self.verifier.validate_m13_completion_evidence(
-                    post,
-                    active_worktree_paths=["/workspace/coordinator"],
-                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
-                    expected_package_files=exp_pkg_files,
-                    expected_patch_sha256=exp_patch_sha,
-                    expected_positive_artifact_sha256=good_sha,
-                )
-                self.assertFalse(res["manual_handoff_verified"], lit_label)
-                self.assertEqual(res["status"], "pending_manual_handoff", lit_label)
-                self.assertTrue(
-                    any("rejected" in b.lower() for b in res["manual_handoff"]["blockers"]),
-                    (lit_label, res["manual_handoff"]["blockers"]),
-                )
-
-        # Negative control: an escaped backslash (`\\<pre>`) leaves `<pre>` unescaped so it STILL strips!
-        parsed_dbl_bs, _ = self.verifier._parse_handoff_comment_body(
-            r"\\<pre>" + "\noutcome: accepted\n</pre>", mention="@laqieer"
-        )
-        self.assertIsNone(parsed_dbl_bs.get("outcome"), parsed_dbl_bs)
-
-        # 40b. Activation -> Acceptance -> Incomplete Renewal Activation (omits requested_judgment):
-        # MUST keep hold active (`incomplete_renewal_activation`) instead of leaving acceptance valid!
-        incomplete_renewal_body = "\n".join(
-            ln
-            for ln in self._format_activation_comment(
-                case_id="TC-GRADO-M13-001",
-                commit=master_sha,
-                manual_criteria=["physical_gba_hardware"],
-                positive_artifact_sha256=good_sha,
-            ).splitlines()
-            if "requested_judgment" not in ln.lower()
-        )
-        incomplete_renewal = {
-            "id": 9605,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T11:30:00Z",
-            "updated_at": "2026-05-20T11:30:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9605",
-            "body": incomplete_renewal_body,
-        }
         obs_ren = self.verifier._observe_manual_criteria(
             _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, incomplete_renewal]),
             repo_name,
@@ -11694,7 +10481,6 @@ class GradoM13PublishTests(unittest.TestCase):
             res_ren["manual_handoff"]["blockers"],
         )
 
-        # 40c. Positive control: removing the incomplete renewal and later rejection passes cleanly!
         obs_ok = self.verifier._observe_manual_criteria(
             _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux]),
             repo_name,
@@ -11710,249 +10496,6 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertTrue(res_ok["manual_handoff_verified"], res_ok["manual_handoff"]["blockers"])
         self.assertEqual(res_ok["status"], "complete")
-
-    def test_control_41_ordinary_html_and_markdown_link_titles_and_atx_heading_boundaries(self) -> None:
-        r"""PR #555 Review 6390348158 (4961475045 & 4961475126):
-        1. Ordinary HTML tags with quoted attributes (`<a title="<pre>">Details</a>`,
-           `<a title="<!--">Details</a>`, multiline `<a\n title="<pre>">`) and Markdown
-           inline link titles (`See [log](https://example.org "<pre>").`,
-           `See [log](https://example.org "<!--").`) MUST NOT open HTML stripping state
-           and hide subsequent owner rejection fields.
-        2. An ATX heading ending in a literal backtick (`# Notes ` `) ends its block
-           without a blank line and MUST NOT join with subsequent rejection fields and
-           a later backtick into a multiline code span."""
-        repo_name = "laqieer/fireemblem8-expansion"
-        post = self._valid_post_merge_evidence()
-        master_sha = post["master_commit"]
-        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
-        default_rel = self._passing_published_release(master_sha)
-        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
-
-        issue_act = {
-            "id": 9701,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T09:00:00Z",
-            "updated_at": "2026-05-20T09:00:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9701",
-            "body": self._format_activation_comment(
-                case_id="TC-GRADO-M13-001",
-                commit=master_sha,
-                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
-                positive_artifact_sha256=good_sha,
-            ),
-        }
-        issue_acc_hw = {
-            "id": 9702,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T10:00:00Z",
-            "updated_at": "2026-05-20T10:00:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9702",
-            "body": self._format_completion_comment(
-                case_id="TC-GRADO-M13-001",
-                commit=master_sha,
-                manual_criterion="physical_gba_hardware",
-                outcome="accepted",
-                actual_result="Physical GBA flashcart verified.",
-                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9702",
-            ),
-        }
-        issue_acc_ux = {
-            "id": 9703,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T10:05:00Z",
-            "updated_at": "2026-05-20T10:05:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9703",
-            "body": self._format_completion_comment(
-                case_id="TC-GRADO-M13-001",
-                commit=master_sha,
-                manual_criterion="human_visual_audio_ux",
-                outcome="accepted",
-                actual_result="Visual/audio/UX verified.",
-                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9703",
-            ),
-        }
-        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
-        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
-
-        class _SingleIssueGitHub:
-            def __init__(self, comments):
-                self._comments = comments
-
-            def get(self, endpoint: str):
-                base = endpoint.split("?", 1)[0]
-                if "page=2" in endpoint:
-                    return []
-                if base == f"repos/{repo_name}/issues/341":
-                    return {"number": 341, "state": "open", "labels": [], "assignees": []}
-                if base == f"repos/{repo_name}/issues/341/comments":
-                    return list(self._comments)
-                if base == f"repos/{repo_name}/issues/comments/9702":
-                    return issue_acc_hw
-                if base == f"repos/{repo_name}/issues/comments/9703":
-                    return issue_acc_ux
-                if base == f"repos/{repo_name}/issues/341/timeline":
-                    return []
-                return []
-
-            def pages(self, endpoint: str):
-                return self.get(endpoint)
-
-            def graphql(self, _query: str, _vars=None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
-
-        base_rej = self._format_completion_comment(
-            case_id="TC-GRADO-M13-001",
-            commit=master_sha,
-            manual_criterion="physical_gba_hardware",
-            outcome="rejected",
-            actual_result="Regression observed on retest.",
-            evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9704",
-        )
-
-        for label, body in (
-            ("html_anchor_title_pre", '<a title="<pre>">Details</a>\n\n' + base_rej),
-            ("html_anchor_title_comment", '<a title="<!--">Details</a>\n\n' + base_rej),
-            ("multiline_html_anchor_title_pre", '<a\n title="<pre>">Details</a>\n\n' + base_rej),
-            ("md_link_title_pre", 'See [log](https://example.org "<pre>").\n\n' + base_rej),
-            ("md_link_title_comment_dq", 'See [log](https://example.org "<!--").\n\n' + base_rej),
-            ("md_link_title_comment_sq", "See [log](https://example.org '<!--').\n\n" + base_rej),
-            ("md_link_title_pre_parens", "See [log](https://example.org (<pre>)).\n\n" + base_rej),
-            ("atx_heading_trailing_backtick_no_blank", "# Hardware notes `\n" + base_rej + "\nTrailing ` note."),
-            ("setext_eq_trailing_backtick_no_blank", "Hardware notes `\n===\n" + base_rej + "\nTrailing ` note."),
-            ("setext_dash_trailing_backtick_no_blank", "Hardware notes `\n--\n" + base_rej + "\nTrailing ` note."),
-            ("multiline_inline_link_pre_title", 'See [log](https://example.org\n "<pre>").\n\n' + base_rej),
-            ("multiline_inline_link_comment_title", 'See [log](https://example.org\n "<!--").\n\n' + base_rej),
-            ("multiline_ref_link_pre_title", '[log]: https://example.org\n  "<pre>"\n\n' + base_rej),
-            ("multiline_ref_link_comment_title", '[log]: https://example.org\n  "<!--"\n\n' + base_rej),
-            ("html_attr_backtick_no_blank", '<a title="`">Details</a>\n' + base_rej + "\nTrailing ` note."),
-            ("md_link_title_backtick_no_blank", 'See [log](https://example.org "`").\n' + base_rej + "\nTrailing ` note."),
-            ("multiline_md_link_title_backtick_no_blank", 'See [log](https://example.org\n "`").\n' + base_rej + "\nTrailing ` note."),
-            ("multiline_ref_link_title_backtick_no_blank", '[log]: https://example.org\n  "`"\n' + base_rej + "\nTrailing ` note."),
-            ("pre_non_nesting_rejection", "<pre>\n<pre>\n</pre>\n\n" + base_rej),
-            ("html_pre_block_between_backticks_no_blank", "Retest notes `\n<pre>\nexample\n</pre>\n" + base_rej + "\nTrailing ` note."),
-            ("html_comment_block_between_backticks_no_blank", "Retest notes `\n<!--\nexample\n-->\n" + base_rej + "\nTrailing ` note."),
-            ("html_div_block_between_backticks_no_blank", "Retest notes `\n<div>\nexample\n</div>\n" + base_rej + "\nTrailing ` note."),
-            ("inline_image_pre_label_rejection", "![<pre>](https://example.org/a.png)\n\n" + base_rej),
-            ("inline_image_comment_label_rejection", "![<!--](https://example.org/a.png)\n\n" + base_rej),
-            ("ref_image_pre_label_rejection", "![<pre>][a]\n\n[a]: https://example.org/a.png\n\n" + base_rej),
-            ("ref_image_comment_label_rejection", "![<!--][a]\n\n[a]: https://example.org/a.png\n\n" + base_rej),
-            ("image_in_link_comment_title", 'See [![alt](https://a.example) log](https://b.example "<!--").\n\n' + base_rej),
-            ("balanced_brackets_link_title", 'See [a [b] c](https://example.org "<!--").\n\n' + base_rej),
-            ("html_unclosed_tag_rejection", '<a title="unclosed\n' + base_rej),
-            ("short_html_comment_rejection", "<!-->\n" + base_rej),
-            (
-                "open_para_four_space_indented_rejection",
-                "Hardware retest:\n" + "\n".join("    " + ln for ln in base_rej.splitlines()),
-            ),
-        ):
-            with self.subTest(case=label):
-                later_rej = {
-                    "id": 9704,
-                    "user": {"login": "laqieer"},
-                    "created_at": "2026-05-20T11:00:00Z",
-                    "updated_at": "2026-05-20T11:00:00Z",
-                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9704",
-                    "body": body,
-                }
-                obs = self.verifier._observe_manual_criteria(
-                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, later_rej]),
-                    repo_name,
-                    post["manual_testing_boundary"],
-                )
-                res = self.verifier.validate_m13_completion_evidence(
-                    post,
-                    active_worktree_paths=["/workspace/coordinator"],
-                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
-                    expected_package_files=exp_pkg_files,
-                    expected_patch_sha256=exp_patch_sha,
-                    expected_positive_artifact_sha256=good_sha,
-                )
-                self.assertFalse(res["manual_handoff_verified"], label)
-                self.assertEqual(res["status"], "pending_manual_handoff", label)
-                self.assertTrue(
-                    any("rejected" in b.lower() for b in res["manual_handoff"]["blockers"]),
-                    (label, res["manual_handoff"]["blockers"]),
-                )
-
-        # Negative controls (Review 6391078564: 4962009792, 4962009852, 4962009897):
-        # Hidden acceptance payloads inside unmatched `](`, escaped `\[`, nested-link-deactivated `[`,
-        # ordinary HTML tag attributes, link titles/ref defs, or ordered-`2.` code spans MUST parse
-        # zero fields AND MUST NOT supersede an earlier owner rejection during reconciliation!
-        fake_acc_raw = (
-            "case_id: TC-GRADO-M13-001\n"
-            f"commit: {master_sha}\n"
-            "manual_criterion: physical_gba_hardware\n"
-            "outcome: accepted\n"
-            "actual_result: Hidden fake acceptance.\n"
-            f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-9705"
-        )
-        plain_rej = {
-            "id": 9704,
-            "user": {"login": "laqieer"},
-            "created_at": "2026-05-20T11:00:00Z",
-            "updated_at": "2026-05-20T11:00:00Z",
-            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9704",
-            "body": base_rej,
-        }
-        for neg_label, hidden_acc_body in (
-            ("unmatched_rparen_html_comment", f'](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
-            ("escaped_lbracket_html_comment", f'\\[x](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
-            ("code_lbracket_html_comment", f'`[`x](https://example.org "<!--")\n{fake_acc_raw}\n-->'),
-            ("nested_link_deactivated_outer", f'[[inner](https://a.example) outer](https://b.example "<!--")\n{fake_acc_raw}\n-->'),
-            ("html_attr_multiline_sq", f"<a title='\n{fake_acc_raw}\n'>Details</a>"),
-            ("html_attr_multiline_dq", f'<a\n title="\n{fake_acc_raw}\n">Details</a>'),
-            ("non_ascii_tag_opens_code_span", f'<é title="`">\n{fake_acc_raw}\n`'),
-            ("non_ascii_attr_opens_code_span", f'<a é="`">\n{fake_acc_raw}\n`'),
-            ("html_pi_block_spanning_blank", f"<?example\n\n{fake_acc_raw}\n?>"),
-            ("html_cdata_block_spanning_blank", f"<![CDATA[\n\n{fake_acc_raw}\n]]>"),
-            ("html_decl_block_spanning_blank", f"<!DOCTYPE example [\n\n{fake_acc_raw}\n]>"),
-            ("md_link_multiline_title", f'See [details](https://example.org "\n{fake_acc_raw}\n").'),
-            ("md_link_ref_multiline_title", f'[details]: https://example.org "\n{fake_acc_raw}\n"\n\nSee [details].'),
-            ("ref_image_full_handoff", f"![\n{fake_acc_raw}\n][evidence]\n\n[evidence]: https://example.org/image.png"),
-            ("ref_image_bq_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n> [log]: https://example.org/a.png"),
-            ("ref_image_list_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n- [log]: https://example.org/a.png"),
-            ("ref_image_nested_list_bq_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n- > [log]: https://example.org/a.png"),
-            ("ref_image_collapsed_handoff", f"![\n{fake_acc_raw}\n][]\n\n[{fake_acc_raw}]: https://example.org/image.png"),
-            ("ref_image_shortcut_handoff", f"[{fake_acc_raw}]: https://example.org/image.png\n\n![\n{fake_acc_raw}\n]"),
-            ("ordered_2_in_code_span_handoff", f"Example `quoted\n2. item\n{fake_acc_raw}\nend` only."),
-            ("indented_after_blank", "Hardware retest:\n\n" + "\n".join("    " + ln for ln in fake_acc_raw.splitlines())),
-        ):
-            with self.subTest(hidden_acceptance=neg_label):
-                parsed_neg, _ = self.verifier._parse_handoff_comment_body(hidden_acc_body, mention="@laqieer")
-                self.assertIsNone(parsed_neg.get("outcome"), (neg_label, parsed_neg))
-                fake_later = {
-                    "id": 9705,
-                    "user": {"login": "laqieer"},
-                    "created_at": "2026-05-20T12:00:00Z",
-                    "updated_at": "2026-05-20T12:00:00Z",
-                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
-                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9705",
-                    "body": hidden_acc_body,
-                }
-                obs_neg = self.verifier._observe_manual_criteria(
-                    _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux, plain_rej, fake_later]),
-                    repo_name,
-                    post["manual_testing_boundary"],
-                )
-                res_neg = self.verifier.validate_m13_completion_evidence(
-                    post,
-                    active_worktree_paths=["/workspace/coordinator"],
-                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_neg}),
-                    expected_package_files=exp_pkg_files,
-                    expected_patch_sha256=exp_patch_sha,
-                    expected_positive_artifact_sha256=good_sha,
-                )
-                self.assertFalse(res_neg["manual_handoff_verified"], neg_label)
-                self.assertEqual(res_neg["status"], "pending_manual_handoff", neg_label)
-                self.assertTrue(
-                    any("rejected" in b.lower() for b in res_neg["manual_handoff"]["blockers"]),
-                    (neg_label, res_neg["manual_handoff"]["blockers"]),
-                )
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 import importlib.util
 import inspect
 import json
@@ -231,34 +232,18 @@ _HANDOFF_COMMENT_KEYS = frozenset({
     "other_ownership", "ownership_reason",
 })
 _REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
-_BT_FENCE_OPEN_RE = re.compile(r"^(`{3,})([^`]*)$")
-_TILDE_FENCE_OPEN_RE = re.compile(r"^(~{3,})(.*)$")
-_LIST_MARKER_RE = re.compile(r"^([-*+]|[0-9]{1,9}[.)])(?=[ \t]|$)")
-_LIST_ITEM_PREFIX_RE = re.compile(r"^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|$)")
-_THEMATIC_BREAK_RE = re.compile(r"^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$")
-_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
-_SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)[ \t]*$")
-_LIST_INTERRUPT_RE = re.compile(r"^(?:[-*+]|0{0,8}1[.)])[ \t]+\S")
-_HTML_BLOCK_INTERRUPT_RE = re.compile(
-    r"^(?:<(?:pre|script|style|textarea)(?:[ \t>]|$)|<!--|<\?|<!\[CDATA\[|<![A-Za-z]|"
-    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|"
-    r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|"
-    r"h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|"
-    r"optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|"
-    r"track|ul)(?:[ \t/>]|$))",
-    re.IGNORECASE,
-)
-_HTML_CODE_TAGS = frozenset({"pre", "code", "textarea", "script", "style"})
-_HTML_NESTABLE_CODE_TAGS = frozenset({"code"})
-_HTML_TAG_START_RE = re.compile(r"<(pre|code|textarea|script|style)(?=(?:[\s/>]|$))", re.IGNORECASE)
-_HTML_CLOSE_TAG_PATS: dict[str, re.Pattern[str]] = {
-    tag: re.compile(rf"</{tag}[ \t]*>", re.IGNORECASE)
-    for tag in _HTML_CODE_TAGS
-}
-_HTML_OPEN_TAG_PATS: dict[str, re.Pattern[str]] = {
-    tag: re.compile(rf"<{tag}(?=(?:[\s/>]|$))", re.IGNORECASE)
-    for tag in _HTML_NESTABLE_CODE_TAGS
-}
+_GITHUB_FULL_JSON_ACCEPT = "application/vnd.github.full+json"
+_HTML_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_HTML_BLOCK_BREAK_TAGS = frozenset({
+    "address", "article", "aside", "blockquote", "dd", "details", "dialog", "div",
+    "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2",
+    "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre",
+    "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+})
+_HTML_RAW_SKIP_TAGS = frozenset({"script", "style", "textarea"})
 
 
 class M13VerificationError(RuntimeError):
@@ -1564,1456 +1549,385 @@ def _normalize_comment_field(key: str, raw_val: Any) -> Any:
     return _strip_md_scalar(raw_val) if isinstance(raw_val, str) else raw_val
 
 
-_ASCII_PUNCT = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
-_ASCII_ALPHA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-_ASCII_ALNUM = _ASCII_ALPHA | frozenset("0123456789")
-_AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
-_HTML_BLOCK_T1_T2_START_RE = re.compile(
-    r"^(?:<(?:pre|script|style|textarea)(?:[\s/>]|$)|<!--|<\?|<!\[CDATA\[|<![A-Za-z])",
-    re.IGNORECASE,
-)
+def _github_get_with_html(api: worktree_cleanup.GitHub, endpoint: str) -> Any:
+    """Fetch a GitHub REST resource with `Accept: application/vnd.github.full+json` so GitHub's
+    authoritative server-side `cmark-gfm` renderer returns `body_html` alongside `body`."""
+    if type(api) is worktree_cleanup.GitHub:
+        raw = worktree_cleanup.execute(
+            [
+                "gh", "api", "--hostname", "github.com",
+                "-H", f"Accept: {_GITHUB_FULL_JSON_ACCEPT}",
+                endpoint,
+            ],
+            api.root,
+        )
+        return json.loads(raw)
+    return api.get(endpoint)
 
 
-def _normalize_link_label(label: str) -> str:
-    """Normalize a CommonMark §4.7 link label (trim, collapse whitespace runs, casefold)."""
-    return re.sub(r"[ \t\n]+", " ", label.strip()).casefold()
+def _github_pages_with_html(api: worktree_cleanup.GitHub, endpoint: str) -> list[dict[str, Any]]:
+    """Paginate a GitHub REST comment list endpoint with `Accept: application/vnd.github.full+json`
+    so every returned comment includes GitHub-rendered `body_html`."""
+    if type(api) is worktree_cleanup.GitHub:
+        return _fetch_paginated_list(api, endpoint)
+    rows = api.pages(endpoint)
+    return [dict(it) for it in rows if isinstance(it, Mapping)]
 
 
-def _list_marker_can_interrupt_paragraph(rest: str) -> bool:
-    """CommonMark §5.2: an empty list item cannot interrupt a paragraph, and an ordered list
-    marker can interrupt a paragraph ONLY when its start number is 1 (`1.`, `1)`, `01.`, ...)."""
-    return _THEMATIC_BREAK_RE.match(rest) is None and _LIST_INTERRUPT_RE.match(rest) is not None
-
-
-def _line_interrupts_paragraph(indent: int, rest: str) -> bool:
-    """Return True iff a line at (indent, rest) interrupts a CommonMark paragraph."""
-    if not rest:
-        return True
-    if indent > 3:
-        return False
-    return (
-        rest.startswith(">")
-        or _THEMATIC_BREAK_RE.match(rest) is not None
-        or _ATX_HEADING_RE.match(rest) is not None
-        or _BT_FENCE_OPEN_RE.match(rest) is not None
-        or _TILDE_FENCE_OPEN_RE.match(rest) is not None
-        or _list_marker_can_interrupt_paragraph(rest)
-        or _HTML_BLOCK_INTERRUPT_RE.match(rest) is not None
-    )
-
-
-def _strip_blockquote_prefix(line: str, *, start_col: int = 0) -> tuple[bool, str]:
-    """Strip an optional <=3-space-indented '>' marker and optional single following space
-    (expanding a following tab to 4-column stops per CommonMark §2.2/§5.1)."""
-    col_after_ws, idx = _advance_ws_columns(line, 0, start_col)
-    if col_after_ws - start_col > 3 or idx >= len(line) or line[idx] != ">":
-        return False, line
-    col = col_after_ws + 1
-    nxt = idx + 1
-    if nxt < len(line):
-        if line[nxt] == " ":
-            return True, line[nxt + 1 :]
-        if line[nxt] == "\t":
-            rem = (4 - (col % 4)) - 1
-            return True, (" " * rem) + line[nxt + 1 :]
-    return True, line[nxt:]
-
-
-def _advance_blockquote_state(
-    inner: str,
-    *,
-    was_in_para: bool,
-    bq_fence_char: str | None,
-    bq_fence_len: int,
-) -> tuple[bool, str | None, int]:
-    """Inspect the text after the outermost '>' of a blockquote line (unwrapping nested '>' and
-    list-item prefixes) and return (in_blockquote_para, bq_fence_char, bq_fence_len)."""
-    cur = inner
-    while True:
-        stripped, nxt = _strip_blockquote_prefix(cur)
-        if not stripped:
-            break
-        cur = nxt
-
-    in_indent, in_idx = _leading_indent_columns(cur)
-    in_rest = cur[in_idx:]
-
-    if bq_fence_char is not None:
-        if (
-            in_indent <= 3
-            and in_rest.startswith(bq_fence_char * bq_fence_len)
-            and not in_rest.lstrip(bq_fence_char).strip(" \t")
-        ):
-            return False, None, 0
-        return False, bq_fence_char, bq_fence_len
-
-    if not in_rest:
-        return False, None, 0
-    if in_indent <= 3 and _THEMATIC_BREAK_RE.match(in_rest) is not None:
-        return False, None, 0
-
-    while in_indent <= 3 and (m_list := _LIST_ITEM_PREFIX_RE.match(in_rest)) is not None:
-        cur = in_rest[len(m_list.group(0)) :]
-        while True:
-            stripped, nxt = _strip_blockquote_prefix(cur)
-            if not stripped:
-                break
-            cur = nxt
-        in_indent, in_idx = _leading_indent_columns(cur)
-        in_rest = cur[in_idx:]
-        if in_indent <= 3 and _THEMATIC_BREAK_RE.match(in_rest) is not None:
-            return False, None, 0
-
-    if not in_rest:
-        return False, None, 0
-    if in_indent <= 3:
-        if (m_bt := _BT_FENCE_OPEN_RE.match(in_rest)) is not None:
-            return False, "`", len(m_bt.group(1))
-        if (m_ti := _TILDE_FENCE_OPEN_RE.match(in_rest)) is not None:
-            return False, "~", len(m_ti.group(1))
-        if (
-            _THEMATIC_BREAK_RE.match(in_rest) is not None
-            or _ATX_HEADING_RE.match(in_rest) is not None
-            or _HTML_BLOCK_INTERRUPT_RE.match(in_rest) is not None
-            or (was_in_para and _SETEXT_UNDERLINE_RE.match(in_rest) is not None)
-        ):
-            return False, None, 0
-        return True, None, 0
-    return was_in_para, None, 0
-
-
-def _consume_html_open_tag_end(
-    text: str, start: int, quote: str | None = None
-) -> tuple[int, bool, str | None]:
-    """Advance past an HTML opening tag's attributes and closing `>` on `text`, preserving
-    unfinished opening-tag and quoted-attribute state across line breaks.
-    Returns `(new_index, still_in_open_tag, open_quote)`."""
-    i = start
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if quote is not None:
-            if ch == quote:
-                quote = None
-        elif ch in ('"', "'"):
-            quote = ch
-        elif ch == ">":
-            return i + 1, False, None
-        i += 1
-    return n, True, quote
-
-
-def _match_cm_html_open_tag(text: str, start: int) -> int | None:
-    """Linear O(n) CommonMark §6.6 HTML open-tag matcher (`<tagname [attrs] [/]>`).
-    Uses strictly ASCII tag/attribute character classes per CommonMark §6.6.
-    Returns the index immediately after `>`, or None if unclosed or syntactically invalid."""
-    n = len(text)
-    if start + 2 > n or text[start] != "<" or text[start + 1] not in _ASCII_ALPHA:
-        return None
-    i = start + 2
-    while i < n and (text[i] in _ASCII_ALNUM or text[i] == "-"):
-        i += 1
-    while i < n:
-        ws_start = i
-        nl_run = 0
-        while i < n and text[i] in (" ", "\t", "\n"):
-            if text[i] == "\n":
-                nl_run += 1
-                if nl_run >= 2:
-                    return None
-            i += 1
-        if i >= n:
-            return None
-        if text[i] == ">":
-            return i + 1
-        if text[i] == "/" and i + 1 < n and text[i + 1] == ">":
-            return i + 2
-        if i == ws_start:
-            return None
-        ch = text[i]
-        if not (ch in _ASCII_ALPHA or ch in ("_", ":")):
-            return None
-        i += 1
-        while i < n and (text[i] in _ASCII_ALNUM or text[i] in ("_", ".", ":", "-")):
-            i += 1
-        # Optional `= value` attribute specification.
-        eq_scan = i
-        nl_run = 0
-        while eq_scan < n and text[eq_scan] in (" ", "\t", "\n"):
-            if text[eq_scan] == "\n":
-                nl_run += 1
-                if nl_run >= 2:
-                    return None
-            eq_scan += 1
-        if eq_scan < n and text[eq_scan] == "=":
-            i = eq_scan + 1
-            nl_run = 0
-            while i < n and text[i] in (" ", "\t", "\n"):
-                if text[i] == "\n":
-                    nl_run += 1
-                    if nl_run >= 2:
-                        return None
-                i += 1
-            if i >= n:
-                return None
-            if text[i] in ('"', "'"):
-                q = text[i]
-                i += 1
-                blank_run = 0
-                while i < n and text[i] != q:
-                    if text[i] == "\n":
-                        blank_run += 1
-                        if blank_run >= 2:
-                            return None
-                    elif text[i] not in (" ", "\t"):
-                        blank_run = 0
-                    i += 1
-                if i >= n:
-                    return None
-                i += 1
-            else:
-                val_start = i
-                while i < n and text[i] not in (" ", "\t", "\n", '"', "'", "=", "<", ">", "`"):
-                    i += 1
-                if i == val_start:
-                    return None
-    return None
-
-
-def _match_cm_html_close_tag(text: str, start: int) -> int | None:
-    """Linear O(n) CommonMark §6.6 HTML closing-tag matcher (`</tagname[ws]>`)."""
-    n = len(text)
-    if start + 3 > n or text[start : start + 2] != "</" or text[start + 2] not in _ASCII_ALPHA:
-        return None
-    i = start + 3
-    while i < n and (text[i] in _ASCII_ALNUM or text[i] == "-"):
-        i += 1
-    nl_run = 0
-    while i < n and text[i] in (" ", "\t", "\n"):
-        if text[i] == "\n":
-            nl_run += 1
-            if nl_run >= 2:
-                return None
-        i += 1
-    return i + 1 if i < n and text[i] == ">" else None
-
-
-def _consume_markdown_link_parens(
-    text: str, open_paren: int, *, allow_newlines: bool = False
-) -> int | None:
-    """If `text[open_paren:]` is a valid CommonMark §6.3 inline link `(dest [title])`,
-    return the index immediately after its closing `)`, else None."""
-    n = len(text)
-    if open_paren >= n or text[open_paren] != "(":
-        return None
-    ws_chars = (" ", "\t", "\n") if allow_newlines else (" ", "\t")
-
-    def _skip_ws(pos: int) -> int | None:
-        nl_run = 0
-        while pos < n and text[pos] in ws_chars:
-            if text[pos] == "\n":
-                nl_run += 1
-                if nl_run >= 2:
-                    return None
-            pos += 1
-        return pos
-
-    j = _skip_ws(open_paren + 1)
-    if j is None or j >= n:
-        return None
-    if text[j] == ")":
-        return j + 1
-    if text[j] == "<":
-        j += 1
-        while j < n and text[j] != ">":
-            if text[j] == "\n":
-                return None
-            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
-                j += 2
-                continue
-            if text[j] == "<":
-                return None
-            j += 1
-        if j >= n or text[j] != ">":
-            return None
-        j += 1
-    else:
-        pdepth = 0
-        while j < n and text[j] not in (" ", "\t", "\n"):
-            ch = text[j]
-            if ch == "\\" and j + 1 < n and text[j + 1] != "\n":
-                j += 2
-                continue
-            if ch == "(":
-                pdepth += 1
-            elif ch == ")":
-                if pdepth == 0:
-                    return j + 1
-                pdepth -= 1
-            j += 1
-        if pdepth != 0:
-            return None
-    had_ws_after_dest = j < n and text[j] in ws_chars
-    j = _skip_ws(j)
-    if j is None or j >= n:
-        return None
-    if text[j] == ")":
-        return j + 1
-    if had_ws_after_dest and text[j] in ('"', "'", "("):
-        close_ch = ")" if text[j] == "(" else text[j]
-        j += 1
-        blank_run = 0
-        while j < n and text[j] != close_ch:
-            if text[j] == "\n":
-                if not allow_newlines:
-                    return None
-                blank_run += 1
-                if blank_run >= 2:
-                    return None
-                j += 1
-                continue
-            if text[j] not in (" ", "\t"):
-                blank_run = 0
-            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
-                j += 2
-                continue
-            if close_ch == ")" and text[j] == "(":
-                return None
-            j += 1
-        if j >= n or text[j] != close_ch:
-            return None
-        j += 1
-    j = _skip_ws(j)
-    if j is not None and j < n and text[j] == ")":
-        return j + 1
-    return None
-
-
-def _consume_ref_label_brackets(text: str, open_bracket: int) -> tuple[int, str] | None:
-    """If `text[open_bracket:]` is a CommonMark link label `[...]` (max 999 chars, no unescaped
-    `[` or `]`, no blank lines), return `(index_after_close_bracket, normalized_label)`, else None."""
-    n = len(text)
-    if open_bracket >= n or text[open_bracket] != "[":
-        return None
-    j = open_bracket + 1
-    limit = min(n, j + 1000)
-    blank_run = 0
-    while j < limit:
-        ch = text[j]
-        if ch == "\n":
-            blank_run += 1
-            if blank_run >= 2:
-                return None
-            j += 1
-            continue
-        if ch not in (" ", "\t"):
-            blank_run = 0
-        if ch == "\\" and j + 1 < limit:
-            j += 2
-            continue
-        if ch == "[":
-            return None
-        if ch == "]":
-            return j + 1, _normalize_link_label(text[open_bracket + 1 : j])
-        j += 1
-    return None
-
-
-def _consume_markdown_link_ref_def(text: str, start: int) -> tuple[int, str] | None:
-    """If `text[start:]` begins a CommonMark §4.7 link reference definition
-    `[label]: dest [title]` (possibly spanning lines with no blank lines), return
-    `(end_index, normalized_label)`, else None."""
-    n = len(text)
-    p0 = start
-    spaces = 0
-    while p0 < n and text[p0] == " " and spaces < 3:
-        p0 += 1
-        spaces += 1
-    lbl_res = _consume_ref_label_brackets(text, p0)
-    if lbl_res is None:
-        return None
-    after_lbl, norm_label = lbl_res
-    if not norm_label or after_lbl >= n or text[after_lbl] != ":":
-        return None
-    j = after_lbl + 1
-    while j < n and text[j] in (" ", "\t"):
-        j += 1
-    if j < n and text[j] == "\n":
-        j += 1
-        while j < n and text[j] in (" ", "\t"):
-            j += 1
-    if j >= n or text[j] == "\n":
-        return None
-    if text[j] == "<":
-        j += 1
-        while j < n and text[j] != ">":
-            if text[j] == "\n":
-                return None
-            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
-                j += 2
-                continue
-            if text[j] == "<":
-                return None
-            j += 1
-        if j >= n or text[j] != ">":
-            return None
-        j += 1
-    else:
-        dest_start = j
-        while j < n and text[j] not in (" ", "\t", "\n"):
-            j += 1
-        if j == dest_start:
-            return None
-    after_dest = j
-    k = j
-    while k < n and text[k] in (" ", "\t"):
-        k += 1
-    dest_line_end = k if (k >= n or text[k] == "\n") else None
-    tpos = k
-    on_next_line = False
-    if tpos < n and text[tpos] == "\n":
-        on_next_line = True
-        tpos += 1
-        while tpos < n and text[tpos] in (" ", "\t"):
-            tpos += 1
-    if (tpos > after_dest) and tpos < n and text[tpos] in ('"', "'", "("):
-        close_ch = ")" if text[tpos] == "(" else text[tpos]
-        p = tpos + 1
-        blank_run = 0
-        valid_title = True
-        while p < n and text[p] != close_ch:
-            if text[p] == "\n":
-                blank_run += 1
-                if blank_run >= 2:
-                    valid_title = False
-                    break
-                p += 1
-                continue
-            if text[p] not in (" ", "\t"):
-                blank_run = 0
-            if text[p] == "\\" and p + 1 < n and text[p + 1] != "\n":
-                p += 2
-                continue
-            if close_ch == ")" and text[p] == "(":
-                valid_title = False
-                break
-            p += 1
-        if valid_title and p < n and text[p] == close_ch:
-            p += 1
-            while p < n and text[p] in (" ", "\t"):
-                p += 1
-            if p >= n or text[p] == "\n":
-                return p, norm_label
-        if on_next_line and dest_line_end is not None:
-            return dest_line_end, norm_label
-        return None
-    return (dest_line_end, norm_label) if dest_line_end is not None else None
-
-
-def _advance_open_html_on_line(
-    line: str,
-    html_mode: str,
-    html_depth: int,
-    html_open_tag: bool,
-    html_attr_quote: str | None,
-) -> tuple[str, str | None, int, bool, str | None]:
-    """Advance an already-open multi-paragraph HTML comment, processing instruction, declaration,
-    CDATA section, or code/raw-text block across `line`.
-    Returns `(remaining_tail_after_close, new_mode, new_depth, new_open_tag, new_attr_quote)`."""
-    simple_terminators = {"comment": "-->", "pi": "?>", "cdata": "]]>", "decl": ">"}
-    if html_mode in simple_terminators:
-        term = simple_terminators[html_mode]
-        end = line.find(term)
-        if end == -1:
-            return "", html_mode, html_depth, False, None
-        return line[end + len(term) :], None, 0, False, None
-
-    i = 0
-    if html_open_tag:
-        i, html_open_tag, html_attr_quote = _consume_html_open_tag_end(line, 0, html_attr_quote)
-        if html_open_tag:
-            return "", html_mode, html_depth, True, html_attr_quote
-
-    close_pat = _HTML_CLOSE_TAG_PATS[html_mode]
-    open_pat = _HTML_OPEN_TAG_PATS.get(html_mode)
-    n = len(line)
-    while i < n:
-        m_close = close_pat.search(line, i)
-        if open_pat is not None:
-            m_open = open_pat.search(line, i)
-            if m_open is not None and (m_close is None or m_open.start() < m_close.start()):
-                html_depth += 1
-                i, html_open_tag, html_attr_quote = _consume_html_open_tag_end(
-                    line, m_open.end(), None
-                )
-                if html_open_tag:
-                    return "", html_mode, html_depth, True, html_attr_quote
-                continue
-        if m_close is None:
-            return "", html_mode, html_depth, False, None
-        i = m_close.end()
-        html_depth -= 1
-        if html_depth <= 0:
-            return line[i:], None, 0, False, None
-    return "", html_mode, html_depth, False, None
-
-
-def _strip_indent_columns(line: str, max_cols: int) -> str:
-    """Remove up to `max_cols` leading indentation columns from `line` (expanding tabs to 4-col stops)."""
-    col = 0
-    idx = 0
-    n = len(line)
-    while idx < n and col < max_cols:
-        ch = line[idx]
-        if ch == " ":
-            col += 1
-            idx += 1
-        elif ch == "\t":
-            tab_stop = 4 - (col % 4)
-            if col + tab_stop <= max_cols:
-                col += tab_stop
-                idx += 1
-            else:
-                rem = (col + tab_stop) - max_cols
-                return (" " * rem) + line[idx + 1 :]
-        else:
-            break
-    return line[idx:]
-
-
-def _collect_document_ref_defs(text: str, _depth: int = 0) -> frozenset[str]:
-    """Collect all CommonMark §4.7 link reference definition labels across top-level paragraphs
-    and nested containers (blockquotes and list items) while excluding fenced code blocks,
-    indented code blocks, and HTML blocks."""
-    if _depth > 32 or "[" not in text or ":" not in text:
-        return frozenset()
-    defs: set[str] = set()
-    lines = text.splitlines()
-    n_lines = len(lines)
-    idx = 0
-    para_lines: list[str] = []
-
-    def _flush_defs() -> None:
-        if not para_lines:
-            return
-        para_text = "\n".join(para_lines)
-        para_lines.clear()
-        pos = 0
-        n_p = len(para_text)
-        while pos < n_p:
-            res = _consume_markdown_link_ref_def(para_text, pos)
-            if res is None:
-                break
-            ref_end, norm_label = res
-            defs.add(norm_label)
-            pos = ref_end
-            if pos < n_p and para_text[pos] == "\n":
-                pos += 1
-
-    while idx < n_lines:
-        raw_line = lines[idx]
-        indent, first_non_ws = _leading_indent_columns(raw_line)
-        rest = raw_line[first_non_ws:]
-        if not rest:
-            _flush_defs()
-            idx += 1
-            continue
-
-        # Indented code block (only when not interrupting an open paragraph).
-        if indent >= 4:
-            if para_lines:
-                para_lines.append(raw_line)
-            idx += 1
-            continue
-
-        # Fenced code block.
-        m_bt = _BT_FENCE_OPEN_RE.match(rest)
-        m_ti = _TILDE_FENCE_OPEN_RE.match(rest) if m_bt is None else None
-        if m_bt is not None or m_ti is not None:
-            _flush_defs()
-            f_ch = "`" if m_bt is not None else "~"
-            f_len = len((m_bt or m_ti).group(1))  # type: ignore[union-attr]
-            idx += 1
-            while idx < n_lines:
-                ci, cf = _leading_indent_columns(lines[idx])
-                cr = lines[idx][cf:]
-                idx += 1
-                if ci <= 3 and cr.startswith(f_ch * f_len) and not cr.lstrip(f_ch).strip(" \t"):
-                    break
-            continue
-
-        # CommonMark §4.6 Type 1 & 2 HTML blocks (`<pre>`, `<script>`, `<style>`, `<textarea>`, `<!--`).
-        if _HTML_BLOCK_T1_T2_START_RE.match(rest) is not None:
-            _flush_defs()
-            _, unclosed = _strip_paragraph_inlines(
-                raw_line, multiline_code_only=True, strip_leading_link_defs=False
-            )
-            idx += 1
-            if unclosed is not None:
-                h_mode, h_depth, h_open, h_quote = unclosed
-                while idx < n_lines and h_mode is not None:
-                    _, h_mode, h_depth, h_open, h_quote = _advance_open_html_on_line(
-                        lines[idx], h_mode, h_depth, h_open, h_quote
-                    )
-                    idx += 1
-            continue
-
-        # Setext underline / ATX heading / thematic break / Type 6 HTML block boundary.
-        if (
-            (para_lines and _SETEXT_UNDERLINE_RE.match(rest) is not None)
-            or _THEMATIC_BREAK_RE.match(rest) is not None
-            or _ATX_HEADING_RE.match(rest) is not None
-        ):
-            _flush_defs()
-            idx += 1
-            continue
-        if para_lines and _HTML_BLOCK_INTERRUPT_RE.match(rest) is not None:
-            _flush_defs()
-
-        # Blockquote container (`>` + lazy continuations): peel `>` and recurse.
-        if rest.startswith(">"):
-            _flush_defs()
-            bq_lines: list[str] = []
-            in_bq_para = False
-            bq_fc: str | None = None
-            bq_fl = 0
-            while idx < n_lines:
-                bi, bf = _leading_indent_columns(lines[idx])
-                br = lines[idx][bf:]
-                if bi <= 3 and br.startswith(">"):
-                    _, inner = _strip_blockquote_prefix(lines[idx][bf:], start_col=bi)
-                    bq_lines.append(inner)
-                    in_bq_para, bq_fc, bq_fl = _advance_blockquote_state(
-                        inner, was_in_para=in_bq_para, bq_fence_char=bq_fc, bq_fence_len=bq_fl
-                    )
-                    idx += 1
-                    continue
-                if in_bq_para and not _line_interrupts_paragraph(bi, br):
-                    bq_lines.append(lines[idx])
-                    idx += 1
-                    continue
-                break
-            defs.update(_collect_document_ref_defs("\n".join(bq_lines), _depth + 1))
-            continue
-
-        # List item container: peel marker + content_col indent and recurse.
-        if _THEMATIC_BREAK_RE.match(rest) is None and (m_lm := _LIST_MARKER_RE.match(rest)) is not None:
-            if not para_lines or _list_marker_can_interrupt_paragraph(rest):
-                _flush_defs()
-                marker = m_lm.group(1)
-                after_idx = first_non_ws + len(marker)
-                after_col = indent + len(marker)
-                next_col, next_idx = _advance_ws_columns(raw_line, after_idx, after_col)
-                spaces_after = next_col - after_col
-                if next_idx >= len(raw_line):
-                    content_col = after_col + 1
-                    item_lines = [""]
-                elif spaces_after >= 5:
-                    content_col = after_col + 1
-                    item_lines = [(" " * (next_col - content_col)) + raw_line[next_idx:]]
-                else:
-                    content_col = next_col
-                    item_lines = [raw_line[next_idx:]]
-                idx += 1
-                while idx < n_lines:
-                    li, lf = _leading_indent_columns(lines[idx])
-                    lr = lines[idx][lf:]
-                    if not lr:
-                        item_lines.append("")
-                        idx += 1
-                        continue
-                    if li >= content_col:
-                        item_lines.append(_strip_indent_columns(lines[idx], content_col))
-                        idx += 1
-                        continue
-                    break
-                defs.update(_collect_document_ref_defs("\n".join(item_lines), _depth + 1))
-                continue
-
-        para_lines.append(raw_line)
-        idx += 1
-
-    _flush_defs()
-    return frozenset(defs)
-
-
-def _match_markdown_image(para: str, start: int, ref_defs: frozenset[str]) -> int | None:
-    """If `para[start:]` begins a valid CommonMark inline or reference image
-    (`![alt](dest [title])`, `![alt][ref]`, `![alt][]`, or `![alt]`), return the index
-    immediately after the image without letting HTML tokens inside the alt label leak
-    HTML-stripping state."""
-    n = len(para)
-    if start + 2 > n or para[start : start + 2] != "![":
-        return None
-    j = start + 2
-    depth = 0
-    while j < n:
-        ch = para[j]
-        if ch == "\\" and j + 1 < n and para[j + 1] in _ASCII_PUNCT:
-            j += 2
-            continue
-        if ch == "`":
-            run_end = j
-            while run_end < n and para[run_end] == "`":
-                run_end += 1
-            tick_len = run_end - j
-            k = run_end
-            close_end = -1
-            while k < n:
-                if para[k] != "`":
-                    k += 1
-                    continue
-                ce = k
-                while ce < n and para[ce] == "`":
-                    ce += 1
-                if ce - k == tick_len:
-                    close_end = ce
-                    break
-                k = ce
-            j = close_end if close_end != -1 else run_end
-            continue
-        if ch == "<":
-            m_auto = _AUTOLINK_RE.match(para, j)
-            if m_auto is not None:
-                j = m_auto.end()
-                continue
-            if para.startswith("<!--", j):
-                if para.startswith("<!-->", j):
-                    j += 5
-                    continue
-                if para.startswith("<!--->", j):
-                    j += 6
-                    continue
-                cend = para.find("-->", j + 4)
-                if cend != -1:
-                    j = cend + 3
-                    continue
-                j += 1
-                continue
-            if para.startswith("<?", j):
-                pend = para.find("?>", j + 2)
-                j = (pend + 2) if pend != -1 else (j + 1)
-                continue
-            if para.startswith("<![CDATA[", j):
-                cdend = para.find("]]>", j + 9)
-                j = (cdend + 3) if cdend != -1 else (j + 1)
-                continue
-            if para.startswith("<!", j) and j + 2 < n and para[j + 2] in _ASCII_ALPHA:
-                dend = para.find(">", j + 3)
-                j = (dend + 1) if dend != -1 else (j + 1)
-                continue
-            end_tag = _match_cm_html_open_tag(para, j)
-            if end_tag is not None:
-                j = end_tag
-                continue
-            end_cls = _match_cm_html_close_tag(para, j)
-            if end_cls is not None:
-                j = end_cls
-                continue
-            j += 1
-            continue
-        if ch == "[":
-            depth += 1
-            j += 1
-            continue
-        if ch == "]":
-            if depth > 0:
-                depth -= 1
-                j += 1
-                continue
-            # Found the matching `]` closing `![` at index `j`.
-            if j + 1 < n and para[j + 1] == "(":
-                return _consume_markdown_link_parens(para, j + 1, allow_newlines=True)
-            if ref_defs:
-                if j + 1 < n and para[j + 1] == "[":
-                    ref_br = _consume_ref_label_brackets(para, j + 1)
-                    if ref_br is not None:
-                        ref_end, ref_key = ref_br
-                        if ref_key == "":
-                            norm_lbl = _normalize_link_label(para[start + 2 : j])
-                            if norm_lbl and norm_lbl in ref_defs:
-                                return ref_end
-                        elif ref_key in ref_defs:
-                            return ref_end
-                else:
-                    norm_lbl = _normalize_link_label(para[start + 2 : j])
-                    if norm_lbl and norm_lbl in ref_defs:
-                        return j + 1
-            return None
-        j += 1
-    return None
-
-
-def _strip_paragraph_inlines(
-    para: str,
-    *,
-    multiline_code_only: bool,
-    strip_leading_link_defs: bool = True,
-    ref_defs: frozenset[str] = frozenset(),
-) -> tuple[str, tuple[str, int, bool, str | None] | None]:
-    """Single-pass CommonMark §6 inline scanner for one complete paragraph or leaf block.
-
-    - Strips leading CommonMark §4.7 link reference definitions (`[label]: dest [title]`).
-    - Strips backtick code spans (all lengths; preserving single-line spans when
-      `multiline_code_only=True` and replacing multiline spans with `\\x00`-marked lines).
-    - Strips inline and reference images (`![alt](dest)`, `![alt][ref]`, `![alt][]`, `![alt]`)
-      atomically so HTML tokens inside image alt text never leak HTML-stripping state and
-      image alt attributes never count as prose evidence.
-    - Strips HTML comments (`<!-- ... -->`, including short `<!-->` / `<!--->`) and HTML
-      code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`), returning
-      any unclosed multi-paragraph HTML state so the block scanner skips across blank lines.
-    - Strips ordinary CommonMark §6.6 HTML open/close tags AND their attributes from the
-      evidence stream while preserving their parser-state shielding.
-    - Recognizes inline and reference links (`[label](dest [title])`, `[label][ref]`,
-      `[label][]`, `[label]`) ONLY after a valid matched opening bracket (respecting escapes,
-      code spans, HTML tags, and no-nested-links rules), excluding destinations/titles."""
-    n = len(para)
+def _strip_single_line_code_spans(title: str) -> str:
+    """Strip CommonMark §6.1 backtick code spans from a single-line GitHub PR title
+    (PR titles are single-line inline-only text; GitHub does not return `title_html`)."""
     out: list[str] = []
     i = 0
-
-    if strip_leading_link_defs:
-        while i < n:
-            ref_res = _consume_markdown_link_ref_def(para, i)
-            if ref_res is None:
-                break
-            ref_end, _ = ref_res
-            nl_count = para[i:ref_end].count("\n")
-            if nl_count:
-                out.append("\n" * nl_count)
-            i = ref_end
-            if i < n and para[i] == "\n":
-                out.append("\n")
-                i += 1
-
-    # Stack of active link bracket openers: [out_index, "link", active, label_raw_start].
-    open_brackets: list[list[Any]] = []
-
-    def _placeholder(span: str) -> str:
-        nl = span.count("\n")
-        return ("\n" * nl) if nl else " "
-
+    n = len(title)
     while i < n:
-        ch = para[i]
-        if ch == "\\" and i + 1 < n and para[i + 1] in _ASCII_PUNCT:
-            out.append(para[i : i + 2])
+        ch = title[i]
+        if ch == "\\" and i + 1 < n and title[i + 1] in ("`", "\\"):
+            out.append(title[i : i + 2])
             i += 2
             continue
-
-        if ch == "`":
-            run_end = i
-            while run_end < n and para[run_end] == "`":
-                run_end += 1
-            tick_len = run_end - i
-            j = run_end
-            close_end = -1
-            while j < n:
-                if para[j] != "`":
-                    j += 1
-                    continue
-                cand_end = j
-                while cand_end < n and para[cand_end] == "`":
-                    cand_end += 1
-                if cand_end - j == tick_len:
-                    close_end = cand_end
-                    break
-                j = cand_end
-            if close_end != -1:
-                span = para[i:close_end]
-                nl_count = span.count("\n")
-                if multiline_code_only:
-                    if nl_count > 0:
-                        out.append("\x00" + ("\n\x00" * nl_count))
-                    else:
-                        out.append(span)
-                else:
-                    out.append(("\n" * nl_count) + " \x00 " if nl_count else " \x00 ")
-                i = close_end
-            else:
-                out.append(para[i:run_end])
-                i = run_end
-            continue
-
-        if ch == "<":
-            if para.startswith("<!--", i):
-                if para.startswith("<!-->", i):
-                    out.append(" ")
-                    i += 5
-                    continue
-                if para.startswith("<!--->", i):
-                    out.append(" ")
-                    i += 6
-                    continue
-                end_idx = para.find("-->", i + 4)
-                if end_idx != -1:
-                    out.append(_placeholder(para[i : end_idx + 3]))
-                    i = end_idx + 3
-                    continue
-                out.append(_placeholder(para[i:]))
-                return "".join(out), ("comment", 1, False, None)
-
-            if para.startswith("<?", i):
-                end_idx = para.find("?>", i + 2)
-                if end_idx != -1:
-                    out.append(_placeholder(para[i : end_idx + 2]))
-                    i = end_idx + 2
-                    continue
-                out.append(_placeholder(para[i:]))
-                return "".join(out), ("pi", 1, False, None)
-
-            if para.startswith("<![CDATA[", i):
-                end_idx = para.find("]]>", i + 9)
-                if end_idx != -1:
-                    out.append(_placeholder(para[i : end_idx + 3]))
-                    i = end_idx + 3
-                    continue
-                out.append(_placeholder(para[i:]))
-                return "".join(out), ("cdata", 1, False, None)
-
-            if para.startswith("<!", i) and i + 2 < n and para[i + 2] in _ASCII_ALPHA:
-                end_idx = para.find(">", i + 3)
-                if end_idx != -1:
-                    out.append(_placeholder(para[i : end_idx + 1]))
-                    i = end_idx + 1
-                    continue
-                out.append(_placeholder(para[i:]))
-                return "".join(out), ("decl", 1, False, None)
-
-            m_tag = _HTML_TAG_START_RE.match(para, i)
-            if m_tag is not None:
-                tag = m_tag.group(1).lower()
-                j, still_open, attr_quote = _consume_html_open_tag_end(para, m_tag.end(), None)
-                if still_open:
-                    out.append(_placeholder(para[i:]))
-                    return "".join(out), (tag, 1, True, attr_quote)
-                depth = 1
-                close_pat = _HTML_CLOSE_TAG_PATS[tag]
-                open_pat = _HTML_OPEN_TAG_PATS.get(tag)
-                closed_at: int | None = None
-                nested_open = False
-                nested_quote: str | None = None
-                while j < n:
-                    m_close = close_pat.search(para, j)
-                    if open_pat is not None:
-                        m_open = open_pat.search(para, j)
-                        if m_open is not None and (m_close is None or m_open.start() < m_close.start()):
-                            depth += 1
-                            j, nested_open, nested_quote = _consume_html_open_tag_end(
-                                para, m_open.end(), None
-                            )
-                            if nested_open:
-                                break
-                            continue
-                    if m_close is None:
-                        break
-                    j = m_close.end()
-                    depth -= 1
-                    if depth <= 0:
-                        closed_at = j
-                        break
-                if closed_at is not None:
-                    out.append(_placeholder(para[i:closed_at]))
-                    i = closed_at
-                    continue
-                out.append(_placeholder(para[i:]))
-                return "".join(out), (tag, depth, nested_open, nested_quote)
-
-            m_auto = _AUTOLINK_RE.match(para, i)
-            if m_auto is not None:
-                out.append(para[i : m_auto.end()])
-                i = m_auto.end()
-                continue
-
-            end_ord = _match_cm_html_open_tag(para, i)
-            if end_ord is not None:
-                out.append(_placeholder(para[i:end_ord]))
-                i = end_ord
-                continue
-
-            end_cls = _match_cm_html_close_tag(para, i)
-            if end_cls is not None:
-                out.append(_placeholder(para[i:end_cls]))
-                i = end_cls
-                continue
-
-            out.append("<")
+        if ch != "`":
+            out.append(ch)
             i += 1
             continue
-
-        if ch == "!" and i + 1 < n and para[i + 1] == "[":
-            img_end = _match_markdown_image(para, i, ref_defs)
-            if img_end is not None:
-                out.append(_placeholder(para[i:img_end]))
-                i = img_end
+        run_end = i
+        while run_end < n and title[run_end] == "`":
+            run_end += 1
+        tick_len = run_end - i
+        j = run_end
+        close_end = -1
+        while j < n:
+            if title[j] != "`":
+                j += 1
                 continue
-            out.append("![")
-            i += 2
-            continue
-
-        if ch == "[":
-            open_brackets.append([len(out), "link", True, i + 1])
-            out.append("[")
-            i += 1
-            continue
-
-        if ch == "]":
-            if open_brackets:
-                entry = open_brackets.pop()
-                matched_end: int | None = None
-                if entry[2]:
-                    if i + 1 < n and para[i + 1] == "(":
-                        matched_end = _consume_markdown_link_parens(para, i + 1, allow_newlines=True)
-                    elif ref_defs:
-                        if i + 1 < n and para[i + 1] == "[":
-                            ref_br = _consume_ref_label_brackets(para, i + 1)
-                            if ref_br is not None:
-                                ref_end, ref_key = ref_br
-                                if ref_key == "":
-                                    norm_lbl = _normalize_link_label(para[entry[3] : i])
-                                    if norm_lbl and norm_lbl in ref_defs:
-                                        matched_end = ref_end
-                                elif ref_key in ref_defs:
-                                    matched_end = ref_end
-                        else:
-                            norm_lbl = _normalize_link_label(para[entry[3] : i])
-                            if norm_lbl and norm_lbl in ref_defs:
-                                matched_end = i + 1
-                if matched_end is not None:
-                    for earlier in open_brackets:
-                        earlier[2] = False
-                    out[entry[0]] = ""
-                    nl_tail = para[i:matched_end].count("\n")
-                    if nl_tail:
-                        out.append("\n" * nl_tail)
-                    i = matched_end
-                    continue
-            out.append("]")
-            i += 1
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out), None
-
-
-def _scan_markdown_outside_quotes_and_fences(
-    text: str, *, strip_indented_code: bool, multiline_code_only: bool = True
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """Two-phase CommonMark §3 scanner excluding complete blockquote paragraphs (both `>` lines
-    and lazy continuations), fenced code blocks (3+ backtick or tilde fences, top-level or nested
-    inside list items), indented code blocks (4+ columns when not interrupting an open paragraph),
-    HTML comments/code/raw-text blocks, ordinary HTML tags/attributes, link reference definitions,
-    inline and reference link destinations/titles and image alt attributes, and code spans.
-
-    Returns `(events, top_level_fenced_blocks)` where events are `('line', cleaned_line)`,
-    `('blank', '')`, `('block_sep', '')`, or `('skipped', '')`."""
-    frozen_refs = _collect_document_ref_defs(text)
-    events: list[tuple[str, str]] = []
-    fenced_blocks: list[tuple[str, str]] = []
-    fence_char: str | None = None
-    fence_len = 0
-    fence_max_close_indent = 3
-    fence_container_indent = 0
-    fence_info = ""
-    fence_top_level = False
-    fence_lines: list[str] = []
-    html_mode: str | None = None
-    html_depth = 0
-    html_open_tag = False
-    html_attr_quote: str | None = None
-    in_blockquote_para = False
-    bq_fence_char: str | None = None
-    bq_fence_len = 0
-    # Stack of active list-item containers as (content_col, has_content).
-    list_indents: list[tuple[int, bool]] = []
-    in_list_para = False
-    para_lines: list[str] = []
-
-    def _flush_para(*, emit_sep: bool = False) -> None:
-        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
-        if not para_lines:
-            if emit_sep:
-                events.append(("block_sep", ""))
-            return
-        para_text = "\n".join(para_lines)
-        para_lines.clear()
-        cleaned, unclosed = _strip_paragraph_inlines(
-            para_text,
-            multiline_code_only=multiline_code_only,
-            strip_leading_link_defs=True,
-            ref_defs=frozen_refs,
-        )
-        for ln in cleaned.split("\n"):
-            events.append(("skipped", "") if not ln.strip() else ("line", ln))
-        if unclosed is not None:
-            html_mode, html_depth, html_open_tag, html_attr_quote = unclosed
-        if emit_sep:
-            events.append(("block_sep", ""))
-
-    def _emit_leaf(raw_line: str) -> None:
-        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
-        cleaned, unclosed = _strip_paragraph_inlines(
-            raw_line,
-            multiline_code_only=multiline_code_only,
-            strip_leading_link_defs=False,
-            ref_defs=frozen_refs,
-        )
-        events.append(("skipped", "") if not cleaned.strip() else ("line", cleaned))
-        events.append(("block_sep", ""))
-        if unclosed is not None:
-            html_mode, html_depth, html_open_tag, html_attr_quote = unclosed
-
-    for raw_line in text.splitlines():
-        if html_mode is not None:
-            tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                _advance_open_html_on_line(
-                    raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                )
-            )
-            if html_mode is not None or not tail.strip():
-                in_list_para = False
-                events.append(("skipped", ""))
-                continue
-            raw_line = tail.lstrip(" \t")
-
-        indent, first_non_ws = _leading_indent_columns(raw_line)
-        rest = raw_line[first_non_ws:]
-
-        if fence_char is not None:
-            if rest and fence_container_indent > 0 and indent < fence_container_indent:
-                fence_char, fence_len, fence_max_close_indent, fence_container_indent = None, 0, 3, 0
-                fence_info, fence_top_level, fence_lines = "", False, []
-            else:
-                if (
-                    rest
-                    and indent <= fence_max_close_indent
-                    and rest.startswith(fence_char * fence_len)
-                    and not rest.lstrip(fence_char).strip(" \t")
-                ):
-                    if fence_top_level:
-                        fenced_blocks.append((fence_info, "\n".join(fence_lines)))
-                    fence_char, fence_len, fence_max_close_indent, fence_container_indent = None, 0, 3, 0
-                    fence_info, fence_top_level, fence_lines = "", False, []
-                elif fence_top_level:
-                    fence_lines.append(raw_line)
-                continue
-
-        if not rest:
-            _flush_para()
-            in_blockquote_para = False
-            bq_fence_char, bq_fence_len = None, 0
-            in_list_para = False
-            while list_indents and not list_indents[-1][1]:
-                list_indents.pop()
-            events.append(("blank", ""))
-            continue
-
-        cand_depth = len(list_indents)
-        while cand_depth > 0 and indent < list_indents[cand_depth - 1][0]:
-            cand_depth -= 1
-        eff_base = list_indents[cand_depth - 1][0] if cand_depth > 0 else 0
-        eff_rel_indent = indent - eff_base
-
-        if eff_rel_indent <= 3 and rest.startswith(">"):
-            _flush_para()
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                in_list_para = False
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                raw_line = tail.lstrip(" \t")
-                indent, first_non_ws = _leading_indent_columns(raw_line)
-                rest = raw_line[first_non_ws:]
-            else:
-                exited_inner_list = cand_depth < len(list_indents)
-                del list_indents[cand_depth:]
-                if list_indents:
-                    list_indents[-1] = (list_indents[-1][0], True)
-                in_list_para = False
-                _, inner = _strip_blockquote_prefix(raw_line[first_non_ws:], start_col=indent)
-                in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
-                    inner,
-                    was_in_para=(False if exited_inner_list else in_blockquote_para),
-                    bq_fence_char=(None if exited_inner_list else bq_fence_char),
-                    bq_fence_len=(0 if exited_inner_list else bq_fence_len),
-                )
-                events.append(("skipped", ""))
-                continue
-
-        bq_fence_char, bq_fence_len = None, 0
-        if in_blockquote_para:
-            if not _line_interrupts_paragraph(eff_rel_indent, rest):
-                events.append(("skipped", ""))
-                continue
-            in_blockquote_para = False
-
-        if cand_depth < len(list_indents):
-            is_sibling_list_marker = (
-                eff_rel_indent <= 3
-                and _THEMATIC_BREAK_RE.match(rest) is None
-                and _LIST_MARKER_RE.match(rest) is not None
-            )
-            if (
-                in_list_para
-                and not is_sibling_list_marker
-                and not _line_interrupts_paragraph(eff_rel_indent, rest)
-            ):
-                para_lines.append(raw_line)
-                continue
-            _flush_para(emit_sep=True)
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                in_list_para = False
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                raw_line = tail.lstrip(" \t")
-                indent, first_non_ws = _leading_indent_columns(raw_line)
-                rest = raw_line[first_non_ws:]
-                cand_depth = len(list_indents)
-                while cand_depth > 0 and indent < list_indents[cand_depth - 1][0]:
-                    cand_depth -= 1
-            del list_indents[cand_depth:]
-            in_list_para = False
-
-        base_col = list_indents[-1][0] if list_indents else 0
-        cur_col = indent
-        cur_idx = first_non_ws
-        cur_rest = rest
-        rel_indent = cur_col - base_col
-
-        if rel_indent >= 4:
-            if para_lines:
-                # CommonMark §4.4: an indented code block cannot interrupt a paragraph.
-                para_lines.append(raw_line)
-                continue
-            if list_indents:
-                list_indents[-1] = (list_indents[-1][0], True)
-            in_list_para = False
-            if strip_indented_code:
-                events.append(("skipped", ""))
-                continue
-            para_lines.append(raw_line)
-            continue
-
-        # Setext heading underline closes an open paragraph (CommonMark §4.3).
-        if para_lines and rel_indent <= 3 and _SETEXT_UNDERLINE_RE.match(cur_rest) is not None:
-            _flush_para(emit_sep=True)
-            in_list_para = False
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                raw_line = tail.lstrip(" \t")
-                para_lines.append(raw_line)
-                continue
-            events.append(("skipped", ""))
-            continue
-
-        # CommonMark §4.6 HTML blocks (Types 1 & 2: `<pre>`, `<script>`, `<style>`,
-        # `<textarea>`, `<!--`; and Type 6 block HTML tags) interrupt an open paragraph before
-        # inline scanning so literal backticks before and after an HTML block cannot pair.
-        if rel_indent <= 3 and cur_rest and _HTML_BLOCK_T1_T2_START_RE.match(cur_rest) is not None:
-            if para_lines:
-                _flush_para(emit_sep=True)
-                if html_mode is not None:
-                    tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                        _advance_open_html_on_line(
-                            raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                        )
-                    )
-                    in_list_para = False
-                    events.append(("skipped", ""))
-                    if html_mode is not None or not tail.strip():
-                        continue
-                    para_lines.append(tail.lstrip(" \t"))
-                    continue
-            if list_indents:
-                list_indents[-1] = (list_indents[-1][0], True)
-            in_list_para = False
-            _emit_leaf(raw_line)
-            continue
-
-        if para_lines and rel_indent <= 3 and cur_rest and _HTML_BLOCK_INTERRUPT_RE.match(cur_rest) is not None:
-            _flush_para(emit_sep=True)
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                in_list_para = False
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                para_lines.append(tail.lstrip(" \t"))
-                continue
-
-        # Check whether this line starts a new list item (CommonMark §5.2: interrupting an
-        # open paragraph requires a non-empty bullet or ordered marker starting at 1).
-        def _can_start_list(r_ind: int, r_text: str, *, interrupting: bool) -> re.Match[str] | None:
-            if r_ind > 3 or not r_text or _THEMATIC_BREAK_RE.match(r_text) is not None:
-                return None
-            if interrupting and not _list_marker_can_interrupt_paragraph(r_text):
-                return None
-            return _LIST_MARKER_RE.match(r_text)
-
-        consumed_list_marker = False
-        first_marker = _can_start_list(rel_indent, cur_rest, interrupting=bool(para_lines))
-        if first_marker is not None:
-            _flush_para(emit_sep=True)
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                in_list_para = False
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                raw_line = tail.lstrip(" \t")
-                indent, first_non_ws = _leading_indent_columns(raw_line)
-                cur_col, cur_idx, cur_rest = indent, first_non_ws, raw_line[first_non_ws:]
-                rel_indent = cur_col - base_col
-                first_marker = _can_start_list(rel_indent, cur_rest, interrupting=False)
-
-        m_marker = first_marker
-        while m_marker is not None:
-            consumed_list_marker = True
-            if list_indents:
-                list_indents[-1] = (list_indents[-1][0], True)
-            marker = m_marker.group(1)
-            after_marker_idx = cur_idx + len(marker)
-            after_marker_col = cur_col + len(marker)
-            next_col, next_idx = _advance_ws_columns(raw_line, after_marker_idx, after_marker_col)
-            spaces_after = next_col - after_marker_col
-            if next_idx >= len(raw_line):
-                content_col = after_marker_col + 1
-                list_indents.append((content_col, False))
-                base_col = content_col
-                cur_col, cur_idx, cur_rest = next_col, next_idx, ""
-                rel_indent = 0
+            cand_end = j
+            while cand_end < n and title[cand_end] == "`":
+                cand_end += 1
+            if cand_end - j == tick_len:
+                close_end = cand_end
                 break
-            if spaces_after >= 5:
-                content_col = after_marker_col + 1
-                list_indents.append((content_col, True))
-                base_col = content_col
-                cur_col, cur_idx, cur_rest = next_col, next_idx, raw_line[next_idx:]
-                rel_indent = cur_col - base_col
-                break
-            content_col = next_col
-            list_indents.append((content_col, True))
-            base_col = content_col
-            cur_col, cur_idx, cur_rest = next_col, next_idx, raw_line[next_idx:]
-            rel_indent = 0
-            m_marker = _can_start_list(rel_indent, cur_rest, interrupting=False)
-
-        if consumed_list_marker and rel_indent >= 4:
-            in_list_para = False
-            if strip_indented_code:
-                events.append(("skipped", ""))
-                continue
-            para_lines.append(raw_line)
-            continue
-
-        if consumed_list_marker and rel_indent <= 3 and cur_rest.startswith(">"):
-            in_list_para = False
-            _, inner = _strip_blockquote_prefix(cur_rest, start_col=cur_col)
-            in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
-                inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
-            )
-            events.append(("skipped", ""))
-            continue
-
-        if rel_indent <= 3 and cur_rest:
-            m_bt = _BT_FENCE_OPEN_RE.match(cur_rest)
-            m_ti = _TILDE_FENCE_OPEN_RE.match(cur_rest) if m_bt is None else None
-            if m_bt is not None or m_ti is not None:
-                _flush_para()
-                if html_mode is not None:
-                    tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                        _advance_open_html_on_line(
-                            raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                        )
-                    )
-                    in_list_para = False
-                    events.append(("skipped", ""))
-                    if html_mode is not None or not tail.strip():
-                        continue
-                    para_lines.append(tail.lstrip(" \t"))
-                    continue
-                if list_indents:
-                    list_indents[-1] = (list_indents[-1][0], True)
-                in_list_para = False
-                is_top_level = not list_indents
-                if m_bt is not None:
-                    fence_char, fence_len = "`", len(m_bt.group(1))
-                    fence_info = m_bt.group(2).strip() if is_top_level else ""
-                else:
-                    assert m_ti is not None
-                    fence_char, fence_len = "~", len(m_ti.group(1))
-                    fence_info = m_ti.group(2).strip() if is_top_level else ""
-                fence_container_indent = base_col
-                fence_max_close_indent = base_col + 3
-                fence_top_level = is_top_level
-                fence_lines = []
-                events.append(("skipped", ""))
-                continue
-
-        is_leaf_block = bool(
-            cur_rest
-            and rel_indent <= 3
-            and (
-                _THEMATIC_BREAK_RE.match(cur_rest) is not None
-                or _ATX_HEADING_RE.match(cur_rest) is not None
-            )
-        )
-        if is_leaf_block:
-            _flush_para(emit_sep=True)
-            if html_mode is not None:
-                tail, html_mode, html_depth, html_open_tag, html_attr_quote = (
-                    _advance_open_html_on_line(
-                        raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
-                    )
-                )
-                in_list_para = False
-                events.append(("skipped", ""))
-                if html_mode is not None or not tail.strip():
-                    continue
-                para_lines.append(tail.lstrip(" \t"))
-                continue
-            if list_indents:
-                list_indents[-1] = (list_indents[-1][0], True)
-            in_list_para = False
-            _emit_leaf(raw_line)
-            continue
-
-        if list_indents:
-            if cur_rest:
-                list_indents[-1] = (list_indents[-1][0], True)
-            in_list_para = bool(cur_rest and _HTML_BLOCK_INTERRUPT_RE.match(cur_rest) is None)
+            j = cand_end
+        if close_end != -1:
+            out.append(" \x00 ")
+            i = close_end
         else:
-            in_list_para = False
-        if cur_rest or consumed_list_marker:
-            para_lines.append(raw_line)
+            out.append(title[i:run_end])
+            i = run_end
+    return "".join(out)
 
-    _flush_para()
-    return events, fenced_blocks
+
+class _RenderedGitHubHTMLParser(HTMLParser):
+    """Parse GitHub-rendered `body_html` (from `Accept: application/vnd.github.full+json` /
+    `cmark-gfm`) using Python's stdlib HTML5 parser.
+
+    Automatically excludes HTML comments, processing instructions, CDATA sections, declarations,
+    tag attributes (such as `<a title=...>` and `<img alt=...>`), `<blockquote>`, `<script>`,
+    `<style>`, `<textarea>`, and `<pre>` code blocks from prose while extracting:
+      - `events`: `('line', text)`, `('blank', '')`, `('skipped', '')` for key:value + steps
+      - `mention_lines`: non-code prose lines for `@laqieer` mention checks
+      - `fenced_json_blocks`: top-level ```` ```json ```` blocks (`highlight-source-json` /
+        `<pre lang="json">` / `<pre><code class="language-json">`) outside blockquotes and lists
+      - `raw_json_paragraphs`: top-level `<p>{...}</p>` JSON objects outside code/quotes/lists."""
+
+    def __init__(self, *, keep_inline_code_values: bool) -> None:
+        super().__init__(convert_charrefs=True)
+        self.keep_inline_code_values = keep_inline_code_values
+        self.events: list[tuple[str, str]] = []
+        self.mention_lines: list[str] = []
+        self.fenced_json_blocks: list[str] = []
+        self.raw_json_paragraphs: list[str] = []
+
+        self._blockquote_depth = 0
+        self._raw_skip_depth = 0
+        self._pre_depth = 0
+        self._code_depth = 0
+        self._list_depth = 0
+        self._ol_stack: list[int | None] = []
+        self._div_is_json_stack: list[bool] = []
+        self._collecting_json_pre = False
+        self._json_pre_buf: list[str] = []
+        self._in_top_p = False
+        self._top_p_buf: list[str] = []
+        self._top_p_had_code = False
+
+        self._cur_line: list[str] = []
+        self._cur_mention_line: list[str] = []
+        self._cur_code_buf: list[str] = []
+        self._code_had_line_prefix = False
+
+    def _is_skipping_prose(self) -> bool:
+        return self._blockquote_depth > 0 or self._raw_skip_depth > 0 or self._pre_depth > 0
+
+    def _flush_line(self) -> None:
+        if self._cur_line:
+            line = "".join(self._cur_line)
+            self._cur_line.clear()
+            if line.strip():
+                self.events.append(("line", line))
+        if self._cur_mention_line:
+            mline = "".join(self._cur_mention_line)
+            self._cur_mention_line.clear()
+            if mline.strip():
+                self.mention_lines.append(mline)
+
+    def handle_comment(self, _data: str) -> None:
+        return
+
+    def handle_pi(self, _data: str) -> None:
+        return
+
+    def handle_decl(self, _decl: str) -> None:
+        return
+
+    def unknown_decl(self, _data: str) -> None:
+        return
+
+    def handle_startendtag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t == "br":
+            if self._collecting_json_pre:
+                self._json_pre_buf.append("\n")
+            elif self._code_depth > 0:
+                self._cur_code_buf.append("\n")
+            elif not self._is_skipping_prose():
+                self._flush_line()
+                if self._in_top_p:
+                    self._top_p_buf.append("\n")
+        elif t == "hr" and not self._is_skipping_prose():
+            self._flush_line()
+            self.events.append(("skipped", ""))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t in _HTML_VOID_TAGS:
+            self.handle_startendtag(t, attrs)
+            return
+        if t in _HTML_RAW_SKIP_TAGS:
+            self._flush_line()
+            self._raw_skip_depth += 1
+            return
+        if t == "blockquote":
+            self._flush_line()
+            self._blockquote_depth += 1
+            return
+        if t == "div":
+            if not self._is_skipping_prose():
+                self._flush_line()
+            classes = set(attr_map.get("class", "").split())
+            is_top_json_div = (
+                "highlight-source-json" in classes
+                and self._blockquote_depth == 0
+                and self._raw_skip_depth == 0
+                and self._list_depth == 0
+                and self._pre_depth == 0
+            )
+            self._div_is_json_stack.append(is_top_json_div)
+            return
+        if t == "pre":
+            self._flush_line()
+            is_top = (
+                self._blockquote_depth == 0
+                and self._raw_skip_depth == 0
+                and self._list_depth == 0
+                and self._pre_depth == 0
+            )
+            self._pre_depth += 1
+            if is_top and (
+                any(self._div_is_json_stack)
+                or attr_map.get("lang", "").strip().lower() == "json"
+            ):
+                self._collecting_json_pre = True
+                self._json_pre_buf = []
+            return
+        if t == "code":
+            if self._pre_depth > 0:
+                classes = set(attr_map.get("class", "").split())
+                if (
+                    self._pre_depth == 1
+                    and not self._collecting_json_pre
+                    and self._blockquote_depth == 0
+                    and self._raw_skip_depth == 0
+                    and self._list_depth == 0
+                    and ("language-json" in classes or "lang-json" in classes)
+                ):
+                    self._collecting_json_pre = True
+                    self._json_pre_buf = []
+                return
+            if self._is_skipping_prose():
+                return
+            if self._in_top_p:
+                self._top_p_had_code = True
+            self._code_depth += 1
+            if self._code_depth == 1:
+                self._cur_code_buf = []
+                self._code_had_line_prefix = bool("".join(self._cur_line).strip())
+            return
+        if t in ("ul", "ol"):
+            if not self._is_skipping_prose():
+                self._flush_line()
+            self._list_depth += 1
+            if t == "ol":
+                raw_start = attr_map.get("start", "").strip()
+                try:
+                    start_num = int(raw_start) if raw_start else 1
+                except ValueError:
+                    start_num = 1
+                self._ol_stack.append(start_num)
+            else:
+                self._ol_stack.append(None)
+            return
+        if t == "li":
+            if not self._is_skipping_prose():
+                self._flush_line()
+                if self._ol_stack and self._ol_stack[-1] is not None:
+                    num = self._ol_stack[-1]
+                    self._ol_stack[-1] = num + 1
+                    self._cur_line.append(f"{num}. ")
+            return
+        if t == "p":
+            if not self._is_skipping_prose():
+                self._flush_line()
+                if self._in_top_p:
+                    if not self._top_p_had_code:
+                        raw_p = "".join(self._top_p_buf).strip()
+                        if raw_p.startswith("{") and raw_p.endswith("}"):
+                            self.raw_json_paragraphs.append(raw_p)
+                    self._in_top_p = False
+                    self._top_p_buf = []
+                if self._list_depth == 0:
+                    self._in_top_p = True
+                    self._top_p_buf = []
+                    self._top_p_had_code = False
+            return
+        if t in _HTML_BLOCK_BREAK_TAGS and not self._is_skipping_prose():
+            self._flush_line()
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in _HTML_VOID_TAGS:
+            return
+        if t in _HTML_RAW_SKIP_TAGS:
+            if self._raw_skip_depth > 0:
+                self._raw_skip_depth -= 1
+            if not self._is_skipping_prose():
+                self.events.append(("skipped", ""))
+            return
+        if t == "blockquote":
+            if self._blockquote_depth > 0:
+                self._blockquote_depth -= 1
+            if not self._is_skipping_prose():
+                self.events.append(("skipped", ""))
+            return
+        if t == "div":
+            if self._div_is_json_stack:
+                self._div_is_json_stack.pop()
+            if not self._is_skipping_prose():
+                self._flush_line()
+            return
+        if t == "pre":
+            if self._pre_depth > 0:
+                self._pre_depth -= 1
+            if self._pre_depth == 0:
+                if self._collecting_json_pre:
+                    self.fenced_json_blocks.append("".join(self._json_pre_buf))
+                    self._collecting_json_pre = False
+                    self._json_pre_buf = []
+                if not self._is_skipping_prose():
+                    self.events.append(("skipped", ""))
+            return
+        if t == "code":
+            if self._pre_depth > 0 or self._is_skipping_prose():
+                return
+            if self._code_depth <= 0:
+                return
+            self._code_depth -= 1
+            if self._code_depth == 0:
+                code_txt = "".join(self._cur_code_buf)
+                self._cur_code_buf = []
+                if not self.keep_inline_code_values:
+                    self._cur_line.append(" \x00 ")
+                    return
+                if "\n" in code_txt:
+                    self._cur_line.append("\x00")
+                    self._flush_line()
+                    for _ in range(code_txt.count("\n")):
+                        self.events.append(("line", "\x00"))
+                    return
+                if self._code_had_line_prefix:
+                    self._cur_line.append(f"`{code_txt}`")
+                else:
+                    s = code_txt.strip()
+                    if s.lower() in _HANDOFF_COMMENT_KEYS or s.lower() == "steps":
+                        self._cur_line.append(f"`{code_txt}`")
+                    else:
+                        self._cur_line.append("\x00")
+            return
+        if t in ("ul", "ol"):
+            if not self._is_skipping_prose():
+                self._flush_line()
+                self.events.append(("blank", ""))
+            if self._list_depth > 0:
+                self._list_depth -= 1
+            if self._ol_stack:
+                self._ol_stack.pop()
+            return
+        if t == "p":
+            if not self._is_skipping_prose():
+                self._flush_line()
+                if self._in_top_p:
+                    if not self._top_p_had_code:
+                        raw_p = "".join(self._top_p_buf).strip()
+                        if raw_p.startswith("{") and raw_p.endswith("}"):
+                            self.raw_json_paragraphs.append(raw_p)
+                    self._in_top_p = False
+                    self._top_p_buf = []
+                self.events.append(("blank", ""))
+            return
+        if t in _HTML_BLOCK_BREAK_TAGS and not self._is_skipping_prose():
+            self._flush_line()
+
+    def handle_data(self, data: str) -> None:
+        if self._collecting_json_pre:
+            self._json_pre_buf.append(data)
+            return
+        if self._is_skipping_prose():
+            return
+        if self._code_depth > 0:
+            self._cur_code_buf.append(data)
+            return
+        if self._in_top_p:
+            self._top_p_buf.append(data)
+        parts = data.split("\n")
+        for idx, part in enumerate(parts):
+            if part:
+                self._cur_line.append(part)
+                self._cur_mention_line.append(part)
+            if idx + 1 < len(parts):
+                self._flush_line()
+
+    def close(self) -> None:
+        super().close()
+        if self._code_depth > 0:
+            self._cur_code_buf = []
+            self._code_depth = 0
+            self._cur_line.append("\x00")
+        if not self._is_skipping_prose():
+            self._flush_line()
+
+
+def _parse_rendered_github_html(
+    body_html: str, *, keep_inline_code_values: bool
+) -> tuple[list[tuple[str, str]], list[str], list[str], list[str]]:
+    parser = _RenderedGitHubHTMLParser(keep_inline_code_values=keep_inline_code_values)
+    parser.feed(body_html)
+    parser.close()
+    return (
+        parser.events,
+        parser.mention_lines,
+        parser.fenced_json_blocks,
+        parser.raw_json_paragraphs,
+    )
 
 
 def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
@@ -3048,13 +1962,19 @@ def _loads_json_reject_duplicate_keys(text: str) -> tuple[Any, list[str]]:
     return obj, dup_errors
 
 
-def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tuple[dict[str, Any], list[str]]:
-    """Parse raw JSON, top-level fenced JSON, or Markdown key:value + numbered `steps:` while
-    excluding complete CommonMark blockquote paragraphs (including lazy continuations), code fences,
-    indented code blocks, HTML comments/code/tags, link titles/reference definitions, and multiline
-    backtick code spans (preserving single-line scalar values)."""
-    if not isinstance(body, str) or not body.strip():
+def _parse_handoff_comment_body(
+    body: Any, *, body_html: Any = None, mention: str = "@laqieer"
+) -> tuple[dict[str, Any], list[str]]:
+    """Parse a manual-testing handoff comment from GitHub-rendered `body_html` (via
+    `Accept: application/vnd.github.full+json` and stdlib `html.parser.HTMLParser`) or
+    strict col-0 raw JSON `{...}`. Fails closed with `missing_rendered_body_html` when a
+    non-empty non-JSON Markdown body lacks GitHub-rendered `body_html`."""
+    has_html_field = isinstance(body_html, str)
+    has_body = isinstance(body, str) and bool(body.strip())
+    if not has_html_field and not has_body:
         return {}, ["comment body is empty"]
+    if has_html_field and not body_html.strip():
+        return {"_mention_present": False}, ([] if has_body else ["comment body is empty"])
 
     parsed: dict[str, Any] = {}
     errors: list[str] = []
@@ -3068,11 +1988,11 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
         else:
             parsed[key] = val
 
-    def _ingest_json(text: str) -> None:
+    def _ingest_json(text: str) -> bool:
         try:
             obj, dup_errs = _loads_json_reject_duplicate_keys(text)
         except ValueError:
-            return
+            return False
         if isinstance(obj, Mapping) and any(
             isinstance(k, str) and k.strip().lower() in _HANDOFF_COMMENT_KEYS for k in obj
         ):
@@ -3080,26 +2000,34 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             for k, v in obj.items():
                 if isinstance(k, str):
                     _record(k, v)
+            return True
+        return False
 
-    first_nonblank = next((ln for ln in body.splitlines() if ln.strip()), None)
-    first_indent = _leading_indent_columns(first_nonblank)[0] if first_nonblank is not None else 0
-    stripped = body.strip()
-    if first_indent < 4 and stripped.startswith("{") and stripped.endswith("}"):
-        _ingest_json(stripped)
+    if not has_html_field:
+        assert isinstance(body, str)
+        first_nonblank = next((ln for ln in body.splitlines() if ln.strip()), None)
+        first_indent = _leading_indent_columns(first_nonblank)[0] if first_nonblank is not None else 0
+        stripped = body.strip()
+        if first_indent < 4 and stripped.startswith("{") and stripped.endswith("}") and _ingest_json(stripped):
+            parsed["_mention_present"] = parsed.get("mention") == mention
+            return parsed, errors
+        return {}, [
+            "missing_rendered_body_html: non-JSON comment body requires GitHub-rendered body_html "
+            f"(Accept: {_GITHUB_FULL_JSON_ACCEPT})"
+        ]
 
-    events, fenced_blocks = _scan_markdown_outside_quotes_and_fences(
-        body, strip_indented_code=True, multiline_code_only=True
+    assert isinstance(body_html, str)
+    events, mention_lines, fenced_json_blocks, raw_json_paragraphs = _parse_rendered_github_html(
+        body_html, keep_inline_code_values=True
     )
-    for info, blk_raw in fenced_blocks:
-        if info.lower() in ("", "json") and (blk := blk_raw.strip()).startswith("{") and blk.endswith("}"):
+    for blk_raw in (*raw_json_paragraphs, *fenced_json_blocks):
+        blk = blk_raw.strip()
+        if blk.startswith("{") and blk.endswith("}"):
             _ingest_json(blk)
-
-    processed_events = [ev for ev in events if ev[0] != "block_sep"]
 
     collecting_steps = False
     collected_steps: list[str] = []
     expected_num = 1
-    non_quote_lines: list[str] = []
 
     def _flush_steps() -> None:
         nonlocal collecting_steps, collected_steps, expected_num
@@ -3107,7 +2035,7 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             _record("steps", list(collected_steps))
         collecting_steps, collected_steps, expected_num = False, [], 1
 
-    for ev_kind, raw_line in processed_events:
+    for ev_kind, raw_line in events:
         if ev_kind == "skipped":
             _flush_steps()
             continue
@@ -3117,9 +2045,7 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
             continue
         if "\x00" in raw_line:
             _flush_steps()
-            non_quote_lines.append(raw_line.replace("\x00", " "))
             continue
-        non_quote_lines.append(raw_line)
         if collecting_steps:
             if (m_step := _NUMBERED_STEP_RE.match(raw_line)) is not None:
                 step_num = int(m_step.group(1))
@@ -3143,7 +2069,10 @@ def _parse_handoff_comment_body(body: Any, *, mention: str = "@laqieer") -> tupl
     _flush_steps()
 
     mention_pat = re.compile(rf"(?:^|[^A-Za-z0-9_-]){re.escape(mention)}(?=$|[^A-Za-z0-9_-])")
-    parsed["_mention_present"] = parsed.get("mention") == mention or mention_pat.search("\n".join(non_quote_lines)) is not None
+    parsed["_mention_present"] = (
+        parsed.get("mention") == mention
+        or mention_pat.search("\n".join(mention_lines)) is not None
+    )
     return parsed, errors
 
 
@@ -3397,7 +2326,9 @@ def _validate_activation_comment(
     if act.get("target_number") != comp_target:
         return False, None, [f"activation comment target #{act.get('target_number')!r} != completion target #{comp_target}"]
 
-    act_fields, parse_errors = _parse_handoff_comment_body(act.get("body"), mention=contract["activation_mention"])
+    act_fields, parse_errors = _parse_handoff_comment_body(
+        act.get("body"), body_html=act.get("body_html"), mention=contract["activation_mention"]
+    )
     is_act_shaped = act_fields.get("_mention_present") is True and act_fields.get("merge_hold") is True and act_fields.get("closure_hold") is True
     reasons = [f"activation comment parse error: {e}" for e in parse_errors]
     if act_fields.get("_mention_present") is not True:
@@ -3500,7 +2431,15 @@ def _reconcile_criterion_timeline(
     for (ckind, cid), item in by_ident.items():
         if not isinstance(item.get("author"), str) or item["author"].strip().lower() != owner_low:
             continue
-        cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+        cf, c_errs = _parse_handoff_comment_body(
+            item.get("body"), body_html=item.get("body_html"), mention=contract["activation_mention"]
+        )
+        if any("missing_rendered_body_html" in e for e in c_errs):
+            blockers.append(
+                f"missing_rendered_body_html: owner comment #{cid} on issue/PR #{comp_target} "
+                f"lacks GitHub-rendered body_html; cannot verify rejection or acceptance"
+            )
+            continue
         if cf.get("case_id") == expected_case_id and cf.get("commit") == master_commit:
             declared_crit, crit_errs = _extract_declared_manual_criteria(cf, required=False)
             has_crit_parse_err = any("manual_criteri" in e for e in c_errs)
@@ -3593,7 +2532,9 @@ def _reconcile_criterion_timeline(
         if not creasons and ak is not None:
             all_valid_acts.append((ak, cand_kind, cid, cand))
         elif is_act:
-            cf_act, act_parse_errs = _parse_handoff_comment_body(cand.get("body"), mention=contract["activation_mention"])
+            cf_act, act_parse_errs = _parse_handoff_comment_body(
+                cand.get("body"), body_html=cand.get("body_html"), mention=contract["activation_mention"]
+            )
             act_crit, act_crit_errs = _extract_declared_manual_criteria(cf_act, required=False)
             has_act_crit_err = any("manual_criteri" in e for e in act_parse_errs)
             covers_or_unscoped = (
@@ -3720,7 +2661,9 @@ def _reconcile_criterion_timeline(
     obs_pos_sha: str | None = None
     obs_act_criteria: frozenset[str] | None = None
     if selected_act is not None:
-        sel_fields, _ = _parse_handoff_comment_body(selected_act.get("body"), mention=contract["activation_mention"])
+        sel_fields, _ = _parse_handoff_comment_body(
+            selected_act.get("body"), body_html=selected_act.get("body_html"), mention=contract["activation_mention"]
+        )
         raw_pos = sel_fields.get("positive_artifact_sha256")
         obs_pos_sha = raw_pos if _is_valid_sha256_str(raw_pos) else None
         obs_act_criteria, _ = _extract_declared_manual_criteria(sel_fields, required=False)
@@ -3784,7 +2727,9 @@ def _evaluate_observed_criterion(
     if not isinstance(author, str) or author.strip().lower() != contract["owner_login"].lower():
         blockers.append(f"observed completion comment authored by {author!r} (must be repository owner {contract['owner_login']!r})")
 
-    comp_fields, parse_errs = _parse_handoff_comment_body(comp.get("body"), mention=contract["activation_mention"])
+    comp_fields, parse_errs = _parse_handoff_comment_body(
+        comp.get("body"), body_html=comp.get("body_html"), mention=contract["activation_mention"]
+    )
     blockers.extend(f"observed completion comment parse error: {e}" for e in parse_errs)
     blockers.extend(
         _validate_completion_fields(
@@ -3899,7 +2844,9 @@ def _evaluate_observed_criterion(
                             continue
                         if item.get("target_number") not in (None, comp_target):
                             continue
-                        cf, ce = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                        cf, ce = _parse_handoff_comment_body(
+                            item.get("body"), body_html=item.get("body_html"), mention=contract["activation_mention"]
+                        )
                         if ce or cf.get("outcome") != contract["accepted_outcome"]:
                             continue
                         if _validate_completion_fields(cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract):
@@ -4064,7 +3011,15 @@ def _reconcile_handoff_target(
 
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
-                cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                cf, c_errs = _parse_handoff_comment_body(
+                    item.get("body"), body_html=item.get("body_html"), mention=contract["activation_mention"]
+                )
+                if any("missing_rendered_body_html" in e for e in c_errs):
+                    tl_blockers.append(
+                        f"missing_rendered_body_html: {role} {t_label}: comment #{cid} "
+                        f"lacks GitHub-rendered body_html; hold retained"
+                    )
+                    continue
                 if (
                     isinstance(item.get("author"), str)
                     and item["author"].strip().lower() == owner_low
@@ -4174,7 +3129,15 @@ def _reconcile_handoff_target(
         hist_malformed_acts: list[tuple[tuple[datetime, int, bool] | None, str, int, str, str, list[str]]] = []
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
-                cf, _ = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                cf, hist_act_errs = _parse_handoff_comment_body(
+                    item.get("body"), body_html=item.get("body_html"), mention=contract["activation_mention"]
+                )
+                if any("missing_rendered_body_html" in e for e in hist_act_errs):
+                    tl_blockers.append(
+                        f"missing_rendered_body_html: {role} {t_label}: comment #{cid} "
+                        f"lacks GitHub-rendered body_html; hold retained"
+                    )
+                    continue
                 cand_case_id = cf.get("case_id") if isinstance(cf.get("case_id"), str) else ""
                 cand_commit = cf.get("commit") if isinstance(cf.get("commit"), str) else ""
                 is_act, ak, act_reasons = _validate_activation_comment(
@@ -4235,8 +3198,12 @@ def _reconcile_handoff_target(
         hist_owner_rejections: list[tuple[tuple[datetime, int, bool], str, int, frozenset[str] | None]] = []
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
-                cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                cf, c_errs = _parse_handoff_comment_body(
+                    item.get("body"), body_html=item.get("body_html"), mention=contract["activation_mention"]
+                )
                 if not (isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low):
+                    continue
+                if any("missing_rendered_body_html" in e for e in c_errs):
                     continue
                 if cf.get("case_id") == bind_case_id and cf.get("commit") == bind_commit:
                     if any("outcome" in e for e in c_errs):
@@ -4849,7 +3816,7 @@ def _fetch_github_comment(
     if parsed is None:
         return None, None, f"{role} URL {url!r} is not a GitHub comment URL for repository {repo_name!r}"
     try:
-        obj = api.get(parsed["endpoint"])
+        obj = _github_get_with_html(api, parsed["endpoint"])
     except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
         return None, parsed, f"failed to fetch {role} comment {url!r}: {err}"
     if not isinstance(obj, Mapping) or obj.get("id") != parsed["comment_id"]:
@@ -4872,7 +3839,8 @@ def _fetch_github_comment(
         {
             "id": obj["id"], "kind": parsed["kind"], "url": url, "html_url": html_url, "repo": repo_name,
             "target_number": t_num, "author": user.get("login") if isinstance(user, Mapping) else None,
-            "body": obj.get("body"), "created_at": obj.get("created_at"), "updated_at": obj.get("updated_at"),
+            "body": obj.get("body"), "body_html": obj.get("body_html"),
+            "created_at": obj.get("created_at"), "updated_at": obj.get("updated_at"),
         },
         parsed, None,
     )
@@ -4885,7 +3853,8 @@ def _normalize_timeline_comment(
         "id": item.get("id"), "kind": kind, "html_url": item.get("html_url"), "repo": repo_name,
         "target_number": target_number,
         "author": item["user"].get("login") if isinstance(item.get("user"), Mapping) else None,
-        "body": item.get("body"), "created_at": item.get("created_at"), "updated_at": item.get("updated_at"),
+        "body": item.get("body"), "body_html": item.get("body_html"),
+        "created_at": item.get("created_at"), "updated_at": item.get("updated_at"),
     }
 
 
@@ -4927,7 +3896,13 @@ def _inspect_handoff_comment_history(
     for item in comments:
         if not isinstance(item, Mapping):
             continue
-        cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=mention)
+        cf, c_errs = _parse_handoff_comment_body(
+            item.get("body"), body_html=item.get("body_html"), mention=mention
+        )
+        if any("missing_rendered_body_html" in e for e in c_errs):
+            raise worktree_cleanup.Retain(
+                f"missing_rendered_body_html: comment #{item.get('id')} lacks GitHub-rendered body_html"
+            )
         is_act_shaped = (
             cf.get("merge_hold") is True
             and cf.get("closure_hold") is True
@@ -5010,7 +3985,7 @@ def _observe_manual_criteria(
 
     def _get_pr_meta(pnum: int) -> dict[str, Any]:
         if pnum not in pr_meta_cache:
-            pr_obj = api.get(f"repos/{repo_name}/pulls/{pnum}")
+            pr_obj = _github_get_with_html(api, f"repos/{repo_name}/pulls/{pnum}")
             if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != pnum:
                 raise ValueError(f"PR #{pnum} metadata response malformed")
             pr_state = str(pr_obj.get("state") or "").strip().lower()
@@ -5025,9 +4000,10 @@ def _observe_manual_criteria(
                 "merged": pr_obj.get("merged") is True, "merge_commit_sha": pr_obj.get("merge_commit_sha"),
                 "labels": list(pr_obj.get("labels")) if isinstance(pr_obj.get("labels"), list) else [],
                 "assignees": _extract_assignee_logins(pr_obj),
-                "has_body_or_title": ("body" in pr_obj or "title" in pr_obj),
+                "has_body_or_title": ("body" in pr_obj or "body_html" in pr_obj or "title" in pr_obj),
                 "title": str(pr_obj.get("title") or ""),
                 "body": str(pr_obj.get("body") or ""),
+                "body_html": pr_obj.get("body_html"),
             }
         return pr_meta_cache[pnum]
 
@@ -5044,13 +4020,13 @@ def _observe_manual_criteria(
         if key not in comments_cache:
             merged: list[dict[str, Any]] = [
                 _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="issue_comment")
-                for it in api.pages(f"repos/{repo_name}/issues/{t_num}/comments")
+                for it in _github_pages_with_html(api, f"repos/{repo_name}/issues/{t_num}/comments")
                 if isinstance(it, Mapping)
             ]
             if is_pr:
                 merged.extend(
                     _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review_comment")
-                    for it in api.pages(f"repos/{repo_name}/pulls/{t_num}/comments")
+                    for it in _github_pages_with_html(api, f"repos/{repo_name}/pulls/{t_num}/comments")
                     if isinstance(it, Mapping)
                 )
             merged.sort(key=_timeline_sort_key)
@@ -5199,8 +4175,8 @@ def _observe_manual_criteria(
                 if src_repo != repo_name or pr_num is None:
                     continue
                 xref_prs.add(pr_num)
-                t_title = _strip_markdown_code_and_quotes(str(src_issue.get("title") or ""))
-                t_body = _strip_markdown_code_and_quotes(str(src_issue.get("body") or ""))
+                t_title = _strip_single_line_code_spans(str(src_issue.get("title") or ""))
+                t_body = _strip_rendered_html_for_keywords(src_issue.get("body_html"))
                 if _has_closing_keyword(t_body, close_orig_pat) or _has_closing_keyword(t_title, close_orig_pat):
                     timeline_closing_kw_prs.add(pr_num)
     except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
@@ -5262,9 +4238,14 @@ def _observe_manual_criteria(
             pr_assignees = _extract_assignee_logins(issue_meta_cache[pnum])
         has_temp_assignee = any(a.lower() == temp_assignee_low for a in pr_assignees)
         if pmeta["has_body_or_title"]:
+            if pmeta["body"].strip() and not isinstance(pmeta.get("body_html"), str):
+                discovery_errors.append(
+                    f"missing_rendered_body_html: PR #{pnum} has non-empty body without GitHub-rendered body_html"
+                )
+                continue
             has_closing_kw = (
-                _has_closing_keyword(_strip_markdown_code_and_quotes(pmeta["body"]), close_orig_pat)
-                or _has_closing_keyword(_strip_markdown_code_and_quotes(pmeta["title"]), close_orig_pat)
+                _has_closing_keyword(_strip_rendered_html_for_keywords(pmeta.get("body_html")), close_orig_pat)
+                or _has_closing_keyword(_strip_single_line_code_spans(pmeta["title"]), close_orig_pat)
             )
         else:
             has_closing_kw = pnum in timeline_closing_kw_prs
@@ -5405,12 +4386,12 @@ def _observe_manual_criteria(
 
 
 def _fetch_paginated_list(api: worktree_cleanup.GitHub, endpoint: str) -> list[dict[str, Any]]:
-    """Paginate a GitHub REST list endpoint whose items (such as timeline cross-reference events)
-    may not always carry an integer 'id' field."""
+    """Paginate a GitHub REST list endpoint with `Accept: application/vnd.github.full+json`
+    so timeline and comment items include GitHub-rendered `body_html`."""
     result: list[dict[str, Any]] = []
     for page in range(1, worktree_cleanup.MAX_RECORDS // worktree_cleanup.PAGE_SIZE + 2):
         sep = "&" if "?" in endpoint else "?"
-        rows = api.get(f"{endpoint}{sep}per_page={worktree_cleanup.PAGE_SIZE}&page={page}")
+        rows = _github_get_with_html(api, f"{endpoint}{sep}per_page={worktree_cleanup.PAGE_SIZE}&page={page}")
         if not isinstance(rows, list) or len(rows) > worktree_cleanup.PAGE_SIZE:
             raise worktree_cleanup.Retain(f"malformed GitHub page for {endpoint}")
         result.extend(dict(r) for r in rows if isinstance(r, Mapping))
@@ -5437,16 +4418,13 @@ def _extract_timeline_pr_ref(src_issue: Mapping[str, Any]) -> tuple[str | None, 
     return None, None
 
 
-def _strip_markdown_code_and_quotes(text: str) -> str:
-    """Strip complete CommonMark blockquote paragraphs (both `>` lines and lazy continuations),
-    fenced code blocks (3+ backtick or tilde fences with matching delimiter character & minimum
-    closing length), HTML comments/code/raw-text blocks, ordinary HTML tags/attributes, link
-    reference definitions, inline link destinations/titles, indented code blocks, and inline code
-    spans of any backtick delimiter length so quoted/code/hidden examples cannot spoof GitHub
-    closing keywords or owner closing comments."""
-    events, _ = _scan_markdown_outside_quotes_and_fences(
-        text, strip_indented_code=True, multiline_code_only=False
-    )
+def _strip_rendered_html_for_keywords(body_html: Any) -> str:
+    """Extract visible non-quoted, non-code prose paragraphs from GitHub-rendered `body_html`
+    (from `Accept: application/vnd.github.full+json` / `cmark-gfm`) using Python's stdlib
+    `HTMLParser`. Fails closed (returns empty string) when `body_html` is missing or empty."""
+    if not isinstance(body_html, str) or not body_html.strip():
+        return ""
+    events, _, _, _ = _parse_rendered_github_html(body_html, keep_inline_code_values=False)
     paragraphs: list[list[str]] = []
     cur_para: list[str] = []
     for ev_kind, raw_line in events:
@@ -5708,7 +4686,7 @@ def _select_dependent_issue_pr(
             user_obj = ev.get("user") if isinstance(ev.get("user"), Mapping) else (ev.get("actor") if isinstance(ev.get("actor"), Mapping) else None)
             author = user_obj.get("login") if isinstance(user_obj, Mapping) else None
             if isinstance(author, str) and author.strip().lower() == owner_low:
-                cleaned_comment = _strip_markdown_code_and_quotes(str(ev.get("body") or ""))
+                cleaned_comment = _strip_rendered_html_for_keywords(ev.get("body_html"))
                 owner_design_closed_prs.update(
                     _extract_owner_design_closing_prs(cleaned_comment, expected_pr_repo=expected_pr_repo)
                 )
@@ -5727,8 +4705,8 @@ def _select_dependent_issue_pr(
         src_repo, pr_num = _extract_timeline_pr_ref(src_issue)
         if src_repo != expected_pr_repo or pr_num is None:
             continue
-        title = _strip_markdown_code_and_quotes(str(src_issue.get("title") or ""))
-        body = _strip_markdown_code_and_quotes(str(src_issue.get("body") or ""))
+        title = _strip_single_line_code_spans(str(src_issue.get("title") or ""))
+        body = _strip_rendered_html_for_keywords(src_issue.get("body_html"))
         if pr_num in graphql_prs:
             tier, basis = 4, "graphql_closed_by"
         elif pr_num in connected_prs:
@@ -5884,16 +4862,16 @@ def _observe_dependent_issues(
                 observed[issue_label] = rec
                 continue
 
-            pr_obj = api.get(f"repos/{expected_pr_repo}/pulls/{pr_num}")
+            pr_obj = _github_get_with_html(api, f"repos/{expected_pr_repo}/pulls/{pr_num}")
             if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != pr_num:
                 rec["delivery_error"] = f"delivery PR {expected_pr_repo}#{pr_num} response malformed"
                 observed[issue_label] = rec
                 continue
 
-            if relationship == "pr_closing_keyword" and ("body" in pr_obj or "title" in pr_obj):
+            if relationship == "pr_closing_keyword" and ("body" in pr_obj or "body_html" in pr_obj or "title" in pr_obj):
                 close_pat = _closing_keyword_pattern(inum, issue_repo=repo.name, is_cross_repo=is_design)
-                live_body = _strip_markdown_code_and_quotes(str(pr_obj.get("body") or ""))
-                live_title = _strip_markdown_code_and_quotes(str(pr_obj.get("title") or ""))
+                live_body = _strip_rendered_html_for_keywords(pr_obj.get("body_html"))
+                live_title = _strip_single_line_code_spans(str(pr_obj.get("title") or ""))
                 if not (_has_closing_keyword(live_body, close_pat) or _has_closing_keyword(live_title, close_pat)):
                     rec["delivery_error"] = (
                         f"delivery PR {expected_pr_repo}#{pr_num} live body/title lacks verified closing keyword for {issue_label}"
