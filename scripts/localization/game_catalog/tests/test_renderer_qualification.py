@@ -12701,6 +12701,83 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*8px.*0px"):
                 _apply_cg(robs_sl, (b"\x00", b"A\x00", b"\x00"))
 
+            #    (c) Finding 4960207706: right-aligned auto-sized CG box at x=31 with post-init
+            #        BG_1.x=0xFFFC (-4 -> right_x=244): 220px line renders at [20, 240) (ADMITTED),
+            #        while 224px line renders at [20, 244) (REJECTED) and 216px line renders at
+            #        [28, 244) (REJECTED).
+            src.write_text(
+                cg_hdr
+                + "static void OpenRightAuto(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(31, 7, -1, 4, 1, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1 | (BG_1 << 14));\n"
+                "}\n"
+                "static void ShiftRightAutoBg(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 0xFFFC, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcRightAutoShift[] = {\n"
+                "    PROC_CALL(OpenRightAuto),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ShiftRightAutoBg),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ra = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ra["direct_cg_widths"].get(1), 220)
+            self.assertIn((31, 0xFFFC & 0x1FF), robs_ra["direct_cg_auto_right_anchors"].get(1, ()))
+            ascii_4px = {c: 4 for c in range(0x20, 0x7F)}
+            synth_4px = {
+                "ascii": {"system": ascii_4px, "talk": ascii_4px},
+                "localized": {},
+                "inputs": {"source": "test"},
+            }
+            def _apply_cg_4px(robs: dict, payloads: tuple[bytes, ...]):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    fallback_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_auto_right_anchors=robs.get(
+                        "direct_cg_auto_right_anchors"
+                    ),
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_4px,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # 220px = 55 * 4px -> ADMITTED ([20, 240))
+            _apply_cg_4px(robs_ra, (b"\x00", b"A" * 55 + b"\x00", b"\x00"))
+            # 224px = 56 * 4px -> REJECTED ([20, 244))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*224px.*220px"):
+                _apply_cg_4px(robs_ra, (b"\x00", b"A" * 56 + b"\x00", b"\x00"))
+            # 216px = 54 * 4px -> REJECTED ([28, 244))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*216px.*212px"):
+                _apply_cg_4px(robs_ra, (b"\x00", b"A" * 54 + b"\x00", b"\x00"))
+
             # 6. Negative controls fail closed (dynamic x, dynamic flags, dynamic EventText flags,
             #    dynamic BG scroll while active, and switching BG on reuse without BG_SetPosition).
             for bad_label, bad_code in (

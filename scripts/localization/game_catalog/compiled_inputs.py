@@ -1430,14 +1430,19 @@ def _cg_auto_viewport(x_u8: int, flags: int, bg_off_x: int = 0) -> int:
         screen_x = ((x_b * 8) - off) & 0x1FF
         return 0 if screen_x >= _CG_SCREEN_WIDTH_PX else (_CG_SCREEN_WIDTH_PX - screen_x)
     if flags & _CG_FLAG_RIGHT_ALIGN:
-        # Right edge of auto-sized text is at tile (x - 1); for W = ceil(px / 8),
-        # text spans [(x - 1 - W)*8 - off, (x - 1)*8 - off) mod 512.
-        right_x = (((x_b - 1) * 8) - off) & 0x1FF
-        if right_x == 0 or right_x >= _CG_SCREEN_WIDTH_PX + 8:
-            return 0
-        if right_x > _CG_SCREEN_WIDTH_PX:
-            return (_CG_SCREEN_WIDTH_PX + 8) - right_x
-        return min(_CG_AUTO_MAX_PIXELS, (right_x // 8) * 8)
+        # Right edge of auto-sized bubble text is at tile (x - 1); for measured
+        # box_width = ceil(px / 8) in 1..(_CG_AUTO_MAX_PIXELS // 8), CgText_AdjustBoxPosition
+        # places proc->x at (x_b + ~box_width) & 0xFF and CgText_Display renders at
+        # screen_x = ((adj_x * 8) - off) & 0x1FF. Return the tightest achievable line-width
+        # upper bound here; exact per-payload tile-rounded visibility is enforced via
+        # direct_cg_auto_right_anchors in width_contract.py.
+        best_px = 0
+        for box_w in range(1, (_CG_AUTO_MAX_PIXELS // 8) + 1):
+            adj_x = (x_b + (~box_w)) & 0xFF
+            avail = _cg_fixed_viewport_for_adj_x(adj_x, box_w, off)
+            if avail > (box_w - 1) * 8 and avail > best_px:
+                best_px = avail
+        return best_px
     adj_x = (x_b + 2) & 0xFF
     screen_x = ((adj_x * 8) - off) & 0x1FF
     if screen_x >= _CG_SCREEN_WIDTH_PX:
@@ -25582,6 +25587,7 @@ def extract_renderer_observations(
 
     # Site-level tightenings when a later ProcCmd callback mutates BG scroll or flags while active.
     active_cg_site_tightenings: dict[tuple[int, str, int], tuple[int | None, str | None]] = {}
+    active_cg_site_right_anchors: dict[tuple[int, str, int], set[tuple[int, int]]] = {}
 
     def _record_active_cg_tightening(
         site_oi: int, site_fn: str, site_pos: int, w_px: int | None, unres: str | None
@@ -25595,6 +25601,15 @@ def extract_renderer_observations(
             new_w = w_px if prev_w is None else min(prev_w, w_px)
         new_u = prev_u or unres
         active_cg_site_tightenings[sk] = (new_w, new_u)
+
+    def _record_active_cg_right_anchor(
+        site_oi: int, site_fn: str, site_pos: int, x_u8: int, bg_off_x: int
+    ) -> None:
+        if site_oi < 0 or site_pos < 0:
+            return
+        active_cg_site_right_anchors.setdefault((site_oi, site_fn, site_pos), set()).add(
+            (x_u8 & 0xFF, bg_off_x & 0xFFFF)
+        )
 
     def _cg_propagate_active_through_callback(
         cfk: tuple[int | None, str], active_geoms: Iterable[CgGeomKey]
@@ -25639,6 +25654,11 @@ def extract_renderer_observations(
                         elif g_auto and g_raw_x is not None:
                             nadj = g_raw_x
                             nw = _cg_auto_viewport(g_raw_x, nflags, 0)
+                            if (
+                                not (nflags & _CG_FLAG_NO_BUBBLE)
+                                and (nflags & _CG_FLAG_RIGHT_ALIGN)
+                            ):
+                                _record_active_cg_right_anchor(g_oi, g_fn, g_pos, g_raw_x, 0)
                         else:
                             nadj = g_adj_x
                             nw = g_w
@@ -25705,7 +25725,13 @@ def extract_renderer_observations(
                     if not g_auto and g_adj_x is not None and g_box_w is not None:
                         nw = _cg_fixed_viewport_for_adj_x(g_adj_x, g_box_w, off_x)
                     elif g_auto and g_adj_x is not None:
-                        nw = _cg_auto_viewport(g_adj_x, _unpack_cg_flags(nfidx), off_x)
+                        nflags = _unpack_cg_flags(nfidx)
+                        nw = _cg_auto_viewport(g_adj_x, nflags, off_x)
+                        if (
+                            not (nflags & _CG_FLAG_NO_BUBBLE)
+                            and (nflags & _CG_FLAG_RIGHT_ALIGN)
+                        ):
+                            _record_active_cg_right_anchor(g_oi, g_fn, g_pos, g_adj_x, off_x)
                     else:
                         nw = g_w
                     if nw is not None and (g_w is None or nw < g_w):
@@ -26498,6 +26524,7 @@ def extract_renderer_observations(
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
     direct_cg_auto_size: set[int] = set()
+    direct_cg_auto_right_anchors: dict[int, set[tuple[int, int]]] = {}
     direct_cg_heights: dict[int, int] = {}
     direct_subtitle: dict[int, set[str]] = {}
 
@@ -26871,6 +26898,7 @@ def extract_renderer_observations(
                         )
                         for fg in fresh_geoms:
                             fg_w, fg_h, fg_auto, fg_u = fg[0], fg[1], fg[2], fg[3]
+                            fg_adj_x, fg_fidx, fg_bgoff = fg[4], fg[6], fg[7]
                             if fg_u:
                                 raise CompiledInputError(
                                     f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
@@ -26881,6 +26909,15 @@ def extract_renderer_observations(
                                 direct_cg_widths[tid] = fg_w if prev is None else min(prev, fg_w)
                             if fg_auto:
                                 direct_cg_auto_size.add(tid)
+                                if fg_adj_x is not None and fg_fidx is not None:
+                                    fg_flags = _unpack_cg_flags(fg_fidx)
+                                    if (
+                                        not (fg_flags & _CG_FLAG_NO_BUBBLE)
+                                        and (fg_flags & _CG_FLAG_RIGHT_ALIGN)
+                                    ):
+                                        direct_cg_auto_right_anchors.setdefault(tid, set()).add(
+                                            (fg_adj_x & 0xFF, (fg_bgoff or 0) & 0xFFFF)
+                                        )
                             eff_cg_h = fg_h
                             if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
                                 eff_cg_h = 4
@@ -26922,6 +26959,9 @@ def extract_renderer_observations(
                     if isinstance(t_w, int) and t_w >= 0:
                         prev = direct_cg_widths.get(tid)
                         direct_cg_widths[tid] = t_w if prev is None else min(prev, t_w)
+                    t_ra = active_cg_site_right_anchors.get((obs_idx, caller, int(cur_pos)))
+                    if t_ra:
+                        direct_cg_auto_right_anchors.setdefault(tid, set()).update(t_ra)
                 if prev_cg:
                     _apply_retained_cg_geoms(
                         tid,
@@ -27814,6 +27854,9 @@ def extract_renderer_observations(
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
         "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
         "direct_cg_auto_size": frozenset(direct_cg_auto_size),
+        "direct_cg_auto_right_anchors": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_cg_auto_right_anchors.items())
+        },
         "direct_cg_heights": dict(sorted(direct_cg_heights.items())),
         "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
         "tactician_grids": tactician_grids_out,

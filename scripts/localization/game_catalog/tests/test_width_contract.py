@@ -2124,6 +2124,176 @@ class WidthContractTests(unittest.TestCase):
         )
         self.assertEqual(stats["max_line_width"], 160)
 
+    def test_review_b17cfce7b_right_aligned_auto_cg_measured_tile_visibility_and_text_system_default(
+        self,
+    ):
+        """PR #531 Review findings 4960207706 & 4960207819:
+        1. Right-aligned auto-sized CG box at x=31 with BG_1.x=0xFFFC renders a 220px line
+           at [20, 240) (valid) while rejecting a 224px line ([20, 244)) and a 216px line
+           ([28, 244)), using the measured tile-rounded box width rather than a 4px remainder.
+        2. Overriding system_default_240.style to 'talk' in the width registry must never
+           substitute Talk metrics for compiler-proven System Text draws, while explicit
+           Talk-font Text requirements continue to use Talk metrics."""
+        from scripts.localization.game_locales.width_contract import (
+            DEFAULT_WIDTH_REGISTRY_PATH,
+            WidthContext,
+            WidthRegistry,
+            apply_width_contract,
+        )
+
+        # 1. Right-aligned auto-sized CG visibility at x=31, bg_off_x=0xFFFC (right_x=244):
+        ascii_4px = {c: 4 for c in range(0x20, 0x7F)}
+        cg_metrics = WidthMetrics("en", "talk", ascii_4px, {}, native_english=True)
+        anchor = ((31, 0xFFFC),)
+        # 220px = 55 * 4px -> boxWidth = ceil(220/8) = 28 (224px), screen_x = 20, [20, 240) -> VALID!
+        ok_220 = validate_payload_width(
+            b"A" * 55 + b"\x00",
+            metrics=cg_metrics,
+            max_pixels=220,
+            source_name="cg-right-auto-220-ok",
+            renderer=TextRenderer.CG,
+            cg_auto_size=True,
+            cg_auto_right_anchors=anchor,
+        )
+        self.assertEqual(ok_220["max_line_width"], 220)
+        # 224px = 56 * 4px -> boxWidth = 28, screen_x = 20, [20, 244) -> OVERFLOW REJECTED!
+        with self.assertRaisesRegex(TextWidthContractError, r"224px.*220px"):
+            validate_payload_width(
+                b"A" * 56 + b"\x00",
+                metrics=cg_metrics,
+                max_pixels=224,
+                source_name="cg-right-auto-224-overflow",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+                cg_auto_right_anchors=anchor,
+            )
+        # 216px = 54 * 4px -> boxWidth = 27 (216px), screen_x = 28, [28, 244) -> OVERFLOW REJECTED!
+        with self.assertRaisesRegex(TextWidthContractError, r"216px.*212px"):
+            validate_payload_width(
+                b"A" * 54 + b"\x00",
+                metrics=cg_metrics,
+                max_pixels=220,
+                source_name="cg-right-auto-216-overflow",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+                cg_auto_right_anchors=anchor,
+            )
+        # 4px valid ([236, 240)), 8px rejected ([236, 244))
+        ok_4 = validate_payload_width(
+            b"A\x00",
+            metrics=cg_metrics,
+            max_pixels=220,
+            source_name="cg-right-auto-4-ok",
+            renderer=TextRenderer.CG,
+            cg_auto_size=True,
+            cg_auto_right_anchors=anchor,
+        )
+        self.assertEqual(ok_4["max_line_width"], 4)
+        with self.assertRaisesRegex(TextWidthContractError, r"8px.*4px"):
+            validate_payload_width(
+                b"AA\x00",
+                metrics=cg_metrics,
+                max_pixels=220,
+                source_name="cg-right-auto-8-overflow",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+                cg_auto_right_anchors=anchor,
+            )
+
+        # 2. Registry overriding system_default_240.style = "talk":
+        #    10 chars with System advance=10px (100px > 64px) and Talk advance=6px (60px <= 64px).
+        base_reg = load_width_registry(ROOT / DEFAULT_WIDTH_REGISTRY_PATH)
+        mut_contexts = dict(base_reg.contexts)
+        orig_def = mut_contexts[base_reg.default_context]
+        mut_contexts[base_reg.default_context] = WidthContext(
+            name=orig_def.name,
+            style="talk",
+            max_pixels=orig_def.max_pixels,
+            allow_generated_wrap=orig_def.allow_generated_wrap,
+            source=orig_def.source,
+        )
+        overridden_reg = WidthRegistry(
+            path=base_reg.path,
+            contexts=mut_contexts,
+            default_context=base_reg.default_context,
+            ending_context=base_reg.ending_context,
+            fixed_context=base_reg.fixed_context,
+            subtitle_context=base_reg.subtitle_context,
+            talk_context=base_reg.talk_context,
+            box_context=base_reg.box_context,
+            cg_context=base_reg.cg_context,
+            schema_sha256=base_reg.schema_sha256,
+        )
+        synth_fonts = {
+            "ascii": {
+                "system": {c: 10 for c in range(0x20, 0x7F)},
+                "talk": {c: 6 for c in range(0x20, 0x7F)},
+            },
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        ten_chars = b"A" * 10 + b"\x00"  # 100px System, 60px Talk
+        # Compiler-proven System Text draw into 64px InitText MUST fail closed (100px > 64px)!
+        with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*100px.*64px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", ten_chars),
+                fallback_payloads=(b"\x00", ten_chars),
+                registry=overridden_reg,
+                compiled_models={},
+                compiled_direct_system={1: ("InitText(..., 8) System draw",)},
+                compiled_direct_system_widths={1: 64},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        # Explicit Talk-font Text draw (SetTextFontGlyphs(1)) into 64px MUST still pass (60px <= 64px)!
+        _, talk_val = apply_width_contract(
+            repo_root=ROOT,
+            locale="en",
+            target_payloads=(b"\x00", ten_chars),
+            fallback_payloads=(b"\x00", ten_chars),
+            registry=overridden_reg,
+            compiled_models={},
+            compiled_direct_system={},
+            compiled_direct_talk={},
+            compiled_direct_talk_single_line={1: ("SetTextFontGlyphs(1) Talk Text draw",)},
+            compiled_direct_talk_single_line_widths={1: 64},
+            compiled_direct_box={},
+            compiled_direct_helpbox={},
+            compiled_direct_cg={},
+            compiled_direct_cg_widths={},
+            compiled_direct_subtitle={},
+            compiled_ending_targets=(),
+            compiled_ending_title_targets=(),
+            compiled_ending_body_targets=(),
+            compiled_helpbox_max_lines={},
+            fixed_label_ids=(),
+            description_target_ids=(),
+            character_name_targets=(),
+            item_name_targets=(),
+            font_metrics=synth_fonts,
+            rewrite=False,
+            native_english=False,
+        )
+        self.assertEqual(talk_val["records"][1]["requirements"][0]["style"], "talk")
+        self.assertEqual(talk_val["records"][1]["requirements"][0]["max_line_width"], 60)
+
 
 if __name__ == "__main__":
     unittest.main()

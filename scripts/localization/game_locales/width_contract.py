@@ -66,8 +66,10 @@ class TextRenderer(str, Enum):
     SUBTITLE = "subtitle"
 
 
-# Native renderers that unconditionally select Talk glyphs (SetTextFontGlyphs(1) /
-# TEXT_GLYPHS_TALK) regardless of a project registry's context style override:
+# Native renderers with fixed compiled glyph tables regardless of a project
+# registry's context style override:
+# - TEXT: default System font (src/fontgrp.c InitText / Text_DrawString); explicit
+#   Talk-font Text callers (SetTextFontGlyphs(1)) pass style="talk" explicitly.
 # - TALK: src/scene.c:341 (InitTalk)
 # - BOX / BOX_MEASURE: src/helpbox.c:1499,1604,2215 (explicit style="system" still
 #   preserves inherited-font premeasurement)
@@ -75,6 +77,7 @@ class TextRenderer(str, Enum):
 # - CG / CG_MEASURE: src/cgtext.c:302,354,543,759,877 (CgText_Init)
 # - SUBTITLE: src/bb.c:40 (InitSubtitleHelpText)
 _NATIVE_RENDERER_DEFAULT_STYLE: Mapping[TextRenderer, str] = {
+    TextRenderer.TEXT: "system",
     TextRenderer.HELPBOX: "talk",
     TextRenderer.TALK: "talk",
     TextRenderer.BOX: "talk",
@@ -148,6 +151,7 @@ class RendererRequirement:
     box_clear_rows: int | None = None
     box_nl2_clear_rows: int | None = None
     box_initial_page_rows: int | None = None
+    cg_auto_right_anchors: Tuple[Tuple[int, int], ...] = ()
 
 
 def _tokenize_payload(
@@ -2733,6 +2737,15 @@ def _validate_box_dialogue_rows(
         idx += 1
 
 
+def _cg_right_anchor_visible_px(anchor_x: int, anchor_bg_off_x: int, box_width: int) -> int:
+    """Mirror CgText_AdjustBoxPosition + CgText_Display horizontal visibility for right-aligned CG boxes."""
+    adj_x = ((anchor_x & 0xFF) + (~box_width)) & 0xFF
+    screen_x = ((adj_x * 8) - (anchor_bg_off_x & 0xFFFF)) & 0x1FF
+    if screen_x >= 240:
+        return 0
+    return min(box_width * 8, 240 - screen_x)
+
+
 def validate_payload_width(
     payload: bytes,
     *,
@@ -2743,6 +2756,7 @@ def validate_payload_width(
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
     cg_auto_size: bool = False,
+    cg_auto_right_anchors: Sequence[Tuple[int, int]] = (),
     strict_ascii_glyphs: bool = False,
     cg_box_height: int | None = None,
     bytewise_ascii: bool = False,
@@ -2960,6 +2974,71 @@ def validate_payload_width(
             bytewise_ascii=bytewise_ascii,
             choice_post_cursor=choice_post_cursor,
         )
+        if cg_auto_right_anchors:
+            min_meas = auto_measure["max_line_width"]
+            if substitution_bounds is not None:
+                max_measure = validate_token_widths(
+                    tokens,
+                    metrics=metrics,
+                    max_pixels=None,
+                    source_name=source_name,
+                    renderer=TextRenderer.CG_MEASURE,
+                    substitution_bounds=substitution_bounds,
+                    max_lines=None,
+                    raw_payload=payload,
+                    strict_ascii_glyphs=strict_ascii_glyphs,
+                    bytewise_ascii=bytewise_ascii,
+                )
+                max_meas = max_measure["max_line_width"]
+            else:
+                max_meas = min_meas
+            min_box_w = (min_meas + 7) // 8
+            max_box_w = (max_meas + 7) // 8
+            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                min_vis = _cg_right_anchor_visible_px(anchor_x, anchor_bg_off_x, min_box_w)
+                validate_token_widths(
+                    tokens,
+                    metrics=metrics,
+                    max_pixels=min_vis,
+                    source_name=source_name,
+                    renderer=TextRenderer.CG,
+                    substitution_bounds=zero_subs,
+                    max_lines=None,
+                    raw_payload=payload,
+                    strict_ascii_glyphs=strict_ascii_glyphs,
+                    bytewise_ascii=bytewise_ascii,
+                    choice_post_cursor=choice_post_cursor,
+                )
+                if substitution_bounds is not None and max_meas != min_meas:
+                    max_vis = _cg_right_anchor_visible_px(
+                        anchor_x, anchor_bg_off_x, max_box_w
+                    )
+                    validate_token_widths(
+                        tokens,
+                        metrics=metrics,
+                        max_pixels=max_vis,
+                        source_name=source_name,
+                        renderer=TextRenderer.CG,
+                        substitution_bounds=substitution_bounds,
+                        max_lines=None,
+                        raw_payload=payload,
+                        strict_ascii_glyphs=strict_ascii_glyphs,
+                        bytewise_ascii=bytewise_ascii,
+                        choice_post_cursor=choice_post_cursor,
+                    )
+                    for w_tile in range(max(1, min_box_w), max_box_w + 1):
+                        reach_px = min(max_meas, w_tile * 8)
+                        if reach_px >= min_meas:
+                            vis_w = _cg_right_anchor_visible_px(
+                                anchor_x, anchor_bg_off_x, w_tile
+                            )
+                            if reach_px > vis_w:
+                                raise TextWidthContractError(
+                                    f"{source_name}: right-aligned auto-sized CG box at "
+                                    f"x={anchor_x}, bg_off_x=0x{anchor_bg_off_x:04X} "
+                                    f"exceeds visible viewport ({reach_px}px > {vis_w}px "
+                                    f"for boxWidth={w_tile})"
+                                )
 
     return validate_token_widths(
         tokens,
@@ -3403,6 +3482,7 @@ def classify_targets(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
@@ -3442,6 +3522,7 @@ def classify_targets(
                 int | None,
                 int | None,
                 int | None,
+                Tuple[Tuple[int, int], ...],
             ],
             set[str],
         ],
@@ -3515,6 +3596,7 @@ def classify_targets(
         box_clear_rows: int | None = None,
         box_nl2_clear_rows: int | None = None,
         box_initial_page_rows: int | None = None,
+        cg_auto_right_anchors: Sequence[Tuple[int, int]] = (),
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -3526,6 +3608,9 @@ def classify_targets(
             else _NATIVE_RENDERER_DEFAULT_STYLE.get(
                 renderer, registry.contexts[context].style
             )
+        )
+        norm_cg_right = tuple(
+            sorted({(int(x) & 0xFF, int(off) & 0xFFFF) for x, off in cg_auto_right_anchors})
         )
         key = (
             context,
@@ -3543,6 +3628,7 @@ def classify_targets(
             box_clear_rows,
             box_nl2_clear_rows,
             box_initial_page_rows,
+            norm_cg_right,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -3985,15 +4071,18 @@ def classify_targets(
         ]
         cg_widths = compiled_direct_cg_widths or {}
         cg_auto_ids = frozenset(compiled_direct_cg_auto_size or ())
+        cg_auto_right_map = compiled_direct_cg_auto_right_anchors or {}
         cg_heights = compiled_direct_cg_heights or {}
     else:
         raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
         cg_items = list(raw_cg.items())
         cg_auto_ids = frozenset()
+        cg_auto_right_map = {}
         cg_heights = {}
     for target_id, reason in cg_items:
         cg_limit = cg_widths.get(target_id)
         is_auto = target_id in cg_auto_ids
+        cg_right = tuple(cg_auto_right_map.get(target_id, ()))
         cg_h = cg_heights.get(target_id)
         add(
             target_id,
@@ -4002,6 +4091,7 @@ def classify_targets(
             reason,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_auto_right_anchors=cg_right,
             cg_box_height=cg_h,
         )
         add(
@@ -4012,6 +4102,7 @@ def classify_targets(
             measure_only=True,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_auto_right_anchors=cg_right,
             cg_box_height=cg_h,
         )
 
@@ -4073,6 +4164,7 @@ def classify_targets(
                 box_clear_rows,
                 box_nl2_clear_rows,
                 box_initial_page_rows,
+                cg_auto_right_anchors,
             )
             for (
                 context,
@@ -4090,6 +4182,7 @@ def classify_targets(
                 box_clear_rows,
                 box_nl2_clear_rows,
                 box_initial_page_rows,
+                cg_auto_right_anchors,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -4108,6 +4201,7 @@ def classify_targets(
                     -1 if kv[0][12] is None else kv[0][12],
                     -1 if kv[0][13] is None else kv[0][13],
                     -1 if kv[0][14] is None else kv[0][14],
+                    kv[0][15],
                 ),
             )
         )
@@ -4150,6 +4244,7 @@ def apply_width_contract(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
@@ -4203,6 +4298,7 @@ def apply_width_contract(
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+        compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
         compiled_direct_cg_heights=compiled_direct_cg_heights,
         compiled_direct_subtitle=compiled_direct_subtitle,
         compiled_ending_targets=compiled_ending_targets,
@@ -4881,6 +4977,7 @@ def apply_width_contract(
                 substitution_bounds=sub_bounds_by_style[item.style],
                 max_lines=None if item.measure_only else item.max_lines,
                 cg_auto_size=item.cg_auto_size,
+                cg_auto_right_anchors=item.cg_auto_right_anchors,
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
                 cg_box_height=item.cg_box_height,
                 bytewise_ascii=item.bytewise_ascii,
