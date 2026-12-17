@@ -211,11 +211,31 @@ ARM7TDMI `libmGBA`:
   BPS-roundtripped `primary` RC ROM and its `PT_LOAD`-bound ELF and recorded
   in `executed_retained_regressions` (bound to `patched_rom_sha256`,
   `passed: true`, exact function identifier, elapsed time, and assertions):
-  - **M1:** Live blank-SRAM `CH-00 → CH-01 → CH-02 Prep` + cold-boot Prep reload
-    idempotency (`grado-m1-ch00-clear-to-ch02-prep` +
-    `grado-m1-ch02-prep-reload-idempotent`) and linked ROM `gProcScr_SALLYCURSOR`
-    → `InitPrepScreenCursorPosition` binding.
-  - **M2:** Linked ROM `CpPerform_PerformAction` → `AiEscapeAction` binding.
+  - **M1:** Live `m1.check_ch02_emulator` (blank-SRAM `CH-00 → CH-01 → CH-02
+    Prep` + cold-boot Prep reload idempotency + localized Intro/SaveMenu title
+    VRAM + all 3 `CH-02` legitimacy choice branches `central`/`council`/`local`
+    with `START`-skip/held-`A`/cancel-back + live Natasha retirement with target
+    Suspend/Resume + Drus defeat & Seize `(14,1)` → `CH-03`) and linked ROM
+    `gProcScr_SALLYCURSOR` → `InitPrepScreenCursorPosition` binding.
+  - **M2:** Live `m2.check_m2_emulator` (zero-SRAM-patch `CH-00 → CH-01 → CH-02
+    → CH-03 → CH-04 → CH-05`, localized `CH-01`/`CH-03`/`CH-04` title VRAM,
+    `CH-03` Banner capture / Faction Switch `WYVERN_KEPT=3` / Baldric withdrawal
+    / Suspend-Resume, `CH-04` autonomous Green `AI_B_0C` civilian escape via
+    `AiEscapeAction` / Suspend-Resume → `GRADO_CHAPTER_CH05`) and linked ROM
+    `CpPerform_PerformAction` → `AiEscapeAction` binding.
+  - **M3:** Live `m3.check_m3_emulator` (`CH-06` `CHOICE-RENAIS` → `CH-07` and
+    `CH-08` `CHOICE-SALTROAD` → `CH-09` `16×12`, proving `START`-skip blocking,
+    held-`A` rejection on 3-way & confirm menus, `B`-blocked on 3-way menu,
+    `B`-cancel leaving state unset, visible menu tilemap/framebuffer checks, and
+    fresh-`A` confirmation + `MNC2` transition).
+  - **M4:** Live `m4.check_m4_emulator` (blank-SRAM `CH-00 → CH-01` progression
+    + ROM `gCharacterData` NPC names + all 7 crisis-arc live scenarios: `CH-09`
+    depot recapture & Natasha combat-retirement negative control, `CH-10` Weiss
+    withdrawal / `CHOICE-TRUTH` & all-witnesses-lost collapse control, `CH-11`
+    Prep reload / post-Prep Renais subsidy / Suspend-Resume / grain wagon Rescue
+    + Canto / blocked-Seize control / `CHOICE-RATION` → `CH-12` with `5,000G`
+    persisted, and `CH-12` Saleh+Ewan join / Turn-3 & Turn-6 phantom summons /
+    Knoll combat-retirement control).
   - **M5:** Live `m5.check_m5_emulator` (`CH-13` Baldric Spear B-rank equipability
     with ROM C-rank preserved; `CH-15` dual-choice skip/held-A/B-cancel/confirm &
     `MED=REFUSE` shop close).

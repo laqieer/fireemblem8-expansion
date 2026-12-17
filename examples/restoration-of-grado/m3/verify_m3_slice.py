@@ -649,6 +649,7 @@ def check_m3_emulator(
             or a8["sgradoch08pendingsaltroad+0x00"] != 3
             or ((a8["0x03005255"] >> 4) & 7) != 0
             or f8["gplayst+0x0e"] != 10
+            or f8["gbmmapsize"] != 0x000C0010
             or f8["sgradoch08pendingsaltroad+0x00"] != 0
             or ((f8["0x03005255"] >> 4) & 7) != 4
             or ((f8["0x03005255"] >> 1) & 7) != 2
@@ -682,6 +683,7 @@ def check_m3_emulator(
             "master_seal_item_id": "0x88",
             "convoy_safe": 1,
             "next_chapter": 10,
+            "next_map_size": [16, 12],
         },
     }
 
