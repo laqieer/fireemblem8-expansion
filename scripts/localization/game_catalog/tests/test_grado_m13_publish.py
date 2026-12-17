@@ -6103,6 +6103,9 @@ class GradoM13PublishTests(unittest.TestCase):
             ("ref_image_full_closing", "![Closes #340][evidence]\n\n[evidence]: https://example.org/image.png\n"),
             ("ref_image_collapsed_closing", "![Closes #340][]\n\n[Closes #340]: https://example.org/image.png\n"),
             ("ref_image_shortcut_closing", "[Closes #340]: https://example.org/image.png\n\n![Closes #340]\n"),
+            ("ref_image_bq_def_closing", "![Closes #340][log]\n\n> [log]: https://example.org/a.png\n"),
+            ("ref_image_list_def_closing", "![Closes #340][log]\n\n- [log]: https://example.org/a.png\n"),
+            ("ref_image_nested_list_bq_def_closing", "![Closes #340][log]\n\n- > [log]: https://example.org/a.png\n"),
             ("ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only.\n"),
             ("ordered_2_nested_in_code_span", "1. Example `quoted\n   2. Closes #340\n   end` only.\n"),
             ("ordered_2_nested_in_ul_code_span", "- Example `quoted\n  2. Closes #340\n  end` only.\n"),
@@ -6168,6 +6171,7 @@ class GradoM13PublishTests(unittest.TestCase):
             ("nested_bullet_list", "- Delivery summary\n    - Closes #340.\n"),
             ("indented_4_spaces_open_paragraph", "Example:\n    Closes #340\n"),
             ("ordered_1_interrupts_code_span", "Example `quoted\n1. Closes #340\nend` only.\n"),
+            ("ref_image_fenced_def_not_resolved", "![Closes #340][log]\n\n> ```\n> [log]: https://example.org/a.png\n> ```\n"),
         ):
             self.assertEqual(
                 self.verifier._select_dependent_issue_pr(
@@ -11045,6 +11049,48 @@ class GradoM13PublishTests(unittest.TestCase):
             res_hist_ed["manual_handoff"]["blockers"],
         )
 
+        # 37h. Review 6391759637 (4962563286): closed cleanup PR #556 with valid activation +
+        # acceptance for commit A (`hist_old_sha`) followed by a malformed renewal activation for
+        # commit B (omitting `requested_judgment`) MUST FAIL CLOSED with
+        # `incomplete_renewal_activation` instead of clearing on commit A's stale acceptance!
+        hist_commit_b = "fedcba0987654321fedcba0987654321fedcba09"
+        pr556_malformed_renewal_b = dict(
+            pr556_act_raw,
+            id=556199,
+            created_at="2026-05-20T11:30:00Z",
+            updated_at="2026-05-20T11:30:00Z",
+            html_url=f"https://github.com/{repo_name}/pull/556#issuecomment-556199",
+            body="\n".join(
+                ln
+                for ln in self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=hist_commit_b,
+                    manual_criteria=["physical_gba_hardware"],
+                    positive_artifact_sha256=good_sha,
+                ).splitlines()
+                if "requested_judgment" not in ln.lower()
+            ),
+        )
+        api_hist_malformed = _HistoryDiscoveryGitHub(
+            timeline_341=[_tl_xref(556, "Closes #341.")],
+            prs={
+                556: {
+                    "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
+                    "body": "Closes #341.", "head": {"sha": hist_commit_b}, "labels": [], "assignees": [],
+                }
+            },
+            pr_issue_comments={556: [pr556_act_raw, pr556_acc_raw, pr556_malformed_renewal_b]},
+            pr_timelines={556: waiting_label_history_events},
+        )
+        obs_hist_mal, res_hist_mal = _eval(api_hist_malformed)
+        self.assertEqual([c["number"] for c in obs_hist_mal["labeled_cleanup_targets"]], [556])
+        self.assertEqual(res_hist_mal["status"], "pending_manual_handoff")
+        self.assertFalse(res_hist_mal["manual_handoff_verified"])
+        self.assertTrue(
+            any("incomplete_renewal_activation" in b and "#556199" in b for b in res_hist_mal["manual_handoff"]["blockers"]),
+            res_hist_mal["manual_handoff"]["blockers"],
+        )
+
     def test_control_38_cross_reference_only_pr_with_waiting_label_does_not_block_m13(self) -> None:
         """PR #555 Review 6389543690 finding 4960828287: a cross-reference-only PR
         (e.g. `Depends on #341`) carrying the repository-wide `waiting-for-manual-testing`
@@ -11757,6 +11803,10 @@ class GradoM13PublishTests(unittest.TestCase):
             ("html_pre_block_between_backticks_no_blank", "Retest notes `\n<pre>\nexample\n</pre>\n" + base_rej + "\nTrailing ` note."),
             ("html_comment_block_between_backticks_no_blank", "Retest notes `\n<!--\nexample\n-->\n" + base_rej + "\nTrailing ` note."),
             ("html_div_block_between_backticks_no_blank", "Retest notes `\n<div>\nexample\n</div>\n" + base_rej + "\nTrailing ` note."),
+            ("inline_image_pre_label_rejection", "![<pre>](https://example.org/a.png)\n\n" + base_rej),
+            ("inline_image_comment_label_rejection", "![<!--](https://example.org/a.png)\n\n" + base_rej),
+            ("ref_image_pre_label_rejection", "![<pre>][a]\n\n[a]: https://example.org/a.png\n\n" + base_rej),
+            ("ref_image_comment_label_rejection", "![<!--][a]\n\n[a]: https://example.org/a.png\n\n" + base_rej),
             ("image_in_link_comment_title", 'See [![alt](https://a.example) log](https://b.example "<!--").\n\n' + base_rej),
             ("balanced_brackets_link_title", 'See [a [b] c](https://example.org "<!--").\n\n' + base_rej),
             ("html_unclosed_tag_rejection", '<a title="unclosed\n' + base_rej),
@@ -11827,6 +11877,9 @@ class GradoM13PublishTests(unittest.TestCase):
             ("md_link_multiline_title", f'See [details](https://example.org "\n{fake_acc_raw}\n").'),
             ("md_link_ref_multiline_title", f'[details]: https://example.org "\n{fake_acc_raw}\n"\n\nSee [details].'),
             ("ref_image_full_handoff", f"![\n{fake_acc_raw}\n][evidence]\n\n[evidence]: https://example.org/image.png"),
+            ("ref_image_bq_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n> [log]: https://example.org/a.png"),
+            ("ref_image_list_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n- [log]: https://example.org/a.png"),
+            ("ref_image_nested_list_bq_def_handoff", f"![\n{fake_acc_raw}\n][log]\n\n- > [log]: https://example.org/a.png"),
             ("ref_image_collapsed_handoff", f"![\n{fake_acc_raw}\n][]\n\n[{fake_acc_raw}]: https://example.org/image.png"),
             ("ref_image_shortcut_handoff", f"[{fake_acc_raw}]: https://example.org/image.png\n\n![\n{fake_acc_raw}\n]"),
             ("ordered_2_in_code_span_handoff", f"Example `quoted\n2. item\n{fake_acc_raw}\nend` only."),

@@ -2049,6 +2049,280 @@ def _advance_open_html_on_line(
     return "", html_mode, html_depth, False, None
 
 
+def _strip_indent_columns(line: str, max_cols: int) -> str:
+    """Remove up to `max_cols` leading indentation columns from `line` (expanding tabs to 4-col stops)."""
+    col = 0
+    idx = 0
+    n = len(line)
+    while idx < n and col < max_cols:
+        ch = line[idx]
+        if ch == " ":
+            col += 1
+            idx += 1
+        elif ch == "\t":
+            tab_stop = 4 - (col % 4)
+            if col + tab_stop <= max_cols:
+                col += tab_stop
+                idx += 1
+            else:
+                rem = (col + tab_stop) - max_cols
+                return (" " * rem) + line[idx + 1 :]
+        else:
+            break
+    return line[idx:]
+
+
+def _collect_document_ref_defs(text: str, _depth: int = 0) -> frozenset[str]:
+    """Collect all CommonMark §4.7 link reference definition labels across top-level paragraphs
+    and nested containers (blockquotes and list items) while excluding fenced code blocks,
+    indented code blocks, and HTML blocks."""
+    if _depth > 32 or "[" not in text or ":" not in text:
+        return frozenset()
+    defs: set[str] = set()
+    lines = text.splitlines()
+    n_lines = len(lines)
+    idx = 0
+    para_lines: list[str] = []
+
+    def _flush_defs() -> None:
+        if not para_lines:
+            return
+        para_text = "\n".join(para_lines)
+        para_lines.clear()
+        pos = 0
+        n_p = len(para_text)
+        while pos < n_p:
+            res = _consume_markdown_link_ref_def(para_text, pos)
+            if res is None:
+                break
+            ref_end, norm_label = res
+            defs.add(norm_label)
+            pos = ref_end
+            if pos < n_p and para_text[pos] == "\n":
+                pos += 1
+
+    while idx < n_lines:
+        raw_line = lines[idx]
+        indent, first_non_ws = _leading_indent_columns(raw_line)
+        rest = raw_line[first_non_ws:]
+        if not rest:
+            _flush_defs()
+            idx += 1
+            continue
+
+        # Indented code block (only when not interrupting an open paragraph).
+        if indent >= 4:
+            if para_lines:
+                para_lines.append(raw_line)
+            idx += 1
+            continue
+
+        # Fenced code block.
+        m_bt = _BT_FENCE_OPEN_RE.match(rest)
+        m_ti = _TILDE_FENCE_OPEN_RE.match(rest) if m_bt is None else None
+        if m_bt is not None or m_ti is not None:
+            _flush_defs()
+            f_ch = "`" if m_bt is not None else "~"
+            f_len = len((m_bt or m_ti).group(1))  # type: ignore[union-attr]
+            idx += 1
+            while idx < n_lines:
+                ci, cf = _leading_indent_columns(lines[idx])
+                cr = lines[idx][cf:]
+                idx += 1
+                if ci <= 3 and cr.startswith(f_ch * f_len) and not cr.lstrip(f_ch).strip(" \t"):
+                    break
+            continue
+
+        # CommonMark §4.6 Type 1 & 2 HTML blocks (`<pre>`, `<script>`, `<style>`, `<textarea>`, `<!--`).
+        if _HTML_BLOCK_T1_T2_START_RE.match(rest) is not None:
+            _flush_defs()
+            _, unclosed = _strip_paragraph_inlines(
+                raw_line, multiline_code_only=True, strip_leading_link_defs=False
+            )
+            idx += 1
+            if unclosed is not None:
+                h_mode, h_depth, h_open, h_quote = unclosed
+                while idx < n_lines and h_mode is not None:
+                    _, h_mode, h_depth, h_open, h_quote = _advance_open_html_on_line(
+                        lines[idx], h_mode, h_depth, h_open, h_quote
+                    )
+                    idx += 1
+            continue
+
+        # Setext underline / ATX heading / thematic break / Type 6 HTML block boundary.
+        if (
+            (para_lines and _SETEXT_UNDERLINE_RE.match(rest) is not None)
+            or _THEMATIC_BREAK_RE.match(rest) is not None
+            or _ATX_HEADING_RE.match(rest) is not None
+        ):
+            _flush_defs()
+            idx += 1
+            continue
+        if para_lines and _HTML_BLOCK_INTERRUPT_RE.match(rest) is not None:
+            _flush_defs()
+
+        # Blockquote container (`>` + lazy continuations): peel `>` and recurse.
+        if rest.startswith(">"):
+            _flush_defs()
+            bq_lines: list[str] = []
+            in_bq_para = False
+            bq_fc: str | None = None
+            bq_fl = 0
+            while idx < n_lines:
+                bi, bf = _leading_indent_columns(lines[idx])
+                br = lines[idx][bf:]
+                if bi <= 3 and br.startswith(">"):
+                    _, inner = _strip_blockquote_prefix(lines[idx][bf:], start_col=bi)
+                    bq_lines.append(inner)
+                    in_bq_para, bq_fc, bq_fl = _advance_blockquote_state(
+                        inner, was_in_para=in_bq_para, bq_fence_char=bq_fc, bq_fence_len=bq_fl
+                    )
+                    idx += 1
+                    continue
+                if in_bq_para and not _line_interrupts_paragraph(bi, br):
+                    bq_lines.append(lines[idx])
+                    idx += 1
+                    continue
+                break
+            defs.update(_collect_document_ref_defs("\n".join(bq_lines), _depth + 1))
+            continue
+
+        # List item container: peel marker + content_col indent and recurse.
+        if _THEMATIC_BREAK_RE.match(rest) is None and (m_lm := _LIST_MARKER_RE.match(rest)) is not None:
+            if not para_lines or _list_marker_can_interrupt_paragraph(rest):
+                _flush_defs()
+                marker = m_lm.group(1)
+                after_idx = first_non_ws + len(marker)
+                after_col = indent + len(marker)
+                next_col, next_idx = _advance_ws_columns(raw_line, after_idx, after_col)
+                spaces_after = next_col - after_col
+                if next_idx >= len(raw_line):
+                    content_col = after_col + 1
+                    item_lines = [""]
+                elif spaces_after >= 5:
+                    content_col = after_col + 1
+                    item_lines = [(" " * (next_col - content_col)) + raw_line[next_idx:]]
+                else:
+                    content_col = next_col
+                    item_lines = [raw_line[next_idx:]]
+                idx += 1
+                while idx < n_lines:
+                    li, lf = _leading_indent_columns(lines[idx])
+                    lr = lines[idx][lf:]
+                    if not lr:
+                        item_lines.append("")
+                        idx += 1
+                        continue
+                    if li >= content_col:
+                        item_lines.append(_strip_indent_columns(lines[idx], content_col))
+                        idx += 1
+                        continue
+                    break
+                defs.update(_collect_document_ref_defs("\n".join(item_lines), _depth + 1))
+                continue
+
+        para_lines.append(raw_line)
+        idx += 1
+
+    _flush_defs()
+    return frozenset(defs)
+
+
+def _match_markdown_image(para: str, start: int, ref_defs: frozenset[str]) -> int | None:
+    """If `para[start:]` begins a valid CommonMark inline or reference image
+    (`![alt](dest [title])`, `![alt][ref]`, `![alt][]`, or `![alt]`), return the index
+    immediately after the image without letting HTML tokens inside the alt label leak
+    HTML-stripping state."""
+    n = len(para)
+    if start + 2 > n or para[start : start + 2] != "![":
+        return None
+    j = start + 2
+    depth = 0
+    while j < n:
+        ch = para[j]
+        if ch == "\\" and j + 1 < n and para[j + 1] in _ASCII_PUNCT:
+            j += 2
+            continue
+        if ch == "`":
+            run_end = j
+            while run_end < n and para[run_end] == "`":
+                run_end += 1
+            tick_len = run_end - j
+            k = run_end
+            close_end = -1
+            while k < n:
+                if para[k] != "`":
+                    k += 1
+                    continue
+                ce = k
+                while ce < n and para[ce] == "`":
+                    ce += 1
+                if ce - k == tick_len:
+                    close_end = ce
+                    break
+                k = ce
+            j = close_end if close_end != -1 else run_end
+            continue
+        if ch == "<":
+            m_auto = _AUTOLINK_RE.match(para, j)
+            if m_auto is not None:
+                j = m_auto.end()
+                continue
+            if para.startswith("<!--", j):
+                if para.startswith("<!-->", j):
+                    j += 5
+                    continue
+                if para.startswith("<!--->", j):
+                    j += 6
+                    continue
+                cend = para.find("-->", j + 4)
+                if cend != -1:
+                    j = cend + 3
+                    continue
+                j += 1
+                continue
+            end_tag = _match_cm_html_open_tag(para, j)
+            if end_tag is not None:
+                j = end_tag
+                continue
+            end_cls = _match_cm_html_close_tag(para, j)
+            if end_cls is not None:
+                j = end_cls
+                continue
+            j += 1
+            continue
+        if ch == "[":
+            depth += 1
+            j += 1
+            continue
+        if ch == "]":
+            if depth > 0:
+                depth -= 1
+                j += 1
+                continue
+            # Found the matching `]` closing `![` at index `j`.
+            if j + 1 < n and para[j + 1] == "(":
+                return _consume_markdown_link_parens(para, j + 1, allow_newlines=True)
+            if ref_defs:
+                if j + 1 < n and para[j + 1] == "[":
+                    ref_br = _consume_ref_label_brackets(para, j + 1)
+                    if ref_br is not None:
+                        ref_end, ref_key = ref_br
+                        if ref_key == "":
+                            norm_lbl = _normalize_link_label(para[start + 2 : j])
+                            if norm_lbl and norm_lbl in ref_defs:
+                                return ref_end
+                        elif ref_key in ref_defs:
+                            return ref_end
+                else:
+                    norm_lbl = _normalize_link_label(para[start + 2 : j])
+                    if norm_lbl and norm_lbl in ref_defs:
+                        return j + 1
+            return None
+        j += 1
+    return None
+
+
 def _strip_paragraph_inlines(
     para: str,
     *,
@@ -2061,15 +2335,17 @@ def _strip_paragraph_inlines(
     - Strips leading CommonMark §4.7 link reference definitions (`[label]: dest [title]`).
     - Strips backtick code spans (all lengths; preserving single-line spans when
       `multiline_code_only=True` and replacing multiline spans with `\\x00`-marked lines).
+    - Strips inline and reference images (`![alt](dest)`, `![alt][ref]`, `![alt][]`, `![alt]`)
+      atomically so HTML tokens inside image alt text never leak HTML-stripping state and
+      image alt attributes never count as prose evidence.
     - Strips HTML comments (`<!-- ... -->`, including short `<!-->` / `<!--->`) and HTML
       code/raw-text blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`), returning
       any unclosed multi-paragraph HTML state so the block scanner skips across blank lines.
     - Strips ordinary CommonMark §6.6 HTML open/close tags AND their attributes from the
       evidence stream while preserving their parser-state shielding.
-    - Recognizes inline and reference links/images (`[label](dest [title])`, `![alt](dest)`,
-      `[label][ref]`, `![alt][ref]`, `[label][]`, `![alt][]`, `[label]`, `![alt]`) ONLY after
-      a valid matched opening bracket (respecting escapes, code spans, HTML tags, and
-      no-nested-links rules), excluding link destinations/titles and image alt attributes."""
+    - Recognizes inline and reference links (`[label](dest [title])`, `[label][ref]`,
+      `[label][]`, `[label]`) ONLY after a valid matched opening bracket (respecting escapes,
+      code spans, HTML tags, and no-nested-links rules), excluding destinations/titles."""
     n = len(para)
     out: list[str] = []
     i = 0
@@ -2088,7 +2364,7 @@ def _strip_paragraph_inlines(
                 out.append("\n")
                 i += 1
 
-    # Stack of active bracket openers: [out_index, "link"|"img", active, label_raw_start].
+    # Stack of active link bracket openers: [out_index, "link", active, label_raw_start].
     open_brackets: list[list[Any]] = []
 
     def _placeholder(span: str) -> str:
@@ -2216,7 +2492,11 @@ def _strip_paragraph_inlines(
             continue
 
         if ch == "!" and i + 1 < n and para[i + 1] == "[":
-            open_brackets.append([len(out), "img", True, i + 2])
+            img_end = _match_markdown_image(para, i, ref_defs)
+            if img_end is not None:
+                out.append(_placeholder(para[i:img_end]))
+                i = img_end
+                continue
             out.append("![")
             i += 2
             continue
@@ -2240,31 +2520,22 @@ def _strip_paragraph_inlines(
                             if ref_br is not None:
                                 ref_end, ref_key = ref_br
                                 if ref_key == "":
-                                    # Collapsed reference: `[label][]` / `![alt][]`.
                                     norm_lbl = _normalize_link_label(para[entry[3] : i])
                                     if norm_lbl and norm_lbl in ref_defs:
                                         matched_end = ref_end
                                 elif ref_key in ref_defs:
-                                    # Full reference: `[label][ref]` / `![alt][ref]`.
                                     matched_end = ref_end
                         else:
-                            # Shortcut reference: `[label]` / `![alt]`.
                             norm_lbl = _normalize_link_label(para[entry[3] : i])
                             if norm_lbl and norm_lbl in ref_defs:
                                 matched_end = i + 1
                 if matched_end is not None:
-                    if entry[1] == "link":
-                        for earlier in open_brackets:
-                            if earlier[1] == "link":
-                                earlier[2] = False
-                        out[entry[0]] = ""
-                        nl_tail = para[i:matched_end].count("\n")
-                        if nl_tail:
-                            out.append("\n" * nl_tail)
-                    else:
-                        # Images (inline or reference) produce alt attributes, not prose text.
-                        nl_img = "".join(out[entry[0] :]).count("\n") + para[i:matched_end].count("\n")
-                        out[entry[0] :] = ["\n" * nl_img if nl_img else " "]
+                    for earlier in open_brackets:
+                        earlier[2] = False
+                    out[entry[0]] = ""
+                    nl_tail = para[i:matched_end].count("\n")
+                    if nl_tail:
+                        out.append("\n" * nl_tail)
                     i = matched_end
                     continue
             out.append("]")
@@ -2288,8 +2559,8 @@ def _scan_markdown_outside_quotes_and_fences(
 
     Returns `(events, top_level_fenced_blocks)` where events are `('line', cleaned_line)`,
     `('blank', '')`, `('block_sep', '')`, or `('skipped', '')`."""
-    raw_blocks: list[tuple[str, str]] = []
-    ref_defs: set[str] = set()
+    frozen_refs = _collect_document_ref_defs(text)
+    events: list[tuple[str, str]] = []
     fenced_blocks: list[tuple[str, str]] = []
     fence_char: str | None = None
     fence_len = 0
@@ -2310,48 +2581,37 @@ def _scan_markdown_outside_quotes_and_fences(
     in_list_para = False
     para_lines: list[str] = []
 
-    def _collect_leading_ref_defs(para_text: str) -> None:
-        pos = 0
-        n_p = len(para_text)
-        while pos < n_p:
-            res = _consume_markdown_link_ref_def(para_text, pos)
-            if res is None:
-                break
-            ref_end, norm_label = res
-            ref_defs.add(norm_label)
-            pos = ref_end
-            if pos < n_p and para_text[pos] == "\n":
-                pos += 1
-
     def _flush_para(*, emit_sep: bool = False) -> None:
         nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
         if not para_lines:
             if emit_sep:
-                raw_blocks.append(("block_sep", ""))
+                events.append(("block_sep", ""))
             return
         para_text = "\n".join(para_lines)
         para_lines.clear()
-        _collect_leading_ref_defs(para_text)
-        _, unclosed = _strip_paragraph_inlines(
+        cleaned, unclosed = _strip_paragraph_inlines(
             para_text,
             multiline_code_only=multiline_code_only,
             strip_leading_link_defs=True,
+            ref_defs=frozen_refs,
         )
-        raw_blocks.append(("para", para_text))
+        for ln in cleaned.split("\n"):
+            events.append(("skipped", "") if not ln.strip() else ("line", ln))
         if unclosed is not None:
             html_mode, html_depth, html_open_tag, html_attr_quote = unclosed
         if emit_sep:
-            raw_blocks.append(("block_sep", ""))
+            events.append(("block_sep", ""))
 
     def _emit_leaf(raw_line: str) -> None:
         nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
-        _, unclosed = _strip_paragraph_inlines(
+        cleaned, unclosed = _strip_paragraph_inlines(
             raw_line,
             multiline_code_only=multiline_code_only,
             strip_leading_link_defs=False,
+            ref_defs=frozen_refs,
         )
-        raw_blocks.append(("leaf", raw_line))
-        raw_blocks.append(("block_sep", ""))
+        events.append(("skipped", "") if not cleaned.strip() else ("line", cleaned))
+        events.append(("block_sep", ""))
         if unclosed is not None:
             html_mode, html_depth, html_open_tag, html_attr_quote = unclosed
 
@@ -2364,7 +2624,7 @@ def _scan_markdown_outside_quotes_and_fences(
             )
             if html_mode is not None or not tail.strip():
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
             raw_line = tail.lstrip(" \t")
 
@@ -2397,7 +2657,7 @@ def _scan_markdown_outside_quotes_and_fences(
             in_list_para = False
             while list_indents and not list_indents[-1][1]:
                 list_indents.pop()
-            raw_blocks.append(("blank", ""))
+            events.append(("blank", ""))
             continue
 
         cand_depth = len(list_indents)
@@ -2415,7 +2675,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     )
                 )
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 raw_line = tail.lstrip(" \t")
@@ -2434,13 +2694,13 @@ def _scan_markdown_outside_quotes_and_fences(
                     bq_fence_char=(None if exited_inner_list else bq_fence_char),
                     bq_fence_len=(0 if exited_inner_list else bq_fence_len),
                 )
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
 
         bq_fence_char, bq_fence_len = None, 0
         if in_blockquote_para:
             if not _line_interrupts_paragraph(eff_rel_indent, rest):
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
             in_blockquote_para = False
 
@@ -2465,7 +2725,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     )
                 )
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 raw_line = tail.lstrip(" \t")
@@ -2492,7 +2752,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 list_indents[-1] = (list_indents[-1][0], True)
             in_list_para = False
             if strip_indented_code:
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
             para_lines.append(raw_line)
             continue
@@ -2507,13 +2767,13 @@ def _scan_markdown_outside_quotes_and_fences(
                         raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
                     )
                 )
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 raw_line = tail.lstrip(" \t")
                 para_lines.append(raw_line)
                 continue
-            raw_blocks.append(("skipped", ""))
+            events.append(("skipped", ""))
             continue
 
         # CommonMark §4.6 HTML blocks (Types 1 & 2: `<pre>`, `<script>`, `<style>`,
@@ -2529,7 +2789,7 @@ def _scan_markdown_outside_quotes_and_fences(
                         )
                     )
                     in_list_para = False
-                    raw_blocks.append(("skipped", ""))
+                    events.append(("skipped", ""))
                     if html_mode is not None or not tail.strip():
                         continue
                     para_lines.append(tail.lstrip(" \t"))
@@ -2549,7 +2809,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     )
                 )
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 para_lines.append(tail.lstrip(" \t"))
@@ -2575,7 +2835,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     )
                 )
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 raw_line = tail.lstrip(" \t")
@@ -2618,7 +2878,7 @@ def _scan_markdown_outside_quotes_and_fences(
         if consumed_list_marker and rel_indent >= 4:
             in_list_para = False
             if strip_indented_code:
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
             para_lines.append(raw_line)
             continue
@@ -2629,7 +2889,7 @@ def _scan_markdown_outside_quotes_and_fences(
             in_blockquote_para, bq_fence_char, bq_fence_len = _advance_blockquote_state(
                 inner, was_in_para=False, bq_fence_char=None, bq_fence_len=0
             )
-            raw_blocks.append(("skipped", ""))
+            events.append(("skipped", ""))
             continue
 
         if rel_indent <= 3 and cur_rest:
@@ -2644,7 +2904,7 @@ def _scan_markdown_outside_quotes_and_fences(
                         )
                     )
                     in_list_para = False
-                    raw_blocks.append(("skipped", ""))
+                    events.append(("skipped", ""))
                     if html_mode is not None or not tail.strip():
                         continue
                     para_lines.append(tail.lstrip(" \t"))
@@ -2664,7 +2924,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 fence_max_close_indent = base_col + 3
                 fence_top_level = is_top_level
                 fence_lines = []
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 continue
 
         is_leaf_block = bool(
@@ -2684,7 +2944,7 @@ def _scan_markdown_outside_quotes_and_fences(
                     )
                 )
                 in_list_para = False
-                raw_blocks.append(("skipped", ""))
+                events.append(("skipped", ""))
                 if html_mode is not None or not tail.strip():
                     continue
                 para_lines.append(tail.lstrip(" \t"))
@@ -2705,31 +2965,6 @@ def _scan_markdown_outside_quotes_and_fences(
             para_lines.append(raw_line)
 
     _flush_para()
-
-    # Phase 2: run single-pass inline stripping with complete document-wide link reference definitions.
-    frozen_refs = frozenset(ref_defs)
-    events: list[tuple[str, str]] = []
-    for blk_kind, blk_text in raw_blocks:
-        if blk_kind == "para":
-            cleaned, _ = _strip_paragraph_inlines(
-                blk_text,
-                multiline_code_only=multiline_code_only,
-                strip_leading_link_defs=True,
-                ref_defs=frozen_refs,
-            )
-            for ln in cleaned.split("\n"):
-                events.append(("skipped", "") if not ln.strip() else ("line", ln))
-        elif blk_kind == "leaf":
-            cleaned, _ = _strip_paragraph_inlines(
-                blk_text,
-                multiline_code_only=multiline_code_only,
-                strip_leading_link_defs=False,
-                ref_defs=frozen_refs,
-            )
-            events.append(("skipped", "") if not cleaned.strip() else ("line", cleaned))
-        else:
-            events.append((blk_kind, blk_text))
-
     return events, fenced_blocks
 
 
@@ -3888,7 +4123,7 @@ def _reconcile_handoff_target(
         # against its OWN latest activation's (case_id, commit) per workflow-governance.md:3065-3069
         # (falling back to (expected_case_id, master_commit) only when zero activations exist).
         hist_valid_acts: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any], str, str, frozenset[str] | None]] = []
-        hist_malformed_acts: list[str] = []
+        hist_malformed_acts: list[tuple[tuple[datetime, int, bool] | None, str, int, str, str, list[str]]] = []
         if _is_strict_int(t_num) and t_num > 0:
             for (ckind, cid), item in by_ident.items():
                 cf, _ = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
@@ -3907,7 +4142,7 @@ def _reconcile_handoff_target(
                 elif is_act:
                     if ak is None:
                         tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at/updated_at")
-                    hist_malformed_acts.append(f"comment #{cid}: " + "; ".join(act_reasons[:3]))
+                    hist_malformed_acts.append((ak, ckind, cid, cand_case_id, cand_commit, list(act_reasons)))
 
         hist_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
         if hist_valid_acts:
@@ -3921,16 +4156,25 @@ def _reconcile_handoff_target(
                     f"same-second latest activations at {max_act_ts.isoformat()}: "
                     f"{ambiguous_desc}; fresh unambiguous activation required"
                 )
-            _, _, _, _, bind_case_id, bind_commit, _ = hist_valid_acts[-1]
+            latest_ak, latest_ckind, latest_cid, _, bind_case_id, bind_commit, _ = hist_valid_acts[-1]
+            for mak, mkind, mcid, mcase, mcommit, mreasons in hist_malformed_acts:
+                if mak is not None and not _comment_strictly_after(latest_ak, latest_ckind, mak, mkind):
+                    m_ctx = f"({mcase!r}, {mcommit!r})" if (mcase or mcommit) else "(incomplete identity)"
+                    tl_blockers.append(
+                        f"incomplete_renewal_activation: {role} {t_label}: malformed activation comment #{mcid} "
+                        f"{m_ctx} post-dates or ties latest valid activation #{latest_cid} "
+                        f"({'; '.join(mreasons[:3])}); hold retained"
+                    )
             latest_identity_acts = [r for r in hist_valid_acts if r[4] == bind_case_id and r[5] == bind_commit]
             activated_hist_criteria = sorted({c for r in latest_identity_acts if r[6] is not None for c in r[6]})
             has_unscoped_hist_act = any(r[6] is None for r in latest_identity_acts)
             require_declared_criteria = bool(activated_hist_criteria) and not has_unscoped_hist_act
         else:
             if hist_malformed_acts:
+                malformed_desc = [f"comment #{mcid}: " + "; ".join(mreasons[:3]) for _, _, mcid, _, _, mreasons in hist_malformed_acts[:3]]
                 tl_blockers.append(
                     f"{role} {t_label}: malformed activation comment(s) without valid activation: "
-                    + "; ".join(hist_malformed_acts[:3])
+                    + "; ".join(malformed_desc)
                 )
             bind_case_id = expected_case_id
             bind_commit = master_commit
