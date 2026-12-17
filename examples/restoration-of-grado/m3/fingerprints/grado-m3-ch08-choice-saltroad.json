@@ -489,7 +489,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x0018001c"
+          "value": "0x000c0010"
         },
         {
           "address": "gPlaySt+0x08",
@@ -537,7 +537,7 @@
           "value": "0x80"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:82a5451b0a8ced65"
+      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a"
     }
   ],
   "format_version": 2,

@@ -858,6 +858,10 @@ def check_m4_emulator(
             raise M4VerificationError(f"missing CH-00 clear input template: {m1_ch00_clear}")
         raw_scen = json.loads(m1_ch00_clear.read_text(encoding="utf-8"))
         intro_cp = next(c for c in raw_scen["checkpoints"] if "intro" in c["name"])
+        active_cp = next(
+            (c for c in raw_scen["checkpoints"] if c["name"] == "ch01_reva_recruited"),
+            raw_scen["checkpoints"][-1],
+        )
         final_cp = raw_scen["checkpoints"][-1]
         m4_scen_doc = dict(raw_scen)
         m4_scen_doc["name"] = "grado-m4-live-boot-progression"
@@ -876,7 +880,7 @@ def check_m4_emulator(
             },
             {
                 "name": "ch01_active_and_m4_rom_tables",
-                "frame": final_cp["frame"],
+                "frame": active_cp["frame"],
                 "framebuffer": True,
                 "probes": [
                     {"address": "gPlaySt+0x0E", "size": 1},
@@ -892,6 +896,15 @@ def check_m4_emulator(
                 ],
             },
         ]
+        if final_cp["frame"] > active_cp["frame"]:
+            m4_scen_doc["checkpoints"].append(
+                {
+                    "name": "ch02_prep_sram_stamped",
+                    "frame": final_cp["frame"],
+                    "framebuffer": False,
+                    "probes": [{"address": "gPlaySt+0x0E", "size": 1}],
+                }
+            )
         scen_path = td / "m4_live.json"
         scen_path.write_text(json.dumps(m4_scen_doc), encoding="utf-8")
         scen = gba_playtest.load_scenario(scen_path, symbol_resolver=resolver)
@@ -1465,7 +1478,7 @@ def check_m4_emulator(
             sram_st = _decode_sram_game0(ch11_cleared_sav.read_bytes(), label)
             if (
                 sram_st["chapter_index"] != 13
-                or sram_st["gold"] != 3000
+                or sram_st["gold"] != 5000
                 or sram_st["perm"](213) != 1
                 or sram_st["perm"](274) != 1
                 or sram_st["onehot"](151, 3) != 2

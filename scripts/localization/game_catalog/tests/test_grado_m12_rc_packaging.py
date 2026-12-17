@@ -339,6 +339,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         # Retained artifact-dependent milestone regressions executed directly against roundtripped RC ROM
         retained = res["executed_retained_regressions"]
         self.assertEqual(set(retained.keys()), set(self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS))
+        self.assertEqual(len(retained), 11)
         for key in self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS:
             row = retained[key]
             self.assertTrue(row["passed"], key)
@@ -346,6 +347,60 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertGreaterEqual(row["elapsed_seconds"], 0.0, key)
             self.assertTrue(row["function"], key)
             self.assertTrue(row["assertions"], key)
+
+        m1_row = retained["m1_ch00_ch02_progression_prep_choices_retire_suspend_seize"]
+        self.assertIn("check_ch02_emulator", m1_row["function"])
+        m1_asserts = m1_row["assertions"]
+        self.assertEqual(m1_asserts["ch00_clear_to_ch02_prep_gold"], 2000)
+        self.assertEqual(m1_asserts["prep_reload_gold"], 2000)
+        self.assertTrue(m1_asserts["title_vram_matches_intro_and_savemenu"])
+        self.assertEqual(m1_asserts["choice_branches_verified"], ["central", "council", "local"])
+        self.assertEqual(m1_asserts["choice_branch_count"], 3)
+        self.assertEqual(m1_asserts["retire_suspend_resume"], {"turn": 4, "legitimacy": 1, "natasha_retired": 1})
+        self.assertEqual(m1_asserts["seize_ending_next_chapter"], 3)
+
+        m2_row = retained["m2_ch01_ch04_titles_banner_escape_and_provider_binding"]
+        self.assertIn("check_m2_emulator", m2_row["function"])
+        m2_asserts = m2_row["assertions"]
+        self.assertEqual(m2_asserts["ch01"]["map_size"], [17, 12])
+        self.assertEqual(m2_asserts["ch03"]["wyvern_kept"], 3)
+        self.assertEqual(m2_asserts["ch03"]["baldric_gone"], 1)
+        self.assertTrue(m2_asserts["ch03"]["suspend_resume_verified"])
+        self.assertEqual(m2_asserts["ch04"]["green_ai_civ01_evacuated"], 1)
+        self.assertTrue(m2_asserts["ch04"]["suspend_resume_verified"])
+        self.assertEqual(m2_asserts["ch04"]["next_chapter_index"], 5)
+
+        m3_row = retained["m3_ch06_ch08_skip_held_a_cancel_and_choices"]
+        self.assertIn("check_m3_emulator", m3_row["function"])
+        m3_asserts = m3_row["assertions"]
+        self.assertEqual(m3_asserts["choice_chapters_verified"], 2)
+        self.assertTrue(m3_asserts["ch06_renais"]["held_a_start_blocked"])
+        self.assertTrue(m3_asserts["ch06_renais"]["b_blocked_on_3way"])
+        self.assertTrue(m3_asserts["ch06_renais"]["confirm_held_a_blocked"])
+        self.assertTrue(m3_asserts["ch06_renais"]["b_cancel_left_unset"])
+        self.assertEqual(m3_asserts["ch06_renais"]["confirmed_onehot"], 2)
+        self.assertEqual(m3_asserts["ch06_renais"]["next_chapter"], 8)
+        self.assertTrue(m3_asserts["ch08_saltroad"]["held_a_start_blocked"])
+        self.assertTrue(m3_asserts["ch08_saltroad"]["b_blocked_on_3way"])
+        self.assertTrue(m3_asserts["ch08_saltroad"]["confirm_held_a_blocked"])
+        self.assertTrue(m3_asserts["ch08_saltroad"]["b_cancel_left_unset"])
+        self.assertEqual(m3_asserts["ch08_saltroad"]["confirmed_onehot"], 4)
+        self.assertEqual(m3_asserts["ch08_saltroad"]["next_chapter"], 10)
+        self.assertEqual(m3_asserts["ch08_saltroad"]["next_map_size"], [16, 12])
+
+        m4_row = retained["m4_ch09_ch12_medical_truth_ration_and_summons"]
+        self.assertIn("check_m4_emulator", m4_row["function"])
+        m4_asserts = m4_row["assertions"]
+        self.assertEqual(m4_asserts["m4_live_scenario_count"], 7)
+        self.assertEqual(
+            set(m4_asserts["m4_live_scenarios_verified"]),
+            set(self.verifier.EXPECTED_M4_LIVE_SCENARIOS),
+        )
+        self.assertTrue(m4_asserts["ch11_seize_blocked_before_delivery"])
+        self.assertEqual(m4_asserts["ch11_choice_ration_cancel_then_confirm"], "FRONTIER")
+        self.assertEqual(m4_asserts["ch11_persisted_gold"], 5000)
+        self.assertEqual(m4_asserts["ch12_denial_cores_sealed"], 4)
+        self.assertEqual(m4_asserts["ch12_denial_cores_knoll_retired"], 3)
 
         m6_asserts = retained["m6_ch17_ch18_suspend_choice_chfinal_credits"]["assertions"]
         self.assertTrue(m6_asserts["ch18_target_suspend_resume_preserved"])
@@ -581,6 +636,52 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             }
 
         def _make_retained(sha: str, *, passed: bool = True, drop_key: str | None = None) -> dict[str, object]:
+            concrete_assertions: dict[str, dict[str, object]] = {
+                "m1_ch00_ch02_progression_prep_choices_retire_suspend_seize": {
+                    "ch00_clear_to_ch02_prep_gold": 2000,
+                    "prep_reload_gold": 2000,
+                    "title_vram_matches_intro_and_savemenu": True,
+                    "choice_branches_verified": ["central", "council", "local"],
+                    "choice_branch_count": 3,
+                    "retire_suspend_resume": {"turn": 4, "legitimacy": 1, "natasha_retired": 1},
+                    "seize_ending_next_chapter": 3,
+                    "sallycursor_provider_binding": {"container": "gProcScr_SALLYCURSOR"},
+                },
+                "m2_ch01_ch04_titles_banner_escape_and_provider_binding": {
+                    "ch01": {"map_size": [17, 12]},
+                    "ch03": {"wyvern_kept": 3, "baldric_gone": 1, "suspend_resume_verified": True},
+                    "ch04": {"green_ai_civ01_evacuated": 1, "suspend_resume_verified": True, "next_chapter_index": 5},
+                    "cp_perform_provider_binding": {"container": "CpPerform_PerformAction"},
+                },
+                "m3_ch06_ch08_skip_held_a_cancel_and_choices": {
+                    "choice_chapters_verified": 2,
+                    "ch06_renais": {
+                        "held_a_start_blocked": True,
+                        "b_blocked_on_3way": True,
+                        "confirm_held_a_blocked": True,
+                        "b_cancel_left_unset": True,
+                        "confirmed_onehot": 2,
+                        "next_chapter": 8,
+                    },
+                    "ch08_saltroad": {
+                        "held_a_start_blocked": True,
+                        "b_blocked_on_3way": True,
+                        "confirm_held_a_blocked": True,
+                        "b_cancel_left_unset": True,
+                        "confirmed_onehot": 4,
+                        "next_chapter": 10,
+                    },
+                },
+                "m4_ch09_ch12_medical_truth_ration_and_summons": {
+                    "m4_live_scenarios_verified": list(self.verifier.EXPECTED_M4_LIVE_SCENARIOS),
+                    "m4_live_scenario_count": len(self.verifier.EXPECTED_M4_LIVE_SCENARIOS),
+                    "ch11_seize_blocked_before_delivery": True,
+                    "ch11_choice_ration_cancel_then_confirm": "FRONTIER",
+                    "ch11_persisted_gold": 5000,
+                    "ch12_denial_cores_sealed": 4,
+                    "ch12_denial_cores_knoll_retired": 3,
+                },
+            }
             out: dict[str, object] = {}
             for k in self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS:
                 if k == drop_key:
@@ -591,7 +692,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                     "patched_rom_sha256": sha,
                     "passed": passed,
                     "elapsed_seconds": 1.25,
-                    "assertions": {"ok": True},
+                    "assertions": concrete_assertions.get(k, {"ok": True}),
                 }
             return out
 
@@ -630,7 +731,8 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             len(self.verifier.REQUIRED_RETAINED_REGRESSION_KEYS),
         )
 
-        # Retained regressions missing, dropping M6, failing, or bound to stale SHA MUST fail closed!
+        # Retained regressions missing, dropping M1/M3/M4/M6, incomplete M1/M3/M4 sub-scenarios,
+        # failing, or bound to stale SHA MUST fail closed!
         with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing executed_retained_regressions"):
             self.verifier.verify_m12_cross_check_rom_hashes(
                 repro,
@@ -642,10 +744,32 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                     "test_perf": _make_test_perf(repro_sha),
                 },
             )
-        with self.assertRaisesRegex(
-            self.verifier.M12VerificationError,
+        for missing_key in (
+            "m1_ch00_ch02_progression_prep_choices_retire_suspend_seize",
+            "m2_ch01_ch04_titles_banner_escape_and_provider_binding",
+            "m3_ch06_ch08_skip_held_a_cancel_and_choices",
+            "m4_ch09_ch12_medical_truth_ration_and_summons",
             "m6_ch17_ch18_suspend_choice_chfinal_credits",
         ):
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, missing_key):
+                self.verifier.verify_m12_cross_check_rom_hashes(
+                    repro,
+                    packaging_ok,
+                    capacity_ok,
+                    {
+                        "status": "ok",
+                        "patched_rom_sha256": repro_sha,
+                        "test_perf": _make_test_perf(repro_sha),
+                        "executed_retained_regressions": _make_retained(repro_sha, drop_key=missing_key),
+                    },
+                )
+        # Partial M1 (missing choices/retire/seize) or partial M3/M4 assertions MUST fail closed!
+        partial_m1 = _make_retained(repro_sha)
+        partial_m1["m1_ch00_ch02_progression_prep_choices_retire_suspend_seize"]["assertions"] = {
+            "ch00_clear_to_ch02_prep_gold": 2000,
+            "prep_reload_gold": 2000,
+        }
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "check_ch02_emulator"):
             self.verifier.verify_m12_cross_check_rom_hashes(
                 repro,
                 packaging_ok,
@@ -654,9 +778,54 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                     "status": "ok",
                     "patched_rom_sha256": repro_sha,
                     "test_perf": _make_test_perf(repro_sha),
-                    "executed_retained_regressions": _make_retained(
-                        repro_sha, drop_key="m6_ch17_ch18_suspend_choice_chfinal_credits"
-                    ),
+                    "executed_retained_regressions": partial_m1,
+                },
+            )
+        partial_m2 = _make_retained(repro_sha)
+        partial_m2["m2_ch01_ch04_titles_banner_escape_and_provider_binding"]["assertions"] = {
+            "cp_perform_provider_binding": {"container": "CpPerform_PerformAction"},
+        }
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "check_m2_emulator"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": partial_m2,
+                },
+            )
+        partial_m3 = _make_retained(repro_sha)
+        partial_m3["m3_ch06_ch08_skip_held_a_cancel_and_choices"]["assertions"] = {"choice_chapters_verified": 1}
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "check_m3_emulator"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": partial_m3,
+                },
+            )
+        partial_m4 = _make_retained(repro_sha)
+        partial_m4["m4_ch09_ch12_medical_truth_ration_and_summons"]["assertions"] = {
+            "m4_live_scenarios_verified": ["CH09"],
+            "m4_live_scenario_count": 1,
+        }
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "check_m4_emulator"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha),
+                    "executed_retained_regressions": partial_m4,
                 },
             )
         with self.assertRaisesRegex(self.verifier.M12VerificationError, r"passed=False"):
@@ -790,8 +959,13 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         ):
             pending_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
             self.assertFalse(pending_out["rc_qualified"])
+            self.assertFalse(pending_out["automated_rc_checks_passed"])
+            self.assertFalse(pending_out["manual_criteria_verified"])
             self.assertEqual(pending_out["status"], "pending_real_fe8u_base")
-            self.assertEqual(pending_out["hold_reasons"], ["missing_clean_fe8u_base_rom"])
+            self.assertEqual(
+                pending_out["hold_reasons"],
+                ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"],
+            )
             self.assertEqual(
                 pending_out["release_qualification_status"],
                 self.verifier.RC_PENDING_REAL_BASE_STATUS,
@@ -806,6 +980,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertEqual(rc_pending, 2)
             cli_pending = json.loads(buf.getvalue())
             self.assertFalse(cli_pending["rc_qualified"])
+            self.assertFalse(cli_pending["automated_rc_checks_passed"])
             self.assertEqual(cli_pending["status"], "pending_real_fe8u_base")
 
         # Real FE8U tested=True with non-ok status MUST still block RC qualification!
@@ -829,10 +1004,17 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         ):
             not_ok_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
             self.assertFalse(not_ok_out["rc_qualified"])
+            self.assertFalse(not_ok_out["automated_rc_checks_passed"])
             self.assertEqual(not_ok_out["status"], "pending_real_fe8u_base")
-            self.assertEqual(not_ok_out["hold_reasons"], ["real_fe8u_base_roundtrip_not_ok"])
+            self.assertEqual(
+                not_ok_out["hold_reasons"],
+                ["real_fe8u_base_roundtrip_not_ok", "open_manual_hardware_and_av_ux_criteria"],
+            )
 
-        # Only tested=True AND status=="ok" qualifies RC!
+        # Even with tested=True AND status=="ok" on a real FE8U base ROM,
+        # automated_rc_checks_passed becomes True while rc_qualified stays False
+        # with pending_manual_hardware_av_ux hold (and CLI exit 2) until accepted
+        # owner-recorded hardware/AV/UX evidence exists for the exact artifact!
         packaging_real_ok = {
             "status": "ok",
             "synthetic_base_package": {"target_rom_sha256": repro_sha, "roundtrip_byte_exact": True},
@@ -853,22 +1035,34 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
         ):
             qual_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
-            self.assertTrue(qual_out["rc_qualified"])
-            self.assertEqual(qual_out["status"], "rc_qualified")
-            self.assertEqual(qual_out["hold_reasons"], [])
+            self.assertTrue(qual_out["automated_rc_checks_passed"])
+            self.assertFalse(qual_out["manual_criteria_verified"])
+            self.assertFalse(qual_out["rc_qualified"])
+            self.assertEqual(qual_out["status"], "pending_manual_hardware_av_ux")
+            self.assertEqual(qual_out["hold_reasons"], ["open_manual_hardware_and_av_ux_criteria"])
             self.assertEqual(
                 qual_out["release_qualification_status"],
                 self.verifier.RC_RELEASE_QUALIFICATION_STATUS,
             )
             self.assertTrue(qual_out["synthetic_ci_control"]["passed"])
 
-            buf_ok = io.StringIO()
-            with contextlib.redirect_stdout(buf_ok):
-                rc_ok = self.verifier.main(["check-all", "--two-fresh-roots"])
-            self.assertEqual(rc_ok, 0)
-            cli_ok = json.loads(buf_ok.getvalue())
-            self.assertTrue(cli_ok["rc_qualified"])
-            self.assertEqual(cli_ok["status"], "rc_qualified")
+            buf_hold = io.StringIO()
+            with contextlib.redirect_stdout(buf_hold):
+                rc_hold = self.verifier.main(["check-all", "--two-fresh-roots"])
+            self.assertEqual(rc_hold, 2)
+            cli_hold = json.loads(buf_hold.getvalue())
+            self.assertTrue(cli_hold["automated_rc_checks_passed"])
+            self.assertFalse(cli_hold["rc_qualified"])
+            self.assertEqual(cli_hold["status"], "pending_manual_hardware_av_ux")
+
+            buf_allow = io.StringIO()
+            with contextlib.redirect_stdout(buf_allow):
+                rc_allow = self.verifier.main(["check-all", "--two-fresh-roots", "--allow-pending-holds"])
+            self.assertEqual(rc_allow, 0)
+            cli_allow = json.loads(buf_allow.getvalue())
+            self.assertTrue(cli_allow["automated_rc_checks_passed"])
+            self.assertFalse(cli_allow["rc_qualified"])
+            self.assertEqual(cli_allow["status"], "pending_manual_hardware_av_ux")
 
     def test_m12_rejects_debug_and_wrong_fingerprint_rom_copied_into_manifest(self) -> None:
         head_commit = self.verifier._git_head_sha(REPO_ROOT)
@@ -2009,6 +2203,50 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 caps[target_scen] = {"checkpoints": bad_cps}
                 with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
                     _run_with_captures(caps)
+
+    def test_m12_package_audit_rejects_extra_manifest_keys_and_urls(self) -> None:
+        """Review 6385756235 triage: manifest.json MUST reject prohibited download URLs
+        (including JSON BASEROM_URL or https:// fields) and any extra top-level keys, even
+        when SHA256SUMS.txt is refreshed."""
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-manifest-url-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            pkg = td / "pkg"
+            self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+            orig_manifest = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+            cases = (
+                ("extra_download_url", {**orig_manifest, "download_url": "https://private.example/fe8u.gba"}, r"prohibited download/remote URI"),
+                ("baserom_url_json_field", {**orig_manifest, "BASEROM_URL": "https://private.example/fe8u.gba"}, r"baserom_url_json_key|prohibited download/remote URI"),
+                ("url_in_rationale", {**orig_manifest, "contingency_rationale": "see https://private.example/fe8u.gba"}, r"prohibited download/remote URI"),
+                ("extra_arbitrary_key", {**orig_manifest, "extra_field": "unexpected"}, r"schema key mismatch"),
+            )
+            for name, bad_manifest, expected_regex in cases:
+                with self.subTest(case=name):
+                    sub_pkg = td / f"bad-{name}"
+                    shutil.copytree(pkg, sub_pkg)
+                    (sub_pkg / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+                    (sub_pkg / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(sub_pkg))
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                        self.verifier.verify_m12_rc_package(
+                            syn_base, sub_pkg, repo_root=REPO_ROOT, contract=syn_contract
+                        )
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):

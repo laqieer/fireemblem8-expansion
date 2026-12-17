@@ -197,10 +197,68 @@ _FORBIDDEN_PACKAGE_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("bearer_token", re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b")),
     ("baserom_url_assignment", re.compile(r"\bBASEROM_URL\s*=")),
+    ("baserom_url_json_key", re.compile(r'"BASEROM_URL"\s*:', re.IGNORECASE)),
     ("private_file_uri", re.compile(r"\bfile:///")),
     ("private_unix_home_path", re.compile(r"(?:/home/|/Users/)[A-Za-z0-9._-]+/")),
     ("private_windows_user_path", re.compile(r"[A-Za-z]:\\Users\\")),
 )
+
+_MANIFEST_PROHIBITED_URI_RE = re.compile(r"(?:https?|ftps?|s3|file)://", re.IGNORECASE)
+
+RC_CONTINGENCY_RATIONALE = (
+    "Primary single trilingual 32 MiB ROM retains >13.5 MiB (14.18 MB) upper .locale_data headroom "
+    "and >248 KiB lower floating headroom; backup split profiles are verified in M11 "
+    "and not required for RC distribution."
+)
+
+RC_MANIFEST_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "project",
+        "milestone",
+        "issue",
+        "case_id",
+        "profile",
+        "locales",
+        "default_locale",
+        "rom_size_bytes",
+        "save_compat_epoch",
+        "msg_count",
+        "contingency_required",
+        "contingency_rationale",
+        "base_mode",
+        "base_rom_sha256",
+        "base",
+        "target_rom_sha256",
+        "target_rom_title",
+        "patch_filename",
+        "patch_size_bytes",
+        "patch_sha256",
+        "patch_producer",
+        "git_commit",
+        "embedded_metadata",
+        "allowed_files",
+        "beta_manual_criteria_status",
+    }
+)
+
+
+def _scan_json_values_for_prohibited_uris(obj: Any, path: str = "manifest") -> None:
+    if isinstance(obj, str):
+        if _MANIFEST_PROHIBITED_URI_RE.search(obj):
+            raise M12VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: prohibited download/remote URI detected in {path}"
+            )
+    elif isinstance(obj, Mapping):
+        for k, v in obj.items():
+            if isinstance(k, str) and _MANIFEST_PROHIBITED_URI_RE.search(k):
+                raise M12VerificationError(
+                    f"TEST-COPYRIGHT-PACKAGING: prohibited download/remote URI in key at {path}"
+                )
+            _scan_json_values_for_prohibited_uris(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            _scan_json_values_for_prohibited_uris(item, f"{path}[{idx}]")
 
 _REQUIRED_NOTICES_MARKERS: tuple[str, ...] = (
     "FEHRR",
@@ -223,8 +281,10 @@ _FINALIZED_HEADER_SPANS: tuple[tuple[int, int], ...] = (
 )
 
 REQUIRED_RETAINED_REGRESSION_KEYS: tuple[str, ...] = (
-    "m1_blank_sram_progression_and_prep_reload",
-    "m2_linked_escape_provider_binding",
+    "m1_ch00_ch02_progression_prep_choices_retire_suspend_seize",
+    "m2_ch01_ch04_titles_banner_escape_and_provider_binding",
+    "m3_ch06_ch08_skip_held_a_cancel_and_choices",
+    "m4_ch09_ch12_medical_truth_ration_and_summons",
     "m5_ch13_equipability_and_ch15_dual_choice",
     "m6_ch17_ch18_suspend_choice_chfinal_credits",
     "m7_linked_elf_support_and_ending_bindings",
@@ -232,6 +292,17 @@ REQUIRED_RETAINED_REGRESSION_KEYS: tuple[str, ...] = (
     "m9_difficulty_shops_nogrind_and_promotions",
     "m10_optional_gaiden_transitions_and_profiles",
     "m11_dense_scene_perf_skip_safe_and_sram",
+)
+
+EXPECTED_M1_CHOICE_BRANCHES: tuple[str, ...] = ("central", "council", "local")
+EXPECTED_M4_LIVE_SCENARIOS: tuple[str, ...] = (
+    "CH09",
+    "CH09_NATASHA_RETIRE",
+    "CH10",
+    "CH10_WITNESS_COLLAPSE",
+    "CH11",
+    "CH12",
+    "CH12_CORE_RETIRE",
 )
 
 _PT_LOAD_RE = re.compile(
@@ -1057,11 +1128,7 @@ def stage_m12_rc_package(
         "save_compat_epoch": RC_SAVE_COMPAT_EPOCH,
         "msg_count": msg_count,
         "contingency_required": False,
-        "contingency_rationale": (
-            "Primary single trilingual 32 MiB ROM retains >13.5 MiB (14.18 MB) upper .locale_data headroom "
-            "and >248 KiB lower floating headroom; backup split profiles are verified in M11 "
-            "and not required for RC distribution."
-        ),
+        "contingency_rationale": RC_CONTINGENCY_RATIONALE,
         "base_mode": base_mode,
         "base_rom_sha256": base_digest,
         "base": patch_release._base_record(base_bytes),
@@ -1226,10 +1293,21 @@ def verify_m12_rc_package(
     if not isinstance(manifest, dict) or patch_release.canonical_json(manifest) != manifest_raw:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest.json is not canonical JSON")
 
+    _scan_json_values_for_prohibited_uris(manifest)
+    manifest_keys = set(manifest.keys())
+    if manifest_keys != RC_MANIFEST_ALLOWED_KEYS:
+        extra_keys = sorted(manifest_keys - RC_MANIFEST_ALLOWED_KEYS)
+        missing_keys = sorted(RC_MANIFEST_ALLOWED_KEYS - manifest_keys)
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: manifest.json schema key mismatch (extra={extra_keys}, missing={missing_keys})"
+        )
+
     required_exact = {
         "schema_version": 1,
         "project": "restoration-of-grado",
         "milestone": "M12",
+        "issue": "#340",
+        "case_id": "TC-GRADO-M12-001",
         "profile": RC_PROFILE_NAME,
         "locales": RC_LOCALES,
         "default_locale": RC_DEFAULT_LOCALE,
@@ -1237,6 +1315,7 @@ def verify_m12_rc_package(
         "save_compat_epoch": RC_SAVE_COMPAT_EPOCH,
         "msg_count": RC_EXPECTED_MSG_COUNT,
         "contingency_required": False,
+        "contingency_rationale": RC_CONTINGENCY_RATIONALE,
         "target_rom_title": RC_ROM_TITLE,
         "patch_filename": RC_PATCH_FILENAME,
         "patch_producer": bps_patch.IDENTITY,
@@ -2963,6 +3042,94 @@ def _validate_executed_retained_regressions(
             raise M12VerificationError(
                 f"{context}: executed_retained_regressions[{key!r}] missing executed assertions"
             )
+
+    # Concrete sub-scenario assertions for M1..M4 retained emulator verifiers so partial runs cannot pass.
+    m1_a = executed["m1_ch00_ch02_progression_prep_choices_retire_suspend_seize"]["assertions"]
+    m1_branches = m1_a.get("choice_branches_verified")
+    m1_retire = m1_a.get("retire_suspend_resume")
+    if (
+        m1_a.get("ch00_clear_to_ch02_prep_gold") != 2000
+        or m1_a.get("prep_reload_gold") != 2000
+        or m1_a.get("title_vram_matches_intro_and_savemenu") is not True
+        or not isinstance(m1_branches, Sequence)
+        or isinstance(m1_branches, (str, bytes))
+        or set(m1_branches) != set(EXPECTED_M1_CHOICE_BRANCHES)
+        or m1_a.get("choice_branch_count") != len(EXPECTED_M1_CHOICE_BRANCHES)
+        or not isinstance(m1_retire, Mapping)
+        or m1_retire.get("turn") != 4
+        or m1_retire.get("legitimacy") != 1
+        or m1_retire.get("natasha_retired") != 1
+        or m1_a.get("seize_ending_next_chapter") != 3
+        or not isinstance(m1_a.get("sallycursor_provider_binding"), Mapping)
+        or not m1_a["sallycursor_provider_binding"]
+    ):
+        raise M12VerificationError(
+            f"{context}: M1 retained regression missing complete check_ch02_emulator sub-scenario evidence: {m1_a!r}"
+        )
+
+    m2_a = executed["m2_ch01_ch04_titles_banner_escape_and_provider_binding"]["assertions"]
+    m2_ch01 = m2_a.get("ch01")
+    m2_ch03 = m2_a.get("ch03")
+    m2_ch04 = m2_a.get("ch04")
+    if (
+        not isinstance(m2_ch01, Mapping)
+        or m2_ch01.get("map_size") != [17, 12]
+        or not isinstance(m2_ch03, Mapping)
+        or m2_ch03.get("wyvern_kept") != 3
+        or m2_ch03.get("baldric_gone") != 1
+        or m2_ch03.get("suspend_resume_verified") is not True
+        or not isinstance(m2_ch04, Mapping)
+        or m2_ch04.get("green_ai_civ01_evacuated") != 1
+        or m2_ch04.get("suspend_resume_verified") is not True
+        or m2_ch04.get("next_chapter_index") != 5
+        or not isinstance(m2_a.get("cp_perform_provider_binding"), Mapping)
+        or not m2_a["cp_perform_provider_binding"]
+    ):
+        raise M12VerificationError(
+            f"{context}: M2 retained regression missing complete check_m2_emulator sub-scenario evidence: {m2_a!r}"
+        )
+
+    m3_a = executed["m3_ch06_ch08_skip_held_a_cancel_and_choices"]["assertions"]
+    m3_c6 = m3_a.get("ch06_renais")
+    m3_c8 = m3_a.get("ch08_saltroad")
+    if (
+        m3_a.get("choice_chapters_verified") != 2
+        or not isinstance(m3_c6, Mapping)
+        or m3_c6.get("held_a_start_blocked") is not True
+        or m3_c6.get("b_blocked_on_3way") is not True
+        or m3_c6.get("confirm_held_a_blocked") is not True
+        or m3_c6.get("b_cancel_left_unset") is not True
+        or m3_c6.get("confirmed_onehot") != 2
+        or m3_c6.get("next_chapter") != 8
+        or not isinstance(m3_c8, Mapping)
+        or m3_c8.get("held_a_start_blocked") is not True
+        or m3_c8.get("b_blocked_on_3way") is not True
+        or m3_c8.get("confirm_held_a_blocked") is not True
+        or m3_c8.get("b_cancel_left_unset") is not True
+        or m3_c8.get("confirmed_onehot") != 4
+        or m3_c8.get("next_chapter") != 10
+    ):
+        raise M12VerificationError(
+            f"{context}: M3 retained regression missing complete check_m3_emulator sub-scenario evidence: {m3_a!r}"
+        )
+
+    m4_a = executed["m4_ch09_ch12_medical_truth_ration_and_summons"]["assertions"]
+    m4_scens = m4_a.get("m4_live_scenarios_verified")
+    if (
+        not isinstance(m4_scens, Sequence)
+        or isinstance(m4_scens, (str, bytes))
+        or set(m4_scens) != set(EXPECTED_M4_LIVE_SCENARIOS)
+        or m4_a.get("m4_live_scenario_count") != len(EXPECTED_M4_LIVE_SCENARIOS)
+        or m4_a.get("ch11_seize_blocked_before_delivery") is not True
+        or m4_a.get("ch11_choice_ration_cancel_then_confirm") != "FRONTIER"
+        or m4_a.get("ch11_persisted_gold") != 5000
+        or m4_a.get("ch12_denial_cores_sealed") != 4
+        or m4_a.get("ch12_denial_cores_knoll_retired") != 3
+    ):
+        raise M12VerificationError(
+            f"{context}: M4 retained regression missing complete check_m4_emulator sub-scenario evidence: {m4_a!r}"
+        )
+
     return len(REQUIRED_RETAINED_REGRESSION_KEYS)
 
 
@@ -2979,8 +3146,8 @@ def check_m12_regression_suite(
     patched primary ROM (CH-00 trilingual en/ja/zh-Hans, mid-campaign optional gaiden/shop/
     chest/gold/CH-16 title, CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> StartCharacterEndings
     across all 4 parallel directions, live SRAM TEST-SAVE-COMPAT, and ALL retained
-    artifact-dependent milestone regressions M1/M2/M5/M6/M7/M8/M9/M10/M11 executed directly
-    against the roundtripped primary ROM & PT_LOAD-bound ELF)."""
+    artifact-dependent milestone regressions M1..M11 executed directly against the
+    roundtripped primary ROM & PT_LOAD-bound ELF)."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PRIMARY_ROM_REL).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PRIMARY_ELF_REL).resolve()
@@ -3014,6 +3181,9 @@ def check_m12_regression_suite(
 
     m0b = _load_py("grado_m0b_m12_reg", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
     m1 = _load_py("grado_m1_m12_reg", "examples/restoration-of-grado/m1/verify_m1_slice.py", repo_root)
+    m2 = _load_py("grado_m2_m12_reg", "examples/restoration-of-grado/m2/verify_m2_slice.py", repo_root)
+    m3 = _load_py("grado_m3_m12_reg", "examples/restoration-of-grado/m3/verify_m3_slice.py", repo_root)
+    m4 = _load_py("grado_m4_m12_reg", "examples/restoration-of-grado/m4/verify_m4_slice.py", repo_root)
     m5 = _load_py("grado_m5_m12_reg", "examples/restoration-of-grado/m5/verify_m5_slice.py", repo_root)
     m6 = _load_py("grado_m6_m12_reg", "examples/restoration-of-grado/m6/verify_m6_slice.py", repo_root)
     m7 = _load_py("grado_m7_m12_reg", "examples/restoration-of-grado/m7/verify_m7_slice.py", repo_root)
@@ -3323,13 +3493,12 @@ def check_m12_regression_suite(
 
         # ------------------------------------------------------------------
         # Stage 5: Execute ALL retained artifact-dependent milestone regressions
-        #          (M1, M2, M5, M6, M7, M8, M9, M10, M11 TEST-PERF/SKIP-SAFE)
+        #          (M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11 TEST-PERF/SKIP-SAFE)
         #          directly against the BPS-roundtripped primary ROM & bound ELF
         #          (zero file-existence proxies!).
         # ------------------------------------------------------------------
-        def _exec_m1_blank_sram_and_provider() -> dict[str, Any]:
+        def _exec_m1_ch02_emulator_and_provider() -> dict[str, Any]:
             t0 = time.monotonic()
-            m1_dir = repo_root / "examples/restoration-of-grado/m1"
             sally_bind = _verify_linked_rom_provider_binding(
                 patched_bytes,
                 primary_syms,
@@ -3338,53 +3507,49 @@ def check_m12_regression_suite(
                 forbidden_target_sym="GradoNative_InitPrepScreenCursorPosition",
                 label="M1 prep_sallycursor",
             )
-            with tempfile.TemporaryDirectory(prefix="grado_m12_ret_m1_", dir=build_dir) as m1_td_str:
-                m1_td = Path(m1_td_str)
-                blank = m1_td / "blank.sav"
-                blank.write_bytes(b"\xFF" * 0x8000)
-                prep_sav = m1_td / "ch02_prep.sav"
-                cp_c0 = m1._run_and_compare_scenario(
-                    gba_playtest,
-                    patched_rom_path,
-                    resolver,
-                    m1_dir,
-                    "grado-m1-ch00-clear-to-ch02-prep",
-                    sram_in=blank,
-                    sram_out=prep_sav,
-                )
-                cp_pr = m1._run_and_compare_scenario(
-                    gba_playtest,
-                    patched_rom_path,
-                    resolver,
-                    m1_dir,
-                    "grado-m1-ch02-prep-reload-idempotent",
-                    sram_in=prep_sav,
-                )
-                prep_ent = cp_c0["ch02_prep_entered"]
-                pr_ok = cp_pr["after_prep_reload_no_double_gold"]
-                if prep_ent["gplayst+0x08"] != 2000 or pr_ok["gplayst+0x08"] != 2000 or pr_ok["gplayst+0x0e"] != 2:
-                    raise M12VerificationError(
-                        f"M1 blank-SRAM CH-00->CH-02 Prep/reload regression failed: prep={prep_ent} reload={pr_ok}"
-                    )
+            try:
+                res_m1 = m1.check_ch02_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M1 patched-ROM regression failed: {err}") from err
+            branches = res_m1.get("branches")
+            retire = res_m1.get("retire_suspend_resume")
+            if (
+                res_m1.get("status") != "ok"
+                or res_m1.get("ch00_clear_to_ch02_prep_gold") != 2000
+                or res_m1.get("prep_reload_gold") != 2000
+                or res_m1.get("title_vram_matches_intro_and_savemenu") is not True
+                or not isinstance(branches, Mapping)
+                or set(branches.keys()) != set(EXPECTED_M1_CHOICE_BRANCHES)
+                or not isinstance(retire, Mapping)
+                or retire.get("turn") != 4
+                or retire.get("legitimacy") != 1
+                or retire.get("natasha_retired") != 1
+                or res_m1.get("seize_ending_next_chapter") != 3
+            ):
+                raise M12VerificationError(f"retained M1 patched-ROM assertions failed: {res_m1}")
             return {
                 "milestone": "M1",
                 "function": (
-                    "examples/restoration-of-grado/m1/verify_m1_slice.py::_run_and_compare_scenario "
-                    "(grado-m1-ch00-clear-to-ch02-prep + grado-m1-ch02-prep-reload-idempotent) "
+                    "examples/restoration-of-grado/m1/verify_m1_slice.py::check_ch02_emulator "
                     "+ gProcScr_SALLYCURSOR linked ROM binding"
                 ),
                 "patched_rom_sha256": patched_rom_sha256,
                 "passed": True,
                 "elapsed_seconds": round(time.monotonic() - t0, 3),
                 "assertions": {
-                    "ch00_clear_to_ch02_prep_gold": prep_ent["gplayst+0x08"],
-                    "ch02_prep_reload_gold_idempotent": pr_ok["gplayst+0x08"],
-                    "ch02_prep_reload_chapter": pr_ok["gplayst+0x0e"],
+                    "ch00_clear_to_ch02_prep_gold": res_m1["ch00_clear_to_ch02_prep_gold"],
+                    "prep_reload_gold": res_m1["prep_reload_gold"],
+                    "title_vram_matches_intro_and_savemenu": res_m1["title_vram_matches_intro_and_savemenu"],
+                    "choice_branches_verified": sorted(branches.keys()),
+                    "choice_branch_count": len(branches),
+                    "choice_branches": dict(branches),
+                    "retire_suspend_resume": dict(retire),
+                    "seize_ending_next_chapter": res_m1["seize_ending_next_chapter"],
                     "sallycursor_provider_binding": sally_bind,
                 },
             }
 
-        def _exec_m2_escape_provider() -> dict[str, Any]:
+        def _exec_m2_emulator_and_provider() -> dict[str, Any]:
             t0 = time.monotonic()
             esc_bind = _verify_linked_rom_provider_binding(
                 patched_bytes,
@@ -3394,16 +3559,117 @@ def check_m12_regression_suite(
                 forbidden_target_sym="GradoNative_AiEscapeAction",
                 label="M2 cp_perform",
             )
+            try:
+                res_m2 = m2.check_m2_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M2 patched-ROM regression failed: {err}") from err
+            if (
+                res_m2.get("status") != "ok"
+                or res_m2.get("ch01", {}).get("map_size") != [17, 12]
+                or res_m2.get("ch03", {}).get("wyvern_kept") != 3
+                or res_m2.get("ch03", {}).get("baldric_gone") != 1
+                or res_m2.get("ch03", {}).get("suspend_resume_verified") is not True
+                or res_m2.get("ch04", {}).get("green_ai_civ01_evacuated") != 1
+                or res_m2.get("ch04", {}).get("suspend_resume_verified") is not True
+                or res_m2.get("ch04", {}).get("next_chapter_index") != 5
+            ):
+                raise M12VerificationError(f"retained M2 patched-ROM assertions failed: {res_m2}")
             return {
                 "milestone": "M2",
                 "function": (
-                    "examples/restoration-of-grado/m12/verify_m12_slice.py::_verify_linked_rom_provider_binding "
+                    "examples/restoration-of-grado/m2/verify_m2_slice.py::check_m2_emulator "
+                    "+ CpPerform_PerformAction linked ROM binding "
                     "(test_grado_m2_early_campaign.py::test_cp_perform_provider_binds_overridden_escape_action)"
                 ),
                 "patched_rom_sha256": patched_rom_sha256,
                 "passed": True,
                 "elapsed_seconds": round(time.monotonic() - t0, 3),
-                "assertions": esc_bind,
+                "assertions": {
+                    "live_chain": res_m2["live_chain"],
+                    "ch01": res_m2["ch01"],
+                    "ch03": res_m2["ch03"],
+                    "ch04": res_m2["ch04"],
+                    "cp_perform_provider_binding": esc_bind,
+                },
+            }
+
+        def _exec_m3_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m3 = m3.check_m3_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M3 patched-ROM regression failed: {err}") from err
+            c6 = res_m3.get("ch06_renais")
+            c8 = res_m3.get("ch08_saltroad")
+            if (
+                res_m3.get("status") != "ok"
+                or not isinstance(c6, Mapping)
+                or c6.get("held_a_start_blocked") is not True
+                or c6.get("b_blocked_on_3way") is not True
+                or c6.get("confirm_held_a_blocked") is not True
+                or c6.get("b_cancel_left_unset") is not True
+                or c6.get("confirmed_onehot") != 2
+                or c6.get("next_chapter") != 8
+                or not isinstance(c8, Mapping)
+                or c8.get("held_a_start_blocked") is not True
+                or c8.get("b_blocked_on_3way") is not True
+                or c8.get("confirm_held_a_blocked") is not True
+                or c8.get("b_cancel_left_unset") is not True
+                or c8.get("confirmed_onehot") != 4
+                or c8.get("next_chapter") != 10
+            ):
+                raise M12VerificationError(f"retained M3 patched-ROM assertions failed: {res_m3}")
+            return {
+                "milestone": "M3",
+                "function": "examples/restoration-of-grado/m3/verify_m3_slice.py::check_m3_emulator",
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "ch06_renais": dict(c6),
+                    "ch08_saltroad": dict(c8),
+                    "choice_chapters_verified": 2,
+                },
+            }
+
+        def _exec_m4_emulator() -> dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                res_m4 = m4.check_m4_emulator(patched_rom_path, p_elf, repo_root=repo_root)
+            except Exception as err:
+                raise M12VerificationError(f"retained M4 patched-ROM regression failed: {err}") from err
+            chapters = res_m4.get("m4_live_chapters")
+            if (
+                res_m4.get("status") != "ok"
+                or res_m4.get("live_chapter_index") != 1
+                or res_m4.get("live_map_size") != [17, 12]
+                or not isinstance(chapters, Mapping)
+                or set(chapters.keys()) != set(EXPECTED_M4_LIVE_SCENARIOS)
+                or chapters["CH11"].get("seize_blocked_before_delivery") is not True
+                or chapters["CH11"].get("choice_ration_cancel_then_confirm") != "FRONTIER"
+                or chapters["CH11"].get("persisted_gold") != 5000
+                or chapters["CH12"].get("persisted_denial_cores") != 4
+                or chapters["CH12_CORE_RETIRE"].get("persisted_denial_cores") != 3
+            ):
+                raise M12VerificationError(f"retained M4 patched-ROM assertions failed: {res_m4}")
+            return {
+                "milestone": "M4",
+                "function": "examples/restoration-of-grado/m4/verify_m4_slice.py::check_m4_emulator",
+                "patched_rom_sha256": patched_rom_sha256,
+                "passed": True,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "assertions": {
+                    "live_chapter_index": res_m4["live_chapter_index"],
+                    "live_map_size": res_m4["live_map_size"],
+                    "m4_elf_symbols_verified": res_m4["m4_elf_symbols_verified"],
+                    "m4_live_scenarios_verified": sorted(chapters.keys()),
+                    "m4_live_scenario_count": len(chapters),
+                    "ch11_seize_blocked_before_delivery": chapters["CH11"]["seize_blocked_before_delivery"],
+                    "ch11_choice_ration_cancel_then_confirm": chapters["CH11"]["choice_ration_cancel_then_confirm"],
+                    "ch11_persisted_gold": chapters["CH11"]["persisted_gold"],
+                    "ch12_denial_cores_sealed": chapters["CH12"]["persisted_denial_cores"],
+                    "ch12_denial_cores_knoll_retired": chapters["CH12_CORE_RETIRE"]["persisted_denial_cores"],
+                },
             }
 
         def _exec_m5_emulator() -> dict[str, Any]:
@@ -3694,8 +3960,10 @@ def check_m12_regression_suite(
 
         workers = min(4, max(1, os.cpu_count() or 2))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            fut_m1 = pool.submit(_exec_m1_blank_sram_and_provider)
-            fut_m2 = pool.submit(_exec_m2_escape_provider)
+            fut_m1 = pool.submit(_exec_m1_ch02_emulator_and_provider)
+            fut_m2 = pool.submit(_exec_m2_emulator_and_provider)
+            fut_m3 = pool.submit(_exec_m3_emulator)
+            fut_m4 = pool.submit(_exec_m4_emulator)
             fut_m5 = pool.submit(_exec_m5_emulator)
             fut_m6 = pool.submit(_exec_m6_emulator)
             fut_m7 = pool.submit(_exec_m7_rom_symbols)
@@ -3706,8 +3974,10 @@ def check_m12_regression_suite(
 
             test_perf, m11_retained = fut_m11.result()
             executed_retained_regressions: dict[str, Any] = {
-                "m1_blank_sram_progression_and_prep_reload": fut_m1.result(),
-                "m2_linked_escape_provider_binding": fut_m2.result(),
+                "m1_ch00_ch02_progression_prep_choices_retire_suspend_seize": fut_m1.result(),
+                "m2_ch01_ch04_titles_banner_escape_and_provider_binding": fut_m2.result(),
+                "m3_ch06_ch08_skip_held_a_cancel_and_choices": fut_m3.result(),
+                "m4_ch09_ch12_medical_truth_ration_and_summons": fut_m4.result(),
                 "m5_ch13_equipability_and_ch15_dual_choice": fut_m5.result(),
                 "m6_ch17_ch18_suspend_choice_chfinal_credits": fut_m6.result(),
                 "m7_linked_elf_support_and_ending_bindings": fut_m7.result(),
@@ -3972,20 +4242,31 @@ def check_m12_all(
         and real_fe8u.get("status") == "ok"
         and real_fe8u.get("target_roundtrip_exact", True) is True
     )
-    if real_fe8u_ok:
-        rc_qualified = True
-        overall_status = "rc_qualified"
-        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
-        hold_reasons: list[str] = []
-    else:
-        rc_qualified = False
+    automated_rc_checks_passed = bool(real_fe8u_ok)
+    # Physical GBA/flashcart and subjective human visual/audio/UX criteria are
+    # non-agent-verifiable and remain open until accepted owner-recorded
+    # handoff evidence exists for this exact target ROM SHA-256.
+    manual_criteria_verified = False
+    hold_reasons: list[str] = []
+    if not real_fe8u_ok:
+        hold_reasons.append(
+            "missing_clean_fe8u_base_rom"
+            if not real_fe8u_tested
+            else "real_fe8u_base_roundtrip_not_ok"
+        )
+    if not manual_criteria_verified:
+        hold_reasons.append("open_manual_hardware_and_av_ux_criteria")
+
+    rc_qualified = bool(automated_rc_checks_passed and manual_criteria_verified)
+    if not real_fe8u_ok:
         overall_status = "pending_real_fe8u_base"
         release_qual_status = RC_PENDING_REAL_BASE_STATUS
-        hold_reasons = (
-            ["missing_clean_fe8u_base_rom"]
-            if not real_fe8u_tested
-            else ["real_fe8u_base_roundtrip_not_ok"]
-        )
+    elif not manual_criteria_verified:
+        overall_status = "pending_manual_hardware_av_ux"
+        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
+    else:
+        overall_status = "rc_qualified"
+        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
 
     syn_pkg = packaging.get("synthetic_base_package")
     synthetic_ci_control = {
@@ -3999,6 +4280,8 @@ def check_m12_all(
     return {
         "status": overall_status,
         "rc_qualified": rc_qualified,
+        "automated_rc_checks_passed": automated_rc_checks_passed,
+        "manual_criteria_verified": manual_criteria_verified,
         "hold_reasons": hold_reasons,
         "release_qualification_status": release_qual_status,
         "synthetic_ci_control": synthetic_ci_control,
@@ -4038,9 +4321,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_all.add_argument("--base-rom", type=Path, default=None, help="Explicit local legal FE8U rev-0 base ROM (validated fail-closed; never logged)")
     p_all.add_argument("--jobs", type=int, default=None)
     p_all.add_argument(
+        "--allow-pending-holds",
         "--allow-pending-real-base",
+        dest="allow_pending_holds",
         action="store_true",
-        help="Return exit code 0 when synthetic CI control passes without a clean FE8U rev-0 base ROM (still reports rc_qualified=false)",
+        help="Return exit code 0 when automated checks pass while non-automated holds remain open (still reports rc_qualified=false)",
     )
 
     args = parser.parse_args(argv)
@@ -4075,7 +4360,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 explicit_base_rom=args.base_rom,
                 jobs=args.jobs,
             )
-            if not out.get("rc_qualified") and not args.allow_pending_real_base:
+            if not out.get("rc_qualified") and not args.allow_pending_holds:
                 exit_code = 2
     except M12VerificationError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

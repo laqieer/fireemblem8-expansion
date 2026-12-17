@@ -9,18 +9,24 @@ final automated regression suite across all four tester-facing M12 contracts:
 **`TEST-ROM-SPACE`**, and **`TEST-SAVE-COMPAT`**.
 
 > **Honest Real-FE8U Qualification & Beta Manual-Testing Boundaries (Not Bypassed):**
-> - **Real FE8U Base-ROM Roundtrip Gate (`rc_qualified` vs `pending_real_fe8u_base`):**
->   `verify_m12_slice.py check-all` reports `"rc_qualified": true` and
->   `"status": "rc_qualified"` (`release_qualification_status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`)
+> - **Automated RC Checks vs Manual Hold (`automated_rc_checks_passed` vs `rc_qualified`):**
+>   `verify_m12_slice.py check-all` sets `"automated_rc_checks_passed": true`
+>   (`release_qualification_status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`)
 >   **only** after an actual clean 16 MiB FE8U rev-0 base ROM roundtrip
 >   succeeds (`real_fe8u_base_package.tested == true` and
->   `real_fe8u_base_package.status == "ok"`). When no clean FE8U rev-0 base ROM
->   is available locally or in CI, `check-all` still executes the deterministic
->   synthetic 16 MiB base control (`synthetic_ci_control.passed == true`) for
->   host/CI coverage, but explicitly holds RC qualification with
->   `"rc_qualified": false`, `"status": "pending_real_fe8u_base"`,
->   `"hold_reasons": ["missing_clean_fe8u_base_rom"]`, and CLI exit code `2`
->   (unless `--allow-pending-real-base` is passed solely for host inspection).
+>   `real_fe8u_base_package.status == "ok"`). Because physical GBA/flashcart
+>   and subjective human visual/audio/UX criteria remain open until accepted
+>   owner-recorded evidence exists for the exact artifact, `check-all` preserves
+>   `"rc_qualified": false`, `"manual_criteria_verified": false`,
+>   `"status": "pending_manual_hardware_av_ux"`,
+>   `"hold_reasons": ["open_manual_hardware_and_av_ux_criteria"]`, and CLI exit
+>   code `2` (unless `--allow-pending-holds` is passed solely for automated
+>   inspection). When no clean FE8U rev-0 base ROM is available locally or in CI,
+>   `check-all` still executes the deterministic synthetic 16 MiB base control
+>   (`synthetic_ci_control.passed == true`) for host/CI coverage, while reporting
+>   `"automated_rc_checks_passed": false`, `"rc_qualified": false`,
+>   `"status": "pending_real_fe8u_base"`, and
+>   `"hold_reasons": ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`.
 >   An explicitly supplied `--base-rom` is validated fail-closed with a
 >   sanitized error (never falling back to automatic discovery or synthetic
 >   `status: ok`).
@@ -130,8 +136,11 @@ synthetic 16 MiB FE8U-header base image (`synthetic_ci_control.passed == true`,
 yielding a `33,680,537`-byte synthetic-control `.bps` that reconstructs the
 `33,554,432`-byte `primary` ROM bit-for-bit), while `check-all` honestly
 holds `"rc_qualified": false` (`"status": "pending_real_fe8u_base"`,
-`"hold_reasons": ["missing_clean_fe8u_base_rom"]`) until a real FE8U rev-0
-roundtrip succeeds (`"rc_qualified": true`, `"status": "rc_qualified"`).
+`"hold_reasons": ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`)
+until a real FE8U rev-0 roundtrip succeeds (`"automated_rc_checks_passed": true`,
+`"status": "pending_manual_hardware_av_ux"`, `"rc_qualified": false`) and
+accepted owner-recorded manual hardware/AV/UX evidence exists for the exact
+artifact.
 
 ## Measured Reproducibility, `TEST-ROM-SPACE` & `TEST-SAVE-COMPAT` Evidence
 
@@ -211,11 +220,31 @@ ARM7TDMI `libmGBA`:
   BPS-roundtripped `primary` RC ROM and its `PT_LOAD`-bound ELF and recorded
   in `executed_retained_regressions` (bound to `patched_rom_sha256`,
   `passed: true`, exact function identifier, elapsed time, and assertions):
-  - **M1:** Live blank-SRAM `CH-00 → CH-01 → CH-02 Prep` + cold-boot Prep reload
-    idempotency (`grado-m1-ch00-clear-to-ch02-prep` +
-    `grado-m1-ch02-prep-reload-idempotent`) and linked ROM `gProcScr_SALLYCURSOR`
-    → `InitPrepScreenCursorPosition` binding.
-  - **M2:** Linked ROM `CpPerform_PerformAction` → `AiEscapeAction` binding.
+  - **M1:** Live `m1.check_ch02_emulator` (blank-SRAM `CH-00 → CH-01 → CH-02
+    Prep` + cold-boot Prep reload idempotency + localized Intro/SaveMenu title
+    VRAM + all 3 `CH-02` legitimacy choice branches `central`/`council`/`local`
+    with `START`-skip/held-`A`/cancel-back + live Natasha retirement with target
+    Suspend/Resume + Drus defeat & Seize `(14,1)` → `CH-03`) and linked ROM
+    `gProcScr_SALLYCURSOR` → `InitPrepScreenCursorPosition` binding.
+  - **M2:** Live `m2.check_m2_emulator` (zero-SRAM-patch `CH-00 → CH-01 → CH-02
+    → CH-03 → CH-04 → CH-05`, localized `CH-01`/`CH-03`/`CH-04` title VRAM,
+    `CH-03` Banner capture / Faction Switch `WYVERN_KEPT=3` / Baldric withdrawal
+    / Suspend-Resume, `CH-04` autonomous Green `AI_B_0C` civilian escape via
+    `AiEscapeAction` / Suspend-Resume → `GRADO_CHAPTER_CH05`) and linked ROM
+    `CpPerform_PerformAction` → `AiEscapeAction` binding.
+  - **M3:** Live `m3.check_m3_emulator` (`CH-06` `CHOICE-RENAIS` → `CH-07` and
+    `CH-08` `CHOICE-SALTROAD` → `CH-09` `16×12`, proving `START`-skip blocking,
+    held-`A` rejection on 3-way & confirm menus, `B`-blocked on 3-way menu,
+    `B`-cancel leaving state unset, visible menu tilemap/framebuffer checks, and
+    fresh-`A` confirmation + `MNC2` transition).
+  - **M4:** Live `m4.check_m4_emulator` (blank-SRAM `CH-00 → CH-01` progression
+    + ROM `gCharacterData` NPC names + all 7 crisis-arc live scenarios: `CH-09`
+    depot recapture & Natasha combat-retirement negative control, `CH-10` Weiss
+    withdrawal / `CHOICE-TRUTH` & all-witnesses-lost collapse control, `CH-11`
+    Prep reload / post-Prep Renais subsidy / Suspend-Resume / grain wagon Rescue
+    + Canto / blocked-Seize control / `CHOICE-RATION` → `CH-12` with `5,000G`
+    persisted, and `CH-12` Saleh+Ewan join / Turn-3 & Turn-6 phantom summons /
+    Knoll combat-retirement control).
   - **M5:** Live `m5.check_m5_emulator` (`CH-13` Baldric Spear B-rank equipability
     with ROM C-rank preserved; `CH-15` dual-choice skip/held-A/B-cancel/confirm &
     `MED=REFUSE` shop close).
@@ -266,7 +295,8 @@ ARM7TDMI `libmGBA`:
 | Replace `README.md` with empty or unrelated text (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`staged README.md does not match deterministic RC package README renderer`) |
 | Debug ROM or wrong `config_fingerprint` ROM whose metadata is copied verbatim into `manifest.embedded_metadata` (with matching `README.md` & `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected independently of manifest by both `stage_m12_rc_package` (even with `expected_metadata=None`) and standalone `verify_m12_rc_package` |
 | Explicit `--base-rom` pointing to missing, unreadable, wrong-size/corrupted, or wrong-revision 16 MiB image | `TEST-COPYRIGHT-PACKAGING` | Immediately raises unchained sanitized `M12VerificationError` (`from None`) and CLI exits `1` with `ERROR: ...` only on stderr (no traceback, no path/byte leak, no fallback) |
-| `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), but RC qualification stays blocked (`rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom"]`, CLI exit `2`) |
+| `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), while automated RC qualification and manual holds stay blocked (`automated_rc_checks_passed: false`, `rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom", "open_manual_hardware_and_av_ux_criteria"]`, CLI exit `2`) |
+| `check-all` with a real clean FE8U rev-0 base ROM while manual hardware/AV/UX criteria remain open | `TEST-COPYRIGHT-PACKAGING` / `TEST-REGRESSION-SUITE` | Automated RC checks pass (`automated_rc_checks_passed: true`), while manual hold remains active (`manual_criteria_verified: false`, `rc_qualified: false`, `status: "pending_manual_hardware_av_ux"`, `hold_reasons: ["open_manual_hardware_and_av_ux_criteria"]`, CLI exit `2`) |
 | Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
 | Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |
 | Tampered `manifest.beta_manual_criteria_status` (`recorded_by_owner: true`, non-bool `0`, `open_manual_criteria: []` or omitted criterion, with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`verify_m12_rc_package` enforces exact declared manual-testing boundary) |
@@ -281,8 +311,8 @@ ARM7TDMI `libmGBA`:
 
 ```bash
 # Run complete M12 RC qualification checks (including two fresh MODERN_BUILD_ROOT builds;
-# supply --base-rom /path/to/legal-fe8u-rev0.gba for rc_qualified=true, or pass
-# --allow-pending-real-base for host-only synthetic inspection)
+# supply --base-rom /path/to/legal-fe8u-rev0.gba for automated_rc_checks_passed=true,
+# or pass --allow-pending-holds for automated inspection while manual holds remain open)
 python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots --base-rom /path/to/legal-fe8u-rev0.gba
 
 # Run M12 unittest suite (GRADO_M12_REQUIRE_ARTIFACTS=1 fails closed if ROM/ELF/libmGBA are missing;

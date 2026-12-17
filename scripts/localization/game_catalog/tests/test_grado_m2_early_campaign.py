@@ -333,7 +333,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         self.assertEqual(c4_esc["0x0300525a"] & 0x08, 0x08)
 
         c4_clr = loaded["grado-m2-ch04-resume-to-ch05"]["ch04_cleared_to_ch05"]
-        self.assertEqual(c4_clr["gplayst+0x0e"], 6)
+        self.assertEqual(c4_clr["gplayst+0x0e"], 5)
         self.assertEqual(c4_clr["0x0300525c"] & 0x01F0, 0x01F0)
 
     def test_m2_providers_remain_isolated_behind_project_mk(self) -> None:
