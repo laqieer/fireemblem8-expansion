@@ -12,6 +12,7 @@ early, actionable rejection of invalid inputs and incompatible
 combinations before any file is written).
 """
 
+import importlib.util
 import itertools
 import json
 import os
@@ -43,6 +44,33 @@ def find_modern_compiler():
     if selected and compiler is None:
         raise FileNotFoundError(f"MODERN_CC is not executable: {selected}")
     return compiler
+
+
+def _has_native_asset_build_prereqs() -> bool:
+    """Return True when the target ROM asset-generation prerequisites
+    (selected ARM compiler, numpy for graphics/TSA scripts, and built host
+    tools) are present for Make targets that preprocess data/graphics."""
+    if host_only_enabled():
+        return False
+    if shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        return False
+    if importlib.util.find_spec("numpy") is None:
+        return False
+    return (
+        (ROOT / "tools/preproc/preproc").is_file()
+        and (ROOT / "tools/gbagfx/gbagfx").is_file()
+    )
+
+
+def _has_rom_boot_prereqs() -> bool:
+    """Return True when both ROM build prerequisites and libmGBA headers are
+    present to link and boot a target ROM."""
+    if not _has_native_asset_build_prereqs():
+        return False
+    return any(
+        (Path(inc) / "mgba/core/core.h").is_file()
+        for inc in ("/usr/include", "/usr/local/include", "/opt/homebrew/include")
+    )
 
 
 def preprocess_expansion_header(header, *defines, source=""):
@@ -1426,7 +1454,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 )
 
     def test_native_payload_preserves_selected_declarations_on_source_mismatch(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native catalog/header agreement belongs to the target lane")
         source = (ROOT / "include/constants/msg.h").read_text()
         match = re.search(r"^#define MSG_COUNT (0x[0-9A-Fa-f]+|[0-9]+)$", source, re.MULTILINE)
@@ -1465,8 +1493,8 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             assert_declaration_count(self, header, count)
 
     def test_native_warm_presplit_dependencies_use_rebuilt_font_metrics(self):
-        if shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
-            self.skipTest("selected ARM compiler is unavailable")
+        if not _has_native_asset_build_prereqs():
+            self.skipTest("native asset/target toolchain (arm-none-eabi-gcc, numpy, tools) required")
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="native-warm-font-", dir=ROOT / "build") as directory:
             output = Path(directory)
@@ -1729,7 +1757,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                     self.assertEqual(list(output.rglob("game_localization_declarations.h")), [])
 
     def test_native_catalog_tracks_selected_raw_font_assets_for_direct_and_parent_goals(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native selected-asset proof belongs to the target lane")
         source_asset = ROOT / "graphics/fonts/cjk/ja.system.widths.u8"
         original = source_asset.read_bytes()
@@ -1808,7 +1836,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 self.assertEqual(set(widths), {current[index]})
 
     def test_native_default_catalog_header_aliases_resolve_cjk_locales(self):
-        if host_only_enabled() or shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")) is None:
+        if not _has_native_asset_build_prereqs():
             self.skipTest("native catalog header proof belongs to the target lane")
         from scripts.localization.game_catalog.compiled_fonts import measure_selected_fonts
 
@@ -3407,10 +3435,9 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertGreater(audit["summary"]["game_payload_count"], 0)
         self.assertEqual((stock.read_bytes(), stock.stat().st_mtime_ns), previous)
 
-    @unittest.skipIf(host_only_enabled(), "native catalog generation belongs to the ARM lane")
     @unittest.skipUnless(
-        shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc")),
-        "selected ARM compiler required",
+        _has_native_asset_build_prereqs(),
+        "native asset/target toolchain (arm-none-eabi-gcc, numpy, tools) required",
     )
     def test_selected_translation_and_mapping_use_the_real_engine_root(self):
         authored = self.project / "authored.fr.json"
@@ -3484,7 +3511,10 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         self.assertEqual(observed.stdout, b"Project proof.\x1f\n")
 
 
-@unittest.skipUnless(shutil.which("arm-none-eabi-gcc"), "modern ROM toolchain required")
+@unittest.skipUnless(
+    _has_rom_boot_prereqs(),
+    "modern ROM build and libmGBA boot toolchain required",
+)
 class ProjectSelectionRomTests(unittest.TestCase):
     def test_selected_project_rom_links_and_boots(self):
         projects = ROOT / "examples"
