@@ -155,14 +155,17 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `open_pr_head_changed` evidence whenever an open PR's current
 >   `head.sha != commit`), AND (iv) complete `.github/manual-testing-handoff.json`
 >   target-set discovery and reconciliation for originating issue `#341`
->   (originating issue `#341`, every linked open implementation PR with live
->   `head.sha == commit` plus its own valid activation and owner-authored
->   accepted completion comment and zero unaddressed rejections, and every
->   labeled cleanup target holding `waiting-for-manual-testing` — even if closed
->   or superseded — carrying its required typed completion comment per
->   `completion.comment.required_per_cleanup_target`, while permitting
->   issue-only completion when no linked open implementation PR exists per
->   `queue.issue_only_when_no_open_implementation_pr`). Complete CommonMark
+>   (originating issue `#341` and every linked open implementation PR with live
+>   `head.sha == commit` each requiring BOTH mandatory criteria
+>   `physical_gba_hardware` and `human_visual_audio_ux` bound to
+>   `(TC-GRADO-M13-001, master_commit, target_rom_sha256)` with valid activations,
+>   owner-authored accepted completion comments, and zero unaddressed rejections;
+>   and every closed or superseded labeled cleanup target holding
+>   `waiting-for-manual-testing` carrying its required typed owner-authored
+>   accepted completion comment reconciled against its own latest activation's
+>   `(case_id, commit)` per `completion.comment.required_per_cleanup_target`,
+>   while permitting issue-only completion when no linked open implementation PR
+>   exists per `queue.issue_only_when_no_open_implementation_pr`). Complete CommonMark
 >   blockquote paragraphs (including lazy continuation lines) and Markdown code
 >   constructs are excluded from both handoff-comment parsing and closing-keyword
 >   matching. Non-owner comments, 404/nonexistent URLs, omitted
@@ -211,16 +214,54 @@ independently supply a legally obtained clean **Fire Emblem: The Sacred Stones
 
 ### Verify Checksums & Apply Locally
 
-Never overwrite your clean base ROM; write the patched output to a separate
-path and verify its SHA-256 against `target_rom_sha256` in `manifest.json`:
+First verify the five-file release package checksums inside the extracted
+package directory. Never overwrite your clean base ROM; write the patched
+output to a separate path and verify its SHA-256 against `target_rom_sha256`
+in `manifest.json`.
+
+**Option A — Download-only players (standalone `BPS1` patcher, no source
+checkout required):**
+
+The five-file release package contains no `scripts/` directory. After verifying
+`SHA256SUMS.txt`, apply `restoration-of-grado-primary-trilingual-aapcs.bps` to
+your clean `FE8U` rev-0 base ROM using any standard `BPS1` patcher (such as
+**Floating IPS / Flips** or **RomPatcher.js**), write the patched ROM to a new
+file, and verify its SHA-256 against `manifest.json`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-python3 -m scripts.modernize.bps_patch apply \
+# Example with Flips CLI (or apply via the Flips GUI / RomPatcher.js):
+flips --apply restoration-of-grado-primary-trilingual-aapcs.bps \
+  /path/to/legal-fe8u-rev0.gba \
+  /path/to/restoration-of-grado-primary.gba
+sha256sum /path/to/restoration-of-grado-primary.gba
+```
+
+**Option B — From a `fireemblem8-expansion` source checkout (stdlib-only Python
+applier):**
+
+Prerequisite: a local clone/checkout of `laqieer/fireemblem8-expansion` (which
+provides `scripts/modernize/bps_patch.py`; running
+`python3 -m scripts.modernize.bps_patch` from a download-only package directory
+fails with `ModuleNotFoundError: No module named 'scripts'`). Either invoke the
+stdlib-only script directly by explicit path from the extracted package
+directory, or run from the repository root with explicit paths to the extracted
+`.bps` patch and clean base ROM:
+
+```bash
+# From the extracted release-package directory (explicit path to repo script):
+sha256sum -c SHA256SUMS.txt
+python3 /path/to/fireemblem8-expansion/scripts/modernize/bps_patch.py apply \
   --source /path/to/legal-fe8u-rev0.gba \
   --patch restoration-of-grado-primary-trilingual-aapcs.bps \
   --output /path/to/restoration-of-grado-primary.gba
 sha256sum /path/to/restoration-of-grado-primary.gba
+
+# Or from the root of a fireemblem8-expansion source checkout:
+cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch apply \
+  --source /path/to/legal-fe8u-rev0.gba \
+  --patch /path/to/package/restoration-of-grado-primary-trilingual-aapcs.bps \
+  --output /path/to/restoration-of-grado-primary.gba
 ```
 
 ## Reproducible Source-Build Guide & Supported Profiles

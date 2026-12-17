@@ -429,6 +429,36 @@ class GradoM13PublishTests(unittest.TestCase):
             ),
             "created_at": "2026-06-01T00:20:00Z",
         }
+        ux_orig_act = {
+            "id": 123456701,
+            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456701",
+            "repo": "laqieer/fireemblem8-expansion",
+            "target_number": 341,
+            "author": "github-actions[bot]",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                positive_artifact_sha256=pos_sha,
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+        ux_orig_comp = {
+            "id": 123456790,
+            "url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456790",
+            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456790",
+            "repo": "laqieer/fireemblem8-expansion",
+            "target_number": 341,
+            "author": "laqieer",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                outcome="accepted",
+                actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing on #341.",
+            ),
+            "created_at": "2026-06-01T00:16:00Z",
+        }
         return {
             "physical_gba_hardware": {
                 "completion_comment": hw_comp,
@@ -461,7 +491,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 "kind": "issue",
                 "state": "closed",
                 "has_waiting_label": False,
-                "issue_comments": [hw_act, hw_comp],
+                "issue_comments": [hw_act, hw_comp, ux_orig_act, ux_orig_comp],
                 "error": None,
             },
             "linked_open_implementation_prs": [],
@@ -1012,6 +1042,30 @@ class GradoM13PublishTests(unittest.TestCase):
                 "created_at": "2026-06-01T00:12:00Z",
             }
 
+            ux_orig_act = {
+                "id": 123456701,
+                "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456701",
+                "user": {"login": "github-actions[bot]"},
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001", commit=master_sha, manual_criterion="human_visual_audio_ux"
+                ),
+                "created_at": "2026-06-01T00:06:00Z",
+            }
+            ux_orig_comp = {
+                "id": 123456790,
+                "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456790",
+                "user": {"login": "laqieer"},
+                "body": self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=master_sha,
+                    manual_criterion="human_visual_audio_ux",
+                    actual_result="Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing on #341.",
+                ),
+                "created_at": "2026-06-01T00:12:00Z",
+            }
+
             published_release = self._passing_published_release(
                 master_sha, omit_resolved_tag_commit=True
             )
@@ -1078,7 +1132,12 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path == f"repos/{repo_name}/issues/comments/987654321":
                         return copy.deepcopy(ux_comp)
                     if path == f"repos/{repo_name}/issues/341/comments":
-                        return [copy.deepcopy(hw_act), copy.deepcopy(hw_comp)]
+                        return [
+                            copy.deepcopy(hw_act),
+                            copy.deepcopy(hw_comp),
+                            copy.deepcopy(ux_orig_act),
+                            copy.deepcopy(ux_orig_comp),
+                        ]
                     if path == f"repos/{repo_name}/issues/555/comments":
                         return [copy.deepcopy(ux_act), copy.deepcopy(ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
@@ -3220,9 +3279,13 @@ class GradoM13PublishTests(unittest.TestCase):
                 control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
                 control_artifact_sha256="00112233445566778899ffeeddccbbaa00112233445566778899ffeeddccbbaa",
             )
-            mut["originating_issue"]["issue_comments"] = copy.deepcopy(
-                mut["physical_gba_hardware"]["issue_comments"]
+            mut["originating_issue"]["issue_comments"][2]["body"] = copy.deepcopy(
+                mut["human_visual_audio_ux"]["issue_comments"][0]["body"]
             )
+            mut["originating_issue"]["issue_comments"] = [
+                *copy.deepcopy(mut["physical_gba_hardware"]["issue_comments"]),
+                *copy.deepcopy(mut["originating_issue"]["issue_comments"][2:]),
+            ]
             return mut
 
         res_retest_auto = self.verifier.validate_m13_completion_evidence(
@@ -3392,6 +3455,24 @@ class GradoM13PublishTests(unittest.TestCase):
                                 ),
                                 "created_at": "2026-06-01T00:15:00Z",
                             },
+                            {
+                                "id": 123456701,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456701",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="human_visual_audio_ux"
+                                ),
+                                "created_at": "2026-06-01T00:06:00Z",
+                            },
+                            {
+                                "id": 123456790,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456790",
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha, manual_criterion="human_visual_audio_ux"
+                                ),
+                                "created_at": "2026-06-01T00:16:00Z",
+                            },
                         ]
                     if path == "repos/laqieer/fireemblem8-expansion/issues/comments/987654321":
                         return {
@@ -3409,6 +3490,27 @@ class GradoM13PublishTests(unittest.TestCase):
                         }
                     if path == "repos/laqieer/fireemblem8-expansion/issues/555/comments":
                         return [
+                            {
+                                "id": 987654299,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654299",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(
+                                    commit=master_sha, manual_criterion="physical_gba_hardware"
+                                ),
+                                "created_at": "2026-06-01T00:05:00Z",
+                            },
+                            {
+                                "id": 987654320,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654320",
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha,
+                                    manual_criterion="physical_gba_hardware",
+                                    outcome="accepted",
+                                    actual_result="Verified GBA SP hardware boot on candidate PR.",
+                                ),
+                                "created_at": "2026-06-01T00:19:00Z",
+                            },
                             {
                                 "id": 987654300,
                                 "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
@@ -3765,6 +3867,29 @@ class GradoM13PublishTests(unittest.TestCase):
                         ),
                         "created_at": "2026-06-01T00:12:00Z",
                     }
+                    self._ux_orig_act = {
+                        "id": 123456701,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456701",
+                        "user": {"login": "github-actions[bot]"},
+                        "body": GradoM13PublishTests._format_activation_comment(
+                            case_id="TC-GRADO-M13-001", commit=merge_sha, manual_criterion="human_visual_audio_ux"
+                        ),
+                        "created_at": "2026-06-01T00:06:00Z",
+                    }
+                    self._ux_orig_comp = {
+                        "id": 123456790,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456790",
+                        "user": {"login": "laqieer"},
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
+                            actual_result="Reviewed trilingual portraits, CJK boxes, BGM, and pacing on #341.",
+                        ),
+                        "created_at": "2026-06-01T00:12:00Z",
+                    }
 
                 def request(self, endpoint: str):
                     path, _, _ = endpoint.partition("?")
@@ -3773,7 +3898,12 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path == f"repos/{repo_name}/issues/comments/987654321":
                         return copy.deepcopy(self._ux_comp)
                     if path == f"repos/{repo_name}/issues/341/comments":
-                        return [copy.deepcopy(self._hw_act), copy.deepcopy(self._hw_comp)]
+                        return [
+                            copy.deepcopy(self._hw_act),
+                            copy.deepcopy(self._hw_comp),
+                            copy.deepcopy(self._ux_orig_act),
+                            copy.deepcopy(self._ux_orig_comp),
+                        ]
                     if path == f"repos/{repo_name}/issues/555/comments":
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
@@ -4158,6 +4288,30 @@ class GradoM13PublishTests(unittest.TestCase):
                         ),
                         "created_at": "2026-06-01T00:12:00Z",
                     }
+                    self._ux_orig_act = {
+                        "id": 123456701,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456701",
+                        "user": {"login": "github-actions[bot]"},
+                        "body": GradoM13PublishTests._format_activation_comment(
+                            commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
+                            positive_artifact_sha256=prod_target_sha,
+                        ),
+                        "created_at": "2026-06-01T00:06:00Z",
+                    }
+                    self._ux_orig_comp = {
+                        "id": 123456790,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456790",
+                        "user": {"login": "laqieer"},
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            commit=merge_sha,
+                            manual_criterion="human_visual_audio_ux",
+                            actual_result="Reviewed trilingual portraits, CJK boxes, BGM, and pacing on #341.",
+                        ),
+                        "created_at": "2026-06-01T00:12:00Z",
+                    }
 
                 def request(self, endpoint: str):
                     path, _, _ = endpoint.partition("?")
@@ -4166,7 +4320,12 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path == f"repos/{repo_name}/issues/comments/987654321":
                         return copy.deepcopy(self._ux_comp)
                     if path == f"repos/{repo_name}/issues/341/comments":
-                        return [copy.deepcopy(self._hw_act), copy.deepcopy(self._hw_comp)]
+                        return [
+                            copy.deepcopy(self._hw_act),
+                            copy.deepcopy(self._hw_comp),
+                            copy.deepcopy(self._ux_orig_act),
+                            copy.deepcopy(self._ux_orig_comp),
+                        ]
                     if path == f"repos/{repo_name}/issues/555/comments":
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
@@ -6759,6 +6918,449 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_injected["status"], "pending_manual_handoff")
         self.assertFalse(res_injected["manual_handoff_verified"])
         self.assertTrue(any("open_pr_head_changed" in b and "#558" in b for b in res_injected["manual_handoff"]["blockers"]))
+
+    def test_negative_control_21_provenance_breakdown_drift_rejected_in_notices_and_readme(self) -> None:
+        """Finding 4958236897: check_m13_release_docs_and_registry MUST cross-check EVERY
+        manifest-computed font and portrait provenance count in BOTH NOTICES.md and m13/README.md
+        and raise M13VerificationError on any drift."""
+        orig_notices = (REPO_ROOT / self.verifier.NOTICES_REL).read_text(encoding="utf-8")
+        orig_readme = (REPO_ROOT / self.verifier.M13_DOC_REL).read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-prov-doc-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            clean_notices = td / "NOTICES.clean.md"
+            clean_readme = td / "README.clean.md"
+            clean_notices.write_text(orig_notices, encoding="utf-8")
+            clean_readme.write_text(orig_readme, encoding="utf-8")
+
+            # Positive control: unmodified copies pass cleanly
+            ok = self.verifier.check_m13_release_docs_and_registry(
+                REPO_ROOT, notices_path=clean_notices, m13_doc_path=clean_readme
+            )
+            self.assertEqual(ok["status"], "ok")
+
+            notices_mutations: tuple[tuple[str, str, str], ...] = (
+                ("notices_wrong_fehrr_count", "`7,806 / 7,829`", "`7,805 / 7,829`"),
+                ("notices_wrong_fehrr_pct", "`99.71%`", "`99.70%`"),
+                ("notices_wrong_febuilder_count", "`23 / 7,829`", "`24 / 7,829`"),
+                ("notices_wrong_font_bytes", "`540,204` aligned bytes", "`540,200` aligned bytes"),
+                ("notices_wrong_slot_glyph_count", "`ja.system` `1,495`", "`ja.system` `1,494`"),
+                ("notices_wrong_slot_fallback_count", "`8` `ja.system`", "`9` `ja.system`"),
+                ("notices_wrong_total_portraits", "`31` total", "`32` total"),
+                ("notices_wrong_generated_portraits", "`27` newly created", "`28` newly created"),
+                ("notices_wrong_alias_count", "`4` returning FE8 characters", "`5` returning FE8 characters"),
+                ("notices_missing_alias_symbol", "`Natasha`, `Knoll`", "`Natasha`"),
+                ("notices_wrong_early_325_count", "the four `#325`", "the three `#325`"),
+                ("notices_wrong_remaining_cast_count", "remaining `23` original Grado cast portraits", "remaining `24` original Grado cast portraits"),
+            )
+            for label, old_s, new_s in notices_mutations:
+                self.assertIn(old_s, orig_notices, label)
+                mut_path = td / f"{label}.md"
+                mut_path.write_text(orig_notices.replace(old_s, new_s, 1), encoding="utf-8")
+                with self.assertRaises(self.verifier.M13VerificationError, msg=label):
+                    self.verifier.check_m13_release_docs_and_registry(
+                        REPO_ROOT, notices_path=mut_path, m13_doc_path=clean_readme
+                    )
+
+            # Adding an inconsistent generated-portrait phrase alongside intact counts also fails
+            extra_gen_notices = td / "notices_extra_28_gen.md"
+            extra_gen_notices.write_text(
+                orig_notices + "\nNote: 28 generated portraits shipped.\n", encoding="utf-8"
+            )
+            with self.assertRaises(self.verifier.M13VerificationError, msg="notices_extra_28_gen"):
+                self.verifier.check_m13_release_docs_and_registry(
+                    REPO_ROOT, notices_path=extra_gen_notices, m13_doc_path=clean_readme
+                )
+
+            readme_mutations: tuple[tuple[str, str, str], ...] = (
+                ("readme_wrong_fehrr_credits", "`7,806 / 7,829`", "`7,805 / 7,829`"),
+                ("readme_wrong_fehrr_expected_results", "`7,806` FEHRR", "`7,805` FEHRR"),
+                ("readme_wrong_febuilder_credits", "`23 / 7,829`", "`24 / 7,829`"),
+                ("readme_wrong_febuilder_expected_results", "`23` FEBuilderGBA fallback", "`24` FEBuilderGBA fallback"),
+                ("readme_wrong_font_bytes", "`540,204` aligned bytes", "`540,200` aligned bytes"),
+                ("readme_wrong_slot_glyph_count", "`ja.talk` `1,892`", "`ja.talk` `1,891`"),
+                ("readme_wrong_slot_fallback_count", "`12` `ja.talk`", "`11` `ja.talk`"),
+                ("readme_wrong_generated_portraits_credits", "`27` newly created", "`28` newly created"),
+                ("readme_wrong_generated_portraits_expected", "`27` generated", "`28` generated"),
+                ("readme_wrong_total_portraits_credits", "`31` portrait packages", "`32` portrait packages"),
+                ("readme_wrong_alias_count_credits", "`4` `existing-components`", "`5` `existing-components`"),
+            )
+            for label, old_s, new_s in readme_mutations:
+                self.assertIn(old_s, orig_readme, label)
+                mut_path = td / f"{label}.md"
+                mut_path.write_text(orig_readme.replace(old_s, new_s, 1), encoding="utf-8")
+                with self.assertRaises(self.verifier.M13VerificationError, msg=label):
+                    self.verifier.check_m13_release_docs_and_registry(
+                        REPO_ROOT, notices_path=clean_notices, m13_doc_path=mut_path
+                    )
+
+    def test_negative_control_22_open_pr_both_criteria_and_historical_cleanup_own_activation_commit(self) -> None:
+        """Findings 4958236805 & 4958236923:
+        1) BOTH originating issue #341 AND every linked open implementation PR MUST verify ALL
+           mandatory criteria (physical_gba_hardware + human_visual_audio_ux) — an open PR or #341
+           with only physical_gba_hardware accepted keeps the aggregate hold active.
+        2) Closed/superseded labeled cleanup PRs reconcile their completion comment against their
+           OWN latest activation's (case_id, commit) rather than the later release master_commit."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post_issue_only = self._valid_post_merge_evidence()
+        master_sha = post_issue_only["master_commit"]
+        hist_old_sha = "111122223333444455556666777788889999aaaa"
+        hist_other_sha = "bbbbccccddddeeeeffff00001111222233334444"
+        hist_rom_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        post_issue_only["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+        post_issue_only["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+
+        orig_both_act = {
+            "id": 123456700,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
+            "repo": repo_name,
+            "target_number": 341,
+            "author": "github-actions[bot]",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:05:00Z",
+        }
+        orig_both_comp = {
+            "id": 123456789,
+            "url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+            "repo": repo_name,
+            "target_number": 341,
+            "author": "laqieer",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                outcome="accepted",
+                actual_result="Verified both physical GBA SP hardware and visual/audio/UX on #341.",
+            ),
+            "created_at": "2026-06-01T00:15:00Z",
+        }
+
+        def _base_obs_both_on_341() -> dict:
+            shared = {
+                "completion_comment": copy.deepcopy(orig_both_comp),
+                "activation_comment": None,
+                "issue_comments": [copy.deepcopy(orig_both_act), copy.deepcopy(orig_both_comp)],
+                "target_pr": {"is_pr": False, "number": 341, "state": "open", "head_sha": None},
+                "error": None,
+            }
+            return {
+                "physical_gba_hardware": copy.deepcopy(shared),
+                "human_visual_audio_ux": copy.deepcopy(shared),
+                "originating_issue": {
+                    "number": 341,
+                    "kind": "issue",
+                    "state": "open",
+                    "has_waiting_label": True,
+                    "issue_comments": [copy.deepcopy(orig_both_act), copy.deepcopy(orig_both_comp)],
+                    "error": None,
+                },
+                "linked_open_implementation_prs": [],
+                "labeled_cleanup_targets": [],
+                "target_discovery_error": None,
+            }
+
+        # 22a. Finding 4958236805 negative control: #341 has BOTH criteria accepted, while linked
+        # open implementation PR #555 ONLY has physical_gba_hardware accepted (missing
+        # human_visual_audio_ux) -> MUST keep aggregate hold active!
+        pr555_hw_only_act = {
+            "id": 555101,
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555101",
+            "repo": repo_name,
+            "target_number": 555,
+            "author": "github-actions[bot]",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+        pr555_hw_only_comp = {
+            "id": 555102,
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555102",
+            "repo": repo_name,
+            "target_number": 555,
+            "author": "laqieer",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="accepted",
+                actual_result="Verified hardware only on open PR #555; visual/audio/UX still pending.",
+            ),
+            "created_at": "2026-06-01T00:16:00Z",
+        }
+        obs_open_pr_partial = _base_obs_both_on_341()
+        obs_open_pr_partial["linked_open_implementation_prs"] = [
+            {
+                "number": 555,
+                "kind": "pr",
+                "state": "open",
+                "merged": False,
+                "head_sha": master_sha,
+                "has_waiting_label": True,
+                "issue_comments": [pr555_hw_only_act, pr555_hw_only_comp],
+                "error": None,
+            }
+        ]
+        res_open_partial = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_open_pr_partial}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_open_partial["status"], "pending_manual_handoff")
+        self.assertFalse(res_open_partial["publish_ready_for_closure"])
+        self.assertFalse(res_open_partial["manual_handoff_verified"])
+        self.assertFalse(res_open_partial["manual_handoff"]["targets"]["linked_open_implementation_prs"][0]["verified"])
+        self.assertTrue(
+            any("#555" in b and "human_visual_audio_ux" in b for b in res_open_partial["manual_handoff"]["blockers"]),
+            res_open_partial["manual_handoff"]["blockers"],
+        )
+
+        # 22b. Finding 4958236805 negative control: originating issue #341 ONLY has
+        # physical_gba_hardware accepted (missing human_visual_audio_ux on #341), even when
+        # closed merged PR #555 accepted human_visual_audio_ux -> MUST keep aggregate hold active!
+        post_split = self._valid_post_merge_evidence()
+        def _orig_341_hw_only(manual_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["originating_issue"]["issue_comments"] = mut["originating_issue"]["issue_comments"][:2]
+            return mut
+
+        res_orig_partial = self.verifier.validate_m13_completion_evidence(
+            post_split,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": _orig_341_hw_only}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_orig_partial["status"], "pending_manual_handoff")
+        self.assertFalse(res_orig_partial["publish_ready_for_closure"])
+        self.assertFalse(res_orig_partial["manual_handoff_verified"])
+        self.assertFalse(res_orig_partial["manual_handoff"]["targets"]["originating_issue"]["verified"])
+        self.assertTrue(
+            any("#341" in b and "human_visual_audio_ux" in b for b in res_orig_partial["manual_handoff"]["blockers"]),
+            res_orig_partial["manual_handoff"]["blockers"],
+        )
+
+        # 22c. Finding 4958236923 positive controls: closed/superseded labeled cleanup PR #556
+        # whose activation & owner-authored accepted completion match historical commit
+        # H_old != master_commit (both criterion-scoped narrow cleanup AND unscoped v1 activation)
+        # MUST PASS cleanly!
+        for label, crit_kw in (
+            ("hist_narrow_hardware_only", {"manual_criterion": "physical_gba_hardware"}),
+            ("hist_unscoped_v1_handoff", {}),
+        ):
+            pr556_act_old = {
+                "id": 556201,
+                "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556201",
+                "repo": repo_name,
+                "target_number": 556,
+                "author": "github-actions[bot]",
+                "body": self._format_activation_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=hist_old_sha,
+                    positive_artifact_sha256=hist_rom_sha,
+                    **crit_kw,
+                ),
+                "created_at": "2026-05-20T10:00:00Z",
+            }
+            pr556_comp_old = {
+                "id": 556202,
+                "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556202",
+                "repo": repo_name,
+                "target_number": 556,
+                "author": "laqieer",
+                "body": self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=hist_old_sha,
+                    outcome="accepted",
+                    actual_result="Historical superseded PR #556 cleanup completed against original activation commit.",
+                    **crit_kw,
+                ),
+                "created_at": "2026-05-20T10:15:00Z",
+            }
+            obs_hist_ok = _base_obs_both_on_341()
+            obs_hist_ok["labeled_cleanup_targets"] = [
+                {
+                    "number": 556,
+                    "kind": "pr",
+                    "state": "closed",
+                    "merged": False,
+                    "head_sha": hist_old_sha,
+                    "has_waiting_label": True,
+                    "issue_comments": [pr556_act_old, pr556_comp_old],
+                    "error": None,
+                }
+            ]
+            res_hist_ok = self.verifier.validate_m13_completion_evidence(
+                post_issue_only,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_hist_ok}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_hist_ok["status"], "complete", (label, res_hist_ok))
+            self.assertTrue(res_hist_ok["publish_ready_for_closure"], label)
+            self.assertTrue(res_hist_ok["manual_handoff_verified"], label)
+            self.assertTrue(res_hist_ok["manual_handoff"]["targets"]["labeled_cleanup_targets"][0]["verified"], label)
+
+        # 22d. Finding 4958236923 negative controls: closed/superseded labeled cleanup PR #556
+        # MUST FAIL when its completion commit differs from its own activation commit H_old
+        # (including when completion mistakenly uses master_sha or another SHA), when a later
+        # owner rejection follows, when authored by a non-owner, or when evidence_url is missing!
+        base_pr556_act = {
+            "id": 556301,
+            "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556301",
+            "repo": repo_name,
+            "target_number": 556,
+            "author": "github-actions[bot]",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=hist_old_sha,
+                manual_criterion="physical_gba_hardware",
+                positive_artifact_sha256=hist_rom_sha,
+            ),
+            "created_at": "2026-05-20T10:00:00Z",
+        }
+        good_pr556_comp = {
+            "id": 556302,
+            "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556302",
+            "repo": repo_name,
+            "target_number": 556,
+            "author": "laqieer",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=hist_old_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="accepted",
+                actual_result="Accepted on H_old.",
+            ),
+            "created_at": "2026-05-20T10:15:00Z",
+        }
+        bad_cleanup_cases: tuple[tuple[str, list[dict]], ...] = (
+            (
+                "completion_uses_master_instead_of_h_old",
+                [
+                    base_pr556_act,
+                    {
+                        **good_pr556_comp,
+                        "body": self._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=master_sha,
+                            manual_criterion="physical_gba_hardware",
+                            outcome="accepted",
+                            actual_result="Mismatched commit (master_sha != H_old).",
+                        ),
+                    },
+                ],
+            ),
+            (
+                "completion_uses_unrelated_commit_h_other",
+                [
+                    base_pr556_act,
+                    {
+                        **good_pr556_comp,
+                        "body": self._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=hist_other_sha,
+                            manual_criterion="physical_gba_hardware",
+                            outcome="accepted",
+                            actual_result="Mismatched commit (H_other != H_old).",
+                        ),
+                    },
+                ],
+            ),
+            (
+                "subsequent_owner_rejection_on_h_old",
+                [
+                    base_pr556_act,
+                    good_pr556_comp,
+                    {
+                        "id": 556303,
+                        "html_url": f"https://github.com/{repo_name}/pull/556#issuecomment-556303",
+                        "repo": repo_name,
+                        "target_number": 556,
+                        "author": "laqieer",
+                        "body": self._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=hist_old_sha,
+                            manual_criterion="physical_gba_hardware",
+                            outcome="rejected",
+                            actual_result="Owner later rejected H_old.",
+                            evidence_url=None,
+                        ),
+                        "created_at": "2026-05-20T10:30:00Z",
+                    },
+                ],
+            ),
+            (
+                "non_owner_completion_on_h_old",
+                [base_pr556_act, {**good_pr556_comp, "author": "external-contributor"}],
+            ),
+            (
+                "missing_evidence_url_on_h_old",
+                [
+                    base_pr556_act,
+                    {
+                        **good_pr556_comp,
+                        "body": self._format_completion_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=hist_old_sha,
+                            manual_criterion="physical_gba_hardware",
+                            outcome="accepted",
+                            actual_result="Missing evidence URL.",
+                            evidence_url=None,
+                        ),
+                    },
+                ],
+            ),
+        )
+        for label, comments_556 in bad_cleanup_cases:
+            obs_hist_bad = _base_obs_both_on_341()
+            obs_hist_bad["labeled_cleanup_targets"] = [
+                {
+                    "number": 556,
+                    "kind": "pr",
+                    "state": "closed",
+                    "merged": False,
+                    "head_sha": hist_old_sha,
+                    "has_waiting_label": True,
+                    "issue_comments": comments_556,
+                    "error": None,
+                }
+            ]
+            res_hist_bad = self.verifier.validate_m13_completion_evidence(
+                post_issue_only,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_hist_bad}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+            self.assertEqual(res_hist_bad["status"], "pending_manual_handoff", label)
+            self.assertFalse(res_hist_bad["publish_ready_for_closure"], label)
+            self.assertFalse(res_hist_bad["manual_handoff_verified"], label)
+            self.assertFalse(res_hist_bad["manual_handoff"]["targets"]["labeled_cleanup_targets"][0]["verified"], label)
 
 
 if __name__ == "__main__":

@@ -603,10 +603,228 @@ def check_m13_release_manifest(
 # =============================================================================
 # 2. Player / Source-Build / Notices / Registry Structural Verification
 # =============================================================================
-def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+_DOC_COUNT_WORDS: dict[str, int] = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
+
+def _parse_doc_count_token(token: str) -> int | None:
+    cleaned = token.strip().strip("`").replace(",", "").lower()
+    if cleaned in _DOC_COUNT_WORDS:
+        return _DOC_COUNT_WORDS[cleaned]
+    return int(cleaned) if cleaned.isdigit() else None
+
+
+def _verify_documented_provenance_counts(
+    doc_label: str,
+    raw_text: str,
+    *,
+    total_glyphs: int,
+    total_fehrr: int,
+    total_fallback: int,
+    aligned_font_bytes: int,
+    slot_glyph_counts: Mapping[str, int],
+    slot_fallback_counts: Mapping[str, int],
+    total_portraits: int,
+    generated_portraits: int,
+    aliased_portraits: int,
+    alias_symbols: frozenset[str],
+    early_325_portraits: Sequence[tuple[str, str, int, str]],
+) -> None:
+    """Cross-check every manifest-computed font and portrait provenance breakdown documented in
+    NOTICES.md and m13/README.md, failing closed on any drift or missing attribution."""
+    def _check_int_pattern(
+        label: str, pattern: str, expected: int, *, required: bool = True
+    ) -> None:
+        matches = re.findall(pattern, raw_text)
+        if required and not matches:
+            raise M13VerificationError(f"{doc_label} missing documented {label} (expected {expected:,})")
+        for tok in matches:
+            got = _parse_doc_count_token(tok)
+            if got != expected:
+                raise M13VerificationError(
+                    f"{doc_label} {label} drifted from manifests: documented {tok!r} (parsed {got!r}), expected {expected:,}"
+                )
+
+    _check_int_pattern("total aligned glyph count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:total\s+)?aligned\s+glyphs\b", total_glyphs)
+    _check_int_pattern("aligned font byte count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+aligned\s+bytes\b", aligned_font_bytes)
+
+    for slot, exp_count in slot_glyph_counts.items():
+        _check_int_pattern(f"font slot {slot} glyph count", rf"`{re.escape(slot)}`\s+`?(?<!#)(\d[\d,]*)`?(?![\d,])", exp_count)
+    for slot, exp_fb in slot_fallback_counts.items():
+        _check_int_pattern(
+            f"font slot {slot} FEBuilderGBA fallback count", rf"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+`{re.escape(slot)}`", exp_fb
+        )
+
+    expected_fehrr_pct = f"{(total_fehrr * 100.0) / total_glyphs:.2f}"
+    fehrr_ratio_matches = (
+        re.findall(
+            r"`laqieer/FEHRR`\s*\(\s*`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s+aligned\s+slots,\s*`?(\d+(?:\.\d+)?)%`?\s*\)",
+            raw_text,
+        )
+        + re.findall(
+            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s*\)\**\s+from\s+`laqieer/FEHRR`",
+            raw_text,
+        )
+    )
+    if not fehrr_ratio_matches:
+        raise M13VerificationError(
+            f"{doc_label} missing documented FEHRR glyph breakdown "
+            f"(expected {total_fehrr:,} / {total_glyphs:,}, {expected_fehrr_pct}%)"
+        )
+    for num_s, den_s, pct_s in fehrr_ratio_matches:
+        if (
+            _parse_doc_count_token(num_s) != total_fehrr
+            or _parse_doc_count_token(den_s) != total_glyphs
+            or pct_s != expected_fehrr_pct
+        ):
+            raise M13VerificationError(
+                f"{doc_label} FEHRR glyph breakdown drifted from {FONT_MANIFEST_REL}: "
+                f"documented {num_s}/{den_s} ({pct_s}%), expected {total_fehrr:,}/{total_glyphs:,} ({expected_fehrr_pct}%)"
+            )
+    _check_int_pattern(
+        "FEHRR glyph count",
+        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:`?laqieer/)?FEHRR(?:\s+glyphs?)?\b",
+        total_fehrr,
+        required=False,
+    )
+    for pct_s in re.findall(r"FEHRR-first\s+CJK\s+fonts\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s+reuse", raw_text):
+        if pct_s != expected_fehrr_pct:
+            raise M13VerificationError(
+                f"{doc_label} FEHRR reuse percentage drifted from {FONT_MANIFEST_REL}: "
+                f"documented {pct_s}%, expected {expected_fehrr_pct}%"
+            )
+
+    expected_fb_pct = f"{(total_fallback * 100.0) / total_glyphs:.2f}"
+    fb_ratio_matches = (
+        re.findall(
+            r"`laqieer/FEBuilderGBA`\s*\([^)]*?,\s*`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s+aligned\s+slots,\s*`?(\d+(?:\.\d+)?)%`?\s*\)",
+            raw_text,
+        )
+        + re.findall(
+            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s*\)\**\s+fallback\s+glyphs\b",
+            raw_text,
+        )
+    )
+    if not fb_ratio_matches:
+        raise M13VerificationError(
+            f"{doc_label} missing documented FEBuilderGBA fallback glyph breakdown "
+            f"(expected {total_fallback:,} / {total_glyphs:,}, {expected_fb_pct}%)"
+        )
+    for num_s, den_s, pct_s in fb_ratio_matches:
+        if (
+            _parse_doc_count_token(num_s) != total_fallback
+            or _parse_doc_count_token(den_s) != total_glyphs
+            or pct_s != expected_fb_pct
+        ):
+            raise M13VerificationError(
+                f"{doc_label} FEBuilderGBA fallback breakdown drifted from {FONT_MANIFEST_REL}: "
+                f"documented {num_s}/{den_s} ({pct_s}%), expected {total_fallback:,}/{total_glyphs:,} ({expected_fb_pct}%)"
+            )
+    _check_int_pattern(
+        "FEBuilderGBA fallback glyph count",
+        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+FEBuilderGBA\s+fallback\b",
+        total_fallback,
+        required=False,
+    )
+    for tot_s, fehrr_s, fb_s in re.findall(
+        r"font\s*\(\s*`?(?<!#)(\d[\d,]*)`?\s+glyphs:\s*`?(?<!#)(\d[\d,]*)`?\s+FEHRR\s*\+\s*`?(?<!#)(\d[\d,]*)`?\s+FEBuilderGBA\s+fallback\s*\)",
+        raw_text,
+    ):
+        if (
+            _parse_doc_count_token(tot_s) != total_glyphs
+            or _parse_doc_count_token(fehrr_s) != total_fehrr
+            or _parse_doc_count_token(fb_s) != total_fallback
+        ):
+            raise M13VerificationError(
+                f"{doc_label} font summary drifted from {FONT_MANIFEST_REL}: "
+                f"documented ({tot_s}, {fehrr_s}, {fb_s}), expected ({total_glyphs:,}, {total_fehrr:,}, {total_fallback:,})"
+            )
+
+    _check_int_pattern(
+        "total portrait package count",
+        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:total\s+packages|portrait\s+packages)\s+in\s+`examples/restoration-of-grado/assets/manifest\.json`",
+        total_portraits,
+    )
+    _check_int_pattern("generated original portrait count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+newly\s+created\b", generated_portraits)
+    _check_int_pattern(
+        "generated portrait count phrase",
+        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+generated\s+portraits?\b",
+        generated_portraits,
+        required=False,
+    )
+    alias_matches = (
+        re.findall(
+            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+returning\s+FE8\s+characters\s*\(([^)]+)\)\s+use\s+`existing-components`\s+aliases",
+            raw_text,
+        )
+        + re.findall(
+            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+`existing-components`\s+FE8\s+aliases\s*\(([^)]+)\)",
+            raw_text,
+        )
+    )
+    if not alias_matches:
+        raise M13VerificationError(
+            f"{doc_label} missing documented existing-components portrait alias breakdown "
+            f"(expected {aliased_portraits}: {sorted(alias_symbols)})"
+        )
+    for cnt_s, names_s in alias_matches:
+        doc_syms = frozenset(re.findall(r"`([^`]+)`", names_s))
+        if _parse_doc_count_token(cnt_s) != aliased_portraits or doc_syms != alias_symbols:
+            raise M13VerificationError(
+                f"{doc_label} existing-components portrait alias breakdown drifted from {ASSET_MANIFEST_REL}: "
+                f"documented count={cnt_s!r} symbols={sorted(doc_syms)}, "
+                f"expected count={aliased_portraits} symbols={sorted(alias_symbols)}"
+            )
+    for tot_s, alias_s, gen_s in re.findall(
+        r"portrait\s*\(\s*`?(\d[\d,]*)`?\s+packages:\s*`?(\d[\d,]*)`?\s+aliases\s*\+\s*`?(\d[\d,]*)`?\s+generated\b",
+        raw_text,
+    ):
+        if (
+            _parse_doc_count_token(tot_s) != total_portraits
+            or _parse_doc_count_token(alias_s) != aliased_portraits
+            or _parse_doc_count_token(gen_s) != generated_portraits
+        ):
+            raise M13VerificationError(
+                f"{doc_label} portrait summary drifted from {ASSET_MANIFEST_REL}: "
+                f"documented ({tot_s}, {alias_s}, {gen_s}), expected ({total_portraits}, {aliased_portraits}, {generated_portraits})"
+            )
+
+    _check_int_pattern(
+        "#325 early original portrait count",
+        r"\bthe\s+(one|two|three|four|five|six|seven|eight|nine|ten|`?\d[\d,]*`?)\s+`#325`\s+early\s+CH00/CH02\s+portrait",
+        len(early_325_portraits),
+    )
+    for _pid, char_code, portrait_id, symbol in early_325_portraits:
+        entry_pat = (
+            rf"\*\*`{re.escape(char_code)}`\*\*\s*\(\s*`0x{portrait_id:X}`\s*/\s*`{portrait_id}`,\s*"
+            rf"`{re.escape(symbol)}`\s*\)"
+        )
+        if not re.search(entry_pat, raw_text):
+            raise M13VerificationError(
+                f"{doc_label} missing or mismatched #325 portrait entry for {char_code} "
+                f"(expected 0x{portrait_id:X}/{portrait_id}, {symbol})"
+            )
+    _check_int_pattern(
+        "remaining original Grado cast portrait count",
+        r"\bremaining\s+`?(\d[\d,]*)`?\s+original\s+Grado\s+cast\s+portraits\b",
+        generated_portraits - len(early_325_portraits),
+        required=False,
+    )
+
+
+def check_m13_release_docs_and_registry(
+    repo_root: Path = REPO_ROOT,
+    *,
+    notices_path: Path | None = None,
+    m13_doc_path: Path | None = None,
+) -> dict[str, Any]:
     """Validate registry.json, documentation-inventory.md, 5 Grado profiles, font & portrait
     provenance manifests, complete 32-issue dependency documentation, and NOTICES/README."""
     repo_root = repo_root.resolve()
+    resolved_notices_path = notices_path.resolve() if notices_path is not None else (repo_root / NOTICES_REL)
+    resolved_m13_doc_path = m13_doc_path.resolve() if m13_doc_path is not None else (repo_root / M13_DOC_REL)
 
     reg_findings = check_docs.check_test_case_registry(str(repo_root))
     if reg_findings:
@@ -628,7 +846,7 @@ def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str
             raise M13VerificationError(f"case {cid} points to missing document {cases_by_id[cid]['document']}")
 
     m13_case = cases_by_id[M13_CASE_ID]
-    m13_text = (repo_root / M13_DOC_REL).read_text(encoding="utf-8")
+    m13_text = resolved_m13_doc_path.read_text(encoding="utf-8")
     m13_slugs = check_docs.compute_heading_slugs(check_docs.strip_fenced_blocks(m13_text))
     if m13_case.get("document") != M13_DOC_REL.as_posix() or m13_case.get("anchor") not in m13_slugs:
         raise M13VerificationError(f"{M13_CASE_ID} document or anchor mismatch in {REGISTRY_REL}")
@@ -660,10 +878,14 @@ def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str
     font_manifest = json.loads((repo_root / FONT_MANIFEST_REL).read_text(encoding="utf-8"))
     font_assets = font_manifest.get("assets", {})
     total_glyphs = total_fehrr = total_fallback = 0
+    slot_glyph_counts: dict[str, int] = {}
+    slot_fallback_counts: dict[str, int] = {}
     for slot in ("ja.system", "ja.talk", "zh-Hans.system", "zh-Hans.talk"):
         entry = font_assets.get(slot)
         if not isinstance(entry, dict) or entry["source_priority"]["fehrr_glyph_count"] + entry["source_priority"]["febuilder_fallback_glyph_count"] != entry["glyph_count"]:
             raise M13VerificationError(f"invalid font slot {slot!r} in {FONT_MANIFEST_REL}")
+        slot_glyph_counts[slot] = entry["glyph_count"]
+        slot_fallback_counts[slot] = entry["source_priority"]["febuilder_fallback_glyph_count"]
         total_glyphs += entry["glyph_count"]
         total_fehrr += entry["source_priority"]["fehrr_glyph_count"]
         total_fallback += entry["source_priority"]["febuilder_fallback_glyph_count"]
@@ -674,6 +896,7 @@ def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str
     asset_manifest = json.loads((repo_root / ASSET_MANIFEST_REL).read_text(encoding="utf-8"))
     portrait_assets = {a["id"]: a for a in asset_manifest.get("assets", []) if isinstance(a, dict) and a.get("kind") == "formatted-portrait-package"}
     generated_portraits = aliased_portraits = 0
+    alias_symbols: set[str] = set()
     for pid, asset in portrait_assets.items():
         meta_rel = next((s for s in asset.get("sources", []) if s.endswith("metadata.json")), None)
         if meta_rel is None or not (repo_root / meta_rel).is_file():
@@ -681,16 +904,33 @@ def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str
         mode = json.loads((repo_root / meta_rel).read_text(encoding="utf-8")).get("alias", {}).get("mode", "generated")
         if mode == "existing-components":
             aliased_portraits += 1
+            sym = asset.get("ownership", {}).get("symbol")
+            if not isinstance(sym, str) or not sym.strip():
+                raise M13VerificationError(f"aliased portrait {pid} missing ownership.symbol")
+            alias_symbols.add(sym.strip())
         elif mode == "generated":
             generated_portraits += 1
         else:
             raise M13VerificationError(f"unexpected portrait alias mode {mode!r} for {pid}")
+    early_325_portraits: list[tuple[str, str, int, str]] = []
     for pid, char_code in REQUIRED_EARLY_ORIGINAL_PORTRAITS:
-        origin = portrait_assets.get(pid, {}).get("provenance", {}).get("origin", "")
-        if pid not in portrait_assets or "#534" not in origin or char_code not in origin:
+        asset = portrait_assets.get(pid) or {}
+        origin = asset.get("provenance", {}).get("origin", "")
+        ownership = asset.get("ownership") or {}
+        portrait_id = ownership.get("portraitId")
+        symbol = ownership.get("symbol")
+        if (
+            pid not in portrait_assets
+            or "#534" not in origin
+            or char_code not in origin
+            or not _is_strict_int(portrait_id)
+            or not isinstance(symbol, str)
+            or not symbol.strip()
+        ):
             raise M13VerificationError(f"portrait {pid} missing or lacks #534/{char_code} attribution")
+        early_325_portraits.append((pid, char_code, portrait_id, symbol.strip()))
 
-    notices_text = (repo_root / NOTICES_REL).read_text(encoding="utf-8")
+    notices_text = resolved_notices_path.read_text(encoding="utf-8")
     notices_slugs = check_docs.compute_heading_slugs(check_docs.strip_fenced_blocks(notices_text))
     if len(notices_slugs) < 5:
         raise M13VerificationError(f"{NOTICES_REL} missing required notice sections (found {len(notices_slugs)})")
@@ -708,6 +948,21 @@ def check_m13_release_docs_and_registry(repo_root: Path = REPO_ROOT) -> dict[str
         for required_ref in ("FEHRR", "FEBuilderGBA", "Noto CJK", "#534", "waiting-for-manual-testing"):
             if required_ref not in raw_text:
                 raise M13VerificationError(f"{doc_label} missing required reference {required_ref!r}")
+        _verify_documented_provenance_counts(
+            doc_label,
+            raw_text,
+            total_glyphs=total_glyphs,
+            total_fehrr=total_fehrr,
+            total_fallback=total_fallback,
+            aligned_font_bytes=aligned_font_bytes,
+            slot_glyph_counts=slot_glyph_counts,
+            slot_fallback_counts=slot_fallback_counts,
+            total_portraits=len(portrait_assets),
+            generated_portraits=generated_portraits,
+            aliased_portraits=aliased_portraits,
+            alias_symbols=frozenset(alias_symbols),
+            early_325_portraits=early_325_portraits,
+        )
 
     for prof in SUPPORTED_PROFILE_CONTRACTS:
         if prof not in m13_text:
@@ -1780,6 +2035,7 @@ def _reconcile_criterion_timeline(
     expected_case_id: str = M13_CASE_ID,
     expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
+    require_positive_artifact_binding: bool = True,
 ) -> tuple[int | None, str | None, frozenset[str] | None, list[str], list[str]]:
     """Chronologically reconcile ALL matching activations and ALL owner completion results on the
     target issue/PR for the evaluated manual criterion so any later owner rejection, incomparable
@@ -1989,21 +2245,22 @@ def _reconcile_criterion_timeline(
         raw_pos = sel_fields.get("positive_artifact_sha256")
         obs_pos_sha = raw_pos if _is_valid_sha256_str(raw_pos) else None
         obs_act_criteria, _ = _extract_declared_manual_criteria(sel_fields, required=False)
-        if expected_positive_artifact_sha256 is None:
-            target_blockers.append(
-                "audited target_rom_sha256 required to bind manual-handoff activation positive_artifact_sha256"
-            )
-        else:
-            _, _, bind_reasons = _validate_activation_comment(
-                selected_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
-                comp_fields=comp_fields, master_commit=master_commit, contract=contract,
-                comp_kind=comp_kind, check_precedes_completion=False,
-                expected_case_id=expected_case_id,
-                expected_criterion=expected_criterion,
-                expected_positive_artifact_sha256=expected_positive_artifact_sha256,
-            )
-            target_blockers.extend(bind_reasons)
-    elif expected_positive_artifact_sha256 is None:
+        if require_positive_artifact_binding:
+            if expected_positive_artifact_sha256 is None:
+                target_blockers.append(
+                    "audited target_rom_sha256 required to bind manual-handoff activation positive_artifact_sha256"
+                )
+            else:
+                _, _, bind_reasons = _validate_activation_comment(
+                    selected_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
+                    comp_fields=comp_fields, master_commit=master_commit, contract=contract,
+                    comp_kind=comp_kind, check_precedes_completion=False,
+                    expected_case_id=expected_case_id,
+                    expected_criterion=expected_criterion,
+                    expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+                )
+                target_blockers.extend(bind_reasons)
+    elif require_positive_artifact_binding and expected_positive_artifact_sha256 is None:
         target_blockers.append(
             "audited target_rom_sha256 required to bind manual-handoff activation positive_artifact_sha256"
         )
@@ -2233,128 +2490,302 @@ def _reconcile_handoff_target(
     norm_comments = list(by_ident.values())
 
     owner_low = contract["owner_login"].lower()
-    valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str]]] = []
-    invalid_acc_reasons: list[str] = []
-    owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
-    valid_acts_by_crit: dict[str, list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]]] = {
-        c: [] for c in REQUIRED_MANUAL_CRITERIA
-    }
-    act_missing_ts_seen: set[tuple[str, int]] = set()
+    is_current_target = (
+        role in ("originating_issue", "linked_open_implementation_pr")
+        or is_open_pr
+        or (t_kind == "issue" and t_num == M13_ISSUE_NUMBER)
+    )
+    reconciled_criteria: dict[str, dict[str, Any]] = {}
 
-    if _is_strict_int(t_num) and t_num > 0:
-        for (ckind, cid), item in by_ident.items():
-            cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
-            if (
-                isinstance(item.get("author"), str)
-                and item["author"].strip().lower() == owner_low
-                and cf.get("case_id") == expected_case_id
-                and cf.get("commit") == master_commit
-            ):
-                if any("outcome" in e for e in c_errs):
-                    tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
-                else:
-                    out_val = cf.get("outcome")
-                    if out_val == "rejected":
-                        rk = _comment_sort_key(item)
-                        rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
-                        has_rcrit_err = any("manual_criteri" in e for e in c_errs)
-                        scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
-                        if rk is None:
-                            tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
-                        else:
-                            owner_rejections.append((rk, ckind, cid, scoped_crit))
-                    elif out_val == contract["accepted_outcome"]:
-                        v_errs = [f"parse error: {e}" for e in c_errs]
-                        v_errs.extend(
-                            _validate_completion_fields(
-                                cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract
-                            )
-                        )
-                        acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
-                        v_errs.extend(acrit_errs)
-                        ck = _comment_sort_key(item)
-                        if ck is None:
-                            v_errs.append("missing valid created_at timestamp")
-                        if not v_errs and ck is not None and acrit is not None:
-                            valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
-                        else:
-                            invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
+    if is_current_target:
+        # Originating issue (#341) and every linked open implementation PR require ALL mandatory
+        # release criteria (physical_gba_hardware + human_visual_audio_ux) bound strictly to
+        # (expected_case_id, master_commit, expected_positive_artifact_sha256).
+        valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str]]] = []
+        invalid_acc_reasons: list[str] = []
+        owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
+        valid_acts_by_crit: dict[str, list[tuple[tuple[datetime, int], str, int, Mapping[str, Any]]]] = {
+            c: [] for c in REQUIRED_MANUAL_CRITERIA
+        }
+        act_missing_ts_seen: set[tuple[str, int]] = set()
 
-            for cname in REQUIRED_MANUAL_CRITERIA:
-                is_act, ak, act_reasons = _validate_activation_comment(
-                    item, comp_id=-1, comp_target=t_num, comp_key=None,
-                    comp_fields={"case_id": expected_case_id, "commit": master_commit},
-                    master_commit=master_commit, contract=contract, comp_kind="issue_comment",
-                    check_precedes_completion=False, expected_case_id=expected_case_id,
-                    expected_criterion=cname, expected_positive_artifact_sha256=None,
-                )
-                if not act_reasons and ak is not None:
-                    valid_acts_by_crit[cname].append((ak, ckind, cid, item))
-                elif (
-                    is_act
-                    and ak is None
-                    and (ckind, cid) not in act_missing_ts_seen
+        if _is_strict_int(t_num) and t_num > 0:
+            for (ckind, cid), item in by_ident.items():
+                cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                if (
+                    isinstance(item.get("author"), str)
+                    and item["author"].strip().lower() == owner_low
                     and cf.get("case_id") == expected_case_id
                     and cf.get("commit") == master_commit
                 ):
-                    act_missing_ts_seen.add((ckind, cid))
-                    tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
+                    if any("outcome" in e for e in c_errs):
+                        tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
+                    else:
+                        out_val = cf.get("outcome")
+                        if out_val == "rejected":
+                            rk = _comment_sort_key(item)
+                            rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
+                            has_rcrit_err = any("manual_criteri" in e for e in c_errs)
+                            scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
+                            if rk is None:
+                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
+                            else:
+                                owner_rejections.append((rk, ckind, cid, scoped_crit))
+                        elif out_val == contract["accepted_outcome"]:
+                            v_errs = [f"parse error: {e}" for e in c_errs]
+                            v_errs.extend(
+                                _validate_completion_fields(
+                                    cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract
+                                )
+                            )
+                            acrit, acrit_errs = _extract_declared_manual_criteria(cf, required=True)
+                            v_errs.extend(acrit_errs)
+                            ck = _comment_sort_key(item)
+                            if ck is None:
+                                v_errs.append("missing valid created_at timestamp")
+                            if not v_errs and ck is not None and acrit is not None:
+                                valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
+                            else:
+                                invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
 
-    valid_acceptances.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
-    require_activation = role in ("originating_issue", "linked_open_implementation_pr") or is_open_pr
+                for cname in REQUIRED_MANUAL_CRITERIA:
+                    is_act, ak, act_reasons = _validate_activation_comment(
+                        item, comp_id=-1, comp_target=t_num, comp_key=None,
+                        comp_fields={"case_id": expected_case_id, "commit": master_commit},
+                        master_commit=master_commit, contract=contract, comp_kind="issue_comment",
+                        check_precedes_completion=False, expected_case_id=expected_case_id,
+                        expected_criterion=cname, expected_positive_artifact_sha256=None,
+                    )
+                    if not act_reasons and ak is not None:
+                        valid_acts_by_crit[cname].append((ak, ckind, cid, item))
+                    elif (
+                        is_act
+                        and ak is None
+                        and (ckind, cid) not in act_missing_ts_seen
+                        and cf.get("case_id") == expected_case_id
+                        and cf.get("commit") == master_commit
+                    ):
+                        act_missing_ts_seen.add((ckind, cid))
+                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
 
-    for rk, rkind, rcid, rcrit in owner_rejections:
-        affected = rcrit if rcrit is not None else _REQUIRED_MANUAL_CRITERIA_SET
-        for cname in sorted(affected):
-            later_accs = [
-                a for a in valid_acceptances
-                if cname in a[5] and _comment_strictly_after(a[0], a[1], rk, rkind)
-            ]
-            if not later_accs:
-                tl_blockers.append(f"{role} {t_label}: unaddressed owner rejection comment #{rcid} for {cname!r}; hold retained")
+        valid_acceptances.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+        for rk, rkind, rcid, rcrit in owner_rejections:
+            affected = rcrit if rcrit is not None else _REQUIRED_MANUAL_CRITERIA_SET
+            for cname in sorted(affected):
+                later_accs = [
+                    a for a in valid_acceptances
+                    if cname in a[5] and _comment_strictly_after(a[0], a[1], rk, rkind)
+                ]
+                if not later_accs:
+                    tl_blockers.append(f"{role} {t_label}: unaddressed owner rejection comment #{rcid} for {cname!r}; hold retained")
 
-    accepted_criteria = {c for _ck, _ckind, _cid, _item, _cf, acrit in valid_acceptances for c in acrit}
-    activated_criteria = {c for c, acts in valid_acts_by_crit.items() if acts}
-    if not valid_acceptances:
         detail = f" (near-misses: {'; '.join(invalid_acc_reasons[:3])})" if invalid_acc_reasons else ""
-        if role == "labeled_cleanup_target" and not is_open_pr:
+        for cname in REQUIRED_MANUAL_CRITERIA:
+            has_act = bool(valid_acts_by_crit[cname])
+            matching_accs = [a for a in valid_acceptances if cname in a[5]]
+            if not has_act:
+                tl_blockers.append(
+                    f"{role} {t_label} ({cname}): missing valid activation comment for "
+                    f"({expected_case_id!r}, {master_commit!r}) per {MANUAL_HANDOFF_CONTRACT_REL} "
+                    f"(activation.comment.required_per_target)"
+                )
+            if not matching_accs:
+                tl_blockers.append(
+                    f"{role} {t_label} ({cname}): missing valid owner-authored accepted completion comment "
+                    f"for ({expected_case_id!r}, {master_commit!r}){detail}"
+                )
+            if not has_act or not matching_accs:
+                continue
+            _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+            obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
+                latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
+                master_commit=master_commit, contract=contract,
+                expected_case_id=expected_case_id, expected_criterion=cname,
+                expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+            )
+            tl_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_tl_b)
+            art_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_art_b)
+            reconciled_criteria[cname] = {
+                "activation_comment_id": obs_aid,
+                "completion_comment_id": latest_acc_id,
+                "positive_artifact_sha256": obs_pos,
+            }
+        target_verified = (
+            len(tl_blockers) == 0
+            and len(art_blockers) == 0
+            and all(c in reconciled_criteria for c in REQUIRED_MANUAL_CRITERIA)
+        )
+    else:
+        # Historical closed/superseded labeled cleanup target: reconcile its completion comment
+        # against its OWN latest activation's (case_id, commit) per workflow-governance.md:3065-3069
+        # (falling back to (expected_case_id, master_commit) only when zero activations exist).
+        hist_valid_acts: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], str, str, frozenset[str] | None]] = []
+        hist_malformed_acts: list[str] = []
+        if _is_strict_int(t_num) and t_num > 0:
+            for (ckind, cid), item in by_ident.items():
+                cf, _ = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                cand_case_id = cf.get("case_id") if isinstance(cf.get("case_id"), str) else ""
+                cand_commit = cf.get("commit") if isinstance(cf.get("commit"), str) else ""
+                is_act, ak, act_reasons = _validate_activation_comment(
+                    item, comp_id=-1, comp_target=t_num, comp_key=None,
+                    comp_fields={"case_id": cand_case_id, "commit": cand_commit},
+                    master_commit=cand_commit, contract=contract, comp_kind="issue_comment",
+                    check_precedes_completion=False, expected_case_id=None,
+                    expected_criterion=None, expected_positive_artifact_sha256=None,
+                )
+                if not act_reasons and ak is not None:
+                    act_crit, _ = _extract_declared_manual_criteria(cf, required=False)
+                    hist_valid_acts.append((ak, ckind, cid, item, cand_case_id, cand_commit, act_crit))
+                elif is_act:
+                    if ak is None:
+                        tl_blockers.append(f"{role} {t_label}: matching activation comment #{cid} missing valid created_at")
+                    hist_malformed_acts.append(f"comment #{cid}: " + "; ".join(act_reasons[:3]))
+
+        hist_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+        if hist_valid_acts:
+            max_act_ts = hist_valid_acts[-1][0][0]
+            latest_ts_acts = [r for r in hist_valid_acts if r[0][0] == max_act_ts]
+            latest_ts_kinds = {r[1] for r in latest_ts_acts}
+            if len(latest_ts_kinds) > 1:
+                ambiguous_desc = [f"{akind}#{cid}" for _ak, akind, cid, *_rest in latest_ts_acts]
+                tl_blockers.append(
+                    f"ambiguous_same_second_latest_activation: {role} {t_label} has incomparable "
+                    f"same-second latest activations across comment streams at {max_act_ts.isoformat()}: "
+                    f"{ambiguous_desc}; fresh unambiguous activation required"
+                )
+            _, _, _, _, bind_case_id, bind_commit, _ = hist_valid_acts[-1]
+            latest_identity_acts = [r for r in hist_valid_acts if r[4] == bind_case_id and r[5] == bind_commit]
+            activated_hist_criteria = sorted({c for r in latest_identity_acts if r[6] is not None for c in r[6]})
+            has_unscoped_hist_act = any(r[6] is None for r in latest_identity_acts)
+            require_declared_criteria = bool(activated_hist_criteria) and not has_unscoped_hist_act
+        else:
+            if hist_malformed_acts:
+                tl_blockers.append(
+                    f"{role} {t_label}: malformed activation comment(s) without valid activation: "
+                    + "; ".join(hist_malformed_acts[:3])
+                )
+            bind_case_id = expected_case_id
+            bind_commit = master_commit
+            activated_hist_criteria = []
+            has_unscoped_hist_act = False
+            require_declared_criteria = False
+
+        hist_valid_acceptances: list[tuple[tuple[datetime, int], str, int, Mapping[str, Any], dict[str, Any], frozenset[str] | None]] = []
+        hist_invalid_acc_reasons: list[str] = []
+        hist_owner_rejections: list[tuple[tuple[datetime, int], str, int, frozenset[str] | None]] = []
+        if _is_strict_int(t_num) and t_num > 0:
+            for (ckind, cid), item in by_ident.items():
+                cf, c_errs = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                if not (isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low):
+                    continue
+                if cf.get("case_id") == bind_case_id and cf.get("commit") == bind_commit:
+                    if any("outcome" in e for e in c_errs):
+                        tl_blockers.append(f"{role} {t_label}: owner comment #{cid} has conflicting outcome declarations")
+                    else:
+                        out_val = cf.get("outcome")
+                        if out_val == "rejected":
+                            rk = _comment_sort_key(item)
+                            rcrit, rcrit_errs = _extract_declared_manual_criteria(cf, required=False)
+                            has_rcrit_err = any("manual_criteri" in e for e in c_errs)
+                            scoped_crit = rcrit if (not has_rcrit_err and not rcrit_errs) else None
+                            if rk is None:
+                                tl_blockers.append(f"{role} {t_label}: owner rejection comment #{cid} missing valid created_at")
+                            else:
+                                hist_owner_rejections.append((rk, ckind, cid, scoped_crit))
+                        elif out_val == contract["accepted_outcome"]:
+                            v_errs = [f"parse error: {e}" for e in c_errs]
+                            v_errs.extend(
+                                _validate_completion_fields(
+                                    cf, expected_case_id=bind_case_id, master_commit=bind_commit, contract=contract
+                                )
+                            )
+                            acrit, acrit_errs = _extract_declared_manual_criteria(
+                                cf, required=require_declared_criteria
+                            )
+                            v_errs.extend(acrit_errs)
+                            ck = _comment_sort_key(item)
+                            if ck is None:
+                                v_errs.append("missing valid created_at timestamp")
+                            if not v_errs and ck is not None:
+                                hist_valid_acceptances.append((ck, ckind, cid, item, cf, acrit))
+                            else:
+                                hist_invalid_acc_reasons.append(f"comment #{cid}: " + "; ".join(v_errs[:3]))
+                elif cf.get("outcome") in contract["allowed_outcomes"] and hist_valid_acts:
+                    hist_invalid_acc_reasons.append(
+                        f"comment #{cid}: completion ({cf.get('case_id')!r}, {cf.get('commit')!r}) "
+                        f"mismatches activation ({bind_case_id!r}, {bind_commit!r})"
+                    )
+
+        hist_valid_acceptances.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+        for rk, rkind, rcid, rcrit in hist_owner_rejections:
+            if rcrit is not None and activated_hist_criteria:
+                for cname in sorted(rcrit):
+                    later_accs = [
+                        a for a in hist_valid_acceptances
+                        if (a[5] is None or cname in a[5]) and _comment_strictly_after(a[0], a[1], rk, rkind)
+                    ]
+                    if not later_accs:
+                        tl_blockers.append(
+                            f"{role} {t_label}: unaddressed owner rejection comment #{rcid} for {cname!r}; hold retained"
+                        )
+            else:
+                later_accs = [
+                    a for a in hist_valid_acceptances
+                    if _comment_strictly_after(a[0], a[1], rk, rkind)
+                ]
+                if not later_accs:
+                    tl_blockers.append(f"{role} {t_label}: unaddressed owner rejection comment #{rcid}; hold retained")
+
+        detail = f" (near-misses: {'; '.join(hist_invalid_acc_reasons[:3])})" if hist_invalid_acc_reasons else ""
+        if not hist_valid_acceptances:
             tl_blockers.append(
                 f"labeled_cleanup_target {t_label}: missing required typed owner-authored accepted completion comment "
-                f"for ({expected_case_id!r}, {master_commit!r}) per {MANUAL_HANDOFF_CONTRACT_REL} "
+                f"for ({bind_case_id!r}, {bind_commit!r}) per {MANUAL_HANDOFF_CONTRACT_REL} "
                 f"(completion.comment.required_per_cleanup_target){detail}"
             )
+        elif hist_valid_acts:
+            reconcile_slots: list[tuple[str, str | None]] = [(cname, cname) for cname in activated_hist_criteria]
+            if has_unscoped_hist_act:
+                reconcile_slots.append(("historical_activation", None))
+            for slot_key, exp_crit in reconcile_slots:
+                matching_accs = (
+                    list(hist_valid_acceptances)
+                    if exp_crit is None
+                    else [a for a in hist_valid_acceptances if a[5] is not None and exp_crit in a[5]]
+                )
+                if not matching_accs:
+                    tl_blockers.append(
+                        f"{role} {t_label}: activation for {slot_key!r} at ({bind_case_id!r}, {bind_commit!r}) "
+                        f"has no valid owner-authored acceptance{detail}"
+                    )
+                    continue
+                _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+                obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
+                    latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
+                    master_commit=bind_commit, contract=contract,
+                    expected_case_id=bind_case_id, expected_criterion=exp_crit,
+                    expected_positive_artifact_sha256=None,
+                    require_positive_artifact_binding=False,
+                )
+                tl_blockers.extend(f"{role} {t_label} ({slot_key}): {b}" for b in rec_tl_b)
+                art_blockers.extend(f"{role} {t_label} ({slot_key}): {b}" for b in rec_art_b)
+                reconciled_criteria[slot_key] = {
+                    "activation_comment_id": obs_aid,
+                    "completion_comment_id": latest_acc_id,
+                    "positive_artifact_sha256": obs_pos,
+                    "case_id": bind_case_id,
+                    "commit": bind_commit,
+                }
         else:
-            tl_blockers.append(
-                f"{role} {t_label}: missing valid owner-authored accepted completion comment "
-                f"for ({expected_case_id!r}, {master_commit!r}){detail}"
-            )
-    if require_activation and not activated_criteria:
-        tl_blockers.append(
-            f"{role} {t_label}: missing valid activation comment for ({expected_case_id!r}, {master_commit!r}) "
-            f"per {MANUAL_HANDOFF_CONTRACT_REL} (activation.comment.required_per_target)"
-        )
-
-    reconciled_criteria: dict[str, dict[str, Any]] = {}
-    criteria_to_reconcile = sorted(accepted_criteria | activated_criteria) if require_activation else sorted(activated_criteria)
-    for cname in criteria_to_reconcile:
-        matching_accs = [a for a in valid_acceptances if cname in a[5]]
-        if not matching_accs:
-            tl_blockers.append(f"{role} {t_label}: activation for {cname!r} has no valid owner-authored acceptance")
-            continue
-        _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
-        obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
-            latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
-            master_commit=master_commit, contract=contract,
-            expected_case_id=expected_case_id, expected_criterion=cname,
-            expected_positive_artifact_sha256=expected_positive_artifact_sha256,
-        )
-        tl_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_tl_b)
-        art_blockers.extend(f"{role} {t_label} ({cname}): {b}" for b in rec_art_b)
-        reconciled_criteria[cname] = {
-            "activation_comment_id": obs_aid,
-            "completion_comment_id": latest_acc_id,
-            "positive_artifact_sha256": obs_pos,
-        }
+            _, _, latest_acc_id, _, _, _ = hist_valid_acceptances[-1]
+            reconciled_criteria["historical_cleanup_completion"] = {
+                "activation_comment_id": None,
+                "completion_comment_id": latest_acc_id,
+                "positive_artifact_sha256": None,
+                "case_id": bind_case_id,
+                "commit": bind_commit,
+            }
+        target_verified = len(tl_blockers) == 0 and len(art_blockers) == 0
 
     summary = {
         "role": role,
@@ -2363,7 +2794,7 @@ def _reconcile_handoff_target(
         "state": t_state or None,
         "head_sha": t_head,
         "has_waiting_label": bool(target_obs.get("has_waiting_label")),
-        "verified": len(tl_blockers) == 0 and len(art_blockers) == 0,
+        "verified": target_verified,
         "criteria": reconciled_criteria,
         "blockers": tl_blockers + art_blockers,
     }
