@@ -99,6 +99,14 @@ CHARACTER_ENDING_TOTAL_CARDS = 70  # 44 paired (0..43) + 26 solo (44..69); index
 CHARACTER_ENDING_AMELIA_DUESSEL_PAIRED_INDEX = 0
 CHARACTER_ENDING_AMELIA_SOLO_INDEX = 44
 
+SAVE_COMPAT_STATE_EMPTY = 0
+SAVE_COMPAT_STATE_CURRENT = 4
+SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE = 7
+MSG_SAVE_COMPAT_UNKNOWN = 0x0D52
+PERMANENT_FLAG_BITS_SIZE = 0x19
+PROC_STRUCT_SIZE = 0x6C
+SAVEMENU_POPUP_MSG_ID_OFFSET = 0x58
+
 REQUIRED_TEST_PERF_CHAPTERS: tuple[str, ...] = (
     "CH-00",
     "CH-04",
@@ -2104,6 +2112,242 @@ def check_m12_patch_packaging_and_copyright(
 # =============================================================================
 # 3. TEST-ROM-SPACE & TEST-SAVE-COMPAT (ELF/PT_LOAD Budgets + Live Patched-ROM SRAM)
 # =============================================================================
+def _perm_flag_mask(flags: Sequence[int]) -> int:
+    """Return the bitmask in gPermanentFlagBits (bit = flag - 101) for the given permanent flags."""
+    mask = 0
+    for flag in flags:
+        if not isinstance(flag, int) or isinstance(flag, bool) or flag <= 100:
+            raise ValueError(f"invalid permanent flag ID: {flag!r}")
+        bit_index = flag - 101
+        if bit_index >= PERMANENT_FLAG_BITS_SIZE * 8:
+            raise ValueError(f"permanent flag ID out of range: {flag}")
+        mask |= 1 << bit_index
+    return mask
+
+
+def _require_strict_int(mapping: Mapping[str, Any], key: str, *, label: str) -> int:
+    val = mapping.get(key)
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise M12VerificationError(f"{label}: expected integer field {key!r}, got {val!r}")
+    return val
+
+
+def _require_strict_bool(mapping: Mapping[str, Any], key: str, *, label: str) -> bool:
+    val = mapping.get(key)
+    if not isinstance(val, bool):
+        raise M12VerificationError(f"{label}: expected boolean field {key!r}, got {val!r}")
+    return val
+
+
+def _validate_live_sram_valid_resume(
+    observed: Mapping[str, Any],
+    *,
+    label: str,
+    expected_chapter: int,
+    expected_gold: int,
+    expected_turn: int,
+    expected_perm_flag_mask: int,
+) -> dict[str, Any]:
+    """Assert that a compatible epoch-256 Suspend save cleanly entered gameplay and restored
+    full PlaySt, permanent flags, and blue unit state without triggering any refusal gate."""
+    chapter_index = _require_strict_int(observed, "chapter_index", label=label)
+    turn = _require_strict_int(observed, "turn", label=label)
+    gold = _require_strict_int(observed, "gold", label=label)
+    perm_flags = _require_strict_int(observed, "perm_flags", label=label)
+    blue_unit_char_ptr = _require_strict_int(observed, "blue_unit_char_ptr", label=label)
+    bmap_main_active = _require_strict_bool(observed, "bmap_main_active", label=label)
+    save_compat_menu_observed = _require_strict_bool(observed, "save_compat_menu_observed", label=label)
+    save_compat_menu_last_state = _require_strict_int(observed, "save_compat_menu_last_state", label=label)
+    save_menu_active = _require_strict_bool(observed, "save_menu_active", label=label)
+    raw_popups = observed.get("refusal_popup_msg_ids")
+    if not isinstance(raw_popups, (list, tuple)) or any(
+        not isinstance(m, int) or isinstance(m, bool) for m in raw_popups
+    ):
+        raise M12VerificationError(f"{label}: expected integer list 'refusal_popup_msg_ids', got {raw_popups!r}")
+    refusal_popup_msg_ids = list(raw_popups)
+
+    if not bmap_main_active:
+        raise M12VerificationError(f"{label}: gProc_BMapMain was not active after valid Suspend resume")
+    if save_compat_menu_observed or save_compat_menu_last_state != SAVE_COMPAT_STATE_EMPTY:
+        raise M12VerificationError(
+            f"{label}: unexpected SaveCompatMenu gate on valid save "
+            f"(observed={save_compat_menu_observed}, last_state={save_compat_menu_last_state})"
+        )
+    if save_menu_active or refusal_popup_msg_ids:
+        raise M12VerificationError(
+            f"{label}: save menu/refusal popup remained active on valid save "
+            f"(save_menu_active={save_menu_active}, popups={[hex(m) for m in refusal_popup_msg_ids]})"
+        )
+    if chapter_index != expected_chapter or gold != expected_gold or turn != expected_turn:
+        raise M12VerificationError(
+            f"{label}: restored PlaySt mismatch "
+            f"(chapter={chapter_index} != {expected_chapter}, gold={gold} != {expected_gold}, turn={turn} != {expected_turn})"
+        )
+    if (perm_flags & expected_perm_flag_mask) != expected_perm_flag_mask:
+        raise M12VerificationError(
+            f"{label}: expected permanent flags not restored "
+            f"(observed=0x{perm_flags:x}, expected_mask=0x{expected_perm_flag_mask:x})"
+        )
+    if not (0x08000000 <= blue_unit_char_ptr < 0x0A000000):
+        raise M12VerificationError(
+            f"{label}: saved blue unit pCharacterData pointer not restored "
+            f"(observed=0x{blue_unit_char_ptr:08X})"
+        )
+
+    return {
+        "chapter_index": chapter_index,
+        "turn": turn,
+        "party_gold": gold,
+        "perm_flags_hex": f"0x{perm_flags:x}",
+        "blue_unit_char_ptr": f"0x{blue_unit_char_ptr:08X}",
+        "bmap_main_active": bmap_main_active,
+        "save_compat_menu_observed": save_compat_menu_observed,
+        "save_compat_menu_last_state": save_compat_menu_last_state,
+        "save_menu_active": save_menu_active,
+        "refusal_popup_msg_ids": [f"0x{m:04X}" for m in refusal_popup_msg_ids],
+        "loaded_cleanly": True,
+    }
+
+
+def _validate_live_sram_rejection(
+    observed: Mapping[str, Any],
+    *,
+    label: str,
+    forbidden_chapter: int,
+    forbidden_gold: int,
+    forbidden_turn: int,
+    forbidden_perm_flag_mask: int,
+    expected_compat_state: int | None = None,
+    expected_refusal_popup_msg_id: int | None = None,
+    require_save_menu_active: bool = False,
+) -> dict[str, Any]:
+    """Assert BOTH that the engine entered its actual fail-closed rejection state (never
+    compatible / never gameplay map) AND that zero saved gameplay state (chapterIndex, turn,
+    gold, injected permanent flags, or blue unit pointer) was installed, even partially."""
+    if forbidden_chapter <= 0 or forbidden_gold <= 0 or forbidden_turn <= 0 or forbidden_perm_flag_mask <= 0:
+        raise M12VerificationError(
+            f"{label}: invalid forbidden gameplay sentinel values "
+            f"(chapter={forbidden_chapter}, gold={forbidden_gold}, turn={forbidden_turn}, mask={forbidden_perm_flag_mask})"
+        )
+    if expected_compat_state is None and expected_refusal_popup_msg_id is None:
+        raise M12VerificationError(f"{label}: rejection check requires at least one expected engine rejection signal")
+    if expected_compat_state is not None and expected_compat_state in (
+        SAVE_COMPAT_STATE_EMPTY,
+        SAVE_COMPAT_STATE_CURRENT,
+    ):
+        raise M12VerificationError(
+            f"{label}: expected_compat_state must be a non-empty incompatible state, got {expected_compat_state}"
+        )
+
+    chapter_index = _require_strict_int(observed, "chapter_index", label=label)
+    turn = _require_strict_int(observed, "turn", label=label)
+    gold = _require_strict_int(observed, "gold", label=label)
+    perm_flags = _require_strict_int(observed, "perm_flags", label=label)
+    blue_unit_char_ptr = _require_strict_int(observed, "blue_unit_char_ptr", label=label)
+    bmap_main_active = _require_strict_bool(observed, "bmap_main_active", label=label)
+    save_compat_menu_observed = _require_strict_bool(observed, "save_compat_menu_observed", label=label)
+    save_compat_menu_last_state = _require_strict_int(observed, "save_compat_menu_last_state", label=label)
+    save_menu_active = _require_strict_bool(observed, "save_menu_active", label=label)
+    raw_popups = observed.get("refusal_popup_msg_ids")
+    if not isinstance(raw_popups, (list, tuple)) or any(
+        not isinstance(m, int) or isinstance(m, bool) for m in raw_popups
+    ):
+        raise M12VerificationError(f"{label}: expected integer list 'refusal_popup_msg_ids', got {raw_popups!r}")
+    refusal_popup_msg_ids = list(raw_popups)
+
+    # 1. Gameplay map must NEVER be active on a rejected save.
+    if bmap_main_active:
+        raise M12VerificationError(
+            f"{label}: gameplay map proc gProc_BMapMain became active despite incompatible/corrupt save"
+        )
+
+    # 2. Actual engine rejection state must match the expected rejection path.
+    if expected_compat_state is not None:
+        if save_compat_menu_last_state == SAVE_COMPAT_STATE_CURRENT:
+            raise M12VerificationError(
+                f"{label}: engine reported SAVE_COMPAT_CURRENT ({SAVE_COMPAT_STATE_CURRENT}) instead of rejecting"
+            )
+        if not save_compat_menu_observed:
+            raise M12VerificationError(
+                f"{label}: SaveCompatMenu gate was not observed active "
+                f"(gSaveCompatMenuActive/gProcScr_SaveCompatMenu missing; last_state={save_compat_menu_last_state})"
+            )
+        if save_compat_menu_last_state != expected_compat_state:
+            raise M12VerificationError(
+                f"{label}: unexpected SaveCompatState {save_compat_menu_last_state}, "
+                f"expected {expected_compat_state}"
+            )
+        if save_menu_active or observed.get("save_menu_ever_active") is True:
+            raise M12VerificationError(
+                f"{label}: ProcScr_SaveMenu became active instead of staying blocked at SaveCompatMenu"
+            )
+
+    if expected_refusal_popup_msg_id is not None:
+        if save_compat_menu_last_state == SAVE_COMPAT_STATE_CURRENT:
+            raise M12VerificationError(
+                f"{label}: unexpected SAVE_COMPAT_CURRENT state recorded on native load refusal path"
+            )
+        if save_compat_menu_observed:
+            raise M12VerificationError(
+                f"{label}: unexpected SaveCompatMenu gate triggered on epoch-256 corrupt-slot refusal path"
+            )
+        if expected_refusal_popup_msg_id not in refusal_popup_msg_ids:
+            raise M12VerificationError(
+                f"{label}: native load refusal popup gProcScr_Savemenu_0 with "
+                f"msgId=0x{expected_refusal_popup_msg_id:04X} not observed "
+                f"(observed={[f'0x{m:04X}' for m in refusal_popup_msg_ids]})"
+            )
+        if require_save_menu_active and not save_menu_active:
+            raise M12VerificationError(
+                f"{label}: ProcScr_SaveMenu did not remain active after native load refusal"
+            )
+
+    # 3. Zero saved gameplay state may be installed (even partially when gold == 0).
+    if chapter_index == forbidden_chapter or chapter_index != 0:
+        raise M12VerificationError(
+            f"{label}: saved chapterIndex was installed "
+            f"(observed={chapter_index}, forbidden={forbidden_chapter})"
+        )
+    if turn == forbidden_turn or turn != 0:
+        raise M12VerificationError(
+            f"{label}: saved chapterTurnNumber was installed "
+            f"(observed={turn}, forbidden={forbidden_turn})"
+        )
+    if gold == forbidden_gold or gold != 0:
+        raise M12VerificationError(
+            f"{label}: saved partyGoldAmount was installed "
+            f"(observed={gold}, forbidden={forbidden_gold})"
+        )
+    if (perm_flags & forbidden_perm_flag_mask) != 0:
+        raise M12VerificationError(
+            f"{label}: saved permanent flags were installed "
+            f"(observed=0x{perm_flags:x}, forbidden_mask=0x{forbidden_perm_flag_mask:x})"
+        )
+    if perm_flags != 0:
+        raise M12VerificationError(
+            f"{label}: unexpected permanent flags installed on rejected save (observed=0x{perm_flags:x})"
+        )
+    if blue_unit_char_ptr != 0:
+        raise M12VerificationError(
+            f"{label}: saved blue unit was installed "
+            f"(gUnitArrayBlue[0].pCharacterData=0x{blue_unit_char_ptr:08X})"
+        )
+
+    return {
+        "observed_chapter_index": chapter_index,
+        "observed_turn": turn,
+        "observed_live_gold": gold,
+        "observed_perm_flags_hex": f"0x{perm_flags:x}",
+        "observed_blue_unit_char_ptr": f"0x{blue_unit_char_ptr:08X}",
+        "bmap_main_active": bmap_main_active,
+        "save_compat_menu_observed": save_compat_menu_observed,
+        "save_compat_menu_last_state": save_compat_menu_last_state,
+        "save_menu_active": save_menu_active,
+        "refusal_popup_msg_ids": [f"0x{m:04X}" for m in refusal_popup_msg_ids],
+        "rejected": True,
+    }
+
+
 def _run_live_sram_compat_on_rom(
     rom_path: Path,
     elf_path: Path,
@@ -2125,15 +2369,64 @@ def _run_live_sram_compat_on_rom(
 
     m10 = _load_py("grado_m10_m12_sram", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
     resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    _, proc_pool_size = resolver("sProcArray")
+    if proc_pool_size <= 0 or (proc_pool_size % PROC_STRUCT_SIZE) != 0:
+        raise M12VerificationError(f"unexpected sProcArray size {proc_pool_size} in {elf_path}")
+    proc_count = proc_pool_size // PROC_STRUCT_SIZE
+    compat_menu_script_addr = resolver("gProcScr_SaveCompatMenu")[0]
+    save_menu_script_addr = resolver("ProcScr_SaveMenu")[0]
+    popup_script_addr = resolver("gProcScr_Savemenu_0")[0]
+    bmap_main_script_addr = resolver("gProc_BMapMain")[0]
+    perm_flags_base = probe_bindings.resolve_elf_symbol_address(elf_path, "gPermanentFlagBits")
+
     slance = (20 << 8) | 0x16
     vuln = (3 << 8) | 0x6B
-    probes = [
+    perm_flag_addrs = [f"0x{perm_flags_base + b:08x}" for b in range(PERMANENT_FLAG_BITS_SIZE)]
+    probes: list[dict[str, Any]] = [
+        {"address": "gSaveCompatMenuActive", "size": 1},
+        {"address": "gSaveCompatMenuLastState", "size": 1},
         {"address": "gPlaySt+0x08", "size": 4},
         {"address": "gPlaySt+0x0E", "size": 1},
         {"address": "gPlaySt+0x10", "size": 2},
+        {"address": "gUnitArrayBlue", "size": 4},
+        *({"address": addr, "size": 1} for addr in perm_flag_addrs),
     ]
+    for i in range(proc_count):
+        probes.append({"address": f"sProcArray+0x{i * PROC_STRUCT_SIZE:x}", "size": 4})
+        probes.append(
+            {"address": f"sProcArray+0x{i * PROC_STRUCT_SIZE + SAVEMENU_POPUP_MSG_ID_OFFSET:x}", "size": 4}
+        )
 
-    def _exec(td: Path, name: str, sram_bytes: bytes, frame: int) -> dict[str, int]:
+    def _decode_checkpoint(cp_map: Mapping[str, int]) -> dict[str, Any]:
+        scripts = [cp_map[f"sprocarray+0x{i * PROC_STRUCT_SIZE:x}"] for i in range(proc_count)]
+        popups = [
+            cp_map[f"sprocarray+0x{i * PROC_STRUCT_SIZE + SAVEMENU_POPUP_MSG_ID_OFFSET:x}"]
+            for i in range(proc_count)
+            if scripts[i] == popup_script_addr
+        ]
+        perm_bytes = bytes(cp_map[addr] & 0xFF for addr in perm_flag_addrs)
+        return {
+            "compat_active": cp_map["gsavecompatmenuactive"] != 0 and compat_menu_script_addr in scripts,
+            "compat_last_state": cp_map["gsavecompatmenulaststate"],
+            "save_menu_active": save_menu_script_addr in scripts,
+            "bmap_main_active": bmap_main_script_addr in scripts,
+            "refusal_popup_msg_ids": popups,
+            "gold": cp_map["gplayst+0x08"],
+            "chapter_index": cp_map["gplayst+0x0e"],
+            "turn": cp_map["gplayst+0x10"],
+            "perm_flags": int.from_bytes(perm_bytes, "little"),
+            "blue_unit_char_ptr": cp_map["gunitarrayblue"],
+        }
+
+    def _exec(
+        td: Path,
+        name: str,
+        sram_bytes: bytes,
+        final_frame: int,
+        *,
+        gate_frame: int = 1020,
+        reject_gate_gameplay: bool = False,
+    ) -> dict[str, Any]:
         s_p = td / f"{name}.sav"
         s_p.write_bytes(sram_bytes)
         sp = td / f"{name}.json"
@@ -2143,20 +2436,62 @@ def _run_live_sram_compat_on_rom(
                     "schema_version": 1,
                     "name": name,
                     "frames": m10._emu_resume_frames(),
-                    "checkpoints": [{"name": "check", "frame": frame, "framebuffer": False, "probes": probes}],
+                    "checkpoints": [
+                        {"name": "gate", "frame": gate_frame, "framebuffer": False, "probes": probes},
+                        {"name": "final", "frame": final_frame, "framebuffer": False, "probes": probes},
+                    ],
                 }
             ),
             encoding="utf-8",
         )
         cap = gba_playtest.capture(rom_path, gba_playtest.load_scenario(sp, symbol_resolver=resolver), sram_image=s_p)
-        return {pr["address"].lower(): int(pr["value"], 0) for pr in cap["checkpoints"][0]["probes"]}
+        by_name = {
+            cp["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in cp["probes"]}
+            for cp in cap["checkpoints"]
+        }
+        gate = _decode_checkpoint(by_name["gate"])
+        final = _decode_checkpoint(by_name["final"])
+
+        if gate["compat_active"] and gate["compat_last_state"] != final["compat_last_state"]:
+            raise M12VerificationError(
+                f"{name}: inconsistent SaveCompatState between gate ({gate['compat_last_state']}) "
+                f"and final ({final['compat_last_state']})"
+            )
+        if reject_gate_gameplay and (
+            gate["bmap_main_active"]
+            or gate["chapter_index"] != 0
+            or gate["turn"] != 0
+            or gate["gold"] != 0
+            or gate["perm_flags"] != 0
+            or gate["blue_unit_char_ptr"] != 0
+        ):
+            raise M12VerificationError(
+                f"{name}: saved gameplay state leaked at gate checkpoint "
+                f"(bmap={gate['bmap_main_active']}, chapter={gate['chapter_index']}, turn={gate['turn']}, "
+                f"gold={gate['gold']}, perm_flags=0x{gate['perm_flags']:x}, "
+                f"blue_unit=0x{gate['blue_unit_char_ptr']:08X})"
+            )
+
+        return {
+            "chapter_index": final["chapter_index"],
+            "turn": final["turn"],
+            "gold": final["gold"],
+            "perm_flags": final["perm_flags"],
+            "blue_unit_char_ptr": final["blue_unit_char_ptr"],
+            "bmap_main_active": final["bmap_main_active"],
+            "save_compat_menu_observed": gate["compat_active"] or final["compat_active"],
+            "save_compat_menu_last_state": final["compat_last_state"],
+            "save_menu_active": final["save_menu_active"],
+            "save_menu_ever_active": gate["save_menu_active"] or final["save_menu_active"],
+            "refusal_popup_msg_ids": final["refusal_popup_msg_ids"],
+        }
 
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="grado_m12_sram_", dir=build_dir) as td_str:
         td = Path(td_str)
 
-        # 1. Valid epoch-256 Suspend/Resume at CH-16 (index 17, gold 32,800G)
+        # 1. Valid epoch-256 Suspend/Resume at CH-16 (index 17, gold 32,800G, turn 3, flags 166+181+220)
         valid_sram = m10._build_grado_m10_sram(
             repo_root,
             17,
@@ -2176,21 +2511,52 @@ def _run_live_sram_compat_on_rom(
                 ],
             },
         )
-        c_ok = _exec(td, "m12-sram-valid-ch16", valid_sram, 1500)
-        if c_ok["gplayst+0x0e"] != 17 or c_ok["gplayst+0x08"] != 32800 or c_ok["gplayst+0x10"] != 3:
-            raise M12VerificationError(f"patched-ROM live valid epoch-256 Suspend/Resume failed: {c_ok}")
+        obs_ok = _exec(td, "m12-sram-valid-ch16", valid_sram, 1500)
+        valid_rep = _validate_live_sram_valid_resume(
+            obs_ok,
+            label="patched-ROM live valid epoch-256 Suspend/Resume",
+            expected_chapter=17,
+            expected_gold=32800,
+            expected_turn=3,
+            expected_perm_flag_mask=_perm_flag_mask((166, 181, 220)),
+        )
 
-        # 2. Out-of-epoch (compat_epoch=2) fail-closed rejection
-        bad_ep = bytearray(m10._build_grado_m10_sram(repo_root, 16, party_gold=22222))
+        # 2. Out-of-epoch (compat_epoch=2) fail-closed rejection with full Suspend payload
+        bad_ep = bytearray(
+            m10._build_grado_m10_sram(
+                repo_root,
+                16,
+                party_gold=22222,
+                perm_flags=(166,),
+                suspend_spec={
+                    "turn": 4,
+                    "cx": 6,
+                    "cy": 5,
+                    "blue": [
+                        m10._pack_suspend_unit(0x12, 0x08, 16, 6, 5, 50, 50, 24, 22, 22, 20, 18, 18, slance, vuln),
+                    ],
+                    "red": [
+                        m10._pack_suspend_unit(0x47, 0x0F, 12, 14, 5, 48, 48, 20, 18, 16, 16, 14, 0, slance, ai1=3, ai2=3),
+                    ],
+                },
+            )
+        )
         bad_meta = sft.build_current_expansion_save_meta(repo_root)
         bad_meta.compat_epoch = 2
         bad_meta.build_commit_short = sram_fixture.DETERMINISTIC_BUILD_COMMIT_SHORT
         bad_meta.checksum = 0
         bad_meta.checksum = bad_meta.computed_checksum()
         bad_ep[sft.META_OFFSET : sft.META_OFFSET + sft.META_SIZE] = bad_meta.pack()
-        c_ep = _exec(td, "m12-sram-neg-epoch2", bytes(bad_ep), 1550)
-        if c_ep["gplayst+0x08"] == 22222:
-            raise M12VerificationError("patched-ROM live SRAM negative control failed: epoch-2 save loaded!")
+        obs_ep = _exec(td, "m12-sram-neg-epoch2", bytes(bad_ep), 1550, reject_gate_gameplay=True)
+        ep_rep = _validate_live_sram_rejection(
+            obs_ep,
+            label="patched-ROM live SRAM negative control (out-of-epoch 2)",
+            forbidden_chapter=16,
+            forbidden_gold=22222,
+            forbidden_turn=4,
+            forbidden_perm_flag_mask=_perm_flag_mask((166, 181)),
+            expected_compat_state=SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+        )
 
         # 3. Corrupt multi-bit STATE-DIRECTION (flags 166+167 both set) fail-closed rejection
         corrupt_sram = m10._build_grado_m10_sram(
@@ -2206,28 +2572,34 @@ def _run_live_sram_compat_on_rom(
                 "red": [m10._pack_suspend_unit(0xAA, 0x07, 11, 15, 11, 44, 44, 18, 14, 14, 16, 8, 0, slance, ai1=3, ai2=3)],
             },
         )
-        c_cor = _exec(td, "m12-sram-neg-multibit", corrupt_sram, 1550)
-        if c_cor["gplayst+0x08"] == 33333:
-            raise M12VerificationError("patched-ROM live SRAM negative control failed: corrupt multi-bit save loaded!")
+        obs_cor = _exec(td, "m12-sram-neg-multibit", corrupt_sram, 1550, reject_gate_gameplay=True)
+        cor_rep = _validate_live_sram_rejection(
+            obs_cor,
+            label="patched-ROM live SRAM negative control (corrupt multi-bit STATE-DIRECTION)",
+            forbidden_chapter=19,
+            forbidden_gold=33333,
+            forbidden_turn=5,
+            forbidden_perm_flag_mask=_perm_flag_mask((166, 167, 181)),
+            expected_refusal_popup_msg_id=MSG_SAVE_COMPAT_UNKNOWN,
+            require_save_menu_active=True,
+        )
 
     return {
-        "valid_epoch256_suspend_resume": {
-            "chapter_index": c_ok["gplayst+0x0e"],
-            "turn": c_ok["gplayst+0x10"],
-            "party_gold": c_ok["gplayst+0x08"],
-            "loaded_cleanly": True,
-        },
+        "valid_epoch256_suspend_resume": valid_rep,
         "out_of_epoch2_fail_closed": {
             "injected_epoch": 2,
+            "injected_chapter": 16,
+            "injected_turn": 4,
             "injected_gold": 22222,
-            "observed_live_gold": c_ep["gplayst+0x08"],
-            "rejected": True,
+            "injected_flags": [166, 181],
+            **ep_rep,
         },
         "corrupt_multibit_direction_fail_closed": {
-            "injected_flags": [166, 167],
+            "injected_chapter": 19,
+            "injected_turn": 5,
             "injected_gold": 33333,
-            "observed_live_gold": c_cor["gplayst+0x08"],
-            "rejected": True,
+            "injected_flags": [166, 167, 181],
+            **cor_rep,
         },
     }
 

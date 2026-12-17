@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import contextlib
 import importlib.util
 import io
@@ -221,10 +222,40 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         self.assertIn("!= expected 256", res["negative_control_mutated_rom_epoch"])
 
         sram = res["patched_rom_live_sram_compat"]
-        self.assertTrue(sram["valid_epoch256_suspend_resume"]["loaded_cleanly"])
-        self.assertEqual(sram["valid_epoch256_suspend_resume"]["party_gold"], 32800)
-        self.assertTrue(sram["out_of_epoch2_fail_closed"]["rejected"])
-        self.assertTrue(sram["corrupt_multibit_direction_fail_closed"]["rejected"])
+        valid = sram["valid_epoch256_suspend_resume"]
+        self.assertTrue(valid["loaded_cleanly"])
+        self.assertEqual(valid["chapter_index"], 17)
+        self.assertEqual(valid["turn"], 3)
+        self.assertEqual(valid["party_gold"], 32800)
+        self.assertTrue(valid["bmap_main_active"])
+        self.assertFalse(valid["save_compat_menu_observed"])
+        self.assertNotEqual(int(valid["blue_unit_char_ptr"], 16), 0)
+        expected_valid_flags = self.verifier._perm_flag_mask((166, 181, 220))
+        self.assertEqual(int(valid["perm_flags_hex"], 16) & expected_valid_flags, expected_valid_flags)
+
+        ep2 = sram["out_of_epoch2_fail_closed"]
+        self.assertTrue(ep2["rejected"])
+        self.assertTrue(ep2["save_compat_menu_observed"])
+        self.assertEqual(ep2["save_compat_menu_last_state"], self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE)
+        self.assertFalse(ep2["bmap_main_active"])
+        self.assertFalse(ep2["save_menu_active"])
+        self.assertEqual(ep2["observed_chapter_index"], 0)
+        self.assertEqual(ep2["observed_turn"], 0)
+        self.assertEqual(ep2["observed_live_gold"], 0)
+        self.assertEqual(int(ep2["observed_perm_flags_hex"], 16), 0)
+        self.assertEqual(int(ep2["observed_blue_unit_char_ptr"], 16), 0)
+
+        cor = sram["corrupt_multibit_direction_fail_closed"]
+        self.assertTrue(cor["rejected"])
+        self.assertTrue(cor["save_menu_active"])
+        self.assertFalse(cor["bmap_main_active"])
+        self.assertFalse(cor["save_compat_menu_observed"])
+        self.assertIn(f"0x{self.verifier.MSG_SAVE_COMPAT_UNKNOWN:04X}", cor["refusal_popup_msg_ids"])
+        self.assertEqual(cor["observed_chapter_index"], 0)
+        self.assertEqual(cor["observed_turn"], 0)
+        self.assertEqual(cor["observed_live_gold"], 0)
+        self.assertEqual(int(cor["observed_perm_flags_hex"], 16), 0)
+        self.assertEqual(int(cor["observed_blue_unit_char_ptr"], 16), 0)
 
     def test_m12_regression_suite_on_roundtripped_patched_rom(self) -> None:
         for rel in (
@@ -262,8 +293,31 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertFalse(dirs[solo_dir]["paired_card_active"])
             self.assertEqual(dirs[solo_dir]["ending_entry_index"], 44)
 
-        self.assertTrue(emu["live_sram_save_compat"]["out_of_epoch2_fail_closed"]["rejected"])
-        self.assertTrue(emu["live_sram_save_compat"]["corrupt_multibit_direction_fail_closed"]["rejected"])
+        live_sram = emu["live_sram_save_compat"]
+        self.assertTrue(live_sram["out_of_epoch2_fail_closed"]["rejected"])
+        self.assertTrue(live_sram["out_of_epoch2_fail_closed"]["save_compat_menu_observed"])
+        self.assertEqual(
+            live_sram["out_of_epoch2_fail_closed"]["save_compat_menu_last_state"],
+            self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+        )
+        self.assertEqual(live_sram["out_of_epoch2_fail_closed"]["observed_chapter_index"], 0)
+        self.assertEqual(live_sram["out_of_epoch2_fail_closed"]["observed_turn"], 0)
+        self.assertEqual(live_sram["out_of_epoch2_fail_closed"]["observed_live_gold"], 0)
+        self.assertEqual(int(live_sram["out_of_epoch2_fail_closed"]["observed_perm_flags_hex"], 16), 0)
+        self.assertEqual(int(live_sram["out_of_epoch2_fail_closed"]["observed_blue_unit_char_ptr"], 16), 0)
+        self.assertTrue(live_sram["corrupt_multibit_direction_fail_closed"]["rejected"])
+        self.assertTrue(live_sram["corrupt_multibit_direction_fail_closed"]["save_menu_active"])
+        self.assertIn(
+            f"0x{self.verifier.MSG_SAVE_COMPAT_UNKNOWN:04X}",
+            live_sram["corrupt_multibit_direction_fail_closed"]["refusal_popup_msg_ids"],
+        )
+        self.assertEqual(live_sram["corrupt_multibit_direction_fail_closed"]["observed_chapter_index"], 0)
+        self.assertEqual(live_sram["corrupt_multibit_direction_fail_closed"]["observed_turn"], 0)
+        self.assertEqual(live_sram["corrupt_multibit_direction_fail_closed"]["observed_live_gold"], 0)
+        self.assertEqual(int(live_sram["corrupt_multibit_direction_fail_closed"]["observed_perm_flags_hex"], 16), 0)
+        self.assertEqual(
+            int(live_sram["corrupt_multibit_direction_fail_closed"]["observed_blue_unit_char_ptr"], 16), 0
+        )
 
         perf = res["test_perf"]
         self.assertEqual(perf["status"], "ok")
@@ -1583,6 +1637,378 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual(out_buf.getvalue(), "")
             self.assertRegex(err_buf.getvalue(), r"^ERROR: missing built reference ROM or ELF for M12 regression")
+
+    def test_m12_live_sram_rejection_fails_on_partial_load_fixtures(self) -> None:
+        """Finding 4957148840: both out_of_epoch2 and corrupt_multibit_direction rejection checks
+        MUST fail with M12VerificationError on partial-load fixtures where gold was cleared to 0
+        yet chapterIndex, turn, permanent flags, blue units, gameplay proc, or missing/compatible
+        engine rejection state leaked."""
+        ep2_mask = self.verifier._perm_flag_mask((166, 181))
+        cor_mask = self.verifier._perm_flag_mask((166, 167, 181))
+
+        clean_ep2 = {
+            "chapter_index": 0,
+            "turn": 0,
+            "gold": 0,
+            "perm_flags": 0,
+            "blue_unit_char_ptr": 0,
+            "bmap_main_active": False,
+            "save_compat_menu_observed": True,
+            "save_compat_menu_last_state": self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+            "save_menu_active": False,
+            "save_menu_ever_active": False,
+            "refusal_popup_msg_ids": [],
+        }
+        clean_cor = {
+            "chapter_index": 0,
+            "turn": 0,
+            "gold": 0,
+            "perm_flags": 0,
+            "blue_unit_char_ptr": 0,
+            "bmap_main_active": False,
+            "save_compat_menu_observed": False,
+            "save_compat_menu_last_state": self.verifier.SAVE_COMPAT_STATE_EMPTY,
+            "save_menu_active": True,
+            "save_menu_ever_active": True,
+            "refusal_popup_msg_ids": [self.verifier.MSG_SAVE_COMPAT_UNKNOWN],
+        }
+
+        # Clean baselines pass
+        ok_ep2 = self.verifier._validate_live_sram_rejection(
+            clean_ep2,
+            label="unit-ep2",
+            forbidden_chapter=16,
+            forbidden_gold=22222,
+            forbidden_turn=4,
+            forbidden_perm_flag_mask=ep2_mask,
+            expected_compat_state=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+        )
+        self.assertTrue(ok_ep2["rejected"])
+        ok_cor = self.verifier._validate_live_sram_rejection(
+            clean_cor,
+            label="unit-cor",
+            forbidden_chapter=19,
+            forbidden_gold=33333,
+            forbidden_turn=5,
+            forbidden_perm_flag_mask=cor_mask,
+            expected_refusal_popup_msg_id=self.verifier.MSG_SAVE_COMPAT_UNKNOWN,
+            require_save_menu_active=True,
+        )
+        self.assertTrue(ok_cor["rejected"])
+
+        # Partial-load fixtures (gold == 0!) MUST fail out_of_epoch2
+        ep2_failures = (
+            ("gold0_chapter16_restored", {"chapter_index": 16}, r"chapterIndex was installed"),
+            ("gold0_turn4_restored", {"turn": 4}, r"chapterTurnNumber was installed"),
+            ("gold0_flag166_installed", {"perm_flags": self.verifier._perm_flag_mask((166,))}, r"permanent flags were installed"),
+            ("gold0_flag181_installed", {"perm_flags": self.verifier._perm_flag_mask((181,))}, r"permanent flags were installed"),
+            ("gold0_unrelated_flag_installed", {"perm_flags": 1}, r"unexpected permanent flags"),
+            ("gold0_blue_unit_installed", {"blue_unit_char_ptr": 0x08994DAC}, r"blue unit was installed"),
+            ("gold0_bmap_main_active", {"bmap_main_active": True}, r"gProc_BMapMain became active"),
+            ("compat_menu_not_observed", {"save_compat_menu_observed": False}, r"SaveCompatMenu gate was not observed"),
+            (
+                "compat_state_reported_current",
+                {"save_compat_menu_last_state": self.verifier.SAVE_COMPAT_STATE_CURRENT},
+                r"SAVE_COMPAT_CURRENT",
+            ),
+            (
+                "compat_state_reported_empty",
+                {"save_compat_menu_last_state": self.verifier.SAVE_COMPAT_STATE_EMPTY},
+                r"unexpected SaveCompatState",
+            ),
+            ("save_menu_entered", {"save_menu_active": True}, r"ProcScr_SaveMenu became active"),
+            ("save_menu_ever_entered", {"save_menu_ever_active": True}, r"ProcScr_SaveMenu became active"),
+            ("gold_leaked", {"gold": 22222}, r"partyGoldAmount was installed"),
+        )
+        for case_name, patch_fields, expected_regex in ep2_failures:
+            with self.subTest(control="out_of_epoch2", case=case_name):
+                with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                    self.verifier._validate_live_sram_rejection(
+                        {**clean_ep2, **patch_fields},
+                        label="unit-ep2",
+                        forbidden_chapter=16,
+                        forbidden_gold=22222,
+                        forbidden_turn=4,
+                        forbidden_perm_flag_mask=ep2_mask,
+                        expected_compat_state=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                    )
+
+        # Partial-load fixtures (gold == 0!) MUST fail corrupt_multibit_direction
+        cor_failures = (
+            ("gold0_chapter19_restored", {"chapter_index": 19}, r"chapterIndex was installed"),
+            ("gold0_turn5_restored", {"turn": 5}, r"chapterTurnNumber was installed"),
+            ("gold0_flag166_installed", {"perm_flags": self.verifier._perm_flag_mask((166,))}, r"permanent flags were installed"),
+            ("gold0_flag167_installed", {"perm_flags": self.verifier._perm_flag_mask((167,))}, r"permanent flags were installed"),
+            ("gold0_both_dir_flags_installed", {"perm_flags": self.verifier._perm_flag_mask((166, 167))}, r"permanent flags were installed"),
+            ("gold0_blue_unit_installed", {"blue_unit_char_ptr": 0x08994DAC}, r"blue unit was installed"),
+            ("gold0_bmap_main_active", {"bmap_main_active": True}, r"gProc_BMapMain became active"),
+            ("refusal_popup_missing", {"refusal_popup_msg_ids": []}, r"refusal popup"),
+            ("refusal_popup_wrong_msgid", {"refusal_popup_msg_ids": [0x0892]}, r"refusal popup"),
+            ("save_menu_not_active", {"save_menu_active": False}, r"ProcScr_SaveMenu did not remain active"),
+            (
+                "compat_state_reported_current",
+                {"save_compat_menu_last_state": self.verifier.SAVE_COMPAT_STATE_CURRENT},
+                r"SAVE_COMPAT_CURRENT",
+            ),
+            ("unexpected_compat_gate", {"save_compat_menu_observed": True}, r"unexpected SaveCompatMenu gate"),
+            ("gold_leaked", {"gold": 33333}, r"partyGoldAmount was installed"),
+        )
+        for case_name, patch_fields, expected_regex in cor_failures:
+            with self.subTest(control="corrupt_multibit_direction", case=case_name):
+                with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                    self.verifier._validate_live_sram_rejection(
+                        {**clean_cor, **patch_fields},
+                        label="unit-cor",
+                        forbidden_chapter=19,
+                        forbidden_gold=33333,
+                        forbidden_turn=5,
+                        forbidden_perm_flag_mask=cor_mask,
+                        expected_refusal_popup_msg_id=self.verifier.MSG_SAVE_COMPAT_UNKNOWN,
+                        require_save_menu_active=True,
+                    )
+
+        # End-to-end _run_live_sram_compat_on_rom harness with mocked capture returning partial-load probes
+        playtest_dir = REPO_ROOT / "tools/gba-playtest"
+        if str(playtest_dir) not in sys.path:
+            sys.path.insert(0, str(playtest_dir))
+        import gba_playtest  # type: ignore[import-not-found]
+        import probe_bindings  # type: ignore[import-not-found]
+
+        proc_size = self.verifier.PROC_STRUCT_SIZE
+        proc_count = 4
+        perm_base = 0x03005250
+        sym_table = {
+            "sProcArray": (0x02038314, proc_count * proc_size),
+            "gProcScr_SaveCompatMenu": (0x089EDA44, 0xB8),
+            "ProcScr_SaveMenu": (0x089EE014, 0x2F0),
+            "gProcScr_Savemenu_0": (0x089EDED4, 0x30),
+            "gProc_BMapMain": (0x0861A184, 0x248),
+        }
+
+        class _FakeResolver:
+            def __init__(self, _elf: pathlib.Path) -> None:
+                pass
+
+            def __call__(self, sym: str) -> tuple[int, int]:
+                return sym_table[sym]
+
+        def _make_cp(
+            name: str,
+            *,
+            compat_active: int = 0,
+            compat_last: int = 0,
+            gold: int = 0,
+            chapter: int = 0,
+            turn: int = 0,
+            perm_flags_int: int = 0,
+            unit0: int = 0,
+            scripts: Sequence[int] = (),
+            popup_msg_ids: Mapping[int, int] | None = None,
+        ) -> dict[str, object]:
+            popup_msg_ids = popup_msg_ids or {}
+            probes_out: list[dict[str, object]] = [
+                {"address": "gSaveCompatMenuActive", "size": 1, "value": f"0x{compat_active:02x}"},
+                {"address": "gSaveCompatMenuLastState", "size": 1, "value": f"0x{compat_last:02x}"},
+                {"address": "gPlaySt+0x08", "size": 4, "value": f"0x{gold:08x}"},
+                {"address": "gPlaySt+0x0E", "size": 1, "value": f"0x{chapter:02x}"},
+                {"address": "gPlaySt+0x10", "size": 2, "value": f"0x{turn:04x}"},
+                {"address": "gUnitArrayBlue", "size": 4, "value": f"0x{unit0:08x}"},
+            ]
+            pf_bytes = perm_flags_int.to_bytes(self.verifier.PERMANENT_FLAG_BITS_SIZE, "little")
+            for b, bv in enumerate(pf_bytes):
+                probes_out.append({"address": f"0x{perm_base + b:08x}", "size": 1, "value": f"0x{bv:02x}"})
+            for i in range(proc_count):
+                sc = scripts[i] if i < len(scripts) else 0
+                probes_out.append({"address": f"sProcArray+0x{i * proc_size:x}", "size": 4, "value": f"0x{sc:08x}"})
+                probes_out.append(
+                    {
+                        "address": f"sProcArray+0x{i * proc_size + self.verifier.SAVEMENU_POPUP_MSG_ID_OFFSET:x}",
+                        "size": 4,
+                        "value": f"0x{popup_msg_ids.get(i, 0):08x}",
+                    }
+                )
+            return {"name": name, "probes": probes_out}
+
+        def _baseline_captures() -> dict[str, dict[str, object]]:
+            return {
+                "m12-sram-valid-ch16": {
+                    "checkpoints": [
+                        _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                        _make_cp(
+                            "final",
+                            gold=32800,
+                            chapter=17,
+                            turn=3,
+                            perm_flags_int=self.verifier._perm_flag_mask((166, 181, 220)),
+                            unit0=0x08994DAC,
+                            scripts=[sym_table["gProc_BMapMain"][0]],
+                        ),
+                    ]
+                },
+                "m12-sram-neg-epoch2": {
+                    "checkpoints": [
+                        _make_cp(
+                            "gate",
+                            compat_active=1,
+                            compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                            scripts=[sym_table["gProcScr_SaveCompatMenu"][0]],
+                        ),
+                        _make_cp(
+                            "final",
+                            compat_active=0,
+                            compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                        ),
+                    ]
+                },
+                "m12-sram-neg-multibit": {
+                    "checkpoints": [
+                        _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                        _make_cp(
+                            "final",
+                            scripts=[sym_table["ProcScr_SaveMenu"][0], sym_table["gProcScr_Savemenu_0"][0]],
+                            popup_msg_ids={1: self.verifier.MSG_SAVE_COMPAT_UNKNOWN},
+                        ),
+                    ]
+                },
+            }
+
+        def _run_with_captures(captures: dict[str, dict[str, object]]) -> dict[str, object]:
+            with (
+                mock.patch.object(probe_bindings, "ElfSymbolResolver", _FakeResolver),
+                mock.patch.object(probe_bindings, "resolve_elf_symbol_address", return_value=perm_base),
+                mock.patch.object(
+                    gba_playtest,
+                    "load_scenario",
+                    side_effect=lambda sp, symbol_resolver=None: json.loads(pathlib.Path(sp).read_text(encoding="utf-8")),
+                ),
+                mock.patch.object(
+                    gba_playtest,
+                    "capture",
+                    side_effect=lambda _rom, scen, sram_image=None: captures[scen["name"]],
+                ),
+            ):
+                return self.verifier._run_live_sram_compat_on_rom(
+                    REPO_ROOT / "fake.gba", REPO_ROOT / "fake.elf", REPO_ROOT
+                )
+
+        # Clean baseline passes end-to-end
+        res_ok = _run_with_captures(_baseline_captures())
+        self.assertTrue(res_ok["valid_epoch256_suspend_resume"]["loaded_cleanly"])
+        self.assertTrue(res_ok["out_of_epoch2_fail_closed"]["rejected"])
+        self.assertTrue(res_ok["corrupt_multibit_direction_fail_closed"]["rejected"])
+
+        # Partial-load regressions on BOTH negative controls MUST raise M12VerificationError!
+        e2e_partial_cases = (
+            (
+                "epoch2_gold0_chapter16_turn4",
+                "m12-sram-neg-epoch2",
+                [
+                    _make_cp(
+                        "gate",
+                        compat_active=1,
+                        compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                        scripts=[sym_table["gProcScr_SaveCompatMenu"][0]],
+                    ),
+                    _make_cp(
+                        "final",
+                        compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                        gold=0,
+                        chapter=16,
+                        turn=4,
+                    ),
+                ],
+                r"chapterIndex was installed",
+            ),
+            (
+                "epoch2_gold0_perm_flag166_and_unit",
+                "m12-sram-neg-epoch2",
+                [
+                    _make_cp(
+                        "gate",
+                        compat_active=1,
+                        compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                        scripts=[sym_table["gProcScr_SaveCompatMenu"][0]],
+                    ),
+                    _make_cp(
+                        "final",
+                        compat_last=self.verifier.SAVE_COMPAT_STATE_CONFIG_INCOMPATIBLE,
+                        gold=0,
+                        perm_flags_int=self.verifier._perm_flag_mask((166,)),
+                        unit0=0x08994DAC,
+                    ),
+                ],
+                r"permanent flags were installed",
+            ),
+            (
+                "epoch2_no_rejection_gate_observed",
+                "m12-sram-neg-epoch2",
+                [_make_cp("gate"), _make_cp("final", gold=0)],
+                r"SaveCompatMenu gate was not observed",
+            ),
+            (
+                "multibit_gold0_chapter19_turn5",
+                "m12-sram-neg-multibit",
+                [
+                    _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                    _make_cp(
+                        "final",
+                        gold=0,
+                        chapter=19,
+                        turn=5,
+                        scripts=[sym_table["ProcScr_SaveMenu"][0], sym_table["gProcScr_Savemenu_0"][0]],
+                        popup_msg_ids={1: self.verifier.MSG_SAVE_COMPAT_UNKNOWN},
+                    ),
+                ],
+                r"chapterIndex was installed",
+            ),
+            (
+                "multibit_gold0_blue_unit_installed",
+                "m12-sram-neg-multibit",
+                [
+                    _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                    _make_cp(
+                        "final",
+                        gold=0,
+                        unit0=0x08994DAC,
+                        scripts=[sym_table["ProcScr_SaveMenu"][0], sym_table["gProcScr_Savemenu_0"][0]],
+                        popup_msg_ids={1: self.verifier.MSG_SAVE_COMPAT_UNKNOWN},
+                    ),
+                ],
+                r"blue unit was installed",
+            ),
+            (
+                "multibit_missing_refusal_popup",
+                "m12-sram-neg-multibit",
+                [
+                    _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                    _make_cp("final", gold=0, scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                ],
+                r"refusal popup",
+            ),
+            (
+                "valid_missing_flag220_or_blue_unit",
+                "m12-sram-valid-ch16",
+                [
+                    _make_cp("gate", scripts=[sym_table["ProcScr_SaveMenu"][0]]),
+                    _make_cp(
+                        "final",
+                        gold=32800,
+                        chapter=17,
+                        turn=3,
+                        perm_flags_int=self.verifier._perm_flag_mask((166, 181)),
+                        unit0=0x08994DAC,
+                        scripts=[sym_table["gProc_BMapMain"][0]],
+                    ),
+                ],
+                r"expected permanent flags not restored",
+            ),
+        )
+        for case_name, target_scen, bad_cps, expected_regex in e2e_partial_cases:
+            with self.subTest(e2e_case=case_name):
+                caps = _baseline_captures()
+                caps[target_scen] = {"checkpoints": bad_cps}
+                with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                    _run_with_captures(caps)
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):
