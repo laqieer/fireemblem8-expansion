@@ -113,7 +113,9 @@ REQUIRED_DEPENDENT_ISSUES: tuple[str, ...] = (
     "#369", "#374", "#375",
 )
 DESIGN_REPO_NAME = "laqieer/Restoration_of_Grado-Design"
-DESIGN_REPO_DEPENDENT_ISSUES: frozenset[str] = frozenset(f"#{n}" for n in range(317, 325))
+DESIGN_REPO_DEPENDENT_ISSUES: frozenset[str] = frozenset(
+    f"#{n}" for n in (312, 317, 318, 319, 320, 321, 322, 323, 324, 369)
+)
 IMPLEMENTATION_REPO_DEPENDENT_ISSUES: frozenset[str] = frozenset(
     i for i in REQUIRED_DEPENDENT_ISSUES if i not in DESIGN_REPO_DEPENDENT_ISSUES
 )
@@ -226,6 +228,7 @@ _HANDOFF_COMMENT_KEYS = frozenset({
     "closure_hold", "mention", "positive_artifact_path", "positive_artifact_sha256",
     "control_artifact_path", "control_artifact_sha256", "environment", "clean_state",
     "steps", "expected", "requested_judgment", "manual_criterion", "manual_criteria",
+    "other_ownership", "ownership_reason",
 })
 _REQUIRED_MANUAL_CRITERIA_SET = frozenset(REQUIRED_MANUAL_CRITERIA)
 _BT_FENCE_OPEN_RE = re.compile(r"^(`{3,})([^`]*)$")
@@ -1327,10 +1330,28 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, Mapping) or raw.get("schema") != "fe8.manual-testing-handoff.v1":
             raise M13VerificationError(f"unexpected schema in {MANUAL_HANDOFF_CONTRACT_REL}")
-        act, comp = raw["activation"], raw["completion"]["comment"]
-        open_pr_val = raw["completion"].get("open_pr_head_validation")
+        act, comp_section = raw["activation"], raw["completion"]
+        comp = comp_section["comment"]
+        open_pr_val = comp_section.get("open_pr_head_validation")
         if not isinstance(open_pr_val, Mapping) or open_pr_val.get("must_equal_activation_commit") is not True or open_pr_val.get("changed_head_requires_fresh_handoff") is not True:
             raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required completion.open_pr_head_validation contract")
+        own_exc = comp_section.get("ownership_exception")
+        if (
+            not isinstance(own_exc, Mapping)
+            or not isinstance(own_exc.get("flag"), str)
+            or not own_exc["flag"].strip()
+            or not isinstance(own_exc.get("reason_field"), str)
+            or not own_exc["reason_field"].strip()
+            or own_exc.get("required_when_true") is not True
+            or own_exc.get("forbidden_when_false") is not True
+        ):
+            raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required completion.ownership_exception contract")
+        remove_label = comp_section.get("remove_label")
+        remove_temp_assignee = comp_section.get("remove_temporary_assignee")
+        if not isinstance(remove_label, str) or remove_label != act["label"]:
+            raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} completion.remove_label mismatch: {remove_label!r}")
+        if not isinstance(remove_temp_assignee, str) or not remove_temp_assignee.strip():
+            raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing completion.remove_temporary_assignee")
         queue = raw.get("queue")
         if not isinstance(queue, Mapping):
             raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required queue contract")
@@ -1345,7 +1366,17 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
             "accepted_shapes": tuple(comp["fields"]["evidence_url"]["accepted_shapes"]),
             "allowed_outcomes": frozenset(comp["fields"]["outcome"]["enum"]), "accepted_outcome": comp["cleanup_allowed_outcome"],
             "open_pr_head_validation": dict(open_pr_val),
-            "remove_label_from": tuple(raw["completion"].get("remove_label_from") or ()),
+            "remove_label": remove_label,
+            "remove_label_from": tuple(comp_section.get("remove_label_from") or ()),
+            "remove_temporary_assignee": remove_temp_assignee.strip(),
+            "remove_temporary_assignee_from": tuple(comp_section.get("remove_temporary_assignee_from") or ()),
+            "unless_other_ownership": comp_section.get("unless_other_ownership") is True,
+            "ownership_exception": {
+                "flag": own_exc["flag"].strip(),
+                "reason_field": own_exc["reason_field"].strip(),
+                "required_when_true": own_exc["required_when_true"] is True,
+                "forbidden_when_false": own_exc["forbidden_when_false"] is True,
+            },
             "issue_only_when_no_open_implementation_pr": queue.get("issue_only_when_no_open_implementation_pr") is True,
             "require_every_linked_open_implementation_pr": queue.get("require_every_linked_open_implementation_pr") is True,
             "exclude_closed_implementation_prs": queue.get("exclude_closed_implementation_prs") is True,
@@ -1517,7 +1548,7 @@ def _extract_declared_manual_criteria(
 
 
 def _normalize_comment_field(key: str, raw_val: Any) -> Any:
-    if key in ("merge_hold", "closure_hold"):
+    if key in ("merge_hold", "closure_hold", "other_ownership"):
         if type(raw_val) is bool:
             return raw_val
         if isinstance(raw_val, str) and (low := _strip_md_scalar(raw_val).lower()) in ("true", "false"):
@@ -2248,6 +2279,69 @@ def _resolve_registered_m13_case_id(repo_root: Path) -> str:
     return M13_CASE_ID
 
 
+def _extract_assignee_logins(meta: Mapping[str, Any]) -> list[str]:
+    logins: list[str] = []
+    seen: set[str] = set()
+    raw_list = meta.get("assignees")
+    items: list[Any] = list(raw_list) if isinstance(raw_list, list) else []
+    if meta.get("assignee") is not None:
+        items.append(meta["assignee"])
+    for entry in items:
+        login = entry.get("login") if isinstance(entry, Mapping) else (entry if isinstance(entry, str) else None)
+        if isinstance(login, str) and (clean := login.strip()):
+            low = clean.lower()
+            if low not in seen:
+                seen.add(low)
+                logins.append(clean)
+    return logins
+
+
+def _validate_ownership_exception(
+    fields: Mapping[str, Any], *, contract: Mapping[str, Any], prefix: str = ""
+) -> tuple[bool, str | None, list[str]]:
+    """Validate optional independent-ownership exception (other_ownership / ownership_reason)
+    directly against .github/manual-testing-handoff.json completion.ownership_exception."""
+    spec = contract["ownership_exception"]
+    flag = spec["flag"]
+    reason_field = spec["reason_field"]
+    errs: list[str] = []
+
+    has_flag = flag in fields
+    raw_flag = fields.get(flag)
+    has_reason_key = reason_field in fields
+    raw_reason = fields.get(reason_field)
+
+    flag_val: bool | None = None
+    if has_flag:
+        if type(raw_flag) is not bool:
+            errs.append(f"{prefix}{flag}: expected boolean, got {type(raw_flag).__name__}")
+        else:
+            flag_val = raw_flag
+
+    if flag_val is True:
+        if (
+            not has_reason_key
+            or not isinstance(raw_reason, str)
+            or not (clean_reason := raw_reason.strip())
+            or clean_reason in ('""', "''", "``")
+            or _is_placeholder_text(clean_reason)
+        ):
+            errs.append(
+                f"{prefix}missing_ownership_reason: {reason_field!r} must be a nonblank string when "
+                f"{flag!r} is true per {MANUAL_HANDOFF_CONTRACT_REL} (ownership_exception.required_when_true)"
+            )
+            return False, None, errs
+        return True, clean_reason, errs
+
+    if flag_val is False or not has_flag:
+        if has_reason_key and spec["forbidden_when_false"]:
+            errs.append(
+                f"{prefix}forbidden_ownership_reason: {reason_field!r} is forbidden when "
+                f"{flag!r} is false or absent per {MANUAL_HANDOFF_CONTRACT_REL} (ownership_exception.forbidden_when_false)"
+            )
+    return False, None, errs
+
+
 def _validate_completion_fields(
     fields: Mapping[str, Any], *, expected_case_id: str | None, master_commit: str | None, contract: Mapping[str, Any], prefix: str = ""
 ) -> list[str]:
@@ -2271,6 +2365,8 @@ def _validate_completion_fields(
     ev_url = fields.get("evidence_url")
     if _match_github_evidence_url(ev_url, contract["accepted_shapes"]) == "repository_blob_at_commit" and isinstance(commit_val, str) and f"/blob/{commit_val}/" not in ev_url:
         reasons.append(f"{prefix}blob evidence_url commit does not match criterion commit")
+    _, _, own_errs = _validate_ownership_exception(fields, contract=contract, prefix=prefix)
+    reasons.extend(own_errs)
     return reasons
 
 
@@ -2610,6 +2706,7 @@ def _evaluate_observed_criterion(
     expected_case_id: str = M13_CASE_ID,
     expected_criterion: str | None = None,
     expected_positive_artifact_sha256: str | None = None,
+    all_observations: Mapping[str, Any] | None = None,
 ) -> tuple[int | None, str | None, int | None, str | None, frozenset[str] | None, frozenset[str] | None, list[str], list[str]]:
     if not isinstance(obs_entry, Mapping):
         return None, None, None, None, None, None, ["missing authoritative GitHub comment observation for criterion"], []
@@ -2704,6 +2801,78 @@ def _evaluate_observed_criterion(
                     )
             elif target_pr.get("merged") is False:
                 blockers.append(f"closed unmerged PR #{comp_target} cannot clear manual-testing hold")
+
+        if isinstance(target_pr, Mapping) and target_pr.get("number") in (None, comp_target):
+            waiting_label = contract["waiting_label"]
+            temp_assignee = contract["remove_temporary_assignee"]
+            t_has_waiting = bool(target_pr.get("has_waiting_label")) or _has_label(target_pr.get("labels"), waiting_label)
+            t_assignees = _extract_assignee_logins(target_pr)
+            t_has_temp_assignee = (
+                bool(target_pr.get("has_temporary_assignee"))
+                or any(a.lower() == temp_assignee.lower() for a in t_assignees)
+            )
+            own_flag = contract["ownership_exception"]["flag"]
+            own_reason_field = contract["ownership_exception"]["reason_field"]
+            if t_has_waiting:
+                blockers.append(
+                    f"manual_handoff_label_not_removed: target #{comp_target} still carries label "
+                    f"{waiting_label!r} (must be removed per {MANUAL_HANDOFF_CONTRACT_REL} completion.remove_label)"
+                )
+            matched_target_obs: Mapping[str, Any] | None = None
+            if isinstance(all_observations, Mapping) and _is_strict_int(comp_target):
+                exp_kind = "pr" if target_pr.get("is_pr") is True else "issue"
+                cand_targets: list[Any] = []
+                if isinstance(orig_t := all_observations.get("originating_issue"), Mapping):
+                    cand_targets.append(orig_t)
+                for list_key in ("linked_open_implementation_prs", "labeled_cleanup_targets"):
+                    if isinstance(t_list := all_observations.get(list_key), list):
+                        cand_targets.extend(t_list)
+                for ct in cand_targets:
+                    if isinstance(ct, Mapping) and ct.get("kind") == exp_kind and ct.get("number") == comp_target:
+                        if own_flag in ct or own_reason_field in ct:
+                            matched_target_obs = ct
+                            break
+
+            if own_flag in target_pr or own_reason_field in target_pr:
+                t_own, t_reason, t_own_errs = _validate_ownership_exception(
+                    target_pr, contract=contract, prefix=f"target #{comp_target} "
+                )
+                blockers.extend(t_own_errs)
+            elif matched_target_obs is not None:
+                t_own, t_reason, _ = _validate_ownership_exception(matched_target_obs, contract=contract)
+            elif own_flag in comp_fields or own_reason_field in comp_fields:
+                t_own, t_reason, _ = _validate_ownership_exception(comp_fields, contract=contract)
+            else:
+                t_own, t_reason = False, None
+                if t_has_temp_assignee and isinstance(obs_entry.get("issue_comments"), list):
+                    owner_low = contract["owner_login"].lower()
+                    declared_tl: list[tuple[tuple[datetime, int], str, bool, str | None]] = []
+                    for item in obs_entry["issue_comments"]:
+                        if not isinstance(item, Mapping):
+                            continue
+                        if not (isinstance(item.get("author"), str) and item["author"].strip().lower() == owner_low):
+                            continue
+                        if item.get("target_number") not in (None, comp_target):
+                            continue
+                        cf, ce = _parse_handoff_comment_body(item.get("body"), mention=contract["activation_mention"])
+                        if ce or cf.get("outcome") != contract["accepted_outcome"]:
+                            continue
+                        if _validate_completion_fields(cf, expected_case_id=expected_case_id, master_commit=master_commit, contract=contract):
+                            continue
+                        if own_flag in cf or own_reason_field in cf:
+                            ck = _comment_sort_key(item)
+                            co, cr, cerrs = _validate_ownership_exception(cf, contract=contract)
+                            if ck is not None and not cerrs:
+                                declared_tl.append((ck, _comment_kind(item), co, cr))
+                    if declared_tl:
+                        declared_tl.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+                        t_own, t_reason = declared_tl[-1][2], declared_tl[-1][3]
+            if t_has_temp_assignee and not (contract["unless_other_ownership"] and t_own and t_reason):
+                blockers.append(
+                    f"temporary_assignee_not_removed: target #{comp_target} still assigns temporary assignee "
+                    f"{temp_assignee!r} without valid {own_flag}=true and nonblank {own_reason_field} "
+                    f"per {MANUAL_HANDOFF_CONTRACT_REL} (completion.remove_temporary_assignee)"
+                )
 
     obs_act_id: int | None = None
     obs_pos_sha: str | None = None
@@ -2834,6 +3003,7 @@ def _reconcile_handoff_target(
         or (t_kind == "issue" and t_num == M13_ISSUE_NUMBER)
     )
     reconciled_criteria: dict[str, dict[str, Any]] = {}
+    reconciled_comp_records: dict[tuple[str, int], tuple[tuple[datetime, int], str, int, Mapping[str, Any]]] = {}
 
     if is_current_target:
         # Originating issue (#341) and every linked open implementation PR require ALL mandatory
@@ -2934,7 +3104,10 @@ def _reconcile_handoff_target(
                 )
             if not has_act or not matching_accs:
                 continue
-            _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+            latest_ck, latest_ckind, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+            reconciled_comp_records[(latest_ckind, latest_acc_id)] = (
+                latest_ck, latest_ckind, latest_acc_id, latest_acc_fields
+            )
             obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
                 latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
                 master_commit=master_commit, contract=contract,
@@ -2948,11 +3121,6 @@ def _reconcile_handoff_target(
                 "completion_comment_id": latest_acc_id,
                 "positive_artifact_sha256": obs_pos,
             }
-        target_verified = (
-            len(tl_blockers) == 0
-            and len(art_blockers) == 0
-            and all(c in reconciled_criteria for c in REQUIRED_MANUAL_CRITERIA)
-        )
     else:
         # Historical closed/superseded labeled cleanup target: reconcile its completion comment
         # against its OWN latest activation's (case_id, commit) per workflow-governance.md:3065-3069
@@ -3097,7 +3265,10 @@ def _reconcile_handoff_target(
                         f"has no valid owner-authored acceptance{detail}"
                     )
                     continue
-                _, _, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+                latest_ck, latest_ckind, latest_acc_id, latest_acc_item, latest_acc_fields, _ = matching_accs[-1]
+                reconciled_comp_records[(latest_ckind, latest_acc_id)] = (
+                    latest_ck, latest_ckind, latest_acc_id, latest_acc_fields
+                )
                 obs_aid, obs_pos, _, rec_tl_b, rec_art_b = _reconcile_criterion_timeline(
                     latest_acc_item, None, norm_comments, comp_fields=latest_acc_fields,
                     master_commit=bind_commit, contract=contract,
@@ -3115,7 +3286,10 @@ def _reconcile_handoff_target(
                     "commit": bind_commit,
                 }
         else:
-            _, _, latest_acc_id, _, _, _ = hist_valid_acceptances[-1]
+            latest_ck, latest_ckind, latest_acc_id, _, latest_acc_fields, _ = hist_valid_acceptances[-1]
+            reconciled_comp_records[(latest_ckind, latest_acc_id)] = (
+                latest_ck, latest_ckind, latest_acc_id, latest_acc_fields
+            )
             reconciled_criteria["historical_cleanup_completion"] = {
                 "activation_comment_id": None,
                 "completion_comment_id": latest_acc_id,
@@ -3123,6 +3297,72 @@ def _reconcile_handoff_target(
                 "case_id": bind_case_id,
                 "commit": bind_commit,
             }
+
+    # Reconcile .github/manual-testing-handoff.json completion label removal & temporary-assignee
+    # cleanup (including independent-ownership exception) on EVERY target before clearing handoff.
+    waiting_label = contract["waiting_label"]
+    temp_assignee = contract["remove_temporary_assignee"]
+    has_waiting_label = bool(target_obs.get("has_waiting_label")) or _has_label(target_obs.get("labels"), waiting_label)
+    obs_assignees = _extract_assignee_logins(target_obs)
+    has_temporary_assignee = (
+        bool(target_obs.get("has_temporary_assignee"))
+        or any(a.lower() == temp_assignee.lower() for a in obs_assignees)
+    )
+
+    own_flag = contract["ownership_exception"]["flag"]
+    own_reason_field = contract["ownership_exception"]["reason_field"]
+    effective_other_ownership = False
+    effective_ownership_reason: str | None = None
+
+    if own_flag in target_obs or own_reason_field in target_obs:
+        obs_own, obs_reason, obs_own_errs = _validate_ownership_exception(
+            target_obs, contract=contract, prefix=f"{role} {t_label}: "
+        )
+        tl_blockers.extend(obs_own_errs)
+        if not obs_own_errs and obs_own and obs_reason:
+            effective_other_ownership = True
+            effective_ownership_reason = obs_reason
+    else:
+        declared_from_comments: list[tuple[bool, str | None]] = []
+        for _ck, _ckind, _cid, cfields in sorted(
+            reconciled_comp_records.values(), key=lambda r: (r[0][0], r[0][1], r[1])
+        ):
+            if own_flag in cfields or own_reason_field in cfields:
+                c_own, c_reason, c_errs = _validate_ownership_exception(
+                    cfields, contract=contract, prefix=f"{role} {t_label}: "
+                )
+                if c_errs:
+                    tl_blockers.extend(c_errs)
+                else:
+                    declared_from_comments.append((c_own, c_reason))
+        if declared_from_comments:
+            last_own, last_reason = declared_from_comments[-1]
+            if last_own and last_reason:
+                effective_other_ownership = True
+                effective_ownership_reason = last_reason
+
+    if has_waiting_label:
+        tl_blockers.append(
+            f"manual_handoff_label_not_removed: {role} {t_label} still carries label "
+            f"{waiting_label!r} (must be removed per {MANUAL_HANDOFF_CONTRACT_REL} completion.remove_label)"
+        )
+
+    if has_temporary_assignee and not (
+        contract["unless_other_ownership"] and effective_other_ownership and effective_ownership_reason
+    ):
+        tl_blockers.append(
+            f"temporary_assignee_not_removed: {role} {t_label} still assigns temporary assignee "
+            f"{temp_assignee!r} without valid {own_flag}=true and nonblank {own_reason_field} "
+            f"per {MANUAL_HANDOFF_CONTRACT_REL} (completion.remove_temporary_assignee)"
+        )
+
+    if is_current_target:
+        target_verified = (
+            len(tl_blockers) == 0
+            and len(art_blockers) == 0
+            and all(c in reconciled_criteria for c in REQUIRED_MANUAL_CRITERIA)
+        )
+    else:
         target_verified = len(tl_blockers) == 0 and len(art_blockers) == 0
 
     summary = {
@@ -3131,7 +3371,11 @@ def _reconcile_handoff_target(
         "kind": t_kind,
         "state": t_state or None,
         "head_sha": t_head,
-        "has_waiting_label": bool(target_obs.get("has_waiting_label")),
+        "has_waiting_label": has_waiting_label,
+        "assignees": obs_assignees,
+        "has_temporary_assignee": has_temporary_assignee,
+        "other_ownership": effective_other_ownership,
+        "ownership_reason": effective_ownership_reason,
         "verified": target_verified,
         "criteria": reconciled_criteria,
         "blockers": tl_blockers + art_blockers,
@@ -3211,6 +3455,7 @@ def _evaluate_manual_handoff(
                 expected_case_id=registered_case_id,
                 expected_criterion=cname,
                 expected_positive_artifact_sha256=expected_positive_artifact_sha256,
+                all_observations=authoritative_observations,
             )
 
         c_schema_ok = len(csb) == 0 and boundary["recorded_by_owner"]
@@ -3299,6 +3544,13 @@ def _evaluate_manual_handoff(
                     if (
                         prev_raw.get("state") == ct_raw.get("state")
                         and prev_raw.get("head_sha") == ct_raw.get("head_sha")
+                        and prev_raw.get("has_waiting_label") == ct_raw.get("has_waiting_label")
+                        and prev_raw.get("labels") == ct_raw.get("labels")
+                        and prev_raw.get("has_temporary_assignee") == ct_raw.get("has_temporary_assignee")
+                        and prev_raw.get("assignees") == ct_raw.get("assignees")
+                        and prev_raw.get("assignee") == ct_raw.get("assignee")
+                        and prev_raw.get("other_ownership") == ct_raw.get("other_ownership")
+                        and prev_raw.get("ownership_reason") == ct_raw.get("ownership_reason")
                         and prev_raw.get("issue_comments") == ct_raw.get("issue_comments")
                     ):
                         cleanup_summaries.append(dict(prev_sum, role="labeled_cleanup_target"))
@@ -3595,6 +3847,7 @@ def _observe_manual_criteria(
     manual_testing_boundary: Mapping[str, Any] | None,
     *,
     waiting_label: str = "waiting-for-manual-testing",
+    temporary_assignee: str = "laqieer",
     originating_issue_number: int = M13_ISSUE_NUMBER,
     linked_open_pr_discoverer: Callable[..., Sequence[int]] | None = None,
     labeled_cleanup_target_discoverer: Callable[..., Sequence[int]] | None = None,
@@ -3615,6 +3868,7 @@ def _observe_manual_criteria(
     comments_cache: dict[tuple[bool, int], list[dict[str, Any]]] = {}
     timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None, dict[str, Any] | None, str | None]] = {}
     criterion_pr_nums: set[int] = set()
+    temp_assignee_low = temporary_assignee.strip().lower()
 
     def _get_pr_meta(pnum: int) -> dict[str, Any]:
         if pnum not in pr_meta_cache:
@@ -3632,6 +3886,7 @@ def _observe_manual_criteria(
                 "is_pr": True, "number": pnum, "state": pr_state, "head_sha": head_sha,
                 "merged": pr_obj.get("merged") is True, "merge_commit_sha": pr_obj.get("merge_commit_sha"),
                 "labels": list(pr_obj.get("labels")) if isinstance(pr_obj.get("labels"), list) else [],
+                "assignees": _extract_assignee_logins(pr_obj),
                 "has_body_or_title": ("body" in pr_obj or "title" in pr_obj),
                 "title": str(pr_obj.get("title") or ""),
                 "body": str(pr_obj.get("body") or ""),
@@ -3696,15 +3951,23 @@ def _observe_manual_criteria(
                 if is_pr:
                     criterion_pr_nums.add(t_num)
                     pmeta = _get_pr_meta(t_num)
+                    t_assignees = list(pmeta["assignees"])
                     target_pr = {
                         "is_pr": True, "number": t_num, "state": pmeta["state"], "head_sha": pmeta["head_sha"],
                         "merged": pmeta["merged"], "merge_commit_sha": pmeta["merge_commit_sha"],
+                        "has_waiting_label": _has_label(pmeta["labels"], waiting_label),
+                        "assignees": t_assignees,
+                        "has_temporary_assignee": any(a.lower() == temp_assignee_low for a in t_assignees),
                     }
                 else:
+                    t_assignees = _extract_assignee_logins(target_obj) if isinstance(target_obj, Mapping) else []
                     target_pr = {
                         "is_pr": False, "number": t_num,
                         "state": str(target_obj.get("state") or "").strip().lower() if isinstance(target_obj, Mapping) else None,
                         "head_sha": None,
+                        "has_waiting_label": _has_label(target_obj.get("labels"), waiting_label) if isinstance(target_obj, Mapping) else False,
+                        "assignees": t_assignees,
+                        "has_temporary_assignee": any(a.lower() == temp_assignee_low for a in t_assignees),
                     }
 
                 t_comments = _get_target_comments(t_num, is_pr=is_pr)
@@ -3734,11 +3997,14 @@ def _observe_manual_criteria(
         if "pull_request" in orig_meta and orig_meta["pull_request"] is not None:
             raise ValueError(f"originating issue #{originating_issue_number} unexpectedly returned a PR")
         orig_comments = _get_target_comments(originating_issue_number, is_pr=False)
+        orig_assignees = _extract_assignee_logins(orig_meta)
         originating_issue_obs = {
             "number": originating_issue_number,
             "kind": "issue",
             "state": str(orig_meta.get("state") or "").strip().lower() or None,
             "has_waiting_label": _has_label(orig_meta.get("labels"), waiting_label),
+            "assignees": orig_assignees,
+            "has_temporary_assignee": any(a.lower() == temp_assignee_low for a in orig_assignees),
             "issue_comments": orig_comments,
             "error": None,
         }
@@ -3748,6 +4014,8 @@ def _observe_manual_criteria(
             "kind": "issue",
             "state": None,
             "has_waiting_label": False,
+            "assignees": [],
+            "has_temporary_assignee": False,
             "issue_comments": None,
             "error": f"failed to observe originating issue #{originating_issue_number}: {err}",
         }
@@ -3836,6 +4104,10 @@ def _observe_manual_criteria(
         if not pr_labels and pnum in issue_meta_cache:
             pr_labels = issue_meta_cache[pnum].get("labels") or []
         has_waiting = _has_label(pr_labels, waiting_label)
+        pr_assignees = list(pmeta["assignees"])
+        if not pr_assignees and pnum in issue_meta_cache:
+            pr_assignees = _extract_assignee_logins(issue_meta_cache[pnum])
+        has_temp_assignee = any(a.lower() == temp_assignee_low for a in pr_assignees)
         if pmeta["has_body_or_title"]:
             has_closing_kw = (
                 _has_closing_keyword(_strip_markdown_code_and_quotes(pmeta["body"]), close_orig_pat)
@@ -3865,7 +4137,12 @@ def _observe_manual_criteria(
             continue
 
         is_open = pmeta["state"] == "open"
-        is_labeled_cleanup = has_waiting or (pnum in injected_labeled_prs)
+        is_labeled_cleanup = (
+            has_waiting
+            or (pnum in injected_labeled_prs)
+            or (pnum in criterion_pr_nums and has_temp_assignee)
+            or (relationship in ("graphql_closed_by", "timeline_connected", "pr_closing_keyword") and has_temp_assignee)
+        )
         if not is_open and not is_labeled_cleanup:
             continue
 
@@ -3883,6 +4160,8 @@ def _observe_manual_criteria(
             "merged": pmeta["merged"],
             "head_sha": pmeta["head_sha"],
             "has_waiting_label": has_waiting,
+            "assignees": pr_assignees,
+            "has_temporary_assignee": has_temp_assignee,
             "relationship": relationship,
             "issue_comments": pr_comments,
             "error": pr_comment_err,
@@ -4072,6 +4351,101 @@ def _query_closed_by_prs_graphql(
     return frozenset(out)
 
 
+def _is_negated_prefix(text: str, pos: int) -> bool:
+    line_start = text.rfind("\n", 0, pos) + 1
+    return _NEGATED_CLOSE_PREFIX_RE.search(text[line_start:pos]) is not None
+
+
+def _extract_owner_design_closing_prs(cleaned_comment: str, *, expected_pr_repo: str) -> set[int]:
+    """Extract Design-repository PR numbers explicitly declared completed and merged in an
+    owner-authored closure comment (after stripping Markdown quotes, code fences, indented code,
+    HTML comments/code blocks, and inline code spans).
+
+    Recognizes all recorded owner closure styles on Design-delivered issues (#312, #317-#324, #369):
+      1) 'Completed and merged in <PR_REF>' (#317-#324)
+      2) 'Completed ... in <PR_REF>' paired with an unnegated 'merged' confirmation in the same
+         paragraph (#312, issuecomment-6555090082)
+      3) Paragraph/sentence-leading '<PR_REF> [was] merged ...' in a comment declaring completion
+         in the same or immediately preceding paragraph (#369, issuecomment-6578139418)
+    while rejecting WIP comments, unrelated cross-references, and negated statements."""
+    if not cleaned_comment.strip():
+        return set()
+    esc = re.escape(expected_pr_repo)
+    pr_ref_pat = (
+        rf"(?:"
+        rf"\[{esc}#(?P<p_md>[1-9][0-9]*)\]\(https://github\.com/{esc}/pull/(?P=p_md)(?![0-9/#])\)"
+        rf"|{esc}#(?P<p_sh>[1-9][0-9]*)(?![0-9])"
+        rf"|https://github\.com/{esc}/pull/(?P<p_url>[1-9][0-9]*)(?![0-9/#])"
+        rf")"
+    )
+
+    def _pr_num(m: re.Match[str]) -> int:
+        return int(m.group("p_md") or m.group("p_sh") or m.group("p_url"))
+
+    def _has_unnegated_merged(text: str) -> bool:
+        for mm in re.finditer(r"\bmerged\b", text, re.IGNORECASE):
+            if not _is_negated_prefix(text, mm.start()):
+                sent_start = max(
+                    text.rfind("\n", 0, mm.start()),
+                    text.rfind(".", 0, mm.start()),
+                    text.rfind(";", 0, mm.start()),
+                ) + 1
+                if (
+                    re.search(
+                        r"\b(?:not|never|unmerged|before|without)\b[^.!?\n]{0,24}$",
+                        text[sent_start : mm.start()],
+                        re.IGNORECASE,
+                    )
+                    is None
+                ):
+                    return True
+        return False
+
+    found: set[int] = set()
+
+    # Pattern 1 (#317-#324): "Completed and merged in <PR_REF>"
+    pat_direct = re.compile(rf"\bcompleted\s+and\s+merged\s+in\s+{pr_ref_pat}", re.IGNORECASE)
+    for m in pat_direct.finditer(cleaned_comment):
+        if not _is_negated_prefix(cleaned_comment, m.start()):
+            found.add(_pr_num(m))
+
+    paragraphs = [p.strip() for p in re.split(r"\n[ \t]*\n+", cleaned_comment) if p.strip()]
+
+    # Pattern 2 (#312 / issuecomment-6555090082): "Completed ... in <PR_REF>" + unnegated "merged" in same paragraph
+    pat_completed_in = re.compile(
+        rf"\bcompleted\b[^.!?\n]*(?:\n[^.!?\n]*){{0,2}}\bin\s+{pr_ref_pat}",
+        re.IGNORECASE,
+    )
+    for para in paragraphs:
+        if _has_unnegated_merged(para):
+            for m in pat_completed_in.finditer(para):
+                if not _is_negated_prefix(para, m.start()):
+                    found.add(_pr_num(m))
+
+    # Pattern 3 (#369 / issuecomment-6578139418): leading completion declaration + sentence/line-leading "<PR_REF> [was] merged"
+    pat_completed_decl = re.compile(r"(?:^|[.!?]\s+|\n[ \t]*)(?:[-*+]\s+)?completed\b", re.IGNORECASE)
+    pat_pr_merged = re.compile(
+        rf"(?:^|[.!?]\s+|\n[ \t]*)(?:[-*+]\s+)?{pr_ref_pat}\s+(?:was\s+)?merged\b",
+        re.IGNORECASE,
+    )
+    for idx, para in enumerate(paragraphs):
+        has_completion_context = False
+        for check_para in (paragraphs[idx - 1 : idx + 1] if idx > 0 else [para]):
+            for cm in pat_completed_decl.finditer(check_para):
+                if not _is_negated_prefix(check_para, cm.start()):
+                    has_completion_context = True
+                    break
+            if has_completion_context:
+                break
+        if not has_completion_context:
+            continue
+        for m in pat_pr_merged.finditer(para):
+            if re.search(r"\b(?:not|never)\b", m.group(0), re.IGNORECASE) is None:
+                found.add(_pr_num(m))
+
+    return found
+
+
 def _select_dependent_issue_pr(
     timeline_events: Sequence[Mapping[str, Any]],
     *,
@@ -4093,15 +4467,7 @@ def _select_dependent_issue_pr(
     graphql_prs = {pnum for prepo, pnum in closed_by_prs if prepo == expected_pr_repo}
     connected_prs: set[int] = set()
     owner_design_closed_prs: set[int] = set()
-    owner_design_pat = (
-        re.compile(
-            rf"\bcompleted\s+and\s+merged\s+in\s+"
-            rf"(?:{re.escape(expected_pr_repo)}#|https://github\.com/{re.escape(expected_pr_repo)}/pull/)([1-9][0-9]*)(?![0-9])",
-            re.IGNORECASE,
-        )
-        if is_cross_repo and expected_pr_repo == DESIGN_REPO_NAME
-        else None
-    )
+    allow_owner_design_comment = is_cross_repo and expected_pr_repo == DESIGN_REPO_NAME
 
     for ev in timeline_events:
         ev_type = ev.get("event")
@@ -4115,13 +4481,14 @@ def _select_dependent_issue_pr(
                         connected_prs.add(pr_num)
                     else:
                         connected_prs.discard(pr_num)
-        elif ev_type == "commented" and owner_design_pat is not None and owner_low is not None:
+        elif ev_type == "commented" and allow_owner_design_comment and owner_low is not None:
             user_obj = ev.get("user") if isinstance(ev.get("user"), Mapping) else (ev.get("actor") if isinstance(ev.get("actor"), Mapping) else None)
             author = user_obj.get("login") if isinstance(user_obj, Mapping) else None
             if isinstance(author, str) and author.strip().lower() == owner_low:
                 cleaned_comment = _strip_markdown_code_and_quotes(str(ev.get("body") or ""))
-                for m in owner_design_pat.finditer(cleaned_comment):
-                    owner_design_closed_prs.add(int(m.group(1)))
+                owner_design_closed_prs.update(
+                    _extract_owner_design_closing_prs(cleaned_comment, expected_pr_repo=expected_pr_repo)
+                )
 
     candidates: dict[int, tuple[int, datetime, int, str]] = {}
     for ev in timeline_events:
@@ -4525,12 +4892,13 @@ def observe_m13_authoritative_delivery(
         errors.extend(dep_errors)
 
         contract_root = repo_root if (repo_root / MANUAL_HANDOFF_CONTRACT_REL).is_file() else REPO_ROOT
-        waiting_label = _load_manual_handoff_contract(contract_root)["waiting_label"]
+        handoff_contract = _load_manual_handoff_contract(contract_root)
         manual_obs = _observe_manual_criteria(
             api,
             repo.name,
             manual_testing_boundary,
-            waiting_label=waiting_label,
+            waiting_label=handoff_contract["waiting_label"],
+            temporary_assignee=handoff_contract["remove_temporary_assignee"],
             originating_issue_number=M13_ISSUE_NUMBER,
             linked_open_pr_discoverer=linked_open_pr_discoverer,
             labeled_cleanup_target_discoverer=labeled_cleanup_target_discoverer,
@@ -5271,7 +5639,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (M13VerificationError, OSError, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    print(json.dumps(out, indent=2, ensure_ascii=False))
+    print(json.dumps(out, indent=2, ensure_ascii=True))
     return 0
 
 

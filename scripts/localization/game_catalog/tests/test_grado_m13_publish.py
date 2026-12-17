@@ -111,6 +111,12 @@ class _DeterministicWorktreeGitHub(wc.GitHub):
 
 
 class GradoM13PublishTests(unittest.TestCase):
+    _DESIGN_ISSUE_TO_PR: dict[int, int] = {
+        312: 1,
+        369: 2,
+        **{n: n - 314 for n in range(317, 325)},
+    }
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.verifier = _load_module(
@@ -274,6 +280,8 @@ class GradoM13PublishTests(unittest.TestCase):
         outcome: str = "accepted",
         actual_result: str = "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
         evidence_url: str | None = _DEFAULT_COMPLETION_EVIDENCE_URL,
+        other_ownership: bool | None = None,
+        ownership_reason: str | None = None,
     ) -> str:
         lines = [
             f"- **case_id:** `{case_id}`",
@@ -292,6 +300,10 @@ class GradoM13PublishTests(unittest.TestCase):
         ])
         if evidence_url is not None:
             lines.append(f"- **evidence_url:** {evidence_url}")
+        if other_ownership is not None:
+            lines.append(f"- **other_ownership:** `{'true' if other_ownership else 'false'}`")
+        if ownership_reason is not None:
+            lines.append(f"- **ownership_reason:** {ownership_reason}")
         return "\n".join(lines) + "\n"
 
     def _passing_published_release(
@@ -512,7 +524,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     "state_reason": "completed",
                     "delivery_pr": {
                         "repo": self.verifier.DESIGN_REPO_NAME,
-                        "number": inum - 314,
+                        "number": self._DESIGN_ISSUE_TO_PR[inum],
                         "relationship": "owner_closing_comment",
                         "state": "closed",
                         "merged": True,
@@ -1181,7 +1193,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path.startswith(prefix) and path.endswith("/timeline"):
                         num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 {
                                     "event": "cross-referenced",
@@ -4055,7 +4067,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path.startswith(prefix) and path.endswith("/timeline"):
                         num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 {
                                     "event": "cross-referenced",
@@ -4477,7 +4489,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path.startswith(prefix) and path.endswith("/timeline"):
                         num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 {
                                     "event": "cross-referenced",
@@ -5213,7 +5225,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
             class _DepRelGitHub(wc.GitHub):
                 def graphql(self, _query: str, variables: dict):
-                    if variables.get("number") == 312:
+                    if variables.get("number") == 313:
                         return {
                             "data": {
                                 "repository": {
@@ -5221,7 +5233,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                         "closedByPullRequestsReferences": {
                                             "nodes": [
                                                 {
-                                                    "number": 1312,
+                                                    "number": 1313,
                                                     "merged": True,
                                                     "repository": {"nameWithOwner": repo_name},
                                                 }
@@ -5278,11 +5290,11 @@ class GradoM13PublishTests(unittest.TestCase):
                         if num == 317:
                             # ONLY an unrelated cross-referenced Design PR!
                             return [_xref(design_repo, 99, "Unrelated Design PR", f"Depends on {repo_name}#317.")]
-                        if num == 312:
+                        if num == 313:
                             # No closing keyword in body, verified purely via GraphQL closedByPullRequestsReferences!
-                            return [_xref(repo_name, 1312, "Reconcile Grado contract", "Implements contract.")]
+                            return [_xref(repo_name, 1313, "Select project input providers", "Implements selector.")]
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 _xref(design_repo, d_pr, f"Design manuscript {num}", f"Part of {repo_name}#{num}."),
                                 {
@@ -5312,9 +5324,9 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertIsNotNone(observed_deps["#340"]["delivery_error"])
             self.assertIsNone(observed_deps["#317"]["delivery_pr"])
             self.assertIsNotNone(observed_deps["#317"]["delivery_error"])
-            # #312 (GraphQL closedByPullRequestsReferences) and #318 (owner Design closing comment) SUCCEED!
-            self.assertEqual(observed_deps["#312"]["delivery_pr"]["number"], 1312)
-            self.assertEqual(observed_deps["#312"]["delivery_pr"]["relationship"], "graphql_closed_by")
+            # #313 (GraphQL closedByPullRequestsReferences) and #318 (owner Design closing comment) SUCCEED!
+            self.assertEqual(observed_deps["#313"]["delivery_pr"]["number"], 1313)
+            self.assertEqual(observed_deps["#313"]["delivery_pr"]["relationship"], "graphql_closed_by")
             self.assertEqual(observed_deps["#318"]["delivery_pr"]["relationship"], "owner_closing_comment")
 
     def test_negative_control_15_opt_in_worktree_apply_gated_on_coordinator_completion_checks(self) -> None:
@@ -5394,7 +5406,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path.startswith(prefix) and path.endswith("/timeline"):
                         num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 {
                                     "event": "commented", "user": {"login": "laqieer"},
@@ -6209,7 +6221,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         if path.startswith(prefix) and path.endswith("/timeline"):
                             num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                             if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                                d_pr = num - 314
+                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                                 return [
                                     {
                                         "event": "commented", "user": {"login": "laqieer"},
@@ -6550,10 +6562,11 @@ class GradoM13PublishTests(unittest.TestCase):
                         if path.startswith(prefix) and path.endswith("/timeline"):
                             num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                             if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                                 return [
                                     {
                                         "event": "commented", "user": {"login": "laqieer"},
-                                        "body": f"Completed and merged in {design_repo}#{num - 314}.",
+                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
                                     }
                                 ]
                             return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
@@ -6703,19 +6716,28 @@ class GradoM13PublishTests(unittest.TestCase):
                 prs: dict[int, dict],
                 pr_issue_comments: dict[int, list[dict]],
                 pr_review_comments: dict[int, list[dict]],
+                orig_labels: list[dict] | None = None,
+                orig_assignees: list[dict] | None = None,
             ):
                 super().__init__(REPO_ROOT)
                 self._timeline_341 = timeline_341
                 self._prs = prs
                 self._pr_ic = pr_issue_comments
                 self._pr_rc = pr_review_comments
+                self._orig_labels = list(orig_labels) if orig_labels is not None else []
+                self._orig_assignees = list(orig_assignees) if orig_assignees is not None else []
                 self.seen: list[str] = []
 
             def request(self, endpoint: str):
                 self.seen.append(endpoint)
                 path, _, _ = endpoint.partition("?")
                 if path == f"repos/{repo_name}/issues/341":
-                    return {"number": 341, "state": "open", "labels": [{"name": "waiting-for-manual-testing"}]}
+                    return {
+                        "number": 341,
+                        "state": "open",
+                        "labels": copy.deepcopy(self._orig_labels),
+                        "assignees": copy.deepcopy(self._orig_assignees),
+                    }
                 if path == f"repos/{repo_name}/issues/341/timeline":
                     return copy.deepcopy(self._timeline_341)
                 if path == f"repos/{repo_name}/issues/comments/123456789":
@@ -6841,7 +6863,8 @@ class GradoM13PublishTests(unittest.TestCase):
         # 20c. Negative & positive control: Acceptance on #341 while a CLOSED/SUPERSEDED labeled
         # cleanup PR #556 (holding waiting-for-manual-testing) lacks its required typed completion
         # comment MUST keep the hold active; adding its owner-authored accepted completion comment
-        # clears cleanly!
+        # while STILL keeping waiting-for-manual-testing MUST STILL HOLD (manual_handoff_label_not_removed);
+        # removing waiting-for-manual-testing and temporary assignee clears cleanly!
         api_cleanup_missing = _TargetSetGitHub(
             timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
             prs={
@@ -6849,6 +6872,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
                     "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
                     "labels": [{"name": "waiting-for-manual-testing"}],
+                    "assignees": [],
                 }
             },
             pr_issue_comments={556: []},
@@ -6875,20 +6899,57 @@ class GradoM13PublishTests(unittest.TestCase):
             res_cleanup_missing["manual_handoff"]["blockers"],
         )
 
-        api_cleanup_ok = _TargetSetGitHub(
+        # Even WITH accepted comment on #556, leaving waiting-for-manual-testing on #556 STILL HOLDS!
+        api_cleanup_still_labeled = _TargetSetGitHub(
             timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
             prs={
                 556: {
                     "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
                     "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
                     "labels": [{"name": "waiting-for-manual-testing"}],
+                    "assignees": [],
+                }
+            },
+            pr_issue_comments={556: [pr556_comp_raw]},
+            pr_review_comments={556: []},
+        )
+        obs_cleanup_still_labeled = self.verifier._observe_manual_criteria(
+            api_cleanup_still_labeled, repo_name, post_issue_only["manual_testing_boundary"]
+        )
+        res_cleanup_still_labeled = self.verifier.validate_m13_completion_evidence(
+            post_issue_only,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_cleanup_still_labeled}),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_cleanup_still_labeled["status"], "pending_manual_handoff")
+        self.assertFalse(res_cleanup_still_labeled["manual_handoff_verified"])
+        self.assertTrue(
+            any("manual_handoff_label_not_removed" in b and "#556" in b for b in res_cleanup_still_labeled["manual_handoff"]["blockers"]),
+            res_cleanup_still_labeled["manual_handoff"]["blockers"],
+        )
+
+        # After removing waiting-for-manual-testing and temporary assignee on #556, cleanup completes!
+        api_cleanup_ok = _TargetSetGitHub(
+            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            prs={
+                556: {
+                    "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
+                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "labels": [],
+                    "assignees": [],
                 }
             },
             pr_issue_comments={556: [pr556_comp_raw]},
             pr_review_comments={556: []},
         )
         obs_cleanup_ok = self.verifier._observe_manual_criteria(
-            api_cleanup_ok, repo_name, post_issue_only["manual_testing_boundary"]
+            api_cleanup_ok,
+            repo_name,
+            post_issue_only["manual_testing_boundary"],
+            labeled_cleanup_target_discoverer=lambda *_a: [556],
         )
         res_cleanup_ok = self.verifier.validate_m13_completion_evidence(
             post_issue_only,
@@ -6903,8 +6964,9 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertTrue(res_cleanup_ok["manual_handoff"]["targets"]["verified"])
 
         # 20d. Positive multi-target control: BOTH #341 AND linked open implementation PR #555 at
-        # head == master_commit have valid activation + acceptance, alongside an unrelated open PR
-        # #559 ('Depends on #341', unlabeled) and a closed unlabeled historical PR #550 -> completes!
+        # head == master_commit have valid activation + acceptance and completed label/assignee
+        # cleanup, alongside an unrelated open PR #559 ('Depends on #341', unlabeled) and a closed
+        # unlabeled historical PR #550 -> completes!
         api_multi_ok = _TargetSetGitHub(
             timeline_341=[
                 _tl_xref(555, "Closes #341."),
@@ -6915,17 +6977,20 @@ class GradoM13PublishTests(unittest.TestCase):
                 555: {
                     "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
                     "body": "Closes #341.", "head": {"sha": master_sha},
-                    "labels": [{"name": "waiting-for-manual-testing"}],
+                    "labels": [],
+                    "assignees": [],
                 },
                 559: {
                     "number": 559, "state": "open", "merged": False, "title": "Unrelated downstream PR",
                     "body": "Depends on #341.", "head": {"sha": advanced_head_h2},
                     "labels": [],
+                    "assignees": [],
                 },
                 550: {
                     "number": 550, "state": "closed", "merged": False, "title": "Old closed unlabeled PR",
                     "body": "Closes #341.", "head": {"sha": advanced_head_h2},
                     "labels": [],
+                    "assignees": [],
                 },
             },
             pr_issue_comments={555: [pr555_act_raw, pr555_comp_raw]},
@@ -6935,7 +7000,7 @@ class GradoM13PublishTests(unittest.TestCase):
             api_multi_ok, repo_name, post_issue_only["manual_testing_boundary"]
         )
         self.assertEqual([p["number"] for p in obs_multi_ok["linked_open_implementation_prs"]], [555])
-        self.assertEqual([c["number"] for c in obs_multi_ok["labeled_cleanup_targets"]], [555])
+        self.assertEqual(obs_multi_ok["labeled_cleanup_targets"], [])
         res_multi_ok = self.verifier.validate_m13_completion_evidence(
             post_issue_only,
             active_worktree_paths=["/workspace/coordinator"],
@@ -7166,7 +7231,9 @@ class GradoM13PublishTests(unittest.TestCase):
                     "number": 341,
                     "kind": "issue",
                     "state": "open",
-                    "has_waiting_label": True,
+                    "has_waiting_label": False,
+                    "assignees": [],
+                    "has_temporary_assignee": False,
                     "issue_comments": [copy.deepcopy(orig_both_act), copy.deepcopy(orig_both_comp)],
                     "error": None,
                 },
@@ -7308,7 +7375,9 @@ class GradoM13PublishTests(unittest.TestCase):
                     "state": "closed",
                     "merged": False,
                     "head_sha": hist_old_sha,
-                    "has_waiting_label": True,
+                    "has_waiting_label": False,
+                    "assignees": [],
+                    "has_temporary_assignee": False,
                     "issue_comments": [pr556_act_old, pr556_comp_old],
                     "error": None,
                 }
@@ -8244,10 +8313,11 @@ class GradoM13PublishTests(unittest.TestCase):
                         if path.startswith(prefix) and path.endswith("/timeline"):
                             num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                             if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                                d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                                 return [
                                     {
                                         "event": "commented", "user": {"login": "laqieer"},
-                                        "body": f"Completed and merged in {design_repo}#{num - 314}.",
+                                        "body": f"Completed and merged in {design_repo}#{d_pr}.",
                                     }
                                 ]
                             return [_xref(repo_name, 1000 + num, f"Deliver #{num}", f"Closes #{num}.")]
@@ -9100,7 +9170,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     if path.startswith(prefix) and path.endswith("/timeline"):
                         num = int(path.removeprefix(prefix).removesuffix("/timeline"))
                         if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
-                            d_pr = num - 314
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
                             return [
                                 {
                                     "event": "commented", "user": {"login": "laqieer"},
@@ -9291,6 +9361,738 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertIs(obs_live_pass["remote_completion_check"]["passed"], True)
             self.assertEqual(obs_live_pass["remote_completion_check"]["exit_code"], 0)
             self.assertEqual(obs_live_pass["remote_completion_check"]["checked_commit"], merge_sha)
+
+    def test_control_33_design_repo_312_and_369_owner_closure_comments_and_counts(self) -> None:
+        """Finding 4959883452: BOTH #312 (Design#1, issuecomment-6555090082) AND sibling #369
+        (Design#2, issuecomment-6578139418) belong to DESIGN_REPO_DEPENDENT_ISSUES (10 Design +
+        22 Implementation = 32), recognizing all recorded owner Design closure comment styles
+        while rejecting WIP comments, unrelated cross-references, negated/quoted/code text, and
+        non-owner comments."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        design_repo = self.verifier.DESIGN_REPO_NAME
+
+        expected_design = frozenset(f"#{n}" for n in (312, 317, 318, 319, 320, 321, 322, 323, 324, 369))
+        self.assertEqual(self.verifier.DESIGN_REPO_DEPENDENT_ISSUES, expected_design)
+        self.assertEqual(len(self.verifier.DESIGN_REPO_DEPENDENT_ISSUES), 10)
+        self.assertEqual(len(self.verifier.IMPLEMENTATION_REPO_DEPENDENT_ISSUES), 22)
+        self.assertEqual(
+            self.verifier.DESIGN_REPO_DEPENDENT_ISSUES | self.verifier.IMPLEMENTATION_REPO_DEPENDENT_ISSUES,
+            frozenset(self.verifier.REQUIRED_DEPENDENT_ISSUES),
+        )
+        self.assertEqual(
+            self.verifier.DESIGN_REPO_DEPENDENT_ISSUES & self.verifier.IMPLEMENTATION_REPO_DEPENDENT_ISSUES,
+            frozenset(),
+        )
+
+        # Verbatim owner closure comments recorded on #312 (issuecomment-6555090082) and
+        # #369 (issuecomment-6578139418), plus #317 style.
+        comment_312_verbatim = (
+            "Completed the documentation-only contract reconciliation in\n"
+            "[laqieer/Restoration_of_Grado-Design#1](https://github.com/laqieer/Restoration_of_Grado-Design/pull/1).\n"
+            "Exact candidate `dcaf0279423fe98cfe2e3a3e11462ae440a92f8d` was immediately\n"
+            "owner-pushed and merged autonomously to main\n"
+            "`bb09e7766574aea5e3262c9abf8f062d7a42d117`.\n\n"
+            "The original bound architecture disposition and independent source reviews are retained in the\n"
+            "[canonical private evidence](https://github.com/laqieer/Restoration_of_Grado-Design/pull/1#issuecomment-6532249847).\n"
+        )
+        comment_369_verbatim = (
+            "Completed the **owning source-contract update**, not the native game.\n\n"
+            "laqieer/Restoration_of_Grado-Design#2 merged normally at13:12:36Z as\n"
+            "`578bcc136581c52c537f0cacb0591cb840626e89`; exact GitHub main and clean/pushed\n"
+            "source workspace verified. Candidate `458a8438466fc0dea5c4861a7ea117a7e8dfe851`\n"
+            "was immediately owner-pushed after each task commit.\n"
+            "Canonical evidence:\n"
+            "https://github.com/laqieer/Restoration_of_Grado-Design/pull/2#issuecomment-6577338825\n"
+        )
+        comment_317_verbatim = (
+            "Completed and merged in laqieer/Restoration_of_Grado-Design#3 "
+            "(`dc81ff163f99b71f50b3bbc43ad58c0090cf8fa6`)."
+        )
+
+        def _xref(pr_num: int, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pr_num,
+                        "title": f"Design PR #{pr_num}",
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{design_repo}",
+                        "pull_request": {
+                            "url": f"https://api.github.com/repos/{design_repo}/pulls/{pr_num}",
+                            "merged_at": "2026-11-01T07:39:17Z",
+                        },
+                    }
+                },
+            }
+
+        # Positive controls for #312, #369, and #317 verbatim owner closure comments
+        for inum, exp_pr, body in (
+            (312, 1, comment_312_verbatim),
+            (369, 2, comment_369_verbatim),
+            (317, 3, comment_317_verbatim),
+        ):
+            tl = [
+                _xref(exp_pr, f"Refs {repo_name}#{inum}."),
+                _xref(99, f"Depends on {repo_name}#{inum}."),
+                {"event": "commented", "user": {"login": "laqieer"}, "body": body},
+            ]
+            self.assertEqual(
+                self.verifier._select_dependent_issue_pr(
+                    tl,
+                    issue_number=inum,
+                    issue_repo=repo_name,
+                    expected_pr_repo=design_repo,
+                    hint_pr_number=None,
+                    owner_login="laqieer",
+                ),
+                (exp_pr, "owner_closing_comment", None),
+                (inum, exp_pr),
+            )
+            # Unrelated hint #99 STILL rejected!
+            bad_pr, _, _ = self.verifier._select_dependent_issue_pr(
+                tl,
+                issue_number=inum,
+                issue_repo=repo_name,
+                expected_pr_repo=design_repo,
+                hint_pr_number=99,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(bad_pr, (inum, "bad_hint_99"))
+
+        # Negative controls: WIP comments (actual pre-merge comments on #312 & #369), unrelated
+        # cross-references, negated merge/completion, quoted/fenced/inline-code/HTML blocks,
+        # and non-owner comments MUST ALL BE REJECTED!
+        comment_312_wip = (
+            "Delivery evidence: the design reconciliation is committed and immediately owner-pushed "
+            "at 36206758de7f5abbd29305008074c380bde1e070 in laqieer/Restoration_of_Grado-Design#1. "
+            "COMMENTED with zero inline findings is not a clean review, so the PR and this issue remain open."
+        )
+        comment_369_wip = (
+            "Owner-accepted domains are now implemented in the complete owning-source update: "
+            "laqieer/Restoration_of_Grado-Design#2, branch feat/accepted-outcome-domains-369."
+        )
+        for label, author, body in (
+            ("wip_312_not_merged", "laqieer", comment_312_wip),
+            ("wip_369_not_merged", "laqieer", comment_369_wip),
+            ("non_owner_312", "external-user", comment_312_verbatim),
+            ("non_owner_369", "external-user", comment_369_verbatim),
+            ("quoted_312", "laqieer", "\n".join(f"> {ln}" for ln in comment_312_verbatim.splitlines())),
+            ("quoted_369", "laqieer", "\n".join(f"> {ln}" for ln in comment_369_verbatim.splitlines())),
+            ("fenced_312", "laqieer", f"```text\n{comment_312_verbatim}\n```"),
+            ("tilde_fenced_369", "laqieer", f"~~~\n{comment_369_verbatim}\n~~~"),
+            ("html_pre_312", "laqieer", f"<pre>{comment_312_verbatim}</pre>"),
+            ("inline_code_369", "laqieer", f"Example: `Completed and merged in {design_repo}#2`."),
+            ("depends_on_after_completed", "laqieer", f"Completed prep. Depends on {design_repo}#99 merged earlier."),
+            ("completed_in_not_merged", "laqieer", f"Completed draft in {design_repo}#1. Not merged yet."),
+            ("pr_was_not_merged", "laqieer", f"Completed update.\n\n{design_repo}#2 was not merged."),
+        ):
+            tl = [
+                _xref(1, f"Refs {repo_name}#312."),
+                _xref(2, f"Refs {repo_name}#369."),
+                _xref(99, f"Refs {repo_name}#312."),
+                {"event": "commented", "user": {"login": author}, "body": body},
+            ]
+            pr_num, rel, err = self.verifier._select_dependent_issue_pr(
+                tl,
+                issue_number=312,
+                issue_repo=repo_name,
+                expected_pr_repo=design_repo,
+                hint_pr_number=None,
+                owner_login="laqieer",
+            )
+            self.assertIsNone(pr_num, label)
+            self.assertIsNone(rel, label)
+            self.assertIsNotNone(err, label)
+
+        # End-to-end _observe_dependent_issues check in a real disposable Git repo verifying #312
+        # (Design #1, verbatim 6555090082) and #369 (Design #2, verbatim 6578139418) resolve as
+        # design_repo deliveries without requiring an implementation-repo PR or master Build CI.
+        with tempfile.TemporaryDirectory(prefix="grado-m13-design-312-369-", dir=self.build_dir) as td_str:
+            root = pathlib.Path(td_str).resolve() / "repo"
+            root.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+
+            def _git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *args],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            _git("init", "-q", "-b", "master")
+            _git("config", "user.email", "m13-312@example.invalid")
+            _git("config", "user.name", "M13 312")
+            _git("config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("master\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-qm", "master")
+            master_sha = _git("rev-parse", "HEAD")
+            _git("remote", "add", "origin", f"https://github.com/{repo_name}.git")
+
+            class _Design312369GitHub(wc.GitHub):
+                def graphql(self, _query: str, _variables: dict):
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+
+                def request(self, endpoint: str):
+                    path, _, _ = endpoint.partition("?")
+                    if path == f"repos/{repo_name}/actions/runs":
+                        return {
+                            "total_count": 1,
+                            "workflow_runs": [
+                                {
+                                    "id": 7701, "run_number": 1, "run_attempt": 1,
+                                    "path": wc.BUILD_PATH, "event": "push", "head_branch": "master",
+                                    "head_sha": master_sha, "status": "completed", "conclusion": "success",
+                                    "created_at": "2026-06-01T00:00:05Z", "updated_at": "2026-06-01T00:01:00Z",
+                                    "repository": {"full_name": repo_name},
+                                }
+                            ],
+                        }
+                    d_prefix = f"repos/{design_repo}/pulls/"
+                    if path.startswith(d_prefix) and path.removeprefix(d_prefix).isdigit():
+                        pnum = int(path.removeprefix(d_prefix))
+                        return {
+                            "number": pnum, "state": "closed", "merged": True, "base": {"ref": "main"},
+                            "merge_commit_sha": "bb09e7766574aea5e3262c9abf8f062d7a42d117",
+                            "merged_at": "2026-11-01T07:39:17Z",
+                        }
+                    i_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(i_prefix) and path.removeprefix(i_prefix).isdigit():
+                        pnum = int(path.removeprefix(i_prefix))
+                        return {
+                            "number": pnum, "state": "closed", "merged": True, "base": {"ref": "master"},
+                            "merge_commit_sha": master_sha, "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if num == 312:
+                            return [
+                                _xref(1, f"Refs {repo_name}#312."),
+                                {"event": "commented", "user": {"login": "laqieer"}, "body": comment_312_wip},
+                                {"event": "commented", "user": {"login": "laqieer"}, "body": comment_312_verbatim},
+                            ]
+                        if num == 369:
+                            return [
+                                _xref(2, f"Refs {repo_name}#369."),
+                                {"event": "commented", "user": {"login": "laqieer"}, "body": comment_369_wip},
+                                {"event": "commented", "user": {"login": "laqieer"}, "body": comment_369_verbatim},
+                            ]
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = GradoM13PublishTests._DESIGN_ISSUE_TO_PR[num]
+                            return [
+                                _xref(d_pr, f"Part of {repo_name}#{num}."),
+                                {
+                                    "event": "commented", "user": {"login": "laqieer"},
+                                    "body": f"Completed and merged in {design_repo}#{d_pr}.",
+                                },
+                            ]
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": 1000 + num, "title": f"Deliver #{num}", "body": f"Closes #{num}.",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{1000 + num}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
+                    if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                        return {"number": int(path.removeprefix(prefix)), "state": "closed", "state_reason": "completed"}
+                    raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+            repo_obj = wc.Repository(root, [root])
+            observed_deps, dep_errs = self.verifier._observe_dependent_issues(
+                repo_obj, _Design312369GitHub(root), master_sha
+            )
+            self.assertEqual(dep_errs, [])
+            self.assertEqual(observed_deps["#312"]["dependency_class"], "design_repo")
+            self.assertEqual(observed_deps["#312"]["delivery_pr"]["repo"], design_repo)
+            self.assertEqual(observed_deps["#312"]["delivery_pr"]["number"], 1)
+            self.assertEqual(observed_deps["#312"]["delivery_pr"]["relationship"], "owner_closing_comment")
+            self.assertEqual(observed_deps["#369"]["dependency_class"], "design_repo")
+            self.assertEqual(observed_deps["#369"]["delivery_pr"]["repo"], design_repo)
+            self.assertEqual(observed_deps["#369"]["delivery_pr"]["number"], 2)
+            self.assertEqual(observed_deps["#369"]["delivery_pr"]["relationship"], "owner_closing_comment")
+
+            # Verify _evaluate_authoritative_observation accepts all 32 (10 Design + 22 Impl)
+            eval_ok = self.verifier._evaluate_authoritative_observation(
+                {
+                    "repository": repo_name,
+                    "origin_master_sha": master_sha,
+                    "github_master_sha": master_sha,
+                    "master_build_run": {
+                        "id": 7701, "workflow_path": wc.BUILD_PATH, "event": "push",
+                        "head_branch": "master", "head_sha": master_sha,
+                        "status": "completed", "conclusion": "success",
+                    },
+                    "remote_completion_check": {
+                        "command": "make remote-completion-check", "passed": True, "exit_code": 0,
+                        "checked_commit": master_sha, "detail": f"Remote completion gate passed: {master_sha} ({repo_name})",
+                    },
+                    "dependent_issues": observed_deps,
+                    "errors": [],
+                },
+                master_commit=master_sha,
+                master_build_run_id=7701,
+            )
+            self.assertTrue(eval_ok["verified"], eval_ok)
+            self.assertEqual(eval_ok["dependent_issues_delivery_verified"], 32)
+
+    def test_control_34_manual_handoff_label_removal_and_temporary_assignee_cleanup(self) -> None:
+        """Finding 4959883547: Manual handoff completion MUST reconcile .github/manual-testing-handoff.json
+        label removal (`waiting-for-manual-testing`) and temporary-assignee (`laqieer`) cleanup
+        including the independent-ownership exception (`other_ownership` + `ownership_reason`,
+        rejecting `ownership_reason` when `other_ownership` is False) across originating issue #341,
+        linked open implementation PRs, and cleanup PRs before granting completion."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+
+        orig_act_raw = {
+            "id": 123456700,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
+            "user": {"login": "github-actions[bot]"},
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:05:00Z",
+        }
+
+        def _make_comp_raw(
+            target_num: int,
+            cid: int,
+            *,
+            is_pr: bool = False,
+            other_ownership: bool | None = None,
+            ownership_reason: str | None = None,
+        ) -> dict:
+            url_kind = "pull" if is_pr else "issues"
+            return {
+                "id": cid,
+                "issue_url": f"https://api.github.com/repos/{repo_name}/issues/{target_num}",
+                "html_url": f"https://github.com/{repo_name}/{url_kind}/{target_num}#issuecomment-{cid}",
+                "user": {"login": "laqieer"},
+                "body": self._format_completion_comment(
+                    case_id="TC-GRADO-M13-001",
+                    commit=master_sha,
+                    manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                    outcome="accepted",
+                    actual_result=f"Verified hardware and visual/audio/UX on #{target_num}.",
+                    other_ownership=other_ownership,
+                    ownership_reason=ownership_reason,
+                ),
+                "created_at": "2026-06-01T00:15:00Z",
+            }
+
+        pr555_act_raw = {
+            "id": 555001,
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-555001",
+            "user": {"login": "github-actions[bot]"},
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+
+        def _tl_xref(pnum: int, body: str) -> dict:
+            return {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": pnum,
+                        "title": f"M13 PR #{pnum}",
+                        "body": body,
+                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                        "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/{pnum}"},
+                    }
+                },
+            }
+
+        class _CleanupStateGitHub(wc.GitHub):
+            def __init__(
+                self,
+                *,
+                orig_labels: list[dict],
+                orig_assignees: list[dict],
+                orig_comp: dict,
+                timeline_341: list[dict] | None = None,
+                prs: dict[int, dict] | None = None,
+                pr_comments: dict[int, list[dict]] | None = None,
+            ):
+                super().__init__(REPO_ROOT)
+                self._orig_labels = orig_labels
+                self._orig_assignees = orig_assignees
+                self._orig_comp = orig_comp
+                self._timeline_341 = timeline_341 or []
+                self._prs = prs or {}
+                self._pr_comments = pr_comments or {}
+
+            def request(self, endpoint: str):
+                path, _, _ = endpoint.partition("?")
+                if path == f"repos/{repo_name}/issues/341":
+                    return {
+                        "number": 341,
+                        "state": "open",
+                        "labels": copy.deepcopy(self._orig_labels),
+                        "assignees": copy.deepcopy(self._orig_assignees),
+                    }
+                if path == f"repos/{repo_name}/issues/341/timeline":
+                    return copy.deepcopy(self._timeline_341)
+                if path == f"repos/{repo_name}/issues/comments/123456789":
+                    return copy.deepcopy(self._orig_comp)
+                if path == f"repos/{repo_name}/issues/341/comments":
+                    return [copy.deepcopy(orig_act_raw), copy.deepcopy(self._orig_comp)]
+                p_pref = f"repos/{repo_name}/pulls/"
+                if path.startswith(p_pref):
+                    rest = path.removeprefix(p_pref)
+                    if rest.endswith("/comments"):
+                        return []
+                    if rest.isdigit():
+                        return copy.deepcopy(self._prs[int(rest)])
+                i_pref = f"repos/{repo_name}/issues/"
+                if path.startswith(i_pref) and path.endswith("/comments"):
+                    pnum = int(path.removeprefix(i_pref).removesuffix("/comments"))
+                    return copy.deepcopy(self._pr_comments.get(pnum, []))
+                raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+        def _eval_with_api(api: _CleanupStateGitHub, *, labeled_discoverer=None) -> dict:
+            obs = self.verifier._observe_manual_criteria(
+                api,
+                repo_name,
+                post["manual_testing_boundary"],
+                labeled_cleanup_target_discoverer=labeled_discoverer,
+            )
+            return self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+                expected_positive_artifact_sha256=good_sha,
+            )
+
+        clean_orig_comp = _make_comp_raw(341, 123456789)
+        clean_pr555_comp = _make_comp_raw(555, 555002, is_pr=True)
+        clean_pr556_comp = _make_comp_raw(556, 556002, is_pr=True)
+
+        # Baseline positive: labels=[] and assignees=[] on #341 -> PASSES!
+        res_clean = _eval_with_api(
+            _CleanupStateGitHub(orig_labels=[], orig_assignees=[], orig_comp=clean_orig_comp)
+        )
+        self.assertEqual(res_clean["status"], "complete", res_clean)
+        self.assertTrue(res_clean["manual_handoff_verified"])
+
+        # (a) waiting-for-manual-testing STILL present on #341, open PR #555, or cleanup PR #556 -> HOLDS!
+        res_341_label = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[{"name": "waiting-for-manual-testing"}],
+                orig_assignees=[],
+                orig_comp=clean_orig_comp,
+            )
+        )
+        self.assertEqual(res_341_label["status"], "pending_manual_handoff")
+        self.assertFalse(res_341_label["manual_handoff_verified"])
+        self.assertTrue(
+            any("manual_handoff_label_not_removed" in b for b in res_341_label["manual_handoff"]["blockers"]),
+            res_341_label["manual_handoff"]["blockers"],
+        )
+
+        res_open_pr_label = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[],
+                orig_comp=clean_orig_comp,
+                timeline_341=[_tl_xref(555, "Closes #341.")],
+                prs={
+                    555: {
+                        "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
+                        "body": "Closes #341.", "head": {"sha": master_sha},
+                        "labels": [{"name": "waiting-for-manual-testing"}], "assignees": [],
+                    }
+                },
+                pr_comments={555: [pr555_act_raw, clean_pr555_comp]},
+            )
+        )
+        self.assertEqual(res_open_pr_label["status"], "pending_manual_handoff")
+        self.assertFalse(res_open_pr_label["manual_handoff_verified"])
+        self.assertTrue(
+            any("manual_handoff_label_not_removed" in b and "#555" in b for b in res_open_pr_label["manual_handoff"]["blockers"]),
+            res_open_pr_label["manual_handoff"]["blockers"],
+        )
+
+        res_cleanup_pr_label = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[],
+                orig_comp=clean_orig_comp,
+                timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+                prs={
+                    556: {
+                        "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
+                        "body": "Superseded draft for #341.", "head": {"sha": master_sha},
+                        "labels": [{"name": "waiting-for-manual-testing"}], "assignees": [],
+                    }
+                },
+                pr_comments={556: [clean_pr556_comp]},
+            )
+        )
+        self.assertEqual(res_cleanup_pr_label["status"], "pending_manual_handoff")
+        self.assertFalse(res_cleanup_pr_label["manual_handoff_verified"])
+        self.assertTrue(
+            any("manual_handoff_label_not_removed" in b and "#556" in b for b in res_cleanup_pr_label["manual_handoff"]["blockers"]),
+            res_cleanup_pr_label["manual_handoff"]["blockers"],
+        )
+
+        # (b) laqieer STILL assigned without other_ownership=True + nonblank ownership_reason -> HOLDS
+        # on #341, on linked open PR #555, AND on closed linked cleanup PR #556 (even after label removal)!
+        res_341_assignee = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[{"login": "laqieer"}],
+                orig_comp=clean_orig_comp,
+            )
+        )
+        self.assertEqual(res_341_assignee["status"], "pending_manual_handoff")
+        self.assertFalse(res_341_assignee["manual_handoff_verified"])
+        self.assertTrue(
+            any("temporary_assignee_not_removed" in b for b in res_341_assignee["manual_handoff"]["blockers"]),
+            res_341_assignee["manual_handoff"]["blockers"],
+        )
+
+        res_open_pr_assignee = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[],
+                orig_comp=clean_orig_comp,
+                timeline_341=[_tl_xref(555, "Closes #341.")],
+                prs={
+                    555: {
+                        "number": 555, "state": "open", "merged": False, "title": "M13 (#341)",
+                        "body": "Closes #341.", "head": {"sha": master_sha},
+                        "labels": [], "assignees": [{"login": "laqieer"}],
+                    }
+                },
+                pr_comments={555: [pr555_act_raw, clean_pr555_comp]},
+            )
+        )
+        self.assertEqual(res_open_pr_assignee["status"], "pending_manual_handoff")
+        self.assertFalse(res_open_pr_assignee["manual_handoff_verified"])
+        self.assertTrue(
+            any("temporary_assignee_not_removed" in b and "#555" in b for b in res_open_pr_assignee["manual_handoff"]["blockers"]),
+            res_open_pr_assignee["manual_handoff"]["blockers"],
+        )
+
+        res_closed_pr_assignee = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[],
+                orig_comp=clean_orig_comp,
+                timeline_341=[_tl_xref(556, "Closes #341.")],
+                prs={
+                    556: {
+                        "number": 556, "state": "closed", "merged": False, "title": "Superseded M13 (#341)",
+                        "body": "Closes #341.", "head": {"sha": master_sha},
+                        "labels": [], "assignees": [{"login": "laqieer"}],
+                    }
+                },
+                pr_comments={556: [clean_pr556_comp]},
+            )
+        )
+        self.assertEqual(res_closed_pr_assignee["status"], "pending_manual_handoff")
+        self.assertFalse(res_closed_pr_assignee["manual_handoff_verified"])
+        self.assertTrue(
+            any("temporary_assignee_not_removed" in b and "#556" in b for b in res_closed_pr_assignee["manual_handoff"]["blockers"]),
+            res_closed_pr_assignee["manual_handoff"]["blockers"],
+        )
+
+        # (c) laqieer STILL assigned WITH other_ownership=True + nonblank ownership_reason
+        # (and waiting-for-manual-testing removed) -> PASSES!
+        owned_orig_comp = _make_comp_raw(
+            341,
+            123456789,
+            other_ownership=True,
+            ownership_reason="Repository owner retains ongoing release tracking ownership of #341.",
+        )
+        res_owned_ok = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[],
+                orig_assignees=[{"login": "laqieer"}],
+                orig_comp=owned_orig_comp,
+            )
+        )
+        self.assertEqual(res_owned_ok["status"], "complete", res_owned_ok)
+        self.assertTrue(res_owned_ok["manual_handoff_verified"])
+        self.assertTrue(res_owned_ok["manual_handoff"]["targets"]["originating_issue"]["other_ownership"])
+
+        # Same ownership exception on #341 while waiting-for-manual-testing is NOT removed -> STILL HOLDS!
+        res_owned_still_labeled = _eval_with_api(
+            _CleanupStateGitHub(
+                orig_labels=[{"name": "waiting-for-manual-testing"}],
+                orig_assignees=[{"login": "laqieer"}],
+                orig_comp=owned_orig_comp,
+            )
+        )
+        self.assertEqual(res_owned_still_labeled["status"], "pending_manual_handoff")
+        self.assertFalse(res_owned_still_labeled["manual_handoff_verified"])
+        self.assertTrue(
+            any("manual_handoff_label_not_removed" in b for b in res_owned_still_labeled["manual_handoff"]["blockers"]),
+            res_owned_still_labeled["manual_handoff"]["blockers"],
+        )
+
+        # other_ownership=True with missing/blank ownership_reason -> REJECTED!
+        for bad_label, bad_reason in (("missing_reason", None), ("blank_reason", '""'), ("placeholder_reason", "n/a")):
+            bad_owned_comp = _make_comp_raw(
+                341, 123456789, other_ownership=True, ownership_reason=bad_reason
+            )
+            res_bad_own = _eval_with_api(
+                _CleanupStateGitHub(
+                    orig_labels=[],
+                    orig_assignees=[{"login": "laqieer"}],
+                    orig_comp=bad_owned_comp,
+                )
+            )
+            self.assertEqual(res_bad_own["status"], "pending_manual_handoff", bad_label)
+            self.assertFalse(res_bad_own["manual_handoff_verified"], bad_label)
+            self.assertTrue(
+                any("missing_ownership_reason" in b for b in res_bad_own["manual_handoff"]["blockers"]),
+                (bad_label, res_bad_own["manual_handoff"]["blockers"]),
+            )
+
+        # (d) other_ownership=False (or omitted) with nonblank ownership_reason -> REJECTED per
+        # ownership_exception.forbidden_when_false (both via completion comment AND via target_obs)!
+        for bad_label, own_flag in (("false_with_reason", False), ("omitted_with_reason", None)):
+            forbid_comp = _make_comp_raw(
+                341,
+                123456789,
+                other_ownership=own_flag,
+                ownership_reason="Should be rejected when other_ownership is false or omitted.",
+            )
+            res_forbid = _eval_with_api(
+                _CleanupStateGitHub(
+                    orig_labels=[],
+                    orig_assignees=[],
+                    orig_comp=forbid_comp,
+                )
+            )
+            self.assertEqual(res_forbid["status"], "pending_manual_handoff", bad_label)
+            self.assertFalse(res_forbid["manual_handoff_verified"], bad_label)
+            self.assertTrue(
+                any("forbidden_ownership_reason" in b for b in res_forbid["manual_handoff"]["blockers"]),
+                (bad_label, res_forbid["manual_handoff"]["blockers"]),
+            )
+
+        # Direct target_obs ownership exception positive + negative (forbidden_when_false) controls
+        def _with_target_ownership(other_own: bool, reason: str | None, *, assign_owner: bool):
+            def _mut(manual_obs: dict, _sha: str) -> dict:
+                m = copy.deepcopy(manual_obs)
+                m["originating_issue"]["assignees"] = ["laqieer"] if assign_owner else []
+                m["originating_issue"]["has_temporary_assignee"] = assign_owner
+                m["originating_issue"]["other_ownership"] = other_own
+                if reason is not None:
+                    m["originating_issue"]["ownership_reason"] = reason
+                return m
+            return _mut
+
+        res_target_own_ok = self.verifier.validate_m13_completion_evidence(
+            self._valid_post_merge_evidence(),
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {
+                    "manual_handoff_observations": _with_target_ownership(
+                        True, "Independent release ownership of #341", assign_owner=True
+                    )
+                }
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_target_own_ok["status"], "complete", res_target_own_ok)
+        self.assertTrue(res_target_own_ok["manual_handoff_verified"])
+
+        res_target_own_forbid = self.verifier.validate_m13_completion_evidence(
+            self._valid_post_merge_evidence(),
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {
+                    "manual_handoff_observations": _with_target_ownership(
+                        False, "Unexpected reason with other_ownership=False", assign_owner=False
+                    )
+                }
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+            expected_positive_artifact_sha256=good_sha,
+        )
+        self.assertEqual(res_target_own_forbid["status"], "pending_manual_handoff")
+        self.assertFalse(res_target_own_forbid["manual_handoff_verified"])
+        self.assertTrue(
+            any("forbidden_ownership_reason" in b for b in res_target_own_forbid["manual_handoff"]["blockers"]),
+            res_target_own_forbid["manual_handoff"]["blockers"],
+        )
+
+    def test_control_35_cli_json_output_preserves_surrogate_escaped_non_utf8_worktree_paths(self) -> None:
+        """Finding 4959883639: CLI JSON output MUST use ensure_ascii=True (matching
+        worktree_cleanup.py:948) so surrogate-escaped non-UTF-8 worktree paths emit valid UTF-8
+        JSON and round-trip losslessly."""
+        surrogate_path = "/tmp/wt-\udcff"
+        fake_plan = {
+            "status": "ok",
+            "mode": "dry-run",
+            "repository": "laqieer/fireemblem8-expansion",
+            "total_assessed": 1,
+            "retained_count": 1,
+            "eligible_count": 0,
+            "removed_count": 0,
+            "unapplied_eligible_paths": [],
+            "fabricated_freed_bytes_present": False,
+            "registered_worktree_count": 1,
+            "results": [
+                {
+                    "path": surrogate_path,
+                    "decision": "retained",
+                    "reasons": ["explicitly preserved active workspace"],
+                    "allocated_bytes": None,
+                }
+            ],
+        }
+        buf = io.StringIO()
+        with patch.object(
+            self.verifier, "check_m13_worktree_cleanup_plan", return_value=fake_plan
+        ), contextlib.redirect_stdout(buf):
+            rc = self.verifier.main(["check-worktree"])
+        self.assertEqual(rc, 0)
+        raw_stdout = buf.getvalue()
+        # Must encode cleanly as strict UTF-8 (would raise UnicodeEncodeError with ensure_ascii=False!)
+        encoded = raw_stdout.encode("utf-8", errors="strict")
+        self.assertIn(rb"\udcff", encoded)
+        parsed = json.loads(encoded.decode("utf-8"))
+        self.assertEqual(parsed["results"][0]["path"], surrogate_path)
 
 
 if __name__ == "__main__":
