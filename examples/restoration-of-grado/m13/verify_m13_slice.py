@@ -1687,37 +1687,54 @@ _AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
 _LINK_REF_DEF_RE = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*")
 
 
-def _consume_markdown_link_parens(line: str, open_paren: int) -> int | None:
-    """If `line[open_paren:]` is a valid Markdown inline link `(dest [title])` on `line`,
-    return the index immediately after its closing `)`, else None."""
-    n = len(line)
-    if open_paren >= n or line[open_paren] != "(":
+def _consume_markdown_link_parens(
+    text: str, open_paren: int, *, allow_newlines: bool = False
+) -> int | None:
+    """If `text[open_paren:]` is a valid CommonMark §6.3 inline link `(dest [title])`,
+    return the index immediately after its closing `)`, else None. When `allow_newlines=True`,
+    allows single line breaks (no blank lines) inside link whitespace and titles."""
+    n = len(text)
+    if open_paren >= n or text[open_paren] != "(":
         return None
-    j = open_paren + 1
-    while j < n and line[j] in (" ", "\t"):
-        j += 1
-    if j >= n:
+    ws_chars = (" ", "\t", "\n") if allow_newlines else (" ", "\t")
+
+    def _skip_ws(pos: int) -> int | None:
+        nl_run = 0
+        while pos < n and text[pos] in ws_chars:
+            if text[pos] == "\n":
+                nl_run += 1
+                if nl_run >= 2:
+                    return None
+            elif text[pos] not in (" ", "\t"):
+                nl_run = 0
+            pos += 1
+        return pos
+
+    j = _skip_ws(open_paren + 1)
+    if j is None or j >= n:
         return None
-    if line[j] == ")":
+    if text[j] == ")":
         return j + 1
-    # Destination: either `<...>` or balanced-paren non-whitespace token.
-    if line[j] == "<":
+    # Destination: either `<...>` (no unescaped `<`, `>`, or newline) or balanced-paren non-ws token.
+    if text[j] == "<":
         j += 1
-        while j < n and line[j] != ">":
-            if line[j] == "\\" and j + 1 < n:
+        while j < n and text[j] != ">":
+            if text[j] == "\n":
+                return None
+            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
                 j += 2
                 continue
-            if line[j] == "<":
+            if text[j] == "<":
                 return None
             j += 1
-        if j >= n or line[j] != ">":
+        if j >= n or text[j] != ">":
             return None
         j += 1
     else:
         pdepth = 0
-        while j < n and line[j] not in (" ", "\t"):
-            ch = line[j]
-            if ch == "\\" and j + 1 < n:
+        while j < n and text[j] not in (" ", "\t", "\n"):
+            ch = text[j]
+            if ch == "\\" and j + 1 < n and text[j + 1] != "\n":
                 j += 2
                 continue
             if ch == "(":
@@ -1727,27 +1744,126 @@ def _consume_markdown_link_parens(line: str, open_paren: int) -> int | None:
                     return j + 1
                 pdepth -= 1
             j += 1
-    while j < n and line[j] in (" ", "\t"):
-        j += 1
-    if j < n and line[j] == ")":
+    had_ws_after_dest = j < n and text[j] in ws_chars
+    j = _skip_ws(j)
+    if j is None or j >= n:
+        return None
+    if text[j] == ")":
         return j + 1
-    # Optional quoted/parenthesized link title.
-    if j < n and line[j] in ('"', "'", "("):
-        close_ch = ")" if line[j] == "(" else line[j]
+    # Optional quoted/parenthesized link title (requires separating whitespace after destination).
+    if had_ws_after_dest and text[j] in ('"', "'", "("):
+        close_ch = ")" if text[j] == "(" else text[j]
         j += 1
-        while j < n and line[j] != close_ch:
-            if line[j] == "\\" and j + 1 < n:
+        blank_run = 0
+        while j < n and text[j] != close_ch:
+            if text[j] == "\n":
+                if not allow_newlines:
+                    return None
+                blank_run += 1
+                if blank_run >= 2:
+                    return None
+                j += 1
+                continue
+            if text[j] not in (" ", "\t"):
+                blank_run = 0
+            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
                 j += 2
                 continue
+            if close_ch == ")" and text[j] == "(":
+                return None
             j += 1
-        if j >= n or line[j] != close_ch:
+        if j >= n or text[j] != close_ch:
             return None
         j += 1
-    while j < n and line[j] in (" ", "\t"):
-        j += 1
-    if j < n and line[j] == ")":
+    j = _skip_ws(j)
+    if j is not None and j < n and text[j] == ")":
         return j + 1
     return None
+
+
+def _consume_markdown_link_ref_def(text: str, start: int) -> int | None:
+    """If `text[start:]` begins a CommonMark §4.7 link reference definition
+    `[label]: dest [title]` (possibly spanning lines with no blank lines), return the index
+    at the end of its final line (just before trailing newline or EOF), else None."""
+    n = len(text)
+    m = _LINK_REF_DEF_RE.match(text[start:])
+    if m is None:
+        return None
+    j = start + m.end()
+    # Optional single line break before destination.
+    if j < n and text[j] == "\n":
+        j += 1
+        while j < n and text[j] in (" ", "\t"):
+            j += 1
+    if j >= n or text[j] == "\n":
+        return None
+    # Destination.
+    if text[j] == "<":
+        j += 1
+        while j < n and text[j] != ">":
+            if text[j] == "\n":
+                return None
+            if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n":
+                j += 2
+                continue
+            if text[j] == "<":
+                return None
+            j += 1
+        if j >= n or text[j] != ">":
+            return None
+        j += 1
+    else:
+        dest_start = j
+        while j < n and text[j] not in (" ", "\t", "\n"):
+            j += 1
+        if j == dest_start:
+            return None
+    after_dest = j
+    # Check if destination ends its line cleanly (no trailing junk on same line).
+    k = j
+    while k < n and text[k] in (" ", "\t"):
+        k += 1
+    dest_line_end = k if (k >= n or text[k] == "\n") else None
+    # Try optional title on same line or next line.
+    tpos = k
+    on_next_line = False
+    if tpos < n and text[tpos] == "\n":
+        on_next_line = True
+        tpos += 1
+        while tpos < n and text[tpos] in (" ", "\t"):
+            tpos += 1
+    if (tpos > after_dest) and tpos < n and text[tpos] in ('"', "'", "("):
+        close_ch = ")" if text[tpos] == "(" else text[tpos]
+        p = tpos + 1
+        blank_run = 0
+        valid_title = True
+        while p < n and text[p] != close_ch:
+            if text[p] == "\n":
+                blank_run += 1
+                if blank_run >= 2:
+                    valid_title = False
+                    break
+                p += 1
+                continue
+            if text[p] not in (" ", "\t"):
+                blank_run = 0
+            if text[p] == "\\" and p + 1 < n and text[p + 1] != "\n":
+                p += 2
+                continue
+            if close_ch == ")" and text[p] == "(":
+                valid_title = False
+                break
+            p += 1
+        if valid_title and p < n and text[p] == close_ch:
+            p += 1
+            while p < n and text[p] in (" ", "\t"):
+                p += 1
+            if p >= n or text[p] == "\n":
+                return p
+        if on_next_line and dest_line_end is not None:
+            return dest_line_end
+        return None
+    return dest_line_end
 
 
 def _line_has_exact_backtick_run(line: str, tick_len: int) -> bool:
@@ -1777,27 +1893,20 @@ def _strip_html_on_line(
     has_multiline_close: Callable[[int], bool] | None = None,
     in_ordinary_tag: bool = False,
     ordinary_attr_quote: str | None = None,
-) -> tuple[str, str | None, int, bool, str | None, int, bool, str | None, bool, bool]:
+    find_multiline_link_end: Callable[[int], tuple[int, int] | None] | None = None,
+) -> tuple[str, str | None, int, bool, str | None, int, bool, str | None, tuple[int, int] | None, bool, bool]:
     """Strip HTML comments (`<!-- ... -->`, including multiline/unclosed) and HTML code/raw-text
     blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`, case-insensitive, including
     multiline/unclosed and multiline opening tags with quoted attributes) on one line while
     respecting single-line and paragraph-spanning multiline backtick code spans, ordinary HTML
-    tags with quoted attributes, autolinks, and Markdown link destinations/titles.
+    tags with quoted attributes, autolinks, and single-line/multiline Markdown link destinations & titles.
     Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, new_code_span_tick_len,
-    new_in_ordinary_tag, new_ordinary_attr_quote, touched, opened_block_html)`."""
+    new_in_ordinary_tag, new_ordinary_attr_quote, new_multiline_link_end, touched, opened_block_html)`."""
     out: list[str] = []
     i = 0
     n = len(line)
     touched = html_mode is not None
     opened_block_html = html_mode not in (None, "code")
-
-    if (
-        html_mode is None
-        and code_span_tick_len == 0
-        and not in_ordinary_tag
-        and _LINK_REF_DEF_RE.match(line) is not None
-    ):
-        return line, None, 0, False, None, 0, False, None, False, False
 
     while i < n:
         if in_ordinary_tag:
@@ -1816,6 +1925,7 @@ def _strip_html_on_line(
                     code_span_tick_len,
                     in_ordinary_tag,
                     ordinary_attr_quote,
+                    None,
                     touched,
                     opened_block_html,
                 )
@@ -1846,6 +1956,7 @@ def _strip_html_on_line(
                     code_span_tick_len,
                     False,
                     None,
+                    None,
                     touched,
                     opened_block_html,
                 )
@@ -1857,7 +1968,7 @@ def _strip_html_on_line(
         if html_mode == "comment":
             end = line.find("-->", i)
             if end == -1:
-                return "".join(out), html_mode, html_depth, False, None, 0, False, None, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, False, None, None, True, opened_block_html
             i = end + 3
             html_mode = None
             html_depth = 0
@@ -1881,6 +1992,7 @@ def _strip_html_on_line(
                         0,
                         False,
                         None,
+                        None,
                         True,
                         opened_block_html,
                     )
@@ -1897,7 +2009,7 @@ def _strip_html_on_line(
                     )
                     continue
             if m_close is None:
-                return "".join(out), html_mode, html_depth, False, None, 0, False, None, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, 0, False, None, None, True, opened_block_html
             i = m_close.end()
             html_depth -= 1
             if html_depth <= 0:
@@ -1914,11 +2026,28 @@ def _strip_html_on_line(
             i += 2
             continue
         if ch == "]" and i + 1 < n and line[i + 1] == "(":
-            link_end = _consume_markdown_link_parens(line, i + 1)
+            link_end = _consume_markdown_link_parens(line, i + 1, allow_newlines=False)
             if link_end is not None:
                 out.append(line[i:link_end])
                 i = link_end
                 continue
+            if find_multiline_link_end is not None:
+                ml_end = find_multiline_link_end(i + 1)
+                if ml_end is not None:
+                    out.append(line[i:])
+                    return (
+                        "".join(out),
+                        html_mode,
+                        html_depth,
+                        html_open_tag,
+                        html_attr_quote,
+                        code_span_tick_len,
+                        False,
+                        None,
+                        ml_end,
+                        touched,
+                        opened_block_html,
+                    )
         if ch == "`":
             run_end = i
             while run_end < n and line[run_end] == "`":
@@ -1951,6 +2080,7 @@ def _strip_html_on_line(
                     html_attr_quote,
                     tick_len,
                     False,
+                    None,
                     None,
                     touched,
                     opened_block_html,
@@ -2005,6 +2135,7 @@ def _strip_html_on_line(
         code_span_tick_len,
         in_ordinary_tag,
         ordinary_attr_quote,
+        None,
         touched,
         opened_block_html,
     )
@@ -2038,6 +2169,7 @@ def _scan_markdown_outside_quotes_and_fences(
     code_span_tick_len = 0
     in_ordinary_tag = False
     ordinary_attr_quote: str | None = None
+    multiline_link_end: tuple[int, int] | None = None
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
@@ -2045,6 +2177,59 @@ def _scan_markdown_outside_quotes_and_fences(
     list_indents: list[tuple[int, bool]] = []
     in_list_para = False
     lines = text.splitlines()
+
+    def _paragraph_slice_from(start_idx: int) -> tuple[str, list[int]]:
+        """Collect contiguous paragraph lines from `start_idx` until a blank line or
+        non-HTML block interruption, returning `(joined_text, line_start_offsets)`."""
+        chunk: list[str] = [lines[start_idx]]
+        offsets: list[int] = [0]
+        total = len(lines[start_idx])
+        for k in range(start_idx + 1, len(lines)):
+            nxt = lines[k]
+            n_indent, n_first = _leading_indent_columns(nxt)
+            n_rest = nxt[n_first:]
+            if not n_rest:
+                break
+            if n_indent <= 3 and (
+                n_rest.startswith(">")
+                or _BT_FENCE_OPEN_RE.match(n_rest) is not None
+                or _TILDE_FENCE_OPEN_RE.match(n_rest) is not None
+                or _ATX_HEADING_RE.match(n_rest) is not None
+                or _THEMATIC_BREAK_RE.match(n_rest) is not None
+                or _SETEXT_UNDERLINE_RE.match(n_rest) is not None
+                or _LIST_MARKER_RE.match(n_rest) is not None
+            ):
+                break
+            offsets.append(total + 1)
+            chunk.append(nxt)
+            total += 1 + len(nxt)
+        return "\n".join(chunk), offsets
+
+    def _offset_to_line_col(start_idx: int, offsets: Sequence[int], abs_off: int) -> tuple[int, int]:
+        pos_idx = 0
+        for idx_o, off in enumerate(offsets):
+            if off <= abs_off:
+                pos_idx = idx_o
+            else:
+                break
+        return start_idx + pos_idx, abs_off - offsets[pos_idx]
+
+    def _find_multiline_link_end_from(start_idx: int, col_in_line: int) -> tuple[int, int] | None:
+        para_str, offsets = _paragraph_slice_from(start_idx)
+        end_off = _consume_markdown_link_parens(para_str, col_in_line, allow_newlines=True)
+        if end_off is None:
+            return None
+        end_l, end_c = _offset_to_line_col(start_idx, offsets, end_off)
+        return (end_l, end_c) if end_l > start_idx else None
+
+    def _find_link_ref_def_end_from(start_idx: int) -> tuple[int, int] | None:
+        if _LINK_REF_DEF_RE.match(lines[start_idx]) is None:
+            return None
+        para_str, offsets = _paragraph_slice_from(start_idx)
+        end_off = _consume_markdown_link_ref_def(para_str, 0)
+        if end_off is None:
+            return None
+        return _offset_to_line_col(start_idx, offsets, end_off)
 
     def _paragraph_has_closing_backticks(start_idx: int, tick_len: int) -> bool:
         """Look ahead within the current paragraph (before blank lines or block interruptions,
@@ -2076,8 +2261,24 @@ def _scan_markdown_outside_quotes_and_fences(
         prefix: str, content: str, *, update_list_para: bool, is_leaf_block: bool = False
     ) -> None:
         nonlocal html_mode, html_depth, html_open_tag, html_attr_quote
-        nonlocal code_span_tick_len, in_ordinary_tag, ordinary_attr_quote, in_list_para
+        nonlocal code_span_tick_len, in_ordinary_tag, ordinary_attr_quote, multiline_link_end, in_list_para
         ev_tag = "leaf_line" if is_leaf_block else "line"
+        if (
+            not is_leaf_block
+            and html_mode is None
+            and code_span_tick_len == 0
+            and not in_ordinary_tag
+            and multiline_link_end is None
+            and prefix == ""
+        ):
+            ref_end = _find_link_ref_def_end_from(cur_line_idx)
+            if ref_end is not None:
+                ref_l, ref_c = ref_end
+                if ref_l > cur_line_idx:
+                    multiline_link_end = (ref_l, ref_c)
+                events.append((ev_tag, content))
+                return
+        prefix_len = len(prefix)
         (
             cleaned,
             new_mode,
@@ -2087,6 +2288,7 @@ def _scan_markdown_outside_quotes_and_fences(
             new_code_ticks,
             new_ord_tag,
             new_ord_quote,
+            new_ml_link_end,
             touched,
             opened_block_html,
         ) = _strip_html_on_line(
@@ -2103,10 +2305,16 @@ def _scan_markdown_outside_quotes_and_fences(
             ),
             in_ordinary_tag=False if is_leaf_block else in_ordinary_tag,
             ordinary_attr_quote=None if is_leaf_block else ordinary_attr_quote,
+            find_multiline_link_end=(
+                None
+                if is_leaf_block
+                else (lambda col: _find_multiline_link_end_from(cur_line_idx, prefix_len + col))
+            ),
         )
         code_span_tick_len = 0 if is_leaf_block else new_code_ticks
         in_ordinary_tag = False if is_leaf_block else new_ord_tag
         ordinary_attr_quote = None if is_leaf_block else new_ord_quote
+        multiline_link_end = None if is_leaf_block else new_ml_link_end
         if not touched:
             events.append((ev_tag, prefix + content))
             return
@@ -2129,6 +2337,21 @@ def _scan_markdown_outside_quotes_and_fences(
         events.append((ev_tag, prefix + cleaned))
 
     for cur_line_idx, raw_line in enumerate(lines):
+        if multiline_link_end is not None:
+            ml_l, ml_c = multiline_link_end
+            if cur_line_idx < ml_l:
+                events.append(("line", raw_line))
+                continue
+            multiline_link_end = None
+            if cur_line_idx == ml_l:
+                kept_prefix = raw_line[:ml_c]
+                tail = raw_line[ml_c:]
+                if not tail:
+                    events.append(("line", raw_line))
+                    continue
+                _emit_after_html_filter(kept_prefix, tail, update_list_para=bool(list_indents))
+                continue
+
         if code_span_tick_len > 0 or in_ordinary_tag:
             c_indent, c_first = _leading_indent_columns(raw_line)
             c_rest = raw_line[c_first:]
@@ -2162,6 +2385,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 code_span_tick_len,
                 in_ordinary_tag,
                 ordinary_attr_quote,
+                multiline_link_end,
                 _,
                 _,
             ) = _strip_html_on_line(
@@ -2172,6 +2396,7 @@ def _scan_markdown_outside_quotes_and_fences(
                 html_attr_quote,
                 0,
                 has_multiline_close=lambda tl: _paragraph_has_closing_backticks(cur_line_idx, tl),
+                find_multiline_link_end=lambda col: _find_multiline_link_end_from(cur_line_idx, col),
             )
             if not cleaned.strip():
                 if prev_mode == "code":
@@ -4825,18 +5050,45 @@ def _extract_timeline_pr_ref(src_issue: Mapping[str, Any]) -> tuple[str | None, 
 
 
 def _strip_inline_code_spans(paragraph: str, *, multiline_only: bool = False) -> str:
-    """Strip CommonMark §6.1 backtick code spans of any delimiter length within a paragraph.
-    When multiline_only=True, preserve single-line inline spans (e.g. scalar values) verbatim and
-    replace multiline spans with sentinel-marked newlines so touched lines cannot forge fields."""
+    """Strip CommonMark §6.1 backtick code spans of any delimiter length within a paragraph
+    while preserving HTML tag quoted attributes, autolinks, and inline/reference link destinations
+    and titles so literal backticks inside attributes or link titles are never mistaken for code
+    delimiters. When multiline_only=True, preserve single-line inline spans (e.g. scalar values)
+    verbatim and replace multiline spans with sentinel-marked newlines so touched lines cannot forge fields."""
     out: list[str] = []
     i = 0
     n = len(paragraph)
     while i < n:
+        if i == 0 or paragraph[i - 1] == "\n":
+            ref_end = _consume_markdown_link_ref_def(paragraph, i)
+            if ref_end is not None:
+                out.append(paragraph[i:ref_end])
+                i = ref_end
+                continue
         ch = paragraph[i]
-        if ch == "\\" and i + 1 < n and paragraph[i + 1] in ("`", "\\"):
+        if ch == "\\" and i + 1 < n and paragraph[i + 1] in ("`", "\\", "<", "]"):
             out.append(paragraph[i : i + 2])
             i += 2
             continue
+        if ch == "]" and i + 1 < n and paragraph[i + 1] == "(":
+            link_end = _consume_markdown_link_parens(paragraph, i + 1, allow_newlines=True)
+            if link_end is not None:
+                out.append(paragraph[i:link_end])
+                i = link_end
+                continue
+        if ch == "<":
+            m_auto = _AUTOLINK_RE.match(paragraph, i)
+            if m_auto is not None:
+                out.append(paragraph[i : m_auto.end()])
+                i = m_auto.end()
+                continue
+            m_ord = _ORDINARY_HTML_TAG_START_RE.match(paragraph, i)
+            if m_ord is not None:
+                end_ord, still_open, _ = _consume_html_open_tag_end(paragraph, m_ord.end(), None)
+                if not still_open:
+                    out.append(paragraph[i:end_ord])
+                    i = end_ord
+                    continue
         if ch != "`":
             out.append(ch)
             i += 1

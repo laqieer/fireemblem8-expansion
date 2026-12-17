@@ -11725,6 +11725,14 @@ class GradoM13PublishTests(unittest.TestCase):
             ("atx_heading_trailing_backtick_no_blank", "# Hardware notes `\n" + base_rej + "\nTrailing ` note."),
             ("setext_eq_trailing_backtick_no_blank", "Hardware notes `\n===\n" + base_rej + "\nTrailing ` note."),
             ("setext_dash_trailing_backtick_no_blank", "Hardware notes `\n--\n" + base_rej + "\nTrailing ` note."),
+            ("multiline_inline_link_pre_title", 'See [log](https://example.org\n "<pre>").\n\n' + base_rej),
+            ("multiline_inline_link_comment_title", 'See [log](https://example.org\n "<!--").\n\n' + base_rej),
+            ("multiline_ref_link_pre_title", '[log]: https://example.org\n  "<pre>"\n\n' + base_rej),
+            ("multiline_ref_link_comment_title", '[log]: https://example.org\n  "<!--"\n\n' + base_rej),
+            ("html_attr_backtick_no_blank", '<a title="`">Details</a>\n' + base_rej + "\nTrailing ` note."),
+            ("md_link_title_backtick_no_blank", 'See [log](https://example.org "`").\n' + base_rej + "\nTrailing ` note."),
+            ("multiline_md_link_title_backtick_no_blank", 'See [log](https://example.org\n "`").\n' + base_rej + "\nTrailing ` note."),
+            ("multiline_ref_link_title_backtick_no_blank", '[log]: https://example.org\n  "`"\n' + base_rej + "\nTrailing ` note."),
         ):
             with self.subTest(case=label):
                 later_rej = {
