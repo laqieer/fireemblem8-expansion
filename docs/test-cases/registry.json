@@ -38,6 +38,7 @@
       "project-input-selection",
       "grado-native-allocation",
       "grado-choice-checkpoints",
+      "grado-narrative-bindings",
       "save-compatibility",
       "generated-data-platform",
       "typed-id-item-cap",
@@ -105,6 +106,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-CHOICE-CHECKPOINTS-001"
+      ]
+    },
+    {
+      "id": "grado-narrative-bindings",
+      "title": "Grado typed narrative bindings and trilingual text pipeline",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/316"
+      ],
+      "reference": "examples/restoration-of-grado/text/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-NARRATIVE-001"
       ]
     },
     {
@@ -1245,6 +1258,34 @@
         {
           "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_grado_save_compat_native.py -v",
           "evidence": "tools/gba-playtest/tests/test_grado_save_compat_native.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-NARRATIVE-001",
+      "title": "Validate and compile Restoration of Grado typed trilingual narrative bindings",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/316"
+      ],
+      "document": "examples/restoration-of-grado/README.md",
+      "anchor": "tc-grado-narrative-001",
+      "profiles": [
+        "Host Python 3 + ARM7TDMI/Thumb GCC compiler-selected admission (#374/#375) over project-owned examples/restoration-of-grado/text/"
+      ],
+      "purpose": "Prove that Restoration of Grado's single authoritative typed narrative binding and CH00/CH02 en/ja/zh-Hans catalogs compile deterministically through the existing FE8 textprocess.py and game_catalog pipeline without mutating default ROM builds or tracked msg.h, while failing loudly on missing keys, retired ID reuse, invalid portrait/state operands, continuation mismatches, overwide labels, and missing #326 CJK font glyphs.",
+      "prerequisites": "Python 3 and supported arm-none-eabi-gcc toolchain from quickstart; no clean ROM, user save, or GUI.",
+      "actions": "Run python3 examples/restoration-of-grado/text/adapter.py validate and python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v. The suite validates bindings.json and catalog.{en,ja,zh-Hans}.json, checks slot 0x0000 retention, reserved SUP-/END- namespaces, graphic_carrier=false UI separation, independent per-locale [A] page counts, and identical [BreakTalk] continuation counts; emits deterministic build-local inputs; compiles grado_texts.txt through textprocess.py twice without changing tracked include/constants/msg.h; runs ARM GCC selected-text admission (admit_english_catalog) over all 122 targets; executes the stock CJK font-atlas negative control; compiles en/ja/zh-Hans through build_game_catalog + write_build; and executes all negative mutations.",
+      "expected_result": "Validation reports 121 active CH00/CH02 segments (target_count=122), deterministic textprocess.py and adapter emission match byte-for-byte, tracked include/constants/msg.h is unchanged, admit_english_catalog admits all 122 targets (72 EventScr messages/continuations, 37 direct calls, 12 CharacterData names), stock CJK font compilation fails loudly on missing Grado glyphs owned by #326 (e.g. U+846C), complete-metric build_game_catalog succeeds with zero fallbacks across ja and zh-Hans, and every negative control raises the expected validation or admission error.",
+      "negative_control": "Unmodified stock CJK runtime font atlas must fail loudly on missing CH00/CH02 Grado glyphs (#326 boundary); missing locale key, reused retired msg_id 0x0FFF, unknown FID operand, unknown Grado state field, placeholder/MT text, copied vanilla FE8U story, [BreakTalk] continuation mismatch, and overwide >40px English character name must each fail loudly.",
+      "interactions": "Depends on framework selected-text admission (#374) and renderer qualification (#375) and references typed state symbols from #315 (grado_campaign_state.def). Keeps all campaign content under examples/restoration-of-grado/text/ with zero changes to default framework builds or save formats.",
+      "save_compatibility": "No save format, epoch, flag allocation, or runtime SRAM changes.",
+      "cleanup": "Temporary emitted text/catalog/object files live solely in unittest TemporaryDirectory sandboxes and are removed automatically on exit.",
+      "limitations": "Proves structural, control-stream, portrait-operand, continuation, width, storage, and build-pipeline validity of representative CH00/CH02 drafts (lqa_status=draft-unreviewed). Does not claim human target-language TEST-I18N-LQA prose sign-off, project CJK font generation (#326), or custom portrait art (#325).",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
         }
       ]
     },

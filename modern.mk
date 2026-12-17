@@ -5086,6 +5086,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_modern_project_link_preparation_builds_real_shared_assembly \
 		scripts.modernize.tests.test_expansion_config.ProjectSelectionRomTests \
 		scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontNativeTests \
+		scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests \
 		scripts.localization.game_catalog.tests.runtime.initial_cache_native -v
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
 		-u GBA_PLAYTEST_HOST_ONLY \
