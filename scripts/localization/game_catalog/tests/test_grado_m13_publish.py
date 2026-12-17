@@ -11091,6 +11091,35 @@ class GradoM13PublishTests(unittest.TestCase):
             res_hist_mal["manual_handoff"]["blockers"],
         )
 
+        # 37i. Review 6391986296 (4962746258): an open PR connected to #341 and then disconnected
+        # MUST NOT be classified as an active linked_open_implementation_pr, MUST STILL be retained
+        # in labeled_cleanup_targets when carrying waiting-for-manual-testing / laqieer / handoff
+        # history, and MUST block completion if its handoff or rejection is unresolved!
+        pr558_ev = {
+            "number": 558, "state": "open", "merged": False, "title": "Disconnected open PR",
+            "body": "Unlinked draft.", "head": {"sha": master_sha},
+            "labels": [{"name": "waiting-for-manual-testing"}], "assignees": [{"login": "laqieer"}],
+        }
+        pr558_src = {
+            "number": 558,
+            "html_url": f"https://github.com/{repo_name}/pull/558",
+            "pull_request": {"url": f"https://api.github.com/repos/{repo_name}/pulls/558"},
+        }
+        api_disc_open = _HistoryDiscoveryGitHub(
+            timeline_341=[
+                {"event": "connected", "source": {"issue": pr558_src}},
+                {"event": "disconnected", "source": {"issue": pr558_src}},
+            ],
+            prs={558: pr558_ev},
+            pr_issue_comments={558: [dict(pr557_act, id=558101, issue_url=f"https://api.github.com/repos/{repo_name}/issues/558", html_url=f"https://github.com/{repo_name}/pull/558#issuecomment-558101")]},
+            pr_timelines={558: waiting_label_history_events},
+        )
+        obs_disc, res_disc = _eval(api_disc_open)
+        self.assertEqual(obs_disc["linked_open_implementation_prs"], [])
+        self.assertEqual([c["number"] for c in obs_disc["labeled_cleanup_targets"]], [558])
+        self.assertEqual(res_disc["status"], "pending_manual_handoff")
+        self.assertFalse(res_disc["manual_handoff_verified"])
+
     def test_control_38_cross_reference_only_pr_with_waiting_label_does_not_block_m13(self) -> None:
         """PR #555 Review 6389543690 finding 4960828287: a cross-reference-only PR
         (e.g. `Depends on #341`) carrying the repository-wide `waiting-for-manual-testing`
@@ -11874,6 +11903,8 @@ class GradoM13PublishTests(unittest.TestCase):
             ("nested_link_deactivated_outer", f'[[inner](https://a.example) outer](https://b.example "<!--")\n{fake_acc_raw}\n-->'),
             ("html_attr_multiline_sq", f"<a title='\n{fake_acc_raw}\n'>Details</a>"),
             ("html_attr_multiline_dq", f'<a\n title="\n{fake_acc_raw}\n">Details</a>'),
+            ("non_ascii_tag_opens_code_span", f'<é title="`">\n{fake_acc_raw}\n`'),
+            ("non_ascii_attr_opens_code_span", f'<a é="`">\n{fake_acc_raw}\n`'),
             ("md_link_multiline_title", f'See [details](https://example.org "\n{fake_acc_raw}\n").'),
             ("md_link_ref_multiline_title", f'[details]: https://example.org "\n{fake_acc_raw}\n"\n\nSee [details].'),
             ("ref_image_full_handoff", f"![\n{fake_acc_raw}\n][evidence]\n\n[evidence]: https://example.org/image.png"),

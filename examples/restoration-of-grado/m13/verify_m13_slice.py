@@ -1565,6 +1565,8 @@ def _normalize_comment_field(key: str, raw_val: Any) -> Any:
 
 
 _ASCII_PUNCT = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
+_ASCII_ALPHA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_ASCII_ALNUM = _ASCII_ALPHA | frozenset("0123456789")
 _AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
 _HTML_BLOCK_T1_T2_START_RE = re.compile(r"^(?:<(?:pre|script|style|textarea)(?:[\s/>]|$)|<!--)", re.IGNORECASE)
 
@@ -1700,12 +1702,13 @@ def _consume_html_open_tag_end(
 
 def _match_cm_html_open_tag(text: str, start: int) -> int | None:
     """Linear O(n) CommonMark §6.6 HTML open-tag matcher (`<tagname [attrs] [/]>`).
+    Uses strictly ASCII tag/attribute character classes per CommonMark §6.6.
     Returns the index immediately after `>`, or None if unclosed or syntactically invalid."""
     n = len(text)
-    if start + 2 > n or text[start] != "<" or not text[start + 1].isalpha():
+    if start + 2 > n or text[start] != "<" or text[start + 1] not in _ASCII_ALPHA:
         return None
     i = start + 2
-    while i < n and (text[i].isalnum() or text[i] == "-"):
+    while i < n and (text[i] in _ASCII_ALNUM or text[i] == "-"):
         i += 1
     while i < n:
         ws_start = i
@@ -1725,10 +1728,10 @@ def _match_cm_html_open_tag(text: str, start: int) -> int | None:
         if i == ws_start:
             return None
         ch = text[i]
-        if not (ch.isalpha() or ch in ("_", ":")):
+        if not (ch in _ASCII_ALPHA or ch in ("_", ":")):
             return None
         i += 1
-        while i < n and (text[i].isalnum() or text[i] in ("_", ".", ":", "-")):
+        while i < n and (text[i] in _ASCII_ALNUM or text[i] in ("_", ".", ":", "-")):
             i += 1
         # Optional `= value` attribute specification.
         eq_scan = i
@@ -1777,10 +1780,10 @@ def _match_cm_html_open_tag(text: str, start: int) -> int | None:
 def _match_cm_html_close_tag(text: str, start: int) -> int | None:
     """Linear O(n) CommonMark §6.6 HTML closing-tag matcher (`</tagname[ws]>`)."""
     n = len(text)
-    if start + 3 > n or text[start : start + 2] != "</" or not text[start + 2].isalpha():
+    if start + 3 > n or text[start : start + 2] != "</" or text[start + 2] not in _ASCII_ALPHA:
         return None
     i = start + 3
-    while i < n and (text[i].isalnum() or text[i] == "-"):
+    while i < n and (text[i] in _ASCII_ALNUM or text[i] == "-"):
         i += 1
     nl_run = 0
     while i < n and text[i] in (" ", "\t", "\n"):
@@ -5246,7 +5249,7 @@ def _observe_manual_criteria(
             relationship = "injected_labeled_cleanup"
         elif pnum in criterion_pr_nums:
             relationship = "criterion_target"
-        elif not is_open and pnum in historical_connected_prs:
+        elif pnum in historical_connected_prs:
             relationship = "historical_timeline_connected"
         else:
             relationship = None
@@ -5255,7 +5258,11 @@ def _observe_manual_criteria(
             (is_direct_link and has_waiting)
             or (pnum in injected_labeled_prs)
             or (pnum in criterion_pr_nums and has_temp_assignee)
-            or (relationship in ("graphql_closed_by", "timeline_connected", "pr_closing_keyword") and has_temp_assignee)
+            or (
+                relationship
+                in ("graphql_closed_by", "timeline_connected", "pr_closing_keyword", "historical_timeline_connected")
+                and has_temp_assignee
+            )
         )
 
         pr_comments: list[dict[str, Any]] | None = None
@@ -5268,7 +5275,11 @@ def _observe_manual_criteria(
         # `waiting-for-manual-testing` and temporary assignee cleanup, while excluding unrelated
         # historical PRs and cross-reference-only PRs (e.g. `Depends on #341`) that carry the
         # repo-wide `waiting-for-manual-testing` label for their own independent work.
-        if (not is_open and not is_labeled_cleanup) or (is_open and relationship is None and pnum in xref_prs):
+        if (
+            (not is_open and not is_labeled_cleanup)
+            or (relationship == "historical_timeline_connected" and not is_labeled_cleanup)
+            or (is_open and relationship is None and pnum in xref_prs)
+        ):
             try:
                 pr_comments = _get_target_comments(pnum, is_pr=True)
             except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
@@ -5312,7 +5323,7 @@ def _observe_manual_criteria(
         if relationship is None:
             continue
 
-        if not is_open and not is_labeled_cleanup:
+        if (not is_open or relationship == "historical_timeline_connected") and not is_labeled_cleanup:
             continue
 
         if pr_comments is None:
@@ -5336,7 +5347,7 @@ def _observe_manual_criteria(
             "issue_comments": pr_comments,
             "error": pr_comment_err,
         }
-        if is_open:
+        if is_open and relationship != "historical_timeline_connected":
             linked_open_prs_obs.append(dict(target_rec))
         if is_labeled_cleanup:
             labeled_cleanup_obs.append(dict(target_rec))
