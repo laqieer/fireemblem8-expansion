@@ -111,6 +111,14 @@ REQUIRED_DEPENDENT_ISSUES: tuple[str, ...] = (
     *(f"#{n}" for n in range(312, 341)),
     "#369", "#374", "#375",
 )
+DESIGN_REPO_NAME = "laqieer/Restoration_of_Grado-Design"
+DESIGN_REPO_DEPENDENT_ISSUES: frozenset[str] = frozenset(f"#{n}" for n in range(317, 325))
+IMPLEMENTATION_REPO_DEPENDENT_ISSUES: frozenset[str] = frozenset(
+    i for i in REQUIRED_DEPENDENT_ISSUES if i not in DESIGN_REPO_DEPENDENT_ISSUES
+)
+_API_REPO_PREFIX = "https://api.github.com/repos/"
+_PR_API_URL_RE = re.compile(r"^https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]*)$")
+_PR_HTML_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$")
 
 TERMINAL_ISSUE_STATUSES = frozenset({"closed", "merged"})
 PRE_MERGE_ALLOWED_ISSUE_STATUSES = frozenset({"open", "closed", "merged", "in_progress", "pending_merge"})
@@ -813,6 +821,41 @@ def check_m13_worktree_cleanup_plan(
     return validated
 
 
+def _execute_worktree_cleanup_apply_cli(
+    repo_root: Path,
+    targets: Sequence[str],
+    preserve_paths: Sequence[Path],
+) -> dict[str, Any]:
+    """Invoke the repository's real scripts/workflow_pilot/worktree_cleanup.py --apply helper."""
+    if not targets:
+        raise M13VerificationError("worktree_cleanup --apply requires at least one explicit --target")
+    if not preserve_paths:
+        raise M13VerificationError("worktree_cleanup --apply requires explicit --preserve paths")
+    cmd = [
+        sys.executable, "-m", "scripts.workflow_pilot.worktree_cleanup",
+        "--repository-root", str(repo_root), "--apply",
+    ]
+    for p in preserve_paths:
+        cmd.extend(["--preserve", str(p)])
+    for t in targets:
+        cmd.extend(["--target", str(t)])
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        cp = subprocess.run(cmd, cwd=REPO_ROOT, env=clean_env, capture_output=True, text=True, timeout=180, check=False)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise M13VerificationError(f"worktree_cleanup --apply failed to execute: {err}") from err
+    if cp.returncode not in (0, 1):
+        detail = (cp.stderr.strip() or cp.stdout.strip() or f"exit {cp.returncode}")[:400]
+        raise M13VerificationError(f"worktree_cleanup --apply exited {cp.returncode}: {detail}")
+    try:
+        parsed = json.loads(cp.stdout)
+    except ValueError as err:
+        raise M13VerificationError(f"worktree_cleanup --apply produced invalid JSON: {err}") from err
+    if not isinstance(parsed, Mapping) or parsed.get("mode") != "apply":
+        raise M13VerificationError("worktree_cleanup --apply did not return an apply-mode report")
+    return dict(parsed)
+
+
 def _reconcile_authoritative_worktree_cleanup(
     submitted_plan: Mapping[str, Any],
     wt_observation: Any,
@@ -828,9 +871,12 @@ def _reconcile_authoritative_worktree_cleanup(
     still_reg_removed: list[str] = []
     unreg_retained: list[str] = []
     unverified_removals: list[str] = []
+    applied_eligible: list[str] = []
     registered_sorted: list[str] = []
     validated_live: dict[str, Any] | None = None
+    validated_apply: dict[str, Any] | None = None
     observed_removed: dict[str, Mapping[str, Any]] = {}
+    reg_set: set[str] = set()
 
     if not isinstance(wt_observation, Mapping):
         blockers.append("authoritative all-registered worktree_cleanup observation missing")
@@ -841,7 +887,6 @@ def _reconcile_authoritative_worktree_cleanup(
         raw_reg = wt_observation.get("registered_worktrees")
         if not isinstance(raw_reg, list) or not raw_reg or not all(isinstance(p, str) and p and Path(p).is_absolute() for p in raw_reg) or len(set(raw_reg)) != len(raw_reg):
             blockers.append("authoritative registered_worktrees list missing or malformed")
-            reg_set: set[str] = set()
         else:
             reg_set = set(raw_reg)
             registered_sorted = sorted(reg_set)
@@ -866,6 +911,7 @@ def _reconcile_authoritative_worktree_cleanup(
                 elif validated_live and v_apply.get("repository") and validated_live.get("repository") and v_apply["repository"] != validated_live["repository"]:
                     blockers.append("observed_apply_report repository mismatches live worktree observation")
                 else:
+                    validated_apply = v_apply
                     observed_removed = {r["path"]: r for r in v_apply["results"] if r["decision"] == "removed"}
             except M13VerificationError as err:
                 blockers.append(f"authoritative observed_apply_report invalid: {err}")
@@ -876,6 +922,11 @@ def _reconcile_authoritative_worktree_cleanup(
                 blockers.append("live planner omitted registered worktree(s): " + ", ".join(unassessed))
             if extra_live := sorted(set(live_by_path) - reg_set):
                 blockers.append("live planner included unregistered path(s): " + ", ".join(extra_live))
+
+            for wpath in sorted(observed_removed):
+                if wpath in reg_set:
+                    still_reg_removed.append(wpath)
+                    blockers.append(f"worktree {wpath} reported 'removed' by worktree_cleanup --apply is still registered in Git")
 
             for wpath in registered_sorted:
                 lrow = live_by_path.get(wpath)
@@ -892,7 +943,8 @@ def _reconcile_authoritative_worktree_cleanup(
                     missing_from_report.append(wpath)
                     blockers.append(f"registered worktree {wpath} is missing from submitted worktree_cleanup report")
                 elif srow["decision"] == "removed":
-                    still_reg_removed.append(wpath)
+                    if wpath not in still_reg_removed:
+                        still_reg_removed.append(wpath)
                     blockers.append(f"worktree {wpath} marked 'removed' in submitted report is still registered in Git")
                 elif srow["decision"] != "retained":
                     blockers.append(f"registered worktree {wpath} has non-retained submitted decision {srow['decision']!r}")
@@ -913,15 +965,26 @@ def _reconcile_authoritative_worktree_cleanup(
                             else f"allocated_bytes={srow['allocated_bytes']} mismatches observed --apply allocated_bytes={obs_rem['allocated_bytes']}"
                         )
                         blockers.append(f"unverified_historical_removal: worktree {wpath} claimed 'removed' {detail}")
+                elif srow["decision"] == "eligible":
+                    obs_rem = observed_removed.get(wpath)
+                    if obs_rem is not None and srow["allocated_bytes"] == obs_rem["allocated_bytes"]:
+                        applied_eligible.append(wpath)
 
+    remaining_unapplied_eligible: list[str] = []
     for sub_elig in submitted_plan.get("unapplied_eligible_paths", ()):
+        if sub_elig in applied_eligible:
+            continue
+        remaining_unapplied_eligible.append(sub_elig)
         if sub_elig not in live_eligible:
             live_eligible.append(sub_elig)
         blockers.append(f"submitted worktree_cleanup report has unapplied 'eligible' target {sub_elig}")
 
     return {
         "verified": len(blockers) == 0, "mode": "authoritative_all_registered", "registered_worktrees": registered_sorted,
-        "live_plan": validated_live, "missing_from_report": missing_from_report, "live_eligible_worktrees": live_eligible,
+        "live_plan": validated_live, "observed_apply_report": validated_apply,
+        "verified_applied_removals": sorted(observed_removed.keys()),
+        "missing_from_report": missing_from_report, "live_eligible_worktrees": live_eligible,
+        "remaining_unapplied_eligible_worktrees": remaining_unapplied_eligible,
         "still_registered_removed_worktrees": still_reg_removed, "unregistered_retained_worktrees": unreg_retained,
         "unverified_historical_removals": unverified_removals, "blockers": blockers,
     }
@@ -939,12 +1002,16 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
         if not isinstance(raw, Mapping) or raw.get("schema") != "fe8.manual-testing-handoff.v1":
             raise M13VerificationError(f"unexpected schema in {MANUAL_HANDOFF_CONTRACT_REL}")
         act, comp = raw["activation"], raw["completion"]["comment"]
+        open_pr_val = raw["completion"].get("open_pr_head_validation")
+        if not isinstance(open_pr_val, Mapping) or open_pr_val.get("must_equal_activation_commit") is not True or open_pr_val.get("changed_head_requires_fresh_handoff") is not True:
+            raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing required completion.open_pr_head_validation contract")
         contract = {
             "schema": raw["schema"], "waiting_label": act["label"], "owner_login": act["assignee"].strip(),
             "activation_mention": act["comment"]["mention"].strip(), "activation_fields": dict(act["comment"]["fields"]),
             "completion_fields": dict(comp["fields"]), "bind_to_activation_fields": tuple(comp["bind_to_activation_fields"]),
             "accepted_shapes": tuple(comp["fields"]["evidence_url"]["accepted_shapes"]),
             "allowed_outcomes": frozenset(comp["fields"]["outcome"]["enum"]), "accepted_outcome": comp["cleanup_allowed_outcome"],
+            "open_pr_head_validation": dict(open_pr_val),
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
         raise M13VerificationError(f"malformed {MANUAL_HANDOFF_CONTRACT_REL}: {err}") from err
@@ -1205,7 +1272,7 @@ def _comment_strictly_after(
 def _validate_activation_comment(
     act: Any, *, comp_id: int, comp_target: int, comp_key: tuple[datetime, int] | None,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
-    comp_kind: str = "issue_comment",
+    comp_kind: str = "issue_comment", check_precedes_completion: bool = True,
 ) -> tuple[bool, tuple[datetime, int] | None, list[str]]:
     """Validate the COMPLETE .github/manual-testing-handoff.json activation contract including
     distinct positive & control artifact paths and SHA-256 digests."""
@@ -1238,7 +1305,7 @@ def _validate_activation_comment(
     act_key = _comment_sort_key(act)
     if act_key is None:
         reasons.append("activation comment missing valid created_at timestamp")
-    elif comp_key is not None and not _comment_strictly_after(comp_key, comp_kind, act_key, act_kind):
+    elif check_precedes_completion and comp_key is not None and not _comment_strictly_after(comp_key, comp_kind, act_key, act_kind):
         reasons.append("activation comment post-dates completion comment")
 
     for bf in contract["bind_to_activation_fields"]:
@@ -1254,8 +1321,9 @@ def _reconcile_criterion_timeline(
     comp: Mapping[str, Any], explicit_act: Any, timeline_comments: Any, *,
     comp_fields: Mapping[str, Any], master_commit: str, contract: Mapping[str, Any],
 ) -> tuple[int | None, list[str]]:
-    """Chronologically reconcile activation and ALL owner completion results on the target issue/PR
-    so any later owner rejection overrides an earlier acceptance (even with explicit activation URL)."""
+    """Chronologically reconcile ALL matching activations and ALL owner completion results on the
+    target issue/PR so any later owner rejection OR renewed activation (with different artifact bytes
+    on the same case/commit) overrides earlier acceptance in both auto-discovery and explicit-URL paths."""
     blockers: list[str] = []
     comp_id, comp_target, comp_key = comp["id"], comp["target_number"], _comment_sort_key(comp)
     comp_kind = _comment_kind(comp)
@@ -1263,10 +1331,11 @@ def _reconcile_criterion_timeline(
     if comp_key is None:
         return None, ["observed completion comment missing valid created_at timestamp"]
     if not isinstance(timeline_comments, list):
-        return None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile subsequent owner rejections"]
+        return None, [f"missing issue/PR #{comp_target} timeline comments required to reconcile activations and owner rejections"]
 
     by_ident: dict[tuple[str, int], Mapping[str, Any]] = {}
-    for raw_c in (*timeline_comments, comp):
+    extra_items: tuple[Any, ...] = (explicit_act,) if isinstance(explicit_act, Mapping) else ()
+    for raw_c in (*timeline_comments, comp, *extra_items):
         if isinstance(raw_c, Mapping) and raw_c.get("target_number") in (None, comp_target) and _is_strict_int(raw_c.get("id")) and raw_c["id"] > 0:
             by_ident.setdefault((_comment_kind(raw_c), raw_c["id"]), raw_c)
 
@@ -1304,48 +1373,88 @@ def _reconcile_criterion_timeline(
     ]
     latest_prior_rej = prior_rej[-1] if prior_rej else None
 
+    # Scan ALL matching valid activations on the full timeline regardless of whether explicit_act is set.
+    all_valid_acts: list[tuple[tuple[datetime, int], str, int]] = []
+    near_misses: list[str] = []
+    for ident, cand in by_ident.items():
+        if ident == comp_ident:
+            continue
+        cand_kind, cid = ident
+        is_act, ak, creasons = _validate_activation_comment(
+            cand, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
+            comp_fields=comp_fields, master_commit=master_commit, contract=contract,
+            comp_kind=comp_kind, check_precedes_completion=False,
+        )
+        if not creasons and ak is not None:
+            all_valid_acts.append((ak, cand_kind, cid))
+        elif is_act:
+            cf_act, _ = _parse_handoff_comment_body(cand.get("body"), mention=contract["activation_mention"])
+            if ak is None and cf_act.get("case_id") == comp_case_id and cf_act.get("commit") == master_commit:
+                blockers.append(f"matching activation comment #{cid} on issue/PR #{comp_target} missing valid created_at")
+            near_misses.extend(creasons)
+    all_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
+
+    later_or_tie_acts = [
+        cid for ak, akind, cid in all_valid_acts
+        if not _comment_strictly_after(comp_key, comp_kind, ak, akind)
+    ]
+
     obs_act_id: int | None = None
     if explicit_act is not None:
         _, act_key, act_reasons = _validate_activation_comment(
             explicit_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
-            comp_fields=comp_fields, master_commit=master_commit, contract=contract, comp_kind=comp_kind,
+            comp_fields=comp_fields, master_commit=master_commit, contract=contract,
+            comp_kind=comp_kind, check_precedes_completion=False,
         )
         if act_reasons:
             blockers.extend(act_reasons)
-        elif latest_prior_rej and act_key and not _comment_strictly_after(
-            act_key, _comment_kind(explicit_act), latest_prior_rej[0], latest_prior_rej[1]
-        ):
-            blockers.append(f"explicit activation #{explicit_act.get('id')} predates owner rejection #{latest_prior_rej[2]}; fresh activation required")
         else:
-            obs_act_id = explicit_act.get("id")
+            exp_kind, exp_id = _comment_kind(explicit_act), explicit_act["id"]
+            exp_ident = (exp_kind, exp_id)
+            assert act_key is not None
+            superseded_by = [
+                cid for ak, akind, cid in all_valid_acts
+                if (akind, cid) != exp_ident and not _comment_strictly_after(act_key, exp_kind, ak, akind)
+            ]
+            if superseded_by:
+                blockers.append(
+                    f"superseded_activation: explicit activation #{exp_id} on issue/PR #{comp_target} "
+                    f"is superseded by newer/concurrent matching activation comment(s) {superseded_by}"
+                )
+            if not _comment_strictly_after(comp_key, comp_kind, act_key, exp_kind):
+                blockers.append(f"explicit activation #{exp_id} post-dates or ties completion comment #{comp_id}")
+            if later_or_tie_acts:
+                blockers.append(
+                    f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
+                    f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
+                )
+            if latest_prior_rej and not _comment_strictly_after(
+                act_key, exp_kind, latest_prior_rej[0], latest_prior_rej[1]
+            ):
+                blockers.append(f"explicit activation #{exp_id} predates owner rejection #{latest_prior_rej[2]}; fresh activation required")
+            if not superseded_by and not later_or_tie_acts and _comment_strictly_after(comp_key, comp_kind, act_key, exp_kind) and (
+                not latest_prior_rej or _comment_strictly_after(act_key, exp_kind, latest_prior_rej[0], latest_prior_rej[1])
+            ):
+                obs_act_id = exp_id
     else:
-        valid_acts: list[tuple[tuple[datetime, int], str, int]] = []
-        near_misses: list[str] = []
-        for ident, cand in by_ident.items():
-            if ident == comp_ident:
-                continue
-            cand_kind, cid = ident
-            is_act, ak, creasons = _validate_activation_comment(
-                cand, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
-                comp_fields=comp_fields, master_commit=master_commit, contract=contract, comp_kind=comp_kind,
-            )
-            if not creasons and ak is not None:
-                valid_acts.append((ak, cand_kind, cid))
-            elif is_act:
-                near_misses.extend(creasons)
-        valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
-        eligible = (
-            [r for r in valid_acts if _comment_strictly_after(r[0], r[1], latest_prior_rej[0], latest_prior_rej[1])]
-            if latest_prior_rej else valid_acts
-        )
-        if eligible:
-            obs_act_id = eligible[-1][2]
-        elif valid_acts and latest_prior_rej:
-            blockers.append(f"no fresh activation comment after owner rejection #{latest_prior_rej[2]} on issue/PR #{comp_target}")
-        elif near_misses:
-            blockers.append(f"no valid activation comment on issue/PR #{comp_target}: " + "; ".join(near_misses[:6]))
+        if not all_valid_acts:
+            if near_misses:
+                blockers.append(f"no valid activation comment on issue/PR #{comp_target}: " + "; ".join(near_misses[:6]))
+            else:
+                blockers.append(f"no matching activation comment on issue/PR #{comp_target} for ({comp_case_id!r}, {master_commit!r})")
         else:
-            blockers.append(f"no matching activation comment on issue/PR #{comp_target} for ({comp_case_id!r}, {master_commit!r})")
+            latest_act_key, latest_act_kind, latest_act_id = all_valid_acts[-1]
+            if later_or_tie_acts:
+                blockers.append(
+                    f"superseded_activation: acceptance comment #{comp_id} on issue/PR #{comp_target} does not "
+                    f"strictly follow latest matching activation comment(s) {later_or_tie_acts}; fresh retest required"
+                )
+            elif latest_prior_rej and not _comment_strictly_after(
+                latest_act_key, latest_act_kind, latest_prior_rej[0], latest_prior_rej[1]
+            ):
+                blockers.append(f"no fresh activation comment after owner rejection #{latest_prior_rej[2]} on issue/PR #{comp_target}")
+            else:
+                obs_act_id = latest_act_id
     return obs_act_id, blockers
 
 
@@ -1369,7 +1478,8 @@ def _evaluate_observed_criterion(
         blockers.append("observed completion comment missing valid issue/PR target_number")
 
     comp_url = entry.get("completion_comment_url")
-    if exp := _parse_github_comment_url(comp_url or entry.get("evidence_url"), expected_repo=str(comp.get("repo") or "laqieer/fireemblem8-expansion")):
+    exp = _parse_github_comment_url(comp_url or entry.get("evidence_url"), expected_repo=str(comp.get("repo") or "laqieer/fireemblem8-expansion"))
+    if exp:
         if comp_id != exp["comment_id"]:
             blockers.append(f"observed completion comment id={comp_id!r} != URL id={exp['comment_id']}")
         if comp_target != exp["target_number"]:
@@ -1392,9 +1502,47 @@ def _evaluate_observed_criterion(
     if comp_url is not None and comp_url != entry.get("evidence_url") and comp_fields.get("evidence_url") != entry.get("evidence_url"):
         blockers.append(f"observed completion comment evidence_url={comp_fields.get('evidence_url')!r} != criterion evidence_url={entry.get('evidence_url')!r}")
 
-    for ek in ("activation_error", "timeline_error"):
+    for ek in ("activation_error", "timeline_error", "target_pr_error"):
         if isinstance(obs_entry.get(ek), str) and obs_entry[ek].strip():
             blockers.append(obs_entry[ek].strip())
+
+    # Honor .github/manual-testing-handoff.json completion.open_pr_head_validation on all PR targets
+    # (both direct /pull/<num> URLs and /issues/<num> PR aliases).
+    target_pr = obs_entry.get("target_pr")
+    looks_like_pr = (
+        (exp is not None and (exp["target_type"] == "pull" or exp["kind"] == "pull_review_comment"))
+        or _comment_kind(comp) == "pull_review_comment"
+        or f"/pull/{comp_target}#" in str(comp.get("html_url") or "")
+    )
+    if not obs_entry.get("target_pr_error"):
+        if not isinstance(target_pr, Mapping) or type(target_pr.get("is_pr")) is not bool:
+            blockers.append(
+                f"missing authoritative live issue/PR #{comp_target} state/head metadata "
+                f"(open_pr_head_validation required per {MANUAL_HANDOFF_CONTRACT_REL})"
+            )
+        elif target_pr.get("number") not in (None, comp_target):
+            blockers.append(f"observed target_pr number={target_pr.get('number')!r} != target #{comp_target}")
+        elif looks_like_pr and target_pr["is_pr"] is not True:
+            blockers.append(f"contradictory target_pr metadata: PR #{comp_target} reported as is_pr=False")
+        elif target_pr["is_pr"] is True:
+            pr_state = str(target_pr.get("state") or "").strip().lower()
+            head_sha = target_pr.get("head_sha")
+            if pr_state not in ("open", "closed"):
+                blockers.append(f"observed PR #{comp_target} has invalid state {target_pr.get('state')!r}")
+            elif pr_state == "open":
+                expected_commits = {
+                    c for c in (master_commit, comp_fields.get("commit"), entry.get("commit"))
+                    if isinstance(c, str) and _is_valid_commit_str(c)
+                }
+                if not _is_valid_commit_str(head_sha):
+                    blockers.append(f"open_pr_head_changed: open PR #{comp_target} missing valid current head_sha")
+                elif not expected_commits or any(head_sha != c for c in expected_commits):
+                    blockers.append(
+                        f"open_pr_head_changed: open PR #{comp_target} current head_sha={head_sha!r} != "
+                        f"handoff commit {sorted(expected_commits)!r}; fresh handoff required after head change"
+                    )
+            elif target_pr.get("merged") is False:
+                blockers.append(f"closed unmerged PR #{comp_target} cannot clear manual-testing hold")
 
     obs_act_id: int | None = None
     if _is_strict_int(comp_id) and _is_strict_int(comp_target) and master_commit is not None and not obs_entry.get("activation_error") and not obs_entry.get("timeline_error"):
@@ -1722,38 +1870,66 @@ def _timeline_sort_key(item: Mapping[str, Any]) -> tuple[int, datetime, int, str
 def _observe_manual_criteria(
     api: worktree_cleanup.GitHub, repo_name: str, manual_testing_boundary: Mapping[str, Any] | None
 ) -> dict[str, dict[str, Any]]:
-    """Observe owner completion comments, optional explicit activations, AND ALWAYS the complete
-    chronological issue/PR comment timeline (merging both issue comments and PR review comments for
-    every PR target regardless of URL/anchor shape) so later owner rejections cannot be hidden."""
+    """Observe owner completion comments, optional explicit activations, live PR state/head metadata
+    (for both direct /pull/<num> URLs and /issues/<num> PR aliases per open_pr_head_validation),
+    AND ALWAYS the complete chronological issue/PR comment timeline (merging both issue comments and
+    PR review comments for every PR target regardless of URL/anchor shape)."""
     out: dict[str, dict[str, Any]] = {}
     criteria_map = manual_testing_boundary.get("criteria") if isinstance(manual_testing_boundary, Mapping) else None
-    timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None]] = {}
+    timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None, dict[str, Any] | None, str | None]] = {}
 
     for cname in REQUIRED_MANUAL_CRITERIA:
         entry = criteria_map.get(cname) if isinstance(criteria_map, Mapping) else None
         if not isinstance(entry, Mapping):
-            out[cname] = {"completion_comment": None, "activation_comment": None, "issue_comments": None, "error": "missing manual criterion entry to observe on GitHub"}
+            out[cname] = {"completion_comment": None, "activation_comment": None, "issue_comments": None, "target_pr": None, "error": "missing manual criterion entry to observe on GitHub"}
             continue
         comp_rec, comp_parsed, comp_err = _fetch_github_comment(
             api, repo_name, entry.get("completion_comment_url") or entry.get("evidence_url"), role="completion"
         )
         if comp_err or comp_rec is None or comp_parsed is None:
-            out[cname] = {"completion_comment": None, "activation_comment": None, "issue_comments": None, "error": comp_err or "completion comment observation failed"}
+            out[cname] = {"completion_comment": None, "activation_comment": None, "issue_comments": None, "target_pr": None, "error": comp_err or "completion comment observation failed"}
             continue
 
         t_num = comp_parsed["target_number"]
         if t_num not in timeline_cache:
+            t_comments: list[dict[str, Any]] | None = None
+            t_err: str | None = None
+            target_pr: dict[str, Any] | None = None
+            target_pr_err: str | None = None
             try:
                 is_pr = (
                     comp_parsed["target_type"] == "pull"
                     or comp_parsed["kind"] == "pull_review_comment"
                     or str(comp_rec.get("html_url") or "").startswith(f"https://github.com/{repo_name}/pull/{t_num}#")
                 )
+                target_obj: Mapping[str, Any] | None = None
                 if not is_pr:
                     target_obj = api.get(f"repos/{repo_name}/issues/{t_num}")
                     if not isinstance(target_obj, Mapping) or target_obj.get("number") != t_num:
                         raise ValueError(f"issue/PR #{t_num} metadata response malformed")
                     is_pr = "pull_request" in target_obj and target_obj["pull_request"] is not None
+
+                if is_pr:
+                    pr_obj = api.get(f"repos/{repo_name}/pulls/{t_num}")
+                    if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != t_num:
+                        raise ValueError(f"PR #{t_num} metadata response malformed")
+                    pr_state = str(pr_obj.get("state") or "").strip().lower()
+                    if pr_state not in ("open", "closed"):
+                        raise ValueError(f"PR #{t_num} has invalid state {pr_obj.get('state')!r}")
+                    head_obj = pr_obj.get("head")
+                    head_sha = head_obj.get("sha") if isinstance(head_obj, Mapping) else None
+                    if not _is_valid_commit_str(head_sha):
+                        raise ValueError(f"PR #{t_num} missing valid head.sha: {head_sha!r}")
+                    target_pr = {
+                        "is_pr": True, "number": t_num, "state": pr_state, "head_sha": head_sha,
+                        "merged": pr_obj.get("merged") is True, "merge_commit_sha": pr_obj.get("merge_commit_sha"),
+                    }
+                else:
+                    target_pr = {
+                        "is_pr": False, "number": t_num,
+                        "state": str(target_obj.get("state") or "").strip().lower() if isinstance(target_obj, Mapping) else None,
+                        "head_sha": None,
+                    }
 
                 merged: list[dict[str, Any]] = [
                     _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="issue_comment")
@@ -1767,10 +1943,12 @@ def _observe_manual_criteria(
                         if isinstance(it, Mapping)
                     )
                 merged.sort(key=_timeline_sort_key)
-                timeline_cache[t_num] = (merged, None)
+                t_comments = merged
             except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
-                timeline_cache[t_num] = (None, f"failed to fetch issue/PR #{t_num} timeline comments: {err}")
-        t_comments, t_err = timeline_cache[t_num]
+                t_err = f"failed to fetch issue/PR #{t_num} metadata or timeline comments: {err}"
+                target_pr_err = t_err
+            timeline_cache[t_num] = (t_comments, t_err, target_pr, target_pr_err)
+        t_comments, t_err, target_pr, target_pr_err = timeline_cache[t_num]
 
         act_rec = act_err = None
         if (act_url := entry.get("activation_comment_url")) is not None:
@@ -1780,9 +1958,244 @@ def _observe_manual_criteria(
 
         out[cname] = {
             "completion_comment": comp_rec, "activation_comment": act_rec,
-            "activation_error": act_err, "timeline_error": t_err, "issue_comments": t_comments, "error": None,
+            "activation_error": act_err, "timeline_error": t_err, "issue_comments": t_comments,
+            "target_pr": target_pr, "target_pr_error": target_pr_err, "error": None,
         }
     return out
+
+
+def _fetch_paginated_list(api: worktree_cleanup.GitHub, endpoint: str) -> list[dict[str, Any]]:
+    """Paginate a GitHub REST list endpoint whose items (such as timeline cross-reference events)
+    may not always carry an integer 'id' field."""
+    result: list[dict[str, Any]] = []
+    for page in range(1, worktree_cleanup.MAX_RECORDS // worktree_cleanup.PAGE_SIZE + 2):
+        sep = "&" if "?" in endpoint else "?"
+        rows = api.get(f"{endpoint}{sep}per_page={worktree_cleanup.PAGE_SIZE}&page={page}")
+        if not isinstance(rows, list) or len(rows) > worktree_cleanup.PAGE_SIZE:
+            raise worktree_cleanup.Retain(f"malformed GitHub page for {endpoint}")
+        result.extend(dict(r) for r in rows if isinstance(r, Mapping))
+        if len(result) > worktree_cleanup.MAX_RECORDS:
+            raise worktree_cleanup.Retain(f"GitHub pagination exceeded safety bound for {endpoint}")
+        if len(rows) < worktree_cleanup.PAGE_SIZE:
+            return result
+    raise worktree_cleanup.Retain(f"GitHub pagination exceeded safety bound for {endpoint}")
+
+
+def _extract_timeline_pr_ref(src_issue: Mapping[str, Any]) -> tuple[str | None, int | None]:
+    pr_info = src_issue.get("pull_request")
+    if isinstance(pr_info, Mapping):
+        for key, pat in (("url", _PR_API_URL_RE), ("html_url", _PR_HTML_URL_RE)):
+            val = pr_info.get(key)
+            if isinstance(val, str) and (m := pat.fullmatch(val.strip())) is not None:
+                return m.group(1), int(m.group(2))
+    html_u = src_issue.get("html_url")
+    if isinstance(html_u, str) and (m := _PR_HTML_URL_RE.fullmatch(html_u.strip())) is not None:
+        return m.group(1), int(m.group(2))
+    repo_u, num = src_issue.get("repository_url"), src_issue.get("number")
+    if isinstance(repo_u, str) and repo_u.startswith(_API_REPO_PREFIX) and _is_strict_int(num) and num > 0:
+        return repo_u.removeprefix(_API_REPO_PREFIX).strip("/"), num
+    return None, None
+
+
+def _select_dependent_issue_pr(
+    timeline_events: Sequence[Mapping[str, Any]], *, issue_number: int, expected_pr_repo: str, hint_pr_number: int | None
+) -> int | None:
+    """Select the issue's authoritative merged delivery PR from its GitHub timeline."""
+    candidates: dict[int, tuple[int, datetime, int]] = {}
+    close_pat = re.compile(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue_number}\b", re.IGNORECASE)
+    title_pat = re.compile(rf"(?:^|[^0-9A-Za-z_])#{issue_number}\b")
+    min_dt = datetime.min.replace(tzinfo=timezone.utc)
+
+    for ev in timeline_events:
+        if ev.get("event") != "cross-referenced":
+            continue
+        source = ev.get("source")
+        src_issue = source.get("issue") if isinstance(source, Mapping) else None
+        if not isinstance(src_issue, Mapping) or not isinstance(src_issue.get("pull_request"), Mapping):
+            continue
+        merged_at_raw = src_issue["pull_request"].get("merged_at")
+        if not isinstance(merged_at_raw, str) or not merged_at_raw.strip():
+            continue
+        src_repo, pr_num = _extract_timeline_pr_ref(src_issue)
+        if src_repo != expected_pr_repo or pr_num is None:
+            continue
+        title = str(src_issue.get("title") or "")
+        body = str(src_issue.get("body") or "")
+        if close_pat.search(body) or close_pat.search(title):
+            tier = 3
+        elif title_pat.search(title):
+            tier = 2
+        else:
+            tier = 1
+        merged_dt = _parse_iso_timestamp(merged_at_raw) or min_dt
+        rank = (tier, merged_dt, pr_num)
+        if pr_num not in candidates or rank > candidates[pr_num]:
+            candidates[pr_num] = rank
+
+    if not candidates:
+        return None
+    if hint_pr_number is not None and hint_pr_number in candidates:
+        return hint_pr_number
+    return max(candidates.items(), key=lambda item: item[1])[0]
+
+
+def _observe_dependent_issues(
+    repo: worktree_cleanup.Repository,
+    api: worktree_cleanup.GitHub,
+    expected_master_commit: str,
+    *,
+    dependent_issues_payload: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Observe all 32 dependent issues including issue-specific merged delivery PRs, Git master
+    ancestry (`git merge-base --is-ancestor`), and exact-master automatic push Build CI runs."""
+    prefix = f"repos/{repo.name}"
+    observed: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    runs_by_sha: dict[str, tuple[dict[str, Any] | None, str | None]] = {}
+
+    def _latest_master_build_for_sha(sha: str) -> tuple[dict[str, Any] | None, str | None]:
+        if sha not in runs_by_sha:
+            try:
+                raw_runs = api.pages(f"{prefix}/actions/runs?head_sha={sha}", "workflow_runs")
+                auto_runs = [
+                    r for r in raw_runs
+                    if isinstance(r, Mapping)
+                    and r.get("path") == worktree_cleanup.BUILD_PATH
+                    and r.get("event") == "push"
+                    and r.get("head_branch") == "master"
+                    and r.get("head_sha") == sha
+                    and (not isinstance(r.get("repository"), Mapping) or r["repository"].get("full_name") in (None, repo.name))
+                ]
+                min_dt = datetime.min.replace(tzinfo=timezone.utc)
+                latest = max(
+                    auto_runs,
+                    key=lambda r: (
+                        _parse_iso_timestamp(r.get("updated_at")) or _parse_iso_timestamp(r.get("created_at")) or min_dt,
+                        r["run_number"] if _is_strict_int(r.get("run_number")) else 0,
+                        r["run_attempt"] if _is_strict_int(r.get("run_attempt")) else 0,
+                        r["id"] if _is_strict_int(r.get("id")) else 0,
+                    ),
+                    default=None,
+                )
+                if latest is None:
+                    runs_by_sha[sha] = (None, None)
+                else:
+                    runs_by_sha[sha] = (
+                        {
+                            "id": latest.get("id"), "workflow_path": latest.get("path"), "event": latest.get("event"),
+                            "head_branch": latest.get("head_branch"), "head_sha": latest.get("head_sha"),
+                            "status": latest.get("status"), "conclusion": latest.get("conclusion"),
+                            "created_at": latest.get("created_at"), "updated_at": latest.get("updated_at"),
+                        },
+                        None,
+                    )
+            except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as ci_err:
+                runs_by_sha[sha] = (None, f"failed to query automatic master Build CI runs for {sha}: {ci_err}")
+        return runs_by_sha[sha]
+
+    for issue_label in REQUIRED_DEPENDENT_ISSUES:
+        inum = int(issue_label.lstrip("#"))
+        is_design = issue_label in DESIGN_REPO_DEPENDENT_ISSUES
+        expected_pr_repo = DESIGN_REPO_NAME if is_design else repo.name
+
+        iobj = api.get(f"{prefix}/issues/{inum}")
+        if not isinstance(iobj, Mapping) or "pull_request" in iobj or iobj.get("number") != inum:
+            errors.append(f"GitHub dependent issue {issue_label} response malformed")
+            continue
+
+        state = str(iobj.get("state") or "").strip().lower()
+        state_reason = iobj.get("state_reason")
+        rec: dict[str, Any] = {
+            "number": inum,
+            "dependency_class": "design_repo" if is_design else "implementation_repo",
+            "state": state,
+            "state_reason": state_reason,
+            "delivery_pr": None,
+            "delivery_error": None,
+        }
+        if state != "closed" or state_reason != "completed":
+            observed[issue_label] = rec
+            continue
+
+        hint_entry = dependent_issues_payload.get(issue_label) if isinstance(dependent_issues_payload, Mapping) else None
+        hint_pr_num: int | None = None
+        hint_proof_sha: str | None = None
+        if isinstance(hint_entry, Mapping):
+            raw_pr_num = hint_entry.get("pr_number")
+            raw_pr_repo = hint_entry.get("pr_repo")
+            if _is_strict_int(raw_pr_num) and raw_pr_num > 0 and raw_pr_repo in (None, expected_pr_repo):
+                hint_pr_num = raw_pr_num
+            raw_proof = hint_entry.get("proof_commit_sha") or hint_entry.get("proof_sha")
+            if _is_valid_commit_str(raw_proof):
+                hint_proof_sha = raw_proof
+
+        try:
+            timeline_events = _fetch_paginated_list(api, f"{prefix}/issues/{inum}/timeline")
+            pr_num = _select_dependent_issue_pr(
+                timeline_events, issue_number=inum, expected_pr_repo=expected_pr_repo, hint_pr_number=hint_pr_num
+            )
+            if pr_num is None:
+                rec["delivery_error"] = f"no merged delivery PR in {expected_pr_repo} referenced in issue {issue_label} timeline"
+                observed[issue_label] = rec
+                continue
+
+            pr_obj = api.get(f"repos/{expected_pr_repo}/pulls/{pr_num}")
+            if not isinstance(pr_obj, Mapping) or pr_obj.get("number") != pr_num:
+                rec["delivery_error"] = f"delivery PR {expected_pr_repo}#{pr_num} response malformed"
+                observed[issue_label] = rec
+                continue
+
+            base_obj = pr_obj.get("base")
+            base_ref = base_obj.get("ref") if isinstance(base_obj, Mapping) else None
+            merge_sha = pr_obj.get("merge_commit_sha")
+            rec["delivery_pr"] = {
+                "repo": expected_pr_repo, "number": pr_num,
+                "state": str(pr_obj.get("state") or "").strip().lower(),
+                "merged": pr_obj.get("merged") is True,
+                "merge_commit_sha": merge_sha, "base_ref": base_ref, "merged_at": pr_obj.get("merged_at"),
+            }
+
+            if not is_design:
+                merge_is_anc = False
+                if _is_valid_commit_str(merge_sha) and _is_valid_commit_str(expected_master_commit):
+                    try:
+                        repo.ancestor(merge_sha, expected_master_commit)
+                        merge_is_anc = True
+                    except worktree_cleanup.Retain as anc_err:
+                        rec["delivery_error"] = f"PR #{pr_num} merge_commit_sha {merge_sha} is not an ancestor of master_commit {expected_master_commit}: {anc_err}"
+                rec["merge_commit_is_master_ancestor"] = merge_is_anc
+
+                proof_sha = hint_proof_sha if hint_proof_sha is not None else merge_sha
+                proof_contains_merge = False
+                proof_is_master_anc = False
+                if _is_valid_commit_str(proof_sha) and _is_valid_commit_str(merge_sha) and _is_valid_commit_str(expected_master_commit):
+                    if proof_sha == merge_sha:
+                        proof_contains_merge = merge_is_anc
+                        proof_is_master_anc = merge_is_anc
+                    else:
+                        try:
+                            repo.ancestor(merge_sha, proof_sha)
+                            proof_contains_merge = True
+                            repo.ancestor(proof_sha, expected_master_commit)
+                            proof_is_master_anc = True
+                        except worktree_cleanup.Retain as proof_err:
+                            rec["delivery_error"] = f"proof_commit_sha {proof_sha} failed ancestry invariant for merge {merge_sha} -> master {expected_master_commit}: {proof_err}"
+                rec["proof_commit_sha"] = proof_sha
+                rec["proof_commit_contains_merge"] = proof_contains_merge
+                rec["proof_commit_is_master_ancestor"] = proof_is_master_anc
+
+                if _is_valid_commit_str(proof_sha):
+                    dep_run, ci_err = _latest_master_build_for_sha(proof_sha)
+                    rec["master_build_run"] = dep_run
+                    if ci_err and not rec["delivery_error"]:
+                        rec["delivery_error"] = ci_err
+                else:
+                    rec["master_build_run"] = None
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as dep_err:
+            rec["delivery_error"] = f"failed to observe delivery evidence for {issue_label}: {dep_err}"
+        observed[issue_label] = rec
+
+    return observed, errors
 
 
 def observe_m13_authoritative_delivery(
@@ -1791,12 +2204,17 @@ def observe_m13_authoritative_delivery(
     expected_build_run_id: int,
     *,
     manual_testing_boundary: Mapping[str, Any] | None = None,
+    dependent_issues_payload: Mapping[str, Any] | None = None,
     preserve_worktree_paths: Sequence[str | Path] = (),
+    apply_worktree_cleanup_targets: Sequence[str | Path] = (),
+    worktree_apply_runner: Callable[..., Mapping[str, Any]] | None = None,
     observed_worktree_apply_report: Mapping[str, Any] | None = None,
     github_adapter: worktree_cleanup.GitHub | None = None,
 ) -> dict[str, Any]:
-    """Observe live local Git, GitHub master ref/Build CI/32 dependent issues/manual timelines/
-    releases, all-registered worktree cleanup state, and `make remote-completion-check`."""
+    """Observe live local Git, GitHub master ref/Build CI/32 dependent issues + issue-specific
+    delivery & exact-master CI/manual timelines & open-PR heads/releases, all-registered worktree
+    cleanup state (read-only by default; opt-in --apply-worktree-cleanup-target runs the real
+    worktree_cleanup.py --apply helper), and `make remote-completion-check`."""
     repo_root = repo_root.resolve()
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     errors: list[str] = []
@@ -1809,6 +2227,7 @@ def observe_m13_authoritative_delivery(
     if origin_master_sha is None:
         errors.append(f"git rev-parse refs/remotes/origin/master failed: {cp_origin.stderr.strip() or cp_origin.returncode}")
 
+    repo_name_obs: str | None = None
     github_master_sha: str | None = None
     master_build_run: dict[str, Any] | None = None
     observed_issues: dict[str, dict[str, Any]] = {}
@@ -1820,9 +2239,11 @@ def observe_m13_authoritative_delivery(
     }
     rel_obs: dict[str, Any] = {"releases": None, "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "error": "not observed"}
     preserve_list = list(dict.fromkeys([repo_root, *(Path(p).resolve() for p in preserve_worktree_paths)]))
+    apply_targets = [str(Path(t).resolve()) for t in apply_worktree_cleanup_targets]
 
     try:
         repo = worktree_cleanup.Repository(repo_root, preserve_list)
+        repo_name_obs = repo.name
         api = github_adapter if github_adapter is not None else worktree_cleanup.GitHub(repo.root)
         prefix = f"repos/{repo.name}"
 
@@ -1844,13 +2265,10 @@ def observe_m13_authoritative_delivery(
         else:
             errors.append(f"GitHub Build CI run {expected_build_run_id} response malformed")
 
-        for issue_label in REQUIRED_DEPENDENT_ISSUES:
-            inum = int(issue_label.lstrip("#"))
-            iobj = api.get(f"{prefix}/issues/{inum}")
-            if isinstance(iobj, Mapping) and "pull_request" not in iobj and iobj.get("number") == inum:
-                observed_issues[issue_label] = {"number": inum, "state": str(iobj.get("state") or "").strip().lower(), "state_reason": iobj.get("state_reason")}
-            else:
-                errors.append(f"GitHub dependent issue {issue_label} response malformed")
+        observed_issues, dep_errors = _observe_dependent_issues(
+            repo, api, expected_master_commit, dependent_issues_payload=dependent_issues_payload
+        )
+        errors.extend(dep_errors)
 
         manual_obs = _observe_manual_criteria(api, repo.name, manual_testing_boundary)
 
@@ -1878,12 +2296,22 @@ def observe_m13_authoritative_delivery(
             rel_obs["error"] = str(err)
 
         try:
+            if apply_targets and apply_copy is None:
+                if not preserve_worktree_paths:
+                    raise M13VerificationError("apply_worktree_cleanup_targets requires explicit preserve_worktree_paths")
+                if worktree_apply_runner is not None:
+                    apply_copy = dict(worktree_apply_runner(repo, apply_targets, preserve_list, api))
+                elif github_adapter is not None:
+                    apply_copy = dict(worktree_cleanup.cleanup(repo, api, targets=apply_targets, apply=True))
+                else:
+                    apply_copy = _execute_worktree_cleanup_apply_cli(repo.root, apply_targets, preserve_list)
+
             all_inv = worktree_cleanup.inventory(repo.root)
             live_plan = check_m13_worktree_cleanup_plan(repo.root, preserve=preserve_list, github_adapter=api, all_registered=True)
             wt_obs = {
                 "registered_worktrees": sorted(all_inv.keys()), "coordinator_path": str(repo.root),
-                "preserved_paths": sorted(str(p) for p in preserve_list), "live_plan": live_plan,
-                "observed_apply_report": apply_copy, "error": None,
+                "preserved_paths": sorted(str(p) for p in preserve_list), "applied_targets": apply_targets,
+                "live_plan": live_plan, "observed_apply_report": apply_copy, "error": None,
             }
         except (worktree_cleanup.Retain, M13VerificationError, OSError) as err:
             wt_obs["error"] = str(err)
@@ -1903,6 +2331,7 @@ def observe_m13_authoritative_delivery(
         rcc = {"command": "make remote-completion-check", "passed": False, "exit_code": -1, "checked_commit": None, "detail": str(err)[:300]}
 
     return {
+        "repository": repo_name_obs,
         "origin_master_sha": origin_master_sha, "github_master_sha": github_master_sha,
         "master_build_run": master_build_run, "remote_completion_check": rcc,
         "dependent_issues": observed_issues, "manual_handoff_observations": manual_obs,
@@ -1913,52 +2342,141 @@ def observe_m13_authoritative_delivery(
 def _evaluate_authoritative_observation(observation: Any, *, master_commit: str, master_build_run_id: int) -> dict[str, Any]:
     if not isinstance(observation, Mapping):
         raise M13VerificationError("authoritative delivery observer must return a mapping")
-    blockers = [e.strip() for e in (observation.get("errors") or ()) if isinstance(e, str) and e.strip()]
+    core_blockers = [e.strip() for e in (observation.get("errors") or ()) if isinstance(e, str) and e.strip()]
+    dep_delivery_blockers: list[str] = []
+    expected_impl_repo = observation.get("repository") if isinstance(observation.get("repository"), str) and observation["repository"].strip() else "laqieer/fireemblem8-expansion"
+
     origin_sha, github_sha = observation.get("origin_master_sha"), observation.get("github_master_sha")
     if origin_sha != master_commit:
-        blockers.append(f"authoritative origin/master SHA ({origin_sha!r}) != master_commit ({master_commit})")
+        core_blockers.append(f"authoritative origin/master SHA ({origin_sha!r}) != master_commit ({master_commit})")
     if "github_master_sha" in observation and github_sha != master_commit:
-        blockers.append(f"authoritative GitHub refs/heads/master SHA ({github_sha!r}) != master_commit ({master_commit})")
+        core_blockers.append(f"authoritative GitHub refs/heads/master SHA ({github_sha!r}) != master_commit ({master_commit})")
 
     run = observation.get("master_build_run")
     if not isinstance(run, Mapping):
-        blockers.append(f"authoritative Build CI run {master_build_run_id} observation missing")
+        core_blockers.append(f"authoritative Build CI run {master_build_run_id} observation missing")
     else:
         checks = (("id", master_build_run_id), ("workflow_path", worktree_cleanup.BUILD_PATH), ("event", "push"),
                   ("head_branch", "master"), ("head_sha", master_commit), ("status", "completed"), ("conclusion", "success"))
         if probs := [f"{f}={run.get(f)!r} != {exp!r}" for f, exp in checks if run.get(f) != exp]:
-            blockers.append(f"authoritative Build CI run {master_build_run_id} not green on master: " + ", ".join(probs))
+            core_blockers.append(f"authoritative Build CI run {master_build_run_id} not green on master: " + ", ".join(probs))
 
     rcc = observation.get("remote_completion_check")
+    rcc_passed_observed = False
     if not isinstance(rcc, Mapping) or rcc.get("passed") is not True or rcc.get("exit_code") != 0:
-        blockers.append(f"authoritative remote-completion-check failed (exit_code={rcc.get('exit_code') if isinstance(rcc, Mapping) else None!r}): {rcc.get('detail') if isinstance(rcc, Mapping) else 'missing'}")
-    elif rcc.get("checked_commit") not in (None, master_commit):
-        blockers.append(f"authoritative remote-completion-check commit {rcc['checked_commit']!r} != master_commit {master_commit!r}")
+        core_blockers.append(f"authoritative remote-completion-check failed (exit_code={rcc.get('exit_code') if isinstance(rcc, Mapping) else None!r}): {rcc.get('detail') if isinstance(rcc, Mapping) else 'missing'}")
+    elif rcc.get("checked_commit") != master_commit:
+        core_blockers.append(f"authoritative remote-completion-check commit {rcc.get('checked_commit')!r} != master_commit {master_commit!r}")
+    else:
+        rcc_passed_observed = True
 
-    dep_obs, closed_count = observation.get("dependent_issues"), 0
+    dep_obs, closed_count, delivery_verified_count = observation.get("dependent_issues"), 0, 0
     if not isinstance(dep_obs, Mapping):
-        blockers.append("authoritative dependent_issues observation missing")
+        core_blockers.append("authoritative dependent_issues observation missing")
     else:
         for issue in REQUIRED_DEPENDENT_ISSUES:
             raw = dep_obs.get(issue)
             st = raw.strip().lower() if isinstance(raw, str) else (str(raw.get("state") or raw.get("status") or "").strip().lower() if isinstance(raw, Mapping) else "")
             reason = raw.get("state_reason") if isinstance(raw, Mapping) else None
-            if st != "closed" or reason == "not_planned":
-                blockers.append(f"authoritative dependent issue {issue} is not closed/completed (state={st!r}, state_reason={reason!r})")
-            else:
-                closed_count += 1
+            if st != "closed" or reason != "completed":
+                core_blockers.append(f"authoritative dependent issue {issue} is not closed/completed (state={st!r}, state_reason={reason!r})")
+                continue
+            closed_count += 1
 
+            issue_probs: list[str] = []
+            if not isinstance(raw, Mapping):
+                issue_probs.append("missing delivery evidence record")
+            else:
+                if isinstance(raw.get("delivery_error"), str) and raw["delivery_error"].strip():
+                    issue_probs.append(raw["delivery_error"].strip())
+                pr = raw.get("delivery_pr")
+                if issue in DESIGN_REPO_DEPENDENT_ISSUES:
+                    if not isinstance(pr, Mapping):
+                        issue_probs.append(f"missing observed merged PR in {DESIGN_REPO_NAME}")
+                    else:
+                        if pr.get("repo") != DESIGN_REPO_NAME:
+                            issue_probs.append(f"delivery PR repo={pr.get('repo')!r} != {DESIGN_REPO_NAME!r}")
+                        if not _is_strict_int(pr.get("number")) or pr["number"] <= 0:
+                            issue_probs.append(f"delivery PR missing valid number: {pr.get('number')!r}")
+                        if pr.get("merged") is not True or str(pr.get("state") or "closed").strip().lower() != "closed":
+                            issue_probs.append(f"delivery PR #{pr.get('number')!r} is not merged (state={pr.get('state')!r}, merged={pr.get('merged')!r})")
+                        if not _is_valid_commit_str(pr.get("merge_commit_sha")):
+                            issue_probs.append(f"delivery PR #{pr.get('number')!r} missing valid 40-hex merge_commit_sha")
+                else:
+                    merge_sha: str | None = None
+                    if not isinstance(pr, Mapping):
+                        issue_probs.append(f"missing observed merged PR in {expected_impl_repo}")
+                    else:
+                        if pr.get("repo") != expected_impl_repo:
+                            issue_probs.append(f"delivery PR repo={pr.get('repo')!r} != {expected_impl_repo!r}")
+                        if not _is_strict_int(pr.get("number")) or pr["number"] <= 0:
+                            issue_probs.append(f"delivery PR missing valid number: {pr.get('number')!r}")
+                        if pr.get("merged") is not True or str(pr.get("state") or "closed").strip().lower() != "closed":
+                            issue_probs.append(f"delivery PR #{pr.get('number')!r} is not merged (state={pr.get('state')!r}, merged={pr.get('merged')!r})")
+                        if pr.get("base_ref") != "master":
+                            issue_probs.append(f"delivery PR #{pr.get('number')!r} base_ref={pr.get('base_ref')!r} != 'master'")
+                        if not _is_valid_commit_str(pr.get("merge_commit_sha")):
+                            issue_probs.append(f"delivery PR #{pr.get('number')!r} missing valid 40-hex merge_commit_sha")
+                        else:
+                            merge_sha = pr["merge_commit_sha"]
+
+                    if raw.get("merge_commit_is_master_ancestor") is not True:
+                        issue_probs.append("merge_commit_sha not verified as ancestor of master_commit via git merge-base --is-ancestor")
+
+                    proof_sha = raw.get("proof_commit_sha")
+                    if not _is_valid_commit_str(proof_sha):
+                        issue_probs.append(f"missing valid exact-master proof_commit_sha (got {proof_sha!r})")
+                    elif merge_sha is not None and proof_sha != merge_sha:
+                        if raw.get("proof_commit_contains_merge") is not True or raw.get("proof_commit_is_master_ancestor") is not True:
+                            issue_probs.append(f"proof_commit_sha {proof_sha} not verified to contain merge {merge_sha} on master {master_commit}")
+
+                    dep_run = raw.get("master_build_run")
+                    if not isinstance(dep_run, Mapping):
+                        issue_probs.append(f"missing automatic push Build CI run on exact-master commit {proof_sha!r}")
+                    else:
+                        if not _is_strict_int(dep_run.get("id")) or dep_run["id"] <= 0:
+                            issue_probs.append(f"issue Build CI run missing valid id: {dep_run.get('id')!r}")
+                        dep_checks = (
+                            ("workflow_path", worktree_cleanup.BUILD_PATH), ("event", "push"),
+                            ("head_branch", "master"), ("head_sha", proof_sha),
+                            ("status", "completed"), ("conclusion", "success"),
+                        )
+                        if dprobs := [f"{f}={dep_run.get(f)!r} != {exp!r}" for f, exp in dep_checks if dep_run.get(f) != exp]:
+                            issue_probs.append("issue-specific exact-master Build CI not green: " + ", ".join(dprobs))
+                        if isinstance(pr, Mapping):
+                            pr_mt = _parse_iso_timestamp(pr.get("merged_at"))
+                            run_ct = _parse_iso_timestamp(dep_run.get("created_at"))
+                            if pr_mt is not None and run_ct is not None and run_ct < pr_mt:
+                                issue_probs.append(f"issue Build CI run #{dep_run.get('id')} predates PR merge ({dep_run.get('created_at')} < {pr.get('merged_at')})")
+
+            if issue_probs:
+                dep_delivery_blockers.append(f"dependent issue {issue} delivery evidence incomplete: " + "; ".join(issue_probs))
+            else:
+                delivery_verified_count += 1
+
+    all_blockers = core_blockers + dep_delivery_blockers
     return {
-        "verified": len(blockers) == 0, "mode": "authoritative_live", "origin_master_sha": origin_sha,
+        "verified": len(all_blockers) == 0,
+        "core_verified": len(core_blockers) == 0,
+        "dependent_delivery_verified": len(dep_delivery_blockers) == 0 and closed_count == len(REQUIRED_DEPENDENT_ISSUES),
+        "mode": "authoritative_live", "origin_master_sha": origin_sha,
         "github_master_sha": github_sha, "master_build_run": dict(run) if isinstance(run, Mapping) else None,
         "remote_completion_check": dict(rcc) if isinstance(rcc, Mapping) else None,
-        "dependent_issues_closed": closed_count, "blockers": blockers,
+        "remote_completion_check_passed": rcc_passed_observed,
+        "dependent_issues_closed": closed_count,
+        "dependent_issues_delivery_verified": delivery_verified_count,
+        "core_blockers": core_blockers,
+        "dependent_delivery_blockers": dep_delivery_blockers,
+        "blockers": all_blockers,
     }
 
 
 def _invoke_delivery_observer(
     observer_fn: Callable[..., Mapping[str, Any]], repo_root: Path, master_sha: str, run_id: int, *,
     manual_testing_boundary: Mapping[str, Any], preserve_worktree_paths: Sequence[str | Path],
+    dependent_issues_payload: Mapping[str, Any] | None = None,
+    apply_worktree_cleanup_targets: Sequence[str | Path] = (),
+    worktree_apply_runner: Callable[..., Mapping[str, Any]] | None = None,
 ) -> Mapping[str, Any]:
     kwargs: dict[str, Any] = {}
     try:
@@ -1968,6 +2486,12 @@ def _invoke_delivery_observer(
             kwargs["manual_testing_boundary"] = manual_testing_boundary
         if has_kw or "preserve_worktree_paths" in params:
             kwargs["preserve_worktree_paths"] = preserve_worktree_paths
+        if (has_kw or "dependent_issues_payload" in params) and dependent_issues_payload is not None:
+            kwargs["dependent_issues_payload"] = dependent_issues_payload
+        if (has_kw or "apply_worktree_cleanup_targets" in params) and apply_worktree_cleanup_targets:
+            kwargs["apply_worktree_cleanup_targets"] = apply_worktree_cleanup_targets
+        if (has_kw or "worktree_apply_runner" in params) and worktree_apply_runner is not None:
+            kwargs["worktree_apply_runner"] = worktree_apply_runner
     except (TypeError, ValueError):
         pass
     return observer_fn(repo_root, master_sha, run_id, **kwargs)
@@ -2017,6 +2541,8 @@ def validate_m13_completion_evidence(
     dirty_or_ambiguous_worktree_paths: Sequence[str | Path] = (),
     verify_authoritative: bool = False,
     delivery_observer: Callable[..., Mapping[str, Any]] | None = None,
+    apply_worktree_cleanup_targets: Sequence[str | Path] = (),
+    worktree_apply_runner: Callable[..., Mapping[str, Any]] | None = None,
     expected_package_files: Mapping[str, Mapping[str, Any]] | None = None,
     expected_patch_sha256: str | None = None,
 ) -> dict[str, Any]:
@@ -2044,6 +2570,15 @@ def validate_m13_completion_evidence(
         raise M13VerificationError(f"remote_completion_check_passed must be a boolean, got {remote_ok!r}")
 
     is_pre_merge = _is_pre_merge_payload(payload)
+    auth_requested = verify_authoritative or delivery_observer is not None
+    if apply_worktree_cleanup_targets:
+        if is_pre_merge:
+            raise M13VerificationError("apply_worktree_cleanup_targets is forbidden for pre_merge completion evidence")
+        if not auth_requested:
+            raise M13VerificationError("apply_worktree_cleanup_targets requires --verify-authoritative")
+        if not active_worktree_paths:
+            raise M13VerificationError("apply_worktree_cleanup_targets requires explicit --preserve / active_worktree_paths")
+
     wt_validated = validate_worktree_cleanup_plan(
         payload["worktree_cleanup"], active_paths=active_worktree_paths,
         dirty_or_ambiguous_paths=dirty_or_ambiguous_worktree_paths, allow_apply_mode=not is_pre_merge,
@@ -2094,7 +2629,7 @@ def validate_m13_completion_evidence(
                 "merge candidate PR to master",
                 "automatic consolidated Build CI success on exact master commit",
                 "make remote-completion-check on clean pushed master",
-                "terminal closure of all 32 dependent issues (#312-#340, #369, #374, #375)",
+                "terminal closure and issue-specific delivery/CI verification of all 32 dependent issues (#312-#340, #369, #374, #375)",
                 "owner-accepted .github/manual-testing-handoff.json evidence for physical GBA hardware and visual/audio/UX",
                 "published non-draft Grado GitHub Release matching verified package manifest and patch SHA-256",
                 "coordinator post-merge all-registered completed-worktree cleanup and reconciliation",
@@ -2111,7 +2646,6 @@ def validate_m13_completion_evidence(
     if non_term_post := [f"{i}={st}" for i in REQUIRED_DEPENDENT_ISSUES if (st := _normalize_issue_status(i, dep_issues[i])) not in TERMINAL_ISSUE_STATUSES]:
         raise M13VerificationError(f"post-merge completion evidence has non-terminal dependent issues: {non_term_post}")
 
-    auth_requested = verify_authoritative or delivery_observer is not None
     has_pkg_identities = _has_complete_expected_package_identities(expected_package_files, expected_patch_sha256)
     pending_gates: list[str] = []
 
@@ -2127,24 +2661,36 @@ def validate_m13_completion_evidence(
         manual_eval = _evaluate_manual_handoff(payload["manual_testing_boundary"], master_commit=valid_sha, repo_root=repo_root, require_authoritative=False)
         if not manual_eval["schema_valid"]:
             pending_gates.extend(f"manual_handoff: {b}" for b in manual_eval["schema_blockers"])
-        auth_eval = {"verified": False, "mode": "offline_schema_only", "blockers": ["offline schema validation only: authoritative delivery gates not observed"]}
+        auth_eval = {
+            "verified": False, "core_verified": False, "dependent_delivery_verified": False,
+            "remote_completion_check_passed": False,
+            "mode": "offline_schema_only", "blockers": ["offline schema validation only: authoritative delivery gates not observed"],
+        }
         pub_eval = {"verified": False, "matched_release": None, "framework_ci_publisher_scope": FRAMEWORK_CI_PUBLISHER_NOTE, "blockers": ["offline schema validation only: published Grado GitHub Release not observed"]}
         pending_gates.extend(auth_eval["blockers"])
         wt_complete = delivery_ok = pub_ok = auth_ok = False
+        observed_rcc_passed = False
     else:
         raw_obs = _invoke_delivery_observer(
             delivery_observer if delivery_observer is not None else observe_m13_authoritative_delivery,
             repo_root, valid_sha, master_run_id,
-            manual_testing_boundary=payload["manual_testing_boundary"], preserve_worktree_paths=active_worktree_paths,
+            manual_testing_boundary=payload["manual_testing_boundary"],
+            preserve_worktree_paths=active_worktree_paths,
+            dependent_issues_payload=dep_issues,
+            apply_worktree_cleanup_targets=apply_worktree_cleanup_targets,
+            worktree_apply_runner=worktree_apply_runner,
         )
         auth_eval = _evaluate_authoritative_observation(raw_obs, master_commit=valid_sha, master_build_run_id=master_run_id)
         delivery_ok = auth_eval["verified"]
+        observed_rcc_passed = auth_eval["remote_completion_check_passed"] is True
         wt_reconcile = _reconcile_authoritative_worktree_cleanup(
             wt_validated, raw_obs.get("worktree_cleanup_observation") if isinstance(raw_obs, Mapping) else None,
             active_paths=active_worktree_paths, dirty_or_ambiguous_paths=dirty_or_ambiguous_worktree_paths,
         )
+        remaining_unapplied = list(wt_reconcile.get("remaining_unapplied_eligible_worktrees", unapplied_eligible))
+        wt_schema_ok = len(remaining_unapplied) == 0
         wt_complete = wt_schema_ok and wt_reconcile["verified"]
-        unapplied_eligible = sorted(set(unapplied_eligible) | set(wt_reconcile["live_eligible_worktrees"]))
+        unapplied_eligible = sorted(set(remaining_unapplied) | set(wt_reconcile["live_eligible_worktrees"]))
         manual_eval = _evaluate_manual_handoff(
             payload["manual_testing_boundary"], master_commit=valid_sha, repo_root=repo_root,
             authoritative_observations=raw_obs.get("manual_handoff_observations") if isinstance(raw_obs, Mapping) else None,
@@ -2175,8 +2721,10 @@ def validate_m13_completion_evidence(
         status = "pending_worktree_cleanup"
     elif not manual_eval["verified"]:
         status = "pending_manual_handoff"
-    elif not delivery_ok:
+    elif not auth_eval.get("core_verified", False):
         status = "pending_authoritative_delivery"
+    elif not auth_eval.get("dependent_delivery_verified", False):
+        status = "pending_dependent_delivery_evidence"
     elif not has_pkg_identities:
         status = "authoritative_evidence_only"
     elif not pub_ok:
@@ -2186,7 +2734,7 @@ def validate_m13_completion_evidence(
 
     return _build_result(
         status=status, auth_verified=auth_ok, pub_verified=pub_ok, release_qualified=status == "complete",
-        m_sha=valid_sha, m_run=master_run_id, rcc_passed=True, pending_deps=[], manual_eval=manual_eval,
+        m_sha=valid_sha, m_run=master_run_id, rcc_passed=observed_rcc_passed, pending_deps=[], manual_eval=manual_eval,
         wt_reconcile=wt_reconcile, wt_complete=wt_complete, auth_eval=auth_eval, pub_eval=pub_eval,
         pending_gates=pending_gates,
     )
@@ -2216,11 +2764,21 @@ def check_m13_all(
     base_contract: patch_release.BaseContract | None = None,
     evidence_path: Path | None = None,
     preserve_worktree_paths: Sequence[str | Path] = (),
+    apply_worktree_cleanup_targets: Sequence[str | Path] = (),
+    worktree_apply_runner: Callable[..., Mapping[str, Any]] | None = None,
     verify_authoritative: bool = False,
     delivery_observer: Callable[..., Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run all M13 publication, doc/registry, worktree, completion, and published-release gates."""
     repo_root = repo_root.resolve()
+    if apply_worktree_cleanup_targets:
+        if not (verify_authoritative or delivery_observer is not None):
+            raise M13VerificationError("--apply-worktree-cleanup-target requires --verify-authoritative")
+        if not preserve_worktree_paths:
+            raise M13VerificationError("--apply-worktree-cleanup-target requires explicit --preserve <path>")
+        if evidence_path is None:
+            raise M13VerificationError("--apply-worktree-cleanup-target requires post-merge --evidence")
+
     manifest_res = check_m13_release_manifest(
         repo_root, manifest_path=manifest_path, package_dir=package_dir, base_rom_path=base_rom_path,
         expected_target_rom_path=expected_target_rom_path, expected_target_bytes=expected_target_bytes, base_contract=base_contract,
@@ -2251,6 +2809,8 @@ def check_m13_all(
     completion_res = validate_m13_completion_evidence(
         evidence_payload, repo_root=repo_root, active_worktree_paths=preserved,
         verify_authoritative=verify_authoritative, delivery_observer=delivery_observer,
+        apply_worktree_cleanup_targets=apply_worktree_cleanup_targets,
+        worktree_apply_runner=worktree_apply_runner,
         expected_package_files=manifest_res.get("package_file_identities") if pkg_identities_eligible else None,
         expected_patch_sha256=m_ver.get("patch_sha256") if pkg_identities_eligible else None,
     )
@@ -2335,6 +2895,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             p.add_argument("--evidence", type=Path, default=None)
             p.add_argument("--preserve", action="append", default=[])
+            p.add_argument(
+                "--apply-worktree-cleanup-target",
+                action="append",
+                default=[],
+                help="Opt-in coordinator flag: invoke scripts/workflow_pilot/worktree_cleanup.py --apply on explicit target(s) during --verify-authoritative (repeatable; requires --verify-authoritative and --preserve)",
+            )
             p.add_argument("--verify-authoritative", action="store_true")
 
     sub.add_parser("check-docs", help="Verify registry.json, documentation-inventory.md, 5 profiles, and NOTICES/README")
@@ -2349,6 +2915,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p_comp.add_argument("--evidence", type=Path, default=None)
     p_comp.add_argument("--preserve", action="append", default=[])
+    p_comp.add_argument(
+        "--apply-worktree-cleanup-target",
+        action="append",
+        default=[],
+        help="Opt-in coordinator flag: invoke scripts/workflow_pilot/worktree_cleanup.py --apply on explicit target(s) during --verify-authoritative (repeatable; requires --verify-authoritative and --preserve)",
+    )
     p_comp.add_argument("--verify-authoritative", action="store_true")
 
     args = parser.parse_args(argv)
@@ -2360,11 +2932,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.cmd == "check-worktree":
             out = check_m13_worktree_cleanup_plan(REPO_ROOT, targets=args.target, preserve=args.preserve, all_registered=args.all_registered)
         elif args.cmd == "check-completion":
+            if args.apply_worktree_cleanup_target:
+                if not args.verify_authoritative:
+                    raise M13VerificationError("--apply-worktree-cleanup-target requires --verify-authoritative")
+                if not args.preserve:
+                    raise M13VerificationError("--apply-worktree-cleanup-target requires explicit --preserve <path>")
+                if args.evidence is None:
+                    raise M13VerificationError("--apply-worktree-cleanup-target requires post-merge --evidence")
             payload = json.loads(args.evidence.read_text(encoding="utf-8")) if args.evidence is not None else build_pre_merge_completion_evidence(REPO_ROOT)
             preserved = [REPO_ROOT, Path.cwd().resolve(), *(Path(p).resolve() for p in args.preserve)]
-            out = validate_m13_completion_evidence(payload, repo_root=REPO_ROOT, active_worktree_paths=preserved, verify_authoritative=args.verify_authoritative)
+            out = validate_m13_completion_evidence(
+                payload, repo_root=REPO_ROOT, active_worktree_paths=preserved,
+                verify_authoritative=args.verify_authoritative,
+                apply_worktree_cleanup_targets=args.apply_worktree_cleanup_target,
+            )
         else:
-            out = check_m13_all(REPO_ROOT, manifest_path=args.manifest, package_dir=args.package_dir, base_rom_path=args.base_rom, expected_target_rom_path=args.expected_target_rom, evidence_path=args.evidence, preserve_worktree_paths=args.preserve, verify_authoritative=args.verify_authoritative)
+            out = check_m13_all(
+                REPO_ROOT, manifest_path=args.manifest, package_dir=args.package_dir,
+                base_rom_path=args.base_rom, expected_target_rom_path=args.expected_target_rom,
+                evidence_path=args.evidence, preserve_worktree_paths=args.preserve,
+                apply_worktree_cleanup_targets=args.apply_worktree_cleanup_target,
+                verify_authoritative=args.verify_authoritative,
+            )
     except (M13VerificationError, OSError, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1

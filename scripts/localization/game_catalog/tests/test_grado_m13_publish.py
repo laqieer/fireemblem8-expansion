@@ -390,15 +390,85 @@ class GradoM13PublishTests(unittest.TestCase):
                 "completion_comment": hw_comp,
                 "activation_comment": None,
                 "issue_comments": [hw_act, hw_comp],
+                "target_pr": {
+                    "is_pr": False,
+                    "number": 341,
+                    "state": "closed",
+                    "head_sha": None,
+                },
                 "error": None,
             },
             "human_visual_audio_ux": {
                 "completion_comment": ux_comp,
                 "activation_comment": None,
                 "issue_comments": [ux_act, ux_comp],
+                "target_pr": {
+                    "is_pr": True,
+                    "number": 555,
+                    "state": "closed",
+                    "head_sha": master_sha,
+                    "merged": True,
+                    "merge_commit_sha": master_sha,
+                },
                 "error": None,
             },
         }
+
+    def _passing_dependent_issues_observation(self, master_sha: str, run_id: int) -> dict:
+        out: dict[str, dict] = {}
+        for idx, issue in enumerate(self.verifier.REQUIRED_DEPENDENT_ISSUES, 1):
+            inum = int(issue.lstrip("#"))
+            if issue in self.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                design_sha = hashlib.sha1(f"design:{issue}:{master_sha}".encode("utf-8")).hexdigest()
+                out[issue] = {
+                    "number": inum,
+                    "dependency_class": "design_repo",
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "delivery_pr": {
+                        "repo": self.verifier.DESIGN_REPO_NAME,
+                        "number": inum - 314,
+                        "state": "closed",
+                        "merged": True,
+                        "merge_commit_sha": design_sha,
+                        "base_ref": "main",
+                        "merged_at": "2026-06-01T00:00:00Z",
+                    },
+                    "delivery_error": None,
+                }
+            else:
+                dep_sha = hashlib.sha1(f"impl:{issue}:{master_sha}".encode("utf-8")).hexdigest()
+                out[issue] = {
+                    "number": inum,
+                    "dependency_class": "implementation_repo",
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "delivery_pr": {
+                        "repo": "laqieer/fireemblem8-expansion",
+                        "number": 300 + idx,
+                        "state": "closed",
+                        "merged": True,
+                        "merge_commit_sha": dep_sha,
+                        "base_ref": "master",
+                        "merged_at": "2026-06-01T00:00:00Z",
+                    },
+                    "merge_commit_is_master_ancestor": True,
+                    "proof_commit_sha": dep_sha,
+                    "proof_commit_contains_merge": True,
+                    "proof_commit_is_master_ancestor": True,
+                    "master_build_run": {
+                        "id": run_id + idx,
+                        "workflow_path": wc.BUILD_PATH,
+                        "event": "push",
+                        "head_branch": "master",
+                        "head_sha": dep_sha,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-06-01T00:00:05Z",
+                    },
+                    "delivery_error": None,
+                }
+        return out
 
     @staticmethod
     def _passing_worktree_observation(
@@ -445,10 +515,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     "checked_commit": master_sha,
                     "detail": f"Remote completion gate passed: {master_sha} (laqieer/fireemblem8-expansion)",
                 },
-                "dependent_issues": {
-                    issue: {"number": int(issue.lstrip("#")), "state": "closed", "state_reason": "completed"}
-                    for issue in self.verifier.REQUIRED_DEPENDENT_ISSUES
-                },
+                "dependent_issues": self._passing_dependent_issues_observation(master_sha, run_id),
                 "manual_handoff_observations": self._passing_manual_observations(master_sha),
                 "worktree_cleanup_observation": self._passing_worktree_observation(),
                 "published_release_observation": {
@@ -683,6 +750,7 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(offline_res["status"], "schema_valid_only")
         self.assertFalse(offline_res["publish_ready_for_closure"])
         self.assertFalse(offline_res["authoritatively_verified"])
+        self.assertFalse(offline_res["remote_completion_check_passed"])
         self.assertTrue(offline_res["worktree_cleanup_schema_valid"])
         self.assertFalse(offline_res["worktree_cleanup_complete"])
         self.assertTrue(offline_res["manual_handoff"]["schema_valid"])
@@ -799,10 +867,15 @@ class GradoM13PublishTests(unittest.TestCase):
             _git(root, "config", "user.email", "m13-live@example.invalid")
             _git(root, "config", "user.name", "M13 Live")
             _git(root, "config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("dependency merge\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-qm", "earlier dependency merge")
+            dep_merge_sha = _git(root, "rev-parse", "HEAD")
             (root / "README.txt").write_text("master\n", encoding="utf-8")
             _git(root, "add", ".")
             _git(root, "commit", "-qm", "master release")
             master_sha = _git(root, "rev-parse", "HEAD")
+            design_merge_sha = "11223344556677889900aabbccddeeff00112233"
             _git(root, "remote", "add", "origin", f"https://github.com/{repo_name}.git")
             _git(root, "update-ref", "refs/remotes/origin/master", master_sha)
             _git(root, "worktree", "add", "-qb", "active-topic", str(wt_active))
@@ -902,6 +975,29 @@ class GradoM13PublishTests(unittest.TestCase):
                             "conclusion": "success",
                             "repository": {"full_name": repo_name},
                         }
+                    if path == f"repos/{repo_name}/actions/runs":
+                        q_sha = parse_qs(endpoint.partition("?")[2]).get("head_sha", [None])[0]
+                        if q_sha in (dep_merge_sha, master_sha):
+                            return {
+                                "total_count": 1,
+                                "workflow_runs": [
+                                    {
+                                        "id": run_id + (1 if q_sha == dep_merge_sha else 0),
+                                        "run_number": 50,
+                                        "run_attempt": 1,
+                                        "path": wc.BUILD_PATH,
+                                        "event": "push",
+                                        "head_branch": "master",
+                                        "head_sha": q_sha,
+                                        "status": "completed",
+                                        "conclusion": "success",
+                                        "created_at": "2026-06-01T00:00:05Z",
+                                        "updated_at": "2026-06-01T00:02:00Z",
+                                        "repository": {"full_name": repo_name},
+                                    }
+                                ],
+                            }
+                        return {"total_count": 0, "workflow_runs": []}
                     if path == f"repos/{repo_name}/issues/comments/123456789":
                         return copy.deepcopy(hw_comp)
                     if path == f"repos/{repo_name}/issues/comments/987654321":
@@ -912,9 +1008,80 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(ux_act), copy.deepcopy(ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
                         return []
+                    if path == f"repos/{repo_name}/pulls/555":
+                        return {
+                            "number": 555,
+                            "state": "closed",
+                            "merged": True,
+                            "head": {"sha": dep_merge_sha},
+                            "base": {"ref": "master"},
+                            "merge_commit_sha": master_sha,
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
                     if path == f"repos/{repo_name}/releases":
                         return [copy.deepcopy(published_release)]
+                    design_pr_prefix = f"repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/"
+                    if path.startswith(design_pr_prefix) and path.removeprefix(design_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(design_pr_prefix))
+                        return {
+                            "number": pr_num,
+                            "state": "closed",
+                            "merged": True,
+                            "base": {"ref": "main"},
+                            "merge_commit_sha": design_merge_sha,
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    impl_pr_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(impl_pr_prefix))
+                        return {
+                            "number": pr_num,
+                            "state": "closed",
+                            "merged": True,
+                            "head": {"sha": dep_merge_sha},
+                            "base": {"ref": "master"},
+                            "merge_commit_sha": dep_merge_sha,
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
                     prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                {
+                                    "event": "cross-referenced",
+                                    "source": {
+                                        "issue": {
+                                            "number": d_pr,
+                                            "title": f"Design manuscript for #{num}",
+                                            "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
+                                            "pull_request": {
+                                                "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
+                                                "merged_at": "2026-06-01T00:00:00Z",
+                                            },
+                                        }
+                                    },
+                                }
+                            ]
+                        i_pr = 1000 + num
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": i_pr,
+                                        "title": f"Deliver #{num}",
+                                        "body": f"Closes #{num}",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{i_pr}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
                     if path.startswith(prefix):
                         num = int(path.removeprefix(prefix))
                         return {"number": num, "state": "closed", "state_reason": "completed"}
@@ -1004,6 +1171,14 @@ class GradoM13PublishTests(unittest.TestCase):
                 obs["worktree_cleanup_observation"]["registered_worktrees"],
                 sorted([str(root), str(wt_active)]),
             )
+            self.assertEqual(res["authoritative_delivery"]["dependent_issues_delivery_verified"], 32)
+            self.assertEqual(
+                obs["dependent_issues"]["#317"]["delivery_pr"]["repo"],
+                self.verifier.DESIGN_REPO_NAME,
+            )
+            self.assertTrue(obs["dependent_issues"]["#325"]["merge_commit_is_master_ancestor"])
+            self.assertEqual(obs["dependent_issues"]["#325"]["delivery_pr"]["merge_commit_sha"], dep_merge_sha)
+            self.assertIn(f"repos/{repo_name}/pulls/555", fake_api.seen_endpoints)
 
     # -------------------------------------------------------------------------
     # Negative Controls (All 5 Must Fail Closed With M13VerificationError)
@@ -1357,7 +1532,8 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertFalse(res_ci["authoritatively_verified"])
         self.assertTrue(any("Build CI" in b for b in res_ci["authoritative_delivery"]["blockers"]))
 
-        # 8d. Failed make remote-completion-check blocks completion
+        # 8d. Failed make remote-completion-check blocks completion AND derives
+        # remote_completion_check_passed == False from the observed result (NEVER the caller claim!)
         res_rcc = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
@@ -1368,7 +1544,147 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_rcc["status"], "pending_authoritative_delivery")
         self.assertFalse(res_rcc["publish_ready_for_closure"])
         self.assertFalse(res_rcc["authoritatively_verified"])
+        self.assertFalse(res_rcc["remote_completion_check_passed"])
         self.assertTrue(any("remote-completion-check" in b for b in res_rcc["authoritative_delivery"]["blockers"]))
+
+        # Also verify passing exit_code=0 bound to wrong/missing commit sets remote_completion_check_passed=False
+        for bad_rcc_commit in (wrong_sha, None):
+            res_rcc_sha = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer(
+                    {
+                        "remote_completion_check": {
+                            "command": "make remote-completion-check",
+                            "passed": True,
+                            "exit_code": 0,
+                            "checked_commit": bad_rcc_commit,
+                            "detail": "wrong commit",
+                        }
+                    }
+                ),
+            )
+            self.assertEqual(res_rcc_sha["status"], "pending_authoritative_delivery", repr(bad_rcc_commit))
+            self.assertFalse(res_rcc_sha["remote_completion_check_passed"], repr(bad_rcc_commit))
+
+        # 8f. Finding 4957058540: Closed dependencies MUST still hold in
+        # pending_dependent_delivery_evidence when issue-specific delivery PR, Git master ancestry,
+        # or exact-master Build CI evidence is missing or failed!
+        # (a) Closed implementation issue (#325) missing a merged PR
+        res_impl_no_pr = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {
+                    "dependent_issues": {
+                        "#325": {
+                            "number": 325,
+                            "dependency_class": "implementation_repo",
+                            "state": "closed",
+                            "state_reason": "completed",
+                            "delivery_pr": None,
+                            "merge_commit_is_master_ancestor": False,
+                            "proof_commit_sha": None,
+                            "master_build_run": None,
+                            "delivery_error": "no merged delivery PR in laqieer/fireemblem8-expansion referenced in issue #325 timeline",
+                        }
+                    }
+                }
+            ),
+        )
+        self.assertEqual(res_impl_no_pr["status"], "pending_dependent_delivery_evidence")
+        self.assertFalse(res_impl_no_pr["publish_ready_for_closure"])
+        self.assertFalse(res_impl_no_pr["authoritatively_verified"])
+        self.assertFalse(res_impl_no_pr["authoritative_delivery"]["dependent_delivery_verified"])
+        self.assertTrue(any("#325" in b for b in res_impl_no_pr["authoritative_delivery"]["dependent_delivery_blockers"]))
+
+        # (b1) Closed implementation issue (#340) whose exact-master Build CI FAILED
+        def _impl_failed_ci(dep_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(dep_obs)
+            mut["#340"]["master_build_run"]["conclusion"] = "failure"
+            return mut
+
+        res_impl_fail_ci = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"dependent_issues": _impl_failed_ci}),
+        )
+        self.assertEqual(res_impl_fail_ci["status"], "pending_dependent_delivery_evidence")
+        self.assertFalse(res_impl_fail_ci["publish_ready_for_closure"])
+        self.assertTrue(any("#340" in b and "failure" in b for b in res_impl_fail_ci["authoritative_delivery"]["dependent_delivery_blockers"]))
+
+        # (b2) Closed implementation issue (#340) whose exact-master Build CI is MISSING
+        def _impl_missing_ci(dep_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(dep_obs)
+            mut["#340"]["master_build_run"] = None
+            return mut
+
+        res_impl_miss_ci = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"dependent_issues": _impl_missing_ci}),
+        )
+        self.assertEqual(res_impl_miss_ci["status"], "pending_dependent_delivery_evidence")
+        self.assertFalse(res_impl_miss_ci["publish_ready_for_closure"])
+        self.assertTrue(any("#340" in b and "Build CI" in b for b in res_impl_miss_ci["authoritative_delivery"]["dependent_delivery_blockers"]))
+
+        # (b3) Closed implementation issue (#326) whose merge_commit_sha is NOT an ancestor of master_commit
+        def _impl_non_ancestor(dep_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(dep_obs)
+            mut["#326"]["merge_commit_is_master_ancestor"] = False
+            return mut
+
+        res_impl_non_anc = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"dependent_issues": _impl_non_ancestor}),
+        )
+        self.assertEqual(res_impl_non_anc["status"], "pending_dependent_delivery_evidence")
+        self.assertFalse(res_impl_non_anc["publish_ready_for_closure"])
+        self.assertTrue(any("#326" in b and "ancestor" in b for b in res_impl_non_anc["authoritative_delivery"]["dependent_delivery_blockers"]))
+
+        # (c) Closed Design-repo manuscript issue (#317) missing its merged Design PR
+        for bad_design, label in (
+            (
+                {
+                    "number": 317,
+                    "dependency_class": "design_repo",
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "delivery_pr": None,
+                    "delivery_error": "no merged delivery PR in laqieer/Restoration_of_Grado-Design referenced in issue #317 timeline",
+                },
+                "missing_design_pr",
+            ),
+            (
+                {
+                    "number": 317,
+                    "dependency_class": "design_repo",
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "delivery_pr": {
+                        "repo": self.verifier.DESIGN_REPO_NAME,
+                        "number": 3,
+                        "state": "closed",
+                        "merged": False,
+                        "merge_commit_sha": None,
+                    },
+                    "delivery_error": None,
+                },
+                "unmerged_design_pr",
+            ),
+        ):
+            res_design_bad = self.verifier.validate_m13_completion_evidence(
+                post,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"dependent_issues": {"#317": bad_design}}),
+            )
+            self.assertEqual(res_design_bad["status"], "pending_dependent_delivery_evidence", label)
+            self.assertFalse(res_design_bad["publish_ready_for_closure"], label)
+            self.assertTrue(
+                any("#317" in b for b in res_design_bad["authoritative_delivery"]["dependent_delivery_blockers"]),
+                label,
+            )
 
         # 8e. Still-open milestone (#340) OR foundational M0A/framework (#325, #317, #375)
         # dependent issue on GitHub blocks completion even while all #328-#340 are closed!
@@ -2406,6 +2722,14 @@ class GradoM13PublishTests(unittest.TestCase):
                     ]
                 if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
                     return []
+                if path == "repos/laqieer/fireemblem8-expansion/pulls/555":
+                    return {
+                        "number": 555,
+                        "state": "closed",
+                        "merged": True,
+                        "head": {"sha": master_sha},
+                        "merge_commit_sha": master_sha,
+                    }
                 raise AssertionError(f"unexpected endpoint: {endpoint}")
 
         tl_api = _ExplicitActTimelineGitHub()
@@ -2566,6 +2890,14 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "created_at": "2026-06-01T00:20:00Z",
                             },
                         ]
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555":
+                        return {
+                            "number": 555,
+                            "state": "closed",
+                            "merged": True,
+                            "head": {"sha": master_sha},
+                            "merge_commit_sha": master_sha,
+                        }
                     if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
                         return [
                             {
@@ -2651,6 +2983,305 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(res_tie_rej["status"], "pending_manual_handoff")
         self.assertFalse(res_tie_rej["publish_ready_for_closure"])
         self.assertFalse(res_tie_rej["manual_handoff_verified"])
+
+        # 11o. Finding 4957058485 negative & positive controls:
+        # Timeline activation A -> acceptance B -> renewed activation C (different artifact bytes
+        # on the SAME (case_id, commit)) MUST reject B in BOTH auto-discovery AND explicit
+        # activation_comment_url=A paths!
+        renewed_act_c = {
+            "id": 123456850,
+            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456850",
+            "repo": "laqieer/fireemblem8-expansion",
+            "target_number": 341,
+            "author": "github-actions[bot]",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                positive_artifact_path="build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8-rebuilt.gba",
+                positive_artifact_sha256="99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff",
+                control_artifact_path="build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8-rebuilt.gba",
+                control_artifact_sha256="00112233445566778899ffeeddccbbaa00112233445566778899ffeeddccbbaa",
+            ),
+            "created_at": "2026-06-01T00:25:00Z",
+        }
+
+        def _act_a_acc_b_renewed_c_auto(manual_obs: dict, _sha: str) -> dict:
+            mut = copy.deepcopy(manual_obs)
+            mut["physical_gba_hardware"]["issue_comments"].append(copy.deepcopy(renewed_act_c))
+            return mut
+
+        res_renewed_auto = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _act_a_acc_b_renewed_c_auto}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
+        self.assertEqual(res_renewed_auto["status"], "pending_manual_handoff")
+        self.assertFalse(res_renewed_auto["publish_ready_for_closure"])
+        self.assertFalse(res_renewed_auto["manual_handoff_verified"])
+        self.assertTrue(
+            any("superseded_activation" in b and "123456850" in b for b in res_renewed_auto["manual_handoff"]["blockers"])
+        )
+
+        # Explicit activation_comment_url=A with renewed activation C on timeline MUST also reject!
+        def _act_a_acc_b_renewed_c_explicit(manual_obs: dict, _sha: str) -> dict:
+            mut = _act_a_acc_b_renewed_c_auto(manual_obs, _sha)
+            mut["physical_gba_hardware"]["activation_comment"] = copy.deepcopy(
+                mut["physical_gba_hardware"]["issue_comments"][0]
+            )
+            return mut
+
+        res_renewed_explicit = self.verifier.validate_m13_completion_evidence(
+            post_explicit_act,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _act_a_acc_b_renewed_c_explicit}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
+        self.assertEqual(res_renewed_explicit["status"], "pending_manual_handoff")
+        self.assertFalse(res_renewed_explicit["publish_ready_for_closure"])
+        self.assertFalse(res_renewed_explicit["manual_handoff_verified"])
+        self.assertTrue(
+            any("superseded_activation" in b and "123456850" in b for b in res_renewed_explicit["manual_handoff"]["blockers"])
+        )
+
+        # Positive control after renewed activation C: fresh acceptance D (strictly after C) passes
+        # with auto-discovery and with explicit activation_comment_url=C, while explicit A STILL fails!
+        fresh_acc_d = {
+            "id": 123456890,
+            "url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456890",
+            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456890",
+            "repo": "laqieer/fireemblem8-expansion",
+            "target_number": 341,
+            "author": "laqieer",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                outcome="accepted",
+                actual_result="Retested renewed artifact bytes on GBA SP + flashcart; SRAM persistence verified.",
+            ),
+            "created_at": "2026-06-01T00:35:00Z",
+        }
+        post_retest_d = self._valid_post_merge_evidence()
+        post_retest_d["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = fresh_acc_d["url"]
+
+        def _act_a_acc_b_renewed_c_acc_d(manual_obs: dict, _sha: str) -> dict:
+            mut = _act_a_acc_b_renewed_c_auto(manual_obs, _sha)
+            mut["physical_gba_hardware"]["completion_comment"] = copy.deepcopy(fresh_acc_d)
+            mut["physical_gba_hardware"]["issue_comments"].append(copy.deepcopy(fresh_acc_d))
+            return mut
+
+        res_retest_auto = self.verifier.validate_m13_completion_evidence(
+            post_retest_d,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _act_a_acc_b_renewed_c_acc_d}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
+        self.assertEqual(res_retest_auto["status"], "complete", res_retest_auto)
+        self.assertEqual(
+            res_retest_auto["manual_handoff"]["criteria"]["physical_gba_hardware"]["observed_activation_comment_id"],
+            123456850,
+        )
+
+        # Even with fresh acceptance D, pinning superseded activation A explicitly MUST STILL reject!
+        post_retest_d_stale_a = copy.deepcopy(post_retest_d)
+        post_retest_d_stale_a["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["activation_comment_url"] = (
+            "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700"
+        )
+
+        def _retest_d_explicit_a(manual_obs: dict, _sha: str) -> dict:
+            mut = _act_a_acc_b_renewed_c_acc_d(manual_obs, _sha)
+            mut["physical_gba_hardware"]["activation_comment"] = copy.deepcopy(
+                mut["physical_gba_hardware"]["issue_comments"][0]
+            )
+            return mut
+
+        res_d_stale_a = self.verifier.validate_m13_completion_evidence(
+            post_retest_d_stale_a,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"manual_handoff_observations": _retest_d_explicit_a}
+            ),
+            expected_package_files=exp_pkg_files,
+            expected_patch_sha256=exp_patch_sha,
+        )
+        self.assertEqual(res_d_stale_a["status"], "pending_manual_handoff")
+        self.assertTrue(any("superseded_activation" in b for b in res_d_stale_a["manual_handoff"]["blockers"]))
+
+        # 11p. Finding 4957058517 negative & positive controls (`open_pr_head_validation`):
+        # For BOTH direct `/pull/555` URLs AND `/issues/555` PR aliases, when live PR #555 is
+        # `state == "open"` and its current head has advanced to H2 != H, reject as stale
+        # (`open_pr_head_changed`)! When `state == "open"` and `head.sha == H` (or `state == "closed"`
+        # merged), allow normal timeline verification!
+        advanced_head_h2 = "fedcba9876543210fedcba9876543210fedcba98"
+        for pr_url_kind, ux_url, ux_html_url, pr_state, pr_head_sha, pr_merged, expect_complete in (
+            (
+                "open_pull_url_head_changed",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "open",
+                advanced_head_h2,
+                False,
+                False,
+            ),
+            (
+                "open_issues_alias_head_changed",
+                "https://github.com/laqieer/fireemblem8-expansion/issues/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/issues/555#issuecomment-987654321",
+                "open",
+                advanced_head_h2,
+                False,
+                False,
+            ),
+            (
+                "open_pull_url_head_matches",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "open",
+                master_sha,
+                False,
+                True,
+            ),
+            (
+                "closed_merged_pr_head_differs_from_merge_commit",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                "closed",
+                advanced_head_h2,
+                True,
+                True,
+            ),
+        ):
+            post_pr_head = self._valid_post_merge_evidence()
+            post_pr_head["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
+
+            class _OpenPRHeadGitHub(wc.GitHub):
+                def __init__(self, comp_html: str, state: str, head_sha: str, merged: bool):
+                    super().__init__(REPO_ROOT)
+                    self._comp_html = comp_html
+                    self._state = state
+                    self._head_sha = head_sha
+                    self._merged = merged
+                    self.seen: list[str] = []
+
+                def request(self, endpoint: str):
+                    self.seen.append(endpoint)
+                    path, _, _ = endpoint.partition("?")
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341":
+                        return {"number": 341, "state": "closed", "state_reason": "completed"}
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/555":
+                        return {
+                            "number": 555,
+                            "state": self._state,
+                            "pull_request": {
+                                "url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/pulls/555"
+                            },
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555":
+                        return {
+                            "number": 555,
+                            "state": self._state,
+                            "merged": self._merged,
+                            "head": {"sha": self._head_sha},
+                            "merge_commit_sha": master_sha if self._merged else None,
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/comments/123456789":
+                        return {
+                            "id": 123456789,
+                            "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/341",
+                            "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                            "user": {"login": "laqieer"},
+                            "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                            "created_at": "2026-06-01T00:15:00Z",
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/341/comments":
+                        return [
+                            {
+                                "id": 123456700,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456700",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:05:00Z",
+                            },
+                            {
+                                "id": 123456789,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:15:00Z",
+                            },
+                        ]
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/comments/987654321":
+                        return {
+                            "id": 987654321,
+                            "issue_url": "https://api.github.com/repos/laqieer/fireemblem8-expansion/issues/555",
+                            "html_url": self._comp_html,
+                            "user": {"login": "laqieer"},
+                            "body": GradoM13PublishTests._format_completion_comment(
+                                commit=master_sha,
+                                outcome="accepted",
+                                actual_result="Reviewed visual/audio/UX on candidate PR.",
+                            ),
+                            "created_at": "2026-06-01T00:20:00Z",
+                        }
+                    if path == "repos/laqieer/fireemblem8-expansion/issues/555/comments":
+                        return [
+                            {
+                                "id": 987654300,
+                                "html_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654300",
+                                "user": {"login": "github-actions[bot]"},
+                                "body": GradoM13PublishTests._format_activation_comment(commit=master_sha),
+                                "created_at": "2026-06-01T00:06:00Z",
+                            },
+                            {
+                                "id": 987654321,
+                                "html_url": self._comp_html,
+                                "user": {"login": "laqieer"},
+                                "body": GradoM13PublishTests._format_completion_comment(
+                                    commit=master_sha,
+                                    outcome="accepted",
+                                    actual_result="Reviewed visual/audio/UX on candidate PR.",
+                                ),
+                                "created_at": "2026-06-01T00:20:00Z",
+                            },
+                        ]
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
+                        return []
+                    raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+            pr_head_api = _OpenPRHeadGitHub(ux_html_url, pr_state, pr_head_sha, pr_merged)
+            pr_head_obs = self.verifier._observe_manual_criteria(
+                pr_head_api,
+                "laqieer/fireemblem8-expansion",
+                post_pr_head["manual_testing_boundary"],
+            )
+            self.assertIn("repos/laqieer/fireemblem8-expansion/pulls/555", pr_head_api.seen, pr_url_kind)
+            res_pr_head = self.verifier.validate_m13_completion_evidence(
+                post_pr_head,
+                active_worktree_paths=["/workspace/coordinator"],
+                delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": pr_head_obs}),
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+            )
+            if expect_complete:
+                self.assertEqual(res_pr_head["status"], "complete", (pr_url_kind, res_pr_head))
+                self.assertTrue(res_pr_head["manual_handoff_verified"], pr_url_kind)
+            else:
+                self.assertEqual(res_pr_head["status"], "pending_manual_handoff", pr_url_kind)
+                self.assertFalse(res_pr_head["publish_ready_for_closure"], pr_url_kind)
+                self.assertFalse(res_pr_head["manual_handoff_verified"], pr_url_kind)
+                self.assertTrue(
+                    any("open_pr_head_changed" in b for b in res_pr_head["manual_handoff"]["blockers"]),
+                    (pr_url_kind, res_pr_head["manual_handoff"]["blockers"]),
+                )
 
     def test_negative_control_12_authoritative_all_registered_worktree_reconciliation(self) -> None:
         # 12a. Evidence JSON listing ONLY the coordinator while another registered worktree exists
@@ -2967,6 +3598,16 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
                         return []
+                    if path == f"repos/{repo_name}/pulls/555":
+                        return {
+                            "number": 555,
+                            "state": "closed",
+                            "merged": True,
+                            "head": {"sha": head_sha},
+                            "base": {"ref": "master"},
+                            "merge_commit_sha": merge_sha,
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
                     if path == f"repos/{repo_name}/releases":
                         return [copy.deepcopy(published_rel)]
                     if path == f"repos/{repo_name}/git/ref/tags/{published_tag}":
@@ -2974,7 +3615,69 @@ class GradoM13PublishTests(unittest.TestCase):
                             "ref": f"refs/tags/{published_tag}",
                             "object": {"type": "commit", "sha": merge_sha},
                         }
+                    design_pr_prefix = f"repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/"
+                    if path.startswith(design_pr_prefix) and path.removeprefix(design_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(design_pr_prefix))
+                        return {
+                            "number": pr_num,
+                            "state": "closed",
+                            "merged": True,
+                            "base": {"ref": "main"},
+                            "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    impl_pr_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(impl_pr_prefix))
+                        if pr_num != 101:
+                            return {
+                                "number": pr_num,
+                                "state": "closed",
+                                "merged": True,
+                                "head": {"sha": head_sha},
+                                "base": {"ref": "master"},
+                                "merge_commit_sha": merge_sha,
+                                "merged_at": "2026-06-01T00:00:00Z",
+                            }
                     prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                {
+                                    "event": "cross-referenced",
+                                    "source": {
+                                        "issue": {
+                                            "number": d_pr,
+                                            "title": f"Design manuscript for #{num}",
+                                            "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
+                                            "pull_request": {
+                                                "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
+                                                "merged_at": "2026-06-01T00:00:00Z",
+                                            },
+                                        }
+                                    },
+                                }
+                            ]
+                        i_pr = 1000 + num
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": i_pr,
+                                        "title": f"Deliver #{num}",
+                                        "body": f"Closes #{num}",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{i_pr}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
                     if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
                         num = int(path.removeprefix(prefix))
                         return {"number": num, "state": "closed", "state_reason": "completed"}
@@ -3145,6 +3848,417 @@ class GradoM13PublishTests(unittest.TestCase):
             self.assertTrue(res_after["worktree_cleanup_complete"])
             self.assertTrue(res_after["manual_handoff_verified"])
             self.assertTrue(res_after["published_artifact_verified"])
+
+    def test_m13_opt_in_apply_worktree_cleanup_target_cli_and_reconciliation(self) -> None:
+        """Finding 4957058573: default check-all --verify-authoritative stays 100% read-only and
+        rejects unverified caller 'removed' claims, whereas opt-in
+        --apply-worktree-cleanup-target <path> (paired with --preserve and --verify-authoritative)
+        executes the real worktree_cleanup --apply helper, binds its live observation into
+        reconciliation, verifies real removal + allocated_bytes, and STILL rejects any extra
+        caller-authored 'removed' row not in that live apply observation."""
+        if not (sys.platform == "linux" and pathlib.Path("/proc/self/mountinfo").is_file()):
+            return
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-apply-flag-", dir=self.build_dir) as td_str:
+            sandbox = pathlib.Path(td_str).resolve()
+            root = sandbox / "repo"
+            wt_completed = sandbox / "wt-completed"
+            wt_active = sandbox / "wt-active"
+            root.mkdir()
+
+            def _git(cwd: pathlib.Path, *args: str) -> str:
+                env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                env.update(
+                    GIT_CONFIG_NOSYSTEM="1",
+                    GIT_CONFIG_GLOBAL=os.devnull,
+                    GIT_TERMINAL_PROMPT="0",
+                )
+                cp = subprocess.run(
+                    ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(cwd), *args],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                return cp.stdout.strip()
+
+            _git(root, "init", "-q", "-b", "master")
+            _git(root, "config", "user.email", "m13-apply@example.invalid")
+            _git(root, "config", "user.name", "M13 Apply")
+            _git(root, "config", "commit.gpgsign", "false")
+            (root / "README.txt").write_text("base\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-qm", "base")
+
+            _git(root, "worktree", "add", "-qb", "completed-topic", str(wt_completed))
+            (wt_completed / "README.txt").write_text("done\n", encoding="utf-8")
+            _git(wt_completed, "commit", "-qam", "completed work")
+            head_sha = _git(wt_completed, "rev-parse", "HEAD")
+            _git(root, "merge", "-q", "--no-ff", "completed-topic", "-m", "merge completed")
+            merge_sha = _git(root, "rev-parse", "HEAD")
+            _git(root, "worktree", "add", "-qb", "active-topic", str(wt_active))
+
+            repo_name = "laqieer/fireemblem8-expansion"
+            _git(root, "remote", "add", "origin", f"https://github.com/{repo_name}.git")
+            _git(root, "update-ref", "refs/remotes/origin/master", merge_sha)
+
+            prod_base, prod_contract, prod_target = self._make_non_synthetic_base_and_target(merge_sha)
+            prod_base_file = sandbox / "prod_fe8u.bin"
+            prod_base_file.write_bytes(prod_base)
+            prod_target_file = sandbox / "prod_target.gba"
+            prod_target_file.write_bytes(prod_target)
+            prod_pkg = sandbox / "prod-pkg"
+            self.m12.stage_m12_rc_package(
+                prod_base,
+                prod_target,
+                prod_pkg,
+                repo_root=REPO_ROOT,
+                contract=prod_contract,
+                base_mode="fe8u-rev0",
+                commit=merge_sha,
+            )
+            published_rel = self._passing_published_release(
+                merge_sha, package_dir=prod_pkg, omit_resolved_tag_commit=True
+            )
+            published_tag = published_rel["tag_name"]
+
+            class _ApplyFlagGitHub(_DeterministicWorktreeGitHub):
+                def __init__(self, r: pathlib.Path):
+                    super().__init__(r, repo_name, head_sha, merge_sha, branch="completed-topic")
+                    self._hw_act = {
+                        "id": 123456700,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
+                        "user": {"login": "github-actions[bot]"},
+                        "body": GradoM13PublishTests._format_activation_comment(commit=merge_sha),
+                        "created_at": "2026-06-01T00:05:00Z",
+                    }
+                    self._hw_comp = {
+                        "id": 123456789,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                        "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+                        "user": {"login": "laqieer"},
+                        "body": GradoM13PublishTests._format_completion_comment(commit=merge_sha),
+                        "created_at": "2026-06-01T00:10:00Z",
+                    }
+                    self._ux_act = {
+                        "id": 987654300,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+                        "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
+                        "user": {"login": "github-actions[bot]"},
+                        "body": GradoM13PublishTests._format_activation_comment(commit=merge_sha),
+                        "created_at": "2026-06-01T00:06:00Z",
+                    }
+                    self._ux_comp = {
+                        "id": 987654321,
+                        "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+                        "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654321",
+                        "user": {"login": "laqieer"},
+                        "body": GradoM13PublishTests._format_completion_comment(
+                            commit=merge_sha,
+                            actual_result="Reviewed trilingual portraits, CJK boxes, BGM, and pacing.",
+                        ),
+                        "created_at": "2026-06-01T00:12:00Z",
+                    }
+
+                def request(self, endpoint: str):
+                    path, _, _ = endpoint.partition("?")
+                    if path == f"repos/{repo_name}/issues/comments/123456789":
+                        return copy.deepcopy(self._hw_comp)
+                    if path == f"repos/{repo_name}/issues/comments/987654321":
+                        return copy.deepcopy(self._ux_comp)
+                    if path == f"repos/{repo_name}/issues/341/comments":
+                        return [copy.deepcopy(self._hw_act), copy.deepcopy(self._hw_comp)]
+                    if path == f"repos/{repo_name}/issues/555/comments":
+                        return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
+                    if path == f"repos/{repo_name}/pulls/555/comments":
+                        return []
+                    if path == f"repos/{repo_name}/pulls/555":
+                        return {
+                            "number": 555,
+                            "state": "closed",
+                            "merged": True,
+                            "head": {"sha": head_sha},
+                            "base": {"ref": "master"},
+                            "merge_commit_sha": merge_sha,
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    if path == f"repos/{repo_name}/releases":
+                        return [copy.deepcopy(published_rel)]
+                    if path == f"repos/{repo_name}/git/ref/tags/{published_tag}":
+                        return {
+                            "ref": f"refs/tags/{published_tag}",
+                            "object": {"type": "commit", "sha": merge_sha},
+                        }
+                    design_pr_prefix = f"repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/"
+                    if path.startswith(design_pr_prefix) and path.removeprefix(design_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(design_pr_prefix))
+                        return {
+                            "number": pr_num,
+                            "state": "closed",
+                            "merged": True,
+                            "base": {"ref": "main"},
+                            "merge_commit_sha": "11223344556677889900aabbccddeeff00112233",
+                            "merged_at": "2026-06-01T00:00:00Z",
+                        }
+                    impl_pr_prefix = f"repos/{repo_name}/pulls/"
+                    if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
+                        pr_num = int(path.removeprefix(impl_pr_prefix))
+                        if pr_num != 101:
+                            return {
+                                "number": pr_num,
+                                "state": "closed",
+                                "merged": True,
+                                "head": {"sha": head_sha},
+                                "base": {"ref": "master"},
+                                "merge_commit_sha": merge_sha,
+                                "merged_at": "2026-06-01T00:00:00Z",
+                            }
+                    prefix = f"repos/{repo_name}/issues/"
+                    if path.startswith(prefix) and path.endswith("/timeline"):
+                        num = int(path.removeprefix(prefix).removesuffix("/timeline"))
+                        if f"#{num}" in GradoM13PublishTests.verifier.DESIGN_REPO_DEPENDENT_ISSUES:
+                            d_pr = num - 314
+                            return [
+                                {
+                                    "event": "cross-referenced",
+                                    "source": {
+                                        "issue": {
+                                            "number": d_pr,
+                                            "title": f"Design manuscript for #{num}",
+                                            "repository_url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}",
+                                            "pull_request": {
+                                                "url": f"https://api.github.com/repos/{GradoM13PublishTests.verifier.DESIGN_REPO_NAME}/pulls/{d_pr}",
+                                                "merged_at": "2026-06-01T00:00:00Z",
+                                            },
+                                        }
+                                    },
+                                }
+                            ]
+                        i_pr = 1000 + num
+                        return [
+                            {
+                                "event": "cross-referenced",
+                                "source": {
+                                    "issue": {
+                                        "number": i_pr,
+                                        "title": f"Deliver #{num}",
+                                        "body": f"Closes #{num}",
+                                        "repository_url": f"https://api.github.com/repos/{repo_name}",
+                                        "pull_request": {
+                                            "url": f"https://api.github.com/repos/{repo_name}/pulls/{i_pr}",
+                                            "merged_at": "2026-06-01T00:00:00Z",
+                                        },
+                                    }
+                                },
+                            }
+                        ]
+                    if path.startswith(prefix) and path.removeprefix(prefix).isdigit():
+                        num = int(path.removeprefix(prefix))
+                        return {"number": num, "state": "closed", "state_reason": "completed"}
+                    return super().request(endpoint)
+
+            api = _ApplyFlagGitHub(root)
+            orig_iterdir = pathlib.Path.iterdir
+
+            def _owned_procs(path_obj: pathlib.Path):
+                if path_obj == pathlib.Path("/proc"):
+                    return iter([path_obj / str(os.getpid())])
+                return orig_iterdir(path_obj)
+
+            real_run = subprocess.run
+
+            def _fake_run(cmd, **kwargs):
+                if cmd == ["make", "remote-completion-check"]:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout=f"Remote completion gate passed: {merge_sha} ({repo_name})\n",
+                        stderr="",
+                    )
+                return real_run(cmd, **kwargs)
+
+            # Observe real pre-removal allocated_bytes from read-only dry-run plan first
+            with patch.object(pathlib.Path, "iterdir", _owned_procs):
+                dry_plan = self.verifier.check_m13_worktree_cleanup_plan(
+                    root, preserve=[root, wt_active], github_adapter=api, all_registered=True
+                )
+            elig_row = next(r for r in dry_plan["results"] if r["path"] == str(wt_completed))
+            self.assertEqual(elig_row["decision"], "eligible")
+            pre_removal_bytes = elig_row["allocated_bytes"]
+            self.assertIsInstance(pre_removal_bytes, int)
+            self.assertGreater(pre_removal_bytes, 0)
+
+            ev_apply_truthful = self._valid_post_merge_evidence(
+                master_commit=merge_sha, master_build_run_id=202
+            )
+            ev_apply_truthful["worktree_cleanup"] = {
+                "mode": "apply",
+                "repository": repo_name,
+                "results": [
+                    {
+                        "path": str(root),
+                        "decision": "retained",
+                        "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                        "allocated_bytes": None,
+                    },
+                    {
+                        "path": str(wt_active),
+                        "decision": "retained",
+                        "reasons": ["explicitly preserved active workspace"],
+                        "allocated_bytes": None,
+                    },
+                    {
+                        "path": str(wt_completed),
+                        "decision": "removed",
+                        "reasons": [],
+                        "allocated_bytes": pre_removal_bytes,
+                    },
+                ],
+            }
+            ev_truthful_path = sandbox / "ev_truthful.json"
+            ev_truthful_path.write_text(json.dumps(ev_apply_truthful), encoding="utf-8")
+
+            # Guard 1: --apply-worktree-cleanup-target WITHOUT --verify-authoritative MUST fail closed & NOT mutate!
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "--verify-authoritative"):
+                self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    evidence_path=ev_truthful_path,
+                    preserve_worktree_paths=[root, wt_active],
+                    apply_worktree_cleanup_targets=[wt_completed],
+                    verify_authoritative=False,
+                )
+            self.assertTrue(wt_completed.is_dir())
+
+            # Guard 2: --apply-worktree-cleanup-target WITHOUT --preserve MUST fail closed & NOT mutate!
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "--preserve"):
+                self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    evidence_path=ev_truthful_path,
+                    preserve_worktree_paths=[],
+                    apply_worktree_cleanup_targets=[wt_completed],
+                    verify_authoritative=True,
+                )
+            self.assertTrue(wt_completed.is_dir())
+
+            # Guard 3: Default read-only check-all --verify-authoritative (NO --apply-worktree-cleanup-target)
+            # NEVER mutates wt_completed on disk and holds because wt_completed is still registered!
+            real_observe = self.verifier.observe_m13_authoritative_delivery
+
+            def _real_disposable_observer(_rr, sha, rid, **kw):
+                return real_observe(
+                    root,
+                    sha,
+                    rid,
+                    manual_testing_boundary=kw.get("manual_testing_boundary"),
+                    dependent_issues_payload=kw.get("dependent_issues_payload"),
+                    preserve_worktree_paths=[root, wt_active],
+                    apply_worktree_cleanup_targets=kw.get("apply_worktree_cleanup_targets", ()),
+                    github_adapter=api,
+                )
+
+            with patch.object(patch_release, "FE8U_REV0", prod_contract), patch.object(
+                pathlib.Path, "iterdir", _owned_procs
+            ), patch.object(self.verifier.subprocess, "run", side_effect=_fake_run):
+                res_ro = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg,
+                    base_rom_path=prod_base_file,
+                    expected_target_rom_path=prod_target_file,
+                    evidence_path=ev_truthful_path,
+                    preserve_worktree_paths=[root, wt_active],
+                    verify_authoritative=True,
+                    delivery_observer=_real_disposable_observer,
+                )
+            self.assertEqual(res_ro["status"], "pending_worktree_cleanup")
+            self.assertTrue(wt_completed.is_dir())
+
+            # Guard 4: Opt-in CLI `check-all --verify-authoritative --apply-worktree-cleanup-target`
+            # invokes real worktree_cleanup --apply on wt_completed, verifies its real removal +
+            # allocated_bytes + post-removal git worktree list, and reaches status=='complete'!
+            cli_buf = io.StringIO()
+            with patch.object(patch_release, "FE8U_REV0", prod_contract), patch.object(
+                pathlib.Path, "iterdir", _owned_procs
+            ), patch.object(self.verifier.subprocess, "run", side_effect=_fake_run), patch.object(
+                self.verifier,
+                "observe_m13_authoritative_delivery",
+                side_effect=lambda _rr, sha, rid, **kw: _real_disposable_observer(root, sha, rid, **kw),
+            ), contextlib.redirect_stdout(cli_buf):
+                rc = self.verifier.main(
+                    [
+                        "check-all",
+                        "--package-dir",
+                        str(prod_pkg),
+                        "--base-rom",
+                        str(prod_base_file),
+                        "--expected-target-rom",
+                        str(prod_target_file),
+                        "--evidence",
+                        str(ev_truthful_path),
+                        "--preserve",
+                        str(root),
+                        "--preserve",
+                        str(wt_active),
+                        "--apply-worktree-cleanup-target",
+                        str(wt_completed),
+                        "--verify-authoritative",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            cli_res = json.loads(cli_buf.getvalue())
+            self.assertEqual(cli_res["status"], "complete", cli_res)
+            self.assertTrue(cli_res["publish_ready_for_closure"])
+            self.assertTrue(cli_res["completion_evidence"]["worktree_cleanup_complete"])
+            self.assertEqual(
+                cli_res["completion_evidence"]["worktree_cleanup_reconciliation"]["verified_applied_removals"],
+                [str(wt_completed)],
+            )
+            # Prove real filesystem & Git worktree removal occurred while wt_active survived!
+            self.assertFalse(wt_completed.exists())
+            self.assertTrue(wt_active.is_dir())
+            self.assertNotIn(str(wt_completed), wc.inventory(root))
+
+            # Guard 5: Even when a live apply report legitimately verified wt_completed, an EXTRA
+            # caller-authored 'removed' row NOT in that live apply observation MUST STILL be
+            # rejected as unverified_historical_removal!
+            live_apply_obs = cli_res["completion_evidence"]["worktree_cleanup_reconciliation"]["observed_apply_report"]
+            ev_extra_fake = copy.deepcopy(ev_apply_truthful)
+            ev_extra_fake["worktree_cleanup"]["results"].append(
+                {
+                    "path": "/workspace/caller-fabricated-removal",
+                    "decision": "removed",
+                    "reasons": [],
+                    "allocated_bytes": 40960,
+                }
+            )
+            with patch.object(pathlib.Path, "iterdir", _owned_procs), patch.object(
+                self.verifier.subprocess, "run", side_effect=_fake_run
+            ):
+                obs_with_live_apply = self.verifier.observe_m13_authoritative_delivery(
+                    root,
+                    merge_sha,
+                    202,
+                    manual_testing_boundary=ev_extra_fake["manual_testing_boundary"],
+                    dependent_issues_payload=ev_extra_fake["dependent_issues"],
+                    preserve_worktree_paths=[root, wt_active],
+                    observed_worktree_apply_report=live_apply_obs,
+                    github_adapter=api,
+                )
+            exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(published_rel)
+            res_extra_fake = self.verifier.validate_m13_completion_evidence(
+                ev_extra_fake,
+                repo_root=REPO_ROOT,
+                active_worktree_paths=[root, wt_active],
+                delivery_observer=lambda *_a, **_kw: obs_with_live_apply,
+                expected_package_files=exp_pkg_files,
+                expected_patch_sha256=exp_patch_sha,
+            )
+            self.assertEqual(res_extra_fake["status"], "pending_worktree_cleanup")
+            self.assertFalse(res_extra_fake["publish_ready_for_closure"])
+            self.assertEqual(
+                res_extra_fake["worktree_cleanup_reconciliation"]["unverified_historical_removals"],
+                ["/workspace/caller-fabricated-removal"],
+            )
 
 
 if __name__ == "__main__":
