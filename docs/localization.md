@@ -557,16 +557,25 @@ catalogs while preserving their source IDs and translations.
    talk allocation. Controls, page boundaries, and face-segment boundaries do
    not contribute visible width and reset the measured line as the runtime
    does.
-4. `texts/locales/mapping/text_width_contexts.json` is the typed, canonical
-   mapping from all 3,414 message IDs to the narrowest source-visible
-   scene/usage context. Event dialogue is discovered from `TEXTSHOW`,
-   `WM_TEXT`, and `EvtTextShow2`; ending details and fixed labels retain their
-   stricter existing metric validators; all remaining messages use the
-   documented 30-tile system-`Text` default. No entry is silently exempted.
+4. `texts/locales/mapping/text_width_contexts.json` (schema v2) is the typed,
+   canonical mapping from every active message ID to the **union** of its
+   selected renderer requirements (`box_dialogue_192`, `cg_dialogue_160`,
+   `talk_dialogue_240`, `system_default_240`, `fixed_width_label`,
+   `ending_layout`, `subtitle_help_scroll`). Event dialogue modes (including
+   box-dialogue inherited-font system premeasurement, CG dialogue, and talk
+   dialogue across `TEXTSHOW`, `WM_TEXT`, `EvtTextShow2`, `Text_BG`, and
+   `SetBackground`) are observed from the compiled `EventScr` inputs; narrow
+   labels (`40`/`56`/`64`px) and descriptions combine inherited and replaced
+   tables so overriding one `SchemaInputs` table never drops inherited tables.
+   English and every enabled EU/CJK locale are qualified regardless of catalog
+   cardinality, with only exact verbatim SHA-256 vanilla baseline digests
+   exempted and post-wrap payloads re-validated against final storage bounds.
    `python3 -m scripts.localization.game_catalog check-width` resolves the
-   final payloads, measures every visible line with the **matching runtime
+   final payloads, measures every visible line with the **matching compiled
    system or talk VWF advances**, and fails on a missing glyph, unbreakable
-   span, or overrun. It is part of `make game-localization-test` and
+   span, or overrun; `python3 -m scripts.fonttools.cjk check` also enforces
+   consistency between JA/ZH System and Talk atlases and dependent metrics/
+   mapping reports. Both are part of `make game-localization-test` and
    `game-localization-check`.
 
 ### Deterministic CJK line breaking and runtime guard

@@ -1554,7 +1554,14 @@ void GoalDisplay_Init(struct PlayerInterfaceProc * proc)
     proc->windowQuadrant = -1;
 
     InitText(&proc->texts[0], 8);
+#ifdef MODERN
+    /* gTSA_GoalBox_TwoLines spans a 9-tile (72px) interior (cols 21..29); 9 tiles
+     * gives the x=42 turn label 30px so official EU strings ("Runden", "Turno")
+     * fit without overflowing Text VRAM or clipping in PutText. */
+    InitText(&proc->texts[1], 9);
+#else
     InitText(&proc->texts[1], 8);
+#endif
 
     StartGreenText(proc);
 

@@ -2429,7 +2429,7 @@
     "protected_artifacts": [
       {
         "path": "texts/locales/mapping/fe8u_target_map.json",
-        "sha256": "0ec770175b42fc5f5babe2bd1af7a27597f5e0f1dc75d0a2d3ff18f32c821313"
+        "sha256": "bab96d1a2411754c18f2bbf1a0688369936b52fa7f0d5866f941b6ec8ec9f636"
       },
       {
         "path": "texts/locales/mapping/fe8u_structural_evidence.json",

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,7 +19,7 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 import threading
-from typing import Any, Mapping, Sequence, TypedDict
+from typing import Any, Iterable, Mapping, Sequence, TypedDict
 
 from .constants import OUTPUT_SOURCE_NAME
 from .control_streams import (
@@ -48,11 +52,956 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 44
+@dataclass(frozen=True, order=True)
+class DynamicTileAlloc:
+    """Preserved runtime InitText/InitTextDb dynamic tile-count expression."""
+
+    kind: str
+    terms: tuple[str, ...] = ()
+    const_px: int = 0
+    cursor_px: int = 0
+    extra_tiles: int = 0
+    prior_terms: tuple[str, ...] = ()
+    center_slack_px: int = 0
+
+
+@dataclass(frozen=True)
+class RendererConstraint:
+    """Compiled Text consumer constraint preserving rendering mode and allocation together."""
+
+    style: str
+    max_pixels: int | None
+    max_lines: int | None = 1
+    strlen_sized: bool = False
+    bytewise_ascii: bool = False
+    dynamic_allocs: tuple[DynamicTileAlloc, ...] = ()
+    sources: tuple[str, ...] = ()
+
+
+OBSERVATION_SCHEMA_VERSION = 71
+# Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
+_TEXT_CURSOR_MAX = 255
+
+
+def _remaining_text_pixels(alloc_px: int, cursor_x: int) -> int:
+    """Bound remaining drawable pixels by both allocation capacity and native u8 Text.x (0..255)."""
+    if cursor_x < 0 or cursor_x > _TEXT_CURSOR_MAX:
+        return -1
+    return min(alloc_px - cursor_x, _TEXT_CURSOR_MAX - cursor_x)
+
+
+def _remaining_centered_pixels(alloc_px: int, c_base: int, c_w: int) -> int:
+    """Bound centered draw `c_base + (c_w - len) // 2` by allocation and native u8 Text.x (0..255)."""
+    if c_base < 0 or c_w < 0 or c_base + c_w > alloc_px:
+        return -1
+    # Final cursor is c_base + (c_w + len) // 2 <= 255 iff len <= 2 * (255 - c_base) + 1 - c_w.
+    cursor_rem = 2 * (_TEXT_CURSOR_MAX - c_base) + 1 - c_w
+    if cursor_rem < 0:
+        return -1
+    return min(alloc_px - c_base, c_w, cursor_rem)
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
+_SLOT_C_TAG = "__slot_c__"
+_SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
 _SYM_SLOT_TAG = "__sym_slot__"
+# CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
+# on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
+# Fixed widths (CG_TEXT_FLAG_0 no-bubble) cannot exceed the 30-tile (240px) GBA viewport
+# / 32-tile InitSpriteText u8 Text.x buffer capacity.
+_CG_AUTO_MAX_PIXELS = 224
+_CG_FIXED_MAX_TILES = 30
+# Direct System-font callers whose backing Text allocation is narrower than 30 tiles:
+# - PutSioText draws into gSioTexts[text_idx] (24 tiles = 192px, src/sio_main2.c:105-106)
+# - SetPrepScreenMenuItem draws arg3 label into InitText(..., 7) (7 tiles = 56px, src/prep_menuproc.c:599)
+# - ParsePrepMenuDescTexts / StartPrepMenuDesc draw into 5 x 14-tile gPrepMainMenuTexts[5..9] (112px x 5 rows, src/prep_atmenu.c:156-157)
+# - SaveMenuDrawSubSelBoxExt draws msgId at x=0 before Cancel at x=44 inside 10-tile (80px) gSaveMenuSubBoxText (src/savedraw.c:977-997)
+_DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
+    "PutSioText": 192,
+    "SetPrepScreenMenuItem": 56,
+    "ParsePrepMenuDescTexts": 112,
+    "StartPrepMenuDesc": 112,
+    "SaveMenuDrawSubSelBoxExt": 44,
+}
+_DIRECT_SYSTEM_MAX_LINES: Mapping[str, int] = {
+    "ParsePrepMenuDescTexts": 5,
+    "StartPrepMenuDesc": 5,
+}
+# Enclosing Text_DrawString(GetStringFromIndex(...)) inside specific callers with known narrower budgets:
+# - SaveMenuDrawSubSelBoxExt draws Cancel at x=0x2C (44) inside 80px gSaveMenuSubBoxText -> 36px remaining.
+_CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
+    "SaveMenuDrawSubSelBoxExt": 36,
+}
+_MEMBER_INDIRECT_CALL_RE = re.compile(
+    r"(?:->|\.)(?!(?:drawGlyph|get_draw_dest)\s*\()[A-Za-z_]\w*\s*\("
+)
+_UNKNOWN_TREE_CALL_RE = re.compile(r">>>\s*\(")
+_PARENS_DEREF_CALL_RE = re.compile(r"\(\s*\*[^()]+\)\s*\(")
+_DECL_BEFORE_FNPTR_RE = re.compile(
+    r"^\s*(?:(?:typedef|static|extern|const|volatile|register|auto|restrict|struct|union|enum|unsigned|signed|short|long)\s+)*"
+    r"[A-Za-z_]\w*(?:\s*\*)*\s*$"
+)
+_CAST_TYPE_BEFORE_FNPTR_RE = re.compile(
+    r"^(?:(?:const|volatile|restrict|struct|union|enum|unsigned|signed|short|long)\s+)*"
+    r"[A-Za-z_]\w*(?:\s*\*)*$"
+)
+_STMT_KW_BEFORE_FNPTR_RE = re.compile(
+    r"\b(?:return|if|else|while|for|switch|case|do|goto)\s*$"
+)
+_NULL_PTR_TOKENS: frozenset[str] = frozenset((
+    "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL", "NULL", "nullptr",
+))
+# GBA BIOS/handwritten assembly/VRAM blit/libc primitives proven never to touch gEventSlots
+# (consulted ONLY when the symbol has no selected C definition in the compiled program).
+_SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
+    "SetEventSlotC",
+    "Decompress", "DrawGlyphRam",
+    "CpuSet", "CpuFastSet", "LZ77UnCompWram", "LZ77UnCompVram", "HuffUnComp",
+    "RLUnCompWram", "RLUnCompVram", "SoftReset", "RegisterRamReset", "VBlankIntrWait",
+    "Div", "DivArm", "DivRem", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
+    "BitUnPack", "SoundBiasReset", "SoundBiasSet",
+    "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
+    "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
+    # Handwritten asm/arm.s routines copied into IRAM by StoreRoutinesToIRAM (verified
+    # free of gEventSlots/gEventSlotQueue accesses; still overridden if defined in C).
+    "DrawGlyph", "DecodeString", "PutOamHi", "PutOamLo", "MapFloodCoreStep", "MapFloodCore",
+    "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
+    "TrackStop",
+    "memset", "memcpy", "__builtin_memcpy", "memmove", "memcmp",
+    "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
+    "__aeabi_idiv", "__aeabi_uidiv", "__aeabi_idivmod", "__aeabi_uidivmod",
+    "__aeabi_memcpy", "__aeabi_memset", "__aeabi_memclr",
+    "__aeabi_memcpy4", "__aeabi_memset4", "__aeabi_memclr4",
+))
+
+
+def _match_close_paren(text: str, open_pos: int) -> int:
+    """Return index of matching `)` for `text[open_pos] == '('`, or -1 if unbalanced."""
+    if open_pos < 0 or open_pos >= len(text) or text[open_pos] != "(":
+        return -1
+    depth = 0
+    for i in range(open_pos, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _has_unproven_indirect_call(masked_block: str) -> bool:
+    """Return True iff `masked_block` contains a syntax-level indirect call (member fnptr,
+    GCC `<<< Unknown tree ... >>> (...)`, or `(*expr)(...)`), ignoring GCC `-fdump-tree-original`
+    function-pointer variable/typedef declarations and type casts.
+    """
+    if _MEMBER_INDIRECT_CALL_RE.search(masked_block) or _UNKNOWN_TREE_CALL_RE.search(masked_block):
+        return True
+    for m in _PARENS_DEREF_CALL_RE.finditer(masked_block):
+        param_close = _match_close_paren(masked_block, m.end() - 1)
+        if param_close < 0:
+            return True
+        line_start = masked_block.rfind("\n", 0, m.start()) + 1
+        before = masked_block[line_start : m.start()]
+        if before.lstrip().startswith(";;"):
+            continue
+        after = masked_block[param_close + 1 :].lstrip()
+        # Function-pointer variable / typedef declaration: `<ret_type> (*Tag) (params) ident...`
+        if (
+            after
+            and (after[0].isalpha() or after[0] == "_")
+            and not _STMT_KW_BEFORE_FNPTR_RE.search(before)
+            and _DECL_BEFORE_FNPTR_RE.match(before)
+        ):
+            continue
+        # Function-pointer type cast: `(<ret_type> (*Tag) (params)) expr`
+        if after.startswith(")"):
+            depth = 0
+            open_cast = -1
+            for idx in range(len(before) - 1, -1, -1):
+                ch = before[idx]
+                if ch == ")":
+                    depth += 1
+                elif ch == "(":
+                    if depth == 0:
+                        open_cast = idx
+                        break
+                    depth -= 1
+            if open_cast >= 0:
+                cast_ret = before[open_cast + 1 :].strip()
+                if cast_ret and _CAST_TYPE_BEFORE_FNPTR_RE.match(cast_ret):
+                    continue
+        return True
+    return False
+
+
+def _strip_fnptr_casts(expr: str) -> str:
+    """Strip outer parens and C type/function-pointer casts from a `-fdump-tree-original` expr."""
+    s = expr.strip()
+    while s:
+        if s.startswith("("):
+            close = _match_close_paren(s, 0)
+            if close < 0:
+                break
+            inner = s[1:close].strip()
+            rest = s[close + 1 :].strip()
+            if not rest:
+                s = inner
+                continue
+            # Leading cast `(<type>) <rest>` (including function-pointer cast `(void (*<T>) (...))`).
+            is_cast = (
+                "(*" in inner
+                or "( *" in inner
+                or bool(_CAST_TYPE_BEFORE_FNPTR_RE.match(inner))
+            )
+            if is_cast:
+                s = rest
+                continue
+        break
+    return s
+
+
+def _parse_c_int_macro_value(raw: str) -> int | None:
+    s = raw.strip()
+    while s.startswith("(") and s.endswith(")") and _match_close_paren(s, 0) == len(s) - 1:
+        s = s[1:-1].strip()
+    s = re.sub(r"[uUlL]+$", "", s)
+    if not s:
+        return None
+    try:
+        return int(s, 0)
+    except ValueError:
+        return None
+
+
+def _compiler_argv_enables_localized_font(argv: Sequence[str]) -> bool:
+    """Mirror `include/localized_font.h:8` from a compile unit's `-D`/`-U` flags.
+
+    Used ONLY as a fallback when no selected unit compiles `InitSpriteTextFont` itself
+    (e.g. focused single-file unit tests without `src/fontgrp.c`).
+    """
+    loc_font: bool | None = None
+    modern = False
+    locale_mask = 0
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = str(argv[i])
+        i += 1
+        if arg == "-D" and i < n:
+            spec = str(argv[i])
+            i += 1
+            is_undef = False
+        elif arg.startswith("-D"):
+            spec = arg[2:]
+            is_undef = False
+        elif arg == "-U" and i < n:
+            spec = str(argv[i])
+            i += 1
+            is_undef = True
+        elif arg.startswith("-U"):
+            spec = arg[2:]
+            is_undef = True
+        else:
+            continue
+        if is_undef:
+            name = spec.strip()
+            if name == "FE8_LOCALIZED_FONT_ENABLED":
+                loc_font = None
+            elif name == "MODERN":
+                modern = False
+            elif name == "FE8_EXPANSION_ENABLED_LOCALE_MASK":
+                locale_mask = 0
+            continue
+        if "=" in spec:
+            name, val = spec.split("=", 1)
+            name = name.strip()
+            parsed = _parse_c_int_macro_value(val)
+        else:
+            name = spec.strip()
+            parsed = 1
+        if name == "FE8_LOCALIZED_FONT_ENABLED":
+            loc_font = bool(parsed) if parsed is not None else True
+        elif name == "MODERN":
+            modern = True if parsed is None else bool(parsed)
+        elif name == "FE8_EXPANSION_ENABLED_LOCALE_MASK" and parsed is not None:
+            locale_mask = parsed
+    if loc_font is not None:
+        return loc_font
+    return bool(modern and (locale_mask & 0x7E) != 0)
+
+
+_MEMCPY_SLOT_READ_RE = re.compile(
+    r"^(?:__builtin_)?memcpy\s*\(\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)(?:\s*\+\s*(?:\([^()]+\)\s*)*(0[xX][0-9A-Fa-f]+|\d+))?\s*,\s*4\s*\)$"
+)
+_MEMCPY_SLOT_WRITE_RE = re.compile(
+    r"^(?:__builtin_)?memcpy\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)(?:\s*\+\s*(?:\([^()]+\)\s*)*(0[xX][0-9A-Fa-f]+|\d+))?\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*,\s*4\s*\)$"
+)
+_IRAM_REGION_OFFSET_RE = re.compile(
+    r"^&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?"
+    r"\(\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*-\s*(?:\([^()]+\)\s*)*&\s*([A-Za-z_]\w*)\s*\)$"
+)
+_IRAM_VAR_OFFSET_RE = re.compile(
+    r"^&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?([A-Za-z_]\w*)$"
+)
+_IRAM_REGION_COPY_RE = re.compile(
+    r"^(?:CpuSet|CpuFastSet)\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,"
+)
+_IRAM_OFFSET_COPY_RE = re.compile(
+    r"^(?:CpuSet|CpuFastSet)\s*\(\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*,\s*"
+    r"(?:\([^()]+\)\s*)*&?\s*([A-Za-z_]\w*)\s*\+\s*(?:\(\s*sizetype\s*\)\s*)?([A-Za-z_]\w*)\s*,"
+)
+
+
+def _extract_local_fnptr_decls(
+    masked_block: str,
+) -> tuple[dict[str, str], dict[str, list[str]], set[str], set[int]]:
+    """Parse local function-pointer variable and `static` LUT declarations in `-fdump-tree-original`.
+
+    Returns `(static_arrays, scalar_inits, ambiguous_vars, decl_line_starts)` where:
+    - `static_arrays[name]` = brace initializer text `{ ... }` for `static ... (*...) name[...] = { ... };`
+    - `scalar_inits[name]` = deduplicated list of initializer RHS strings (empty list if uninitialized)
+    - `ambiguous_vars` = local fnptr names that are non-static arrays or redeclared incompatibly
+    - `decl_line_starts` = character offsets of parsed declaration lines
+    """
+    static_arrays: dict[str, str] = {}
+    scalar_inits: dict[str, list[str]] = {}
+    ambiguous: set[str] = set()
+    decl_line_starts: set[int] = set()
+    off = 0
+    for raw_line in masked_block.splitlines(keepends=True):
+        line_start = off
+        off += len(raw_line)
+        line = raw_line.rstrip("\r\n")
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith((";;", "# ", "typedef ")):
+            continue
+        star_idx = line.find("(*")
+        if star_idx < 0:
+            continue
+        before = line[:star_idx]
+        if _STMT_KW_BEFORE_FNPTR_RE.search(before) or not _DECL_BEFORE_FNPTR_RE.match(before):
+            continue
+        tag_close = _match_close_paren(line, star_idx)
+        if tag_close < 0:
+            continue
+        p_open = tag_close + 1
+        while p_open < len(line) and line[p_open].isspace():
+            p_open += 1
+        if p_open >= len(line) or line[p_open] != "(":
+            continue
+        p_close = _match_close_paren(line, p_open)
+        if p_close < 0:
+            continue
+        tail = line[p_close + 1 :].lstrip()
+        m_name = re.match(r"^(?:const\s+|volatile\s+)*([A-Za-z_]\w*)(.*)$", tail)
+        if not m_name:
+            continue
+        vname, rest = m_name.group(1), m_name.group(2).strip()
+        if vname in _C_KEYWORDS:
+            continue
+        decl_line_starts.add(line_start)
+        is_static = bool(re.match(r"^\s*static\b", line))
+        m_arr = re.match(r"^\[\s*\d*\s*\]\s*=\s*\{([^;{}]*)\}\s*;$", rest)
+        if m_arr:
+            if not is_static:
+                ambiguous.add(vname)
+                continue
+            init_body = m_arr.group(1).strip()
+            prev = static_arrays.get(vname)
+            if prev is not None and prev != init_body:
+                ambiguous.add(vname)
+            else:
+                static_arrays[vname] = init_body
+            continue
+        if rest.startswith("["):
+            ambiguous.add(vname)
+            continue
+        if rest == ";":
+            scalar_inits.setdefault(vname, [])
+            continue
+        m_init = re.match(r"^=\s*(.+);\s*$", rest)
+        if m_init:
+            rhs = m_init.group(1).strip()
+            bucket = scalar_inits.setdefault(vname, [])
+            if rhs not in bucket:
+                bucket.append(rhs)
+        else:
+            ambiguous.add(vname)
+    return static_arrays, scalar_inits, ambiguous, decl_line_starts
+
+
+def _resolve_static_fnptr_array(
+    vname: str,
+    init_body: str,
+    masked_block: str,
+    decl_line_starts: set[int],
+    local_var_names: set[str],
+) -> list[str] | None:
+    """Resolve a read-only local `static` function-pointer LUT to its exact target symbols."""
+    elems = [e.strip() for e in init_body.split(",") if e.strip()]
+    if not elems:
+        return None
+    targets: list[str] = []
+    for elem in elems:
+        cleaned = _strip_fnptr_casts(elem)
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if not m_sym:
+            return None
+        sym = m_sym.group(1)
+        if sym in _C_KEYWORDS or sym in local_var_names:
+            return None
+        if sym not in targets:
+            targets.append(sym)
+    # Verify `vname` is never mutated or address-escaped outside its declaration line(s).
+    pat = re.compile(rf"(?<![.\w>])\b{re.escape(vname)}\b")
+    for m in pat.finditer(masked_block):
+        ls = masked_block.rfind("\n", 0, m.start()) + 1
+        if ls in decl_line_starts or masked_block[ls : m.start()].lstrip().startswith((";;", "# ")):
+            continue
+        pre = masked_block[ls : m.start()].rstrip()
+        if pre.endswith(("&", "++", "--")):
+            return None
+        after = masked_block[m.end() :].lstrip()
+        if after.startswith("("):
+            continue
+        if after.startswith("["):
+            # Allow `vname[idx](...)` only when directly called and never mutated.
+            depth = 0
+            cpos = -1
+            for k in range(m.end(), len(masked_block)):
+                if masked_block[k] == "[":
+                    depth += 1
+                elif masked_block[k] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        cpos = k
+                        break
+            if cpos >= 0 and masked_block[cpos + 1 :].lstrip().startswith("("):
+                continue
+        return None
+    return targets
+
+
+def _resolve_local_fnptr_var(
+    vname: str,
+    init_rhss: Sequence[str],
+    masked_block: str,
+    decl_line_starts: set[int],
+    local_var_names: set[str],
+) -> tuple[list[str], list[list[Any]]] | None:
+    """Resolve all value sources for a local scalar function-pointer variable.
+
+    Returns `(direct_target_syms, dynamic_refs)` or `None` if any write/escape is unproven.
+    """
+    rhss: list[str] = list(init_rhss)
+    direct_syms: list[str] = []
+    dyn_refs: list[list[Any]] = []
+    saw_null = False
+    v_esc = re.escape(vname)
+    # Scan lines outside declarations for standalone assignments, compound mutations, and `&vname`.
+    off = 0
+    for raw_line in masked_block.splitlines(keepends=True):
+        ls = off
+        off += len(raw_line)
+        if ls in decl_line_starts:
+            continue
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith((";;", "# ")):
+            continue
+        if vname not in stripped:
+            continue
+        if re.search(
+            rf"(?:(?<![.\w>])\b{v_esc}\b\s*(?:[+\-*/%&|^]=|<<=|>>=|\+\+|--)|(?:\+\+|--)\s*\b{v_esc}\b)",
+            stripped,
+        ):
+            return None
+        # Require any assignment to `vname` to be a clean top-level `vname = rhs;` statement
+        # (reject nested assignments like `if ((vname = Evil) != 0B)` fail-closed).
+        if re.search(rf"(?<![=!<>.\w>])\b{v_esc}\s*=(?!=)", stripped):
+            m_top = re.fullmatch(rf"{v_esc}\s*=(?!=)\s*([^;]+);", stripped)
+            if not m_top:
+                return None
+            rhs_val = m_top.group(1).strip()
+            if rhs_val not in rhss:
+                rhss.append(rhs_val)
+        # Verify every `&vname` is strictly a standalone 4-byte memcpy read from `&Buf + ConstOff`.
+        if re.search(rf"&\s*(?:\(\s*)*\b{v_esc}\b", stripped):
+            if stripped.count(";") > 1:
+                return None
+            stmt = stripped.rstrip(";").strip()
+            mm = _MEMCPY_SLOT_READ_RE.match(stmt)
+            if mm is None or mm.group(1) != vname:
+                return None
+            buf_sym = mm.group(2)
+            off_val = int(mm.group(3), 0) if mm.group(3) else 0
+            if buf_sym in _C_KEYWORDS or buf_sym in local_var_names:
+                return None
+            ref = ["buf_slot", buf_sym, off_val]
+            if ref not in dyn_refs:
+                dyn_refs.append(ref)
+    for rhs in rhss:
+        cleaned = _strip_fnptr_casts(rhs)
+        if cleaned in _NULL_PTR_TOKENS:
+            saw_null = True
+            continue
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if m_sym:
+            sym = m_sym.group(1)
+            if sym in _C_KEYWORDS or sym in local_var_names:
+                return None
+            if sym not in direct_syms:
+                direct_syms.append(sym)
+            continue
+        m_call = re.match(r"^([A-Za-z_]\w*)\s*\(", cleaned)
+        if m_call and _match_close_paren(cleaned, m_call.end() - 1) == len(cleaned) - 1:
+            callee = m_call.group(1)
+            if callee in _C_KEYWORDS or callee in local_var_names:
+                return None
+            ref = ["ret_of", callee]
+            if ref not in dyn_refs:
+                dyn_refs.append(ref)
+            continue
+        return None
+    if not direct_syms and not dyn_refs and not saw_null:
+        return None
+    return direct_syms, dyn_refs
+
+
+def _analyze_unit_iram_and_global_fnptrs(
+    func_blocks_parsed: Sequence[tuple[str, str, set[str]]],
+    tu_defined_functions: frozenset[str],
+    local_def_fns: frozenset[str],
+    per_fn_local_fnptr_res: Mapping[str, Mapping[str, tuple[list[str], list[list[Any]]]]],
+    per_fn_fnptr_call_refs: Mapping[str, Sequence[Sequence[Any]]],
+    global_scalar_writes_by_fn: Sequence[tuple[str, str, str]],
+    global_scalar_mutated_or_escaped: set[str],
+    all_function_callees: set[str],
+) -> tuple[
+    dict[str, list[list[Any]]],
+    dict[str, list[list[Any]]],
+    dict[str, list[str]],
+    dict[str, list[list[Any]]],
+]:
+    """Compute unit-level function-pointer return targets, global fnptr writes, and IRAM buffer proofs.
+
+    Returns `(fnptr_return_targets, global_fnptr_writes, iram_clean_buffer_writers, iram_slot_targets)`
+    where `iram_clean_buffer_writers[buf]` lists static slot-writer helpers that must remain
+    non-address-taken in ELF for `buf` to qualify as clean.
+    """
+    fn_block_map: dict[str, tuple[str, set[str]]] = {
+        fn: (mb, lvars) for fn, mb, lvars in func_blocks_parsed
+    }
+    ret_of_targets_needed: set[str] = {
+        str(ref[1])
+        for refs in per_fn_fnptr_call_refs.values()
+        for ref in refs
+        if ref and ref[0] == "ret_of" and len(ref) >= 2
+    }
+
+    # 1. Function-pointer return targets (`ReadBoundedDecodeRamSlot`, etc.).
+    fnptr_return_targets: dict[str, list[list[Any]]] = {}
+    for fn, mb, lvars in func_blocks_parsed:
+        local_res = per_fn_local_fnptr_res.get(fn, {})
+        if not local_res and fn not in ret_of_targets_needed:
+            # Also capture simple `return FuncSym;` helpers returning a TU-defined function.
+            if not any(
+                _strip_fnptr_casts(m.group(1)).lstrip("&").strip() in tu_defined_functions
+                for m in re.finditer(r"\breturn\b([^;]*);", mb)
+            ):
+                continue
+        ret_exprs = [
+            m.group(1).strip()
+            for m in re.finditer(r"\breturn\b([^;]*);", mb)
+            if not mb[mb.rfind("\n", 0, m.start()) + 1 : m.start()].lstrip().startswith((";;", "# "))
+        ]
+        if not ret_exprs:
+            continue
+        out_refs: list[list[Any]] = []
+        valid = True
+        saw_null_ret = False
+        for rexpr in ret_exprs:
+            if not rexpr:
+                valid = False
+                break
+            cleaned = _strip_fnptr_casts(rexpr)
+            if cleaned in _NULL_PTR_TOKENS:
+                saw_null_ret = True
+                continue
+            if cleaned in local_res:
+                d_syms, d_refs = local_res[cleaned]
+                for s in d_syms:
+                    item = ["sym", s]
+                    if item not in out_refs:
+                        out_refs.append(item)
+                for r in d_refs:
+                    if r not in out_refs:
+                        out_refs.append(list(r))
+                continue
+            m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+            if m_sym:
+                sym = m_sym.group(1)
+                if sym in _C_KEYWORDS or sym in lvars:
+                    valid = False
+                    break
+                item = ["sym", sym]
+                if item not in out_refs:
+                    out_refs.append(item)
+                continue
+            m_call = re.match(r"^([A-Za-z_]\w*)\s*\(", cleaned)
+            if m_call and _match_close_paren(cleaned, m_call.end() - 1) == len(cleaned) - 1:
+                callee = m_call.group(1)
+                if callee in _C_KEYWORDS or callee in lvars:
+                    valid = False
+                    break
+                item = ["ret_of", callee]
+                if item not in out_refs:
+                    out_refs.append(item)
+                continue
+            valid = False
+            break
+        if valid and (out_refs or saw_null_ret):
+            fnptr_return_targets[fn] = out_refs
+
+    # 2. Per-function IRAM region copies (`CpuSet(&RegionStart, &Buf, ...)`).
+    fn_region_copies: dict[str, set[tuple[str, str]]] = {}
+    for fn, mb, lvars in func_blocks_parsed:
+        for raw_line in mb.splitlines():
+            stmt = raw_line.strip().rstrip(";").strip()
+            if not stmt or stmt.startswith((";;", "# ")):
+                continue
+            mc = _IRAM_REGION_COPY_RE.match(stmt)
+            if mc:
+                src_s, dst_b = mc.group(1), mc.group(2)
+                if src_s not in lvars and dst_b not in lvars:
+                    fn_region_copies.setdefault(fn, set()).add((dst_b, src_s))
+
+    # 3. Proven global function-pointer writes (`gUnk_67 = ...`, `DecodeStringRAMFunc = ...`, etc.).
+    cand_global_writes: dict[str, list[list[Any]]] = {}
+    unproven_global_writes: set[str] = set(global_scalar_mutated_or_escaped)
+    for caller_fn, gname, rhs in global_scalar_writes_by_fn:
+        if gname in unproven_global_writes:
+            continue
+        _mb, lvars = fn_block_map.get(caller_fn, ("", set()))
+        cleaned = _strip_fnptr_casts(rhs)
+        if cleaned in _NULL_PTR_TOKENS:
+            cand_global_writes.setdefault(gname, [])
+            continue
+        m_iram = _IRAM_REGION_OFFSET_RE.match(cleaned)
+        if m_iram:
+            buf_s, target_s, region_s = m_iram.group(1), m_iram.group(2), m_iram.group(3)
+            if (
+                buf_s not in lvars
+                and target_s not in lvars
+                and region_s not in lvars
+                and buf_s not in _C_KEYWORDS
+                and target_s not in _C_KEYWORDS
+                and region_s not in _C_KEYWORDS
+                and (buf_s, region_s) in fn_region_copies.get(caller_fn, ())
+                and (region_s == target_s or region_s == "ARMCodeToCopy_Start")
+            ):
+                item = ["iram_sym", buf_s, target_s]
+                bucket = cand_global_writes.setdefault(gname, [])
+                if item not in bucket:
+                    bucket.append(item)
+                continue
+            unproven_global_writes.add(gname)
+            continue
+        m_sym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", cleaned)
+        if m_sym:
+            sym = m_sym.group(1)
+            if sym not in _C_KEYWORDS and sym not in lvars and (
+                sym in tu_defined_functions
+                or "(*" in rhs
+                or gname in all_function_callees
+                or gname in cand_global_writes
+            ):
+                item = ["sym", sym]
+                bucket = cand_global_writes.setdefault(gname, [])
+                if item not in bucket:
+                    bucket.append(item)
+                continue
+        unproven_global_writes.add(gname)
+
+    global_fnptr_writes: dict[str, list[list[Any]]] = {
+        gname: entries
+        for gname, entries in cand_global_writes.items()
+        if gname not in unproven_global_writes and entries
+    }
+
+    # 4. IRAM code buffer cleanliness & slot targets (`gUnk_68`, slot 2556 -> `DecodeStringBoundedCore`).
+    candidate_buffers: set[str] = set()
+    for refs in (*per_fn_fnptr_call_refs.values(), *fnptr_return_targets.values()):
+        for r in refs:
+            if r and r[0] == "buf_slot" and len(r) >= 3:
+                candidate_buffers.add(str(r[1]))
+    for entries in global_fnptr_writes.values():
+        for e in entries:
+            if e and e[0] == "iram_sym" and len(e) >= 3:
+                candidate_buffers.add(str(e[1]))
+
+    iram_clean_buffer_writers: dict[str, list[str]] = {}
+    iram_slot_targets: dict[str, list[list[Any]]] = {}
+    for buf in sorted(candidate_buffers):
+        buf_pat = re.compile(rf"(?<![.\w>])\b{re.escape(buf)}\b")
+        # Identify private static slot-writer helpers `W(fn)` for `buf`.
+        slot_writers: dict[str, tuple[int, str]] = {}
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn not in local_def_fns or not buf_pat.search(mb):
+                continue
+            stmts = [
+                ln.strip().rstrip(";").strip()
+                for ln in mb.splitlines()[1:]
+                if ln.strip()
+                and not ln.lstrip().startswith((";;", "# ", "{", "}"))
+            ]
+            if len(stmts) == 1:
+                mw = _MEMCPY_SLOT_WRITE_RE.match(stmts[0])
+                if mw and mw.group(1) == buf and mw.group(3) in lvars:
+                    off_v = int(mw.group(2), 0) if mw.group(2) else 0
+                    slot_writers[fn] = (off_v, mw.group(3))
+
+        buf_clean = True
+        copied_at_var: dict[tuple[str, str], set[str]] = {}
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn in slot_writers or not buf_pat.search(mb):
+                continue
+            for raw_line in mb.splitlines():
+                stmt = raw_line.strip().rstrip(";").strip()
+                if not stmt or stmt.startswith((";;", "# ", "{", "}")):
+                    continue
+                moc = _IRAM_OFFSET_COPY_RE.match(stmt)
+                if moc and moc.group(2) == buf:
+                    src_fn, off_var = moc.group(1), moc.group(3)
+                    if src_fn not in _C_KEYWORDS and src_fn not in lvars and off_var in lvars:
+                        copied_at_var.setdefault((fn, off_var), set()).add(src_fn)
+
+        for fn, mb, lvars in func_blocks_parsed:
+            if fn in slot_writers:
+                continue
+            if buf_pat.search(mb):
+                for raw_line in mb.splitlines():
+                    stmt = raw_line.strip().rstrip(";").strip()
+                    if not stmt or stmt.startswith((";;", "# ", "{", "}")) or not buf_pat.search(stmt):
+                        continue
+                    mr = _MEMCPY_SLOT_READ_RE.match(stmt)
+                    if mr and mr.group(2) == buf and mr.group(1) in lvars:
+                        continue
+                    mrc = _IRAM_REGION_COPY_RE.match(stmt)
+                    if mrc and mrc.group(2) == buf and mrc.group(1) == "ARMCodeToCopy_Start":
+                        continue
+                    moc = _IRAM_OFFSET_COPY_RE.match(stmt)
+                    if moc and moc.group(2) == buf and moc.group(1) not in lvars and moc.group(3) in lvars:
+                        continue
+                    # Direct assignment to a verified global fnptr `G = ... &buf + ...`.
+                    m_ga = re.match(r"^([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$", stmt)
+                    if m_ga and m_ga.group(1) in global_fnptr_writes and m_ga.group(1) not in lvars:
+                        continue
+                    # Call to a verified slot-writer helper `W(arg)`.
+                    m_wc = re.match(r"^([A-Za-z_]\w*)\s*\((.*)\)$", stmt)
+                    if m_wc and m_wc.group(1) in slot_writers:
+                        continue
+                    buf_clean = False
+                    break
+            if not buf_clean:
+                break
+            # Inspect EVERY call to any slot_writer helper (including `W(0B)` or `W(EvilFn)`).
+            for w_fn, (w_off, _w_param) in slot_writers.items():
+                for wm in re.finditer(rf"(?<![.\w>])\b{re.escape(w_fn)}\s*\(", mb):
+                    ls = mb.rfind("\n", 0, wm.start()) + 1
+                    if mb[ls : wm.start()].lstrip().startswith((";;", "# ")):
+                        continue
+                    w_close = _match_close_paren(mb, wm.end() - 1)
+                    if w_close < 0:
+                        buf_clean = False
+                        break
+                    arg_txt = _strip_fnptr_casts(mb[wm.end() : w_close])
+                    slot_key = f"{buf}:{w_off}"
+                    if arg_txt in _NULL_PTR_TOKENS:
+                        continue
+                    m_vo = _IRAM_VAR_OFFSET_RE.match(arg_txt)
+                    if m_vo and m_vo.group(1) == buf:
+                        off_var = m_vo.group(2)
+                        copied_srcs = copied_at_var.get((fn, off_var))
+                        if not copied_srcs:
+                            buf_clean = False
+                            break
+                        bucket = iram_slot_targets.setdefault(slot_key, [])
+                        for src_fn in sorted(copied_srcs):
+                            item = ["sym", src_fn]
+                            if item not in bucket:
+                                bucket.append(item)
+                        continue
+                    m_psym = re.fullmatch(r"&?\s*([A-Za-z_]\w*)", arg_txt)
+                    if m_psym and m_psym.group(1) not in _C_KEYWORDS and m_psym.group(1) not in lvars:
+                        bucket = iram_slot_targets.setdefault(slot_key, [])
+                        item = ["sym", m_psym.group(1)]
+                        if item not in bucket:
+                            bucket.append(item)
+                        continue
+                    buf_clean = False
+                    break
+                if not buf_clean:
+                    break
+            if not buf_clean:
+                break
+        if buf_clean:
+            iram_clean_buffer_writers[buf] = sorted(slot_writers)
+
+    return fnptr_return_targets, global_fnptr_writes, iram_clean_buffer_writers, iram_slot_targets
+
+
+_QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b")
+_EVENT_SLOTS_REF_RE = re.compile(
+    r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
+)
+_BRANCH_OR_EXIT_RE = re.compile(
+    r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?|&&|\|\|"
+)
+_DWARF_PLUS_UCONST_RE = re.compile(r"DW_OP_plus_uconst:\s*(\d+)")
+_SIGNED_DEC_INT_RE = re.compile(r"-?\d+")
+_UNARY_ADDR_OF_IDENT_RE = re.compile(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b")
+_NESTED_SCALAR_ASSIGN_RE = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)")
+_STMT_ASSIGN_RE = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+_SIZEOF_CALL_RE = re.compile(r"\bsizeof\s*\([^()]*\)")
+_PLAIN_IDENT_SCAN_RE = re.compile(r"(?<![.>\w])([A-Za-z_]\w*)\b")
+_PTR_DECL_TAIL_RE = re.compile(r"^\*+\s*[A-Za-z_)]")
+_SUBSCRIPT_SYM_RE = re.compile(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[")
+_LEADING_ELSE_RE = re.compile(r"^\s*else\b")
+_LEADING_LBRACE_RE = re.compile(r"^\s*\{")
+_DOM_COND_PREFIX_RE = re.compile(r"\b(?:if|else|for|while|do|switch|sizeof)\b|\?|&&|\|\|")
+_DOM_LABEL_RE = re.compile(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE)
+_DOM_CASE_DEFAULT_RE = re.compile(r"\b(?:case|default)\b")
+_DOM_BREAK_EXIT_RE = re.compile(r"\b(?:break|return|goto)\b")
+_LOOP_LABEL_RE = re.compile(r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE)
+_LOOP_GOTO_RE = re.compile(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;")
+_TRAILING_DO_RE = re.compile(r"\bdo$")
+_WHITESPACE_RUN_RE = re.compile(r"\s+")
+
+
+_LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
+
+
+def _is_lvalue_prefix(prefix: str) -> bool:
+    """Return True iff `prefix` ends with pre-increment/decrement or unary address-of `&`
+    (NOT binary `&` like `mask & gEventSlots[12]` or logical `&&` like `flag && gEventSlots[12]`).
+    """
+    s = prefix.rstrip()
+    if s.endswith(("++", "--")):
+        return True
+    if not s.endswith("&") or s.endswith("&&"):
+        return False
+    before_amp = s[:-1].rstrip()
+    if not before_amp:
+        return True
+    return before_amp[-1] in "(,[=;:?{+-*/%&|^!<>~" or bool(
+        re.search(r"\b(?:return|case|sizeof)\s*$", before_amp)
+    )
+
+
+def _classify_event_slot_mutations(
+    masked_block: str,
+) -> tuple[bool, bool, bool, bool, bool]:
+    """Classify a function body's queue/Slot-C mutation behavior conservatively.
+
+    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c, has_indirect).
+    Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`, `flag && gEventSlots[12]`,
+    `mask & gEventSlots[12]`) are NOT treated as writes; any store, increment/decrement,
+    or unary address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`) is classified conservatively.
+    """
+    has_indirect = _has_unproven_indirect_call(masked_block)
+    direct_mut_queue = bool(_QUEUE_API_RE.search(masked_block))
+    has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
+    mut_raw_slot_c = False
+    n_blk = len(masked_block)
+    for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
+        lit_idx = m.group(1)
+        prefix_write = _is_lvalue_prefix(masked_block[: m.start()])
+        if lit_idx is not None:
+            is_write = prefix_write or bool(_LVALUE_SUFFIX_RE.match(masked_block[m.end() :]))
+            if not is_write:
+                continue
+            idx_val = int(lit_idx, 0)
+            if idx_val == 0xC:
+                mut_raw_slot_c = True
+            elif idx_val == 0xD:
+                direct_mut_queue = True
+        else:
+            tail = masked_block[m.end() :]
+            ws_len = len(tail) - len(tail.lstrip())
+            if m.end() + ws_len < n_blk and masked_block[m.end() + ws_len] == "[":
+                # Non-literal subscript `gEventSlots[expr]`: locate matching `]` and check for write/address-of.
+                depth = 0
+                pos = m.end() + ws_len
+                close_br = -1
+                while pos < n_blk:
+                    if masked_block[pos] == "[":
+                        depth += 1
+                    elif masked_block[pos] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            close_br = pos
+                            break
+                    pos += 1
+                is_write = (
+                    close_br < 0
+                    or prefix_write
+                    or bool(_LVALUE_SUFFIX_RE.match(masked_block[close_br + 1 :]))
+                )
+                if not is_write:
+                    continue
+            # Bare `gEventSlots` (address escape) or write to non-literal subscript `gEventSlots[i] = ...`.
+            direct_mut_queue = True
+            mut_raw_slot_c = True
+    direct_mut_slot_c = has_set_slot_c or mut_raw_slot_c
+    mut_queue = has_indirect or direct_mut_queue
+    mut_slot_c = has_indirect or direct_mut_slot_c
+    uncond_slot_c = False
+    if has_set_slot_c and not mut_raw_slot_c and not has_indirect:
+        set_m = re.search(r"\bSetEventSlotC\b", masked_block)
+        if set_m is not None and not _BRANCH_OR_EXIT_RE.search(masked_block[: set_m.start()]):
+            uncond_slot_c = True
+    return (
+        mut_queue,
+        mut_slot_c,
+        mut_raw_slot_c,
+        uncond_slot_c,
+        has_indirect,
+    )
+_CALLBACK_TABLE_DISPATCH_RE = re.compile(
+    r"\b(StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
+    r"Proc_Start|Proc_StartBlocking)\s*\(\s*(?:\([^)]*\)\s*)*&?\s*([A-Za-z_]\w*)"
+)
+_C_CALL_KEYWORDS = frozenset((
+    "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
+    "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
+    "__typeof__", "__alignof__", "SetEventSlotC",
+    "void", "int", "char", "short", "long", "unsigned", "signed", "const", "volatile",
+    "u8", "u16", "u32", "s8", "s16", "s32",
+))
+
+# Enclosing calls around GetStringFromIndex(...) that determine its runtime renderer
+# for both literal and finite-table operands (retaining every consumer when an ID has many).
+_ENCLOSING_GETSTRING_CONSUMERS: Mapping[str, str] = {
+    "StartSubtitleHelp": "subtitle",
+    "StartTalkExt": "talk",
+    "Text_DrawString": "single_line_system",
+    "Text_DrawStringASCII": "single_line_ascii",
+    "PutDrawText": "single_line_system",
+    "PutDrawTextCentered": "single_line_system",
+    "Text_InsertDrawString": "single_line_system",
+    "Text_AppendString": "single_line_system",
+}
+_ENCLOSING_GETSTRING_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(_ENCLOSING_GETSTRING_CONSUMERS)) + r")\s*\("
+)
 
 # Stable ExpansionLocaleId -> canonical locale code mapping (include/expansion_locale.h).
 _EXPANSION_LOCALE_ID_TO_CODE: Mapping[int, str] = {
@@ -154,6 +1103,116 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "SaveMenuDrawSubSelBoxExt": (0,),
 }
 
+# Authoritative 1:1 renderer-family classification for every (func, arg_index) in DIRECT_MESSAGE_CALLS.
+CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
+    ("GetStringFromIndex", 0): "decoder",
+    ("GetStringFromIndexInBuffer", 0): "decoder",
+    ("GetStringFromIndexInBufferWithLimit", 0): "decoder",
+    ("PutSioText", 0): "system",
+    ("NewPopup_VerySimple", 0): "system",
+    ("NewPopup2_PlanC", 2): "system",
+    ("SetPrepScreenMenuItem", 3): "system",
+    ("SetPrepScreenMenuItem", 4): "helpbox",
+    ("StartHelpBox", 2): "helpbox",
+    ("StartHelpBox_Unk", 2): "helpbox",
+    ("StartHelpBoxExt_Unk", 2): "helpbox",
+    ("StartHelpBoxTextInit", 1): "helpbox",
+    ("StartPrepErrorHelpbox", 2): "helpbox",
+    ("StartHelpoxDirect", 0): "helpbox",
+    ("StartBonusClaimHelpBox", 2): "helpbox",
+    ("StartPopupHelpBox", 2): "helpbox",
+    ("StartSaveMenuPopupHelpBox", 2): "helpbox",
+    ("MenuFrozenHelpBox", 1): "helpbox",
+    ("StartLockingHelpBox_Unused", 0): "helpbox",
+    ("StartBoxDialogue", 2): "box",
+    ("StartBoxDialogueExt", 2): "box",
+    ("StartBoxDialogueDrawText", 0): "box",
+    ("DrawBoxDialogueText", 2): "box",
+    ("EventText_StartBoxDialogueMsg", 1): "box",
+    ("StartBrownTextBox", 0): "system",
+    ("StartBrownTextBoxCore", 2): "system",
+    ("StartPrepMenuDesc", 0): "system",
+    ("ParsePrepMenuDescTexts", 0): "system",
+    ("PrepItemUseBooster_OnDraw", 3): "system",
+    ("SaveMenuDrawSubSelBoxExt", 0): "system",
+    ("StartCgText", 4): "cg",
+    ("EventText_StartCgTextMsg", 1): "cg",
+    ("StartTalkMsg", 2): "talk",
+    ("StartTalkMsgExt", 2): "talk",
+    ("StartArenaDialogue", 0): "talk",
+    ("EventText_StartTalkMsg", 1): "talk",
+    ("StartWmTextMsg", 0): "talk",
+    ("ChangeClassDescription", 0): "talk",
+}
+
+# System consumers that invoke Text_DrawString / PutDrawText on a single row (stops at first [NL]).
+SINGLE_LINE_SYSTEM_CALLS: frozenset[tuple[str, int]] = frozenset((
+    ("PutSioText", 0),
+    ("NewPopup_VerySimple", 0),
+    ("NewPopup2_PlanC", 2),
+    ("SetPrepScreenMenuItem", 3),
+    ("StartBrownTextBox", 0),
+    ("StartBrownTextBoxCore", 2),
+    ("PrepItemUseBooster_OnDraw", 3),
+    ("SaveMenuDrawSubSelBoxExt", 0),
+))
+
+# Retained struct fields whose consumers are known System or Talk-helpbox renderers.
+HELPBOX_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("MenuItemDef", "helpMsgId"),
+    ("UnitListScreenField", "helpTextId"),
+    ("PrepMenuItem", "msg_rtext"),
+    ("HelpBoxInfo", "mid"),
+    ("HelpBoxProc", "mid"),
+))
+SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("MenuItemDef", "nameMsgId"),
+    ("UnitListScreenField", "labelString"),
+    ("LATeamListConfig", "menuTextId"),
+    ("PopupInstruction", "data"),
+))
+# Tight single-line System pixel caps for retained struct fields whose consumers use fixed
+# tile widths (e.g. src/sio_teamlist.c:477 DrawLinkArenaTeamListMenu calls
+# PutDrawTextCentered(&gUnk_Sio_7[i], ..., GetStringFromIndex(ptr[i].menuTextId), 7) -> 56px).
+SYSTEM_STRUCT_FIELD_WIDTHS: Mapping[tuple[str, str], int] = {
+    ("LATeamListConfig", "menuTextId"): 56,
+}
+# ChoiceEntryInfo.msgid is measured and drawn in Talk font by StartTalkChoice (src/scene.c:1573-1588).
+TALK_SINGLE_LINE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("ChoiceEntryInfo", "msgid"),
+))
+ENDING_TITLE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("EndingTitleEnt", "titleTextId"),
+))
+ENDING_BODY_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("CharacterEndingEnt", "textId"),
+))
+ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = (
+    ENDING_TITLE_STRUCT_FIELDS | ENDING_BODY_STRUCT_FIELDS
+)
+# Item attribute bits matching include/bmitem.h & src/helpbox.c:GetHelpBoxItemInfoKind.
+_IA_WEAPON = 0x00000001
+_IA_STAFF = 0x00000004
+_IA_LOCK_3 = 0x00000400  # 1 << 10 (include/bmitem.h:47; 0x4000 is IA_NEGATE_FLYING)
+
+
+def _helpbox_rows_for_item_attributes(attributes: int | None) -> int:
+    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c.
+
+    When attributes are unknown (e.g. finite-table assignments to ItemData.descTextId
+    without proven item attributes), conservatively enforce 1 description row so weapon
+    stat pretext lines cannot index past texts[2] in HelpBoxTextScroll_OnLoop (4927785355).
+    """
+    if attributes is None:
+        return 1
+    if attributes & _IA_LOCK_3:
+        return 3
+    if attributes & _IA_WEAPON:
+        return 1
+    if attributes & _IA_STAFF:
+        return 2
+    return 3
+
 _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpBox",
     "StartHelpBox_Unk",
@@ -196,6 +1255,2301 @@ _CACHE_TRANSFORM_CONSUMERS_RE = re.compile(
 _MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
+_CG_START_CALL_RE = re.compile(r"\b(StartCgText|EventText_StartCgTextMsg)\s*\(")
+_CG_END_CALL_RE = re.compile(r"\b(EndCgText|Proc_End|Proc_EndEach)\s*\(")
+_CG_PROC_GOTO_RE = re.compile(r"\b(Proc_Goto|Proc_GotoScript)\s*\(")
+_CG_FLAGS_CALL_RE = re.compile(r"\b(SetCgTextFlags|SetCgTextFlag|ClearCgTextFlag)\s*\(")
+_BG_SET_POS_CALL_RE = re.compile(r"\b(BG_SetPosition)\s*\(")
+_CG_PRIMITIVE_NAMES = frozenset((
+    "StartCgText",
+    "EventText_StartCgTextMsg",
+    "EndCgText",
+    "CgTextExists",
+    "FadeOutCgText",
+    "SetCgTextFlags",
+    "SetCgTextFlag",
+    "ClearCgTextFlag",
+    "GetCgTextFlags",
+))
+_CG_STATE_PRIMITIVE_CALLS: frozenset[str] = frozenset((
+    "StartCgText",
+    "EventText_StartCgTextMsg",
+    "SetCgTextFlags",
+    "SetCgTextFlag",
+    "ClearCgTextFlag",
+    "EndCgText",
+    "BG_SetPosition",
+))
+_CG_SAFE_NOOP_PRIMITIVES: frozenset[str] = frozenset((
+    "CgTextExists",
+    "FadeOutCgText",
+    "GetCgTextFlags",
+    "SetCgTextBlendControl",
+    "SetCgTextBlendAlpha",
+    "IsCgTextBlocking",
+    "GetStringFromIndex",
+    "GetStringFromIndexInBuffer",
+    "GetStringFromIndexInBufferWithLimit",
+    "InitText",
+    "InitTextDb",
+    "InitSpriteText",
+    "ClearText",
+    "Text_SetCursor",
+    "Text_Skip",
+    "Text_SetColor",
+    "Text_SetParams",
+    "Text_DrawString",
+    "Text_DrawStringASCII",
+    "Text_InsertDrawString",
+    "Text_AppendString",
+    "Text_DrawNumber",
+    "PutDrawText",
+    "PutDrawTextCentered",
+    "GetStringTextLen",
+    "GetStringTextCenteredPos",
+    "SetTextFont",
+    "SetTextFontGlyphs",
+    "Proc_Find",
+    "Proc_End",
+    "Proc_EndEach",
+    "Proc_Goto",
+    "Proc_GotoScript",
+    "Proc_Start",
+    "Proc_StartBlocking",
+    "Proc_Break",
+    "BG_EnableSyncByMask",
+    "SetWinEnable",
+    "LoadObjUIGfx",
+    "InitTalk",
+    "StartTalkFace",
+    "StartTalkExt",
+    "StartTalkMsg",
+    "StartHelpBox",
+    "StartHelpBox_Unk",
+    "StartHelpBoxExt_Unk",
+    "StartHelpBoxTextInit",
+    "StartPrepErrorHelpbox",
+    "StartHelpoxDirect",
+    "StartBonusClaimHelpBox",
+    "StartPopupHelpBox",
+    "StartSaveMenuPopupHelpBox",
+    "MenuFrozenHelpBox",
+    "StartSubtitleHelp",
+    "PutSioText",
+    "SetPrepScreenMenuItem",
+))
+# Horizontal viewport bits in gCgTextSt.flags (include/cgtext.h, src/cgtext.c):
+# - bit 0 (CG_TEXT_FLAG_0): no talk bubble; CgText_AdjustBoxPosition leaves proc->x unchanged
+# - bit 1 (CG_TEXT_FLAG_1): right-aligned talk bubble when FLAG_0 is clear (proc->x += ~boxWidth)
+# - bits 14..15 (CG_TEXT_BG_MASK): BG index (0..3) whose bgoffset[bg].x CgText_Display subtracts
+_CG_FLAG_NO_BUBBLE = 0x0001
+_CG_FLAG_RIGHT_ALIGN = 0x0002
+_CG_FLAG_BG_MASK = 0xC000
+_CG_VIEWPORT_FLAG_MASK = _CG_FLAG_NO_BUBBLE | _CG_FLAG_RIGHT_ALIGN | _CG_FLAG_BG_MASK
+_CG_INIT_DEFAULT_FLAGS = 0x4000  # CG_TEXT_BG(BG_1), src/cgtext.c:639
+_CG_SCREEN_WIDTH_PX = 240  # DISPLAY_WIDTH
+_CG_FLAGS_ID_TABLE: tuple[int, ...] = tuple(1 << i for i in range(16))
+_CG_ALL_BG_UNTOUCHED: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+    (frozenset(), True, None),
+)
+_CG_ST_FLAGS_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gCgTextSt\s*\)\s*->)|(?:\bgCgTextSt\s*\.))\s*flags\b"
+)
+_CG_ST_WHOLE_WRITE_RE = re.compile(r"\bgCgTextSt\b(?!\s*\.)\s*=(?!=)")
+_CG_ST_ADDR_RE = re.compile(r"&\s*\(*\s*gCgTextSt\b")
+_LCD_BGOFFSET_X_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gLCDControlBuffer\s*\)\s*->)|(?:\bgLCDControlBuffer\s*\.))\s*bgoffset\s*\[([^\]]+)\]\s*\.\s*x\b"
+)
+_LCD_BGOFFSET_ELEM_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gLCDControlBuffer\s*\)\s*->)|(?:\bgLCDControlBuffer\s*\.))\s*bgoffset\s*\[([^\]]+)\](?!\s*\.\s*[xy]\b)"
+)
+_LCD_WHOLE_WRITE_RE = re.compile(r"\bgLCDControlBuffer\b(?!\s*\.)\s*=(?!=)")
+_LCD_ADDR_RE = re.compile(r"&\s*\(*\s*gLCDControlBuffer\b")
+_LCD_SAFE_NON_BGOFFSET_FIELDS = frozenset((
+    "dispcnt",
+    "dispstat",
+    "bg0cnt",
+    "bg1cnt",
+    "bg2cnt",
+    "bg3cnt",
+    "win0_right",
+    "win0_left",
+    "win1_right",
+    "win1_left",
+    "win0_bottom",
+    "win0_top",
+    "win1_bottom",
+    "win1_top",
+    "wincnt",
+    "mosaic",
+    "bldcnt",
+    "blendCoeffA",
+    "blendCoeffB",
+    "blendY",
+    "bg2affin",
+    "bg3affin",
+    "colorAddition",
+))
+
+
+def _pack_cg_flags(flags: int) -> int:
+    """Pack horizontal-viewport bits {0, 1, 14, 15} of gCgTextSt.flags into 0..15."""
+    return (flags & 0x3) | (((flags >> 14) & 0x3) << 2)
+
+
+def _unpack_cg_flags(idx: int) -> int:
+    """Unpack a 4-bit index 0..15 back to gCgTextSt.flags bits {0, 1, 14, 15}."""
+    return (idx & 0x3) | (((idx >> 2) & 0x3) << 14)
+
+
+def _cg_adjusted_tile_x(x_u8: int, box_width: int, flags: int) -> int:
+    """Mirror CgText_AdjustBoxPosition (src/cgtext.c:899-915) on u8 proc->x."""
+    if flags & _CG_FLAG_NO_BUBBLE:
+        return x_u8 & 0xFF
+    if flags & _CG_FLAG_RIGHT_ALIGN:
+        return (x_u8 + (~box_width)) & 0xFF
+    return (x_u8 + 2) & 0xFF
+
+
+def _cg_fixed_viewport_for_adj_x(adj_x: int, box_width: int, bg_off_x: int = 0) -> int:
+    """Mirror CgText_Display (src/cgtext.c:1054-1115) horizontal visibility in [0, 240)."""
+    screen_x = (((adj_x & 0xFF) * 8) - (bg_off_x & 0xFFFF)) & 0x1FF
+    if screen_x >= _CG_SCREEN_WIDTH_PX:
+        return 0
+    return min(box_width * 8, _CG_SCREEN_WIDTH_PX - screen_x)
+
+
+def _cg_auto_viewport(x_u8: int, flags: int, bg_off_x: int = 0) -> int:
+    """Return max on-screen line width for auto-sized CG text (boxWidth < 0 or boxHeight < 0)."""
+    x_b = x_u8 & 0xFF
+    off = bg_off_x & 0xFFFF
+    if flags & _CG_FLAG_NO_BUBBLE:
+        screen_x = ((x_b * 8) - off) & 0x1FF
+        return 0 if screen_x >= _CG_SCREEN_WIDTH_PX else (_CG_SCREEN_WIDTH_PX - screen_x)
+    if flags & _CG_FLAG_RIGHT_ALIGN:
+        # Right edge of auto-sized bubble text is at tile (x - 1); for measured
+        # box_width = ceil(px / 8) in 1..(_CG_AUTO_MAX_PIXELS // 8), CgText_AdjustBoxPosition
+        # places proc->x at (x_b + ~box_width) & 0xFF and CgText_Display renders at
+        # screen_x = ((adj_x * 8) - off) & 0x1FF. Return the tightest achievable line-width
+        # upper bound here; exact per-payload tile-rounded visibility is enforced via
+        # direct_cg_auto_right_anchors in width_contract.py.
+        best_px = 0
+        for box_w in range(1, (_CG_AUTO_MAX_PIXELS // 8) + 1):
+            adj_x = (x_b + (~box_w)) & 0xFF
+            avail = _cg_fixed_viewport_for_adj_x(adj_x, box_w, off)
+            if avail > (box_w - 1) * 8 and avail > best_px:
+                best_px = avail
+        return best_px
+    adj_x = (x_b + 2) & 0xFF
+    screen_x = ((adj_x * 8) - off) & 0x1FF
+    if screen_x >= _CG_SCREEN_WIDTH_PX:
+        return 0
+    return min(_CG_AUTO_MAX_PIXELS, _CG_SCREEN_WIDTH_PX - screen_x)
+
+
+def _cg_viewport_from_spec_and_flags(
+    spec: Mapping[str, Any],
+    flags_mask: int,
+    bg_off_x: int = 0,
+) -> tuple[int | None, str | None]:
+    """Compute worst-case visible viewport width in pixels for a parsed CG call spec & flag mask."""
+    unres = spec.get("unresolved")
+    if unres is not None:
+        return None, str(unres)
+    x_vals = spec.get("x_vals")
+    if not x_vals:
+        return None, "missing CG x position"
+    fixed_widths = spec.get("fixed_widths", ())
+    auto_size = bool(spec.get("auto_size", False))
+    if not fixed_widths and not auto_size:
+        return None, "missing CG box width"
+    if not flags_mask:
+        return None, "empty CG flags state"
+    best_min: int | None = None
+    for f_idx in range(16):
+        if not (flags_mask & (1 << f_idx)):
+            continue
+        flags = _unpack_cg_flags(f_idx)
+        for x_u8 in x_vals:
+            for w in fixed_widths:
+                adj_x = _cg_adjusted_tile_x(x_u8, w, flags)
+                avail = _cg_fixed_viewport_for_adj_x(adj_x, w, bg_off_x)
+                best_min = avail if best_min is None else min(best_min, avail)
+            if auto_size:
+                avail = _cg_auto_viewport(x_u8, flags, bg_off_x)
+                best_min = avail if best_min is None else min(best_min, avail)
+    return best_min, None
+
+
+def _parse_cg_call_geometry(
+    func_name: str,
+    raw_args: Sequence[str],
+    eval_finite_int_expr: Any,
+    *,
+    use_pos: int | None = None,
+) -> dict[str, Any]:
+    """Return structured CG geometry spec for StartCgText / EventText_StartCgTextMsg."""
+    def _eval_arg(expr_s: str) -> Any:
+        if use_pos is not None:
+            return eval_finite_int_expr(expr_s, use_pos=use_pos)
+        return eval_finite_int_expr(expr_s)
+
+    spec: dict[str, Any] = {
+        "func_name": func_name,
+        "x_vals": None,
+        "fixed_widths": [],
+        "auto_size": False,
+        "box_height": None,
+        "init_flags": [_pack_cg_flags(_CG_INIT_DEFAULT_FLAGS)],
+        "unresolved": None,
+    }
+    if func_name == "StartCgText":
+        def _to_s8(v: int) -> int:
+            b = v & 0xFF
+            return b - 0x100 if (b & 0x80) else b
+
+        if len(raw_args) < 3:
+            spec["unresolved"] = "missing StartCgText geometry arguments"
+            return spec
+        raw_x_vals = _eval_arg(raw_args[0])
+        if not raw_x_vals:
+            spec["unresolved"] = f"x {raw_args[0].strip()}"
+            return spec
+        spec["x_vals"] = sorted({int(v) & 0xFF for v in raw_x_vals})
+
+        raw_w_vals = _eval_arg(raw_args[2])
+        raw_h_vals = _eval_arg(raw_args[3]) if len(raw_args) > 3 else None
+        # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
+        # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
+        # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
+        # over the 6-entry gCgTextSt.texts[6] array (src/cgtext.c:356-358).
+        width_vals = [_to_s8(w) for w in raw_w_vals] if raw_w_vals is not None else None
+        height_vals = [_to_s8(h) for h in raw_h_vals] if raw_h_vals is not None else None
+        all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
+        all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
+        any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
+        fixed_heights = [h for h in (height_vals or ()) if h >= 0]
+        if not all_auto_width and height_vals is None and len(raw_args) > 3:
+            spec["unresolved"] = f"height {raw_args[3].strip()}"
+        elif not all_auto_width and height_vals is not None and any(
+            h >= 0 and (h // 2) >= 6 for h in height_vals
+        ):
+            spec["unresolved"] = (
+                f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
+            )
+        elif all_auto_height:
+            spec["auto_size"] = True
+        elif width_vals is None or any(w == 0 for w in width_vals):
+            spec["unresolved"] = raw_args[2].strip()
+        elif any(w > _CG_FIXED_MAX_TILES for w in width_vals):
+            spec["unresolved"] = (
+                f"width {raw_args[2].strip()} (exceeds {_CG_FIXED_MAX_TILES}-tile/240px "
+                "CG viewport and u8 Text.x capacity)"
+            )
+        else:
+            fixed_ws = sorted({w for w in width_vals if w > 0})
+            has_auto = any(w < 0 for w in width_vals) or any_auto_height
+            if not fixed_ws and not has_auto:
+                spec["unresolved"] = raw_args[2].strip()
+            else:
+                spec["fixed_widths"] = fixed_ws
+                spec["auto_size"] = has_auto
+                if fixed_heights and not all_auto_width:
+                    spec["box_height"] = min(fixed_heights)
+    elif func_name == "EventText_StartCgTextMsg":
+        # EventText_StartCgTextMsg invokes StartCgText(3, 0x12, 0x14, 4, ...) then SetCgTextFlags(flags)
+        # (src/eventscr.c:971-976; OR'd bits 0x0400/0x0040/0x2820 do not touch 0xC003).
+        spec["x_vals"] = [3]
+        spec["fixed_widths"] = [20]
+        spec["box_height"] = 4
+        if len(raw_args) > 2:
+            raw_f_vals = _eval_arg(raw_args[2])
+            if not raw_f_vals:
+                spec["init_flags"] = None
+                spec["unresolved"] = f"flags {raw_args[2].strip()}"
+            else:
+                spec["init_flags"] = sorted({_pack_cg_flags(int(v)) for v in raw_f_vals})
+        else:
+            spec["init_flags"] = [0]
+    return spec
+
+
+_BOX_CONFIG_CALL_RE = re.compile(r"\b(SetDialogueBoxConfig)\s*\(")
+_BOX_START_CALL_RE = re.compile(
+    r"\b(StartBoxDialogue|StartBoxDialogueExt|EventText_StartBoxDialogueMsg)\s*\("
+)
+_BOX_PRIMITIVE_CALLS: frozenset[str] = frozenset((
+    "SetDialogueBoxConfig",
+    "StartBoxDialogue",
+    "StartBoxDialogueExt",
+    "EventText_StartBoxDialogueMsg",
+))
+_BOX_SAFE_NOOP_PRIMITIVES: frozenset[str] = frozenset((
+    "GetDialogueBoxConfig",
+    "IsBoxDialogueActive",
+    "BoxDialogueShouldAnimateText",
+    "StartBoxDialogueDrawText",
+))
+_BOX_CONF_UNK42_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gBoxDialogueConf\s*\)\s*->)|(?:\bgBoxDialogueConf\s*\.))\s*unk_42\b"
+)
+_BOX_CONF_WHOLE_WRITE_RE = re.compile(r"\bgBoxDialogueConf\b(?!\s*\.)\s*=(?!=)")
+_BOX_CONF_ADDR_RE = re.compile(r"&\s*\(*\s*gBoxDialogueConf\b")
+
+_DEFAULT_BOX_PROFILE: tuple[int, int, int] = (3, 3, 0)
+_DEFAULT_BOX_PROFILE_LIST: list[list[int]] = [[3, 3, 0]]
+
+
+def _box_config_profile(config: int) -> tuple[int, int, int] | None:
+    """Return `(init_rows, clear_rows, nl2_clear_rows)` for u16 config, or None if >5 rows.
+
+    Mirrors src/helpbox.c:
+      - InitBoxDialogue (1025-1052):
+          if !(cfg & 1): 5 rows when (cfg & 0x10) and !(cfg & 0x20), else 3 rows
+          if  (cfg & 1): (cfg >> 8) rows (invalid if > 5, exceeding texts[5])
+      - BoxDialogue_ClearTextLines (1758-1768):
+          always clears texts[0..2] (3 rows); clears texts[0..4] (5 rows) when
+          (cfg & 0x10) and !(cfg & 0x20), regardless of (cfg & 1)
+      - BoxDialogueInterpreter_Main [2NL] / 0x02 (2014-2015):
+          calls BoxDialogue_ClearTextLines when (cfg & 0x10) != 0 (nl2_clear_rows = clear_rows);
+          otherwise scrolls via Proc_Goto(proc, 5) (nl2_clear_rows = 0).
+    """
+    cfg = config & 0xFFFF
+    has_10 = bool(cfg & 0x10)
+    has_20 = bool(cfg & 0x20)
+    clear_rows = 5 if (has_10 and not has_20) else 3
+    nl2_clear_rows = clear_rows if has_10 else 0
+    if (cfg & 1) == 0:
+        init_rows = clear_rows
+    else:
+        init_rows = cfg >> 8
+        if init_rows > 5:
+            return None
+    return (init_rows, clear_rows, nl2_clear_rows)
+
+
+def _box_caps_for_values(
+    vals: Sequence[int] | None,
+    expr_text: str,
+    *,
+    allow_event_center_bit: bool = False,
+) -> tuple[list[list[int]] | None, str | None]:
+    """Convert evaluated BoxDialogue config values to valid `[init, clear, nl2_clear]` profiles."""
+    if not vals:
+        return None, expr_text or "<missing config>"
+    profiles: set[tuple[int, int, int]] = set()
+    for raw_v in vals:
+        candidates = [raw_v]
+        if allow_event_center_bit and (raw_v & 1):
+            candidates.append(raw_v | 0x0100)
+        for cand in candidates:
+            prof = _box_config_profile(cand)
+            if prof is None:
+                return None, (
+                    f"{expr_text} (exceeds 5-slot gBoxDialogueConf.texts capacity)"
+                )
+            profiles.add(prof)
+    return [list(p) for p in sorted(profiles)], None
+
+
+def _cfg_skip_ws_and_comments(text: str, pos: int, limit: int) -> int:
+    while pos < limit:
+        ch = text[pos]
+        if ch.isspace():
+            pos += 1
+            continue
+        if ch == "/" and pos + 1 < limit and text[pos + 1] == "/":
+            nl = text.find("\n", pos + 2, limit)
+            pos = limit if nl == -1 else nl + 1
+            continue
+        if (
+            ch == ";"
+            and pos + 1 < limit
+            and text[pos + 1] == ";"
+            and (pos == 0 or text[pos - 1] == "\n")
+        ):
+            nl = text.find("\n", pos + 2, limit)
+            pos = limit if nl == -1 else nl + 1
+            continue
+        if ch == "/" and pos + 1 < limit and text[pos + 1] == "*":
+            end_c = text.find("*/", pos + 2, limit)
+            pos = limit if end_c == -1 else end_c + 2
+            continue
+        if ch == "#" and (pos == 0 or text[pos - 1] == "\n"):
+            nl = text.find("\n", pos + 1, limit)
+            pos = limit if nl == -1 else nl + 1
+            continue
+        break
+    return pos
+
+
+
+def _compact_box_cfg(
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    drop_kinds: frozenset[str] = frozenset(),
+) -> tuple[list[list[Any]], list[list[int]]]:
+    """Compact away any action nodes whose kind is in `drop_kinds` while preserving reachability."""
+    n_actions = len(nodes)
+    old_exit = n_actions + 1
+    kept_old_ids = [
+        i + 1 for i, nd in enumerate(nodes) if str(nd[0]) not in drop_kinds
+    ]
+    if len(kept_old_ids) == n_actions:
+        return [list(nd) for nd in nodes], [list(es) for es in edges]
+    new_nodes = [list(nodes[oid - 1]) for oid in kept_old_ids]
+    new_exit = len(new_nodes) + 1
+    old_to_new: dict[int, int] = {0: 0, old_exit: new_exit}
+    for idx, oid in enumerate(kept_old_ids, start=1):
+        old_to_new[oid] = idx
+    new_edges: list[list[int]] = []
+    for src_old in [0, *kept_old_ids]:
+        targets: set[int] = set()
+        seen: set[int] = set()
+        stack = list(edges[src_old]) if src_old < len(edges) else []
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            mapped = old_to_new.get(cur)
+            if mapped is not None and cur != 0:
+                targets.add(mapped)
+            elif cur < len(edges):
+                stack.extend(edges[cur])
+        new_edges.append(sorted(targets))
+    return new_nodes, new_edges
+
+
+
+def _box_draw_initial_rows_for_y(y_val: int) -> int:
+    """Mirror src/helpbox.c:StartBoxDialogueDrawText (lines 2278-2295) y -> proc->unk_30 -> unk_55."""
+    y_s32 = _apply_c_int_casts(y_val, ((32, True),))
+    if y_s32 < 16:
+        return 0
+    rows = y_s32 // 16
+    return 5 if rows >= 6 else rows
+
+
+
+def _cfg_step_nested(
+    text: str,
+    pos: int,
+    limit: int,
+    paren: int,
+    bracket: int,
+    brace: int,
+    target_angle: int,
+    unk_angle: int,
+) -> tuple[int, int, int, int, int, int, bool]:
+    """Advance past comments or nested delimiter tokens; returns `(new_pos, p, b, c, ta, ua, handled)`."""
+    ch = text[pos]
+    if ch == "/" and pos + 1 < limit and text[pos + 1] == "/":
+        nl = text.find("\n", pos + 2, limit)
+        return (limit if nl == -1 else nl + 1), paren, bracket, brace, target_angle, unk_angle, True
+    if ch == "/" and pos + 1 < limit and text[pos + 1] == "*":
+        end_c = text.find("*/", pos + 2, limit)
+        return (limit if end_c == -1 else end_c + 2), paren, bracket, brace, target_angle, unk_angle, True
+    if unk_angle > 0:
+        if text.startswith(">>>", pos):
+            return pos + 3, paren, bracket, brace, target_angle, unk_angle - 1, True
+        return pos + 1, paren, bracket, brace, target_angle, unk_angle, True
+    if text.startswith("<<<", pos):
+        return pos + 3, paren, bracket, brace, target_angle, unk_angle + 1, True
+    if (
+        target_angle == 0
+        and paren == 0
+        and bracket == 0
+        and brace == 0
+        and text.startswith("TARGET_EXPR", pos)
+        and (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"))
+        and (pos + 11 >= limit or not (text[pos + 11].isalnum() or text[pos + 11] == "_"))
+    ):
+        j = _cfg_skip_ws_and_comments(text, pos + 11, limit)
+        if j < limit and text[j] == "<":
+            return j + 1, paren, bracket, brace, 1, unk_angle, True
+    if ch == "(":
+        return pos + 1, paren + 1, bracket, brace, target_angle, unk_angle, True
+    if ch == ")":
+        return pos + 1, max(0, paren - 1), bracket, brace, target_angle, unk_angle, True
+    if ch == "[":
+        return pos + 1, paren, bracket + 1, brace, target_angle, unk_angle, True
+    if ch == "]":
+        return pos + 1, paren, max(0, bracket - 1), brace, target_angle, unk_angle, True
+    if ch == "{":
+        return pos + 1, paren, bracket, brace + 1, target_angle, unk_angle, True
+    if ch == "}":
+        return pos + 1, paren, bracket, max(0, brace - 1), target_angle, unk_angle, True
+    if target_angle > 0 and paren == 0 and bracket == 0 and brace == 0:
+        if ch == "<":
+            return pos + 1, paren, bracket, brace, target_angle + 1, unk_angle, True
+        if ch == ">":
+            return pos + 1, paren, bracket, brace, target_angle - 1, unk_angle, True
+    return pos, paren, bracket, brace, target_angle, unk_angle, False
+
+
+def _cfg_split_call_arg_spans(text: str, arg_s: int, arg_e: int) -> list[tuple[int, int]]:
+    """Split a GCC -fdump-tree-original call argument list into unsequenced argument spans.
+
+    Distinguishes unsequenced argument-separator `,` from GCC's `;,` / `;;,` COMPOUND_EXPR
+    pretty-printing, including when a COMPOUND_EXPR argument itself terminates with `;`.
+    """
+    segments: list[tuple[int, int, int | None]] = []
+    seg_start = arg_s
+    pos = arg_s
+    paren = bracket = brace = target_angle = unk_angle = ternary_depth = 0
+    while pos < arg_e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, arg_e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            if ch == "?":
+                ternary_depth += 1
+            elif ch == ":" and ternary_depth > 0:
+                ternary_depth -= 1
+            elif ch == "," and ternary_depth == 0:
+                k = pos - 1
+                while k >= seg_start and text[k].isspace():
+                    k -= 1
+                semi_cnt = 0
+                while k >= seg_start and text[k] == ";":
+                    semi_cnt += 1
+                    k -= 1
+                segments.append((seg_start, pos, semi_cnt))
+                seg_start = pos + 1
+        pos += 1
+    segments.append((seg_start, arg_e, None))
+    if len(segments) == 1:
+        return [(arg_s, arg_e)]
+
+    args: list[tuple[int, int]] = []
+    cur_start = segments[0][0]
+    in_compound = False
+    for idx, (s_s, s_e, semi_cnt) in enumerate(segments):
+        if semi_cnt is None:
+            args.append((cur_start, s_e))
+            break
+        if semi_cnt == 0:
+            args.append((cur_start, s_e))
+            cur_start = segments[idx + 1][0]
+            in_compound = False
+        elif semi_cnt >= 2:
+            in_compound = True
+        else:
+            if not in_compound:
+                in_compound = True
+            else:
+                seg_clean = text[s_s:s_e].rstrip("; \t\r\n").strip()
+                if _ATOMIC_EXPR_RE.fullmatch(seg_clean):
+                    in_compound = True
+                else:
+                    args.append((cur_start, s_e))
+                    cur_start = segments[idx + 1][0]
+                    in_compound = False
+    return args
+
+
+def _cfg_prev_nonws_idx(text: str, start: int, pos: int) -> int:
+    k = pos - 1
+    while k >= start and text[k].isspace():
+        k -= 1
+    return k
+
+
+
+def _cfg_find_top_level_comma_splits(
+    text: str, s: int, e: int
+) -> list[tuple[int, int]]:
+    """Split `[s, e)` on top-level comma-operator separators outside ternary arms."""
+    splits: list[int] = []
+    pos = s
+    paren = bracket = brace = target_angle = unk_angle = ternary_depth = 0
+    seen_ternary = False
+    while pos < e:
+        npos, paren, bracket, brace, target_angle, unk_angle, handled = _cfg_step_nested(
+            text, pos, e, paren, bracket, brace, target_angle, unk_angle
+        )
+        if handled:
+            pos = npos
+            continue
+        if paren == 0 and bracket == 0 and brace == 0 and target_angle == 0 and unk_angle == 0:
+            ch = text[pos]
+            if ch == "?":
+                ternary_depth += 1
+            elif ch == ":" and ternary_depth > 0:
+                ternary_depth -= 1
+                if ternary_depth == 0:
+                    seen_ternary = True
+            elif ch == "," and ternary_depth == 0:
+                if not seen_ternary:
+                    splits.append(pos)
+                else:
+                    k = _cfg_prev_nonws_idx(text, s, pos)
+                    semi_cnt = 0
+                    while k >= s and text[k] == ";":
+                        semi_cnt += 1
+                        k -= 1
+                    # After a ternary's `:`, bare `,` or `;;,` is definitely outside the ternary;
+                    # single `;,` is ambiguous between `c ? a : (b, d)` and `(c ? a : b), d`
+                    # and is handled soundly by the ternary lowerer.
+                    if semi_cnt == 0 or semi_cnt >= 2:
+                        splits.append(pos)
+        pos += 1
+    if not splits:
+        return []
+    out: list[tuple[int, int]] = []
+    cur = s
+    for sp in splits:
+        out.append((cur, sp))
+        cur = sp + 1
+    out.append((cur, e))
+    return out
+
+
+
+_GCC_CFG_FUNC_RE = re.compile(r"^;;\s+Function\s+([A-Za-z_]\w*)\s*\(([^,)]*)")
+_GCC_CFG_SUCCS_HDR_RE = re.compile(r"^;;\s*(\d+)\s+succs\s*\{\s*([^}]*)\}")
+_GCC_CFG_BB_RE = re.compile(r"^;;\s+basic block\s+(\d+),")
+_GCC_CFG_PRED_RE = re.compile(r"^;;\s+pred:\s*(.*)$")
+_GCC_CFG_SUCC_RE = re.compile(r"^;;\s+succ:\s*(.*)$")
+_GCC_CFG_CONT_RE = re.compile(r"^;;\s{10,}(.*)$")
+_GCC_CFG_LABEL_PREFIX_RE = re.compile(r"^(?:<[^>]+>|[A-Za-z_]\w*):\s*")
+_GCC_CFG_SSA_TEMP_RE = re.compile(r"^_\d+$")
+_GCC_CFG_DECL_IDENT_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:=[^;]*)?;\s*$"
+)
+_GCC_CFG_FNPTR_DECL_RE = re.compile(
+    r"\(\s*\*\s*(?:<[^>]+>)?\s*\)\s*\([^)]*\)\s*([A-Za-z_]\w*)"
+)
+_GCC_GIMPLE_NOOP_BUILTINS: frozenset[str] = frozenset((
+    "__builtin_expect",
+    "__builtin_expect_with_probability",
+    "__builtin_object_size",
+    "__builtin_dynamic_object_size",
+    "__builtin_constant_p",
+    "__builtin_unreachable",
+    "__builtin_trap",
+    "__builtin_prefetch",
+    "__builtin_assume_aligned",
+    "__builtin_va_start",
+    "__builtin_va_end",
+    "__builtin_va_copy",
+    "__builtin_return_address",
+    "__builtin_frame_address",
+    "__builtin_bswap16",
+    "__builtin_bswap32",
+    "__builtin_bswap64",
+    "__builtin_clz",
+    "__builtin_clzl",
+    "__builtin_ctz",
+    "__builtin_ctzl",
+    "__builtin_popcount",
+    "__builtin_popcountl",
+    "__builtin_ffs",
+    "__builtin_ffsl",
+))
+_GCC_GIMPLE_SAFE_BOX_ADDR_RE = re.compile(
+    r"^&gBoxDialogueConf\.(?:font|texts|unk_40)(?:\b|\[)"
+)
+_GCC_GIMPLE_SAFE_CG_ADDR_RE = re.compile(
+    r"^&gCgTextSt\.(?:font|texts|bldCnt|bldAlpha)(?:\b|\[)"
+)
+_GCC_GIMPLE_LCD_FIELD_ADDR_RE = re.compile(r"^&gLCDControlBuffer\.([A-Za-z_]\w*)\b")
+
+
+def _strip_gimple_lineno(line: str) -> str:
+    """Strip leading GCC `-fdump-tree-cfg-blocks-lineno` `[file:line:col ...]` prefixes."""
+    s = line.strip()
+    while s.startswith("["):
+        end_b = s.find("]")
+        if end_b < 0:
+            break
+        s = s[end_b + 1 :].lstrip()
+    return s
+
+
+def _parse_gcc_cfg_dump(cfg_text: str) -> dict[str, dict[str, Any]]:
+    """Parse GCC `-fdump-tree-cfg-blocks-lineno` into compiler-emitted CFG blocks & edges.
+
+    Consumes GCC's own basic-block graph (`;; <bb> succs { ... }`, `pred: ENTRY`,
+    `succ: EXIT`) and flat 3-address GIMPLE statements without reconstructing C
+    control flow in Python.
+    """
+    result: dict[str, dict[str, Any]] = {}
+    cur_names: list[str] = []
+    cur_entry: list[int] = []
+    cur_succs: dict[int, set[int]] = {}
+    cur_stmts: dict[int, list[str]] = {}
+    cur_locals: set[str] = set()
+    cur_bb: int | None = None
+    in_body = False
+    in_pred = False
+    in_succ = False
+
+    def _flush() -> None:
+        if not cur_names:
+            return
+        entry = list(dict.fromkeys(cur_entry))
+        if not entry and 2 in cur_stmts:
+            entry = [2]
+        entry_doc = {
+            "entry_bbs": entry,
+            "succs": {b: sorted(ss) for b, ss in cur_succs.items()},
+            "bb_stmts": dict(cur_stmts),
+            "local_vars": frozenset(cur_locals),
+        }
+        for nm in cur_names:
+            result[nm] = entry_doc
+
+    def _record_succ_tokens(tok_str: str, bb: int) -> None:
+        t = tok_str.strip()
+        if not t:
+            return
+        first = t.split()[0]
+        if first == "EXIT":
+            cur_succs.setdefault(bb, set()).add(1)
+        elif first.isdigit():
+            cur_succs.setdefault(bb, set()).add(int(first))
+
+    for raw_line in cfg_text.splitlines():
+        m_fn = _GCC_CFG_FUNC_RE.match(raw_line)
+        if m_fn is not None:
+            _flush()
+            c_name = m_fn.group(1)
+            asm_name = m_fn.group(2).strip()
+            cur_names = [c_name]
+            if asm_name and asm_name != c_name and re.fullmatch(r"[A-Za-z_]\w*", asm_name):
+                cur_names.append(asm_name)
+            cur_entry = []
+            cur_succs = {}
+            cur_stmts = {}
+            cur_locals = set()
+            cur_bb = None
+            in_body = False
+            in_pred = False
+            in_succ = False
+            continue
+        if not cur_names:
+            continue
+
+        m_sh = _GCC_CFG_SUCCS_HDR_RE.match(raw_line)
+        if m_sh is not None:
+            bb_id = int(m_sh.group(1))
+            ss = cur_succs.setdefault(bb_id, set())
+            for tok in m_sh.group(2).split():
+                if tok.isdigit():
+                    ss.add(int(tok))
+            continue
+
+        m_bb = _GCC_CFG_BB_RE.match(raw_line)
+        if m_bb is not None:
+            cur_bb = int(m_bb.group(1))
+            cur_stmts.setdefault(cur_bb, [])
+            cur_succs.setdefault(cur_bb, set())
+            in_pred = False
+            in_succ = False
+            continue
+
+        if raw_line.startswith(";;"):
+            if cur_bb is not None:
+                m_pr = _GCC_CFG_PRED_RE.match(raw_line)
+                if m_pr is not None:
+                    in_pred = True
+                    in_succ = False
+                    if m_pr.group(1).strip().startswith("ENTRY"):
+                        cur_entry.append(cur_bb)
+                    continue
+                m_su = _GCC_CFG_SUCC_RE.match(raw_line)
+                if m_su is not None:
+                    in_succ = True
+                    in_pred = False
+                    _record_succ_tokens(m_su.group(1), cur_bb)
+                    continue
+                m_ct = _GCC_CFG_CONT_RE.match(raw_line)
+                if m_ct is not None:
+                    if in_pred and m_ct.group(1).strip().startswith("ENTRY"):
+                        cur_entry.append(cur_bb)
+                    elif in_succ:
+                        _record_succ_tokens(m_ct.group(1), cur_bb)
+                    continue
+                in_pred = False
+                in_succ = False
+            continue
+
+        stripped = raw_line.strip()
+        if cur_bb is None:
+            if stripped == "{":
+                in_body = True
+                continue
+            if not in_body:
+                # Function signature line: extract parameter names.
+                if "(" in stripped and stripped.endswith(")"):
+                    op = stripped.find("(")
+                    for part in _split_top_level(stripped[op + 1 : -1], ","):
+                        pt = part.strip()
+                        if not pt or pt == "void" or pt == "...":
+                            continue
+                        m_fp = _GCC_CFG_FNPTR_DECL_RE.search(pt)
+                        if m_fp is not None:
+                            cur_locals.add(m_fp.group(1))
+                        else:
+                            m_id = re.search(r"([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*$", pt)
+                            if m_id is not None and m_id.group(1) not in _C_KEYWORDS:
+                                cur_locals.add(m_id.group(1))
+            else:
+                # Local declaration inside function header before first basic block.
+                m_fp = _GCC_CFG_FNPTR_DECL_RE.search(stripped)
+                if m_fp is not None:
+                    cur_locals.add(m_fp.group(1))
+                else:
+                    m_dl = _GCC_CFG_DECL_IDENT_RE.search(stripped)
+                    if m_dl is not None and m_dl.group(1) not in _C_KEYWORDS:
+                        cur_locals.add(m_dl.group(1))
+            continue
+
+        in_pred = False
+        in_succ = False
+        if not stripped or stripped in ("{", "}"):
+            continue
+        stmt = _strip_gimple_lineno(stripped)
+        if not stmt or stmt.startswith(("#", "//")):
+            continue
+        while True:
+            m_lbl = _GCC_CFG_LABEL_PREFIX_RE.match(stmt)
+            if m_lbl is None or stmt.startswith(("case ", "default:")):
+                break
+            stmt = _strip_gimple_lineno(stmt[m_lbl.end() :])
+        if not stmt or stmt.startswith(("#", "//")):
+            continue
+        if (
+            stmt.startswith(("if (", "goto ", "switch (", "return ", "return;"))
+            or stmt == "else"
+        ):
+            continue
+        cur_stmts[cur_bb].append(stmt)
+
+    _flush()
+    return result
+
+
+def _gimple_split_assign(stmt: str) -> tuple[str | None, str]:
+    """Split flat GIMPLE `[lhs = ] rhs;` into `(lhs, rhs_without_semi)`."""
+    body = stmt[:-1].strip() if stmt.endswith(";") else stmt.strip()
+    eq_pos = -1
+    paren = bracket = brace = 0
+    for idx, ch in enumerate(body):
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif (
+            ch == "="
+            and paren == 0
+            and bracket == 0
+            and brace == 0
+            and (idx == 0 or body[idx - 1] not in ("=", "!", "<", ">"))
+            and (idx + 1 >= len(body) or body[idx + 1] != "=")
+        ):
+            eq_pos = idx
+            break
+    if eq_pos < 0:
+        return None, _strip_gimple_lineno(body)
+    return body[:eq_pos].strip(), _strip_gimple_lineno(body[eq_pos + 1 :])
+
+
+def _gimple_parse_call(rhs: str) -> tuple[str, str] | None:
+    """If GIMPLE `rhs` is a flat call `Callee (args)`, return `(Callee, args)`."""
+    m = re.match(r"^([A-Za-z_][\w.]*)\s*\(", rhs)
+    if m is None:
+        return None
+    open_p = m.end() - 1
+    if _match_close_paren(rhs, open_p) != len(rhs) - 1:
+        return None
+    return m.group(1), rhs[open_p + 1 : -1]
+
+
+def _gimple_strip_casts(expr: str) -> str:
+    s = _strip_gimple_lineno(expr)
+    while True:
+        prev = s
+        s = _strip_gimple_lineno(s)
+        if s.startswith("("):
+            cp = _match_close_paren(s, 0)
+            if cp >= 0:
+                if cp == len(s) - 1:
+                    s = s[1:-1].strip()
+                else:
+                    s = s[cp + 1 :].strip()
+        if s == prev:
+            break
+    return s
+
+
+def _gimple_parse_int(expr: str) -> int | None:
+    s = _gimple_strip_casts(expr)
+    if s.endswith("B") and s[:-1].isdigit():
+        return int(s[:-1], 10)
+    if _INT_LITERAL_RE.fullmatch(s):
+        return int(s, 0)
+    return None
+
+
+def _gimple_has_unsafe_addr(stmt: str, global_sym: str, safe_re: re.Pattern[str] | None = None, *, safe_lcd: bool = False) -> bool:
+    needle = f"&{global_sym}"
+    idx = 0
+    while True:
+        pos = stmt.find(needle, idx)
+        if pos < 0:
+            return False
+        after_end = pos + len(needle)
+        if after_end < len(stmt) and (stmt[after_end].isalnum() or stmt[after_end] == "_"):
+            idx = after_end
+            continue
+        tail = stmt[pos:]
+        if safe_re is not None and safe_re.match(tail):
+            idx = after_end
+            continue
+        if safe_lcd:
+            m_f = _GCC_GIMPLE_LCD_FIELD_ADDR_RE.match(tail)
+            if m_f is not None and m_f.group(1) in _LCD_SAFE_NON_BGOFFSET_FIELDS:
+                idx = after_end
+                continue
+        return True
+
+
+def _build_cfg_from_gcc_dump(
+    gcc_cfg: Mapping[str, Any],
+    orig_events_by_tag: Mapping[str, Sequence[tuple[int, int, int, str, Any]]],
+    *,
+    mode: str,
+    caller_fn: str,
+    is_local_fn: bool,
+    local_def_fns: frozenset[str],
+    tu_defined_functions: frozenset[str],
+    file_scope_vars: frozenset[str],
+    resolved_static_arrs: Mapping[str, Sequence[str]],
+    resolved_local_fnptrs: Mapping[str, tuple[Sequence[str], Sequence[Sequence[Any]]]],
+    ident_decl_scopes: Mapping[str, Any],
+    site_kinds: frozenset[str] = frozenset(("box_start", "box_draw")),
+    tuple_payload_kinds: frozenset[str] = frozenset(("set", "box_start")),
+    unit_payload_kinds: frozenset[str] = frozenset(("box_draw",)),
+) -> tuple[list[list[Any]], list[list[int]], dict[tuple[str, int], list[int]]]:
+    """Build compacted BoxDialogue / CG action CFG directly over GCC's emitted CFG edges."""
+    entry_bbs: Sequence[int] = gcc_cfg.get("entry_bbs", ())
+    bb_succs: Mapping[int, Sequence[int]] = gcc_cfg.get("succs", {})
+    bb_stmts: Mapping[int, Sequence[str]] = gcc_cfg.get("bb_stmts", {})
+    local_vars: frozenset[str] = gcc_cfg.get("local_vars", frozenset())
+
+    all_bbs = sorted(set(bb_stmts.keys()) | set(bb_succs.keys()) | set(entry_bbs))
+    all_bbs = [b for b in all_bbs if b >= 2]
+    if not all_bbs:
+        return [], [[1]], {}
+
+    orig_queues: dict[str, list[tuple[int, int, int, str, Any]]] = {
+        tag: sorted(evs, key=lambda item: (item[0], item[2], item[1]))
+        for tag, evs in orig_events_by_tag.items()
+    }
+    orig_cursors: dict[str, int] = {tag: 0 for tag in orig_queues}
+
+    def _encode_event(ev_kind: str, ev_pay: Any) -> list[Any]:
+        if ev_kind in tuple_payload_kinds:
+            return [ev_kind, *ev_pay]
+        if ev_kind in unit_payload_kinds:
+            return [ev_kind]
+        return [ev_kind, ev_pay]
+
+    # Count live GIMPLE occurrences per tag so exact 1-to-1 matching uses post-order directly,
+    # while dead-block pruning (e.g. `if (0)`) falls back cleanly to literal/msg_id matching.
+    gimple_tag_counts: dict[str, int] = {}
+
+    def _classify_write_tags(stmt: str, lhs: str | None) -> list[str]:
+        tags: list[str] = []
+        if mode == "box":
+            if not (caller_fn == "SetDialogueBoxConfig" and not is_local_fn) and "gBoxDialogueConf" in stmt:
+                if (
+                    (lhs is not None and (lhs == "gBoxDialogueConf" or lhs == "gBoxDialogueConf.unk_42" or (lhs.startswith("MEM[") and "&gBoxDialogueConf" in lhs)))
+                    or _gimple_has_unsafe_addr(stmt, "gBoxDialogueConf", _GCC_GIMPLE_SAFE_BOX_ADDR_RE)
+                ):
+                    tags.append("direct_box_write")
+        else:
+            if (
+                not (caller_fn in ("SetCgTextFlags", "SetCgTextFlag", "ClearCgTextFlag", "StartCgText") and not is_local_fn)
+                and "gCgTextSt" in stmt
+            ):
+                if (
+                    (lhs is not None and (lhs == "gCgTextSt" or lhs == "gCgTextSt.flags" or (lhs.startswith("MEM[") and "&gCgTextSt" in lhs)))
+                    or _gimple_has_unsafe_addr(stmt, "gCgTextSt", _GCC_GIMPLE_SAFE_CG_ADDR_RE)
+                ):
+                    tags.append("direct_cg_flags_write")
+            if (
+                not (caller_fn in ("BG_SetPosition", "SyncDispIo") and not is_local_fn)
+                and "gLCDControlBuffer" in stmt
+            ):
+                is_bgoff_write = False
+                if lhs is not None:
+                    if (
+                        lhs == "gLCDControlBuffer"
+                        or (lhs.startswith("gLCDControlBuffer.bgoffset[") and not lhs.endswith(".y"))
+                        or (lhs.startswith("MEM[") and "&gLCDControlBuffer" in lhs)
+                    ):
+                        is_bgoff_write = True
+                if is_bgoff_write or _gimple_has_unsafe_addr(stmt, "gLCDControlBuffer", safe_lcd=True):
+                    tags.append("direct_bg_pos_write")
+        return tags
+
+    def _is_indirect_callee(tok: str) -> bool:
+        if "." in tok or _GCC_CFG_SSA_TEMP_RE.fullmatch(tok) is not None:
+            return True
+        if tok in local_vars or tok in ident_decl_scopes:
+            return True
+        if tok in file_scope_vars and tok not in tu_defined_functions:
+            return True
+        return False
+
+    prim_calls = (
+        (_BOX_PRIMITIVE_CALLS | frozenset(("StartBoxDialogueDrawText",)))
+        if mode == "box"
+        else _CG_STATE_PRIMITIVE_CALLS
+    )
+
+    for bb in all_bbs:
+        for stmt in bb_stmts.get(bb, ()):
+            lhs, rhs = _gimple_split_assign(stmt)
+            for wt in _classify_write_tags(stmt, lhs):
+                gimple_tag_counts[wt] = gimple_tag_counts.get(wt, 0) + 1
+            parsed_call = _gimple_parse_call(rhs)
+            if parsed_call is not None:
+                c_tok, _c_args = parsed_call
+                if not _is_indirect_callee(c_tok) and c_tok not in local_def_fns and c_tok in prim_calls:
+                    gimple_tag_counts[c_tok] = gimple_tag_counts.get(c_tok, 0) + 1
+
+    def _pop_orig_event(tag: str) -> tuple[int, int, int, str, Any] | None:
+        q = orig_queues.get(tag)
+        if not q:
+            return None
+        cur_i = orig_cursors.get(tag, 0)
+        if cur_i >= len(q):
+            return None
+        orig_cursors[tag] = cur_i + 1
+        return q[cur_i]
+
+    def _match_orig_for_call(callee: str, args_str: str) -> tuple[list[Any] | None, tuple[str, int] | None]:
+        q = orig_queues.get(callee, ())
+        exact_cnt = gimple_tag_counts.get(callee, 0) == len(q)
+        if exact_cnt:
+            ev = _pop_orig_event(callee)
+            if ev is None or ev[3] == "noop":
+                return None, None
+            skey = (ev[3], ev[1]) if ev[3] in site_kinds else None
+            return _encode_event(ev[3], ev[4]), skey
+        # Counts differ (e.g. GCC pruned a dead `if (0)` basic block): evaluate literal GIMPLE
+        # args directly for setters and match site calls cleanly.
+        g_args = [a.strip() for a in _split_top_level(args_str, ",")] if args_str.strip() else []
+        if callee == "SetDialogueBoxConfig":
+            iv = _gimple_parse_int(g_args[0]) if g_args else None
+            if iv is not None:
+                caps, unres = _box_caps_for_values([iv], g_args[0])
+                return _encode_event("set", (caps, unres)), None
+            ev = _pop_orig_event(callee)
+            if ev is not None:
+                return _encode_event(ev[3], ev[4]), None
+            return _encode_event("set", (None, f"SetDialogueBoxConfig({args_str})")), None
+        if callee in ("SetCgTextFlags", "SetCgTextFlag", "ClearCgTextFlag"):
+            iv = _gimple_parse_int(g_args[0]) if g_args else None
+            if iv is not None:
+                packed = [_pack_cg_flags(iv)]
+                op = "set" if callee == "SetCgTextFlags" else ("or" if callee == "SetCgTextFlag" else "clear")
+                if op in ("or", "clear") and packed == [0]:
+                    return None, None
+                return _encode_event("cg_flags", (op, packed, None)), None
+            ev = _pop_orig_event(callee)
+            if ev is not None and ev[3] != "noop":
+                return _encode_event(ev[3], ev[4]), None
+            return _encode_event("cg_flags", ("unres", None, f"{callee}({args_str})")), None
+        if callee == "BG_SetPosition":
+            bg_i = _gimple_parse_int(g_args[0]) if len(g_args) > 0 else None
+            x_i = _gimple_parse_int(g_args[1]) if len(g_args) > 1 else None
+            if bg_i is not None and x_i is not None:
+                bg_u = bg_i & 0xFFFF
+                if not (0 <= bg_u < 4):
+                    return None, None
+                return _encode_event("bg_pos", ([bg_u], True, [x_i & 0x1FF], None)), None
+            ev = _pop_orig_event(callee)
+            if ev is not None and ev[3] != "noop":
+                return _encode_event(ev[3], ev[4]), None
+            return _encode_event("bg_pos", ([0, 1, 2, 3], False, None, f"BG_SetPosition({args_str})")), None
+        ev = _pop_orig_event(callee)
+        if ev is not None and ev[3] != "noop":
+            skey = (ev[3], ev[1]) if ev[3] in site_kinds else None
+            return _encode_event(ev[3], ev[4]), skey
+        if callee in ("StartBoxDialogue", "StartBoxDialogueExt"):
+            return _encode_event("box_start", (_DEFAULT_BOX_PROFILE_LIST, None)), None
+        if callee == "StartBoxDialogueDrawText":
+            return _encode_event("box_draw", None), None
+        if callee == "EndCgText":
+            return _encode_event("cg_end", None), None
+        return None, None
+
+    def _match_orig_for_write(tag: str, lhs: str | None, rhs: str) -> list[Any]:
+        q = orig_queues.get(tag, ())
+        if gimple_tag_counts.get(tag, 0) == len(q):
+            ev = _pop_orig_event(tag)
+            if ev is not None:
+                return _encode_event(ev[3], ev[4])
+        iv = _gimple_parse_int(rhs)
+        if tag == "direct_box_write":
+            if lhs == "gBoxDialogueConf.unk_42" and iv is not None:
+                caps, unres = _box_caps_for_values([iv], rhs)
+                return _encode_event("set", (caps, unres))
+            ev = _pop_orig_event(tag)
+            if ev is not None:
+                return _encode_event(ev[3], ev[4])
+            return _encode_event("set", (None, "direct gBoxDialogueConf mutation"))
+        if tag == "direct_cg_flags_write":
+            if lhs == "gCgTextSt.flags" and iv is not None:
+                return _encode_event("cg_flags", ("set", [_pack_cg_flags(iv)], None))
+            ev = _pop_orig_event(tag)
+            if ev is not None:
+                return _encode_event(ev[3], ev[4])
+            return _encode_event("cg_flags", ("unres", None, "direct gCgTextSt.flags mutation"))
+        if lhs is not None and lhs.startswith("gLCDControlBuffer.bgoffset[") and lhs.endswith("].x"):
+            m_bg = re.fullmatch(r"gLCDControlBuffer\.bgoffset\[([^\]]+)\]\.x", lhs)
+            bg_i = _gimple_parse_int(m_bg.group(1)) if m_bg is not None else None
+            if bg_i is not None and 0 <= (bg_i & 0xFFFF) < 4 and iv is not None:
+                return _encode_event("bg_pos", ([bg_i & 0xFFFF], True, [iv & 0x1FF], None))
+        ev = _pop_orig_event(tag)
+        if ev is not None:
+            return _encode_event(ev[3], ev[4])
+        return _encode_event("bg_pos", ([0, 1, 2, 3], False, None, "direct gLCDControlBuffer bgoffset mutation"))
+
+    def _resolve_indirect_node(
+        callee_tok: str, temp_origin: Mapping[str, tuple[str, str]]
+    ) -> list[Any] | None:
+        origin = temp_origin.get(callee_tok)
+        if origin is not None:
+            okind, oval = origin
+            if okind == "member":
+                if oval in (".drawGlyph", ".get_draw_dest"):
+                    return None
+                return ["indirect", oval]
+            if okind == "arr":
+                if oval in resolved_static_arrs:
+                    return ["fnptr_targets", list(resolved_static_arrs[oval])]
+                return ["indirect", f"{oval}[]"]
+            if okind == "var":
+                base_var = oval
+            else:
+                return ["indirect", callee_tok]
+        else:
+            base_var = callee_tok.split(".", 1)[0] if "." in callee_tok else callee_tok
+        if base_var in resolved_static_arrs:
+            return ["fnptr_targets", list(resolved_static_arrs[base_var])]
+        if base_var in resolved_local_fnptrs:
+            dsyms, drefs = resolved_local_fnptrs[base_var]
+            if dsyms and not drefs:
+                return ["fnptr_targets", list(dsyms)]
+            if drefs and not dsyms and len(drefs) == 1:
+                return ["fnptr_ref", list(drefs[0])]
+            return ["fnptr_bundle", [list(dsyms), [list(r) for r in drefs]]]
+        if base_var in file_scope_vars and base_var not in tu_defined_functions:
+            return ["fnptr_ref", ["global_fnptr", base_var]]
+        return ["indirect", base_var or callee_tok]
+
+    # Raw graph: 0 = ENTRY, 1 = EXIT, >= 2 = basic-block entry control nodes & action nodes.
+    exit_ctrl = 1
+    raw_succs: list[set[int]] = [set(), set()]
+    action_node_info: dict[int, tuple[list[Any], tuple[str, int] | None]] = {}
+
+    def _new_ctrl() -> int:
+        nid = len(raw_succs)
+        raw_succs.append(set())
+        return nid
+
+    def _new_action(payload: list[Any], skey: tuple[str, int] | None = None) -> int:
+        nid = len(raw_succs)
+        raw_succs.append(set())
+        action_node_info[nid] = (payload, skey)
+        return nid
+
+    bb_entry_ctrl: dict[int, int] = {bb: _new_ctrl() for bb in all_bbs}
+    for eb in entry_bbs:
+        if eb in bb_entry_ctrl:
+            raw_succs[0].add(bb_entry_ctrl[eb])
+        elif eb == 1:
+            raw_succs[0].add(exit_ctrl)
+
+    for bb in all_bbs:
+        cur = bb_entry_ctrl[bb]
+        temp_origin: dict[str, tuple[str, str]] = {}
+        for stmt in bb_stmts.get(bb, ()):
+            lhs, rhs = _gimple_split_assign(stmt)
+            wtags = _classify_write_tags(stmt, lhs)
+            for wt in wtags:
+                w_node = _match_orig_for_write(wt, lhs, rhs)
+                nid = _new_action(w_node)
+                raw_succs[cur].add(nid)
+                cur = nid
+            parsed_call = _gimple_parse_call(rhs)
+            if parsed_call is not None:
+                c_tok, c_args = parsed_call
+                if _is_indirect_callee(c_tok):
+                    ind_node = _resolve_indirect_node(c_tok, temp_origin)
+                    if ind_node is not None:
+                        nid = _new_action(ind_node)
+                        raw_succs[cur].add(nid)
+                        cur = nid
+                elif c_tok in _GCC_GIMPLE_NOOP_BUILTINS:
+                    pass
+                elif c_tok in local_def_fns:
+                    nid = _new_action(["call", c_tok])
+                    raw_succs[cur].add(nid)
+                    cur = nid
+                elif c_tok in prim_calls:
+                    p_node, p_skey = _match_orig_for_call(c_tok, c_args)
+                    if p_node is not None:
+                        nid = _new_action(p_node, p_skey)
+                        raw_succs[cur].add(nid)
+                        cur = nid
+                elif mode == "cg" and c_tok in ("Proc_Start", "Proc_StartBlocking"):
+                    ps_args = _split_top_level(c_args, ",") if c_args.strip() else []
+                    ps_sym: str | None = None
+                    if ps_args:
+                        p0 = _gimple_strip_casts(ps_args[0])
+                        if p0.startswith("&"):
+                            p0 = _gimple_strip_casts(p0[1:])
+                        elif p0 in temp_origin and temp_origin[p0][0] == "addr":
+                            p0 = temp_origin[p0][1]
+                        if (
+                            re.fullmatch(r"[A-Za-z_]\w*", p0)
+                            and p0 not in _C_KEYWORDS
+                            and p0 not in local_vars
+                            and p0 not in ident_decl_scopes
+                        ):
+                            ps_sym = p0
+                    nid = _new_action(["proc_start", ps_sym] if ps_sym is not None else ["call", c_tok])
+                    raw_succs[cur].add(nid)
+                    cur = nid
+                else:
+                    nid = _new_action(["call", c_tok])
+                    raw_succs[cur].add(nid)
+                    cur = nid
+            elif lhs is not None:
+                clean_rhs = _gimple_strip_casts(rhs)
+                if clean_rhs.startswith("&"):
+                    sym_m = re.fullmatch(r"&([A-Za-z_]\w*)", clean_rhs)
+                    if sym_m is not None:
+                        temp_origin[lhs] = ("addr", sym_m.group(1))
+                else:
+                    m_arr = re.fullmatch(r"([A-Za-z_][\w.]*)\s*\[[^\]]+\]", clean_rhs)
+                    m_mem = re.search(r"(?:->|\.)([A-Za-z_]\w*)$", clean_rhs)
+                    if m_arr is not None:
+                        temp_origin[lhs] = ("arr", m_arr.group(1))
+                    elif m_mem is not None and not re.fullmatch(r"[A-Za-z_]\w*\.\d+_\d+", clean_rhs):
+                        temp_origin[lhs] = ("member", f".{m_mem.group(1)}")
+                    elif re.fullmatch(r"[A-Za-z_][\w.]*", clean_rhs):
+                        temp_origin[lhs] = temp_origin.get(clean_rhs, ("var", clean_rhs))
+
+        for succ_bb in bb_succs.get(bb, ()):
+            if succ_bb == 1:
+                raw_succs[cur].add(exit_ctrl)
+            elif succ_bb in bb_entry_ctrl:
+                raw_succs[cur].add(bb_entry_ctrl[succ_bb])
+
+    # Compact away all pure-control basic-block nodes into dense 1-based action IDs `1..K` and EXIT `K + 1`.
+    sorted_action_rids = sorted(action_node_info)
+    n_compact = len(sorted_action_rids)
+    compact_exit = n_compact + 1
+    raw_to_compact: dict[int, int] = {0: 0, exit_ctrl: compact_exit}
+    encoded_nodes: list[list[Any]] = []
+    site_nodes: dict[tuple[str, int], list[int]] = {}
+    for compact_id, rid in enumerate(sorted_action_rids, start=1):
+        raw_to_compact[rid] = compact_id
+        node_pay, skey = action_node_info[rid]
+        encoded_nodes.append(list(node_pay))
+        if skey is not None:
+            site_nodes.setdefault(skey, []).append(compact_id)
+
+    compacted_edges: list[list[int]] = []
+    for src_raw in [0, *sorted_action_rids]:
+        targets: set[int] = set()
+        seen: set[int] = set()
+        stack = list(raw_succs[src_raw])
+        while stack:
+            cur_r = stack.pop()
+            if cur_r in seen:
+                continue
+            seen.add(cur_r)
+            mapped = raw_to_compact.get(cur_r)
+            if mapped is not None and mapped != 0:
+                targets.add(mapped)
+            else:
+                stack.extend(raw_succs[cur_r])
+        compacted_edges.append(sorted(targets))
+
+    return encoded_nodes, compacted_edges, site_nodes
+
+
+
+def _eval_box_cfg(
+    oi: int | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    seed_node: int,
+    seed_profiles: Iterable[tuple[int, int, int]],
+    seed_preserves: bool,
+    target_node: int,
+    block_on_box_start: bool,
+    resolve_callee: Any = None,
+) -> tuple[
+    bool,
+    frozenset[tuple[int, int, int]],
+    bool,
+    str | None,
+    frozenset[tuple[int, int, int]],
+    str | None,
+]:
+    """Run monotone forward dataflow on a compacted BoxDialogue CFG.
+
+    Returns `(reached, profiles, preserves, unresolved, blocked_profiles, blocked_unresolved)`
+    at `target_node` (`1..K` for `before` queries, `K + 1` for `after`/exit queries).
+    """
+    n_actions = len(nodes)
+    exit_nid = n_actions + 1
+    total = exit_nid + 1
+    if not (0 <= seed_node < total and 0 <= target_node < total):
+        return (False, frozenset(), False, None, frozenset(), None)
+
+    in_reached = [False] * total
+    in_profiles: list[set[tuple[int, int, int]]] = [set() for _ in range(total)]
+    in_pres = [False] * total
+    in_unres: list[str | None] = [None] * total
+
+    out_reached = [False] * total
+    out_profiles: list[set[tuple[int, int, int]]] = [set() for _ in range(total)]
+    out_pres = [False] * total
+    out_unres: list[str | None] = [None] * total
+
+    out_reached[seed_node] = True
+    out_profiles[seed_node] = set(seed_profiles)
+    out_pres[seed_node] = bool(seed_preserves)
+    out_unres[seed_node] = None
+
+    worklist: deque[int] = deque([seed_node])
+    while worklist:
+        u = worklist.popleft()
+        if not out_reached[u] or u >= len(edges):
+            continue
+        u_profs = out_profiles[u]
+        u_pres = out_pres[u]
+        u_unres = out_unres[u]
+        for v in edges[u]:
+            if not (0 <= v < total):
+                continue
+            changed = False
+            if not in_reached[v]:
+                in_reached[v] = True
+                changed = True
+            if u_profs and not u_profs.issubset(in_profiles[v]):
+                in_profiles[v].update(u_profs)
+                changed = True
+            if u_pres and not in_pres[v]:
+                in_pres[v] = True
+                changed = True
+            if u_unres is not None and in_unres[v] is None:
+                in_unres[v] = u_unres
+                changed = True
+            if not changed:
+                continue
+            if v == 0 or v == exit_nid or v == seed_node:
+                continue
+
+            node = nodes[v - 1]
+            nkind = str(node[0])
+            if nkind == "box_draw":
+                nr = True
+                np = set(in_profiles[v])
+                npr = in_pres[v]
+                nu = in_unres[v]
+            elif nkind == "box_start" and block_on_box_start:
+                nr = False
+                np = set()
+                npr = False
+                nu = None
+            elif nkind in ("set", "box_start"):
+                raw_caps, s_unres = node[1], node[2]
+                if s_unres is not None or not raw_caps:
+                    nr = True
+                    np = set()
+                    npr = False
+                    nu = s_unres or "<unresolved BoxDialogue config>"
+                else:
+                    nr = True
+                    np = {(int(c[0]), int(c[1]), int(c[2])) for c in raw_caps}
+                    npr = False
+                    nu = None
+            elif nkind == "indirect":
+                desc = str(node[1])
+                nr = True
+                np = set(in_profiles[v])
+                npr = in_pres[v]
+                nu = in_unres[v] or f"indirect call {desc!r} may mutate BoxDialogue config"
+            elif nkind in ("call", "fnptr_targets", "fnptr_ref", "fnptr_bundle"):
+                if resolve_callee is None:
+                    nr = True
+                    np = set(in_profiles[v])
+                    npr = in_pres[v]
+                    nu = in_unres[v]
+                else:
+                    g_profs, g_pres, g_unres = resolve_callee(oi, node)
+                    if g_unres is not None:
+                        nr = True
+                        np = set(in_profiles[v]) | set(g_profs)
+                        npr = in_pres[v] or g_pres
+                        nu = in_unres[v] or g_unres
+                    elif g_pres:
+                        nr = True
+                        np = set(in_profiles[v]) | set(g_profs)
+                        npr = in_pres[v]
+                        nu = in_unres[v]
+                    elif g_profs:
+                        nr = True
+                        np = set(g_profs)
+                        npr = False
+                        nu = None
+                    else:
+                        nr = False
+                        np = set()
+                        npr = False
+                        nu = None
+            else:
+                nr = True
+                np = set(in_profiles[v])
+                npr = in_pres[v]
+                nu = in_unres[v]
+
+            if (
+                nr != out_reached[v]
+                or np != out_profiles[v]
+                or npr != out_pres[v]
+                or nu != out_unres[v]
+            ):
+                out_reached[v] = nr
+                out_profiles[v] = np
+                out_pres[v] = npr
+                out_unres[v] = nu
+                if nr:
+                    worklist.append(v)
+
+    blocked_profiles: set[tuple[int, int, int]] = set()
+    blocked_unres: str | None = None
+    if block_on_box_start:
+        for v in range(1, n_actions + 1):
+            if v == seed_node:
+                continue
+            if str(nodes[v - 1][0]) == "box_start" and in_reached[v]:
+                blocked_profiles.update(in_profiles[v])
+                if blocked_unres is None and in_unres[v] is not None:
+                    blocked_unres = in_unres[v]
+
+    return (
+        in_reached[target_node],
+        frozenset(in_profiles[target_node]),
+        in_pres[target_node],
+        in_unres[target_node],
+        frozenset(blocked_profiles),
+        blocked_unres,
+    )
+
+
+def _eval_direct_box_cfg(
+    init_caps: Sequence[Sequence[int]] | None,
+    init_unresolved: str | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    mode: str,
+    site_node: Sequence[int] | int | None,
+) -> tuple[int | None, str | None]:
+    """Compute intra-procedural fallback `(max_rows, unresolved)` from direct `set` nodes only."""
+    if init_unresolved is not None or not init_caps:
+        return None, init_unresolved
+    init_profs = tuple((int(c[0]), int(c[1]), int(c[2])) for c in init_caps)
+    if site_node is None:
+        site_nids: list[int] = []
+    elif isinstance(site_node, int):
+        site_nids = [site_node]
+    else:
+        site_nids = [int(n) for n in site_node]
+    if not site_nids or not nodes:
+        return min(p[0] for p in init_profs), None
+    exit_nid = len(nodes) + 1
+    if mode == "before":
+        eff: set[tuple[int, int, int]] = set()
+        any_reached = False
+        any_pres = False
+        for snid in site_nids:
+            reached, profs, pres, unres, _, _ = _eval_box_cfg(
+                None,
+                nodes,
+                edges,
+                seed_node=0,
+                seed_profiles=(),
+                seed_preserves=True,
+                target_node=snid,
+                block_on_box_start=False,
+            )
+            if unres is not None:
+                return None, unres
+            if reached:
+                any_reached = True
+                eff.update(profs)
+                if pres:
+                    any_pres = True
+        if not any_reached or any_pres or not eff:
+            eff.update(init_profs)
+        return min(p[0] for p in eff), None
+    eff_after: set[tuple[int, int, int]] = set()
+    for snid in site_nids:
+        reached, profs, _pres, unres, b_profs, b_unres = _eval_box_cfg(
+            None,
+            nodes,
+            edges,
+            seed_node=snid,
+            seed_profiles=init_profs,
+            seed_preserves=False,
+            target_node=exit_nid,
+            block_on_box_start=True,
+        )
+        if not reached:
+            if b_unres is not None:
+                return None, b_unres
+            eff_after.update(b_profs if b_profs else init_profs)
+        else:
+            if unres is not None:
+                return None, unres
+            eff_after.update(profs if profs else init_profs)
+    if not eff_after:
+        eff_after.update(init_profs)
+    return min(p[0] for p in eff_after), None
+
+
+def _collect_direct_box_conf_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+    *,
+    is_local_fn: bool = False,
+) -> list[tuple[int, int, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, caps, unresolved)` for direct `gBoxDialogueConf.unk_42` mutations."""
+    if (
+        (caller_fn == "SetDialogueBoxConfig" and not is_local_fn)
+        or "gBoxDialogueConf" not in masked_block
+    ):
+        return []
+    found: list[tuple[int, int, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    unk42_match_spans: list[tuple[int, int]] = []
+    for m in _BOX_CONF_UNK42_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        unk42_match_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), None, "direct gBoxDialogueConf.unk_42 mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, None, "direct gBoxDialogueConf.unk_42 mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op == "=":
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + 1)
+            if rhs_info is None:
+                found.append((pos, op_start + 1, None, "direct gBoxDialogueConf.unk_42 mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            caps, unres = _box_caps_for_values(vals, rhs)
+            span = (pos, rhs_end)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, rhs_end, caps, unres))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), None, "direct gBoxDialogueConf.unk_42 mutation"))
+
+    for wm in _BOX_CONF_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), None, "direct gBoxDialogueConf struct write"))
+
+    for am in _BOX_CONF_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        # Ignore `(&gBoxDialogueConf)->unk_42` already inspected above as a read or write.
+        if any(u_s <= pos < u_e for u_s, u_e in unk42_match_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        # Safe non-unk_42 member addresses used by stock src/helpbox.c (&gBoxDialogueConf.font / .texts / .unk_40).
+        if re.match(r"^\.\s*(?:font|texts|unk_40)\b", tail):
+            continue
+        found.append((pos, am.end(), None, "gBoxDialogueConf address escape"))
+    return found
+
+
+def _cg_flags_apply_op(mask: int, op: str, vals: Sequence[int] | None) -> int:
+    """Apply a packed 4-bit CG flag op (`set`/`or`/`clear`/`and`) to a 16-bit flag mask."""
+    if not mask or not vals:
+        return 0
+    if op == "set":
+        out = 0
+        for v in vals:
+            out |= 1 << (int(v) & 0xF)
+        return out
+    out = 0
+    for b in range(16):
+        if not (mask & (1 << b)):
+            continue
+        for v in vals:
+            iv = int(v) & 0xF
+            if op == "or":
+                out |= 1 << (b | iv)
+            elif op == "clear":
+                out |= 1 << (b & (~iv & 0xF))
+            elif op == "and":
+                out |= 1 << (b & iv)
+    return out
+
+
+def _eval_cg_flags_cfg(
+    oi: int | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    seed_node: int,
+    seed_vec: tuple[int, ...],
+    target_node: int,
+    block_on_cg_boundary: bool,
+    resolve_callee: Any = None,
+) -> tuple[bool, tuple[int, ...], str | None, tuple[int, ...], str | None]:
+    """Run monotone forward dataflow for packed 4-bit CG horizontal-viewport flags (`0xC003`).
+
+    Returns `(reached, out_vec, unresolved, blocked_vec, blocked_unresolved)`.
+    """
+    n_actions = len(nodes)
+    exit_nid = n_actions + 1
+    total = exit_nid + 1
+    zero_vec = (0,) * 16
+    if not (0 <= seed_node < total and 0 <= target_node < total):
+        return (False, zero_vec, None, zero_vec, None)
+
+    in_reached = [False] * total
+    in_vec: list[list[int]] = [[0] * 16 for _ in range(total)]
+    in_unres: list[str | None] = [None] * total
+
+    out_reached = [False] * total
+    out_vec: list[tuple[int, ...]] = [zero_vec] * total
+    out_unres: list[str | None] = [None] * total
+
+    out_reached[seed_node] = True
+    out_vec[seed_node] = tuple(int(m) for m in seed_vec)
+    out_unres[seed_node] = None
+
+    worklist: deque[int] = deque([seed_node])
+    while worklist:
+        u = worklist.popleft()
+        if not out_reached[u] or u >= len(edges):
+            continue
+        u_vec = out_vec[u]
+        u_unres = out_unres[u]
+        for v in edges[u]:
+            if not (0 <= v < total):
+                continue
+            changed = False
+            if not in_reached[v]:
+                in_reached[v] = True
+                changed = True
+            iv = in_vec[v]
+            for i in range(16):
+                nv_i = iv[i] | u_vec[i]
+                if nv_i != iv[i]:
+                    iv[i] = nv_i
+                    changed = True
+            if u_unres is not None and in_unres[v] is None:
+                in_unres[v] = u_unres
+                changed = True
+            if not changed:
+                continue
+            if v == 0 or v == exit_nid or v == seed_node:
+                continue
+
+            node = nodes[v - 1]
+            nkind = str(node[0])
+            cur_v = tuple(in_vec[v])
+            cur_u = in_unres[v]
+            if nkind == "cg_flags":
+                f_op, f_vals, f_u = str(node[1]), node[2], node[3]
+                if f_op == "unres" or f_u is not None or not f_vals:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u or f_u or "<unresolved CG flags>"
+                else:
+                    nr = True
+                    nv = tuple(_cg_flags_apply_op(m, f_op, f_vals) for m in cur_v)
+                    nu = None if f_op == "set" else cur_u
+            elif nkind == "cg_start":
+                if block_on_cg_boundary:
+                    nr = False
+                    nv = zero_vec
+                    nu = None
+                else:
+                    s_vals, s_u = node[1], node[2]
+                    if s_u is not None or not s_vals:
+                        nr = True
+                        nv = zero_vec
+                        nu = s_u or "<unresolved CG start flags>"
+                    else:
+                        nr = True
+                        nv = tuple(_cg_flags_apply_op(m, "set", s_vals) for m in cur_v)
+                        nu = None
+            elif nkind == "cg_end":
+                if block_on_cg_boundary:
+                    nr = False
+                    nv = zero_vec
+                    nu = None
+                else:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u
+            elif nkind == "indirect":
+                desc = str(node[1])
+                nr = True
+                nv = cur_v
+                nu = cur_u or f"indirect call {desc!r} may mutate CG text flags"
+            elif nkind in ("call", "fnptr_targets", "fnptr_ref", "fnptr_bundle", "proc_start"):
+                if resolve_callee is None:
+                    nr = True
+                    nv = cur_v
+                    nu = cur_u
+                else:
+                    g_table, g_unres = resolve_callee(oi, node)
+                    if g_unres is None and not any(g_table):
+                        nr = False
+                        nv = zero_vec
+                        nu = None
+                    else:
+                        nr = True
+                        composed: list[int] = [0] * 16
+                        for i in range(16):
+                            src_m = cur_v[i]
+                            if not src_m:
+                                continue
+                            om = 0
+                            for b in range(16):
+                                if src_m & (1 << b):
+                                    om |= g_table[b]
+                            composed[i] = om
+                        nv = tuple(composed)
+                        # A definite constant overwrite across all inputs clears prior unresolved flags.
+                        is_const_set = (
+                            g_unres is None
+                            and g_table[0] != 0
+                            and all(m == g_table[0] for m in g_table)
+                        )
+                        nu = None if is_const_set else (cur_u or g_unres)
+            else:
+                nr = True
+                nv = cur_v
+                nu = cur_u
+
+            if nr != out_reached[v] or nv != out_vec[v] or nu != out_unres[v]:
+                out_reached[v] = nr
+                out_vec[v] = nv
+                out_unres[v] = nu
+                if nr:
+                    worklist.append(v)
+
+    blocked = [0] * 16
+    blocked_unres: str | None = None
+    if block_on_cg_boundary:
+        for v in range(1, n_actions + 1):
+            if v == seed_node:
+                continue
+            if str(nodes[v - 1][0]) in ("cg_start", "cg_end") and in_reached[v]:
+                for i in range(16):
+                    blocked[i] |= in_vec[v][i]
+                if blocked_unres is None and in_unres[v] is not None:
+                    blocked_unres = in_unres[v]
+
+    return (
+        in_reached[target_node],
+        tuple(in_vec[target_node]),
+        in_unres[target_node],
+        tuple(blocked),
+        blocked_unres,
+    )
+
+
+def _merge_bg_state_4(
+    a: tuple[tuple[frozenset[int], bool, str | None], ...],
+    b: tuple[tuple[frozenset[int], bool, str | None], ...],
+) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+    return tuple(
+        (a[i][0] | b[i][0], a[i][1] or b[i][1], a[i][2] or b[i][2])
+        for i in range(4)
+    )
+
+
+def _compose_bg_state_4(
+    cur: tuple[tuple[frozenset[int], bool, str | None], ...],
+    eff: tuple[tuple[frozenset[int], bool, str | None], ...],
+) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+    out: list[tuple[frozenset[int], bool, str | None]] = []
+    for i in range(4):
+        cv, cp, cu = cur[i]
+        ev, ep, eu = eff[i]
+        if eu is not None:
+            out.append((cv | ev, cp if ep else False, cu or eu))
+        elif ep:
+            out.append((cv | ev, cp, cu))
+        elif ev:
+            out.append((ev, False, None))
+        else:
+            out.append((frozenset(), False, None))
+    return tuple(out)
+
+
+def _eval_bg_pos_cfg(
+    oi: int | None,
+    nodes: Sequence[Sequence[Any]],
+    edges: Sequence[Sequence[int]],
+    *,
+    seed_node: int,
+    seed_state: tuple[tuple[frozenset[int], bool, str | None], ...],
+    target_node: int,
+    block_on_cg_boundary: bool,
+    resolve_callee: Any = None,
+) -> tuple[
+    bool,
+    tuple[tuple[frozenset[int], bool, str | None], ...],
+    tuple[tuple[frozenset[int], bool, str | None], ...],
+]:
+    """Run monotone forward dataflow for `gLCDControlBuffer.bgoffset[0..3].x & 0x1FF`."""
+    empty_4: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+        (frozenset(), False, None),
+    ) * 4
+    n_actions = len(nodes)
+    exit_nid = n_actions + 1
+    total = exit_nid + 1
+    if not (0 <= seed_node < total and 0 <= target_node < total):
+        return (False, empty_4, empty_4)
+
+    in_reached = [False] * total
+    in_st: list[tuple[tuple[frozenset[int], bool, str | None], ...]] = [empty_4] * total
+    out_reached = [False] * total
+    out_st: list[tuple[tuple[frozenset[int], bool, str | None], ...]] = [empty_4] * total
+
+    out_reached[seed_node] = True
+    out_st[seed_node] = seed_state
+
+    worklist: deque[int] = deque([seed_node])
+    while worklist:
+        u = worklist.popleft()
+        if not out_reached[u] or u >= len(edges):
+            continue
+        u_st = out_st[u]
+        for v in edges[u]:
+            if not (0 <= v < total):
+                continue
+            merged = _merge_bg_state_4(in_st[v], u_st)
+            if in_reached[v] and merged == in_st[v]:
+                continue
+            in_reached[v] = True
+            in_st[v] = merged
+            if v == 0 or v == exit_nid or v == seed_node:
+                continue
+
+            node = nodes[v - 1]
+            nkind = str(node[0])
+            cur_st = in_st[v]
+            if nkind == "bg_pos":
+                bgs, def_bg, x_vals, u_msg = node[1], bool(node[2]), node[3], node[4]
+                nxt_list = list(cur_st)
+                for bg in bgs:
+                    bi = int(bg)
+                    if not (0 <= bi < 4):
+                        continue
+                    ov, op, ou = cur_st[bi]
+                    if u_msg is not None or x_vals is None:
+                        if def_bg:
+                            nxt_list[bi] = (
+                                frozenset(),
+                                False,
+                                u_msg or "<unresolved BG_SetPosition>",
+                            )
+                        else:
+                            nxt_list[bi] = (
+                                ov,
+                                op,
+                                ou or u_msg or "<unresolved BG_SetPosition>",
+                            )
+                    else:
+                        xs = frozenset(int(x) & 0x1FF for x in x_vals)
+                        if def_bg:
+                            nxt_list[bi] = (xs, False, None)
+                        else:
+                            nxt_list[bi] = (ov | xs, op, ou)
+                nr = True
+                ns = tuple(nxt_list)
+            elif nkind in ("cg_start", "cg_end") and block_on_cg_boundary:
+                nr = False
+                ns = empty_4
+            elif nkind == "indirect":
+                desc = str(node[1])
+                nr = True
+                ns = tuple(
+                    (
+                        cur_st[i][0],
+                        cur_st[i][1],
+                        cur_st[i][2] or f"indirect call {desc!r} may mutate BG scroll offset",
+                    )
+                    for i in range(4)
+                )
+            elif nkind in ("call", "fnptr_targets", "fnptr_ref", "fnptr_bundle", "proc_start"):
+                if resolve_callee is None:
+                    nr = True
+                    ns = cur_st
+                else:
+                    g_eff = resolve_callee(oi, node)
+                    if all(not ev and not ep and eu is None for ev, ep, eu in g_eff):
+                        nr = False
+                        ns = empty_4
+                    else:
+                        nr = True
+                        ns = _compose_bg_state_4(cur_st, g_eff)
+            else:
+                nr = True
+                ns = cur_st
+
+            if nr != out_reached[v] or ns != out_st[v]:
+                out_reached[v] = nr
+                out_st[v] = ns
+                if nr:
+                    worklist.append(v)
+
+    blocked = empty_4
+    if block_on_cg_boundary:
+        for v in range(1, n_actions + 1):
+            if v == seed_node:
+                continue
+            if str(nodes[v - 1][0]) in ("cg_start", "cg_end") and in_reached[v]:
+                blocked = _merge_bg_state_4(blocked, in_st[v])
+
+    return (in_reached[target_node], in_st[target_node], blocked)
+
+
+def _collect_direct_cg_flags_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+    *,
+    is_local_fn: bool = False,
+) -> list[tuple[int, int, str, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, op, packed_vals, unresolved)` for direct `gCgTextSt.flags` mutations."""
+    if (
+        (
+            caller_fn in ("SetCgTextFlags", "SetCgTextFlag", "ClearCgTextFlag", "StartCgText")
+            and not is_local_fn
+        )
+        or "gCgTextSt" not in masked_block
+    ):
+        return []
+    found: list[tuple[int, int, str, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    flags_match_spans: list[tuple[int, int]] = []
+    for m in _CG_ST_FLAGS_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        flags_match_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), "unres", None, "direct gCgTextSt.flags mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, "unres", None, "direct gCgTextSt.flags mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op in ("=", "|=", "&="):
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + len(op))
+            if rhs_info is None:
+                found.append((pos, op_start + len(op), "unres", None, "direct gCgTextSt.flags mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            span = (pos, rhs_end)
+            if span in seen_spans:
+                continue
+            seen_spans.add(span)
+            if not vals:
+                found.append((pos, rhs_end, "unres", None, f"direct gCgTextSt.flags {op} {rhs}"))
+            else:
+                packed = sorted({_pack_cg_flags(int(v)) for v in vals})
+                fop = "set" if op == "=" else ("or" if op == "|=" else "and")
+                if fop == "or" and packed == [0]:
+                    continue
+                if fop == "and" and packed == [0xF]:
+                    continue
+                found.append((pos, rhs_end, fop, packed, None))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), "unres", None, "direct gCgTextSt.flags mutation"))
+
+    for wm in _CG_ST_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), "unres", None, "direct gCgTextSt struct write"))
+
+    for am in _CG_ST_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        if any(u_s <= pos < u_e for u_s, u_e in flags_match_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        if re.match(r"^\.\s*(?:font|texts|bldCnt|bldAlpha)\b", tail):
+            continue
+        found.append((pos, am.end(), "unres", None, "gCgTextSt address escape"))
+    return found
+
+
+def _collect_direct_bgoffset_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+    *,
+    is_local_fn: bool = False,
+) -> list[tuple[int, int, list[int], bool, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, bgs, definite_bg, x_vals, unresolved)` for direct `bgoffset[].x` writes."""
+    if (
+        (caller_fn in ("BG_SetPosition", "SyncDispIo") and not is_local_fn)
+        or "gLCDControlBuffer" not in masked_block
+    ):
+        return []
+    found: list[tuple[int, int, list[int], bool, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    handled_spans: list[tuple[int, int]] = []
+
+    def _eval_bg_index(idx_s: str, pos: int) -> tuple[list[int], bool]:
+        idx_vals = eval_finite_int_expr(idx_s, use_pos=pos)
+        if not idx_vals:
+            return [0, 1, 2, 3], False
+        raw_set = {int(v) & 0xFFFF for v in idx_vals}
+        valid = sorted(b for b in raw_set if 0 <= b < 4)
+        return valid, (len(valid) == 1 and len(raw_set) == 1)
+
+    for m in _LCD_BGOFFSET_X_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        handled_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        bgs, def_bg = _eval_bg_index(m.group(1), pos)
+        if not bgs:
+            continue
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), bgs, def_bg, None, "direct bgoffset.x mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, bgs, def_bg, None, "direct bgoffset.x mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op == "=":
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + 1)
+            if rhs_info is None:
+                found.append((pos, op_start + 1, bgs, def_bg, None, "direct bgoffset.x mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            span = (pos, rhs_end)
+            if span in seen_spans:
+                continue
+            seen_spans.add(span)
+            if not vals:
+                found.append((pos, rhs_end, bgs, def_bg, None, f"direct bgoffset.x = {rhs}"))
+            else:
+                xs = sorted({int(v) & 0x1FF for v in vals})
+                found.append((pos, rhs_end, bgs, def_bg, xs, None))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), bgs, def_bg, None, f"direct bgoffset.x {op} mutation"))
+
+    for m in _LCD_BGOFFSET_ELEM_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        after = masked_block[m.end() :].lstrip()
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        bgs, def_bg = _eval_bg_index(m.group(1), pos)
+        if bgs:
+            found.append((pos, m.end(), bgs, def_bg, None, "direct bgoffset struct write"))
+
+    for wm in _LCD_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), [0, 1, 2, 3], False, None, "direct gLCDControlBuffer struct write"))
+
+    for am in _LCD_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        if any(u_s <= pos < u_e for u_s, u_e in handled_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        m_fld = re.match(r"^\.\s*([A-Za-z_]\w*)\b", tail)
+        if m_fld is not None and m_fld.group(1) in _LCD_SAFE_NON_BGOFFSET_FIELDS:
+            continue
+        # Ignore read-only `(&gLCDControlBuffer)->bgoffset[i].x` / `.y` handled above or read-only.
+        if re.match(r"^\)\s*->\s*([A-Za-z_]\w*)\b", tail):
+            m_arr = re.match(r"^\)\s*->\s*([A-Za-z_]\w*)\b", tail)
+            if m_arr is not None and m_arr.group(1) in _LCD_SAFE_NON_BGOFFSET_FIELDS:
+                continue
+        found.append((pos, am.end(), [0, 1, 2, 3], False, None, "gLCDControlBuffer address escape"))
+    return found
+
+
+def _is_proccmd_array_type(dies: Mapping[int, dict[str, Any]], type_off: int) -> bool:
+    """Return True when DWARF type_off is an array of 8-byte `struct ProcCmd`."""
+    cur: int | None = type_off
+    seen: set[int] = set()
+    while cur is not None and cur in dies and cur not in seen:
+        seen.add(cur)
+        td = dies[cur]
+        if td["tag"] in ("DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_typedef"):
+            cur = _die_type_ref(dies, td)
+            continue
+        break
+    if cur is None or cur not in dies or dies[cur]["tag"] != "DW_TAG_array_type":
+        return False
+    elem: int | None = _die_type_ref(dies, dies[cur])
+    seen_e: set[int] = set()
+    while elem is not None and elem in dies and elem not in seen_e:
+        seen_e.add(elem)
+        ed = dies[elem]
+        if ed["tag"] in ("DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_typedef"):
+            elem = _die_type_ref(dies, ed)
+            continue
+        break
+    if elem is None or elem not in dies or dies[elem]["tag"] != "DW_TAG_structure_type":
+        return False
+    return _die_name(dies, dies[elem]) == "ProcCmd" and _type_byte_size(dies, elem) == 8
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
 _POPUP_OP_MSG = 6
 _SPECIAL_TRANSFORM_FIELDS = frozenset((
@@ -251,10 +3605,12 @@ MESSAGE_FIELD_NAMES: frozenset[str] = frozenset((
 # Non-gameplay typedefs that must never be validated against MSG_COUNT.
 _EXCLUDED_TYPEDEFS: frozenset[str] = frozenset(("ExpansionMsgId",))
 
-# MenuItemDef.onDraw callbacks that interpret nameMsgId/helpMsgId as ExpansionMsgId,
-# not gameplay MSG_* indices (src/bmmenu.c, src/debugtools_tools.c, src/debugtools_registry.c).
+# MenuItemDef.onDraw callbacks that interpret nameMsgId/helpMsgId as ExpansionMsgId
+# or ExpansionLocaleId, not gameplay MSG_* indices (src/bmmenu.c, src/debugtools_*.c,
+# src/expansion_language_menu.c).
 _EXPANSION_MENU_DRAW_FUNCS: frozenset[str] = frozenset((
     "ExpansionMapMenuItem_Draw",
+    "ExpansionLanguageMenu_RowDraw",
     "DebugToolsTools_LocalizedMenuItemDraw",
     "DebugToolsUnit_ReadOnlyMenuItemDraw",
     "DebugToolsUnit_ValueMenuItemDraw",
@@ -315,7 +3671,6 @@ _LEADING_QUAL_STAR_RE = re.compile(
 _FNPTR_PAREN_STAR_RE = re.compile(r"\(\s*\*")
 _TRAILING_IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*$")
 _PLAIN_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
-_ADDR_TAKEN_IDENT_RE = re.compile(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b")
 _LABEL_OR_CASE_RE = re.compile(
     r"(?:^|[;{}])\s*(?:<[^>]+>|[A-Za-z_]\w*|case\b[^:]*|default)\s*:(?!:)",
     re.MULTILINE,
@@ -328,14 +3683,7 @@ _LOCAL_SCALAR_DECL_RE = re.compile(
 _LOCAL_STRUCT_INIT_RE = re.compile(
     r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*((?:\[[^\]]*\]\s*)*)=\s*\{"
 )
-_SIZEOF_SIMPLE_RE = re.compile(r"\bsizeof\s*\([^()]*\)")
-_IDENT_TOKEN_RE = re.compile(r"(?<![.>\w])([A-Za-z_]\w*)\b")
 _BARE_NONCALL_IDENT_RE = re.compile(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()")
-_SCALAR_LABEL_DEF_RE = re.compile(
-    r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
-    re.MULTILINE,
-)
-_GOTO_LABEL_RE = re.compile(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;")
 
 
 def _extract_local_fnptr_decl_name(line: str) -> str | None:
@@ -725,6 +4073,7 @@ def _observation_compile_preprocessed_command(
     preprocessed_input: Path,
     object_output: Path,
     tree_dump_output: Path,
+    cfg_dump_output: Path | None = None,
 ) -> list[str]:
     """Compile already-preprocessed .i at -O0 -g2 so static consts & DWARF survive."""
     command: list[str] = []
@@ -748,6 +4097,10 @@ def _observation_compile_preprocessed_command(
         "-x", "cpp-output",
         "-O0", "-g2",
         f"-fdump-tree-original={tree_dump_output}",
+    ])
+    if cfg_dump_output is not None:
+        command.append(f"-fdump-tree-cfg-blocks-lineno={cfg_dump_output}")
+    command.extend([
         "-c", str(preprocessed_input),
         "-o", str(object_output),
     ])
@@ -795,6 +4148,18 @@ def load_valid_portrait_ids(repo_root: Path) -> frozenset[int]:
     return ids
 
 
+_ARM_DIRECT_CALL_BRANCH_RELOC_TYPES: frozenset[int] = frozenset((
+    1,    # R_ARM_PC24
+    10,   # R_ARM_THM_CALL
+    28,   # R_ARM_CALL
+    29,   # R_ARM_JUMP24
+    30,   # R_ARM_THM_JUMP24
+    51,   # R_ARM_THM_JUMP19
+    102,  # R_ARM_THM_JUMP11
+    103,  # R_ARM_THM_JUMP8
+))
+
+
 def _parse_elf32(
     path: Path,
 ) -> tuple[
@@ -802,6 +4167,7 @@ def _parse_elf32(
     dict[int, dict[int, tuple[int, str, int, int, int]]],
     list[dict[str, Any]],
     int | None,
+    dict[int, dict[int, int]],
 ]:
     data = Path(path).read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
@@ -858,13 +4224,16 @@ def _parse_elf32(
                 })
 
     relocs: dict[int, dict[int, tuple[int, str, int, int, int]]] = {}
+    reloc_types: dict[int, dict[int, int]] = {}
     for sec in sections:
         if sec["type"] in (4, 9):  # SHT_RELA=4, SHT_REL=9
             entsz = sec["entsize"] or (12 if sec["type"] == 4 else 8)
             rmap = relocs.setdefault(sec["info"], {})
+            tmap = reloc_types.setdefault(sec["info"], {})
             for pos in range(0, sec["size"], entsz):
                 r_off, r_info = struct.unpack_from("<II", sec["data"], pos)
                 sym_idx = r_info >> 8
+                tmap[r_off] = r_info & 0xFF
                 if sym_idx < len(symbols):
                     sym = symbols[sym_idx]
                     rmap[r_off] = (
@@ -873,11 +4242,212 @@ def _parse_elf32(
                 else:
                     rmap[r_off] = (sym_idx, "", 0, 0, 0)
 
-    return sections, relocs, symbols, debug_info_shndx
+    return sections, relocs, symbols, debug_info_shndx, reloc_types
+
+
+_TACTICIAN_PROVIDER_FUNCTIONS: frozenset[str] = frozenset((
+    "Tactician_InitScreen",
+    "TacticianTryAppendChar",
+    "Tactician_DrawCharGrid",
+    "Tactician_MapNameToConfIndices",
+    "GetTacticianTextConf",
+))
+
+
+def _read_elf_cstr_at(
+    sections: Sequence[Mapping[str, Any]],
+    shndx: int,
+    offset: int,
+    max_size: int | None = None,
+) -> bytes | None:
+    if not (0 < shndx < len(sections)):
+        return None
+    sec = sections[shndx]
+    if sec["type"] not in (1, 8) or not (sec["flags"] & 0x2) or (sec["flags"] & 0x4):
+        return None
+    data = sec["data"]
+    if not (0 <= offset < len(data)):
+        return None
+    limit = len(data) if max_size is None else min(len(data), offset + max_size)
+    end = data.find(b"\x00", offset, limit)
+    if end < 0:
+        end = limit
+    return data[offset:end]
+
+
+def _resolve_elf_reloc_cstr(
+    sections: Sequence[Mapping[str, Any]],
+    relocs: Mapping[int, Mapping[int, tuple[int, str, int, int, int]]],
+    sec_idx: int,
+    r_off: int,
+) -> bytes | None:
+    sec_rmap = relocs.get(sec_idx, {})
+    if r_off not in sec_rmap:
+        return None
+    _r_sym_idx, _r_sym_name, r_sym_type, r_sym_shndx, r_sym_val = sec_rmap[r_off]
+    src_data = sections[sec_idx]["data"]
+    if r_off + 4 > len(src_data):
+        return None
+    (addend,) = struct.unpack_from("<i", src_data, r_off)
+    if r_sym_type == 3:  # STT_SECTION
+        target_off = addend
+    elif r_sym_type in (0, 1) and 0 < r_sym_shndx < len(sections):
+        target_off = r_sym_val + addend
+    else:
+        return None
+    return _read_elf_cstr_at(sections, r_sym_shndx, target_off)
+
+
+def _tactician_conf_layout(dies: Mapping[int, dict[str, Any]]) -> tuple[int, int, int]:
+    """Return (entry_size, str_offset, str_byte_size) for gTacticianTextConf from DWARF."""
+    struct_die: dict[str, Any] | None = None
+    for die in dies.values():
+        if die["tag"] == "DW_TAG_variable" and _die_name(dies, die) == "gTacticianTextConf":
+            udie, _ = _unwrap_type(dies, _die_type_ref(dies, die))
+            if udie is not None and udie["tag"] == "DW_TAG_array_type":
+                edie, _ = _unwrap_type(dies, _die_ref(udie, "DW_AT_type"))
+                if edie is not None and edie["tag"] == "DW_TAG_structure_type":
+                    struct_die = edie
+                    break
+    if struct_die is None:
+        for die in dies.values():
+            if die["tag"] == "DW_TAG_structure_type" and _die_name(dies, die) == "TacticianTextConf":
+                struct_die = die
+                break
+    if struct_die is not None:
+        entry_size = _parse_dwarf_int(struct_die["attrs"].get("DW_AT_byte_size", ""))
+        if entry_size and entry_size > 0:
+            for c_off in struct_die.get("children", ()):
+                cd = dies.get(c_off)
+                if cd and cd["tag"] == "DW_TAG_member" and _die_name(dies, cd) == "str":
+                    str_off = _parse_dwarf_int(cd["attrs"].get("DW_AT_data_member_location", ""))
+                    str_sz = _type_byte_size(dies, _die_type_ref(dies, cd))
+                    if str_off is not None and str_sz is not None and str_sz > 0:
+                        return entry_size, str_off, str_sz
+    return 64, 0, 48
+
+
+def _extract_elf_tactician_grids(
+    *,
+    sections: Sequence[Mapping[str, Any]],
+    relocs: Mapping[int, Mapping[int, tuple[int, str, int, int, int]]],
+    symbols: Sequence[Mapping[str, Any]],
+    dies: Mapping[int, dict[str, Any]],
+    elf_by_exact_name: Mapping[str, Mapping[str, Any]],
+    logical_source: str,
+    selected_source: str,
+    defined_functions: set[str],
+) -> dict[str, Any]:
+    """Extract compiled ELF tactician grid strings (`sTacticianGrid*`, `gTacticianTextConf`)."""
+    result: dict[str, Any] = {}
+    seen_grid_syms: dict[str, Mapping[str, Any]] = {}
+    grid_order: list[str] = []
+    for sym in symbols:
+        sname = sym["name"]
+        if not sname or sname.startswith("$"):
+            continue
+        if not (sname.startswith("sTacticianGridJa") or sname.startswith("sTacticianGridZhHans")):
+            continue
+        if sym["type"] not in (0, 1) or sym["size"] <= 0:
+            continue
+        shndx = sym["shndx"]
+        if not (0 < shndx < len(sections)):
+            continue
+        sec = sections[shndx]
+        if sec["type"] not in (1, 8) or not (sec["flags"] & 0x2) or (sec["flags"] & 0x4):
+            continue
+        prev = seen_grid_syms.get(sname)
+        if prev is None:
+            grid_order.append(sname)
+            seen_grid_syms[sname] = sym
+        elif sym["type"] == 1 and prev["type"] != 1:
+            seen_grid_syms[sname] = sym
+
+    ja_grids: list[list[str]] = []
+    zh_grids: list[list[str]] = []
+    for sname in grid_order:
+        sym = seen_grid_syms[sname]
+        shndx = sym["shndx"]
+        val = sym["value"]
+        size = sym["size"]
+        sec_rmap = relocs.get(shndx, {})
+        sym_relocs = sorted(r_off for r_off in sec_rmap if val <= r_off < val + size)
+        if sym_relocs and size % 4 == 0:
+            parts: list[bytes] = []
+            for r_off in sym_relocs:
+                if (r_off - val) % 4 != 0:
+                    continue
+                chunk = _resolve_elf_reloc_cstr(sections, relocs, shndx, r_off)
+                if chunk is None:
+                    raise CompiledInputError(
+                        f"{selected_source}: unresolved string relocation in {sname}"
+                    )
+                parts.append(chunk)
+            raw_bytes = b"".join(parts)
+        else:
+            raw_bytes = _read_elf_cstr_at(sections, shndx, val, size)
+            if raw_bytes is None:
+                continue
+        try:
+            decoded = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise CompiledInputError(
+                f"{selected_source}: {sname} contains invalid UTF-8 bytes in compiled ELF: {error}"
+            ) from error
+        if sname.startswith("sTacticianGridJa"):
+            ja_grids.append([sname, decoded])
+        else:
+            zh_grids.append([sname, decoded])
+
+    if ja_grids:
+        result["ja"] = ja_grids
+    if zh_grids:
+        result["zh-Hans"] = zh_grids
+
+    conf_sym = elf_by_exact_name.get("gTacticianTextConf")
+    if conf_sym is not None and 0 < conf_sym["shndx"] < len(sections):
+        conf_shndx = conf_sym["shndx"]
+        conf_sec = sections[conf_shndx]
+        if (
+            conf_sec["type"] in (1, 8)
+            and (conf_sec["flags"] & 0x2)
+            and not (conf_sec["flags"] & 0x4)
+        ):
+            entry_size, str_offset, str_byte_size = _tactician_conf_layout(dies)
+            conf_val = conf_sym["value"]
+            conf_end = conf_val + conf_sym["size"]
+            conf_rmap = relocs.get(conf_shndx, {})
+            ascii_strings: set[str] = set()
+            for r_off in sorted(conf_rmap):
+                if not (conf_val <= r_off < conf_end):
+                    continue
+                in_entry = (r_off - conf_val) % entry_size
+                if not (
+                    str_offset <= in_entry < str_offset + str_byte_size
+                    and (in_entry - str_offset) % 4 == 0
+                ):
+                    continue
+                raw_bytes = _resolve_elf_reloc_cstr(sections, relocs, conf_shndx, r_off)
+                if raw_bytes is None:
+                    raise CompiledInputError(
+                        f"{selected_source}: unresolved string relocation in "
+                        f"gTacticianTextConf at offset {r_off - conf_val}"
+                    )
+                decoded = raw_bytes.decode("utf-8", errors="replace")
+                if decoded:
+                    ascii_strings.add(decoded)
+            result["ascii"] = sorted(ascii_strings)
+
+    if logical_source == "src/sio_tactician.c" or bool(
+        defined_functions & _TACTICIAN_PROVIDER_FUNCTIONS
+    ):
+        result["provider"] = True
+
+    return result
 
 
 def _parse_dwarf_int(raw: str) -> int | None:
-    plus = re.search(r"DW_OP_plus_uconst:\s*(\d+)", raw)
+    plus = _DWARF_PLUS_UCONST_RE.search(raw)
     if plus:
         return int(plus.group(1), 10)
     text = raw.strip()
@@ -895,7 +4465,7 @@ def _parse_dwarf_int(raw: str) -> int | None:
             return int(token, 16)
         except ValueError:
             return None
-    if re.fullmatch(r"-?\d+", token):
+    if _SIGNED_DEC_INT_RE.fullmatch(token):
         return int(token, 10)
     return None
 
@@ -1118,6 +4688,7 @@ def _collect_struct_fields(
     *,
     max_bytes: int,
     array_index: int | None = None,
+    array_path: str = "",
     rel_map: Mapping[int, str] | None = None,
 ) -> None:
     die, typedefs = _unwrap_type(dies, type_offset)
@@ -1146,14 +4717,39 @@ def _collect_struct_fields(
                 total_elems = (max_bytes - base_offset) // elem_size
                 break
             total_elems *= dim
+        multi_dims_valid = len(dims) > 1 and all(
+            isinstance(d, int) and d > 0 for d in dims[1:]
+        )
         for index in range(max(0, total_elems)):
             elem_off = base_offset + index * elem_size
             if elem_off + elem_size > max_bytes:
                 break
+            if multi_dims_valid:
+                rem = index
+                inner_dim = int(dims[-1])
+                eff_idx = rem % inner_dim
+                rem //= inner_dim
+                outer_idxs: list[int] = []
+                for d_sz in reversed(dims[1:-1]):
+                    outer_idxs.append(rem % int(d_sz))
+                    rem //= int(d_sz)
+                outer_idxs.append(rem)
+                outer_idxs.reverse()
+                elem_path = array_path + "".join(f"[{oi}]" for oi in outer_idxs)
+            else:
+                eff_idx = index
+                elem_path = array_path
+            if elem_die["tag"] == "DW_TAG_array_type":
+                next_path = f"{elem_path}[{eff_idx}]"
+                next_idx: int | None = None
+            else:
+                next_path = elem_path
+                next_idx = eff_idx
             _collect_struct_fields(
                 dies, elem_type_off, raw, rel_offsets, elem_off, symbol, out_fields,
                 max_bytes=elem_off + elem_size,
-                array_index=index,
+                array_index=next_idx,
+                array_path=next_path,
                 rel_map=rel_map,
             )
         return
@@ -1216,13 +4812,15 @@ def _collect_struct_fields(
                     "value": data_val,
                 })
         return
-    item_number_value: int | None = None
-    if struct_name == "ItemData":
+    if struct_name in ("EndingTitleEnt", "CharacterEndingEnt"):
+        # Ending tables terminate on pid == 0 (EndingTitleEnt) or type == 0
+        # (CharacterEndingEnt), NOT on titleTextId/textId == 0 (src/ending_details.c:822,1110).
+        disc_field = "pid" if struct_name == "EndingTitleEnt" else "type"
         for child_off in die["children"]:
             child = dies[child_off]
             if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
                 continue
-            if _die_name(dies, child) != "number":
+            if _die_name(dies, child) != disc_field:
                 continue
             m_off_raw = child["attrs"].get("DW_AT_data_member_location")
             m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
@@ -1230,8 +4828,29 @@ def _collect_struct_fields(
             if m_off is not None and spec is not None:
                 abs_m = base_offset + m_off
                 if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
-                    item_number_value = _read_int(raw, abs_m, spec[0], spec[1])
-            break
+                    if _read_int(raw, abs_m, spec[0], spec[1]) == 0:
+                        return
+    item_number_value: int | None = None
+    item_attributes_value: int | None = None
+    if struct_name == "ItemData":
+        for child_off in die["children"]:
+            child = dies[child_off]
+            if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
+                continue
+            cname = _die_name(dies, child)
+            if cname not in ("number", "attributes"):
+                continue
+            m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+            m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+            spec = _scalar_int_spec(dies, _die_ref(child, "DW_AT_type"))
+            if m_off is not None and spec is not None:
+                abs_m = base_offset + m_off
+                if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
+                    val_read = _read_int(raw, abs_m, spec[0], spec[1])
+                    if cname == "number":
+                        item_number_value = val_read
+                    else:
+                        item_attributes_value = val_read
     for child_off in die["children"]:
         child = dies[child_off]
         if child["tag"] != "DW_TAG_member":
@@ -1324,6 +4943,19 @@ def _collect_struct_fields(
                             eff_idx = array_index if array_index is not None else item_number_value
                             if eff_idx is not None:
                                 entry["item_index"] = eff_idx
+                        elif struct_name == "ItemData" and member_name == "descTextId":
+                            eff_idx = array_index if array_index is not None else item_number_value
+                            if eff_idx is not None:
+                                entry["item_index"] = eff_idx
+                            if item_attributes_value is not None:
+                                entry["item_attributes"] = item_attributes_value
+                            entry["array_path"] = array_path
+                        elif struct_name == "ChoiceEntryInfo" and member_name == "msgid":
+                            if array_index is not None:
+                                entry["array_index"] = array_index
+                                entry["array_path"] = array_path
+                                elem_sz = _type_byte_size(dies, type_offset) or 8
+                                entry["array_base_offset"] = base_offset - array_index * elem_sz
                         out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
@@ -1363,9 +4995,18 @@ def _collect_struct_fields(
         # MenuItemDef rows preserve their onDraw expansion-UI callback recognition).
         member_size = _type_byte_size(dies, member_type_off)
         if member_size is not None and abs_off + member_size <= max_bytes:
+            cur_prefix = (
+                f"{array_path}[{array_index}]" if array_index is not None else array_path
+            )
+            child_path = (
+                f"{cur_prefix}.{member_name}"
+                if (cur_prefix and member_name)
+                else (member_name or cur_prefix)
+            )
             _collect_struct_fields(
                 dies, member_type_off, raw, rel_offsets, abs_off, symbol, out_fields,
                 max_bytes=abs_off + member_size,
+                array_path=child_path,
                 rel_map=rel_map,
             )
 
@@ -1593,6 +5234,7 @@ def _collect_member_integer_arrays(
         )
 
 
+# Always prefer selected compiled EventScr IR over name-based summaries.
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
 # Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
@@ -1607,7 +5249,12 @@ _MAX_EVENT_CALL_DEPTH = 8
 
 def _eval_event_branch(sub: int, v1: Any, v2: Any) -> bool | None:
     """Evaluate Event0C_Branch (src/eventscr.c:381-435) when both operands are known constants."""
-    if not isinstance(v1, int) or not isinstance(v2, int) or v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
+    if (
+        not isinstance(v1, int)
+        or not isinstance(v2, int)
+        or v1 == _WIDENED_SLOT
+        or v2 == _WIDENED_SLOT
+    ):
         return None
     a = v1 - 0x100000000 if (v1 & 0x80000000) else v1
     b = v2 - 0x100000000 if (v2 & 0x80000000) else v2
@@ -1626,7 +5273,7 @@ def _eval_event_branch(sub: int, v1: Any, v2: Any) -> bool | None:
     return None
 
 
-def _slot_get(slots: tuple[tuple[int, int], ...], idx: int) -> int | None:
+def _slot_get(slots: tuple[tuple[int, Any], ...], idx: int) -> Any:
     if idx == 0:
         return 0
     for k, v in slots:
@@ -1655,7 +5302,40 @@ def _slot_set(
     return tuple(filtered)
 
 
-def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> int | None:
+def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
+    if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) or (
+        isinstance(v2, tuple) and v2[0] == _UNKNOWN_QUEUE_TAG
+    ):
+        origin = (
+            v1[1] if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) else v2[1]
+        )
+        return (_UNKNOWN_QUEUE_TAG, origin)
+    if sub in (0, 6, 7):  # SADD / SORR / SXOR with 0 preserves symbolic Slot-C value
+        if v1 == 0 and isinstance(v2, tuple):
+            return v2
+        if v2 == 0 and isinstance(v1, tuple):
+            return v1
+    elif sub == 1 and v2 == 0 and isinstance(v1, tuple):  # SSUB(dest, src, 0)
+        return v1
+    if isinstance(v1, tuple) or isinstance(v2, tuple):
+        if (
+            isinstance(v1, tuple)
+            and v1[0] == _SLOT_C_TAG
+            and isinstance(v2, int)
+            and v2 != _WIDENED_SLOT
+            and len(v1[2]) < 8
+        ):
+            return (_SLOT_C_TAG, v1[1], v1[2] + ((sub, True, v2 & 0xFFFFFFFF),))
+        if (
+            isinstance(v2, tuple)
+            and v2[0] == _SLOT_C_TAG
+            and isinstance(v1, int)
+            and v1 != _WIDENED_SLOT
+            and len(v2[2]) < 8
+        ):
+            return (_SLOT_C_TAG, v2[1], v2[2] + ((sub, False, v1 & 0xFFFFFFFF),))
+        origin = v1[1] if isinstance(v1, tuple) else v2[1]
+        return (_SLOT_C_BAD_OP_TAG, origin)
     if v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
         return _WIDENED_SLOT
     if not isinstance(v1, int) or not isinstance(v2, int):
@@ -1683,6 +5363,31 @@ def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> int | None:
     if sub == 9:  # EVSUBCMD_SLSR
         return (a >> b) if b < 32 else 0
     return None
+
+
+def _apply_slot_c_ops(
+    val: int,
+    ops: Sequence[Sequence[Any]] | None,
+    *,
+    kind: str,
+    symbol: str,
+) -> int:
+    cur: Any = val
+    for op in ops or ():
+        sub, is_lhs, cval = int(op[0]), bool(op[1]), int(op[2])
+        cur = (
+            _eval_event_slot_op(sub, cur, cval)
+            if is_lhs
+            else _eval_event_slot_op(sub, cval, cur)
+        )
+        if not isinstance(cur, int) or cur == _WIDENED_SLOT:
+            raise CompiledInputError(
+                f"event {symbol}: {kind} EVT_SLOT_C arithmetic failed for callback value {val}"
+            )
+    raw16 = cur & 0xFFFF
+    if kind in ("NOTIFY", "BROWNBOXTEXT"):
+        return raw16 - 0x10000 if (raw16 & 0x8000) else raw16
+    return raw16
 
 
 def _parse_eventscr_ir(
@@ -1774,7 +5479,11 @@ def _decode_eventscr_ir(
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
     unit_global_event_names: Mapping[int, set[str]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
-    strict_unknown_queue: bool = True,
+    asmc_queue_safe: Any = None,
+    asmc_slot_c_safe: Any = None,
+    asmc_slot_c_uncond: Any = None,
+    slot_c_resolver: Any = None,
+    strict_unknown_queue: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1823,8 +5532,7 @@ def _decode_eventscr_ir(
         labels_cache[key] = tbl
         return tbl
 
-    # Compute exact live slots feeding message/portrait consumers (slots 2/3 and any
-    # transitive EV_CMD_SLOT_OP inputs) across all scripts reachable from root_symbol.
+    # Collect reachable scripts from (root_unit, root_symbol) for exact live-slot & queue slicing.
     reachable_scripts: set[tuple[int, str]] = set()
     rstack = [(root_unit, root_symbol)]
     while rstack:
@@ -1833,18 +5541,27 @@ def _decode_eventscr_ir(
             continue
         reachable_scripts.add((runit, rsym))
         for rinst in _get_ir(runit, rsym)["insts"]:
-            if rinst[0] in (0x05, 0x0A, 0x0B) and rinst[5]:
+            if rinst[0] in (0x05, 0x0A, 0x0B) and rinst[5] and rinst[5] not in _BUILTIN_EVENT_CALLS:
                 rcallee = _resolve_call_target(runit, rinst[5])
                 if rcallee is not None and rcallee not in reachable_scripts:
                     rstack.append(rcallee)
 
+    has_tut_exec = any(
+        rinst[0] == 0x0A and rinst[5] in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1")
+        for runit, rsym in reachable_scripts
+        for rinst in _get_ir(runit, rsym)["insts"]
+    )
     has_dequeue = any(
         rinst[0] == 0x07 and rinst[1] == 2
         for runit, rsym in reachable_scripts
         for rinst in _get_ir(runit, rsym)["insts"]
     )
+    tracks_queue = has_tut_exec or has_dequeue
+    tut_msg_positions = frozenset((1, 2, 4))
+    max_queue_len = EVENT_SLOT_QUEUE_COUNT if has_dequeue else 5
+
     live_set: set[int] = {2, 3}
-    if has_dequeue:
+    if tracks_queue:
         live_set.add(1)
         live_set.add(0xD)
         for runit, rsym in reachable_scripts:
@@ -1885,7 +5602,9 @@ def _decode_eventscr_ir(
                             changed = True
     live_slots = frozenset(live_set)
     # Track queue length whenever slot 0xD feeds any message or branch, even without SDEQUEUE (4928776468).
-    track_queue = has_dequeue or (0xD in live_slots)
+    tracks_queue = tracks_queue or (0xD in live_slots)
+    if 0xD in live_slots:
+        max_queue_len = EVENT_SLOT_QUEUE_COUNT
 
     # Exact interprocedural backward slot & queue liveness over reachable_scripts:
     # drops dead scratch slots (e.g. loop counters in EventScr_9EE84C) and dead queues
@@ -2018,9 +5737,9 @@ def _decode_eventscr_ir(
                         if 0xD in out_s:
                             out_q = True
                         out_s.discard(0xD)
-                        if rsub == 0 and has_dequeue and out_q and rarg0 in live_slots:
+                        if rsub == 0 and (has_dequeue or has_tut_exec) and out_q and rarg0 in live_slots:
                             out_s.add(rarg0)
-                        elif rsub == 1 and has_dequeue and out_q and 1 in live_slots:
+                        elif rsub == 1 and (has_dequeue or has_tut_exec) and out_q and 1 in live_slots:
                             out_s.add(1)
                         elif rsub == 2:
                             out_s.discard(rarg0)
@@ -2075,22 +5794,23 @@ def _decode_eventscr_ir(
         return sl, q_vals
 
     # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind,
-    #         cont, skipped, active_mode, text_mode, slots, queue, queued_calls)
+    #         cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls)
     # Each call_stack frame records (ret_unit, ret_sym, ret_pc, ret_entry_pc, active_callee_key)
     # where active_callee_key = (callee_unit, callee_sym, slot2_sym_or_None) so higher-order
     # trampolines like EventScr_CallOnTutorialMode(A) -> A -> EventScr_CallOnTutorialMode(B)
     # are permitted while true direct or indirect recursion fails closed.
     initial = (
         root_unit, root_symbol, 0, 0, (), None, None, 0, False,
-        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), (),
+        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), None, (),
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
-    messages: set[tuple[str, int, bool]] = set()
+    messages: set[tuple[str, int, bool, bool, str | None, tuple[Any, ...], int]] = set()
     portraits: set[tuple[str, int, int]] = set()
     continuations_found: set[tuple[int, str, int, bool, int]] = set()
-    # Loop-header value history (applied ONLY on backward edges so finite acyclic branches
-    # preserve every value without loss; widened loop slots fail closed if consumed).
+    slot_c_continuations_found: set[
+        tuple[str | None, tuple[Any, ...], str, int, bool, int]
+    ] = set()
     loop_slot_seen: dict[tuple[int, str, int, tuple[Any, ...], int], set[int]] = {}
     total_reachable_insts = sum(
         len(_get_ir(runit, rsym)["insts"]) for runit, rsym in reachable_scripts
@@ -2126,15 +5846,17 @@ def _decode_eventscr_ir(
         return tuple(out)
 
     def _emit_continuation(
-        tid: int | None, kind: str | None, cont: int, skipped: bool, mode: int
+        tid: Any, kind: str | None, cont: int, skipped: bool, mode: int
     ) -> None:
-        # Unresolved dynamic operands already leave target_id=None; resolved slot values
-        # in 0x8000..0xFFFE are real active message IDs when MSG_COUNT > 0x8000.
-        if tid is not None and kind is not None:
+        if tid is None or kind is None:
+            return
+        if isinstance(tid, tuple) and tid[0] == _SLOT_C_TAG:
+            slot_c_continuations_found.add((tid[1], tid[2], kind, cont, skipped, mode))
+        elif isinstance(tid, int):
             continuations_found.add((tid, kind, cont, skipped, mode))
 
     def _exit_or_next_queued(
-        tid: int | None,
+        tid: Any,
         kind: str | None,
         c_cnt: int,
         sk: bool,
@@ -2142,6 +5864,7 @@ def _decode_eventscr_ir(
         t_mode: int,
         sl: tuple[tuple[int, Any], ...],
         q_vals: tuple[Any, ...],
+        sc_asmc: str | None,
         q_calls: tuple[tuple[int, str, int], ...],
     ) -> None:
         _emit_continuation(tid, kind, c_cnt, sk, t_mode)
@@ -2151,7 +5874,8 @@ def _decode_eventscr_ir(
             # while preserving shared gEventSlots and gEventSlotQueue (src/event.c:228-268).
             stack.append((
                 q_unit, q_sym, q_entry, q_entry, (), None, None, 0, False,
-                int(EventTextMode.TALK), int(EventTextMode.TALK), sl, q_vals, q_calls[1:],
+                int(EventTextMode.TALK), int(EventTextMode.TALK),
+                sl, q_vals, sc_asmc, q_calls[1:],
             ))
 
     while stack:
@@ -2159,13 +5883,13 @@ def _decode_eventscr_ir(
         p_slots, p_queue = _prune_state_live(
             raw_state[0], raw_state[1], raw_state[2], raw_state[11], raw_state[12]
         )
-        state = (*raw_state[:11], p_slots, p_queue, raw_state[13])
+        state = (*raw_state[:11], p_slots, p_queue, raw_state[13], raw_state[14])
         if state in visited:
             continue
         visited.add(state)
         (
             cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, slots, queue, queued_calls,
+            active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls,
         ) = state
         steps += 1
         if steps > max_steps:
@@ -2185,12 +5909,12 @@ def _decode_eventscr_ir(
                 ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1][:4]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, slots, queue, queued_calls,
+                    cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls,
                 ))
             else:
                 _exit_or_next_queued(
                     target_id, start_kind, cont, skipped, active_mode, text_mode,
-                    slots, queue, queued_calls,
+                    slots, queue, slot_c_asmc, queued_calls,
                 )
             continue
 
@@ -2199,6 +5923,7 @@ def _decode_eventscr_ir(
         call_entry_off = raw_inst[6] if len(raw_inst) > 6 else 0
         next_slots = slots
         next_queue = queue
+        next_slot_c_asmc = slot_c_asmc
         next_queued = queued_calls
         slot1 = _slot_get(slots, 1)
         slot2 = _slot_get(slots, 2)
@@ -2206,20 +5931,20 @@ def _decode_eventscr_ir(
 
         if cmd in _SLOT_C_WRITE_CMDS or (cmd in (0x0F, 0x3C) and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
+            next_slot_c_asmc = None
         if cmd in _SLOT_D_WRITE_CMDS:
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
 
         def _reconcile_queue_slot_d(cur_q: tuple[Any, ...], new_len: Any) -> tuple[Any, ...]:
-            if not track_queue:
+            if not tracks_queue:
+                return cur_q
+            if new_len == 0:
                 return ()
-            if isinstance(new_len, int) and new_len != _WIDENED_SLOT:
-                n = new_len & 0xFFFFFFFF
-                if n == 0:
-                    return ()
-                if cur_q and isinstance(cur_q[0], tuple) and cur_q[0][0] == _UNKNOWN_QUEUE_TAG:
-                    return cur_q
-                if n <= len(cur_q):
-                    return cur_q[:n]
+            q_unk = bool(
+                cur_q and isinstance(cur_q[0], tuple) and cur_q[0][0] == _UNKNOWN_QUEUE_TAG
+            )
+            if not q_unk and isinstance(new_len, int) and 0 < new_len <= len(cur_q):
+                return cur_q[:new_len]
             return ((_UNKNOWN_QUEUE_TAG, "EVT_SLOT_D"),)
 
         if cmd == 0x05:  # EV_CMD_SVAL
@@ -2230,65 +5955,78 @@ def _decode_eventscr_ir(
             else:
                 val = extra0
             next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
-            if arg0 == 0xD:
-                next_queue = _reconcile_queue_slot_d(queue, val)
+            if arg0 == 0xC:
+                next_slot_c_asmc = None
+            elif arg0 == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, val)
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (dest=arg0&F, src1=(arg0>>4)&F, src2=(arg0>>8)&F)
             dest_slot = arg0 & 0xF
             src1 = (arg0 >> 4) & 0xF
             src2 = (arg0 >> 8) & 0xF
-            v1 = _slot_get(slots, src1)
-            v2 = _slot_get(slots, src2)
-            if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) or (
-                isinstance(v2, tuple) and v2[0] == _UNKNOWN_QUEUE_TAG
-            ):
-                op_res: Any = v1 if isinstance(v1, tuple) else v2
-            else:
-                op_res = _eval_event_slot_op(sub, v1, v2)
+
+            def _read_op_slot(s: int) -> Any:
+                v = _slot_get(slots, s)
+                if v is not None:
+                    return v
+                if s == 0xC:
+                    return (_SLOT_C_TAG, slot_c_asmc, ())
+                return None
+
+            op_res = _eval_event_slot_op(sub, _read_op_slot(src1), _read_op_slot(src2))
             next_slots = _slot_set(next_slots, dest_slot, op_res, live_slots=live_slots)
-            if dest_slot == 0xD:
-                next_queue = _reconcile_queue_slot_d(queue, op_res)
-        elif cmd == 0x07:  # Event07_SlotQueueOperations (src/eventscr.c:216-247)
-            if track_queue:
-                is_unknown_q = bool(
-                    queue and isinstance(queue[0], tuple) and queue[0][0] == _UNKNOWN_QUEUE_TAG
-                )
-                if sub == 0:  # SENQUEUE(slot)
-                    pushed = _slot_get(slots, arg0) if has_dequeue else 0
-                    if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
-                        next_queue = (*queue, pushed)
-                    elif is_unknown_q:
-                        next_queue = queue
-                    next_slots = _slot_set(
-                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
-                        live_slots=live_slots,
+            if dest_slot == 0xC:
+                next_slot_c_asmc = None
+            elif dest_slot == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, op_res)
+        elif cmd == 0x07 and tracks_queue:  # EV_CMD_SLOT_QUEUE
+            queue_is_unknown = bool(
+                next_queue
+                and isinstance(next_queue[0], tuple)
+                and next_queue[0][0] == _UNKNOWN_QUEUE_TAG
+            )
+            if sub == 1:  # SAVETOQUEUE (push slot 1)
+                if not queue_is_unknown and len(next_queue) < max_queue_len:
+                    pushed_val = (
+                        slot1
+                        if has_dequeue or len(next_queue) in tut_msg_positions
+                        else None
                     )
-                elif sub == 1:  # SENQUEUE1 / SAVETOQUEUE
-                    pushed1 = slot1 if has_dequeue else 0
-                    if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
-                        next_queue = (*queue, pushed1)
-                    elif is_unknown_q:
-                        next_queue = queue
+                    next_queue = (*next_queue, pushed_val)
                     next_slots = _slot_set(
-                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
-                        live_slots=live_slots,
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
                     )
-                elif sub == 2:  # SDEQUEUE(slot)
-                    if is_unknown_q:
-                        popped: Any = queue[0]
-                        next_queue = queue
-                    elif queue:
-                        popped = queue[0]
-                        next_queue = queue[1:]
-                    else:
-                        popped = 0
-                        next_queue = ()
-                    next_slots = _slot_set(next_slots, arg0, popped, live_slots=live_slots)
+            elif sub == 0:  # SENQUEUE
+                if not queue_is_unknown:
+                    pushed = _slot_get(slots, arg0)
+                    if pushed is None and arg0 == 0xC:
+                        pushed = (_SLOT_C_TAG, slot_c_asmc, ())
+                    if len(next_queue) < max_queue_len:
+                        pushed_val = (
+                            pushed
+                            if has_dequeue or len(next_queue) in tut_msg_positions
+                            else None
+                        )
+                        next_queue = (*next_queue, pushed_val)
+                        next_slots = _slot_set(
+                            next_slots, 0xD, len(next_queue), live_slots=live_slots
+                        )
+            elif sub == 2:  # SDEQUEUE
+                if queue_is_unknown:
+                    popped = next_queue[0]
+                else:
+                    popped = next_queue[0] if next_queue else None
+                    next_queue = next_queue[1:] if next_queue else ()
+                next_slots = _slot_set(next_slots, arg0, popped, live_slots=live_slots)
+                if not queue_is_unknown and arg0 != 0xD:
                     next_slots = _slot_set(
-                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
-                        live_slots=live_slots,
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
                     )
-            elif sub == 2:
-                next_slots = _slot_set(next_slots, arg0, None, live_slots=live_slots)
+                if arg0 == 0xC:
+                    next_slot_c_asmc = None
+        elif cmd == 0x07 and sub == 2:  # SDEQUEUE without queue tracking
+            next_slots = _slot_set(next_slots, arg0, None, live_slots=live_slots)
+            if arg0 == 0xC:
+                next_slot_c_asmc = None
         elif cmd == 0x0A:  # EV_CMD_CALL
             eff_call_target = call_target
             eff_call_entry_off = call_entry_off
@@ -2309,7 +6047,7 @@ def _decode_eventscr_ir(
                             f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
                         )
             # Always execute the actual selected compiled callee body when present;
-            # only fall back to stock summaries when no compiled definition exists in the build.
+            # only fall back to stock summaries when no compiled definition exists.
             resolved_callee = (
                 _resolve_call_target(cur_unit, eff_call_target)
                 if eff_call_target
@@ -2351,7 +6089,7 @@ def _decode_eventscr_ir(
                     callee_unit, callee_sym, entry_pc, entry_pc,
                     (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc, callee_key)),
                     target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots, next_queue, next_queued,
+                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
                 continue
             if eff_call_entry_off and eff_call_target:
@@ -2359,7 +6097,99 @@ def _decode_eventscr_ir(
                     f"event {cur_sym}: CALL target {eff_call_target}+{eff_call_entry_off} "
                     "has an unresolvable nonzero entry offset"
                 )
-            if eff_call_target == "Event_TextWithBG":
+            if eff_call_target == "EventScr_Tutorial_Exec0":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TUTORIAL_BOX)
+                for q_idx in (2, 4):
+                    if q_idx < len(queue):
+                        q_msg = queue[q_idx]
+                        if q_msg == _WIDENED_SLOT:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: TutEventExecType0 queue[{q_idx}] operand "
+                                "widened across loop bound and cannot be statically admitted"
+                            )
+                        if isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_BAD_OP_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: TutEventExecType0 depends on unsupported "
+                                f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
+                            )
+                        if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
+                            if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
+                                raise CompiledInputError(
+                                    f"event {root_symbol}: TutEventExecType0 consumes event queue after "
+                                    f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
+                                )
+                        if isinstance(q_msg, int):
+                            q_id = q_msg & 0xFFFF
+                            if q_id != 0:
+                                messages.add((
+                                    "TutEventExecType0", q_id, False, False, None, (),
+                                    int(EventTextMode.TUTORIAL_BOX),
+                                ))
+                                _emit_continuation(
+                                    q_id, "TutEventExecType0", 0, False,
+                                    int(EventTextMode.TUTORIAL_BOX),
+                                )
+                        elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
+                            messages.add((
+                                "TutEventExecType0", 0xFFFF, True, True, q_msg[1], q_msg[2],
+                                int(EventTextMode.TUTORIAL_BOX),
+                            ))
+                            _emit_continuation(
+                                q_msg, "TutEventExecType0", 0, False,
+                                int(EventTextMode.TUTORIAL_BOX),
+                            )
+                next_slots, next_queue, next_slot_c_asmc = (), (), None
+            elif eff_call_target == "EventScr_Tutorial_Exec1":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TUTORIAL_BOX)
+                if 1 < len(queue):
+                    q_msg = queue[1]
+                    if q_msg == _WIDENED_SLOT:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: TutEventExecType1 queue[1] operand "
+                            "widened across loop bound and cannot be statically admitted"
+                        )
+                    if isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_BAD_OP_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: TutEventExecType1 depends on unsupported "
+                            f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
+                        )
+                    if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
+                        if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
+                            raise CompiledInputError(
+                                f"event {root_symbol}: TutEventExecType1 consumes event queue after "
+                                f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
+                            )
+                    if isinstance(q_msg, int):
+                        q_id = q_msg & 0xFFFF
+                        if q_id != 0:
+                            messages.add((
+                                "TutEventExecType1", q_id, False, False, None, (),
+                                int(EventTextMode.TUTORIAL_BOX),
+                            ))
+                            _emit_continuation(
+                                q_id, "TutEventExecType1", 0, False,
+                                int(EventTextMode.TUTORIAL_BOX),
+                            )
+                    elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
+                        messages.add((
+                            "TutEventExecType1", 0xFFFF, True, True, q_msg[1], q_msg[2],
+                            int(EventTextMode.TUTORIAL_BOX),
+                        ))
+                        _emit_continuation(
+                            q_msg, "TutEventExecType1", 0, False,
+                            int(EventTextMode.TUTORIAL_BOX),
+                        )
+                next_slots, next_queue, next_slot_c_asmc = (), (), None
+            elif eff_call_target == "EventScr_FloorClearInTower":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TUTORIAL_BOX)
+                next_slots, next_queue, next_slot_c_asmc = (), (), None
+            elif eff_call_target == "Event_TextWithBG":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
@@ -2368,8 +6198,13 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
+                if isinstance(slot3, tuple) and slot3[0] == _SLOT_C_BAD_OP_TAG:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: Text_BG depends on unsupported arithmetic over "
+                        f"EVT_SLOT_C from {slot3[1] or '<unknown>'}"
+                    )
                 if isinstance(slot3, tuple) and slot3[0] == _UNKNOWN_QUEUE_TAG:
-                    if strict_unknown_queue or not (len(slot3) >= 3 and slot3[2]):
+                    if strict_unknown_queue or slot3[1] == "EVT_SLOT_D":
                         raise CompiledInputError(
                             f"event {root_symbol}: Text_BG consumes event queue after "
                             f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
@@ -2377,21 +6212,29 @@ def _decode_eventscr_ir(
                 if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
                     if slot3_id != 0:
-                        messages.add(("Text_BG", slot3_id, False))
+                        messages.add(("Text_BG", slot3_id, False, False, None, (), int(EventTextMode.TALK)))
                         _emit_continuation(slot3_id, "Text_BG", 0, False, int(EventTextMode.TALK))
+                elif isinstance(slot3, tuple) and slot3[0] == _SLOT_C_TAG:
+                    messages.add(("Text_BG", 0xFFFF, True, True, slot3[1], slot3[2], int(EventTextMode.TALK)))
+                    _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
                 next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
+                next_slot_c_asmc = None
             elif eff_call_target == "EventScr_SetBackground":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
+                next_slot_c_asmc = None
             elif eff_call_target == "EventScr_TextShowWithFadeIn":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
+                next_slot_c_asmc = None
             else:
-                next_slots = ()
-                if track_queue:
+                next_slots, next_slot_c_asmc = (), None
+                if tracks_queue:
                     next_queue = ((_UNKNOWN_QUEUE_TAG, eff_call_target, True),)
+                else:
+                    next_queue = ()
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
             eff_q_target = call_target
             eff_q_entry_off = call_entry_off
@@ -2425,10 +6268,44 @@ def _decode_eventscr_ir(
                         f"event {cur_sym}: ENQUEUE_CALL target {eff_q_target}+{eff_q_entry_off} "
                         "has an unresolvable nonzero entry offset"
                     )
-        elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL only queues an event without altering slots)
-            next_slots = ()
-            if track_queue:
-                next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
+        elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
+            if tracks_queue:
+                if asmc_queue_safe is not None and asmc_queue_safe(cur_unit, call_target):
+                    next_queue = queue
+                else:
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
+            else:
+                next_queue = ()
+            if asmc_slot_c_safe is not None and asmc_slot_c_safe(cur_unit, call_target):
+                # Proven non-Slot-C-writing ASMC preserves both concrete slot C values
+                # and the reaching Slot-C producer callback.
+                sc_val = _slot_get(slots, 0xC)
+                next_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots) if sc_val is not None else ()
+                next_slot_c_asmc = slot_c_asmc
+            elif asmc_slot_c_uncond is not None and asmc_slot_c_uncond(cur_unit, call_target):
+                # Proven unconditional SetEventSlotC callback overwrites any prior producer.
+                next_slots = ()
+                next_slot_c_asmc = (cur_unit, call_target) if call_target is not None else None
+            else:
+                # Potentially conditional Slot-C writer: explore BOTH the new callback
+                # overwriting slot C AND the incoming slot C value/producer surviving!
+                new_prov = (cur_unit, call_target) if call_target is not None else None
+                sc_val = _slot_get(slots, 0xC)
+                if sc_val is not None:
+                    keep_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots)
+                    stack.append((
+                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
+                        start_kind, cont, skipped, active_mode, text_mode, keep_slots,
+                        next_queue, slot_c_asmc, next_queued,
+                    ))
+                elif slot_c_asmc is not None and slot_c_asmc != new_prov:
+                    stack.append((
+                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
+                        start_kind, cont, skipped, active_mode, text_mode, (),
+                        next_queue, slot_c_asmc, next_queued,
+                    ))
+                next_slots = ()
+                next_slot_c_asmc = new_prov
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if next_mode != active_mode and next_mode != int(EventTextMode.BOX_TYPE5):
@@ -2445,14 +6322,22 @@ def _decode_eventscr_ir(
                 else:
                     dynamic = 0x8000 <= arg0 <= 0xFFFF
                     resolved_id = arg0
+                    slot_c_used = False
+                    slot_c_origin: Any = None
+                    slot_c_ops: tuple[Any, ...] = ()
                     if dynamic:
                         if slot2 == _WIDENED_SLOT:
                             raise CompiledInputError(
                                 f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                                 "and cannot be statically admitted"
                             )
+                        if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                                f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
+                            )
                         if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                            if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                            if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
                                 raise CompiledInputError(
                                     f"event {root_symbol}: {kind} consumes event queue after "
                                     f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
@@ -2461,14 +6346,74 @@ def _decode_eventscr_ir(
                             # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
                             resolved_id = slot2 & 0xFFFF
                             dynamic = False
-                    if not dynamic and resolved_id == 0:
+                        elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
+                            slot_c_used = True
+                            slot_c_origin = slot2[1]
+                            slot_c_ops = slot2[2]
+                    if not dynamic and not slot_c_used and resolved_id == 0:
                         # Slot-resolved 0 is also a no-op preserving the active continuation.
                         pass
+                    elif slot_c_used and slot_c_resolver is not None:
+                        if isinstance(slot_c_origin, tuple):
+                            sc_u, sc_fn = slot_c_origin
+                        else:
+                            sc_u, sc_fn = cur_unit, slot_c_origin
+                        sc_cands = slot_c_resolver(sc_u, sc_fn)
+                        if sc_cands:
+                            resolved_vals = sorted({
+                                _apply_slot_c_ops(
+                                    val, slot_c_ops, kind=kind, symbol=root_symbol
+                                ) & 0xFFFF
+                                for _csrc, val in sc_cands
+                            })
+                            # Event1B_TEXTSHOW treats 0 as a no-op preserving the active
+                            # message and its following TEXTCONT continuations (src/eventscr.c:1032).
+                            if 0 in resolved_vals:
+                                stack.append((
+                                    cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack,
+                                    target_id, start_kind, cont, skipped, active_mode,
+                                    text_mode, next_slots, next_queue, next_slot_c_asmc,
+                                    next_queued,
+                                ))
+                            nz_vals = [v for v in resolved_vals if v != 0]
+                            if nz_vals:
+                                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                                messages.add((
+                                    kind, 0xFFFF, True, True, slot_c_origin, slot_c_ops, active_mode,
+                                ))
+                                for nz_id in nz_vals:
+                                    stack.append((
+                                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack,
+                                        nz_id, kind, 0, False, active_mode, active_mode,
+                                        next_slots, next_queue, next_slot_c_asmc,
+                                        next_queued,
+                                    ))
+                            continue
+                        _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                        messages.add((
+                            kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                            active_mode,
+                        ))
+                        target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
+                        start_kind = kind
+                        text_mode = active_mode
+                        cont = 0
+                        skipped = False
                     else:
                         _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
-                        messages.add((kind, resolved_id, dynamic))
-                        target_id = resolved_id if not dynamic else None
-                        start_kind = kind if target_id is not None else None
+                        messages.add((
+                            kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                            active_mode,
+                        ))
+                        if slot_c_used:
+                            target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
+                            start_kind = kind
+                        elif not dynamic:
+                            target_id = resolved_id
+                            start_kind = kind
+                        else:
+                            target_id = None
+                            start_kind = None
                         text_mode = active_mode
                         cont = 0
                         skipped = False
@@ -2487,7 +6432,7 @@ def _decode_eventscr_ir(
                         "and cannot be statically admitted"
                     )
                 if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                    if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                    if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
                         raise CompiledInputError(
                             f"event {root_symbol}: DISPLAYFACE consumes event queue after "
                             f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
@@ -2510,14 +6455,22 @@ def _decode_eventscr_ir(
                 kind = "NOTIFY" if sub == 0 else "BROWNBOXTEXT"
                 dynamic = 0x8000 <= arg0 <= 0xFFFF
                 resolved_id = arg0
+                slot_c_used = False
+                slot_c_origin = None
+                slot_c_ops = ()
                 if dynamic:
                     if slot2 == _WIDENED_SLOT:
                         raise CompiledInputError(
                             f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                             "and cannot be statically admitted"
                         )
+                    if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                            f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
+                        )
                     if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                        if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                        if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
                             raise CompiledInputError(
                                 f"event {root_symbol}: {kind} consumes event queue after "
                                 f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
@@ -2527,13 +6480,20 @@ def _decode_eventscr_ir(
                         raw16 = slot2 & 0xFFFF
                         resolved_id = raw16 - 0x10000 if (raw16 & 0x8000) else raw16
                         dynamic = False
+                    elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
+                        slot_c_used = True
+                        slot_c_origin = slot2[1]
+                        slot_c_ops = slot2[2]
                 if resolved_id != 0:
-                    messages.add((kind, resolved_id, dynamic))
+                    messages.add((
+                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                        int(EventTextMode.TALK),
+                    ))
         elif cmd == 0xC6:  # EV_CMD_WM_TEXT
             if extra0 is not None and not has_rel:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 val = (extra0 & 0xFFFF) | ((extra0 >> 16) & 0xFFFF)
-                messages.add(("WM_TEXT", val, False))
+                messages.add(("WM_TEXT", val, False, False, None, (), int(EventTextMode.TALK)))
                 target_id = val
                 start_kind = "WM_TEXT"
                 text_mode = int(EventTextMode.TALK)
@@ -2554,12 +6514,13 @@ def _decode_eventscr_ir(
                 ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1][:4]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, next_slots, next_queue, next_queued,
+                    cont, skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                    next_queued,
                 ))
             else:
                 _exit_or_next_queued(
                     target_id, start_kind, cont, skipped, active_mode, text_mode,
-                    next_slots, next_queue, next_queued,
+                    next_slots, next_queue, next_slot_c_asmc, next_queued,
                 )
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
@@ -2573,12 +6534,13 @@ def _decode_eventscr_ir(
                 )
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, edge_slots, next_queue, next_queued,
+                    cont, skipped, active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
+                    next_queued,
                 ))
             else:
                 _exit_or_next_queued(
                     target_id, start_kind, cont, skipped, active_mode, text_mode,
-                    next_slots, next_queue, next_queued,
+                    next_slots, next_queue, next_slot_c_asmc, next_queued,
                 )
             continue
         elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/BGE/BGT/BLE/BLT)
@@ -2613,25 +6575,85 @@ def _decode_eventscr_ir(
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is True),
-                    active_mode, text_mode, edge_slots, next_queue, next_queued,
+                    active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
             if known_branch is not True:
                 stack.append((
                     cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is False),
-                    active_mode, text_mode, next_slots, next_queue, next_queued,
+                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
             continue
 
         stack.append((
             cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind, cont,
-            skipped, active_mode, text_mode, next_slots, next_queue, next_queued,
+            skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
         ))
+
+    def _unpack_sc_prov(sc_prov: Any) -> tuple[int | None, str | None]:
+        if isinstance(sc_prov, tuple) and len(sc_prov) == 2:
+            return int(sc_prov[0]), sc_prov[1]
+        return None, sc_prov
+
+    def _sc_sort_key(sc_prov: Any) -> tuple[int, str]:
+        u, fn = _unpack_sc_prov(sc_prov)
+        return (-1 if u is None else u, fn or "")
+
+    def _msg_rec(
+        entry: tuple[str, int, bool, bool, Any, tuple[Any, ...], int]
+    ) -> dict[str, Any]:
+        k, tid, dyn, sc_used, sc_prov, sc_ops, tmode = entry
+        rec: dict[str, Any] = {"symbol": root_symbol, "kind": k, "target_id": tid, "dynamic": dyn}
+        if sc_used:
+            sc_u, sc_fn = _unpack_sc_prov(sc_prov)
+            rec["slot_c_consumer"] = True
+            rec["slot_c_asmc"] = sc_fn
+            if sc_u is not None:
+                rec["slot_c_unit"] = sc_u
+            rec["text_mode"] = tmode
+            if sc_ops:
+                rec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
+        return rec
+
+    cont_records: list[dict[str, Any]] = [
+        {
+            "symbol": root_symbol,
+            "target_id": tid,
+            "start_kind": k,
+            "continuation_count": c,
+            "dialogue_skipped": sk,
+            "text_mode": m,
+        }
+        for tid, k, c, sk, m in sorted(continuations_found)
+    ]
+    for sc_prov, sc_ops, k, c, sk, m in sorted(
+        slot_c_continuations_found,
+        key=lambda e: (_sc_sort_key(e[0]), e[1], e[2], e[3], e[4], e[5]),
+    ):
+        sc_u, sc_fn = _unpack_sc_prov(sc_prov)
+        crec: dict[str, Any] = {
+            "symbol": root_symbol,
+            "target_id": None,
+            "slot_c_consumer": True,
+            "slot_c_asmc": sc_fn,
+            "start_kind": k,
+            "continuation_count": c,
+            "dialogue_skipped": sk,
+            "text_mode": m,
+        }
+        if sc_u is not None:
+            crec["slot_c_unit"] = sc_u
+        if sc_ops:
+            crec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
+        cont_records.append(crec)
 
     return (
         [
-            {"symbol": root_symbol, "kind": k, "target_id": tid, "dynamic": dyn}
-            for k, tid, dyn in sorted(messages)
+            _msg_rec(entry)
+            for entry in sorted(
+                messages,
+                key=lambda e: (e[0], e[1], e[2], e[3], _sc_sort_key(e[4]), e[5], e[6]),
+            )
         ],
         [
             {
@@ -2642,17 +6664,7 @@ def _decode_eventscr_ir(
             }
             for k, sl, fid in sorted(portraits)
         ],
-        [
-            {
-                "symbol": root_symbol,
-                "target_id": tid,
-                "start_kind": k,
-                "continuation_count": c,
-                "dialogue_skipped": sk,
-                "text_mode": m,
-            }
-            for tid, k, c, sk, m in sorted(continuations_found)
-        ],
+        cont_records,
     )
 
 
@@ -2963,6 +6975,598 @@ def _collect_dwarf_elem_specs(
             es = _scalar_int_spec(dies, eoff) if eoff is not None else None
             _record(arr_specs, scope, name, (es[0] * 8, bool(es[1])) if es is not None else None)
     return ptr_specs, arr_specs
+
+
+def _collect_dwarf_ptr_byte_sizes(
+    dies: Mapping[int, dict[str, Any]],
+) -> dict[tuple[str | None, str], int | None]:
+    """Map (enclosing_func_or_None, ptr_var_name) to pointed-to element byte size from DWARF."""
+    parent_of: dict[int, int] = {}
+    for parent_off, p_die in dies.items():
+        for child_off in p_die.get("children", ()):
+            parent_of[child_off] = parent_off
+
+    def _enclosing_sub(off: int) -> str | None:
+        cur_o = parent_of.get(off)
+        seen_o: set[int] = set()
+        while cur_o is not None and cur_o in dies and cur_o not in seen_o:
+            seen_o.add(cur_o)
+            d = dies[cur_o]
+            if d["tag"] == "DW_TAG_subprogram":
+                return _die_name(dies, d)
+            cur_o = parent_of.get(cur_o)
+        return None
+
+    sizes: dict[tuple[str | None, str], int | None] = {}
+    for die_off, die in dies.items():
+        if die["tag"] not in ("DW_TAG_variable", "DW_TAG_formal_parameter"):
+            continue
+        name = _die_name(dies, die)
+        if not name:
+            continue
+        toff = _die_type_ref(dies, die)
+        if toff is None:
+            continue
+        udie, _ = _unwrap_type(dies, toff)
+        if udie is None or udie["tag"] != "DW_TAG_pointer_type":
+            continue
+        ptoff = _die_ref(udie, "DW_AT_type")
+        bsz = _type_byte_size(dies, ptoff) if ptoff is not None else None
+        k = (_enclosing_sub(die_off), name)
+        if k not in sizes:
+            sizes[k] = bsz
+        elif sizes[k] != bsz:
+            sizes[k] = None
+    return sizes
+
+
+def _strip_outer_parens(expr: str) -> str:
+    s = expr.strip()
+    while len(s) >= 2 and s[0] == "(" and _matching_paren(s, 0) == len(s) - 1:
+        s = s[1:-1].strip()
+    return s
+
+
+def _split_postfix_chain(expr: str) -> tuple[str, list[tuple[str, str]]]:
+    """Parse a whitespace-free C expression into `(base, [(op, arg), ...])` for `.`, `->`, `[...]`."""
+    s = _strip_outer_parens(expr)
+    if not s:
+        return s, []
+    if s[0] == "(":
+        close_i = _matching_paren(s, 0)
+        if close_i is None:
+            return s, []
+        base = _strip_outer_parens(s[1:close_i])
+        i = close_i + 1
+    elif s[0] == "*":
+        m_id = re.match(r"^\*[A-Za-z_]\w*", s)
+        if not m_id:
+            return s, []
+        base = m_id.group(0)
+        i = m_id.end()
+    else:
+        m_id = re.match(r"^[A-Za-z_]\w*", s)
+        if not m_id:
+            return s, []
+        base = m_id.group(0)
+        i = m_id.end()
+    steps: list[tuple[str, str]] = []
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == ".":
+            m_f = re.match(r"^[A-Za-z_]\w*", s[i + 1 :])
+            if not m_f:
+                return s, []
+            steps.append((".", m_f.group(0)))
+            i += 1 + m_f.end()
+        elif ch == "-" and i + 1 < n and s[i + 1] == ">":
+            m_f = re.match(r"^[A-Za-z_]\w*", s[i + 2 :])
+            if not m_f:
+                return s, []
+            steps.append(("->", m_f.group(0)))
+            i += 2 + m_f.end()
+        elif ch == "[":
+            depth_b = 0
+            depth_p = 0
+            close_b: int | None = None
+            for j in range(i, n):
+                cj = s[j]
+                if cj == "[":
+                    depth_b += 1
+                elif cj == "]":
+                    depth_b -= 1
+                    if depth_b == 0 and depth_p == 0:
+                        close_b = j
+                        break
+                elif cj == "(":
+                    depth_p += 1
+                elif cj == ")":
+                    depth_p -= 1
+            if close_b is None:
+                return s, []
+            steps.append(("[", s[i + 1 : close_b]))
+            i = close_b + 1
+        else:
+            return s, []
+    return base, steps
+
+
+def _format_postfix_chain(base: str, steps: Sequence[tuple[str, str]]) -> str:
+    if not steps:
+        return base
+    b = _strip_outer_parens(base)
+    needs_parens = bool(
+        not re.fullmatch(r"[A-Za-z_]\w*", b)
+        and (
+            b.startswith(("&", "*"))
+            or any(c in b for c in ("+", "-", "/", "%", "?", ":", ","))
+        )
+    )
+    if needs_parens:
+        # Don't double-parenthesize a clean postfix chain without binary/unary ops.
+        sub_b, sub_steps = _split_postfix_chain(b)
+        if sub_steps and re.fullmatch(r"[A-Za-z_]\w*", sub_b):
+            needs_parens = False
+    out = f"({b})" if needs_parens else b
+    for op, arg in steps:
+        if op == "[":
+            out += f"[{arg}]"
+        else:
+            out += f"{op}{arg}"
+    return out
+
+
+def _split_top_level_byte_offset(expr: str) -> tuple[str, str, int] | None:
+    """Split top-level `<lhs>+<int>` or `<lhs>-<int>` (ignoring `->` and nested `()`/`[]`)."""
+    s = _strip_outer_parens(expr)
+    depth_p = 0
+    depth_b = 0
+    split_idx = -1
+    split_op = ""
+    n = len(s)
+    for i, ch in enumerate(s):
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p -= 1
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            depth_b -= 1
+        elif depth_p == 0 and depth_b == 0 and i > 0 and ch in ("+", "-"):
+            if ch == "-" and i + 1 < n and s[i + 1] == ">":
+                continue
+            prev = s[i - 1]
+            if prev in ("+", "-", "*", "/", "%", "&", "|", "^", "=", "<", ">", "!", "?", ":", ","):
+                continue
+            split_idx = i
+            split_op = ch
+    if split_idx <= 0:
+        return None
+    lhs = s[:split_idx].strip()
+    rhs = s[split_idx + 1 :].strip()
+    if not lhs or not re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+)", rhs):
+        return None
+    return lhs, split_op, int(rhs, 0)
+
+
+def _apply_indexed_offset(base_amp_expr: str, delta_idx: int) -> str | None:
+    """Apply an integer element-index offset to an `&...` array/element address expression."""
+    if not base_amp_expr.startswith("&"):
+        return None
+    inner = _strip_outer_parens(base_amp_expr[1:])
+    lb, lsteps = _split_postfix_chain(inner)
+    if not lb:
+        return None
+    if lsteps and lsteps[-1][0] == "[" and re.fullmatch(r"\d+", lsteps[-1][1]):
+        new_idx = int(lsteps[-1][1]) + delta_idx
+        if new_idx < 0:
+            return None
+        new_steps = lsteps[:-1] + ([] if new_idx == 0 else [("[", str(new_idx))])
+        return "&" + _format_postfix_chain(lb, new_steps)
+    if delta_idx < 0:
+        return None
+    if delta_idx == 0:
+        return "&" + _format_postfix_chain(lb, lsteps)
+    return "&" + _format_postfix_chain(lb, lsteps + [("[", str(delta_idx))])
+
+
+def _canonicalize_ptr_expr(expr: str, *, is_text_ptr: bool = False) -> str:
+    """Canonicalize C address/member/deref identities (`&(&h)->a` -> `&h.a`, `&(*p).a` -> `&p->a`, etc.)."""
+    cur = re.sub(r"\s+", "", expr)
+    for _ in range(8):
+        prev = cur
+        cur = _strip_outer_parens(cur)
+        if not cur:
+            return cur
+        if cur.startswith("&"):
+            inner = _strip_outer_parens(cur[1:])
+            base, steps = _split_postfix_chain(inner)
+            if base.startswith("*"):
+                deref_inner = _strip_outer_parens(base[1:])
+                if not steps:
+                    cur = deref_inner
+                    continue
+                if steps[0][0] == ".":
+                    base = deref_inner
+                    steps = [("->", steps[0][1])] + steps[1:]
+            while steps and steps[0][0] == "->" and base.startswith("&"):
+                y = _strip_outer_parens(base[1:])
+                y_base, y_steps = _split_postfix_chain(y)
+                if not y_base:
+                    break
+                base = y_base
+                steps = y_steps + [(".", steps[0][1])] + steps[1:]
+            # Normalize `&(&Y)[0]...` -> `&Y...` and trailing / pre-`.` `[0]` on address-of array elements,
+            # while NEVER collapsing `[0]` immediately followed by another `[` (preserving 2D `&a[0][1]` != `&a[1]`).
+            changed_zero = True
+            while changed_zero and steps:
+                changed_zero = False
+                if base.startswith("&") and steps[0] == ("[", "0") and (
+                    len(steps) == 1 or steps[1][0] != "["
+                ):
+                    y = _strip_outer_parens(base[1:])
+                    y_base, y_steps = _split_postfix_chain(y)
+                    if y_base:
+                        base = y_base
+                        steps = y_steps + steps[1:]
+                        changed_zero = True
+                        continue
+                for k in range(len(steps) - 1, -1, -1):
+                    if steps[k] == ("[", "0") and (
+                        k == len(steps) - 1 or steps[k + 1][0] != "["
+                    ):
+                        steps = steps[:k] + steps[k + 1 :]
+                        changed_zero = True
+                        break
+            cur = "&" + _format_postfix_chain(base, steps)
+        elif cur.startswith("*"):
+            inner = _strip_outer_parens(cur[1:])
+            if inner.startswith("&"):
+                cur = _strip_outer_parens(inner[1:])
+        else:
+            if is_text_ptr:
+                off_parts = _split_top_level_byte_offset(cur)
+                if off_parts is not None:
+                    o_lhs, o_op, o_bytes = off_parts
+                    if o_bytes == 0:
+                        cur = _canonicalize_ptr_expr(o_lhs, is_text_ptr=True)
+                        continue
+                    # Native struct Text is 8 bytes (include/fontgrp.h); GCC lowers `ptr + k` to `ptr + 8*k`.
+                    if o_bytes % 8 == 0:
+                        lhs_c = _canonicalize_ptr_expr(o_lhs, is_text_ptr=True)
+                        delta = (o_bytes // 8) if o_op == "+" else -(o_bytes // 8)
+                        rewritten = _apply_indexed_offset(lhs_c, delta)
+                        if rewritten is not None:
+                            cur = rewritten
+                            continue
+            base, steps = _split_postfix_chain(cur)
+            if steps and steps[0][0] == "->" and base.startswith("&"):
+                y = _strip_outer_parens(base[1:])
+                y_base, y_steps = _split_postfix_chain(y)
+                if y_base:
+                    cur = _format_postfix_chain(y_base, y_steps + [(".", steps[0][1])] + steps[1:])
+        if cur == prev:
+            break
+    return cur
+
+
+_FONT_DECL_SKIP_HEADS: frozenset[str] = frozenset((
+    "return", "goto", "case", "default", "if", "else", "while", "for",
+    "switch", "do", "break", "continue", "typedef", "sizeof",
+))
+_FONT_TYPE_PREFIX_RE = re.compile(r"^[A-Za-z0-9_*\s]+$")
+_FONT_INDEX_IDENT_RE = re.compile(r"(?<![.\w>])\b([A-Za-z_]\w*)\b")
+_QUALIFIED_FONT_KEY_PREFIXES: tuple[str, ...] = ("static:", "extern:", "local:", "expr:")
+
+
+def _extract_font_expr_roots(norm: str) -> tuple[str | None, list[str]]:
+    """Extract the base variable identifier and any subscript-index variable identifiers."""
+    cur = _strip_outer_parens(norm)
+    extra_idents: list[str] = []
+    for _ in range(8):
+        cur = _strip_outer_parens(cur)
+        if not cur:
+            return None, extra_idents
+        if cur.startswith(("&", "*")):
+            cur = _strip_outer_parens(cur[1:])
+            continue
+        off_parts = _split_top_level_byte_offset(cur)
+        if off_parts is not None:
+            cur = _strip_outer_parens(off_parts[0])
+            continue
+        base, steps = _split_postfix_chain(cur)
+        for op, arg in steps:
+            if op == "[":
+                for im in _FONT_INDEX_IDENT_RE.finditer(arg):
+                    ident = im.group(1)
+                    if ident not in _C_KEYWORDS and ident not in extra_idents:
+                        extra_idents.append(ident)
+        if steps:
+            cur = _strip_outer_parens(base)
+            continue
+        if _PLAIN_IDENT_RE.fullmatch(base) and base not in _C_KEYWORDS:
+            return base, extra_idents
+        if base.startswith("("):
+            close_p = _matching_paren(base, 0)
+            if close_p is not None and close_p < len(base) - 1:
+                rest = base[close_p + 1 :]
+                if rest and (rest[0] in "&*(_" or rest[0].isalpha()):
+                    cur = _strip_outer_parens(rest)
+                    continue
+        return None, extra_idents
+    return None, extra_idents
+
+
+def _extract_font_var_decl_binding(line: str) -> tuple[str, str] | None:
+    """Return ('extern'|'local', var_name) for a C local/block-extern variable declaration line."""
+    s = line.strip()
+    if not s or s.startswith((";;", "#", "{", "}", "(")):
+        return None
+    first_tok = s.split(None, 1)[0]
+    if first_tok in _FONT_DECL_SKIP_HEADS:
+        return None
+    eq_idx = s.find("=")
+    if (
+        eq_idx != -1
+        and (eq_idx + 1 >= len(s) or s[eq_idx + 1] != "=")
+        and (eq_idx == 0 or s[eq_idx - 1] not in ("!", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^"))
+    ):
+        lhs = s[:eq_idx].strip()
+    else:
+        if not s.endswith(";"):
+            return None
+        lhs = s[:-1].strip()
+    if not lhs:
+        return None
+    is_extern = first_tok == "extern"
+    if is_extern and _EXTERN_FUNC_DECL_RE.match(line):
+        return None
+    fnptr = _extract_local_fnptr_decl_name(line)
+    if fnptr is not None:
+        return ("extern" if is_extern else "local", fnptr)
+    if "(" in lhs or ")" in lhs or "." in lhs or "->" in lhs:
+        return None
+    lhs_no_arr = lhs
+    while lhs_no_arr.endswith("]"):
+        open_b = lhs_no_arr.rfind("[")
+        if open_b == -1:
+            return None
+        lhs_no_arr = lhs_no_arr[:open_b].rstrip()
+    m_name = _TRAILING_IDENT_RE.search(lhs_no_arr)
+    if m_name is None:
+        return None
+    vname = m_name.group(1)
+    if vname in _C_KEYWORDS:
+        return None
+    prefix = lhs_no_arr[: m_name.start()].strip()
+    if not prefix or not _FONT_TYPE_PREFIX_RE.fullmatch(prefix):
+        return None
+    if not _PLAIN_IDENT_RE.search(prefix):
+        return None
+    if is_extern and prefix == "extern":
+        return None
+    return ("extern" if is_extern else "local", vname)
+
+
+_FIXED_WIDTH_SURFACE_ALLOC_FNS: Mapping[str, str] = {
+    "UnitList_SetupDisplay": "character_name_40",
+    "PrepItemUse_InitDisplay": "class_name_64",
+    "BattleForecast_Init": "item_name_56",
+}
+_FIXED_WIDTH_SURFACE_RESOLVER_APIS: Mapping[str, str] = {
+    "GetCharacterDisplayNameForWidth": "character_name_40",
+    "GetClassDisplayNameForWidth": "class_name_64",
+    "GetItemDisplayNameForWidth": "item_name_56",
+}
+_FIXED_WIDTH_SURFACE_RESOLVER_RE = re.compile(
+    r"\b(" + "|".join(_FIXED_WIDTH_SURFACE_RESOLVER_APIS) + r")\s*\("
+)
+_MEMBER_PTR_ASSIGN_RE = re.compile(
+    r"(?<![=!<>.\w>])([A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*|\s*\[[^\[\]]+\])+)\s*=(?!=)([^;]+);"
+)
+
+
+def _matches_fixed_width_surface_handle(surface: str, hkey: str) -> bool:
+    """Return True if canonical Text* handle `hkey` owns the audited fixed-width surface."""
+    if surface == "character_name_40":
+        return hkey == "&gUnitlistscreen_2" or hkey.startswith("&gUnitlistscreen_2[")
+    if surface == "class_name_64":
+        # TEXT_PREPITEM_CLASS == 8 (include/prepscreen.h); `texts = gPrepItemTexts; texts + 64`
+        # and `&gPrepItemTexts[TEXT_PREPITEM_CLASS]` both canonicalize to `&gPrepItemTexts[8]`.
+        return hkey == "&gPrepItemTexts[8]"
+    if surface == "item_name_56":
+        return hkey.endswith("->itemNameText") or hkey.endswith(".itemNameText")
+    return False
+
+
+_TEXT_FIELD_WRITE_RE = re.compile(r"(?:(\.)|(->))\s*(x|tile_width)\b")
+_GETSTRING_SINGLE_RE = re.compile(r"\b(GetStringFromIndex)\s*\(")
+_SUBTITLE_HELP_CALL_RE = re.compile(r"\b(StartSubtitleHelp)\s*\(")
+_SET_EVENT_SLOT_C_RE = re.compile(r"\b(SetEventSlotC)\s*\(")
+_TU_FONT_RE = re.compile(
+    r"\b(InitTextFont|InitSpriteTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
+)
+_TEXT_ASSIGN_OP_RE = re.compile(r"^(<<=|>>=|[+\-*/%&|^]=|=(?!=))")
+
+
+def _extract_member_lhs_receiver(
+    masked_text: str, raw_text: str, op_pos: int
+) -> tuple[int, str] | None:
+    """Walk backward from `.` or `->` at `op_pos` to extract `(recv_start, raw_recv)`."""
+    end_idx = op_pos - 1
+    while end_idx >= 0 and masked_text[end_idx].isspace():
+        end_idx -= 1
+    if end_idx < 0:
+        return None
+    end_ch = masked_text[end_idx]
+    if not (end_ch.isalnum() or end_ch in ("_", ")", "]")):
+        return None
+    cur_end = end_idx + 1
+    i = end_idx
+    while i >= 0:
+        ch = masked_text[i]
+        if ch == ")":
+            depth = 0
+            j = i
+            while j >= 0:
+                if masked_text[j] == ")":
+                    depth += 1
+                elif masked_text[j] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if depth != 0:
+                return None
+            i = j - 1
+            k = i
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            if k >= 0 and (masked_text[k].isalnum() or masked_text[k] == "_"):
+                m_start = k
+                while m_start > 0 and (
+                    masked_text[m_start - 1].isalnum() or masked_text[m_start - 1] == "_"
+                ):
+                    m_start -= 1
+                word = masked_text[m_start : k + 1]
+                if word not in _C_KEYWORDS:
+                    i = m_start - 1
+        elif ch == "]":
+            depth = 0
+            j = i
+            while j >= 0:
+                if masked_text[j] == "]":
+                    depth += 1
+                elif masked_text[j] == "[":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if depth != 0:
+                return None
+            i = j - 1
+            while i >= 0 and masked_text[i].isspace():
+                i -= 1
+            continue
+        elif ch.isalnum() or ch == "_":
+            j = i
+            while j > 0 and (masked_text[j - 1].isalnum() or masked_text[j - 1] == "_"):
+                j -= 1
+            word = masked_text[j : i + 1]
+            if word in _C_KEYWORDS:
+                return None
+            i = j - 1
+        else:
+            break
+        k = i
+        while k >= 0 and masked_text[k].isspace():
+            k -= 1
+        if (
+            k >= 0
+            and masked_text[k] == "."
+            and not (k >= 2 and masked_text[k - 2 : k + 1] == "...")
+        ):
+            k -= 1
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            i = k
+            continue
+        if k >= 1 and masked_text[k] == ">" and masked_text[k - 1] == "-":
+            k -= 2
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            i = k
+            continue
+        break
+    recv_start = i + 1
+    while recv_start < cur_end and masked_text[recv_start].isspace():
+        recv_start += 1
+    raw_recv = raw_text[recv_start:cur_end].strip()
+    if not raw_recv:
+        return None
+    return recv_start, raw_recv
+
+
+def _extract_assign_rhs(
+    masked_text: str, raw_text: str, start_idx: int
+) -> tuple[str, int] | None:
+    """Scan forward from after an assignment operator to the end of its assignment-expression RHS."""
+    n = len(masked_text)
+    i = start_idx
+    while i < n and masked_text[i].isspace():
+        i += 1
+    if i >= n:
+        return None
+    depth_p = 0
+    depth_b = 0
+    depth_c = 0
+    j = i
+    while j < n:
+        ch = masked_text[j]
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            if depth_p == 0:
+                break
+            depth_p -= 1
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            if depth_b == 0:
+                break
+            depth_b -= 1
+        elif ch == "{":
+            depth_c += 1
+        elif ch == "}":
+            if depth_c == 0:
+                break
+            depth_c -= 1
+        elif depth_p == 0 and depth_b == 0 and depth_c == 0 and ch in (";", ","):
+            break
+        j += 1
+    rhs = raw_text[i:j].strip()
+    if not rhs:
+        return None
+    return rhs, j
+
+
+def _dynamic_text_handle_base(hkey: str) -> str | None:
+    """Return dynamic array/pointer base for a non-constant indexed/offset Text* handle key."""
+    if not hkey or hkey in ("<unresolved_alias>", "<mutated>"):
+        return None
+    if hkey.startswith("&"):
+        inner = _strip_outer_parens(hkey[1:])
+        base, steps = _split_postfix_chain(inner)
+        if not base or not steps:
+            return None
+        for idx, (op, arg) in enumerate(steps):
+            if op == "[" and not re.fullmatch(r"\d+", arg):
+                return "&" + _format_postfix_chain(base, steps[:idx])
+        return None
+    if _split_top_level_byte_offset(hkey) is None:
+        m_dyn = re.match(r"^([A-Za-z_]\w*)[+-]", hkey)
+        if m_dyn is not None and not hkey[m_dyn.end() - 1 :].startswith("->"):
+            return m_dyn.group(1)
+    return None
+
+
+def _handle_matches_dynamic_base(hkey: str, dyn_base: str) -> bool:
+    """Return True when concrete handle `hkey` may alias dynamic array/pointer base `dyn_base`."""
+    if dyn_base.startswith("&"):
+        bare = dyn_base[1:]
+        return (
+            hkey == dyn_base
+            or hkey.startswith(dyn_base + "[")
+            or hkey == bare
+            or hkey.startswith((bare + "+", bare + "-"))
+        )
+    return (
+        hkey == dyn_base
+        or hkey == f"&{dyn_base}"
+        or hkey.startswith((f"{dyn_base}+", f"{dyn_base}-", f"&{dyn_base}["))
+    )
 
 
 def _collect_dwarf_buffer_sizes(
@@ -3564,7 +8168,7 @@ def _iter_nested_scalar_assigns(masked_text: str) -> list[tuple[int, str, str]]:
     """Find scalar assignments nested inside larger expressions (e.g. `Consume(id = 99)`, `if ((id = f()) != 0)`)."""
     found: list[tuple[int, str, str]] = []
     n = len(masked_text)
-    for m in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)", masked_text):
+    for m in _NESTED_SCALAR_ASSIGN_RE.finditer(masked_text):
         ident = m.group(1)
         if ident in _C_KEYWORDS:
             continue
@@ -3975,6 +8579,14 @@ def _build_dwarf_struct_field_map(
                 _add_unique(scoped_tag_types, (sub, tname), tkey)
                 display_names.setdefault(tkey, _die_name(dies, target_die) or tname)
             continue
+        if tag == "DW_TAG_subprogram":
+            fname = _die_name(dies, die)
+            if fname:
+                tref = _die_type_ref(dies, die)
+                info = _nested_struct_info(tref, follow_pointers=True)
+                if info is not None:
+                    _add_unique(local_var_types, (None, f"__fnret__:{fname}"), info[0])
+            continue
         if tag in ("DW_TAG_variable", "DW_TAG_formal_parameter"):
             sub = _enclosing_subprogram(die_off)
             vname = _die_name(dies, die)
@@ -4173,6 +8785,8 @@ def _walk_struct_initializer(
     plain_char_signed: bool = False,
     on_field_expr: Any = None,
     _visited_zero_types: frozenset[str] = frozenset(),
+    _array_index: int | None = None,
+    _array_path: str = "",
 ) -> None:
     """Recursively walk a C brace initializer, including compiler-implied zeros for omitted members/elements."""
     inner = body.strip()
@@ -4193,33 +8807,50 @@ def _walk_struct_initializer(
         cl = _strip_tree_casts(raw_idx)
         return int(cl, 0) if _INT_LITERAL_RE.fullmatch(cl) else None
 
-    def _emit_scalar_field_expr(label: str, field_name: str, expr_text: str) -> None:
+    def _emit_scalar_field_expr(
+        label: str,
+        field_name: str,
+        expr_text: str,
+        *,
+        arr_index: int | None = None,
+        arr_path: str | None = None,
+    ) -> None:
+        eff_arr_idx = _array_index if arr_index is None else arr_index
+        eff_arr_path = _array_path if arr_path is None else arr_path
         if on_field_expr is not None:
-            on_field_expr(label, field_name, expr_text)
+            on_field_expr(label, field_name, expr_text, eff_arr_idx, eff_arr_path)
             return
         cleaned, rhs_casts, rhs_unres = _strip_tree_casts_checked(
             expr_text, plain_char_signed=plain_char_signed
         )
         ternary = _split_top_level_ternary(cleaned)
         if ternary is not None:
-            _emit_scalar_field_expr(label, field_name, ternary[0])
-            _emit_scalar_field_expr(label, field_name, ternary[1])
+            _emit_scalar_field_expr(
+                label, field_name, ternary[0], arr_index=eff_arr_idx, arr_path=eff_arr_path
+            )
+            _emit_scalar_field_expr(
+                label, field_name, ternary[1], arr_index=eff_arr_idx, arr_path=eff_arr_path
+            )
             return
         if not rhs_unres and _INT_LITERAL_RE.fullmatch(cleaned):
-            out_fields.append({
+            rec: dict[str, Any] = {
                 "symbol": f"<local:{vname}>",
                 "struct": label,
                 "field": field_name,
                 "value": _apply_c_int_casts(int(cleaned, 0), rhs_casts),
-            })
+            }
         else:
-            out_fields.append({
+            rec = {
                 "symbol": f"<local:{vname}>",
                 "struct": label,
                 "field": field_name,
                 "value": -1,
                 "unresolved_mutation": expr_text.strip(),
-            })
+            }
+        if label == "ChoiceEntryInfo" and field_name == "msgid" and eff_arr_idx is not None:
+            rec["array_index"] = eff_arr_idx
+            rec["array_path"] = eff_arr_path
+        out_fields.append(rec)
 
     def _emit_zero_msg_array_omitted(
         s_label: str,
@@ -4247,7 +8878,13 @@ def _walk_struct_initializer(
                 if idx not in explicit_indices:
                     _emit_scalar_field_expr(s_label, f"{fname}[{idx}]", "0")
 
-    def _emit_zero_struct(skey: str | None, visited: frozenset[str]) -> None:
+    def _emit_zero_struct(
+        skey: str | None,
+        visited: frozenset[str],
+        *,
+        z_arr_index: int | None = None,
+        z_arr_path: str = "",
+    ) -> None:
         if skey is None or skey in visited:
             return
         s_label = (display_names or {}).get(skey, skey)
@@ -4255,13 +8892,15 @@ def _walk_struct_initializer(
             # Zero-initialized PopupInstruction has opcode == 0 (POPUP_OP_END != POPUP_OP_MSG).
             return
         next_visited = visited | {skey}
+        cur_z_prefix = f"{z_arr_path}[{z_arr_index}]" if z_arr_index is not None else z_arr_path
         for mname, child_info in ordered_members.get(skey, ()):
             if child_info is not None:
                 child_struct, child_is_arr = child_info
                 child_dims = (member_struct_dims or {}).get(
                     (skey, mname), ((None,) if child_is_arr else ())
                 )
-                _emit_zero_aggregate(child_struct, child_dims, next_visited)
+                child_z_path = f"{cur_z_prefix}.{mname}" if cur_z_prefix else mname
+                _emit_zero_aggregate(child_struct, child_dims, next_visited, z_arr_path=child_z_path)
                 continue
             if mname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                 skey, mname, valid_map, excluded_map, ordered_members
@@ -4274,18 +8913,46 @@ def _walk_struct_initializer(
                         s_label, mname, member_msg_array_counts[(skey, mname)], set()
                     )
                 else:
-                    _emit_scalar_field_expr(s_label, mname, "0")
+                    _emit_scalar_field_expr(
+                        s_label,
+                        mname,
+                        "0",
+                        arr_index=z_arr_index,
+                        arr_path=z_arr_path,
+                    )
 
     def _emit_zero_aggregate(
         skey: str | None,
         agg_dims: Sequence[int | None],
         visited: frozenset[str],
+        *,
+        z_arr_path: str = "",
     ) -> None:
         if agg_dims:
             if all(d is not None and d > 0 for d in agg_dims):
-                _emit_zero_struct(skey, visited)
+                s_label = (display_names or {}).get(skey, skey) if skey is not None else None
+                if len(agg_dims) == 1:
+                    dim0 = int(agg_dims[0])
+                    if s_label == "ChoiceEntryInfo":
+                        limit = min(dim0, 64)
+                        for zi in range(limit):
+                            _emit_zero_struct(
+                                skey, visited, z_arr_index=zi, z_arr_path=z_arr_path
+                            )
+                        return
+                    _emit_zero_struct(skey, visited, z_arr_index=0, z_arr_path=z_arr_path)
+                else:
+                    dim0 = int(agg_dims[0])
+                    rest = agg_dims[1:]
+                    if s_label == "ChoiceEntryInfo":
+                        for zi in range(min(dim0, 16)):
+                            _emit_zero_aggregate(
+                                skey, rest, visited, z_arr_path=f"{z_arr_path}[{zi}]"
+                            )
+                        return
+                    _emit_zero_aggregate(skey, rest, visited, z_arr_path=f"{z_arr_path}[0]")
             return
-        _emit_zero_struct(skey, visited)
+        _emit_zero_struct(skey, visited, z_arr_index=None, z_arr_path=z_arr_path)
 
     def _collect_nested_leaf_exprs(brace_text: str, out_exprs: list[str]) -> None:
         sub = brace_text.strip()
@@ -4390,7 +9057,14 @@ def _walk_struct_initializer(
             next_i += 1
         _emit_zero_msg_array_omitted(s_label, fname, total_count, explicit_indices)
 
-    def _recurse(sub_body: str, sub_struct: str | None, sub_dims: Sequence[int | None]) -> None:
+    def _recurse(
+        sub_body: str,
+        sub_struct: str | None,
+        sub_dims: Sequence[int | None],
+        *,
+        sub_arr_index: int | None = None,
+        sub_arr_path: str = "",
+    ) -> None:
         _walk_struct_initializer(
             sub_body,
             struct_name=sub_struct,
@@ -4411,6 +9085,8 @@ def _walk_struct_initializer(
             plain_char_signed=plain_char_signed,
             on_field_expr=on_field_expr,
             _visited_zero_types=_visited_zero_types,
+            _array_index=sub_arr_index,
+            _array_path=sub_arr_path,
         )
 
     # Array of structs/unions (1D or multi-dimensional).
@@ -4424,15 +9100,21 @@ def _walk_struct_initializer(
             if not item:
                 continue
             rm = _ARR_RANGE_DESIG_RE.match(item)
+            elem_indices: list[int]
             if rm:
                 lo = _parse_desig_int(rm.group(1))
                 hi = _parse_desig_int(rm.group(2))
                 val_item = rm.group(3).strip()
                 if lo is not None and hi is not None and hi >= lo:
                     initialized_indices.update(range(lo, hi + 1))
+                    if hi - lo < 64:
+                        elem_indices = list(range(lo, hi + 1))
+                    else:
+                        elem_indices = [lo, lo + 1] if hi > lo else [lo]
                     next_idx = hi + 1
                 else:
                     initialized_indices.add(next_idx)
+                    elem_indices = [next_idx]
                     next_idx += 1
             else:
                 sm = _ARR_SINGLE_DESIG_RE.match(item)
@@ -4442,26 +9124,74 @@ def _walk_struct_initializer(
                         idx_v = next_idx
                     val_item = sm.group(2).strip()
                     initialized_indices.add(idx_v)
+                    elem_indices = [idx_v]
                     next_idx = idx_v + 1
                 else:
                     val_item = item
                     initialized_indices.add(next_idx)
+                    elem_indices = [next_idx]
                     next_idx += 1
-            if val_item.startswith("{") and val_item.endswith("}"):
-                _recurse(val_item, struct_name, rest_dims)
-            else:
-                _recurse("{" + val_item + "}", struct_name, rest_dims)
-        has_omitted = False
-        if outer_dim is not None:
-            if outer_dim > 0:
-                in_bounds = {i for i in initialized_indices if 0 <= i < outer_dim}
-                has_omitted = len(in_bounds) < outer_dim
+            sub_body_str = (
+                val_item if (val_item.startswith("{") and val_item.endswith("}")) else ("{" + val_item + "}")
+            )
+            for elem_i in elem_indices:
+                if rest_dims:
+                    _recurse(
+                        sub_body_str,
+                        struct_name,
+                        rest_dims,
+                        sub_arr_index=None,
+                        sub_arr_path=f"{_array_path}[{elem_i}]",
+                    )
+                else:
+                    _recurse(
+                        sub_body_str,
+                        struct_name,
+                        rest_dims,
+                        sub_arr_index=elem_i,
+                        sub_arr_path=_array_path,
+                    )
+        eff_dim: int | None = None
+        if outer_dim is not None and outer_dim > 0:
+            eff_dim = outer_dim
         elif initialized_indices:
-            inferred = max(initialized_indices) + 1
-            in_bounds = {i for i in initialized_indices if 0 <= i < inferred}
-            has_omitted = len(in_bounds) < inferred
-        if has_omitted:
-            _emit_zero_aggregate(struct_name, rest_dims, _visited_zero_types)
+            eff_dim = max(initialized_indices) + 1
+        if eff_dim is not None:
+            in_bounds = {i for i in initialized_indices if 0 <= i < eff_dim}
+            if len(in_bounds) < eff_dim:
+                if not rest_dims and struct_label == "ChoiceEntryInfo":
+                    if eff_dim <= 64:
+                        omitted = [i for i in range(eff_dim) if i not in in_bounds]
+                    else:
+                        omitted = []
+                        for i in range(eff_dim):
+                            if i not in in_bounds:
+                                omitted.append(i)
+                                if len(omitted) >= 2:
+                                    break
+                    for om_i in omitted:
+                        _emit_zero_struct(
+                            struct_name,
+                            _visited_zero_types,
+                            z_arr_index=om_i,
+                            z_arr_path=_array_path,
+                        )
+                elif rest_dims and struct_label == "ChoiceEntryInfo":
+                    for om_i in range(min(eff_dim, 16)):
+                        if om_i not in in_bounds:
+                            _emit_zero_aggregate(
+                                struct_name,
+                                rest_dims,
+                                _visited_zero_types,
+                                z_arr_path=f"{_array_path}[{om_i}]",
+                            )
+                else:
+                    _emit_zero_aggregate(
+                        struct_name,
+                        rest_dims,
+                        _visited_zero_types,
+                        z_arr_path=f"{_array_path}[0]" if rest_dims else _array_path,
+                    )
         return
 
     # Single struct or union.
@@ -4537,6 +9267,13 @@ def _walk_struct_initializer(
             if cleaned_cb in _EXPANSION_MENU_DRAW_FUNCS:
                 return
 
+    cur_struct_prefix = (
+        f"{_array_path}[{_array_index}]" if _array_index is not None else _array_path
+    )
+
+    def _member_path(m_name: str) -> str:
+        return f"{cur_struct_prefix}.{m_name}" if cur_struct_prefix else m_name
+
     def _handle_member_value(
         fname: str,
         rhs: str,
@@ -4552,7 +9289,13 @@ def _walk_struct_initializer(
                     if struct_name is not None
                     else ((None,) if child_is_arr else ())
                 )
-                _recurse(rhs, child_struct, child_dims)
+                _recurse(
+                    rhs,
+                    child_struct,
+                    child_dims,
+                    sub_arr_index=None,
+                    sub_arr_path=_member_path(fname),
+                )
             elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                 struct_name, fname, valid_map, excluded_map, ordered_members
             ):
@@ -4572,7 +9315,13 @@ def _walk_struct_initializer(
                 if struct_name is not None
                 else ((None,) if child_is_arr else ())
             )
-            _recurse("{" + rhs + "}", child_struct, child_dims)
+            _recurse(
+                "{" + rhs + "}",
+                child_struct,
+                child_dims,
+                sub_arr_index=None,
+                sub_arr_path=_member_path(fname),
+            )
             return
         if (
             rhs.startswith('"')
@@ -4647,7 +9396,13 @@ def _walk_struct_initializer(
                                 matched_anons = narrowed
                     for anon_key, anon_tkey, anon_dims in matched_anons:
                         initialized_members.add(anon_key)
-                        _recurse(rhs, anon_tkey, anon_dims)
+                        _recurse(
+                            rhs,
+                            anon_tkey,
+                            anon_dims,
+                            sub_arr_index=None,
+                            sub_arr_path=cur_struct_prefix,
+                        )
                 continue
             initialized_members.add(fname)
             for idx, (mname, _) in enumerate(members):
@@ -4684,7 +9439,12 @@ def _walk_struct_initializer(
                     child_dims = (member_struct_dims or {}).get(
                         (struct_name, mname), ((None,) if child_is_arr else ())
                     )
-                    _emit_zero_aggregate(child_struct, child_dims, next_visited)
+                    _emit_zero_aggregate(
+                        child_struct,
+                        child_dims,
+                        next_visited,
+                        z_arr_path=_member_path(mname),
+                    )
                 elif mname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                     struct_name, mname, valid_map, excluded_map, ordered_members
                 ):
@@ -4962,15 +9722,29 @@ def _is_unary_amp_at(text: str, amp_pos: int) -> bool:
 def _iter_unary_addr_of_idents(text: str, *, allow_member_or_sub: bool = False) -> list[tuple[int, str]]:
     """Yield `(amp_pos, ident)` for every unary address-of `&ident` (or `&(ident)`) in `text`."""
     found: list[tuple[int, str]] = []
-    for m in _ADDR_TAKEN_IDENT_RE.finditer(text):
+    for m in _UNARY_ADDR_OF_IDENT_RE.finditer(text):
         if not _is_unary_amp_at(text, m.start()):
             continue
         ident = m.group(1)
         if ident in _C_KEYWORDS:
             continue
+        open_parens = m.group(0).count("(")
+        tail = text[m.end() :].lstrip()
+        unclosed = open_parens
+        t_idx = 0
+        while unclosed > 0 and t_idx < len(tail):
+            if tail[t_idx] == ")":
+                unclosed -= 1
+                t_idx += 1
+                while t_idx < len(tail) and tail[t_idx].isspace():
+                    t_idx += 1
+            else:
+                break
+        if unclosed > 0:
+            continue
+        after_close = tail[t_idx:]
         if not allow_member_or_sub:
-            tail = text[m.end() :].lstrip()
-            if tail.startswith((".", "->", "[")):
+            if after_close.startswith((".", "->", "[")):
                 continue
         found.append((m.start(), ident))
     return found
@@ -5330,8 +10104,9 @@ def _extract_ptr_target_entries(
 
 
 _PTR_DECL_ANY_RE = re.compile(
-    r"^\s*(?P<ptype>(?:(?:const|volatile|register|static|restrict|unsigned|signed|short|long|struct\s+[A-Za-z_]\w*|union\s+[A-Za-z_]\w*|enum\s+[A-Za-z_]\w*)\s+)*"
-    r"[A-Za-z_]\w*(?:\s*\*)+)\s*(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
+    r"^\s*(?P<ptype>(?:(?:const|volatile|register|static|restrict|unsigned|signed|short|long)\s+)*"
+    r"(?:(?:struct|union|enum)\s+)?[A-Za-z_]\w*(?:\s+(?:const|volatile|restrict))*(?:\s*\*)+)\s*"
+    r"(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
 )
 _SCALAR_DECL_ANY_RE = re.compile(
     r"^\s*(?:(?:const|volatile|register|static|unsigned|signed|short|long)\s+)*"
@@ -5345,7 +10120,7 @@ _SCALAR_MUTATE_RE = re.compile(
     r"|(?:(?:\+\+|--)\s*\b([A-Za-z_]\w*)\b(?![.\[\->]))"
 )
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
-    r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"(?:\(\s*([A-Za-z_]\w*)\s*[+-](?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\b([A-Za-z_]\w*))"
     r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*([+\-*/%&|^]?=|<<=|>>=)\s*([^;]+);"
 )
 _LOCAL_CHAIN_INCDEC_RE = re.compile(
@@ -5376,23 +10151,22 @@ def _parse_tree_original(
     anon_struct_members: Mapping[str, Sequence[tuple[str, str, tuple[int | None, ...]]]] | None = None,
     dwarf_ptr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
+    dwarf_ptr_byte_sizes: Mapping[tuple[str | None, str], int | None] | None = None,
     func_param_names: Mapping[str, set[str]] | None = None,
+    func_param_lists: Mapping[str, Sequence[str]] | None = None,
     file_scope_var_names: frozenset[str] | set[str] | None = None,
     func_return_struct_types: Mapping[str, str] | None = None,
     dwarf_var_array_specs: Mapping[tuple[str | None, str], tuple[int, tuple[int, ...]] | None] | None = None,
     dwarf_member_array_specs: Mapping[tuple[str, str], tuple[int, tuple[int, ...]]] | None = None,
     local_defined_functions: frozenset[str] | set[str] | None = None,
     nonnull_local_ptr_arrays: frozenset[str] | set[str] | None = None,
-) -> tuple[
-    list[dict[str, Any]],
-    list[dict[str, Any]],
-    list[dict[str, Any]],
-    list[dict[str, Any]],
-    dict[str, list[int]],
-    list[str],
-    list[str],
-    list[dict[str, Any]],
-]:
+    logical_source: str | None = None,
+    static_defined_symbols: frozenset[str] | set[str] | None = None,
+    external_var_names: frozenset[str] | set[str] | None = None,
+    default_sprite_font_resets_system: bool = False,
+    gcc_cfg_by_fn: Mapping[str, Mapping[str, Any]] | None = None,
+    elf_defined_functions: frozenset[str] | set[str] | None = None,
+) -> tuple[Any, ...]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
     array_call_refs: list[dict[str, Any]] = []
@@ -5401,6 +10175,36 @@ def _parse_tree_original(
     local_integer_arrays: dict[str, list[int]] = {}
     unresolved_local_arrays: set[str] = set()
     escaped_global_idents: set[str] = set()
+    subtitle_help_targets: set[int] = set()
+    subtitle_help_calls: list[dict[str, Any]] = []
+    event_slot_c_targets: set[int] = set()
+    event_slot_c_calls: list[dict[str, Any]] = []
+    defined_functions: list[str] = []
+    function_calls: dict[str, list[str]] = {}
+    fnptr_call_refs: dict[str, list[list[Any]]] = {}
+    queue_mutating_functions: set[str] = set()
+    slot_c_mutating_functions: set[str] = set()
+    raw_slot_c_mutating_functions: set[str] = set()
+    unconditional_slot_c_functions: set[str] = set()
+    indirect_call_functions: set[str] = set()
+    callback_table_refs: dict[str, list[tuple[str, str]]] = {}
+    message_getters: dict[str, dict[str, Any]] = {}
+    getter_call_refs: list[dict[str, Any]] = []
+    func_font_summaries: dict[str, dict[str, Any]] = {}
+    font_initializer_behaviors: dict[str, str] = {}
+    func_cg_summaries: dict[str, dict[str, Any]] = {}
+    func_cg_state_summaries: dict[str, dict[str, Any]] = {}
+    func_box_config_summaries: dict[str, dict[str, Any]] = {}
+    per_fn_box_y_ctx: dict[str, tuple[str, str, Any, Any, int]] = {}
+    func_blocks_parsed: list[tuple[str, str, set[str]]] = []
+    per_fn_local_fnptr_res: dict[str, dict[str, tuple[list[str], list[list[Any]]]]] = {}
+    global_scalar_writes_by_fn: list[tuple[str, str, str]] = []
+    global_scalar_mutated_or_escaped: set[str] = set()
+    get_item_data_tables: list[dict[str, Any]] = []
+    get_item_data_unresolved = False
+    cache_overwrite_helper_calls: list[dict[str, Any]] = []
+    fixed_width_surface_allocations: dict[str, dict[str, Any]] = {}
+    fixed_width_surface_resolvers: list[dict[str, Any]] = []
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -5411,11 +10215,17 @@ def _parse_tree_original(
     disp_map = display_names or {}
     dwarf_ptr_specs_map = dwarf_ptr_elem_specs or {}
     dwarf_arr_specs_map = dwarf_arr_elem_specs or {}
+    dwarf_ptr_sizes_map = dwarf_ptr_byte_sizes or {}
     dwarf_var_buf_map = dwarf_var_array_specs or {}
     dwarf_mem_buf_map = dwarf_member_array_specs or {}
     anon_struct_map = anon_struct_members or {}
     local_def_fns = frozenset(local_defined_functions or ())
     nonnull_ptr_arrs = frozenset(nonnull_local_ptr_arrays or ())
+    tu_logical_source = logical_source or "<tu>"
+    static_file_vars = frozenset(static_defined_symbols or ())
+    external_file_vars = (
+        frozenset(external_var_names) if external_var_names is not None else None
+    )
 
     def _resolve_dwarf_type_keys(caller_fn: str, vname: str | None, tag_name: str | None) -> list[str]:
         if vname is not None:
@@ -5515,15 +10325,317 @@ def _parse_tree_original(
         if _guaranteed:
             nonnull_locale_helpers[_hname] = frozenset(_guaranteed)
 
+    def _collect_font_var_scopes(
+        fn_block: str,
+        masked_fn_block: str,
+        fn_name: str,
+        fn_scopes: Sequence[tuple[int, int]],
+    ) -> tuple[
+        dict[tuple[tuple[int, int], str], int],
+        dict[tuple[tuple[int, int], str], int],
+    ]:
+        """Collect local and block-scope extern variable declaration positions for font qualification."""
+        def_sc = (0, len(fn_block))
+        local_pos: dict[tuple[tuple[int, int], str], int] = {}
+        ext_pos: dict[tuple[tuple[int, int], str], int] = {}
+        for p_nm in (func_param_names or {}).get(fn_name, ()):
+            local_pos[(def_sc, p_nm)] = 0
+        body_open = masked_fn_block.find("{")
+        off = 0
+        for raw_ln, m_ln in zip(
+            fn_block.splitlines(keepends=True), masked_fn_block.splitlines(keepends=True)
+        ):
+            if body_open != -1 and off > body_open:
+                mt = m_ln.rstrip("\r\n")
+                enc = _enclosing_scopes(fn_scopes, off)
+                sp = enc[0] if enc else def_sc
+                binding = _extract_font_var_decl_binding(mt)
+                if binding is not None:
+                    b_kind, b_name = binding
+                    if b_kind == "extern":
+                        prev_e = ext_pos.get((sp, b_name))
+                        if prev_e is None or off > prev_e:
+                            ext_pos[(sp, b_name)] = off
+                    else:
+                        prev_v = local_pos.get((sp, b_name))
+                        if prev_v is None or off > prev_v:
+                            local_pos[(sp, b_name)] = off
+            off += len(raw_ln)
+        return local_pos, ext_pos
+
+    def _qualify_font_obj_key(
+        expr_txt: str,
+        fn_name: str,
+        at_pos: int,
+        *,
+        fn_typedef_specs: Mapping[str, tuple[int, bool]],
+        fn_scopes: Sequence[tuple[int, int]],
+        def_scope: tuple[int, int],
+        local_var_pos: Mapping[tuple[tuple[int, int], str], int],
+        ext_var_pos: Mapping[tuple[tuple[int, int], str], int],
+    ) -> str:
+        """Qualify a non-NULL font-object expression by owning TU, function/scope, and linkage (4939788728)."""
+        cleaned_f, _, _ = _strip_tree_casts_checked(
+            expr_txt.strip(),
+            plain_char_signed=plain_char_signed,
+            typedef_int_specs=fn_typedef_specs,
+        )
+        norm = _canonicalize_ptr_expr(re.sub(r"\s+", "", cleaned_f), is_text_ptr=False)
+        if not norm:
+            return f"expr:{tu_logical_source}:{fn_name}:{norm}"
+
+        def _local_decl_scope(vname: str) -> tuple[int, int] | None:
+            for enc in _enclosing_scopes(fn_scopes, at_pos):
+                ep = ext_var_pos.get((enc, vname))
+                vp = local_var_pos.get((enc, vname))
+                ea = ep is not None and at_pos >= ep
+                va = vp is not None and at_pos >= vp
+                if ea and not va:
+                    return None
+                if va and not ea:
+                    return enc
+                if ea and va:
+                    return enc if vp > ep else None
+            if (def_scope, vname) in local_var_pos:
+                return def_scope
+            return None
+
+        root_ident, extra_idents = _extract_font_expr_roots(norm)
+        if root_ident is None:
+            return f"expr:{tu_logical_source}:{fn_name}:{norm}"
+        root_local_sc = _local_decl_scope(root_ident)
+        if root_local_sc is not None:
+            return f"local:{tu_logical_source}:{fn_name}@{root_local_sc[0]}:{norm}"
+        for ei in extra_idents:
+            ei_local_sc = _local_decl_scope(ei)
+            if ei_local_sc is not None:
+                return f"local:{tu_logical_source}:{fn_name}@{ei_local_sc[0]}:{norm}"
+        if root_ident in static_file_vars or any(ei in static_file_vars for ei in extra_idents):
+            return f"static:{tu_logical_source}:{norm}"
+        if external_file_vars is not None:
+            if root_ident in external_file_vars and all(
+                ei in external_file_vars for ei in extra_idents
+            ):
+                return f"extern:{norm}"
+            return f"static:{tu_logical_source}:{norm}"
+        return f"extern:{norm}"
+
+    # Pass 0b: precompute TU-wide font-object glyph styles once per TU using binding-aware
+    # engine call matching so shadowed/member/string-literal calls never fabricate font state
+    # (4927241259, 4935805116, 4939788728).
+    tu_font_styles: dict[str, set[str]] = {}
+    if _TU_FONT_RE.search(dump_text):
+        for _fb in func_blocks[1:]:
+            _ffl = _fb.split("\n", 1)[0]
+            _ffm = re.match(r"([A-Za-z_]\w*)", _ffl)
+            _ffn = _ffm.group(1) if _ffm else "<anon>"
+            _fmasked = _mask_c_string_literals(_fb)
+            if not _TU_FONT_RE.search(_fmasked):
+                continue
+            _ftdefs = _typedef_specs_for_fn(_ffn)
+            _fscopes = _compute_lexical_scopes(_fb)
+            _fdef_scope = (0, len(_fb))
+            _fvar_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+            _fext_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+            for _fp_nm in (func_param_names or {}).get(_ffn, ()):
+                _fvar_decl_pos[(_fdef_scope, _fp_nm)] = 0
+            _foff = 0
+            for _fline, _fml in zip(_fb.splitlines(keepends=True), _fmasked.splitlines(keepends=True)):
+                _fmt = _fml.rstrip("\r\n")
+                _fenc = _enclosing_scopes(_fscopes, _foff)
+                _fsp = _fenc[0] if _fenc else _fdef_scope
+                if not _fmt.lstrip().startswith(";;"):
+                    _fext = _EXTERN_FUNC_DECL_RE.match(_fmt)
+                    if _fext and _fext.group(1) not in _C_KEYWORDS:
+                        _enm = _fext.group(1)
+                        _prev_e = _fext_decl_pos.get((_fsp, _enm))
+                        if _prev_e is None or _foff < _prev_e:
+                            _fext_decl_pos[(_fsp, _enm)] = _foff
+                    else:
+                        _ffnp = _extract_local_fnptr_decl_name(_fmt)
+                        if _ffnp is not None:
+                            _fvar_decl_pos[(_fsp, _ffnp)] = _foff
+                        else:
+                            _fpm = _PTR_DECL_ANY_RE.match(_fmt)
+                            if _fpm and _fpm.group("name") not in _C_KEYWORDS:
+                                _fvar_decl_pos[(_fsp, _fpm.group("name"))] = _foff
+                            else:
+                                _fsm = _local_scalar_decl_re.match(_fmt)
+                                if _fsm:
+                                    _fvar_decl_pos[(_fsp, _fsm.group(1))] = _foff
+                                else:
+                                    _fsm2 = _SCALAR_DECL_ANY_RE.match(_fmt)
+                                    if (
+                                        _fsm2
+                                        and "*" not in _fmt.split("=", 1)[0]
+                                        and "[" not in _fmt.split("=", 1)[0]
+                                        and _fsm2.group("name") not in _C_KEYWORDS
+                                        and not _fmt.lstrip().startswith(
+                                            ("return ", "goto ", "case ", "extern ", "typedef ")
+                                        )
+                                    ):
+                                        _fvar_decl_pos[(_fsp, _fsm2.group("name"))] = _foff
+                _foff += len(_fline)
+            _fq_local_pos, _fq_ext_pos = _collect_font_var_scopes(_fb, _fmasked, _ffn, _fscopes)
+
+            def _is_tu_font_shadowed(pos: int, name: str) -> bool:
+                for _enc in _enclosing_scopes(_fscopes, pos):
+                    _ep = _fext_decl_pos.get((_enc, name))
+                    _vp = _fvar_decl_pos.get((_enc, name))
+                    _ea = _ep is not None and pos >= _ep
+                    _va = _vp is not None and pos >= _vp
+                    if _ea and not _va:
+                        return False
+                    if _va and not _ea:
+                        return True
+                    if _ea and _va:
+                        return _vp > _ep
+                if (_fdef_scope, name) in _fvar_decl_pos:
+                    return True
+                return name in file_scope_vars
+
+            def _tu_norm_font(expr_txt: str) -> str:
+                _cl, _, _ = _strip_tree_casts_checked(
+                    expr_txt.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=_ftdefs,
+                )
+                return re.sub(r"\s+", "", _cl)
+
+            def _tu_qualify_font(expr_txt: str, at_pos: int) -> str:
+                return _qualify_font_obj_key(
+                    expr_txt,
+                    _ffn,
+                    at_pos,
+                    fn_typedef_specs=_ftdefs,
+                    fn_scopes=_fscopes,
+                    def_scope=_fdef_scope,
+                    local_var_pos=_fq_local_pos,
+                    ext_var_pos=_fq_ext_pos,
+                )
+
+            def _tu_parse_int(expr_txt: str) -> int | None:
+                _cl, _lc, _unr = _strip_tree_casts_checked(
+                    expr_txt.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=_ftdefs,
+                )
+                if not _unr and _INT_LITERAL_RE.fullmatch(_cl):
+                    return _apply_c_int_casts(int(_cl, 0), _lc)
+                return None
+
+            def _tu_is_null(expr_txt: str) -> bool:
+                _nm = _tu_norm_font(expr_txt)
+                if _nm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
+                    return True
+                return _tu_parse_int(expr_txt) == 0
+
+            _tu_cur_font = "__default__"
+            for tf_m, tf_open, tf_close in _iter_engine_call_matches(
+                _TU_FONT_RE,
+                _fb,
+                _fmasked,
+                is_shadowed=_is_tu_font_shadowed,
+            ):
+                tf_fn = tf_m.group(1)
+                tf_args = _split_top_level(_fb[tf_open + 1 : tf_close], ",")
+                if tf_fn == "InitTextFont":
+                    fk = (
+                        "__default__"
+                        if (not tf_args or _tu_is_null(tf_args[0]))
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
+                    _tu_cur_font = fk
+                    tu_font_styles.setdefault(fk, set()).add("system")
+                elif tf_fn == "InitSpriteTextFont":
+                    fk = (
+                        "__default__"
+                        if (not tf_args or _tu_is_null(tf_args[0]))
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
+                    _tu_cur_font = fk
+                elif tf_fn == "ResetText":
+                    _tu_cur_font = "__default__"
+                    tu_font_styles.setdefault("__default__", set()).add("system")
+                elif tf_fn == "SetTextFont" and tf_args:
+                    _tu_cur_font = (
+                        "__default__"
+                        if _tu_is_null(tf_args[0])
+                        else _tu_qualify_font(tf_args[0], tf_m.start())
+                    )
+                elif tf_fn == "InitSystemTextFont":
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                elif tf_fn == "InitTalkTextFont":
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+                elif tf_fn == "SetTextFontGlyphs" and tf_args:
+                    gv = _tu_parse_int(tf_args[0])
+                    if gv == 0:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                    elif gv is not None:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+                    else:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
+
+    tu_defined_functions: frozenset[str] = frozenset(
+        fm.group(1)
+        for _fb0 in func_blocks[1:]
+        if (fm := re.match(r"([A-Za-z_]\w*)", _fb0.split("\n", 1)[0])) is not None
+    )
+
     for block in func_blocks[1:]:
+        _prev_local_fields_len = len(local_fields)
         first_line = block.split("\n", 1)[0]
         fn_match = re.match(r"([A-Za-z_]\w*)", first_line)
         caller_fn = fn_match.group(1) if fn_match else "<anon>"
+        if caller_fn != "<anon>":
+            defined_functions.append(caller_fn)
         typedef_int_specs = _typedef_specs_for_fn(caller_fn)
 
         # Mask C string/char literal contents with same-length spaces so regex scans
         # ignore call-looking text inside quoted strings while preserving exact offsets.
         masked_block = _mask_c_string_literals(block)
+        if caller_fn != "<anon>":
+            callees = sorted({
+                cm.group(1)
+                for cm in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\s*\(", masked_block)
+                if cm.group(1) not in _C_CALL_KEYWORDS and cm.group(1) != caller_fn
+            })
+            if callees:
+                function_calls[caller_fn] = callees
+            (
+                mut_q,
+                mut_sc,
+                mut_raw_sc,
+                uncond_sc,
+                has_ind,
+            ) = _classify_event_slot_mutations(masked_block)
+            if mut_q:
+                queue_mutating_functions.add(caller_fn)
+            if mut_sc:
+                slot_c_mutating_functions.add(caller_fn)
+            if mut_raw_sc:
+                raw_slot_c_mutating_functions.add(caller_fn)
+            if uncond_sc:
+                unconditional_slot_c_functions.add(caller_fn)
+            if has_ind:
+                indirect_call_functions.add(caller_fn)
+            cb_pairs: list[tuple[str, str]] = []
+            disp_counts: dict[str, int] = {}
+            for tm in _CALLBACK_TABLE_DISPATCH_RE.finditer(masked_block):
+                d_fn, t_sym = tm.group(1), tm.group(2)
+                cb_pairs.append((d_fn, t_sym))
+                disp_counts[d_fn] = disp_counts.get(d_fn, 0) + 1
+            if cb_pairs:
+                # Only allow replacing a dispatcher in function_calls when every call site
+                # to that dispatcher in caller_fn resolved to a static table argument.
+                filtered_pairs = []
+                for d_fn, t_sym in sorted(set(cb_pairs)):
+                    total_d = len(re.findall(rf"(?<![.\w>])\b{re.escape(d_fn)}\s*\(", masked_block))
+                    if disp_counts.get(d_fn, 0) == total_d:
+                        filtered_pairs.append((d_fn, t_sym))
+                    else:
+                        filtered_pairs.append(("", t_sym))
+                callback_table_refs[caller_fn] = filtered_pairs
         scopes = _compute_lexical_scopes(block)
         full_expr_starts, full_expr_ends = _compute_full_expr_spans(masked_block)
         default_scope = (0, len(block))
@@ -5774,8 +10886,8 @@ def _parse_tree_original(
                                     _record_local_var_binding(s_span, vname, offset)
             offset += len(raw_line)
 
-        def _is_callee_shadowed(pos: int, name: str) -> bool:
-            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+        def _is_local_var_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter or local variable."""
             for enc in _enclosing_scopes(scopes, pos):
                 ext_pos = scope_extern_func_decls.get((enc, name))
                 var_pos = scope_var_decl_pos.get((enc, name))
@@ -5787,11 +10899,23 @@ def _parse_tree_original(
                     return True
                 if ext_active and var_active:
                     return var_pos > ext_pos
-            if (default_scope, name) in scope_var_decl_pos:
+            return (default_scope, name) in scope_var_decl_pos
+
+        def _is_var_callee_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+            if _is_local_var_shadowed(pos, name):
                 return True
-            if name in file_scope_vars:
+            return name in file_scope_vars
+
+        def _is_callee_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` is shadowed by a variable or a TU-local static function.
+
+            File-local (`STB_LOCAL`) function definitions cannot bind to external native engine
+            or renderer primitives; callers in this TU route through the local helper summary.
+            """
+            if _is_var_callee_shadowed(pos, name):
                 return True
-            return False
+            return name in local_def_fns
 
         def _resolve_ident_key(pos: int, name: str) -> tuple[tuple[int, int], str]:
             """Resolve variable `name` at `pos` to its innermost enclosing lexical declaration scope (4924688618)."""
@@ -5959,8 +11083,8 @@ def _parse_tree_original(
             # Detect pointer-alias / address escapes of mutable arrays (e.g. `u16 *p = gIds;`,
             # `foo(gIds);`, `gIds + 1`, `&gIds`), ignoring `sizeof(...)`, member accesses, and calls.
             if not masked_text.lstrip().startswith(";;"):
-                scan_text = _SIZEOF_SIMPLE_RE.sub(" ", masked_text)
-                for im in _IDENT_TOKEN_RE.finditer(scan_text):
+                scan_text = _SIZEOF_CALL_RE.sub(" ", masked_text) if "sizeof" in masked_text else masked_text
+                for im in _PLAIN_IDENT_SCAN_RE.finditer(scan_text):
                     ident = im.group(1)
                     if ident in _C_KEYWORDS:
                         continue
@@ -5968,7 +11092,7 @@ def _parse_tree_original(
                     if tail.startswith(("[", "(", ":", ".", "->")):
                         continue
                     # Skip type-name tokens in declarations like `u16 *p` or `(u16 *)`.
-                    if re.match(r"^\*+\s*[A-Za-z_)]", tail):
+                    if tail.startswith("*") and _PTR_DECL_TAIL_RE.match(tail):
                         continue
                     key, _ = _resolve_local_array(line_off + im.start(), ident)
                     if key is not None:
@@ -6114,10 +11238,10 @@ def _parse_tree_original(
                     idx_pos += 1
                     continue
                 if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
-                    m_sym = re.match(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", operand_text[idx_pos:])
+                    m_sym = _SUBSCRIPT_SYM_RE.match(operand_text, idx_pos)
                     if m_sym:
-                        sym = re.sub(r"\s+", "", m_sym.group(1))
-                        sub_pos = idx_pos + m_sym.end() - 1
+                        sym = _WHITESPACE_RUN_RE.sub("", m_sym.group(1))
+                        sub_pos = m_sym.end() - 1
                         while sub_pos < n_op and operand_text[sub_pos] == "[":
                             bd = 0
                             end_b = None
@@ -6210,17 +11334,17 @@ def _parse_tree_original(
         # a lookup only reach that lookup if a loop back-edge can carry them around.
         scalar_loop_intervals: list[tuple[int, int]] = []
         _sc_label_pos: dict[str, int] = {}
-        for _lm in _SCALAR_LABEL_DEF_RE.finditer(masked_block):
+        for _lm in _LOOP_LABEL_RE.finditer(masked_block):
             _ln = _lm.group(1)
             if _ln != "default" and _ln not in _sc_label_pos:
                 _sc_label_pos[_ln] = _lm.start(1)
-        for _gm in _GOTO_LABEL_RE.finditer(masked_block):
+        for _gm in _LOOP_GOTO_RE.finditer(masked_block):
             _lp = _sc_label_pos.get(_gm.group(1))
             if _lp is not None and _lp < _gm.start():
                 scalar_loop_intervals.append((_lp, _gm.end()))
         for _sc_open, _sc_close in scopes:
             _pre = masked_block[max(0, _sc_open - 120) : _sc_open].rstrip()
-            if re.search(r"\bdo$", _pre):
+            if _TRAILING_DO_RE.search(_pre):
                 scalar_loop_intervals.append((_sc_open, _sc_close))
             elif _pre.endswith(")"):
                 _dp = 0
@@ -6241,14 +11365,12 @@ def _parse_tree_original(
             use_sc = _enclosing_scopes(scopes, use_pos)
             for sc in def_sc:
                 if sc not in use_sc and sc[1] < use_pos:
-                    after = masked_block[sc[1] + 1 : use_pos]
-                    else_m = re.match(r"^\s*else\b", after)
+                    else_m = _LEADING_ELSE_RE.match(masked_block, sc[1] + 1, use_pos)
                     if else_m:
-                        else_end = sc[1] + 1 + else_m.end()
-                        rest_after = masked_block[else_end:]
-                        lb = re.match(r"^\s*\{", rest_after)
+                        else_end = else_m.end()
+                        lb = _LEADING_LBRACE_RE.match(masked_block, else_end)
                         if lb:
-                            else_open = else_end + lb.end() - 1
+                            else_open = lb.end() - 1
                             if any(usc[0] == else_open for usc in use_sc):
                                 return True
                         else:
@@ -6267,15 +11389,15 @@ def _parse_tree_original(
                 return False
             ev_stmt_start = _full_expr_span_at(ev_pos)[0]
             prefix = masked_block[ev_stmt_start:ev_pos]
-            if re.search(r"\b(?:if|else|for|while|do|switch|sizeof)\b|\?|&&|\|\|", prefix):
+            if _DOM_COND_PREFIX_RE.search(prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
-            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+            if _DOM_LABEL_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", prefix):
-                if re.search(r"\b(?:break|return|goto)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
                     return False
             return True
 
@@ -6511,7 +11633,7 @@ def _parse_tree_original(
             # skipping a shop wrapper's own offset table (validated at every caller via WRAPPER_OFFSET_CALLS).
             own_shop_offset_tbl = (
                 WRAPPER_OFFSET_CALLS[caller_fn][1]
-                if caller_fn in WRAPPER_OFFSET_CALLS
+                if caller_fn in WRAPPER_OFFSET_CALLS and caller_fn not in local_def_fns
                 else None
             )
             unres_tbls = _find_unresolved_table_syms(op, assign_pos)
@@ -6924,6 +12046,50 @@ def _parse_tree_original(
             unresolved_label: str | None = None,
             outer_casts: Sequence[Sequence[Any]] = (),
             outer_unres: bool = False,
+            array_index: int | str | None = None,
+            array_path: str | None = None,
+        ) -> None:
+            lf_start = len(local_fields)
+            ft_start = len(field_table_refs)
+            try:
+                _record_field_value_expr_impl(
+                    field_symbol,
+                    struct_label,
+                    fname,
+                    raw_expr,
+                    pos,
+                    strict_unresolved=strict_unresolved,
+                    unresolved_label=unresolved_label,
+                    outer_casts=outer_casts,
+                    outer_unres=outer_unres,
+                )
+            finally:
+                if (
+                    struct_label == "ChoiceEntryInfo"
+                    and fname == "msgid"
+                    and array_index is not None
+                ):
+                    eff_path = array_path if array_path is not None else ""
+                    for rec in local_fields[lf_start:]:
+                        if rec.get("struct") == "ChoiceEntryInfo" and rec.get("field") == "msgid":
+                            rec.setdefault("array_index", array_index)
+                            rec.setdefault("array_path", eff_path)
+                    for fref in field_table_refs[ft_start:]:
+                        if fref.get("struct") == "ChoiceEntryInfo" and fref.get("field") == "msgid":
+                            fref.setdefault("array_index", array_index)
+                            fref.setdefault("array_path", eff_path)
+
+        def _record_field_value_expr_impl(
+            field_symbol: str,
+            struct_label: str,
+            fname: str,
+            raw_expr: str,
+            pos: int,
+            *,
+            strict_unresolved: bool,
+            unresolved_label: str | None = None,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            outer_unres: bool = False,
         ) -> None:
             operand, local_casts, local_unres = _strip_tree_casts_checked(
                 raw_expr,
@@ -7272,7 +12438,7 @@ def _parse_tree_original(
                 })
 
         # Walk local struct brace initializers now that local arrays, ptr_aliases, and
-        # scalar_table_origins are populated (4924412739).
+        # scalar_table_origins are populated (4924412739, 4937538344).
         for init_pos, vname, tkeys, brace_body, arr_dims in pending_struct_inits:
             owner_key = _local_owner_id(vname, init_pos)
             for tkey in tkeys:
@@ -7294,12 +12460,101 @@ def _parse_tree_original(
                     display_names=disp_map,
                     member_byte_signed=member_byte_signed,
                     plain_char_signed=plain_char_signed,
-                    on_field_expr=lambda lbl, fn, expr, _ok=owner_key, _ip=init_pos: _record_field_value_expr(
-                        f"<local:{_ok}>", lbl, fn, expr, _ip, strict_unresolved=True
+                    on_field_expr=lambda lbl, fn, expr, aidx=None, apath="", _ok=owner_key, _ip=init_pos: _record_field_value_expr(
+                        f"<local:{_ok}>",
+                        lbl,
+                        fn,
+                        expr,
+                        _ip,
+                        strict_unresolved=True,
+                        array_index=aidx,
+                        array_path=apath,
                     ),
                 )
 
-        # Process member-chain assignments (`proc->mid = ids[i]`, `row.msgId = ...`, 4924412768).
+        def _parse_choice_int_expr(raw_s: str) -> int | None:
+            cleaned_i, i_casts, i_unres = _strip_tree_casts_checked(
+                raw_s,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not i_unres and _INT_LITERAL_RE.fullmatch(cleaned_i):
+                return _apply_c_int_casts(int(cleaned_i, 0), i_casts)
+            return None
+
+        def _extract_choice_array_access(
+            vname_c: str,
+            chain_c: str,
+            full_stmt_c: str,
+            elem_size_c: int,
+        ) -> tuple[int | str | None, str | None]:
+            leading_idx: int | str | None = None
+            stripped_stmt = full_stmt_c.lstrip()
+            if stripped_stmt.startswith("("):
+                cp = _matching_paren(stripped_stmt, 0)
+                if cp is not None:
+                    inner_base = stripped_stmt[1:cp].strip()
+                    m_off = re.match(rf"^{re.escape(vname_c)}\s*([+-])(.*)$", inner_base)
+                    if m_off is not None:
+                        sign = 1 if m_off.group(1) == "+" else -1
+                        off_val = _parse_choice_int_expr(m_off.group(2))
+                        if off_val is not None and elem_size_c > 0:
+                            byte_off = sign * off_val
+                            leading_idx = (
+                                byte_off // elem_size_c
+                                if (byte_off >= 0 and byte_off % elem_size_c == 0)
+                                else "*"
+                            )
+                        else:
+                            leading_idx = "*"
+            toks = re.findall(r"\[[^\]]*\]|\.[A-Za-z_]\w*|->[A-Za-z_]\w*", chain_c)
+            if not toks:
+                return None, None
+            final_sep = "->" if toks[-1].startswith("->") else "."
+            norm_toks: list[tuple[str, Any]] = []
+            if leading_idx is not None:
+                norm_toks.append(("idx", leading_idx))
+            for tok in toks[:-1]:
+                if tok.startswith("["):
+                    idx_v = _parse_choice_int_expr(tok[1:-1])
+                    norm_toks.append(("idx", idx_v if (idx_v is not None and idx_v >= 0) else "*"))
+                else:
+                    norm_toks.append(("field", tok[2:] if tok.startswith("->") else tok[1:]))
+            if norm_toks and norm_toks[-1][0] == "idx":
+                arr_idx: int | str = norm_toks[-1][1]
+                path_toks = norm_toks[:-1]
+            elif final_sep == "->":
+                arr_idx = 0
+                path_toks = norm_toks
+            else:
+                return None, None
+            path_parts: list[str] = []
+            for kind, val in path_toks:
+                if kind == "field":
+                    path_parts.append(f".{val}" if path_parts else str(val))
+                else:
+                    path_parts.append(f"[{val}]")
+            return arr_idx, "".join(path_parts)
+
+        # Recognize MenuItemDef row assignments whose same-scope .onDraw callback is an
+        # expansion-UI renderer (mirroring ELF _collect_struct_fields and _walk_struct_initializer).
+        expansion_menu_row_keys: set[tuple[tuple[int, int], str, str]] = set()
+        for _ap, _vn, _cs, _op, _rhs, _fs in pending_chain_assigns:
+            if _op != "=":
+                continue
+            _p = [p for p in re.split(r"\.|->|\[[^\]]*\]", _cs) if p]
+            if not _p or _p[-1] != "onDraw":
+                continue
+            _cb = _strip_tree_casts(_rhs).strip()
+            while _cb.startswith("(") and _cb.endswith(")"):
+                _cb = _cb[1:-1].strip()
+            if _cb.startswith("&"):
+                _cb = _cb[1:].strip()
+            if _cb in _EXPANSION_MENU_DRAW_FUNCS:
+                _lhs_row = re.sub(r"(?:\.|->)\s*onDraw\s*$", "", _fs.split("=", 1)[0].strip())
+                expansion_menu_row_keys.add((_innermost_scope(_ap), _vn, _lhs_row))
+
+        # Process member-chain assignments (`proc->mid = ids[i]`, `row.msgId = ...`, 4924412768, 4937538344).
         for assign_pos, vname, chain_str, assign_op, rhs, full_stmt in pending_chain_assigns:
             parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
             if not parts:
@@ -7325,25 +12580,306 @@ def _parse_tree_original(
                 ):
                     continue
                 struct_label = disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>"
+                if struct_label == "MenuItemDef" and fname in ("nameMsgId", "helpMsgId"):
+                    _lhs_row_cur = re.sub(
+                        rf"(?:\.|->)\s*{re.escape(fname)}\s*$",
+                        "",
+                        full_stmt.split("=", 1)[0].strip(),
+                    )
+                    if (_innermost_scope(assign_pos), vname, _lhs_row_cur) in expansion_menu_row_keys:
+                        continue
                 owner_sym_label = _local_owner_sym(vname, assign_pos)
-                if assign_op != "=":
-                    local_fields.append({
-                        "symbol": owner_sym_label,
-                        "struct": struct_label,
-                        "field": fname,
-                        "value": -1,
-                        "unresolved_mutation": full_stmt,
-                    })
-                    continue
-                _record_field_value_expr(
-                    owner_sym_label,
-                    struct_label,
-                    fname,
-                    rhs,
-                    assign_pos,
-                    strict_unresolved=is_local_struct_var,
-                    unresolved_label=full_stmt,
+                choice_aidx: int | str | None = None
+                choice_apath: str | None = None
+                if struct_label == "ChoiceEntryInfo" and fname == "msgid":
+                    c_elem_sz = (
+                        (dwarf_ptr_byte_sizes or {}).get((caller_fn, vname))
+                        or (dwarf_ptr_byte_sizes or {}).get((None, vname))
+                        or 8
+                    )
+                    choice_aidx, choice_apath = _extract_choice_array_access(
+                        vname, chain_str, full_stmt, int(c_elem_sz)
+                    )
+                choice_targets: list[tuple[str, int | str | None, str | None]] = [
+                    (owner_sym_label, choice_aidx, choice_apath)
+                ]
+                if (
+                    struct_label == "ChoiceEntryInfo"
+                    and fname == "msgid"
+                    and choice_aidx is not None
+                    and choice_apath == ""
+                    and vname in ident_decl_scopes
+                ):
+                    def _strip_ptr_casts(expr_p: str) -> str:
+                        cur_p = expr_p.strip()
+                        while True:
+                            prev_p = cur_p
+                            if cur_p.startswith("("):
+                                cp_p = _matching_paren(cur_p, 0)
+                                if cp_p == len(cur_p) - 1:
+                                    cur_p = cur_p[1:-1].strip()
+                                    continue
+                                if cp_p is not None and cp_p + 1 < len(cur_p):
+                                    rest_p = cur_p[cp_p + 1 :].strip()
+                                    if rest_p and not re.match(
+                                        r"^(?:&&|\|\||[+\-*/%|^!<>=?:,;)])", rest_p
+                                    ):
+                                        cur_p = rest_p
+                                        continue
+                            if cur_p == prev_p:
+                                break
+                        return cur_p
+
+                    resolved_ct: list[tuple[str, int | str | None, str | None]] = []
+                    saw_unres_edge = False
+                    ptr_work: list[tuple[str, int, int | str, int]] = [
+                        (vname, assign_pos, choice_aidx, 0)
+                    ]
+                    seen_ptr_nodes: set[tuple[tuple[int, int], str]] = set()
+                    while ptr_work:
+                        cur_pv, cur_ppos, cur_cidx, pdepth = ptr_work.pop(0)
+                        c_pkey = _resolve_ident_key(cur_ppos, cur_pv)
+                        if c_pkey in seen_ptr_nodes or pdepth > 6:
+                            continue
+                        seen_ptr_nodes.add(c_pkey)
+                        c_edges = [
+                            (prhs, pdef)
+                            for (prhs, pdef) in raw_ptr_rhs_edges.get(c_pkey, ())
+                            if pdef < cur_ppos and not _scalar_is_disjoint_if_else(pdef, cur_ppos)
+                        ]
+                        if not c_edges:
+                            if pdepth > 0:
+                                resolved_ct.append(
+                                    (_local_owner_sym(cur_pv, cur_ppos), cur_cidx, "")
+                                )
+                            continue
+                        for prhs, pdef in c_edges:
+                            p_clean = _strip_ptr_casts(prhs)
+                            p_split = _split_top_level_additive_offset(p_clean)
+                            p_base_expr, p_byte_off = p_split if p_split is not None else (p_clean, 0)
+                            p_base_expr = _strip_ptr_casts(p_base_expr)
+                            if p_base_expr.startswith("&"):
+                                p_base_expr = p_base_expr[1:].strip()
+                            m_pb = re.fullmatch(
+                                r"([A-Za-z_]\w*)((?:\[[^\]]*\]|\.[A-Za-z_]\w*)*)", p_base_expr
+                            )
+                            if m_pb is None or m_pb.group(1) == cur_pv:
+                                saw_unres_edge = True
+                                continue
+                            pb_var, pb_chain = m_pb.group(1), m_pb.group(2)
+                            pb_toks = re.findall(r"\[[^\]]*\]|\.[A-Za-z_]\w*", pb_chain)
+                            pb_norm: list[tuple[str, Any]] = []
+                            for bt in pb_toks:
+                                if bt.startswith("["):
+                                    bi = _parse_choice_int_expr(bt[1:-1])
+                                    pb_norm.append(("idx", bi if (bi is not None and bi >= 0) else "*"))
+                                else:
+                                    pb_norm.append(("field", bt[1:]))
+                            if pb_norm and pb_norm[-1][0] == "idx":
+                                base_idx: int | str = pb_norm[-1][1]
+                                base_path_toks = pb_norm[:-1]
+                            else:
+                                base_idx = 0
+                                base_path_toks = pb_norm
+                            bp_parts: list[str] = []
+                            for bk, bv in base_path_toks:
+                                if bk == "field":
+                                    bp_parts.append(f".{bv}" if bp_parts else str(bv))
+                                else:
+                                    bp_parts.append(f"[{bv}]")
+                            base_path_s = "".join(bp_parts)
+                            off_idx: int | str = (
+                                (p_byte_off // int(c_elem_sz))
+                                if (int(c_elem_sz) > 0 and p_byte_off % int(c_elem_sz) == 0)
+                                else "*"
+                            )
+                            if base_idx == "*" or off_idx == "*" or cur_cidx == "*":
+                                eff_cidx: int | str = "*"
+                            else:
+                                sum_i = int(base_idx) + int(off_idx) + int(cur_cidx)
+                                eff_cidx = sum_i if sum_i >= 0 else "*"
+                            pb_key = _resolve_ident_key(pdef, pb_var)
+                            if (
+                                not base_path_s
+                                and pb_var in ident_decl_scopes
+                                and pb_key in raw_ptr_rhs_edges
+                                and pb_key not in seen_ptr_nodes
+                            ):
+                                ptr_work.append((pb_var, pdef, eff_cidx, pdepth + 1))
+                            else:
+                                resolved_ct.append(
+                                    (_local_owner_sym(pb_var, pdef), eff_cidx, base_path_s)
+                                )
+                    if resolved_ct:
+                        if saw_unres_edge:
+                            resolved_ct.append((owner_sym_label, choice_aidx, choice_apath))
+                        choice_targets = resolved_ct
+                for tgt_sym, tgt_aidx, tgt_apath in choice_targets:
+                    if assign_op != "=":
+                        rec_mut: dict[str, Any] = {
+                            "symbol": tgt_sym,
+                            "struct": struct_label,
+                            "field": fname,
+                            "value": -1,
+                            "unresolved_mutation": full_stmt,
+                        }
+                        if tgt_aidx is not None:
+                            rec_mut["array_index"] = tgt_aidx
+                            rec_mut["array_path"] = tgt_apath or ""
+                        local_fields.append(rec_mut)
+                        continue
+                    _record_field_value_expr(
+                        tgt_sym,
+                        struct_label,
+                        fname,
+                        rhs,
+                        assign_pos,
+                        strict_unresolved=is_local_struct_var,
+                        unresolved_label=full_stmt,
+                        array_index=tgt_aidx,
+                        array_path=tgt_apath,
+                    )
+
+        # Propagate whole-element ChoiceEntryInfo copies and compound-literal element
+        # assignments (`c[0] = (struct ChoiceEntryInfo){ 3, 0 };`, `c[0] = a;`, `p[1] = b;`,
+        # 4937538344) onto their destination ChoiceEntryInfo array slots so pair qualification
+        # never loses element/pair identity across compiler temporaries or struct copies.
+        _choice_scalar_lfields: dict[str, list[dict[str, Any]]] = {}
+        _choice_scalar_ftrefs: dict[str, list[dict[str, Any]]] = {}
+        for _clf in local_fields[_prev_local_fields_len:]:
+            if (
+                _clf.get("struct") == "ChoiceEntryInfo"
+                and _clf.get("field") == "msgid"
+                and _clf.get("array_index") is None
+            ):
+                _choice_scalar_lfields.setdefault(str(_clf["symbol"]), []).append(_clf)
+        for _cft in field_table_refs:
+            if (
+                _cft.get("caller") == caller_fn
+                and _cft.get("struct") == "ChoiceEntryInfo"
+                and _cft.get("field") == "msgid"
+                and _cft.get("array_index") is None
+            ):
+                _choice_scalar_ftrefs.setdefault(str(_cft["field_symbol"]), []).append(_cft)
+        if _choice_scalar_lfields or _choice_scalar_ftrefs:
+            def _parse_choice_elem_lhs(
+                lhs_txt: str, at_p: int
+            ) -> tuple[str, int | str, str] | None:
+                cur_l = lhs_txt.strip()
+                while cur_l.startswith("(") and cur_l.endswith(")"):
+                    if _matching_paren(cur_l, 0) == len(cur_l) - 1:
+                        cur_l = cur_l[1:-1].strip()
+                    else:
+                        break
+                if cur_l.startswith("*"):
+                    # `*(p + off)` or `*p` -> treat as `(p + off)->msgid` / `p->msgid`
+                    inner_d = cur_l[1:].strip()
+                    synth_stmt = f"{inner_d}->msgid = 0;"
+                    m_base = re.match(r"^\(?\s*([A-Za-z_]\w*)\b", inner_d)
+                    if m_base is None:
+                        return None
+                    bv = m_base.group(1)
+                    bkeys = _resolve_local_struct(at_p, bv)
+                    if not any(disp_map.get(k, k) == "ChoiceEntryInfo" for k in bkeys):
+                        return None
+                    c_esz = (
+                        (dwarf_ptr_byte_sizes or {}).get((caller_fn, bv))
+                        or (dwarf_ptr_byte_sizes or {}).get((None, bv))
+                        or 8
+                    )
+                    a_i, a_p = _extract_choice_array_access(bv, "->msgid", synth_stmt, int(c_esz))
+                    if a_i is None:
+                        return None
+                    return _local_owner_sym(bv, at_p), a_i, a_p or ""
+                m_lhs = re.fullmatch(
+                    r"([A-Za-z_]\w*)((?:\s*\[[^\]]*\]|\s*(?:\.|->)\s*[A-Za-z_]\w*)+)",
+                    cur_l,
                 )
+                if m_lhs is None:
+                    return None
+                bv, chain_l = m_lhs.group(1), re.sub(r"\s+", "", m_lhs.group(2))
+                bkeys = _resolve_local_struct(at_p, bv)
+                if not bkeys:
+                    return None
+                m_parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_l) if p]
+                is_choice = False
+                for init_k in bkeys:
+                    cur_s: str | None = init_k
+                    for mf in m_parts:
+                        minfo = nested_types.get((cur_s, mf)) if cur_s is not None else None
+                        cur_s = minfo[0] if minfo is not None else None
+                    if cur_s is not None and disp_map.get(cur_s, cur_s) == "ChoiceEntryInfo":
+                        is_choice = True
+                        break
+                if not is_choice:
+                    return None
+                c_esz = (
+                    (dwarf_ptr_byte_sizes or {}).get((caller_fn, bv))
+                    or (dwarf_ptr_byte_sizes or {}).get((None, bv))
+                    or 8
+                )
+                a_i, a_p = _extract_choice_array_access(
+                    bv, f"{chain_l}.msgid", f"{cur_l}.msgid = 0;", int(c_esz)
+                )
+                if a_i is None:
+                    return None
+                return _local_owner_sym(bv, at_p), a_i, a_p or ""
+
+            def _copy_choice_scalar_to_slot(
+                src_sym: str, dst_sym: str, dst_idx: int | str, dst_path: str
+            ) -> None:
+                for src_rec in _choice_scalar_lfields.get(src_sym, ()):
+                    copied = dict(src_rec)
+                    copied["symbol"] = dst_sym
+                    copied["array_index"] = dst_idx
+                    copied["array_path"] = dst_path
+                    local_fields.append(copied)
+                for src_ft in _choice_scalar_ftrefs.get(src_sym, ()):
+                    copied_ft = dict(src_ft)
+                    copied_ft["field_symbol"] = dst_sym
+                    copied_ft["array_index"] = dst_idx
+                    copied_ft["array_path"] = dst_path
+                    field_table_refs.append(copied_ft)
+
+            # (a) Compound literal assignments: `c[0] = <<< Unknown tree: compound_literal_expr ... struct ChoiceEntryInfo D.xxxx = { ... }; >>>;`
+            for _clm in re.finditer(r"<<<\s*Unknown tree:\s*compound_literal_expr\b", masked_block):
+                _cl_pos = _clm.start()
+                _cl_line_s = masked_block.rfind("\n", 0, _cl_pos) + 1
+                _cl_pre = masked_block[_cl_line_s:_cl_pos]
+                if "=" not in _cl_pre:
+                    continue
+                _cl_lhs_txt = _cl_pre.rsplit("=", 1)[0].strip()
+                _cl_end = masked_block.find(">>>", _clm.end())
+                if _cl_end == -1:
+                    continue
+                _cl_inner = masked_block[_clm.end() : _cl_end]
+                _cl_tmp = _LOCAL_STRUCT_INIT_RE.search(_cl_inner)
+                if _cl_tmp is None or _cl_tmp.group(1) != "ChoiceEntryInfo":
+                    continue
+                _tmp_name = _cl_tmp.group(2)
+                _dst = _parse_choice_elem_lhs(_cl_lhs_txt, _cl_pos)
+                if _dst is None:
+                    continue
+                _tmp_sym = _local_owner_sym(_tmp_name, _cl_pos)
+                _copy_choice_scalar_to_slot(_tmp_sym, _dst[0], _dst[1], _dst[2])
+
+            # (b) Whole-struct element copies: `c[0] = a;`, `tc.a[1] = b;`, `p[0] = a;`
+            _line_off_c = 0
+            for _raw_lc, _mask_lc in zip(
+                block.splitlines(keepends=True), masked_block.splitlines(keepends=True)
+            ):
+                _mlc = _mask_lc.strip()
+                if _mlc and not _mlc.startswith((";;", "struct ", "union ", "const ", "static ", "typedef ")):
+                    _m_copy = re.fullmatch(r"(.+?)\s*=(?!=)\s*([A-Za-z_]\w*)\s*;", _mlc)
+                    if _m_copy is not None:
+                        _rhs_v = _m_copy.group(2)
+                        if _rhs_v not in _C_KEYWORDS and _rhs_v in ident_decl_scopes:
+                            _src_sym = _local_owner_sym(_rhs_v, _line_off_c)
+                            if _src_sym in _choice_scalar_lfields or _src_sym in _choice_scalar_ftrefs:
+                                _dst = _parse_choice_elem_lhs(_m_copy.group(1), _line_off_c)
+                                if _dst is not None:
+                                    _copy_choice_scalar_to_slot(_src_sym, _dst[0], _dst[1], _dst[2])
+                _line_off_c += len(_raw_lc)
 
         # Finalize local finite arrays and file-scope/global table element writes:
         # always include reachable writes into initialized arrays and fail closed on
@@ -7416,6 +12952,3305 @@ def _parse_tree_original(
         ):
             if _m_vn not in ident_decl_scopes and _m_vn not in _C_KEYWORDS:
                 unresolved_local_arrays.add(f"<scalar_global>::{_m_vn}")
+                global_scalar_mutated_or_escaped.add(_m_vn)
+
+        _fp_static_arrs: dict[str, str] = {}
+        _fp_scalar_inits: dict[str, list[str]] = {}
+        _fp_ambig: set[str] = set()
+        _fp_decl_lines: set[int] = set()
+        _resolved_static_arrs: dict[str, list[str]] = {}
+        _resolved_local_fnptrs: dict[str, tuple[list[str], list[list[Any]]]] = {}
+        if caller_fn != "<anon>":
+            for _sap, (_ssc, _svname), _srhs in scalar_assign_stmts:
+                if _svname not in ident_decl_scopes and _svname not in _C_KEYWORDS:
+                    global_scalar_writes_by_fn.append((caller_fn, _svname, _srhs))
+            # Resolve local function-pointer variables & static LUT dispatches (e.g.
+            # `Decompress`'s `func_lut`, `CallARM_DecompTextBounded`'s `ramFn`) directly
+            # from the selected compiled AST rather than exempting wrappers by pathname.
+            _fp_static_arrs, _fp_scalar_inits, _fp_ambig, _fp_decl_lines = (
+                _extract_local_fnptr_decls(masked_block)
+            )
+            _fn_params = set((func_param_names or {}).get(caller_fn, ()))
+            _all_local_names = (
+                set(ident_decl_scopes)
+                | _fn_params
+                | set(_fp_static_arrs)
+                | set(_fp_scalar_inits)
+                | _fp_ambig
+                | {vn for (_sc, vn) in scope_var_decl_pos}
+            )
+            func_blocks_parsed.append((caller_fn, masked_block, _all_local_names))
+            _resolved_static_arrs: dict[str, list[str]] = {}
+            for _aname, _abody in _fp_static_arrs.items():
+                if _aname in _fp_ambig or _aname in _fn_params:
+                    continue
+                _atargets = _resolve_static_fnptr_array(
+                    _aname, _abody, masked_block, _fp_decl_lines, _all_local_names
+                )
+                if _atargets is not None:
+                    _resolved_static_arrs[_aname] = _atargets
+            _resolved_local_fnptrs: dict[str, tuple[list[str], list[list[Any]]]] = {}
+            for _vname, _vinits in _fp_scalar_inits.items():
+                if _vname in _fp_ambig or _vname in _fn_params:
+                    continue
+                _vres = _resolve_local_fnptr_var(
+                    _vname, _vinits, masked_block, _fp_decl_lines, _all_local_names
+                )
+                if _vres is not None:
+                    _resolved_local_fnptrs[_vname] = _vres
+            if _resolved_local_fnptrs:
+                per_fn_local_fnptr_res[caller_fn] = _resolved_local_fnptrs
+
+            _refined_callees: set[str] = set()
+            _refined_fnptr_refs: list[list[Any]] = []
+            _unresolved_local_fnptr_call = False
+            for _cm in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\s*\(", masked_block):
+                _cname = _cm.group(1)
+                if _cname in _C_CALL_KEYWORDS or _cname == caller_fn:
+                    continue
+                _cls = masked_block.rfind("\n", 0, _cm.start()) + 1
+                _cpre = masked_block[_cls : _cm.start()]
+                if (_cls in _fp_decl_lines and "=" not in _cpre) or _cpre.lstrip().startswith((";;", "# ")):
+                    continue
+                _is_loc = (
+                    _is_local_var_shadowed(_cm.start(), _cname)
+                    or _cname in _fp_static_arrs
+                    or _cname in _fp_scalar_inits
+                    or _cname in _fp_ambig
+                )
+                if _is_loc:
+                    if _cname in _resolved_static_arrs:
+                        for _ts in _resolved_static_arrs[_cname]:
+                            if _ts != caller_fn:
+                                _refined_callees.add(_ts)
+                    elif _cname in _resolved_local_fnptrs:
+                        _dsyms, _drefs = _resolved_local_fnptrs[_cname]
+                        for _ts in _dsyms:
+                            if _ts != caller_fn:
+                                _refined_callees.add(_ts)
+                        for _dr in _drefs:
+                            if _dr not in _refined_fnptr_refs:
+                                _refined_fnptr_refs.append(list(_dr))
+                    else:
+                        _unresolved_local_fnptr_call = True
+                elif _cname in file_scope_vars and _cname not in tu_defined_functions:
+                    _gref = ["global_fnptr", _cname]
+                    if _gref not in _refined_fnptr_refs:
+                        _refined_fnptr_refs.append(_gref)
+                else:
+                    _refined_callees.add(_cname)
+            if _refined_callees:
+                function_calls[caller_fn] = sorted(_refined_callees)
+            elif caller_fn in function_calls:
+                del function_calls[caller_fn]
+            if _refined_fnptr_refs:
+                fnptr_call_refs[caller_fn] = _refined_fnptr_refs
+            if _unresolved_local_fnptr_call:
+                indirect_call_functions.add(caller_fn)
+                queue_mutating_functions.add(caller_fn)
+                slot_c_mutating_functions.add(caller_fn)
+                unconditional_slot_c_functions.discard(caller_fn)
+
+        # Pre-compute per-Text-handle tile-width allocations (`InitText` / `InitTextDb`)
+        # and cursor advances (`Text_SetCursor` / `Text_Skip`) plus enclosing renderer call spans
+        # so every enclosing single-line Text call carries its per-call pixel bound (4925751479).
+        def _norm_text_handle(expr_txt: str) -> str:
+            cleaned_th, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            return re.sub(r"\s+", "", cleaned_th)
+
+        def _parse_int_lit_simple(expr_txt: str) -> int | None:
+            cleaned_v, l_c, unres_v = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not unres_v and _INT_LITERAL_RE.fullmatch(cleaned_v):
+                return _apply_c_int_casts(int(cleaned_v, 0), l_c)
+            return None
+
+        # Track (pos, handle_key, alloc_px_or_none) from InitText/InitTextDb/InitSpriteText and
+        # (pos, handle_key, kind, val_or_none) from ClearText/SpriteText_Clear/Text_SetCursor/
+        # Text_SetParams/Text_Skip and prior cursor-advancing Text draw calls (4926215766/5821/5865).
+        _TEXT_DRAW_ADVANCE_FNS = frozenset((
+            "Text_DrawString",
+            "Text_AppendString",
+            "Text_DrawNumber",
+            "Text_DrawNumberOrSpace",
+            "Text_DrawNumberOrBlank",
+            "Text_DrawCharacter",
+            "Text_DrawStringASCII",
+            "Text_DrawCharacterAscii",
+            "Text_InsertDrawString",
+            "Text_InsertDrawNumberOrBlank",
+            "PutDrawText",
+            "PutDrawTextCentered",
+        ))
+        def _is_null_text_handle(expr_txt: str) -> bool:
+            norm = _norm_text_handle(expr_txt)
+            if norm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
+                return True
+            parsed = _parse_int_lit_simple(expr_txt)
+            return parsed == 0
+
+        # Reuse backward-jump and structured loop intervals already computed above (4927241408).
+        loop_intervals = scalar_loop_intervals
+
+        # Collect local Text*/holder pointer alias definitions (e.g. `struct Text *p = &th;`,
+        # `struct Holder *p = &h;`, `p = q;`, `p = flag ? &a : &b;`), pointer mutations
+        # (`p++`, `p += 1`), and address-taken pointer variables (`&p`) to resolve aliases
+        # across plain AND member expressions while preserving member identity and reaching
+        # definitions (4927241349, 4934909855).
+        def _split_alias_rhs_targets(rhs_raw: str) -> tuple[str, ...]:
+            # Stop at top-level comma so `p = &h, InitText(...)` captures only `&h`.
+            first_expr = _split_top_level(rhs_raw, ",")[0].strip() if rhs_raw else ""
+            if not first_expr:
+                return ()
+            rhs_branches: list[str] = []
+            _work_rhs = [first_expr]
+            while _work_rhs:
+                cur_r = _work_rhs.pop().strip()
+                cur_clean, _, _ = _strip_tree_casts_checked(
+                    cur_r,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                tern_r = _split_top_level_ternary(cur_clean)
+                if tern_r is not None:
+                    _work_rhs.append(tern_r[0])
+                    _work_rhs.append(tern_r[1])
+                else:
+                    rhs_branches.append(cur_clean)
+            norm_targets: list[str] = []
+            for rb in rhs_branches:
+                nk = _canonicalize_ptr_expr(_norm_text_handle(rb), is_text_ptr=False)
+                if nk and nk not in norm_targets:
+                    norm_targets.append(nk)
+            return tuple(norm_targets)
+
+        text_ptr_alias_events_by_key: dict[tuple[tuple[int, int], str], list[tuple[int, tuple[str, ...]]]] = {}
+        for am in _STMT_ASSIGN_RE.finditer(masked_block):
+            a_var = am.group(1)
+            if a_var in _C_KEYWORDS:
+                continue
+            a_pos = am.start(1)
+            a_rhs_raw = block[am.start(2) : am.end(2)].strip()
+            norm_targets = _split_alias_rhs_targets(a_rhs_raw)
+            if norm_targets:
+                a_vkey = _resolve_ident_key(a_pos, a_var)
+                text_ptr_alias_events_by_key.setdefault(a_vkey, []).append((a_pos, norm_targets))
+        for mm in _SCALAR_MUTATE_RE.finditer(masked_block):
+            m_var = mm.group(1) or mm.group(2)
+            if not m_var or m_var in _C_KEYWORDS:
+                continue
+            m_pos = mm.start(1) if mm.group(1) else mm.start(2)
+            m_vkey = _resolve_ident_key(m_pos, m_var)
+            text_ptr_alias_events_by_key.setdefault(m_vkey, []).append((m_pos, ("<mutated>",)))
+        for _ev_list in text_ptr_alias_events_by_key.values():
+            _ev_list.sort(key=lambda item: item[0])
+
+        addr_taken_ptr_vkeys: set[tuple[tuple[int, int], str]] = {
+            _resolve_ident_key(amp_pos, ident)
+            for amp_pos, ident in _iter_unary_addr_of_idents(
+                masked_block, allow_member_or_sub=False
+            )
+        }
+
+        def _is_disjoint_if_else_early(ev_pos: int, target_pos: int) -> bool:
+            return _scalar_is_disjoint_if_else(ev_pos, target_pos)
+
+        def _event_dominates_early(ev_pos: int, target_pos: int) -> bool:
+            if ev_pos >= target_pos:
+                return False
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
+                return False
+            ev_stmt_start = _full_expr_span_at(ev_pos)[0]
+            prefix = masked_block[ev_stmt_start:ev_pos]
+            if _DOM_COND_PREFIX_RE.search(prefix):
+                return False
+            between = masked_block[ev_pos:target_pos]
+            if _DOM_LABEL_RE.search(between):
+                return False
+            if _DOM_CASE_DEFAULT_RE.search(between):
+                return False
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
+                    return False
+            return True
+
+        def _reaching_ptr_aliases(var_name: str, at_pos: int) -> list[tuple[int, str]]:
+            """Return reaching `(def_pos, target_expr)` pairs for pointer `var_name` at `at_pos`."""
+            vkey = _resolve_ident_key(at_pos, var_name)
+            defs = text_ptr_alias_events_by_key.get(vkey)
+            if not defs:
+                return []
+            reaching: list[tuple[int, str]] = []
+            for dp, atgts in defs:
+                reaches = False
+                if dp < at_pos and not _is_disjoint_if_else_early(dp, at_pos):
+                    reaches = True
+                else:
+                    for ls, le in loop_intervals:
+                        if ls <= at_pos <= le and ls <= dp <= le:
+                            reaches = True
+                            break
+                if not reaches:
+                    continue
+                killed = False
+                if dp < at_pos:
+                    for kp, _ in defs:
+                        if dp < kp < at_pos and _event_dominates_early(kp, at_pos):
+                            if all(
+                                ls <= kp < at_pos
+                                for ls, le in loop_intervals
+                                if ls <= dp <= le and ls <= at_pos <= le
+                            ):
+                                killed = True
+                                break
+                else:
+                    killed = all(
+                        any(ls <= kp < at_pos and _event_dominates_early(kp, at_pos) for kp, _ in defs)
+                        for ls, le in loop_intervals
+                        if ls <= at_pos <= le and ls <= dp <= le
+                    )
+                if not killed:
+                    for t in atgts:
+                        if (dp, t) not in reaching:
+                            reaching.append((dp, t))
+            return reaching
+
+        def _ptr_elem_byte_size(var_name: str) -> int | None:
+            sz = dwarf_ptr_sizes_map.get((caller_fn, var_name))
+            if sz is not None:
+                return sz
+            return dwarf_ptr_sizes_map.get((None, var_name))
+
+        def _qualify_shadowed_object_base(expr_c: str, at_pos: int) -> str:
+            """Disambiguate nested-scope same-named local structs (e.g. inner vs outer `h`)."""
+            if not expr_c.startswith("&"):
+                return expr_c
+            inner = _strip_outer_parens(expr_c[1:])
+            b, steps = _split_postfix_chain(inner)
+            if re.fullmatch(r"[A-Za-z_]\w*", b) and len(scope_decl_spans.get(b, ())) > 1:
+                vk = _resolve_ident_key(at_pos, b)
+                if vk[0] != default_scope:
+                    return "&" + _format_postfix_chain(f"{b}@{vk[0][0]}", steps)
+            return expr_c
+
+        def _tag_mutated_subscripts(expr_c: str, def_pos: int, use_pos: int) -> str:
+            """Distinguish `&arr[i]` captured at `def_pos` if `i` is later modified before `use_pos`."""
+            if "[" not in expr_c:
+                return expr_c
+            lo, hi = (def_pos, use_pos) if def_pos <= use_pos else (use_pos, def_pos)
+
+            def _repl_idx(m_sub: re.Match[str]) -> str:
+                idx_txt = m_sub.group(1)
+                if re.fullmatch(r"\d+", idx_txt):
+                    return m_sub.group(0)
+                for im in re.finditer(r"\b([A-Za-z_]\w*)\b", idx_txt):
+                    iv = im.group(1)
+                    if iv in _C_KEYWORDS:
+                        continue
+                    iv_key = _resolve_ident_key(def_pos, iv)
+                    for dp_iv, _ in text_ptr_alias_events_by_key.get(iv_key, ()):
+                        if lo < dp_iv < hi:
+                            return f"[{idx_txt}@{def_pos}]"
+                return m_sub.group(0)
+
+            return re.sub(r"\[([^\[\]]+)\]", _repl_idx, expr_c)
+
+        # Collect member-pointer assignments (`h.tp = &h.text;`, `p->tp = &h.text;`)
+        # resolved through pointer aliases at assignment time (4934909855).
+        text_member_ptr_alias_events: dict[str, list[tuple[int, tuple[str, ...]]]] = {}
+
+        def _reaching_member_ptr_aliases(member_key: str, at_pos: int) -> list[tuple[int, str]]:
+            defs = text_member_ptr_alias_events.get(member_key)
+            if not defs:
+                return []
+            reaching: list[tuple[int, str]] = []
+            for dp, atgts in defs:
+                reaches = False
+                if dp < at_pos and not _is_disjoint_if_else_early(dp, at_pos):
+                    reaches = True
+                else:
+                    for ls, le in loop_intervals:
+                        if ls <= at_pos <= le and ls <= dp <= le:
+                            reaches = True
+                            break
+                if not reaches:
+                    continue
+                killed = False
+                if dp < at_pos:
+                    for kp, _ in defs:
+                        if dp < kp < at_pos and _event_dominates_early(kp, at_pos):
+                            if all(
+                                ls <= kp < at_pos
+                                for ls, le in loop_intervals
+                                if ls <= dp <= le and ls <= at_pos <= le
+                            ):
+                                killed = True
+                                break
+                if not killed:
+                    for t in atgts:
+                        if (dp, t) not in reaching:
+                            reaching.append((dp, t))
+            return reaching
+
+        def _resolve_text_handle_keys(expr_txt: str, at_pos: int, *, _allow_member_lookup: bool = True) -> tuple[str, ...]:
+            """Resolve a Text* expression (plain, ternary, or member/deref/offset) to canonical object identity key(s) (4927241349, 4927564291, 4934909855)."""
+            # Split top-level ternary handle arguments like `PutDrawText(cond ? &th : NULL, ...)`
+            # or `Text_DrawString(cond ? &p->text : &h2.text, ...)`.
+            seed_exprs: list[str] = []
+            _work_seed = [expr_txt.strip()]
+            while _work_seed:
+                cur_s = _work_seed.pop().strip()
+                clean_s, _, _ = _strip_tree_casts_checked(
+                    cur_s,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                tern_s = _split_top_level_ternary(clean_s)
+                if tern_s is not None:
+                    _work_seed.append(tern_s[1])
+                    _work_seed.append(tern_s[0])
+                else:
+                    nk_s = _norm_text_handle(clean_s)
+                    if nk_s:
+                        seed_exprs.append(_canonicalize_ptr_expr(nk_s, is_text_ptr=True))
+            if not seed_exprs:
+                return ()
+            hkey = seed_exprs[0]
+            out: list[str] = []
+            visited: set[tuple[str, int]] = set()
+            queue: list[tuple[str, int]] = [(se, at_pos) for se in seed_exprs]
+            _MAX_ALIAS_STATES = 64
+
+            def _add_out(key: str) -> None:
+                if key and key not in out:
+                    out.append(key)
+
+            def _enqueue(expr_next: str, pos_next: int) -> None:
+                if len(visited) >= _MAX_ALIAS_STATES:
+                    _add_out("<unresolved_alias>")
+                    return
+                nxt = _canonicalize_ptr_expr(expr_next, is_text_ptr=True)
+                if (nxt, pos_next) not in visited:
+                    queue.append((nxt, pos_next))
+
+            while queue:
+                cur, cur_pos = queue.pop(0)
+                cur = _canonicalize_ptr_expr(cur, is_text_ptr=True)
+                state = (cur, cur_pos)
+                if state in visited:
+                    continue
+                visited.add(state)
+                if cur in ("<mutated>", "<unresolved_alias>"):
+                    _add_out("<unresolved_alias>")
+                    continue
+                if re.fullmatch(r"[A-Za-z_]\w*", cur):
+                    if _resolve_ident_key(cur_pos, cur) in addr_taken_ptr_vkeys:
+                        _add_out("<unresolved_alias>")
+                    reaching_tgts = _reaching_ptr_aliases(cur, cur_pos)
+                    if reaching_tgts:
+                        for ap_t, t in reaching_tgts:
+                            if t == "<mutated>":
+                                _add_out("<unresolved_alias>")
+                            else:
+                                _enqueue(_tag_mutated_subscripts(t, ap_t, cur_pos), ap_t)
+                        continue
+                    _add_out(cur)
+                    continue
+                if cur.startswith("&"):
+                    inner = _strip_outer_parens(cur[1:])
+                    base, steps = _split_postfix_chain(inner)
+                    if steps and steps[0][0] == "->":
+                        if re.fullmatch(r"[A-Za-z_]\w*", base):
+                            if _resolve_ident_key(cur_pos, base) in addr_taken_ptr_vkeys:
+                                _add_out("<unresolved_alias>")
+                            reaching_tgts = _reaching_ptr_aliases(base, cur_pos)
+                            if reaching_tgts:
+                                for ap_t, t in reaching_tgts:
+                                    if t == "<mutated>":
+                                        _add_out("<unresolved_alias>")
+                                    else:
+                                        t_tagged = _tag_mutated_subscripts(t, ap_t, cur_pos)
+                                        rebuilt = "&" + _format_postfix_chain(t_tagged, steps)
+                                        _enqueue(rebuilt, ap_t)
+                                continue
+                        else:
+                            # Handle pointer-arithmetic base like `&(p + 24)->text` (GCC lowering of `&p[1].text`).
+                            off_b = _split_top_level_byte_offset(base)
+                            if off_b is not None and re.fullmatch(r"[A-Za-z_]\w*", off_b[0]):
+                                b_ident, b_op, b_bytes = off_b
+                                if _resolve_ident_key(cur_pos, b_ident) in addr_taken_ptr_vkeys:
+                                    _add_out("<unresolved_alias>")
+                                reaching_tgts = _reaching_ptr_aliases(b_ident, cur_pos)
+                                if reaching_tgts:
+                                    elem_sz = _ptr_elem_byte_size(b_ident)
+                                    for ap_t, t in reaching_tgts:
+                                        if t == "<mutated>":
+                                            _add_out("<unresolved_alias>")
+                                            continue
+                                        t_tagged = _tag_mutated_subscripts(t, ap_t, cur_pos)
+                                        rewritten_base: str | None = None
+                                        if elem_sz and elem_sz > 0 and b_bytes % elem_sz == 0:
+                                            delta = (b_bytes // elem_sz) if b_op == "+" else -(b_bytes // elem_sz)
+                                            rewritten_base = _apply_indexed_offset(t_tagged, delta)
+                                        if rewritten_base is not None:
+                                            rebuilt = "&" + _format_postfix_chain(rewritten_base, steps)
+                                        else:
+                                            rebuilt = "&" + _format_postfix_chain(
+                                                f"({t_tagged}){b_op}{b_bytes}", steps
+                                            )
+                                        _enqueue(rebuilt, ap_t)
+                                    continue
+                            else:
+                                # Dynamic pointer-arithmetic offset on an aliased base (`&p[i].text` ->
+                                # `&(p + (sizetype)(i * N))->text`): fail closed rather than losing capacity!
+                                m_dyn_b = re.match(r"^([A-Za-z_]\w*)[+-]", base)
+                                if m_dyn_b is not None and _reaching_ptr_aliases(m_dyn_b.group(1), cur_pos):
+                                    _add_out("<unresolved_alias>")
+                                    continue
+                    elif steps and _allow_member_lookup:
+                        # Handle deeper `->` after `.` / `[` (e.g. `&h.ip->text`).
+                        arrow_idx = next((k for k, st in enumerate(steps) if st[0] == "->"), -1)
+                        if arrow_idx > 0:
+                            prefix_lval = _format_postfix_chain(base, steps[:arrow_idx])
+                            reaching_m = _reaching_member_ptr_aliases(prefix_lval, cur_pos)
+                            if reaching_m:
+                                tail_steps = steps[arrow_idx:]
+                                for ap_t, t in reaching_m:
+                                    if t == "<mutated>":
+                                        _add_out("<unresolved_alias>")
+                                    else:
+                                        rebuilt = "&" + _format_postfix_chain(t, tail_steps)
+                                        _enqueue(rebuilt, ap_t)
+                                continue
+                    _add_out(_qualify_shadowed_object_base(cur, cur_pos))
+                    continue
+                if cur.startswith("*"):
+                    ptr_inner = _strip_outer_parens(cur[1:])
+                    if re.fullmatch(r"[A-Za-z_]\w*", ptr_inner):
+                        if _resolve_ident_key(cur_pos, ptr_inner) in addr_taken_ptr_vkeys:
+                            _add_out("<unresolved_alias>")
+                        reaching_tgts = _reaching_ptr_aliases(ptr_inner, cur_pos)
+                        if reaching_tgts:
+                            for ap_t, t in reaching_tgts:
+                                if t == "<mutated>":
+                                    _add_out("<unresolved_alias>")
+                                else:
+                                    rebuilt = "*" + (
+                                        t if re.fullmatch(r"[A-Za-z_]\w*", t) else f"({t})"
+                                    )
+                                    _enqueue(rebuilt, ap_t)
+                            continue
+                    _add_out(cur)
+                    continue
+                # Top-level byte-offset arithmetic on Text* pointer (`texts + 64`, `p + 8`).
+                off_parts = _split_top_level_byte_offset(cur)
+                if off_parts is not None and re.fullmatch(r"[A-Za-z_]\w*", off_parts[0]):
+                    o_lhs, o_op, o_bytes = off_parts
+                    if _resolve_ident_key(cur_pos, o_lhs) in addr_taken_ptr_vkeys:
+                        _add_out("<unresolved_alias>")
+                    reaching_tgts = _reaching_ptr_aliases(o_lhs, cur_pos)
+                    if reaching_tgts:
+                        for ap_t, t in reaching_tgts:
+                            if t == "<mutated>":
+                                _add_out("<unresolved_alias>")
+                            else:
+                                _enqueue(f"({t}){o_op}{o_bytes}", ap_t)
+                        continue
+                else:
+                    m_dyn_t = re.match(r"^([A-Za-z_]\w*)[+-]", cur)
+                    if m_dyn_t is not None and not cur[m_dyn_t.end() - 1 :].startswith("->"):
+                        if _reaching_ptr_aliases(m_dyn_t.group(1), cur_pos):
+                            _add_out("<unresolved_alias>")
+                            continue
+                # Member-pointer value without leading `&` (e.g. `p->tp`, `h.tp`).
+                base_m, steps_m = _split_postfix_chain(cur)
+                if steps_m:
+                    if steps_m[0][0] == "->" and re.fullmatch(r"[A-Za-z_]\w*", base_m):
+                        if _resolve_ident_key(cur_pos, base_m) in addr_taken_ptr_vkeys:
+                            _add_out("<unresolved_alias>")
+                        reaching_tgts = _reaching_ptr_aliases(base_m, cur_pos)
+                        if reaching_tgts:
+                            for ap_t, t in reaching_tgts:
+                                if t == "<mutated>":
+                                    _add_out("<unresolved_alias>")
+                                else:
+                                    rebuilt = _format_postfix_chain(t, steps_m)
+                                    _enqueue(rebuilt, ap_t)
+                            continue
+                    if _allow_member_lookup:
+                        reaching_m = _reaching_member_ptr_aliases(cur, cur_pos)
+                        if reaching_m:
+                            for ap_t, t in reaching_m:
+                                if t == "<mutated>":
+                                    _add_out("<unresolved_alias>")
+                                else:
+                                    _enqueue(t, ap_t)
+                            continue
+                _add_out(cur)
+            return tuple(out) if out else (hkey,)
+
+        # Populate member-pointer alias assignments (`h.tp = &h.text;`, `p->tp = &h.text;`).
+        for mam in _MEMBER_PTR_ASSIGN_RE.finditer(masked_block):
+            ma_lhs_raw = mam.group(1).strip()
+            ma_pos = mam.start(1)
+            ma_rhs_raw = block[mam.start(2) : mam.end(2)].strip()
+            ma_targets = _split_alias_rhs_targets(ma_rhs_raw)
+            if not ma_targets:
+                continue
+            # Ignore plain non-zero scalar writes (e.g. `h.x = 4;`) that cannot be pointer targets.
+            if all(_INT_LITERAL_RE.fullmatch(t) and int(t, 0) != 0 for t in ma_targets):
+                continue
+            lhs_keys = _resolve_text_handle_keys(f"&({ma_lhs_raw})", ma_pos, _allow_member_lookup=False)
+            for lk in lhs_keys:
+                if lk.startswith("&"):
+                    mkey = _strip_outer_parens(lk[1:])
+                    text_member_ptr_alias_events.setdefault(mkey, []).append((ma_pos, ma_targets))
+        for _mev_list in text_member_ptr_alias_events.values():
+            _mev_list.sort(key=lambda item: item[0])
+
+        # Bind auto-sizing proofs strictly to reaching assignments AND measured string payloads
+        # (invalidating on reassignment/mutation and rejecting unrelated strings, 4927785420).
+        _auto_var_defs: dict[str, list[tuple[int, str]]] = {}
+        for _am in _STMT_ASSIGN_RE.finditer(masked_block):
+            _av = _am.group(1)
+            if _av in _C_KEYWORDS:
+                continue
+            _auto_var_defs.setdefault(_av, []).append((_am.start(1), block[_am.start(2) : _am.end(2)].strip()))
+        for _mm in _SCALAR_MUTATE_RE.finditer(masked_block):
+            _mv = _mm.group(1) or _mm.group(2)
+            if _mv and _mv not in _C_KEYWORDS:
+                _auto_var_defs.setdefault(_mv, []).append((_mm.start(), "<mutated>"))
+
+        def _auto_reaching_defs(var_name: str, at_pos: int) -> list[tuple[int, str]]:
+            defs = _auto_var_defs.get(var_name)
+            if not defs:
+                return []
+            reaching: list[tuple[int, str]] = []
+            for dp, rhs in defs:
+                reaches = False
+                if dp < at_pos and not _is_disjoint_if_else_early(dp, at_pos):
+                    reaches = True
+                else:
+                    for ls, le in loop_intervals:
+                        if ls <= at_pos <= le and ls <= dp <= le:
+                            reaches = True
+                            break
+                if not reaches:
+                    continue
+                # Check if another assignment to var_name dominantly kills dp before at_pos.
+                killed = False
+                if dp < at_pos:
+                    for kp, _ in defs:
+                        if dp < kp < at_pos and _event_dominates_early(kp, at_pos):
+                            if all(
+                                ls <= kp < at_pos
+                                for ls, le in loop_intervals
+                                if ls <= dp <= le and ls <= at_pos <= le
+                            ):
+                                killed = True
+                                break
+                else:
+                    killed = all(
+                        any(ls <= kp < at_pos and _event_dominates_early(kp, at_pos) for kp, _ in defs)
+                        for ls, le in loop_intervals
+                        if ls <= at_pos <= le and ls <= dp <= le
+                    )
+                if not killed:
+                    reaching.append((dp, rhs))
+            return reaching
+
+        def _extract_balanced_call_arg(
+            expr_txt: str, fn_name: str, at_pos: int | None = None
+        ) -> str | None:
+            if at_pos is not None and _is_callee_shadowed(at_pos, fn_name):
+                return None
+            m_fn = re.match(rf"^{re.escape(fn_name)}\s*\(", expr_txt)
+            if not m_fn:
+                return None
+            op_i = m_fn.end() - 1
+            cl_i = _matching_paren(expr_txt, op_i)
+            if cl_i is None or expr_txt[cl_i + 1 :].strip():
+                return None
+            return expr_txt[op_i + 1 : cl_i].strip()
+
+        def _enclosing_branch_guards(at_pos: int) -> tuple[tuple[str, str], ...]:
+            """Extract normalized enclosing if/else branch guards at `at_pos` (4928851626)."""
+            guards: list[tuple[str, str]] = []
+            enc = _enclosing_scopes(scopes, at_pos)
+
+            def _extract_preceding_if_cond(before_idx: int) -> str | None:
+                pre = masked_block[max(0, before_idx - 240) : before_idx].rstrip()
+                if not pre.endswith(")"):
+                    return None
+                depth_p = 0
+                j = len(pre) - 1
+                while j >= 0:
+                    if pre[j] == ")":
+                        depth_p += 1
+                    elif pre[j] == "(":
+                        depth_p -= 1
+                        if depth_p == 0:
+                            if re.search(r"\bif\s*$", pre[:j]):
+                                raw_c = pre[j + 1 : -1].strip()
+                                return re.sub(r"\s+", " ", raw_c)
+                            return None
+                    j -= 1
+                return None
+
+            for sc_open, _sc_close in reversed(enc):
+                pre = masked_block[max(0, sc_open - 40) : sc_open].rstrip()
+                if re.search(r"\belse$", pre):
+                    else_pos = sc_open - len(masked_block[sc_open - len(pre) : sc_open])
+                    # Walk back to the closing '}' of the preceding `if (...) { ... }`.
+                    brace_close = masked_block.rfind("}", 0, sc_open)
+                    if brace_close != -1:
+                        for prev_open, prev_close in scopes:
+                            if prev_close == brace_close:
+                                c_txt = _extract_preceding_if_cond(prev_open)
+                                if c_txt:
+                                    guards.append(("-", c_txt))
+                                break
+                else:
+                    c_txt = _extract_preceding_if_cond(sc_open)
+                    if c_txt:
+                        guards.append(("+", c_txt))
+            return tuple(guards)
+
+        def _branch_guards_compatible(
+            g_a: tuple[tuple[str, str], ...],
+            g_b: tuple[tuple[str, str], ...],
+            pos_a: int,
+            pos_b: int,
+        ) -> bool:
+            """Return False only when a variable-stable condition is asserted both + and - across g_a and g_b."""
+            if not g_a or not g_b:
+                return True
+            lo, hi = (pos_a, pos_b) if pos_a <= pos_b else (pos_b, pos_a)
+            by_cond: dict[str, set[str]] = {}
+            for sign, cond in (*g_a, *g_b):
+                by_cond.setdefault(cond, set()).add(sign)
+            for cond, signs in by_cond.items():
+                if len(signs) < 2:
+                    continue
+                # Condition is contradictory only if no identifier in `cond` is written between lo and hi.
+                ids = [
+                    m.group(0)
+                    for m in re.finditer(r"\b[A-Za-z_]\w*\b", cond)
+                    if m.group(0) not in _C_KEYWORDS
+                ]
+                stable = True
+                for iv in ids:
+                    for dp, _ in _auto_var_defs.get(iv, ()):
+                        if lo <= dp <= hi:
+                            stable = False
+                            break
+                    if not stable:
+                        break
+                if stable:
+                    return False
+            return True
+
+        # Proven non-decoding / non-font-changing calls allowed inside auto-sized Text proofs
+        # (src/banim-ekrpopup.c:DrawBattlePopup). Any other call (direct GetStringFromIndex OR
+        # an arbitrary helper that may transitively decode a message or change active font)
+        # invalidates auto-sizing proofs cleanly (4929330306, 4930225521, 4930225571).
+        _NON_MSG_DECODING_CALLS = frozenset((
+            "InitText", "InitTextDb", "InitSpriteText", "ClearText", "SpriteText_Clear",
+            "Text_SetCursor", "Text_Skip", "Text_SetColor", "Text_SetParams",
+            "Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString",
+            "Text_DrawNumber", "Text_DrawNumberOrSpace", "Text_DrawNumberOrBlank",
+            "Text_DrawCharacter", "Text_DrawCharacterAscii", "Text_InsertDrawNumberOrBlank",
+            "GetStringTextLen", "GetStringTextCenteredPos", "GetStringTextBox", "strlen",
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
+            "MakeBattlePopupTileMapFromTSA", "LZ77UnCompVram", "BG_SetPosition",
+            "BG_EnableSyncByMask", "ResetIconGraphics_", "LoadIconPalette",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_MSG_DECODING_CALLS - frozenset((
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_FONT_CHANGING_CALLS | frozenset((
+            "GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit",
+            "GetItemNameWithArticle", "PutDrawText", "PutDrawTextCentered",
+        ))
+        auto_cache_write_positions: list[int] = []
+        potential_font_helper_calls: list[tuple[int, str]] = []
+        cg_callee_calls: list[tuple[int, str]] = []
+        _fn_body_open = masked_block.find("{")
+        for _cw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
+            if _fn_body_open != -1 and _cw.start() <= _fn_body_open:
+                continue
+            _cw_name = _cw.group(1)
+            if _cw_name in _C_KEYWORDS:
+                continue
+            _cw_ls = masked_block.rfind("\n", 0, _cw.start()) + 1
+            _cw_pre = masked_block[_cw_ls : _cw.start()]
+            if _cw_ls == 0 or _cw_pre.lstrip().startswith(";;") or _DECL_NONCALL_PREFIX_RE.match(_cw_pre):
+                continue
+            _cw_is_indirect = (
+                _is_member_qualified_callee(masked_block, _cw.start())
+                or _is_var_callee_shadowed(_cw.start(), _cw_name)
+            )
+            _cw_is_local_fn = _cw_name in local_def_fns
+            if _cw_is_indirect or _cw_is_local_fn or _cw_name not in _NON_MSG_DECODING_CALLS:
+                auto_cache_write_positions.append(_cw.start())
+            if _cw_is_indirect:
+                potential_font_helper_calls.append((_cw.start(), "<indirect>"))
+            else:
+                if _cw_is_local_fn or _cw_name not in _CG_PRIMITIVE_NAMES:
+                    cg_callee_calls.append((_cw.start(), _cw_name))
+                if _cw_is_local_fn or (
+                    _cw_name not in _NON_FONT_CHANGING_CALLS
+                    and _cw_name not in (
+                        "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+                        "InitTextFont", "InitSpriteTextFont", "ResetText", "SetTextFont",
+                    )
+                ):
+                    potential_font_helper_calls.append((_cw.start(), _cw_name))
+
+        def _cache_overwritten_between(def_pos: int, use_pos: int) -> bool:
+            stmt_end = masked_block.find(";", def_pos)
+            if stmt_end == -1:
+                stmt_end = def_pos
+            for cw_p in auto_cache_write_positions:
+                if stmt_end < cw_p < use_pos and not _is_disjoint_if_else_early(cw_p, use_pos):
+                    return True
+                for ls, le in loop_intervals:
+                    if ls <= use_pos <= le and ls <= cw_p <= le and not (def_pos <= cw_p <= stmt_end):
+                        return True
+            return False
+
+        def _resolve_str_payload_alternatives(str_expr: str, at_pos: int, depth: int = 0) -> list[frozenset[str]] | None:
+            """Return one key-set per possible reaching string payload (None if unproven, 4928112724, 4929330306)."""
+            if depth > 6:
+                return None
+            cleaned, _, _ = _strip_tree_casts_checked(
+                str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned:
+                return None
+            if _extract_balanced_call_arg(cleaned, "GetItemNameWithArticle", at_pos) is not None:
+                return [frozenset(("helper:GetItemNameWithArticle",))]
+            for dec_fn in ("GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit"):
+                arg_body = _extract_balanced_call_arg(cleaned, dec_fn, at_pos)
+                if arg_body is not None:
+                    d_args = _split_top_level(arg_body, ",")
+                    if d_args:
+                        lit_id = _parse_int_lit_simple(d_args[0])
+                        if lit_id is not None:
+                            return [frozenset((f"msg:{lit_id}",))]
+                    return None
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return None
+                alts: list[frozenset[str]] = []
+                for dp, rhs in rdefs:
+                    rhs_clean, _, _ = _strip_tree_casts_checked(
+                        rhs.strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    # GetStringFromIndex returns shared decode storage; any intervening
+                    # GetStringFromIndex overwrites its contents and invalidates the proof (4929330306).
+                    if _extract_balanced_call_arg(rhs_clean, "GetStringFromIndex", dp) is not None:
+                        if _cache_overwritten_between(dp, at_pos):
+                            return None
+                    sub = _resolve_str_payload_alternatives(rhs, dp, depth + 1)
+                    if sub is None:
+                        alts.append(frozenset((f"var:{cleaned}@{dp}",)))
+                    else:
+                        for s_alt in sub:
+                            alts.append(s_alt | {f"var:{cleaned}@{dp}"})
+                return alts if alts else None
+            return None
+
+        def _resolve_str_payload_keys(str_expr: str, at_pos: int, depth: int = 0) -> frozenset[str]:
+            alts = _resolve_str_payload_alternatives(str_expr, at_pos, depth)
+            if not alts:
+                return frozenset()
+            merged: set[str] = set()
+            for alt in alts:
+                merged.update(alt)
+            return frozenset(merged)
+
+        # Each sizing path is (measured_counts, extra_pad_px, pos, branch_guards, meas_positions, term_alts).
+        _MAX_AUTO_PATHS = 32
+
+        def _eval_proven_px_paths(
+            expr_txt: str, at_pos: int, depth: int = 0
+        ) -> list[
+            tuple[
+                dict[str, int],
+                int,
+                int,
+                tuple[tuple[str, str], ...],
+                tuple[int, ...],
+                tuple[frozenset[str], ...],
+            ]
+        ] | None:
+            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards, meas_positions, term_alts) or None.
+
+            Never unions alternative reaching definitions (4928851626), preserves exact
+            measurement multiplicities so repeated draws fail closed (4928851793), binds
+            every GetStringTextLen measurement site so font changes before drawing fail closed (4929607651),
+            and keeps exact per-call term alternatives so dynamic tile counts validate against 1..255 (4932778315).
+            """
+            if depth > 8:
+                return None
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned or cleaned == "<mutated>":
+                return None
+            terms = _split_top_level(cleaned, "+")
+            base_guards = _enclosing_branch_guards(at_pos)
+            # Start with one empty path and take Cartesian sum across additive terms.
+            cur_paths: list[
+                tuple[
+                    dict[str, int],
+                    int,
+                    int,
+                    tuple[tuple[str, str], ...],
+                    tuple[int, ...],
+                    tuple[frozenset[str], ...],
+                ]
+            ] = [({}, 0, at_pos, base_guards, (), ())]
+            for term in terms:
+                t_clean, _, _ = _strip_tree_casts_checked(
+                    term.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen", at_pos)
+                if len_arg is not None:
+                    arg_alts = _resolve_str_payload_alternatives(len_arg, at_pos)
+                    if not arg_alts:
+                        return None
+                    next_paths = []
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
+                        new_mp = tuple(dict.fromkeys((*mp, at_pos)))
+                        for alt in arg_alts:
+                            new_kc = dict(kc)
+                            for k in alt:
+                                new_kc[k] = new_kc.get(k, 0) + 1
+                            next_paths.append((new_kc, pad, ppos, pg, new_mp, (*ta, alt)))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    cur_paths = next_paths
+                    continue
+                if len(_split_top_level(t_clean, "+")) >= 2:
+                    sub_paths = _eval_proven_px_paths(t_clean, at_pos, depth + 1)
+                    if sub_paths is None:
+                        return None
+                    next_paths = []
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
+                        for skc, spad, _spos, sg, smp, sta in sub_paths:
+                            if not _branch_guards_compatible(pg, sg, ppos, _spos):
+                                continue
+                            new_kc = dict(kc)
+                            for k, cnt in skc.items():
+                                new_kc[k] = new_kc.get(k, 0) + cnt
+                            merged_g = tuple(dict.fromkeys((*pg, *sg)))
+                            merged_mp = tuple(dict.fromkeys((*mp, *smp)))
+                            next_paths.append((
+                                new_kc, pad + spad, min(ppos, _spos), merged_g, merged_mp, (*ta, *sta),
+                            ))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    if not next_paths:
+                        return None
+                    cur_paths = next_paths
+                    continue
+                lit_v = _parse_int_lit_simple(t_clean)
+                if lit_v is not None and lit_v >= 0:
+                    cur_paths = [(kc, pad + lit_v, ppos, pg, mp, ta) for kc, pad, ppos, pg, mp, ta in cur_paths]
+                    continue
+                if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
+                    rdefs = _auto_reaching_defs(t_clean, at_pos)
+                    if not rdefs:
+                        return None
+                    var_paths: list[
+                        tuple[
+                            dict[str, int],
+                            int,
+                            int,
+                            tuple[tuple[str, str], ...],
+                            tuple[int, ...],
+                            tuple[frozenset[str], ...],
+                        ]
+                    ] = []
+                    for dp, rhs in rdefs:
+                        d_paths = _eval_proven_px_paths(rhs, dp, depth + 1)
+                        if d_paths is None:
+                            return None
+                        var_paths.extend(d_paths)
+                        if len(var_paths) > _MAX_AUTO_PATHS:
+                            return None
+                    next_paths = []
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
+                        for vkc, vpad, vpos, vg, vmp, vta in var_paths:
+                            if not _branch_guards_compatible(pg, vg, ppos, vpos):
+                                continue
+                            new_kc = dict(kc)
+                            for k, cnt in vkc.items():
+                                new_kc[k] = new_kc.get(k, 0) + cnt
+                            merged_g = tuple(dict.fromkeys((*pg, *vg)))
+                            merged_mp = tuple(dict.fromkeys((*mp, *vmp)))
+                            next_paths.append((
+                                new_kc, pad + vpad, min(ppos, vpos), merged_g, merged_mp, (*ta, *vta),
+                            ))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    if not next_paths:
+                        return None
+                    cur_paths = next_paths
+                    continue
+                return None
+            return cur_paths
+
+        def _eval_proven_tile_width(
+            expr_txt: str, at_pos: int, depth: int = 0
+        ) -> tuple[str, Any, str | None, str | None] | None:
+            """Return ('auto_sized', paths, tile_var, px_var) or ('strlen_sized', alts, None, None) or None."""
+            if depth > 8:
+                return None
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned or cleaned == "<mutated>":
+                return None
+            sl_arg = _extract_balanced_call_arg(cleaned, "strlen", at_pos)
+            if sl_arg is not None:
+                # strlen(str) allocates byte_count * 8 px; carry to compiled-font width validation (4928851693).
+                sl_alts = _resolve_str_payload_alternatives(sl_arg, at_pos)
+                if not sl_alts or len(sl_alts) != 1:
+                    return None
+                return ("strlen_sized", sl_alts[0], None, None)
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return None
+                all_paths: list[tuple[Any, ...]] = []
+                px_var: str | None = None
+                for dp, rhs in rdefs:
+                    rk = _eval_proven_tile_width(rhs, dp, depth + 1)
+                    if rk is None or rk[0] != "auto_sized":
+                        return None
+                    all_paths.extend(rk[1])
+                    if len(all_paths) > _MAX_AUTO_PATHS:
+                        return None
+                    if px_var is None:
+                        px_var = rk[3]
+                return ("auto_sized", all_paths, cleaned, px_var) if all_paths else None
+            # Form 1: `(px_sum + C) >> 3` or `(px_sum + C) / 8` with C >= 7
+            m_div = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", cleaned, re.DOTALL)
+            if m_div:
+                lhs_raw, op_div, rhs_lit = m_div.group(1).strip(), m_div.group(2), int(m_div.group(3), 0)
+                if (op_div == ">>" and rhs_lit == 3) or (op_div == "/" and rhs_lit == 8):
+                    lhs_clean, _, _ = _strip_tree_casts_checked(
+                        lhs_raw,
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    terms = _split_top_level(lhs_clean, "+")
+                    if len(terms) >= 2:
+                        const_sum = 0
+                        non_const: list[str] = []
+                        ok_terms = True
+                        for term in terms:
+                            lit_v = _parse_int_lit_simple(term)
+                            if lit_v is not None:
+                                if lit_v < 0:
+                                    ok_terms = False
+                                    break
+                                const_sum += lit_v
+                            else:
+                                non_const.append(term.strip())
+                        if ok_terms and const_sum >= 7 and non_const:
+                            px_expr = " + ".join(non_const)
+                            paths = _eval_proven_px_paths(px_expr, at_pos, depth + 1)
+                            if paths and all(bool(p[0]) for p in paths):
+                                single_px = non_const[0] if (len(non_const) == 1 and re.fullmatch(r"[A-Za-z_]\w*", non_const[0])) else None
+                                bonus = const_sum - 7
+                                adj = [
+                                    (kc, pad + bonus, ppos, pg, mp, ta, pad + const_sum, const_sum)
+                                    for kc, pad, ppos, pg, mp, ta in paths
+                                ]
+                                return ("auto_sized", adj, None, single_px)
+            # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
+            sum_parts = _split_top_level(cleaned, "+")
+            if len(sum_parts) >= 2:
+                const_sum = 0
+                div_parts: list[str] = []
+                ok_p = True
+                for p in sum_parts:
+                    lv = _parse_int_lit_simple(p)
+                    if lv is not None:
+                        if lv < 0:
+                            ok_p = False
+                            break
+                        const_sum += lv
+                    else:
+                        div_parts.append(p.strip())
+                if ok_p and const_sum >= 1 and len(div_parts) == 1:
+                    dp_clean, _, _ = _strip_tree_casts_checked(
+                        div_parts[0],
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_d2 = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", dp_clean, re.DOTALL)
+                    if m_d2:
+                        op2, rhs2 = m_d2.group(2), int(m_d2.group(3), 0)
+                        if (op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8):
+                            px_raw = m_d2.group(1).strip()
+                            paths = _eval_proven_px_paths(px_raw, at_pos, depth + 1)
+                            if paths and all(bool(p[0]) for p in paths):
+                                single_px = px_raw if re.fullmatch(r"[A-Za-z_]\w*", px_raw) else None
+                                bonus = (const_sum - 1) * 8
+                                adj = [
+                                    (kc, pad + bonus, ppos, pg, mp, ta, pad + const_sum * 8, const_sum * 8)
+                                    for kc, pad, ppos, pg, mp, ta in paths
+                                ]
+                                return ("auto_sized", adj, None, single_px)
+            return None
+
+        text_alloc_events: list[tuple[int, str, int | str | tuple[Any, ...], bool, bool]] = []
+        text_cursor_events: list[tuple[int, str, str, int | None, str | None, bool]] = []
+        text_glyph_style_events: list[tuple[int, str]] = []
+        font_obj_style_events: list[tuple[int, str, str]] = []
+        font_obj_style_events_localized: list[tuple[int, str, str]] = []
+        font_switch_away_positions: list[int] = []
+        _fn_font_local_pos, _fn_font_ext_pos = _collect_font_var_scopes(
+            block, masked_block, caller_fn, scopes
+        )
+
+        def _fn_qualify_font(expr_txt: str, at_pos: int) -> str:
+            return _qualify_font_obj_key(
+                expr_txt,
+                caller_fn,
+                at_pos,
+                fn_typedef_specs=typedef_int_specs,
+                fn_scopes=scopes,
+                def_scope=default_scope,
+                local_var_pos=_fn_font_local_pos,
+                ext_var_pos=_fn_font_ext_pos,
+            )
+
+        _cur_font_obj = "__default__"
+        _default_font_modified = False
+        _nondefault_font_seen = False
+        _first_nondefault_switch_pos: int | None = None
+        known_text_handle_keys: set[str] = set()
+        _TEXT_EVENT_RE = re.compile(
+            r"\b("
+            r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
+            r"SetTextFontGlyphs|InitTalkTextFont|InitSystemTextFont|InitTextFont|InitSpriteTextFont|ResetText|SetTextFont|"
+            r"Text_SetCursor|Text_SetParams|Text_Skip|"
+            r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
+            r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
+            r"Text_DrawCharacterAscii|Text_InsertDrawString|Text_InsertDrawNumberOrBlank|"
+            r"PutDrawText|PutDrawTextCentered"
+            r")\s*\("
+        )
+        for th_m, th_open, th_close in _iter_engine_call_matches(
+            _TEXT_EVENT_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            th_fn = th_m.group(1)
+            th_args = _split_top_level(block[th_open + 1 : th_close], ",")
+            if th_fn == "InitTalkTextFont":
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, "talk"))
+                text_glyph_style_events.append((th_m.start(), "talk"))
+                continue
+            if th_fn == "InitSystemTextFont":
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, "system"))
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "ResetText":
+                _cur_font_obj = "__default__"
+                _default_font_modified = True
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "InitTextFont":
+                fk = (
+                    "__default__"
+                    if (not th_args or _is_null_text_handle(th_args[0]))
+                    else _fn_qualify_font(th_args[0], th_m.start())
+                )
+                _cur_font_obj = fk
+                if fk == "__default__":
+                    _default_font_modified = True
+                else:
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
+                    font_obj_style_events.append((th_m.start(), fk, "system"))
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "InitSpriteTextFont":
+                # In src/fontgrp.c:1279-1291, InitSpriteTextFont calls SetTextFont(font)
+                # unconditionally and only calls SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM) under
+                # FE8_LOCALIZED_FONT_ENABLED; native-English builds preserve font->glyphs.
+                fk = (
+                    "__default__"
+                    if (not th_args or _is_null_text_handle(th_args[0]))
+                    else _fn_qualify_font(th_args[0], th_m.start())
+                )
+                _cur_font_obj = fk
+                if fk == "__default__":
+                    if not _default_font_modified and _nondefault_font_seen:
+                        pres_spec = f"restore_default:{_first_nondefault_switch_pos}"
+                    else:
+                        def_styles = tu_font_styles.get("__default__", {"system"})
+                        pres_spec = (
+                            "talk"
+                            if def_styles == {"talk"}
+                            else ("system" if def_styles <= {"system"} else "both")
+                        )
+                    text_glyph_style_events.append(
+                        (th_m.start(), f"sprite_init_default:{pres_spec}")
+                    )
+                else:
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
+                    font_obj_style_events_localized.append((th_m.start(), fk, "system"))
+                    f_styles = tu_font_styles.get(fk)
+                    fb_kind = (
+                        "unwritten"
+                        if not f_styles
+                        else (
+                            "system"
+                            if f_styles == {"system"}
+                            else ("talk" if f_styles == {"talk"} else "both")
+                        )
+                    )
+                    text_glyph_style_events.append((th_m.start(), f"sprite_init:{fk}:{fb_kind}"))
+                continue
+            if th_fn == "SetTextFont":
+                if not th_args:
+                    _cur_font_obj = "__unknown__"
+                    _default_font_modified = True
+                    text_glyph_style_events.append((th_m.start(), "both"))
+                elif _is_null_text_handle(th_args[0]):
+                    _cur_font_obj = "__default__"
+                    if not _default_font_modified and _nondefault_font_seen:
+                        # Restoring gActiveFont = &gDefaultFont after operating strictly on a
+                        # non-default font object preserves the default font's pre-switch state.
+                        text_glyph_style_events.append(
+                            (th_m.start(), f"restore_default:{_first_nondefault_switch_pos}")
+                        )
+                    else:
+                        def_styles = tu_font_styles.get("__default__", {"system"})
+                        if def_styles == {"talk"}:
+                            text_glyph_style_events.append((th_m.start(), "talk"))
+                        elif def_styles <= {"system"}:
+                            text_glyph_style_events.append((th_m.start(), "system"))
+                        else:
+                            text_glyph_style_events.append((th_m.start(), "both"))
+                else:
+                    fk = _fn_qualify_font(th_args[0], th_m.start())
+                    _cur_font_obj = fk
+                    if _first_nondefault_switch_pos is None:
+                        _first_nondefault_switch_pos = th_m.start()
+                    _nondefault_font_seen = True
+                    font_switch_away_positions.append(th_m.start())
+                    f_styles = tu_font_styles.get(fk)
+                    fb_kind = (
+                        "unwritten"
+                        if not f_styles
+                        else (
+                            "system"
+                            if f_styles == {"system"}
+                            else ("talk" if f_styles == {"talk"} else "both")
+                        )
+                    )
+                    text_glyph_style_events.append((th_m.start(), f"font_obj:{fk}:{fb_kind}"))
+                continue
+            if not th_args:
+                continue
+            if th_fn == "SetTextFontGlyphs":
+                gval = _parse_int_lit_simple(th_args[0])
+                gk = "system" if gval == 0 else ("talk" if gval is not None else "both")
+                if _cur_font_obj == "__default__":
+                    _default_font_modified = True
+                elif _cur_font_obj != "__unknown__":
+                    font_obj_style_events.append((th_m.start(), _cur_font_obj, gk))
+                text_glyph_style_events.append((th_m.start(), gk))
+                continue
+            if th_fn == "PutDrawText" and _is_null_text_handle(th_args[0]):
+                continue
+            hkeys = _resolve_text_handle_keys(th_args[0], th_m.start())
+            if not hkeys:
+                continue
+            for _hk in hkeys:
+                if _hk != "<unresolved_alias>":
+                    known_text_handle_keys.add(_hk)
+            is_must_target = len(hkeys) == 1 and hkeys[0] != "<unresolved_alias>"
+            for hkey in hkeys:
+                if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
+                    tw = _parse_int_lit_simple(th_args[1])
+                    if tw is not None:
+                        # Text.tile_width is u8 (include/fontgrp.h); reject widths outside 1..255 (4929607766).
+                        alloc_val: int | str | tuple[Any, ...] = (tw * 8) if (1 <= tw <= 255) else -1
+                    else:
+                        auto_info = _eval_proven_tile_width(th_args[1], th_m.start())
+                        if auto_info is not None:
+                            alloc_val = auto_info
+                        else:
+                            alloc_val = "unresolved"
+                    text_alloc_events.append((th_m.start(), hkey, alloc_val, is_must_target, True))
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
+                elif th_fn == "InitSpriteText":
+                    # InitSpriteText sets th->tile_width = 32 (256 px, src/fontgrp.c, 4928112773).
+                    text_alloc_events.append((th_m.start(), hkey, 256, is_must_target, True))
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
+                elif th_fn in ("ClearText", "SpriteText_Clear"):
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
+                elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
+                    cx = _parse_int_lit_simple(th_args[1])
+                    text_cursor_events.append((th_m.start(), hkey, "set" if cx is not None else "unknown", cx, th_args[1].strip(), is_must_target))
+                elif th_fn == "Text_Skip" and len(th_args) >= 2:
+                    dx = _parse_int_lit_simple(th_args[1])
+                    text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx, th_args[1].strip(), is_must_target))
+                elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
+                    draw_s_arg = None
+                    if th_fn in ("Text_DrawString", "Text_DrawStringASCII", "Text_AppendString") and len(th_args) >= 2:
+                        draw_s_arg = th_args[1].strip()
+                    elif th_fn == "Text_InsertDrawString" and len(th_args) >= 4:
+                        draw_s_arg = th_args[3].strip()
+                    elif th_fn == "PutDrawText" and len(th_args) >= 6:
+                        draw_s_arg = th_args[5].strip()
+                    elif th_fn == "PutDrawTextCentered" and len(th_args) >= 4:
+                        draw_s_arg = th_args[3].strip()
+                    text_cursor_events.append((th_m.start(), hkey, "draw", None, draw_s_arg, is_must_target))
+
+        # Track typed direct and alias-based writes to `struct Text.x` and `struct Text.tile_width`
+        # (including compound ops, ++/--, struct initializers, and whole-struct copies) so direct
+        # stores enforce the exact same bounds as Text_SetCursor / Text_Skip / InitText and
+        # non-constant mutations fail closed (4935805047).
+        def _is_text_struct_type_key(tkey: str) -> bool:
+            if disp_map.get(tkey, tkey) != "Text":
+                return False
+            members = ordered_map.get(tkey)
+            if members is not None:
+                mnames = {mn for mn, _ in members}
+                return "x" in mnames and "tile_width" in mnames
+            return True
+
+        def _resolve_expr_struct_type_keys(
+            raw_expr: str, at_pos: int, depth: int = 0
+        ) -> list[str]:
+            if depth > 6:
+                return []
+            s = raw_expr.strip()
+            if not s:
+                return []
+            # Respect explicit casts to `struct Text` (e.g. `((struct Text *)vp)->x = 200`).
+            m_cast_tag = re.match(
+                r"^\(\s*(?:(?:const|volatile|restrict)\s+)*struct\s+([A-Za-z_]\w*)\s*(?:\*\s*)*\)",
+                s,
+            )
+            if m_cast_tag is not None:
+                return _resolve_dwarf_type_keys(caller_fn, None, m_cast_tag.group(1))
+            cleaned_e, _, _ = _strip_tree_casts_checked(
+                s,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned_e:
+                return []
+            tern_e = _split_top_level_ternary(cleaned_e)
+            if tern_e is not None:
+                t_out: list[str] = []
+                for arm in tern_e:
+                    for tk in _resolve_expr_struct_type_keys(arm, at_pos, depth + 1):
+                        if tk not in t_out:
+                            t_out.append(tk)
+                return t_out
+            norm_e = _strip_outer_parens(re.sub(r"\s+", "", cleaned_e))
+            if not norm_e:
+                return []
+            if norm_e.startswith(("&", "*")):
+                inner_e = _strip_outer_parens(norm_e[1:])
+                b_chk, st_chk = _split_postfix_chain(inner_e)
+                if not st_chk:
+                    return _resolve_expr_struct_type_keys(inner_e, at_pos, depth + 1)
+                norm_e = inner_e
+            base_e, steps_e = _split_postfix_chain(norm_e)
+            if not base_e:
+                return []
+            base_types: list[str] = []
+            if base_e.startswith(("&", "*")):
+                base_types = _resolve_expr_struct_type_keys(base_e[1:], at_pos, depth + 1)
+            else:
+                m_fcall = re.match(r"^([A-Za-z_]\w*)\s*\(", base_e)
+                if m_fcall is not None and _matching_paren(base_e, m_fcall.end() - 1) == len(base_e) - 1:
+                    fn_c = m_fcall.group(1)
+                    base_types = list(var_types_map.get((None, f"__fnret__:{fn_c}"), ()))
+                    if not base_types and fn_c in func_ret_structs:
+                        base_types = _resolve_dwarf_type_keys(caller_fn, None, func_ret_structs[fn_c])
+                else:
+                    off_e = _split_top_level_byte_offset(base_e)
+                    if off_e is not None:
+                        base_types = _resolve_expr_struct_type_keys(off_e[0], at_pos, depth + 1)
+                    else:
+                        m_arith = re.match(r"^([A-Za-z_]\w*)[+-]", base_e)
+                        if m_arith is not None and not base_e[m_arith.end() - 1 :].startswith("->"):
+                            base_types = _resolve_local_struct(at_pos, m_arith.group(1))
+                        elif re.fullmatch(r"[A-Za-z_]\w*", base_e):
+                            base_types = _resolve_local_struct(at_pos, base_e)
+                            if not base_types:
+                                for ap_t, t_alias in _reaching_ptr_aliases(base_e, at_pos):
+                                    if t_alias not in ("<mutated>", "<unresolved_alias>"):
+                                        for tk in _resolve_expr_struct_type_keys(t_alias, ap_t, depth + 1):
+                                            if tk not in base_types:
+                                                base_types.append(tk)
+            cur_types = list(base_types)
+            for op_s, arg_s in steps_e:
+                if op_s == "[":
+                    continue
+                next_types: list[str] = []
+                for tk in cur_types:
+                    ni = nested_types.get((tk, arg_s))
+                    if ni is not None:
+                        if ni[0] not in next_types:
+                            next_types.append(ni[0])
+                        continue
+                    # Also step through anonymous struct/union members.
+                    _q_anon = [tk]
+                    _seen_a: set[str] = {tk}
+                    while _q_anon:
+                        _atk = _q_anon.pop(0)
+                        for _an_name, _an_tkey, _an_dims in anon_struct_map.get(_atk, ()):
+                            ni_a = nested_types.get((_an_tkey, arg_s))
+                            if ni_a is not None and ni_a[0] not in next_types:
+                                next_types.append(ni_a[0])
+                            if _an_tkey not in _seen_a:
+                                _seen_a.add(_an_tkey)
+                                _q_anon.append(_an_tkey)
+                cur_types = next_types
+                if not cur_types:
+                    break
+            return cur_types
+
+        def _is_text_struct_receiver(
+            raw_recv: str, at_pos: int, resolved_hkeys: Sequence[str]
+        ) -> bool:
+            tkeys = _resolve_expr_struct_type_keys(raw_recv, at_pos)
+            if tkeys:
+                return any(_is_text_struct_type_key(tk) for tk in tkeys)
+            if re.search(r"\bstruct\s+Text\b", raw_recv):
+                return True
+            return any(
+                hk != "<unresolved_alias>" and hk in known_text_handle_keys
+                for hk in resolved_hkeys
+            )
+
+        def _eval_text_field_rhs_ints(
+            rhs_raw: str, at_pos: int, *, u8_mask: bool = True, depth: int = 0
+        ) -> list[int] | None:
+            if depth > 6:
+                return None
+            cleaned_r, l_casts_r, unres_r = _strip_tree_casts_checked(
+                rhs_raw.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned_r:
+                return None
+            # Handle chained assignment `p->x = th.x = 50` by evaluating inner RHS.
+            ch_assign = _split_top_level_assignment(cleaned_r)
+            if ch_assign is not None:
+                _clhs, _cop, _crhs = ch_assign
+                if _cop != "=":
+                    return None
+                return _eval_text_field_rhs_ints(_crhs, at_pos, u8_mask=u8_mask, depth=depth + 1)
+            tern_r = _split_top_level_ternary(cleaned_r)
+            if tern_r is not None:
+                v0 = _eval_text_field_rhs_ints(tern_r[0], at_pos, u8_mask=u8_mask, depth=depth + 1)
+                v1 = _eval_text_field_rhs_ints(tern_r[1], at_pos, u8_mask=u8_mask, depth=depth + 1)
+                if v0 is None or v1 is None:
+                    return None
+                out_v = list(v0)
+                for item_v in v1:
+                    if item_v not in out_v:
+                        out_v.append(item_v)
+                return out_v
+            if not unres_r and _INT_LITERAL_RE.fullmatch(cleaned_r):
+                val = _apply_c_int_casts(int(cleaned_r, 0), l_casts_r)
+                return [(val & 0xFF) if u8_mask else val]
+            # Handle simple constant additive sums like `200 + 12`.
+            add_parts = _split_top_level(cleaned_r, "+")
+            if not unres_r and len(add_parts) >= 2:
+                p_vals = [_parse_int_lit_simple(pt) for pt in add_parts]
+                if all(pv is not None for pv in p_vals):
+                    tot = _apply_c_int_casts(sum(pv for pv in p_vals if pv is not None), l_casts_r)
+                    return [(tot & 0xFF) if u8_mask else tot]
+            return None
+
+        def _match_self_add_const(
+            rhs_raw: str, lhs_hkey: str, field_name: str, at_pos: int
+        ) -> int | None:
+            """Recognize GCC -fdump-tree-original `th.x = th.x + C` lowering of `th.x += C`."""
+            cleaned_r, _, _ = _strip_tree_casts_checked(
+                rhs_raw.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            add_parts = _split_top_level(cleaned_r, "+")
+            if len(add_parts) != 2:
+                return None
+            for p_self, p_const in ((add_parts[0], add_parts[1]), (add_parts[1], add_parts[0])):
+                c_val = _parse_int_lit_simple(p_const)
+                if c_val is None or not (0 <= c_val <= 255):
+                    continue
+                s_clean, _, _ = _strip_tree_casts_checked(
+                    p_self.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                m_sf = re.search(rf"(?:(\.)|(->))\s*{re.escape(field_name)}\s*$", s_clean)
+                if m_sf is None:
+                    continue
+                s_recv = s_clean[: m_sf.start()].strip()
+                if not s_recv:
+                    continue
+                s_ptr = f"&({s_recv})" if m_sf.group(1) == "." else s_recv
+                s_hkeys = _resolve_text_handle_keys(s_ptr, at_pos)
+                if len(s_hkeys) == 1 and s_hkeys[0] == lhs_hkey:
+                    return c_val
+            return None
+
+        def _expand_write_targets(hkeys: Sequence[str]) -> list[tuple[str, bool]]:
+            is_single_concrete = (
+                len(hkeys) == 1
+                and hkeys[0] != "<unresolved_alias>"
+                and _dynamic_text_handle_base(hkeys[0]) is None
+            )
+            targets: list[tuple[str, bool]] = []
+            seen_t: set[tuple[str, bool]] = set()
+            for hk in hkeys:
+                dyn_b = _dynamic_text_handle_base(hk)
+                if dyn_b is not None:
+                    pair_d = (f"<dyn_base>:{dyn_b}", False)
+                    if pair_d not in seen_t:
+                        seen_t.add(pair_d)
+                        targets.append(pair_d)
+                pair_k = (hk, is_single_concrete)
+                if pair_k not in seen_t:
+                    seen_t.add(pair_k)
+                    targets.append(pair_k)
+            return targets
+
+        for _fm in _TEXT_FIELD_WRITE_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _fm.start() <= _fn_body_open:
+                continue
+            _f_ls = masked_block.rfind("\n", 0, _fm.start()) + 1
+            if _f_ls == 0 or masked_block[_f_ls : _fm.start()].lstrip().startswith(";;"):
+                continue
+            _lhs_info = _extract_member_lhs_receiver(masked_block, block, _fm.start())
+            if _lhs_info is None:
+                continue
+            _recv_start, _raw_recv = _lhs_info
+            _field_nm = _fm.group(3)
+            _recv_ptr = f"&({_raw_recv})" if _fm.group(1) == "." else _raw_recv
+            _after_idx = _fm.end()
+            while _after_idx < len(masked_block) and masked_block[_after_idx].isspace():
+                _after_idx += 1
+            _tail_str = masked_block[_after_idx:]
+            _m_aop = _TEXT_ASSIGN_OP_RE.match(_tail_str)
+            _post_inc = _tail_str[:2] if _tail_str.startswith(("++", "--")) else None
+            _pre_txt = masked_block[_f_ls:_recv_start].rstrip()
+            _pre_inc = _pre_txt[-2:] if _pre_txt.endswith(("++", "--")) else None
+            if _m_aop is None and _post_inc is None and _pre_inc is None:
+                continue
+            _fhkeys = _resolve_text_handle_keys(_recv_ptr, _fm.start())
+            if not _fhkeys or not _is_text_struct_receiver(_raw_recv, _fm.start(), _fhkeys):
+                continue
+            for _hk in _fhkeys:
+                if _hk != "<unresolved_alias>":
+                    known_text_handle_keys.add(_hk)
+            _wtargets = _expand_write_targets(_fhkeys)
+            if _m_aop is not None:
+                _aop = _m_aop.group(1)
+                _rhs_info = _extract_assign_rhs(masked_block, block, _after_idx + len(_aop))
+                if _rhs_info is None:
+                    for _thk, _tmust in _wtargets:
+                        if _field_nm == "x":
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, None, _tmust))
+                        else:
+                            text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+                    continue
+                _rhs_raw, _ = _rhs_info
+                if _field_nm == "x":
+                    if _aop == "=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=True)
+                        if _rvals is not None:
+                            _worst_x = max(_rvals)
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "set", _worst_x, _rhs_raw, _tmust))
+                        else:
+                            _single_hk = (
+                                _fhkeys[0]
+                                if (len(_fhkeys) == 1 and _fhkeys[0] != "<unresolved_alias>")
+                                else None
+                            )
+                            _self_dx = (
+                                _match_self_add_const(_rhs_raw, _single_hk, "x", _fm.start())
+                                if _single_hk is not None
+                                else None
+                            )
+                            if _self_dx is not None:
+                                for _thk, _tmust in _wtargets:
+                                    text_cursor_events.append((_fm.start(), _thk, "add", _self_dx, _rhs_raw, _tmust))
+                            else:
+                                for _thk, _tmust in _wtargets:
+                                    text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                    elif _aop == "+=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=False)
+                        if _rvals is not None and all(0 <= _v <= 255 for _v in _rvals):
+                            _worst_dx = max(_rvals)
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "add", _worst_dx, _rhs_raw, _tmust))
+                        else:
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                else:  # tile_width
+                    if _aop == "=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=True)
+                        if _rvals is not None:
+                            _tw_alloc: int | str | tuple[Any, ...] = (
+                                min(_v * 8 for _v in _rvals)
+                                if all(1 <= _v <= 255 for _v in _rvals)
+                                else -1
+                            )
+                        else:
+                            _auto_tw = _eval_proven_tile_width(_rhs_raw, _fm.start())
+                            _tw_alloc = _auto_tw if _auto_tw is not None else "unresolved"
+                        for _thk, _tmust in _wtargets:
+                            text_alloc_events.append((_fm.start(), _thk, _tw_alloc, _tmust, False))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+            else:
+                _inc_op = _post_inc or _pre_inc
+                if _field_nm == "x":
+                    if _inc_op == "++":
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "add", 1, None, _tmust))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, None, _tmust))
+                else:
+                    for _thk, _tmust in _wtargets:
+                        text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+
+        # Local `struct Text` aggregate initializers (`struct Text th = { .x = 12, .tile_width = 2 };`).
+        for _init_pos, _ivname, _itkeys, _ibrace, _idims in pending_struct_inits:
+            if _idims or not any(_is_text_struct_type_key(_tk) for _tk in _itkeys):
+                continue
+            _ihkey = _qualify_shadowed_object_base(f"&{_ivname}", _init_pos)
+            known_text_handle_keys.add(_ihkey)
+            _ibody = _ibrace[1:-1].strip()
+            _init_parts = [p.strip() for p in _split_top_level(_ibody, ",") if p.strip()]
+            _has_desig = any(p.startswith(".") for p in _init_parts)
+            _init_alloc_v: int | str | tuple[Any, ...] = -1
+            _init_cx_kind = "set"
+            _init_cx_val: int | None = 0
+            if _init_parts and not _has_desig:
+                if len(_init_parts) == 1 and _parse_int_lit_simple(_init_parts[0]) == 0:
+                    _init_alloc_v = -1
+                    _init_cx_val = 0
+                else:
+                    # Positional struct Text: { chr_position, x, colorId, tile_width, ... }
+                    if len(_init_parts) > 1:
+                        _pxv = _eval_text_field_rhs_ints(_init_parts[1], _init_pos, u8_mask=True)
+                        if _pxv is not None:
+                            _init_cx_val = max(_pxv)
+                        else:
+                            _init_cx_kind, _init_cx_val = "unknown", None
+                    if len(_init_parts) > 3:
+                        _ptw = _eval_text_field_rhs_ints(_init_parts[3], _init_pos, u8_mask=True)
+                        if _ptw is not None:
+                            _init_alloc_v = (
+                                min(_v * 8 for _v in _ptw)
+                                if all(1 <= _v <= 255 for _v in _ptw)
+                                else -1
+                            )
+                        else:
+                            _init_alloc_v = "unresolved"
+            else:
+                for _ip in _init_parts:
+                    _dm = re.match(r"^\.\s*([A-Za-z_]\w*)\s*=\s*(.*)$", _ip, re.DOTALL)
+                    if _dm is None:
+                        continue
+                    _dfn, _drhs = _dm.group(1), _dm.group(2).strip()
+                    if _dfn == "x":
+                        _dxv = _eval_text_field_rhs_ints(_drhs, _init_pos, u8_mask=True)
+                        if _dxv is not None:
+                            _init_cx_val = max(_dxv)
+                        else:
+                            _init_cx_kind, _init_cx_val = "unknown", None
+                    elif _dfn == "tile_width":
+                        _dtw = _eval_text_field_rhs_ints(_drhs, _init_pos, u8_mask=True)
+                        if _dtw is not None:
+                            _init_alloc_v = (
+                                min(_v * 8 for _v in _dtw)
+                                if all(1 <= _v <= 255 for _v in _dtw)
+                                else -1
+                            )
+                        else:
+                            _auto_itw = _eval_proven_tile_width(_drhs, _init_pos)
+                            _init_alloc_v = _auto_itw if _auto_itw is not None else "unresolved"
+            text_alloc_events.append((_init_pos, _ihkey, _init_alloc_v, True, True))
+            text_cursor_events.append((_init_pos, _ihkey, _init_cx_kind, _init_cx_val, None, True))
+
+        # Whole-struct `struct Text` value copies (`th = other;`, `*p = other;`, `h.text = other;`)
+        # overwrite both `tile_width` and `x`; fail closed by invalidating both bounds.
+        def _is_embedded_text_member_lval(raw_lhs: str, at_pos: int) -> bool:
+            norm_l = _strip_outer_parens(re.sub(r"\s+", "", raw_lhs))
+            base_l, steps_l = _split_postfix_chain(norm_l)
+            if not steps_l:
+                return False
+            last_op, last_arg = steps_l[-1]
+            if last_op == "[":
+                tkeys_l = _resolve_expr_struct_type_keys(raw_lhs, at_pos)
+                return any(_is_text_struct_type_key(tk) for tk in tkeys_l)
+            if last_arg in ("x", "tile_width"):
+                return False
+            parent_expr = _format_postfix_chain(base_l, steps_l[:-1])
+            parent_tkeys = _resolve_expr_struct_type_keys(parent_expr, at_pos)
+            for ptk in parent_tkeys:
+                for mn, minfo in ordered_map.get(ptk, ()):
+                    if mn == last_arg and minfo is not None and _is_text_struct_type_key(minfo[0]):
+                        return True
+            return False
+
+        for _wam in _STMT_ASSIGN_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _wam.start(1) <= _fn_body_open:
+                continue
+            _wvar = _wam.group(1)
+            if _wvar in _C_KEYWORDS:
+                continue
+            _wls = masked_block.rfind("\n", 0, _wam.start(1)) + 1
+            _wpre = masked_block[_wls : _wam.start(1)].lstrip()
+            if _wls == 0 or _wpre.startswith((";;", "struct ", "union ", "const ", "static ", "typedef ", "extern ")):
+                continue
+            _wpos = _wam.start(1)
+            if re.search(r"(?:^|[;{},()])\s*\*\s*$", _wpre):
+                # Deref copy `*p = other;` (never a typedef pointer declaration `MyText *p = &th;`).
+                _wtkeys = _resolve_local_struct(_wpos, _wvar)
+                if not any(_is_text_struct_type_key(tk) for tk in _wtkeys):
+                    continue
+                _psz = _ptr_elem_byte_size(_wvar)
+                if _psz is not None and _psz != 8:
+                    continue
+                _whkeys = _resolve_text_handle_keys(_wvar, _wpos)
+            elif not _wpre or _wpre.rstrip().endswith((";", "{", "}", ",", ")", ":")):
+                # Plain value copy `th = other;` (skip declarations and pointer vars like `p = &th;`).
+                if (
+                    (caller_fn, _wvar) in dwarf_ptr_sizes_map
+                    or (None, _wvar) in dwarf_ptr_sizes_map
+                    or _resolve_ident_key(_wpos, _wvar) in scope_ptr_elem_specs
+                ):
+                    continue
+                _wtkeys = _resolve_local_struct(_wpos, _wvar)
+                if not any(_is_text_struct_type_key(tk) for tk in _wtkeys):
+                    continue
+                _whkeys = _resolve_text_handle_keys(f"&{_wvar}", _wpos)
+            else:
+                continue
+            for _thk, _tmust in _expand_write_targets(_whkeys):
+                text_alloc_events.append((_wpos, _thk, "unresolved", _tmust, False))
+                text_cursor_events.append((_wpos, _thk, "unknown", None, None, _tmust))
+
+        for _wmam in _MEMBER_PTR_ASSIGN_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _wmam.start(1) <= _fn_body_open:
+                continue
+            _wmlhs = _wmam.group(1).strip()
+            _wmpos = _wmam.start(1)
+            if not _is_embedded_text_member_lval(_wmlhs, _wmpos):
+                continue
+            _wmhkeys = _resolve_text_handle_keys(f"&({_wmlhs})", _wmpos)
+            for _thk, _tmust in _expand_write_targets(_wmhkeys):
+                text_alloc_events.append((_wmpos, _thk, "unresolved", _tmust, False))
+                text_cursor_events.append((_wmpos, _thk, "unknown", None, None, _tmust))
+
+        text_alloc_events.sort(key=lambda item: item[0])
+        text_cursor_events.sort(key=lambda item: item[0])
+
+        # Record compiled fixed-width surface allocations and CJK width-resolver calls
+        # from the AST so compiled admission enforces real allocations without raw-source
+        # spelling anchors (4934910024).
+        _fw_surface = _FIXED_WIDTH_SURFACE_ALLOC_FNS.get(caller_fn)
+        if _fw_surface is not None:
+            _fw_allocs: list[int | str] = []
+            for _apos, _ahkey, _apx, _amust, _aresets in text_alloc_events:
+                if not _matches_fixed_width_surface_handle(_fw_surface, _ahkey):
+                    continue
+                if isinstance(_apx, int):
+                    _fw_allocs.append(_apx)
+                else:
+                    _fw_allocs.append("unresolved")
+            fixed_width_surface_allocations[_fw_surface] = {
+                "function": caller_fn,
+                "allocations": _fw_allocs,
+            }
+        for _rm, _ropen, _rclose in _iter_engine_call_matches(
+            _FIXED_WIDTH_SURFACE_RESOLVER_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _r_api = _rm.group(1)
+            _r_args = _split_top_level(block[_ropen + 1 : _rclose], ",")
+            _r_max_px = _parse_int_lit_simple(_r_args[1]) if len(_r_args) >= 2 else None
+            fixed_width_surface_resolvers.append({
+                "surface": _FIXED_WIDTH_SURFACE_RESOLVER_APIS[_r_api],
+                "api": _r_api,
+                "caller": caller_fn,
+                "max_pixels": _r_max_px,
+            })
+
+        def _parse_centered_pos_width(
+            expr_txt: str, at_pos: int | None = None
+        ) -> tuple[int, int, str] | None:
+            """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width, str_expr)."""
+            if at_pos is not None and _is_callee_shadowed(at_pos, "GetStringTextCenteredPos"):
+                return None
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            m_cp = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", cleaned, re.DOTALL)
+            if m_cp:
+                cp_args = _split_top_level(m_cp.group(1), ",")
+                if len(cp_args) >= 2:
+                    w = _parse_int_lit_simple(cp_args[0])
+                    if w is not None:
+                        return (0, w, cp_args[1].strip())
+                return None
+            # Also handle `base_x + (cast)GetStringTextCenteredPos(width, str)` or reversed sum.
+            sum_parts = _split_top_level(cleaned, "+")
+            if len(sum_parts) == 2:
+                for p_base, p_call in ((sum_parts[0], sum_parts[1]), (sum_parts[1], sum_parts[0])):
+                    b_val = _parse_int_lit_simple(p_base)
+                    if b_val is None:
+                        continue
+                    c_clean, _, _ = _strip_tree_casts_checked(
+                        p_call.strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_sub = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", c_clean, re.DOTALL)
+                    if m_sub:
+                        cp_args = _split_top_level(m_sub.group(1), ",")
+                        if len(cp_args) >= 2:
+                            w = _parse_int_lit_simple(cp_args[0])
+                            if w is not None:
+                                return (b_val, w, cp_args[1].strip())
+            return None
+
+        def _centered_str_matches_drawn(
+            centered_str_expr: str,
+            draw_str_expr: str | None,
+            at_pos: int,
+        ) -> bool:
+            """Require GetStringTextCenteredPos's measured string to match the drawn payload (4928851751)."""
+            if not draw_str_expr or not centered_str_expr:
+                return False
+            c_clean, _, _ = _strip_tree_casts_checked(
+                centered_str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            d_clean, _, _ = _strip_tree_casts_checked(
+                draw_str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not c_clean or not d_clean or c_clean.startswith('"'):
+                return False
+            if re.sub(r"\s+", "", c_clean) == re.sub(r"\s+", "", d_clean):
+                return True
+            c_alts = _resolve_str_payload_alternatives(c_clean, at_pos)
+            d_alts = _resolve_str_payload_alternatives(d_clean, at_pos)
+            if c_alts and d_alts and len(c_alts) == 1 and len(d_alts) == 1:
+                return bool(c_alts[0] & d_alts[0])
+            return False
+
+        def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
+            """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
+            return _scalar_is_disjoint_if_else(ev_pos, target_pos)
+
+        # Pre-index goto target positions once per function so `_event_dominates` can
+        # prove compiler-generated forward switch/break join labels (`<D.xxxx>:`) whose
+        # every `goto` originates strictly after `ev_pos` cannot bypass `ev_pos`.
+        _fn_goto_positions_by_label: dict[str, list[int]] = {}
+        for _gm_d in _LOOP_GOTO_RE.finditer(masked_block):
+            _fn_goto_positions_by_label.setdefault(_gm_d.group(1), []).append(_gm_d.start())
+
+        def _event_dominates(ev_pos: int, target_pos: int) -> bool:
+            """Return True only when ev_pos unconditionally executes on every path to target_pos."""
+            if ev_pos >= target_pos:
+                return False
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            # _enclosing_scopes returns innermost-first, so an ancestor scope is a suffix (4926577821).
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
+                return False
+            ev_stmt_start = _full_expr_span_at(ev_pos)[0]
+            prefix = masked_block[ev_stmt_start:ev_pos]
+            if _DOM_COND_PREFIX_RE.search(prefix):
+                return False
+            between = masked_block[ev_pos:target_pos]
+            # Any label (C label or GCC <D.xxxx>:) between ev_pos and target_pos allows
+            # a jump (goto/switch/loop back-edge) to bypass ev_pos unless every `goto L`
+            # in the function is a pure forward join strictly within (ev_pos, L_pos) (4926577756).
+            for _lm_d in _LOOP_LABEL_RE.finditer(between):
+                _lbl_nm = _lm_d.group(1)
+                _lbl_abs = ev_pos + _lm_d.start(1)
+                _gotos = _fn_goto_positions_by_label.get(_lbl_nm)
+                if (
+                    not _gotos
+                    or _lbl_nm.startswith("<bb ")
+                    or f"&&{_lbl_nm}" in masked_block
+                    or not all(ev_pos < gp < _lbl_abs for gp in _gotos)
+                ):
+                    return False
+            for cm_cd in _DOM_CASE_DEFAULT_RE.finditer(between):
+                c_abs = ev_pos + cm_cd.start()
+                in_inner_switch = False
+                for sc_s, _sc_e in _enclosing_scopes(scopes, c_abs):
+                    if sc_s <= ev_pos:
+                        break
+                    hdr_pre = masked_block[:sc_s].rstrip()
+                    if hdr_pre.endswith(")"):
+                        depth_sw = 0
+                        op_p: int | None = None
+                        for p_i in range(len(hdr_pre) - 1, -1, -1):
+                            ch_sw = hdr_pre[p_i]
+                            if ch_sw == ")":
+                                depth_sw += 1
+                            elif ch_sw == "(":
+                                depth_sw -= 1
+                                if depth_sw == 0:
+                                    op_p = p_i
+                                    break
+                        if op_p is not None and re.search(r"\bswitch\s*$", hdr_pre[:op_p]):
+                            in_inner_switch = True
+                            break
+                if not in_inner_switch:
+                    return False
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
+                    return False
+            return True
+
+        # Sentinels returned by _enclosing_call_pixel_cap when a tracked Text handle
+        # has an unproven cursor position or an unresolved InitText/InitTextDb width (4926868191).
+        _UNKNOWN_TEXT_CURSOR_SENTINEL = -2000000
+        _UNKNOWN_TEXT_ALLOC_SENTINEL = -3000000
+        _STRLEN_SIZED_SENTINEL = -4000000
+
+        def _intra_dominating_font_obj_style(fk: str, at_pos: int) -> str | None:
+            """Return `fk`'s exact intra-procedural glyph style reaching `at_pos` if dominated by a
+            local write with no intervening helper call or loop back-edge; otherwise `None`."""
+            ld_p = -1
+            ld_k: str | None = None
+            for op, ofk, ok in font_obj_style_events:
+                if ofk == fk and op < at_pos and _event_dominates(op, at_pos) and op > ld_p:
+                    ld_p = op
+                    ld_k = ok
+            if ld_p < 0 or ld_k is None:
+                return None
+            for fpos, _fnm in potential_font_helper_calls:
+                if ld_p < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
+                    return None
+            for ls, le in loop_intervals:
+                if ls <= at_pos <= le and ld_p < ls:
+                    return None
+            styles_loc: set[str] = {"system", "talk"} if ld_k == "both" else {ld_k}
+            for op, ofk, ok in font_obj_style_events:
+                if ofk == fk and ld_p < op < at_pos and not _is_disjoint_if_else(op, at_pos):
+                    if ok == "both":
+                        styles_loc.update(("system", "talk"))
+                    else:
+                        styles_loc.add(ok)
+            if styles_loc == {"system"}:
+                return "system"
+            if styles_loc == {"talk"}:
+                return "talk"
+            return "both"
+
+        def _reaching_glyph_styles(enc_pos: int) -> tuple[str, ...]:
+            styles: set[str] = {"system"}
+            for gpos, gkind in text_glyph_style_events:
+                if gpos >= enc_pos:
+                    continue
+                if _is_disjoint_if_else(gpos, enc_pos):
+                    continue
+                eff_gk = gkind
+                if eff_gk.startswith("sprite_init_default:"):
+                    if default_sprite_font_resets_system:
+                        eff_gk = "system"
+                    else:
+                        ps = eff_gk[len("sprite_init_default:") :]
+                        eff_gk = "system" if ps.startswith("restore_default:") else ps
+                elif eff_gk.startswith("sprite_init:"):
+                    if default_sprite_font_resets_system:
+                        eff_gk = "system"
+                    else:
+                        _si_fk, _si_fb = eff_gk[len("sprite_init:") :].rsplit(":", 1)
+                        _si_loc = _intra_dominating_font_obj_style(_si_fk, gpos)
+                        eff_gk = (
+                            _si_loc
+                            if _si_loc is not None
+                            else ("both" if _si_fb == "unwritten" else _si_fb)
+                        )
+                elif eff_gk.startswith("font_obj:"):
+                    _fo_fk, _fo_fb = eff_gk[len("font_obj:") :].rsplit(":", 1)
+                    _fo_loc = _intra_dominating_font_obj_style(_fo_fk, gpos)
+                    eff_gk = (
+                        _fo_loc
+                        if _fo_loc is not None
+                        else ("both" if _fo_fb == "unwritten" else _fo_fb)
+                    )
+                elif eff_gk.startswith("restore_default:"):
+                    eff_gk = "system"
+                if eff_gk == "both":
+                    styles = {"system", "talk"}
+                elif _event_dominates(gpos, enc_pos):
+                    styles = {eff_gk}
+                else:
+                    styles.add(eff_gk)
+            return tuple(sorted(styles))
+
+        def _event_targets_handle(ev_hkey: str, hkey: str) -> bool:
+            if ev_hkey == hkey or ev_hkey == "<unresolved_alias>":
+                return True
+            if ev_hkey.startswith("<dyn_base>:"):
+                return _handle_matches_dynamic_base(hkey, ev_hkey[11:])
+            return False
+
+        def _resolve_handle_capacity(
+            hkeys: Sequence[str],
+            enc_pos: int,
+            *,
+            explicit_x_expr: str | None,
+            has_explicit_x: bool,
+            draw_str_expr: str | None = None,
+            centered_width_px: int | None = None,
+            synthetic_allocs: Sequence[tuple[int, int | str | tuple[Any, ...]]] | None = None,
+            enc_close: int | None = None,
+        ) -> tuple[int | None, list[dict[str, Any]]]:
+            eff_end = enc_close if (enc_close is not None and enc_close > enc_pos) else enc_pos
+            explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
+            centered_spec = (
+                _parse_centered_pos_width(explicit_x_expr, enc_pos)
+                if (has_explicit_x and explicit_x is None and explicit_x_expr is not None)
+                else None
+            )
+            if has_explicit_x and explicit_x is not None and (explicit_x < 0 or explicit_x > _TEXT_CURSOR_MAX):
+                return -1, []
+            if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
+                return -1, []
+            drawn_alts = (
+                _resolve_str_payload_alternatives(draw_str_expr, enc_pos)
+                if draw_str_expr is not None
+                else None
+            )
+
+            def _is_proven_auto_centering_cursor(
+                cur_expr: str | None, at_p: int, tile_var: str | None, px_var: str | None
+            ) -> bool:
+                """Recognize `xcursor = (tile_var * 8 - px_var) >> 1` (src/banim-ekrpopup.c:176)."""
+                if not cur_expr or not tile_var or not px_var:
+                    return False
+                c_clean, _, _ = _strip_tree_casts_checked(
+                    cur_expr.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if re.fullmatch(r"[A-Za-z_]\w*", c_clean) and c_clean not in _C_KEYWORDS:
+                    rdefs = _auto_reaching_defs(c_clean, at_p)
+                    return bool(rdefs) and all(
+                        _is_proven_auto_centering_cursor(rhs, dp, tile_var, px_var) for dp, rhs in rdefs
+                    )
+                pat = (
+                    rf"^\s*\(?\s*{re.escape(tile_var)}\s*\*\s*8\s*-\s*{re.escape(px_var)}\s*\)?\s*"
+                    rf"(?:>>\s*1|/\s*2)\s*$"
+                )
+                return re.fullmatch(pat, c_clean) is not None
+
+            def _resolve_auto_term_key(alt: frozenset[str]) -> str | None:
+                msg_ks = sorted(k for k in alt if k.startswith("msg:"))
+                if len(msg_ks) == 1:
+                    return msg_ks[0]
+                if "helper:GetItemNameWithArticle" in alt:
+                    return "helper:GetItemNameWithArticle"
+                if drawn_alts and all(bool(alt & d_alt) for d_alt in drawn_alts):
+                    return "self"
+                return None
+
+            overall_worst: int | None = None
+            dynamic_allocs: list[dict[str, Any]] = []
+            seen_dyn: set[str] = set()
+
+            def _add_dyn_alloc(spec: dict[str, Any]) -> None:
+                sig = json.dumps(spec, sort_keys=True)
+                if sig not in seen_dyn:
+                    seen_dyn.add(sig)
+                    dynamic_allocs.append(spec)
+
+            for hkey in hkeys:
+                if hkey == "<unresolved_alias>":
+                    if text_alloc_events:
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                    continue
+                if synthetic_allocs is not None:
+                    reaching_allocs: list[tuple[int, int | str | tuple[Any, ...], bool]] = [
+                        (apos, apx, True) for apos, apx in synthetic_allocs
+                    ]
+                else:
+                    reaching_allocs = []
+                    for apos, ahkey, apx, amust, aresets in text_alloc_events:
+                        if apos >= eff_end or apos == enc_pos or not _event_targets_handle(ahkey, hkey):
+                            continue
+                        if apos < enc_pos and _is_disjoint_if_else(apos, enc_pos):
+                            continue
+                        if (
+                            apos < enc_pos
+                            and amust
+                            and ahkey == hkey
+                            and _event_dominates(apos, enc_pos)
+                        ):
+                            reaching_allocs = [(apos, apx, aresets)]
+                        else:
+                            reaching_allocs.append((apos, apx, aresets))
+                # Fail closed if any reaching InitText/InitTextDb/tile_width allocation is unresolved OR
+                # auto-sized without covering EVERY possible drawn payload on EVERY compatible
+                # sizing path, OR if prior draws/cursor exceed proven budget (4926868191,
+                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793, 4932778315, 4935805047).
+                draw_guards = _enclosing_branch_guards(enc_pos)
+                for apos, apx, aresets in reaching_allocs:
+                    if apx == "unresolved":
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                    if isinstance(apx, tuple) and apx[0] == "strlen_sized":
+                        sl_keys = apx[1]
+                        if not drawn_alts or not all(bool(alt & sl_keys) for alt in drawn_alts):
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                        if has_explicit_x:
+                            if explicit_x is None or explicit_x != 0:
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        else:
+                            sl_start = apos if aresets else 0
+                            sl_unknown = not aresets
+                            for cpos, chkey, ckind, cval, _craw, cmust in text_cursor_events:
+                                if not (sl_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
+                                    continue
+                                if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                    continue
+                                if aresets and _is_disjoint_if_else(apos, cpos):
+                                    continue
+                                if not aresets and _is_disjoint_if_else(cpos, apos):
+                                    continue
+                                if ckind == "set" and cval == 0:
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
+                                        sl_unknown = False
+                                    continue
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            if sl_unknown:
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        _add_dyn_alloc({
+                            "kind": "strlen",
+                            "extra_tiles": 0,
+                            "cursor_px": 0,
+                        })
+                        continue
+                    if isinstance(apx, tuple) and apx[0] == "auto_sized":
+                        all_paths, auto_tile_var, auto_px_var = apx[1], apx[2], apx[3]
+                        if not drawn_alts:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                        # Filter to sizing paths whose branch guards do not contradict draw_guards (4928851626).
+                        compat_paths = [
+                            p for p in all_paths
+                            if _branch_guards_compatible(p[3], draw_guards, p[2], enc_pos)
+                        ]
+                        if not compat_paths:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                        # Require every GetStringTextLen measurement site to use the exact same
+                        # single reaching glyph style as the draw site, with no intervening helper
+                        # call that could switch fonts (4929607651, 4930225571).
+                        draw_styles = _reaching_glyph_styles(enc_pos)
+                        for (
+                            p_counts,
+                            p_pad,
+                            _p_pos,
+                            _p_guards,
+                            p_meas_positions,
+                            p_term_alts,
+                            p_total_const_px,
+                            p_center_slack_raw,
+                        ) in compat_paths:
+                            if len(draw_styles) != 1 or not p_meas_positions:
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            if any(_reaching_glyph_styles(mp) != draw_styles for mp in p_meas_positions):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            if any(
+                                mp < fpos < enc_pos and not _is_disjoint_if_else(fpos, enc_pos)
+                                for mp in p_meas_positions
+                                for fpos, _fnm in potential_font_helper_calls
+                            ):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            # Every compatible sizing path MUST cover every drawn payload alternative (4928851626).
+                            if not all(
+                                any(p_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
+                            ):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            resolved_terms: list[str] = []
+                            for t_alt in p_term_alts:
+                                tk = _resolve_auto_term_key(t_alt)
+                                if tk is None:
+                                    return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                                resolved_terms.append(tk)
+                            if not resolved_terms:
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            if has_explicit_x:
+                                if explicit_x is None or explicit_x > p_pad:
+                                    return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                                _add_dyn_alloc({
+                                    "kind": "auto_div8",
+                                    "terms": resolved_terms,
+                                    "const_px": p_total_const_px,
+                                    "cursor_px": explicit_x,
+                                })
+                                continue
+                            # Track exact measurement multiplicities and cursor pad across prior events (4928851793).
+                            rem_counts = dict(p_counts)
+                            auto_cursor = 0
+                            auto_centered = False
+                            prior_draw_terms: list[str] = []
+                            auto_cur_unknown = not aresets
+                            last_auto_reset = apos if aresets else -1
+                            auto_start = apos if aresets else 0
+                            for cpos, chkey, ckind, cval, craw, cmust in text_cursor_events:
+                                if not (auto_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
+                                    continue
+                                if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                    continue
+                                if aresets and _is_disjoint_if_else(apos, cpos):
+                                    continue
+                                if not aresets and _is_disjoint_if_else(cpos, apos):
+                                    continue
+                                c_guards = _enclosing_branch_guards(cpos)
+                                if not _branch_guards_compatible(c_guards, draw_guards, cpos, enc_pos):
+                                    continue
+                                if ckind == "set" and cval is not None:
+                                    if cval < 0:
+                                        return -1, []
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
+                                        auto_cursor = cval
+                                        auto_centered = False
+                                        auto_cur_unknown = False
+                                        last_auto_reset = cpos
+                                        if cval == 0:
+                                            rem_counts = dict(p_counts)
+                                            prior_draw_terms = []
+                                    else:
+                                        auto_cursor = max(auto_cursor, cval)
+                                elif ckind == "unknown" and _is_proven_auto_centering_cursor(
+                                    craw, cpos, auto_tile_var, auto_px_var
+                                ):
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
+                                        auto_cursor = 0
+                                        auto_centered = True
+                                        auto_cur_unknown = False
+                                        last_auto_reset = cpos
+                                        rem_counts = dict(p_counts)
+                                        prior_draw_terms = []
+                                elif ckind == "add" and cval is not None:
+                                    if cval < 0:
+                                        return -1, []
+                                    in_unreset_loop = False
+                                    if cval > 0:
+                                        for l_start, l_end in loop_intervals:
+                                            if l_start <= cpos <= l_end:
+                                                if not (
+                                                    l_start <= last_auto_reset <= cpos
+                                                    and enc_pos <= l_end
+                                                    and _event_dominates(last_auto_reset, cpos)
+                                                ):
+                                                    in_unreset_loop = True
+                                                    break
+                                    if in_unreset_loop:
+                                        auto_cur_unknown = True
+                                    else:
+                                        auto_cursor += cval
+                                elif ckind == "draw":
+                                    # Decrement measured multiplicity for every prior draw (4928851793).
+                                    p_alts = (
+                                        _resolve_str_payload_alternatives(craw, cpos)
+                                        if craw is not None
+                                        else None
+                                    )
+                                    if not p_alts:
+                                        auto_cur_unknown = True
+                                    else:
+                                        # Reject if any prior-draw alternative lacks remaining budget;
+                                        # consume one copy from all matching keys across alternatives.
+                                        consumed_any = False
+                                        alt_term_keys: list[str] = []
+                                        for pa in p_alts:
+                                            matched_ks = [k for k in pa if rem_counts.get(k, 0) >= 1]
+                                            if not matched_ks:
+                                                auto_cur_unknown = True
+                                                break
+                                            for mk in matched_ks:
+                                                rem_counts[mk] = rem_counts[mk] - 1
+                                            atk = _resolve_auto_term_key(pa)
+                                            if atk is None:
+                                                auto_cur_unknown = True
+                                                break
+                                            if atk not in alt_term_keys:
+                                                alt_term_keys.append(atk)
+                                            consumed_any = True
+                                        if not consumed_any:
+                                            auto_cur_unknown = True
+                                        elif alt_term_keys:
+                                            prior_draw_terms.append("|".join(sorted(alt_term_keys)))
+                                else:
+                                    auto_cur_unknown = True
+                            # Verify current draw STILL has >= 1 remaining measured copy on every alternative!
+                            if auto_cur_unknown or auto_cursor > p_pad:
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            center_slack_px = (p_center_slack_raw // 2) if auto_centered else 0
+                            if auto_cursor > _TEXT_CURSOR_MAX or auto_cursor + center_slack_px > _TEXT_CURSOR_MAX:
+                                return -1, []
+                            if not all(
+                                any(rem_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
+                            ):
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            dyn_entry: dict[str, Any] = {
+                                "kind": "auto_div8",
+                                "terms": resolved_terms,
+                                "const_px": p_total_const_px,
+                                "cursor_px": auto_cursor,
+                            }
+                            if prior_draw_terms:
+                                dyn_entry["prior_terms"] = prior_draw_terms
+                            if center_slack_px:
+                                dyn_entry["center_slack_px"] = center_slack_px
+                            _add_dyn_alloc(dyn_entry)
+                known_allocs = [(apos, apx, aresets) for apos, apx, aresets in reaching_allocs if isinstance(apx, int)]
+                if not known_allocs:
+                    continue
+                for apos, apx, aresets in known_allocs:
+                    if apx <= 0:
+                        return -1, []
+                    if centered_width_px is not None:
+                        rem = _remaining_centered_pixels(apx, 0, centered_width_px)
+                    elif has_explicit_x:
+                        if explicit_x is not None:
+                            rem = _remaining_text_pixels(apx, explicit_x)
+                        elif centered_spec is not None:
+                            c_base, c_w, c_str = centered_spec
+                            if not _centered_str_matches_drawn(c_str, draw_str_expr, enc_pos):
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            rem = _remaining_centered_pixels(apx, c_base, c_w)
+                        else:
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                    else:
+                        cursor_x = 0
+                        cursor_unknown = not aresets
+                        last_dom_reset_pos = apos if aresets else -1
+                        cursor_start = apos if aresets else 0
+                        for cpos, chkey, ckind, cval, _craw, cmust in text_cursor_events:
+                            if not (cursor_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
+                                continue
+                            if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                continue
+                            if aresets and _is_disjoint_if_else(apos, cpos):
+                                continue
+                            if not aresets and _is_disjoint_if_else(cpos, apos):
+                                continue
+                            if ckind == "set" and cval is not None:
+                                if cval < 0:
+                                    return -1, []
+                                if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
+                                    cursor_x = cval
+                                    cursor_unknown = False
+                                    last_dom_reset_pos = cpos
+                                else:
+                                    cursor_x = max(cursor_x, cval)
+                            elif ckind == "add" and cval is not None:
+                                if cval < 0:
+                                    return -1, []
+                                # Any positive Text_Skip / Text.x += inside a loop whose cumulative executions
+                                # are not reset within the same iteration is unproven (4927241408, 4935805047).
+                                in_unreset_loop = False
+                                if cval > 0:
+                                    for l_start, l_end in loop_intervals:
+                                        if l_start <= cpos <= l_end:
+                                            reset_in_same_iter = (
+                                                l_start <= last_dom_reset_pos <= cpos
+                                                and enc_pos <= l_end
+                                                and _event_dominates(last_dom_reset_pos, cpos)
+                                            )
+                                            if not reset_in_same_iter:
+                                                in_unreset_loop = True
+                                                break
+                                if in_unreset_loop:
+                                    cursor_unknown = True
+                                else:
+                                    cursor_x += cval
+                            else:
+                                # Non-literal Text_SetCursor/Text_SetParams/Text_Skip, direct dynamic Text.x
+                                # store, or prior cursor-advancing draw call leaves remaining capacity unproven
+                                # (4926215766/5865, 4935805047).
+                                cursor_unknown = True
+                        if cursor_unknown:
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        rem = _remaining_text_pixels(apx, cursor_x)
+                    if overall_worst is None or rem < overall_worst:
+                        overall_worst = rem
+            return overall_worst, dynamic_allocs
+
+        def _enclosing_call_pixel_cap(
+            enc_fn: str, enc_pos: int, enc_args: Sequence[str], enc_close: int | None = None
+        ) -> tuple[int | None, list[dict[str, Any]]]:
+            if enc_fn == "PutDrawText" and len(enc_args) >= 5:
+                x_expr = enc_args[3]
+                x_val = _parse_int_lit_simple(x_expr)
+                centered_spec = _parse_centered_pos_width(x_expr, enc_pos) if x_val is None else None
+                if x_val is not None and (x_val < 0 or x_val > _TEXT_CURSOR_MAX):
+                    return -1, []
+                if centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
+                    return -1, []
+                draw_s = enc_args[5] if len(enc_args) >= 6 else None
+
+                def _resolve_null_putdrawtext_cap() -> tuple[int | None, list[dict[str, Any]]]:
+                    tw = _parse_int_lit_simple(enc_args[4])
+                    if tw is None:
+                        auto_info = _eval_proven_tile_width(enc_args[4], enc_pos)
+                        if auto_info is None:
+                            # Fail closed on unresolved PutDrawText(NULL, ...) tile_width
+                            # instead of dropping to the 240px default (4934909934).
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                        return _resolve_handle_capacity(
+                            ("__null_putdrawtext__",),
+                            enc_pos,
+                            explicit_x_expr=x_expr,
+                            has_explicit_x=True,
+                            draw_str_expr=draw_s,
+                            synthetic_allocs=[(max(0, enc_pos - 1), auto_info)],
+                            enc_close=enc_close,
+                        )
+                    if tw <= 0 or tw > 255:
+                        return -1, []
+                    alloc_px = tw * 8
+                    if x_val is not None:
+                        return _remaining_text_pixels(alloc_px, x_val), []
+                    if centered_spec is not None:
+                        c_base, c_w, c_str = centered_spec
+                        if not _centered_str_matches_drawn(c_str, draw_s, enc_pos):
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        return _remaining_centered_pixels(alloc_px, c_base, c_w), []
+                    return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+
+                if _is_null_text_handle(enc_args[0]):
+                    return _resolve_null_putdrawtext_cap()
+                hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+                if not hkeys:
+                    return None, []
+                has_null_alias = any(_is_null_text_handle(k) for k in hkeys)
+                nonnull_keys = tuple(k for k in hkeys if not _is_null_text_handle(k))
+                if has_null_alias:
+                    n_cap, n_dyn = _resolve_null_putdrawtext_cap()
+                    if not nonnull_keys:
+                        return n_cap, n_dyn
+                    if n_cap is not None and (n_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or n_cap < 0):
+                        return n_cap, []
+                    h_cap, h_dyn = _resolve_handle_capacity(
+                        nonnull_keys,
+                        enc_pos,
+                        explicit_x_expr=x_expr,
+                        has_explicit_x=True,
+                        draw_str_expr=draw_s,
+                        enc_close=enc_close,
+                    )
+                    if h_cap is not None and (h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0):
+                        return h_cap, []
+                    combined_cap = (
+                        min(n_cap, h_cap)
+                        if (n_cap is not None and h_cap is not None)
+                        else (n_cap if n_cap is not None else h_cap)
+                    )
+                    combined_dyn = list(n_dyn)
+                    seen_c = {json.dumps(d, sort_keys=True) for d in combined_dyn}
+                    for d in h_dyn:
+                        sig = json.dumps(d, sort_keys=True)
+                        if sig not in seen_c:
+                            seen_c.add(sig)
+                            combined_dyn.append(d)
+                    return combined_cap, combined_dyn
+                return _resolve_handle_capacity(
+                    nonnull_keys,
+                    enc_pos,
+                    explicit_x_expr=x_expr,
+                    has_explicit_x=True,
+                    draw_str_expr=draw_s,
+                    enc_close=enc_close,
+                )
+            if enc_fn == "PutDrawTextCentered" and len(enc_args) >= 5:
+                # PutDrawTextCentered(text, x, y, str, tile_width) centers str in tile_width*8 px
+                # via `(width*8 - GetStringTextLen(str)) >> 1` (src/bmlib.c, 4927564117, 4934111963).
+                tw = _parse_int_lit_simple(enc_args[4])
+                if tw is None:
+                    return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                if tw <= 0 or tw > 255:
+                    return -1, []
+                centered_px = tw * 8
+                cursor_cap = 2 * _TEXT_CURSOR_MAX + 1 - centered_px
+                if cursor_cap < 0:
+                    return -1, []
+                eff_centered_cap = min(centered_px, cursor_cap)
+                hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+                if hkeys:
+                    h_cap, h_dyn = _resolve_handle_capacity(
+                        hkeys,
+                        enc_pos,
+                        explicit_x_expr="0",
+                        has_explicit_x=True,
+                        draw_str_expr=enc_args[3],
+                        centered_width_px=centered_px,
+                        enc_close=enc_close,
+                    )
+                    if any(d.get("kind") == "strlen" for d in h_dyn):
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                    if h_cap is not None:
+                        if h_cap == _STRLEN_SIZED_SENTINEL:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                        if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
+                            return h_cap, []
+                        return min(eff_centered_cap, h_cap), h_dyn
+                    if h_dyn:
+                        return eff_centered_cap, h_dyn
+                return eff_centered_cap, []
+            if enc_fn not in ("Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
+                return None, []
+            hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+            if not hkeys:
+                return None, []
+            if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
+                return _resolve_handle_capacity(
+                    hkeys,
+                    enc_pos,
+                    explicit_x_expr=enc_args[1],
+                    has_explicit_x=True,
+                    draw_str_expr=enc_args[3] if len(enc_args) >= 4 else None,
+                    enc_close=enc_close,
+                )
+            return _resolve_handle_capacity(
+                hkeys,
+                enc_pos,
+                explicit_x_expr=None,
+                has_explicit_x=False,
+                draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
+                enc_close=enc_close,
+            )
+
+        def _font_timeline_at(at_pos: int) -> dict[str, Any]:
+            """Build ordered active-font timeline reaching `at_pos` for interprocedural propagation (4930225571, 4937538235)."""
+            last_dom_pos = -1
+            last_dom_kind: str | None = None
+            for gpos, gkind in text_glyph_style_events:
+                if gpos < at_pos and _event_dominates(gpos, at_pos) and gpos > last_dom_pos:
+                    last_dom_pos = gpos
+                    last_dom_kind = gkind
+
+            base_inherits = last_dom_pos == -1
+            base_styles: list[str] = []
+            base_font_obj: list[str] | None = None
+            base_sprite_init: list[Any] | None = None
+            base_sprite_init_default: str | None = None
+            raw_steps: list[tuple[int, int, list[Any]]] = []
+
+            if last_dom_kind is not None and last_dom_kind.startswith("restore_default:"):
+                sw_pos = int(last_dom_kind.split(":", 1)[1])
+                if _event_dominates(sw_pos, last_dom_pos):
+                    # Preserve any helper calls executed while gDefaultFont was still active
+                    # prior to the dominating switch to a non-default font object.
+                    base_inherits = True
+                    for fpos, fnm in potential_font_helper_calls:
+                        if fnm == "<indirect>":
+                            continue
+                        if fpos < sw_pos and not _is_disjoint_if_else(fpos, sw_pos):
+                            raw_steps.append((fpos, 1, ["call", fnm, _event_dominates(fpos, sw_pos)]))
+                else:
+                    def_s = tu_font_styles.get("__default__", {"system"})
+                    base_styles = sorted(def_s) if def_s else ["system"]
+            elif last_dom_kind is not None and last_dom_kind.startswith("sprite_init_default:"):
+                _ps = last_dom_kind[len("sprite_init_default:") :]
+                if _ps.startswith("restore_default:"):
+                    sw_pos = int(_ps.split(":", 1)[1])
+                    if _event_dominates(sw_pos, last_dom_pos):
+                        base_sprite_init_default = "restore_entry"
+                    else:
+                        def_s = tu_font_styles.get("__default__", {"system"})
+                        base_sprite_init_default = (
+                            "talk"
+                            if def_s == {"talk"}
+                            else ("system" if def_s <= {"system"} else "both")
+                        )
+                else:
+                    base_sprite_init_default = _ps
+            elif last_dom_kind is not None and last_dom_kind.startswith("sprite_init:"):
+                _si_rest = last_dom_kind[len("sprite_init:") :]
+                _si_fk, _si_fb = _si_rest.rsplit(":", 1)
+                _si_loc = _intra_dominating_font_obj_style(_si_fk, last_dom_pos)
+                if _si_loc is not None:
+                    base_sprite_init = [_si_fk, _si_loc, True]
+                else:
+                    base_sprite_init = [_si_fk, _si_fb, False]
+            elif last_dom_kind is not None and last_dom_kind.startswith("font_obj:"):
+                _fo_rest = last_dom_kind[len("font_obj:") :]
+                _fo_fk, _fo_fb = _fo_rest.rsplit(":", 1)
+                _fo_loc = _intra_dominating_font_obj_style(_fo_fk, last_dom_pos)
+                if _fo_loc is not None:
+                    base_styles = ["system", "talk"] if _fo_loc == "both" else [_fo_loc]
+                else:
+                    base_font_obj = [_fo_fk, _fo_fb]
+            elif last_dom_kind == "both":
+                base_styles = ["system", "talk"]
+            elif last_dom_kind is not None:
+                base_styles = [last_dom_kind]
+
+            def _direct_step_for(gk_val: str, g_at: int) -> list[Any]:
+                if gk_val.startswith("sprite_init_default:"):
+                    _ps = gk_val[len("sprite_init_default:") :]
+                    return [
+                        "sprite_init_default",
+                        "restore_entry" if _ps.startswith("restore_default:") else _ps,
+                    ]
+                if gk_val.startswith("sprite_init:"):
+                    _rest = gk_val[len("sprite_init:") :]
+                    _fk_i, _fb_i = _rest.rsplit(":", 1)
+                    _loc_i = _intra_dominating_font_obj_style(_fk_i, g_at)
+                    if _loc_i is not None:
+                        return ["sprite_init", _fk_i, _loc_i, True]
+                    return ["sprite_init", _fk_i, _fb_i, False]
+                if gk_val.startswith("font_obj:"):
+                    _rest = gk_val[len("font_obj:") :]
+                    _fk_i, _fb_i = _rest.rsplit(":", 1)
+                    _loc_i = _intra_dominating_font_obj_style(_fk_i, g_at)
+                    if _loc_i is not None:
+                        return ["direct", _loc_i]
+                    return ["font_obj", _fk_i, _fb_i]
+                if gk_val.startswith("restore_default:"):
+                    return ["restore_entry"]
+                return ["direct", gk_val]
+
+            for gpos, gkind in text_glyph_style_events:
+                if last_dom_pos < gpos < at_pos and not _is_disjoint_if_else(gpos, at_pos):
+                    raw_steps.append((gpos, 0, _direct_step_for(gkind, gpos)))
+            for fpos, fnm in potential_font_helper_calls:
+                if fnm == "<indirect>":
+                    continue
+                if last_dom_pos < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
+                    raw_steps.append((fpos, 1, ["call", fnm, _event_dominates(fpos, at_pos)]))
+            # Loop-carried back-edge font changes after `at_pos` inside enclosing loops whose
+            # header is not dominated by a direct font setter before `at_pos`.
+            for ls, le in loop_intervals:
+                if ls <= at_pos <= le and last_dom_pos < ls:
+                    for gpos, gkind in text_glyph_style_events:
+                        if at_pos < gpos <= le:
+                            raw_steps.append((ls, -2, _direct_step_for(gkind, gpos)))
+                    for fpos, fnm in potential_font_helper_calls:
+                        if fnm == "<indirect>":
+                            continue
+                        if at_pos < fpos <= le:
+                            raw_steps.append((ls, -1, ["call", fnm, False]))
+            raw_steps.sort(key=lambda item: (item[0], item[1]))
+            steps: list[list[Any]] = []
+            for _, _, step in raw_steps:
+                if not steps or steps[-1] != step:
+                    steps.append(step)
+
+            tl: dict[str, Any] = {"base_inherits": base_inherits}
+            if base_styles:
+                tl["base_styles"] = base_styles
+            if base_font_obj is not None:
+                tl["base_font_obj"] = base_font_obj
+            if base_sprite_init is not None:
+                tl["base_sprite_init"] = base_sprite_init
+            if base_sprite_init_default is not None:
+                tl["base_sprite_init_default"] = base_sprite_init_default
+            if steps:
+                tl["steps"] = steps
+            return tl
+
+        # Record per-function multi-exit font timelines, per-font-object exit writes,
+        # and call edges for cross-unit Talk <-> System and ProcCmd propagation.
+        _outer_fn_scope = max(scopes, key=lambda s: s[1] - s[0]) if scopes else None
+        _fn_exit_pos = (
+            _outer_fn_scope[1] - 1
+            if _outer_fn_scope is not None and _outer_fn_scope[1] > _outer_fn_scope[0] + 1
+            else (default_scope[1] if default_scope[1] > 0 else len(masked_block))
+        )
+        _font_exit_positions: list[int] = [
+            rm.start()
+            for rm in re.finditer(r"\breturn\b", masked_block)
+            if not masked_block[masked_block.rfind("\n", 0, rm.start()) + 1 : rm.start()]
+            .lstrip()
+            .startswith(";;")
+        ]
+        if not any(_event_dominates(rp, _fn_exit_pos) for rp in _font_exit_positions):
+            _font_exit_positions.append(_fn_exit_pos)
+        _exit_timelines: list[dict[str, Any]] = []
+        for _ep in _font_exit_positions:
+            _etl = _font_timeline_at(_ep)
+            if _etl not in _exit_timelines:
+                _exit_timelines.append(_etl)
+
+        def _compute_font_obj_exits(
+            events_src: Sequence[tuple[int, str, str]],
+        ) -> dict[str, list[str]]:
+            out_ex: dict[str, list[str]] = {}
+            if not events_src:
+                return out_ex
+            for _fk_o in sorted({fk_o for _, fk_o, _ in events_src}):
+                _fobj_styles: set[str] = set()
+                for _ep in _font_exit_positions:
+                    _ld_p = -1
+                    _ld_k: str | None = None
+                    for _op, _ofk, _ok in events_src:
+                        if _ofk == _fk_o and _op < _ep and _event_dominates(_op, _ep) and _op > _ld_p:
+                            _ld_p = _op
+                            _ld_k = _ok
+                    if _ld_p == -1:
+                        _fobj_styles.add("<entry>")
+                    elif _ld_k == "both":
+                        _fobj_styles.update(("system", "talk"))
+                    elif _ld_k is not None:
+                        _fobj_styles.add(_ld_k)
+                    for _op, _ofk, _ok in events_src:
+                        if _ofk == _fk_o and _ld_p < _op < _ep and not _is_disjoint_if_else(_op, _ep):
+                            if _ok == "both":
+                                _fobj_styles.update(("system", "talk"))
+                            else:
+                                _fobj_styles.add(_ok)
+                if _fobj_styles:
+                    out_ex[_fk_o] = sorted(_fobj_styles)
+            return out_ex
+
+        _font_obj_exits = _compute_font_obj_exits(font_obj_style_events)
+        _font_obj_exits_localized = (
+            _compute_font_obj_exits(
+                sorted((*font_obj_style_events, *font_obj_style_events_localized))
+            )
+            if font_obj_style_events_localized
+            else {}
+        )
+        _fn_call_edges: list[dict[str, Any]] = []
+        for _fpos, _fnm in potential_font_helper_calls:
+            if _fnm == "<indirect>":
+                continue
+            _edge_rec = {
+                "callee": _fnm,
+                "timeline": _font_timeline_at(_fpos),
+            }
+            if _edge_rec not in _fn_call_edges:
+                _fn_call_edges.append(_edge_rec)
+        _fsum_rec: dict[str, Any] = {
+            "exit_timelines": _exit_timelines,
+            "call_edges": _fn_call_edges,
+        }
+        if _font_obj_exits:
+            _fsum_rec["font_obj_exits"] = _font_obj_exits
+        if _font_obj_exits_localized and _font_obj_exits_localized != _font_obj_exits:
+            _fsum_rec["font_obj_exits_localized"] = _font_obj_exits_localized
+        func_font_summaries[caller_fn] = _fsum_rec
+
+        # Observe actual compiled glyph-reset behavior of font initializers (InitSpriteTextFont
+        # and InitTextFont) directly from the selected definition so native-English builds
+        # preserve font->glyphs across InitSpriteTextFont while FE8_LOCALIZED_FONT_ENABLED
+        # resets to System (finding 4942330205).
+        if caller_fn in ("InitSpriteTextFont", "InitTextFont") and caller_fn not in local_def_fns:
+            _init_glyph_events: list[tuple[int, str]] = [
+                (gp, gk)
+                for gp, gk in text_glyph_style_events
+                if gk in ("system", "talk", "both")
+            ]
+            for _gm in re.finditer(r"->\s*glyphs\s*=(?!=)\s*([^;]+);", masked_block):
+                _gls = masked_block.rfind("\n", 0, _gm.start()) + 1
+                if masked_block[_gls : _gm.start()].lstrip().startswith((";;", "# ")):
+                    continue
+                _grhs = _gm.group(1)
+                if re.search(r"\b(?:TextGlyphs_System|gGlyphs_System|gFontGlyphs_System)\b", _grhs):
+                    _init_glyph_events.append((_gm.start(), "system"))
+                elif re.search(r"\b(?:TextGlyphs_Talk|gGlyphs_Talk|gFontGlyphs_Talk)\b", _grhs):
+                    _init_glyph_events.append((_gm.start(), "talk"))
+                else:
+                    _init_glyph_events.append((_gm.start(), "both"))
+            _init_glyph_events.sort(key=lambda item: item[0])
+            _init_other_helpers = [
+                fnm
+                for _fp, fnm in potential_font_helper_calls
+                if fnm != "GetLang"
+            ]
+            if _init_other_helpers:
+                font_initializer_behaviors[caller_fn] = "both"
+            elif not _init_glyph_events:
+                font_initializer_behaviors[caller_fn] = "preserve"
+            else:
+                _exit_outcomes: set[str] = set()
+                for _ep in _font_exit_positions:
+                    _ld_p = -1
+                    _ld_k: str | None = None
+                    for _gp, _gk in _init_glyph_events:
+                        if _gp < _ep and _event_dominates(_gp, _ep) and _gp > _ld_p:
+                            _ld_p = _gp
+                            _ld_k = _gk
+                    if _ld_p == -1:
+                        _exit_outcomes.add("<preserve>")
+                    elif _ld_k == "both":
+                        _exit_outcomes.update(("system", "talk"))
+                    elif _ld_k is not None:
+                        _exit_outcomes.add(_ld_k)
+                    for _gp, _gk in _init_glyph_events:
+                        if _ld_p < _gp < _ep and not _is_disjoint_if_else(_gp, _ep):
+                            if _gk == "both":
+                                _exit_outcomes.update(("system", "talk"))
+                            else:
+                                _exit_outcomes.add(_gk)
+                if _exit_outcomes == {"system"}:
+                    font_initializer_behaviors[caller_fn] = "system"
+                elif _exit_outcomes == {"talk"}:
+                    font_initializer_behaviors[caller_fn] = "talk"
+                elif _exit_outcomes == {"<preserve>"}:
+                    font_initializer_behaviors[caller_fn] = "preserve"
+                elif _exit_outcomes == {"<preserve>", "system"}:
+                    font_initializer_behaviors[caller_fn] = "conditional_system"
+                else:
+                    font_initializer_behaviors[caller_fn] = "both"
+
+        def _eval_finite_int_expr(
+            raw_expr: str,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            *,
+            use_pos: int | None = None,
+        ) -> list[int] | None:
+            op, l_casts, unres = _strip_tree_casts_checked(
+                raw_expr,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if unres:
+                return None
+            all_c = list(outer_casts) + l_casts
+            tern = _split_top_level_ternary(op)
+            if tern is not None:
+                lhs_vals = _eval_finite_int_expr(tern[0], all_c, use_pos=use_pos)
+                rhs_vals = _eval_finite_int_expr(tern[1], all_c, use_pos=use_pos)
+                if lhs_vals is None or rhs_vals is None:
+                    return None
+                return lhs_vals + [v for v in rhs_vals if v not in lhs_vals]
+            if _INT_LITERAL_RE.fullmatch(op):
+                return [_apply_c_int_casts(int(op, 0), all_c)]
+            if (
+                use_pos is not None
+                and re.fullmatch(r"[A-Za-z_]\w*", op)
+                and op in ident_decl_scopes
+            ):
+                vkey = _resolve_ident_key(use_pos, op)
+                if vkey is not None:
+                    r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(
+                        vkey, use_pos
+                    )
+                    if r_consts and not r_tbls and not r_mut and not r_unres and not r_taint:
+                        out_vals: list[int] = []
+                        for cv in r_consts:
+                            ev = _apply_c_int_casts(cv, all_c)
+                            if ev not in out_vals:
+                                out_vals.append(ev)
+                        return out_vals
+            return None
+
+        # Per-function CG proc lifecycle summary (src/cgtext.c:610-628, 4936580916):
+        # StartCgText retains the active gProcScr_CgTextMain's boxWidth/boxHeight when one
+        # is already running. Track every StartCgText/EventText_StartCgTextMsg geometry,
+        # synchronous EndCgText/Proc_End(Proc_Find(gProcScr_CgTextMain))/Proc_EndEach ends,
+        # and !CgTextExists() / Proc_Find(gProcScr_CgTextMain)==0 fresh-proc guards.
+        def _split_call_args_at(o_idx: int, c_idx: int) -> list[str]:
+            out_a: list[str] = []
+            for p_a in _split_top_level(block[o_idx + 1 : c_idx], ","):
+                if out_a and out_a[-1].rstrip().endswith(";"):
+                    out_a[-1] = p_a
+                else:
+                    out_a.append(p_a)
+            return out_a
+
+        def _strip_expr_casts_and_parens(expr_s: str) -> str:
+            cur_s = expr_s.strip()
+            while True:
+                prev_s = cur_s
+                if cur_s.startswith("(") and _matching_paren(cur_s, 0) == len(cur_s) - 1:
+                    cur_s = cur_s[1:-1].strip()
+                    continue
+                if cur_s.startswith("("):
+                    cp = _matching_paren(cur_s, 0)
+                    if cp is not None and cp + 1 < len(cur_s):
+                        rest_s = cur_s[cp + 1 :].strip()
+                        if rest_s and not re.match(r"^(?:&&|\|\||[+\-*/%|^!<>=?:,;)])", rest_s):
+                            cur_s = rest_s
+                            continue
+                if cur_s == prev_s:
+                    break
+            return cur_s
+
+        def _is_cg_proc_scr_expr(expr_s: str) -> bool:
+            c_s = _strip_expr_casts_and_parens(expr_s)
+            if c_s.startswith("&"):
+                c_s = _strip_expr_casts_and_parens(c_s[1:])
+            return c_s == "gProcScr_CgTextMain"
+
+        def _is_cg_exists_expr(expr_s: str, ref_pos: int) -> bool:
+            c_s = _strip_expr_casts_and_parens(expr_s)
+            m_ex = re.fullmatch(r"CgTextExists\s*\(\s*\)", c_s)
+            if m_ex is not None:
+                return not _is_callee_shadowed(ref_pos, "CgTextExists")
+            m_pf = re.match(r"^Proc_Find\s*\(", c_s)
+            if m_pf is not None:
+                pf_close = _matching_paren(c_s, m_pf.end() - 1)
+                if pf_close == len(c_s) - 1 and not _is_callee_shadowed(ref_pos, "Proc_Find"):
+                    return _is_cg_proc_scr_expr(c_s[m_pf.end() : pf_close])
+            return False
+
+        cg_start_events: list[tuple[int, dict[str, Any]]] = []
+        cg_start_by_pos: dict[int, dict[str, Any]] = {}
+        cg_start_spans: list[tuple[int, int, dict[str, Any]]] = []
+        for _cg_m, _cg_open, _cg_close in _iter_engine_call_matches(
+            _CG_START_CALL_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _cg_fn = _cg_m.group(1)
+            _cg_args = _split_call_args_at(_cg_open, _cg_close)
+            _cg_pos = _cg_m.start()
+            _cg_spec = _parse_cg_call_geometry(
+                _cg_fn, _cg_args, _eval_finite_int_expr, use_pos=_cg_pos
+            )
+            _cg_init_mask = 0
+            for _fi in (_cg_spec.get("init_flags") or ()):
+                _cg_init_mask |= 1 << int(_fi)
+            _cg_w, _cg_unres = _cg_viewport_from_spec_and_flags(
+                _cg_spec, _cg_init_mask, bg_off_x=0
+            )
+            _cg_h = _cg_spec.get("box_height")
+            _cg_auto = bool(_cg_spec.get("auto_size", False))
+            _cg_tid_idx = 4 if _cg_fn == "StartCgText" else 1
+            _cg_const_tid: int | None = None
+            if _cg_tid_idx < len(_cg_args):
+                _cg_tid_vals = _eval_finite_int_expr(_cg_args[_cg_tid_idx], use_pos=_cg_pos)
+                if _cg_tid_vals is not None and len(_cg_tid_vals) == 1:
+                    _cg_const_tid = int(_cg_tid_vals[0])
+            _cg_in_loop = any(ls <= _cg_pos <= le for ls, le in loop_intervals)
+            _cg_rec: dict[str, Any] = {
+                "width_px": _cg_w,
+                "box_height": _cg_h,
+                "auto_size": _cg_auto,
+                "unresolved": _cg_unres,
+                "spec": _cg_spec,
+                "site_pos": _cg_pos,
+                "const_tid": _cg_const_tid,
+                "in_loop": _cg_in_loop,
+            }
+            cg_start_events.append((_cg_pos, _cg_rec))
+            cg_start_by_pos[_cg_pos] = _cg_rec
+            cg_start_spans.append((_cg_pos, _cg_close, _cg_spec))
+
+        cg_end_positions: list[int] = []
+        cg_end_spans: list[tuple[int, int]] = []
+        for _ce_m, _ce_open, _ce_close in _iter_engine_call_matches(
+            _CG_END_CALL_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _ce_fn = _ce_m.group(1)
+            if _ce_fn == "EndCgText":
+                cg_end_positions.append(_ce_m.start())
+                cg_end_spans.append((_ce_m.start(), _ce_close))
+            elif _ce_fn == "Proc_EndEach":
+                _ce_args = _split_call_args_at(_ce_open, _ce_close)
+                if _ce_args and _is_cg_proc_scr_expr(_ce_args[0]):
+                    cg_end_positions.append(_ce_m.start())
+                    cg_end_spans.append((_ce_m.start(), _ce_close))
+            elif _ce_fn == "Proc_End":
+                _ce_args = _split_call_args_at(_ce_open, _ce_close)
+                if _ce_args and _is_cg_exists_expr(_ce_args[0], _ce_m.start()):
+                    cg_end_positions.append(_ce_m.start())
+                    cg_end_spans.append((_ce_m.start(), _ce_close))
+
+        # Fresh-proc guards proving Proc_Find(gProcScr_CgTextMain) == NULL, and
+        # active-proc guards proving Proc_Find(gProcScr_CgTextMain) != NULL (reuse-only):
+        cg_fresh_block_guards: list[tuple[int, int]] = []
+        cg_fresh_dom_guards: list[tuple[int, int]] = []
+        cg_active_block_guards: list[tuple[int, int]] = []
+        cg_active_dom_guards: list[tuple[int, int]] = []
+        if "CgTextExists" in masked_block or "gProcScr_CgTextMain" in masked_block:
+            _goto_target_counts: dict[str, int] = {}
+            for _gm_cnt in _LOOP_GOTO_RE.finditer(masked_block):
+                _gl = _gm_cnt.group(1)
+                _goto_target_counts[_gl] = _goto_target_counts.get(_gl, 0) + 1
+            for _if_m in re.finditer(r"\bif\s*\(", masked_block):
+                _if_pos = _if_m.start()
+                _if_open = _if_m.end() - 1
+                _if_close = _matching_paren(masked_block, _if_open)
+                if _if_close is None:
+                    continue
+                _cond_s = _strip_expr_casts_and_parens(block[_if_open + 1 : _if_close])
+                _cond_kind: str | None = None  # "zero" (not active) or "nonzero" (active)
+                _eq_m = re.fullmatch(r"(.+?)\s*(==|!=)\s*(0[bB]?)", _cond_s)
+                _eq_rev = re.fullmatch(r"(0[bB]?)\s*(==|!=)\s*(.+)", _cond_s)
+                if _eq_m is not None and _is_cg_exists_expr(_eq_m.group(1), _if_pos):
+                    _cond_kind = "zero" if _eq_m.group(2) == "==" else "nonzero"
+                elif _eq_rev is not None and _is_cg_exists_expr(_eq_rev.group(3), _if_pos):
+                    _cond_kind = "zero" if _eq_rev.group(2) == "==" else "nonzero"
+                elif _cond_s.startswith("!") and _is_cg_exists_expr(_cond_s[1:], _if_pos):
+                    _cond_kind = "zero"
+                elif _is_cg_exists_expr(_cond_s, _if_pos):
+                    _cond_kind = "nonzero"
+                if _cond_kind is None:
+                    continue
+                _body_p = _if_close + 1
+                while _body_p < len(masked_block) and masked_block[_body_p].isspace():
+                    _body_p += 1
+                if _body_p >= len(masked_block):
+                    continue
+                if masked_block[_body_p] == "{":
+                    _then_end = _matching_brace(masked_block, _body_p)
+                    if _then_end is None:
+                        continue
+                    _then_start = _body_p
+                    _after_then = _then_end + 1
+                else:
+                    _semi = masked_block.find(";", _body_p)
+                    if _semi == -1:
+                        continue
+                    _then_start = _body_p
+                    _then_end = _semi
+                    _after_then = _semi + 1
+                _then_txt = masked_block[_then_start : _then_end + 1]
+                _t_inner = _then_txt.strip()
+                if _t_inner.startswith("{") and _t_inner.endswith("}"):
+                    _t_inner = _t_inner[1:-1].strip()
+                # Check optional `else` branch immediately following `then`.
+                _else_start: int | None = None
+                _else_end: int | None = None
+                _el_m = _LEADING_ELSE_RE.match(masked_block[_after_then:])
+                if _el_m is not None:
+                    _ep = _after_then + _el_m.end()
+                    while _ep < len(masked_block) and masked_block[_ep].isspace():
+                        _ep += 1
+                    if _ep < len(masked_block):
+                        if masked_block[_ep] == "{":
+                            _ee = _matching_brace(masked_block, _ep)
+                            if _ee is not None:
+                                _else_start, _else_end = _ep, _ee
+                        else:
+                            _es = masked_block.find(";", _ep)
+                            if _es != -1:
+                                _else_start, _else_end = _ep, _es
+                if _cond_kind == "zero":
+                    cg_fresh_block_guards.append((_then_start, _then_end))
+                    if _else_start is not None and _else_end is not None:
+                        cg_active_block_guards.append((_else_start, _else_end))
+                    if re.fullmatch(r"return(?:\s+[^;{}]*)?;", _t_inner):
+                        cg_active_dom_guards.append((_if_pos, _after_then))
+                else:
+                    cg_active_block_guards.append((_then_start, _then_end))
+                    if _else_start is not None and _else_end is not None:
+                        cg_fresh_block_guards.append((_else_start, _else_end))
+                    # Early-exit guard: `if (CgTextExists() != 0) { return ...; }`
+                    if re.fullmatch(r"return(?:\s+[^;{}]*)?;", _t_inner):
+                        cg_fresh_dom_guards.append((_if_pos, _after_then))
+                    # Wait-loop exit: `if (CgTextExists() != 0) goto <back>; else goto <exit>; <exit>:;`
+                    if _else_start is not None and _else_end is not None:
+                        _g_back = re.fullmatch(r"goto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", _t_inner)
+                        _e_inner = masked_block[_else_start : _else_end + 1].strip()
+                        _g_exit = re.fullmatch(r"goto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", _e_inner)
+                        if (
+                            _g_back is not None
+                            and _g_exit is not None
+                            and _goto_target_counts.get(_g_exit.group(1), 0) == 1
+                        ):
+                            _exit_lbl = re.escape(_g_exit.group(1))
+                            _lbl_m = re.search(
+                                rf"{_exit_lbl}\s*:\s*;?",
+                                masked_block[_else_end + 1 :],
+                            )
+                            if _lbl_m is not None:
+                                _lbl_end = _else_end + 1 + _lbl_m.end()
+                                cg_fresh_dom_guards.append((_lbl_end, _lbl_end))
+
+        cg_proc_goto_positions: list[int] = [
+            _pg_m.start()
+            for _pg_m, _pg_o, _pg_c in _iter_engine_call_matches(
+                _CG_PROC_GOTO_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            )
+        ]
+
+        def _cg_end_kills_before_loop_back(ev_pos: int, lp: int, gp: int) -> bool:
+            """Return True when an unconditional CG end kills ev_pos before loop back-edge gp."""
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            body_close = next((sc_c for sc_o, sc_c in ev_sc if lp <= sc_o < ev_pos < sc_c <= gp), gp)
+            for e_pos in cg_end_positions:
+                if ev_pos < e_pos < body_close:
+                    if _event_dominates(e_pos, body_close) and not _DOM_BREAK_EXIT_RE.search(
+                        masked_block[ev_pos:e_pos]
+                    ):
+                        return True
+            return False
+
+        def _cg_context_at(
+            at_pos: int,
+            *,
+            self_site_pos: int | None = None,
+        ) -> dict[str, Any]:
+            last_dom_end = -1
+            for e_pos in cg_end_positions:
+                if e_pos < at_pos and _event_dominates(e_pos, at_pos):
+                    last_dom_end = max(last_dom_end, e_pos)
+            for g_start, g_end in cg_fresh_block_guards:
+                if g_start <= at_pos <= g_end:
+                    if not any(ls <= at_pos <= le and g_start < ls for ls, le in loop_intervals):
+                        last_dom_end = max(last_dom_end, g_start)
+            for dom_p, fresh_p in cg_fresh_dom_guards:
+                if fresh_p <= at_pos and (dom_p == at_pos or _event_dominates(dom_p, at_pos)):
+                    last_dom_end = max(last_dom_end, fresh_p)
+            inherits_entry = last_dom_end == -1
+            local_prev_geoms: list[dict[str, Any]] = []
+            seen_sp: set[int] = set()
+            for s_pos, s_rec in cg_start_events:
+                if last_dom_end < s_pos < at_pos and not _is_disjoint_if_else(s_pos, at_pos):
+                    if s_pos not in seen_sp:
+                        seen_sp.add(s_pos)
+                        local_prev_geoms.append(s_rec)
+            pre_callees: list[list[Any]] = []
+            dom_pre_callees: list[list[Any]] = []
+            seen_pc: set[tuple[int, str]] = set()
+            for c_pos, c_nm in cg_callee_calls:
+                if last_dom_end < c_pos < at_pos and not _is_disjoint_if_else(c_pos, at_pos):
+                    if (c_pos, c_nm) not in seen_pc:
+                        seen_pc.add((c_pos, c_nm))
+                        pre_callees.append([c_pos, c_nm])
+                        if _event_dominates(c_pos, at_pos):
+                            dom_pre_callees.append([c_pos, c_nm])
+            # Loop-carried CG starts and callees when no dominating CG end stands between
+            # loop header `ls` and `at_pos` (4936580916).
+            for ls, le in loop_intervals:
+                if not (ls <= at_pos <= le) or last_dom_end >= ls:
+                    continue
+                for s_pos, s_rec in cg_start_events:
+                    if ls <= s_pos <= le and not _cg_end_kills_before_loop_back(s_pos, ls, le):
+                        if s_pos not in seen_sp:
+                            seen_sp.add(s_pos)
+                            rec_copy = dict(s_rec)
+                            if self_site_pos is not None and s_pos == self_site_pos:
+                                rec_copy["loop_self"] = True
+                            local_prev_geoms.append(rec_copy)
+                for c_pos, c_nm in cg_callee_calls:
+                    if ls <= c_pos <= le and not _cg_end_kills_before_loop_back(c_pos, ls, le):
+                        if (c_pos, c_nm) not in seen_pc:
+                            seen_pc.add((c_pos, c_nm))
+                            pre_callees.append([c_pos, c_nm])
+            ctx_out: dict[str, Any] = {
+                "inherits_entry": inherits_entry,
+            }
+            if local_prev_geoms:
+                ctx_out["local_prev_geoms"] = local_prev_geoms
+            if pre_callees:
+                ctx_out["pre_callees"] = pre_callees
+            if dom_pre_callees:
+                ctx_out["dom_pre_callees"] = dom_pre_callees
+            if self_site_pos is not None:
+                ctx_out["site_pos"] = self_site_pos
+                ctx_out["in_loop"] = any(ls <= self_site_pos <= le for ls, le in loop_intervals)
+                # Proven active-proc guard (`if (CgTextExists())` / `if (!CgTextExists()) return;`)
+                # with no intervening CG end, callee, or same-function CG start before `self_site_pos`.
+                active_guard_pos = -1
+                for ag_start, ag_end in cg_active_block_guards:
+                    if ag_start <= self_site_pos <= ag_end:
+                        if not any(ls <= self_site_pos <= le and ag_start < ls for ls, le in loop_intervals):
+                            active_guard_pos = max(active_guard_pos, ag_start)
+                for ag_dom, ag_after in cg_active_dom_guards:
+                    if ag_after <= self_site_pos and (
+                        ag_dom == self_site_pos or _event_dominates(ag_dom, self_site_pos)
+                    ):
+                        active_guard_pos = max(active_guard_pos, ag_after)
+                if (
+                    active_guard_pos != -1
+                    and last_dom_end < active_guard_pos
+                    and not any(
+                        active_guard_pos < e_pos < self_site_pos
+                        and not _is_disjoint_if_else(e_pos, self_site_pos)
+                        for e_pos in cg_end_positions
+                    )
+                    and not any(
+                        active_guard_pos < c_pos < self_site_pos
+                        and c_nm != "BG_SetPosition"
+                        and not _is_disjoint_if_else(c_pos, self_site_pos)
+                        for c_pos, c_nm in cg_callee_calls
+                    )
+                ):
+                    ctx_out["reuse_only_guarded"] = True
+            return ctx_out
+
+        if (
+            cg_start_events
+            or cg_end_positions
+            or cg_fresh_block_guards
+            or cg_fresh_dom_guards
+            or cg_callee_calls
+            or cg_proc_goto_positions
+        ):
+            _cg_exit_pos = (
+                scopes[0][1] - 1
+                if scopes and scopes[0][1] > scopes[0][0] + 1
+                else _fn_exit_pos
+            )
+            _cg_exit_positions: list[int] = [
+                rm.start()
+                for rm in re.finditer(r"\breturn\b", masked_block)
+                if not masked_block[masked_block.rfind("\n", 0, rm.start()) + 1 : rm.start()]
+                .lstrip()
+                .startswith(";;")
+            ]
+            # Include fallthrough exit unless an unconditional top-level return precedes `}`.
+            if not any(_event_dominates(rp, _cg_exit_pos) for rp in _cg_exit_positions):
+                _cg_exit_positions.append(_cg_exit_pos)
+            _exit_ctxs = [_cg_context_at(ep) for ep in _cg_exit_positions]
+            _exit_local_starts: list[dict[str, Any]] = []
+            _seen_ex_sp: set[int] = set()
+            _exit_pre_callees: list[list[Any]] = []
+            _seen_ex_pc: set[tuple[int, str]] = set()
+            for _ec in _exit_ctxs:
+                for _eg in _ec.get("local_prev_geoms", ()):
+                    _esp = int(_eg.get("site_pos", -1))
+                    if _esp not in _seen_ex_sp:
+                        _seen_ex_sp.add(_esp)
+                        _exit_local_starts.append(_eg)
+                for _epc in _ec.get("pre_callees", ()):
+                    _epk = (int(_epc[0]), str(_epc[1]))
+                    if _epk not in _seen_ex_pc:
+                        _seen_ex_pc.add(_epk)
+                        _exit_pre_callees.append(_epc)
+            _cg_summary: dict[str, Any] = {
+                "exit_inherits_entry": any(_ec["inherits_entry"] for _ec in _exit_ctxs),
+            }
+            if _exit_local_starts:
+                _cg_summary["exit_local_starts"] = _exit_local_starts
+            if _exit_pre_callees:
+                _cg_summary["exit_pre_callees"] = _exit_pre_callees
+            if len(_exit_ctxs) == 1 and _exit_ctxs[0].get("dom_pre_callees"):
+                _cg_summary["exit_dom_pre_callees"] = _exit_ctxs[0]["dom_pre_callees"]
+            if _cg_exit_positions and all(
+                not _ec["inherits_entry"]
+                and any(
+                    e_pos < ep and _event_dominates(e_pos, ep)
+                    for e_pos in cg_end_positions
+                )
+                for ep, _ec in zip(_cg_exit_positions, _exit_ctxs)
+            ):
+                _cg_summary["has_dom_end_at_exit"] = True
+            if cg_proc_goto_positions:
+                _cg_summary["goto_contexts"] = [
+                    _cg_context_at(gp) for gp in cg_proc_goto_positions
+                ]
+            _cg_call_edges: list[dict[str, Any]] = []
+            for _c_pos, _c_nm in cg_callee_calls:
+                _ce_ctx = _cg_context_at(_c_pos)
+                _edge: dict[str, Any] = {
+                    "callee": _c_nm,
+                    "inherits_entry": _ce_ctx["inherits_entry"],
+                }
+                if _ce_ctx.get("local_prev_geoms"):
+                    _edge["local_prev_geoms"] = _ce_ctx["local_prev_geoms"]
+                if _ce_ctx.get("pre_callees"):
+                    _edge["pre_callees"] = _ce_ctx["pre_callees"]
+                if _ce_ctx.get("dom_pre_callees"):
+                    _edge["dom_pre_callees"] = _ce_ctx["dom_pre_callees"]
+                _cg_call_edges.append(_edge)
+            if _cg_call_edges:
+                _cg_summary["call_edges"] = _cg_call_edges
+            func_cg_summaries[caller_fn] = _cg_summary
+
+        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None, dict[str, Any] | None]] = []
+        for enc_call, s_open, s_close in _iter_engine_call_matches(
+            _ENCLOSING_GETSTRING_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            enc_fn = enc_call.group(1)
+            enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
+            enc_px, enc_dyn = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args, s_close)
+            base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
+            if base_role in ("single_line_system", "single_line_ascii"):
+                _ftl = _font_timeline_at(enc_call.start())
+                _fmeta: dict[str, Any] = {"font_timeline": _ftl}
+                if enc_dyn:
+                    _fmeta["dynamic_allocs"] = enc_dyn
+                for st_kind in _reaching_glyph_styles(enc_call.start()):
+                    if base_role == "single_line_ascii":
+                        eff_role = "single_line_ascii_talk" if st_kind == "talk" else "single_line_ascii_system"
+                    else:
+                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
+                    enclosing_getstring_spans.append((
+                        s_open, s_close, enc_fn, eff_role, enc_px, _fmeta,
+                    ))
+            else:
+                enclosing_getstring_spans.append((
+                    s_open, s_close, enc_fn, base_role, enc_px, None,
+                ))
 
         # Collect spans of direct active-cache transform consumers
         # (GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
@@ -7512,6 +16347,34 @@ def _parse_tree_original(
                         return True
             return False
 
+        # Pre-collect local pointers assigned from GetStringFromIndex(...) so a subsequent
+        # standalone GetStringFromIndex(...) overwrite propagates downstream renderer constraints
+        # from any still-live pointer aliasing the shared decode cache (4929607896).
+        _prior_cache_str_vars: list[tuple[int, str]] = []
+        for _pcm, _pc_open, _pc_close in _iter_engine_call_matches(
+            _GETSTRING_SINGLE_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _pc_sep = max(
+                masked_block.rfind(";", 0, _pcm.start()),
+                masked_block.rfind("{", 0, _pcm.start()),
+                masked_block.rfind("}", 0, _pcm.start()),
+            )
+            _pc_lhs = masked_block[_pc_sep + 1 : _pcm.start()]
+            _pc_am = re.search(r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$", _pc_lhs)
+            if _pc_am is None:
+                _pc_tm = re.match(
+                    r"^\s*(?:const\s+)?(?:char\s*\*\s*)?([A-Za-z_]\w*)\s*=(?!=)(.*)$",
+                    _pc_lhs,
+                    re.DOTALL,
+                )
+                if _pc_tm is not None and re.search(r"[?:]\s*(?:\([^)]*\)\s*)*$", _pc_tm.group(2)):
+                    _pc_am = _pc_tm
+            if _pc_am is not None and _pc_am.group(1) not in ("return", "case"):
+                _prior_cache_str_vars.append((_pcm.start(), _pc_am.group(1)))
+
         scope_by_close: dict[int, tuple[int, int]] = {sc[1]: sc for sc in scopes}
 
         def _extract_if_header_before(end_pos: int) -> tuple[int, str] | None:
@@ -7557,7 +16420,7 @@ def _parse_tree_original(
                 if hm is None:
                     return set()
                 hname = hm.group(1)
-                if hname not in nonnull_locale_helpers or _is_callee_shadowed(apos, hname):
+                if hname not in nonnull_locale_helpers or _is_var_callee_shadowed(apos, hname):
                     return set()
                 hlocs = set(nonnull_locale_helpers[hname])
                 common = hlocs if common is None else (common & hlocs)
@@ -8119,6 +16982,353 @@ def _parse_tree_original(
         #    so quoted string literals never match as calls and excluding member-qualified or
         #    lexically shadowed callbacks), binding each array operand, integer cast conversion,
         #    and sentinel guard to its exact lexical declaration.
+        # Collect all BoxDialogue action events in this function sorted by C execution
+        # order (closing paren / statement end), so argument sub-calls precede their
+        # enclosing call and `return Helper();` orders `Helper()` before `return`.
+        # Collect evaluated BoxDialogue & CG primitive/write payloads keyed by callee/write tag,
+        # then attach them directly onto GCC's compiler-emitted `-fdump-tree-cfg` edges.
+        _is_local_caller = caller_fn in local_def_fns
+        _box_events_by_tag: dict[str, list[tuple[int, int, int, str, Any]]] = {}
+        _cg_events_by_tag: dict[str, list[tuple[int, int, int, str, Any]]] = {}
+        if "SetDialogueBoxConfig" in masked_block:
+            for cfg_m, cfg_open, cfg_close in _iter_engine_call_matches(
+                _BOX_CONFIG_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                cfg_parts = _split_top_level(block[cfg_open + 1 : cfg_close], ",")
+                cfg_args: list[str] = []
+                for _cp in cfg_parts:
+                    if cfg_args and cfg_args[-1].rstrip().endswith(";"):
+                        cfg_args[-1] = _cp
+                    else:
+                        cfg_args.append(_cp)
+                raw_cfg_arg = cfg_args[0].strip() if cfg_args else ""
+                cfg_vals = (
+                    _eval_finite_int_expr(raw_cfg_arg, use_pos=cfg_m.start())
+                    if raw_cfg_arg
+                    else None
+                )
+                c_caps, c_unres = _box_caps_for_values(cfg_vals, raw_cfg_arg)
+                _box_events_by_tag.setdefault("SetDialogueBoxConfig", []).append((
+                    cfg_close,
+                    cfg_m.start(),
+                    0,
+                    "set",
+                    (c_caps, c_unres),
+                ))
+        for _dw_pos, _dw_end, _dw_caps, _dw_unres in _collect_direct_box_conf_writes(
+            caller_fn,
+            block,
+            masked_block,
+            _fn_body_open,
+            _eval_finite_int_expr,
+            is_local_fn=_is_local_caller,
+        ):
+            _box_events_by_tag.setdefault("direct_box_write", []).append((
+                _dw_end,
+                _dw_pos,
+                0,
+                "set",
+                (_dw_caps, _dw_unres),
+            ))
+        if (
+            "StartBoxDialogue" in masked_block
+            or "EventText_StartBoxDialogueMsg" in masked_block
+        ):
+            for st_m, st_open, st_close in _iter_engine_call_matches(
+                _BOX_START_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                st_fn = st_m.group(1)
+                if st_fn == "EventText_StartBoxDialogueMsg":
+                    st_parts = _split_top_level(block[st_open + 1 : st_close], ",")
+                    st_args: list[str] = []
+                    for _sp in st_parts:
+                        if st_args and st_args[-1].rstrip().endswith(";"):
+                            st_args[-1] = _sp
+                        else:
+                            st_args.append(_sp)
+                    if len(st_args) > 2:
+                        st_flags_expr = st_args[2].strip()
+                        st_flags_vals = _eval_finite_int_expr(
+                            st_flags_expr, use_pos=st_m.start()
+                        )
+                        st_caps, st_unres = _box_caps_for_values(
+                            st_flags_vals, st_flags_expr, allow_event_center_bit=True
+                        )
+                    else:
+                        st_caps, st_unres = _DEFAULT_BOX_PROFILE_LIST, None
+                else:
+                    st_caps, st_unres = _DEFAULT_BOX_PROFILE_LIST, None
+                _box_events_by_tag.setdefault(st_fn, []).append((
+                    st_close,
+                    st_m.start(),
+                    0,
+                    "box_start",
+                    (st_caps, st_unres),
+                ))
+        if "StartBoxDialogueDrawText" in masked_block:
+            for dr_m, _dr_open, dr_close in _iter_engine_call_matches(
+                re.compile(r"\b(StartBoxDialogueDrawText)\s*\("),
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _box_events_by_tag.setdefault("StartBoxDialogueDrawText", []).append((
+                    dr_close,
+                    dr_m.start(),
+                    0,
+                    "box_draw",
+                    None,
+                ))
+
+        # Collect CG flag & BG scroll offset action events alongside BoxDialogue events.
+        if (
+            "SetCgTextFlags" in masked_block
+            or "SetCgTextFlag" in masked_block
+            or "ClearCgTextFlag" in masked_block
+        ):
+            for _cf_m, _cf_open, _cf_close in _iter_engine_call_matches(
+                _CG_FLAGS_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _cf_fn = _cf_m.group(1)
+                _cf_args = _split_call_args_at(_cf_open, _cf_close)
+                _cf_raw = _cf_args[0].strip() if _cf_args else ""
+                _cf_vals = (
+                    _eval_finite_int_expr(_cf_raw, use_pos=_cf_m.start())
+                    if _cf_raw
+                    else None
+                )
+                if not _cf_vals:
+                    _cg_events_by_tag.setdefault(_cf_fn, []).append((
+                        _cf_close,
+                        _cf_m.start(),
+                        0,
+                        "cg_flags",
+                        ("unres", None, f"{_cf_fn}({_cf_raw or '<missing>'})"),
+                    ))
+                else:
+                    _cf_packed = sorted({_pack_cg_flags(int(v)) for v in _cf_vals})
+                    _cf_op = (
+                        "set"
+                        if _cf_fn == "SetCgTextFlags"
+                        else ("or" if _cf_fn == "SetCgTextFlag" else "clear")
+                    )
+                    if _cf_op in ("or", "clear") and _cf_packed == [0]:
+                        _cg_events_by_tag.setdefault(_cf_fn, []).append((
+                            _cf_close,
+                            _cf_m.start(),
+                            0,
+                            "noop",
+                            None,
+                        ))
+                    else:
+                        _cg_events_by_tag.setdefault(_cf_fn, []).append((
+                            _cf_close,
+                            _cf_m.start(),
+                            0,
+                            "cg_flags",
+                            (_cf_op, _cf_packed, None),
+                        ))
+        for _cw_pos, _cw_end, _cw_op, _cw_vals, _cw_unres in _collect_direct_cg_flags_writes(
+            caller_fn,
+            block,
+            masked_block,
+            _fn_body_open,
+            _eval_finite_int_expr,
+            is_local_fn=_is_local_caller,
+        ):
+            _cg_events_by_tag.setdefault("direct_cg_flags_write", []).append((
+                _cw_end,
+                _cw_pos,
+                0,
+                "cg_flags",
+                (_cw_op, _cw_vals, _cw_unres),
+            ))
+        if "BG_SetPosition" in masked_block:
+            for _bg_m, _bg_open, _bg_close in _iter_engine_call_matches(
+                _BG_SET_POS_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _bg_args = _split_call_args_at(_bg_open, _bg_close)
+                _bg_raw_id = _bg_args[0].strip() if len(_bg_args) > 0 else ""
+                _bg_raw_x = _bg_args[1].strip() if len(_bg_args) > 1 else ""
+                _bg_id_vals = (
+                    _eval_finite_int_expr(_bg_raw_id, use_pos=_bg_m.start())
+                    if _bg_raw_id
+                    else None
+                )
+                _bg_x_vals = (
+                    _eval_finite_int_expr(_bg_raw_x, use_pos=_bg_m.start())
+                    if _bg_raw_x
+                    else None
+                )
+                if not _bg_id_vals:
+                    _bgs_list = [0, 1, 2, 3]
+                    _def_bg = False
+                else:
+                    _raw_bg_set = {int(v) & 0xFFFF for v in _bg_id_vals}
+                    _bgs_list = sorted(b for b in _raw_bg_set if 0 <= b < 4)
+                    if not _bgs_list:
+                        _cg_events_by_tag.setdefault("BG_SetPosition", []).append((
+                            _bg_close,
+                            _bg_m.start(),
+                            0,
+                            "noop",
+                            None,
+                        ))
+                        continue
+                    _def_bg = len(_bgs_list) == 1 and len(_raw_bg_set) == 1
+                if not _bg_x_vals:
+                    _cg_events_by_tag.setdefault("BG_SetPosition", []).append((
+                        _bg_close,
+                        _bg_m.start(),
+                        0,
+                        "bg_pos",
+                        (_bgs_list, _def_bg, None, f"BG_SetPosition({_bg_raw_id}, {_bg_raw_x})"),
+                    ))
+                else:
+                    _cg_events_by_tag.setdefault("BG_SetPosition", []).append((
+                        _bg_close,
+                        _bg_m.start(),
+                        0,
+                        "bg_pos",
+                        (_bgs_list, _def_bg, sorted({int(v) & 0x1FF for v in _bg_x_vals}), None),
+                    ))
+        for (
+            _bw_pos,
+            _bw_end,
+            _bw_bgs,
+            _bw_def,
+            _bw_xs,
+            _bw_unres,
+        ) in _collect_direct_bgoffset_writes(
+            caller_fn,
+            block,
+            masked_block,
+            _fn_body_open,
+            _eval_finite_int_expr,
+            is_local_fn=_is_local_caller,
+        ):
+            _cg_events_by_tag.setdefault("direct_bg_pos_write", []).append((
+                _bw_end,
+                _bw_pos,
+                0,
+                "bg_pos",
+                (_bw_bgs, _bw_def, _bw_xs, _bw_unres),
+            ))
+        for _cs_pos, _cs_close, _cs_spec in cg_start_spans:
+            _cs_fn = str(_cs_spec.get("func_name") or "StartCgText")
+            _cs_init_f = _cs_spec.get("init_flags")
+            _cs_init_u = (
+                _cs_spec.get("unresolved")
+                if _cs_fn == "EventText_StartCgTextMsg" and not _cs_init_f
+                else None
+            )
+            _cg_events_by_tag.setdefault(_cs_fn, []).append((
+                _cs_close,
+                _cs_pos,
+                0,
+                "cg_start",
+                (_cs_init_f, _cs_init_u),
+            ))
+        for _ce_pos, _ce_close in cg_end_spans:
+            _cg_events_by_tag.setdefault("EndCgText", []).append((
+                _ce_close,
+                _ce_pos,
+                0,
+                "cg_end",
+                None,
+            ))
+
+        _box_cfg_nodes: list[list[Any]] = []
+        _box_cfg_edges: list[list[int]] = [[1]]
+        _box_site_node: dict[tuple[str, int], list[int]] = {}
+        _cg_cfg_nodes: list[list[Any]] = []
+        _cg_cfg_edges: list[list[int]] = [[1]]
+        _cg_site_node: dict[tuple[str, int], list[int]] = {}
+        if caller_fn != "<anon>":
+            per_fn_box_y_ctx[caller_fn] = (
+                block,
+                masked_block,
+                _eval_finite_int_expr,
+                _is_var_callee_shadowed,
+                _fn_body_open,
+            )
+        _gcc_fn_cfg = (gcc_cfg_by_fn or {}).get(caller_fn)
+        if (
+            _gcc_fn_cfg is None
+            and gcc_cfg_by_fn is not None
+            and elf_defined_functions is not None
+            and caller_fn in elf_defined_functions
+        ):
+            raise CompiledInputError(
+                f"{tu_logical_source}: missing compiler-emitted CFG for compiled function {caller_fn!r}"
+            )
+        if _gcc_fn_cfg is not None:
+            _box_cfg_nodes, _box_cfg_edges, _box_site_node = _build_cfg_from_gcc_dump(
+                _gcc_fn_cfg,
+                _box_events_by_tag,
+                mode="box",
+                caller_fn=caller_fn,
+                is_local_fn=_is_local_caller,
+                local_def_fns=local_def_fns,
+                tu_defined_functions=tu_defined_functions,
+                file_scope_vars=file_scope_vars,
+                resolved_static_arrs=_resolved_static_arrs,
+                resolved_local_fnptrs=_resolved_local_fnptrs,
+                ident_decl_scopes=ident_decl_scopes,
+            )
+            if caller_fn != "<anon>" and _box_cfg_nodes:
+                _sum_nodes, _sum_edges = _compact_box_cfg(
+                    _box_cfg_nodes,
+                    _box_cfg_edges,
+                    drop_kinds=frozenset(("box_draw",)),
+                )
+                if _sum_nodes:
+                    func_box_config_summaries[caller_fn] = {
+                        "nodes": _sum_nodes,
+                        "edges": _sum_edges,
+                    }
+            _cg_cfg_nodes, _cg_cfg_edges, _cg_site_node = _build_cfg_from_gcc_dump(
+                _gcc_fn_cfg,
+                _cg_events_by_tag,
+                mode="cg",
+                caller_fn=caller_fn,
+                is_local_fn=_is_local_caller,
+                local_def_fns=local_def_fns,
+                tu_defined_functions=tu_defined_functions,
+                file_scope_vars=file_scope_vars,
+                resolved_static_arrs=_resolved_static_arrs,
+                resolved_local_fnptrs=_resolved_local_fnptrs,
+                ident_decl_scopes=ident_decl_scopes,
+                site_kinds=frozenset(("cg_start",)),
+                tuple_payload_kinds=frozenset(("cg_flags", "bg_pos", "cg_start")),
+                unit_payload_kinds=frozenset(("cg_end",)),
+            )
+            if caller_fn != "<anon>" and (_cg_cfg_nodes or _cg_site_node):
+                _cg_sn_map = {
+                    str(_sp): list(_nids)
+                    for (_sk, _sp), _nids in _cg_site_node.items()
+                    if _sk == "cg_start"
+                }
+                _cg_st_entry: dict[str, Any] = {
+                    "nodes": _cg_cfg_nodes,
+                    "edges": _cg_cfg_edges,
+                }
+                if _cg_sn_map:
+                    _cg_st_entry["site_nodes"] = _cg_sn_map
+                func_cg_state_summaries[caller_fn] = _cg_st_entry
+
         for match, open_idx, close_idx in _iter_engine_call_matches(
             _CALL_NAME_RE,
             block,
@@ -8135,8 +17345,368 @@ def _parse_tree_original(
                 else:
                     raw_args.append(part)
 
+            cg_viewport_px: int | None = None
+            cg_viewport_unresolved: str | None = None
+            cg_auto_size: bool = False
+            cg_box_height: int | None = None
+            cg_call_context: dict[str, Any] | None = None
+            box_max_rows: int | None = None
+            box_config_unresolved: str | None = None
+            box_config_timeline: dict[str, Any] | None = None
+            box_initial_page_rows: list[int] | None = None
+            box_draw_y_param: list[Any] | None = None
+            helpbox_items: list[int] | None = None
+            helpbox_item_unresolved: str | None = None
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
+            if func_name in ("StartCgText", "EventText_StartCgTextMsg"):
+                _cg_spec_call = _parse_cg_call_geometry(
+                    func_name, raw_args, _eval_finite_int_expr, use_pos=call_pos
+                )
+                cg_auto_size = bool(_cg_spec_call.get("auto_size", False))
+                cg_box_height = _cg_spec_call.get("box_height")
+                cg_call_context = _cg_context_at(call_pos, self_site_pos=call_pos)
+                cg_call_context["spec"] = _cg_spec_call
+                _cg_site_nids = _cg_site_node.get(("cg_start", call_pos))
+                if _cg_site_nids:
+                    cg_call_context["site_nodes"] = list(_cg_site_nids)
+                # Intra-procedural fallback viewport computed from local CG flags CFG.
+                _cg_init_m = 0
+                for _fi in (_cg_spec_call.get("init_flags") or ()):
+                    _cg_init_m |= 1 << int(_fi)
+                if _cg_spec_call.get("unresolved") is not None:
+                    cg_viewport_px, cg_viewport_unresolved = None, str(_cg_spec_call["unresolved"])
+                else:
+                    _loc_f_mask = _cg_init_m
+                    _loc_f_unres: str | None = None
+                    if _cg_site_nids and _cg_cfg_nodes:
+                        _comb_f_m = 0
+                        for _sn in _cg_site_nids:
+                            _r_f, _v_f, _u_f, _bv_f, _bu_f = _eval_cg_flags_cfg(
+                                None,
+                                _cg_cfg_nodes,
+                                _cg_cfg_edges,
+                                seed_node=_sn,
+                                seed_vec=(_cg_init_m,) + (0,) * 15,
+                                target_node=len(_cg_cfg_nodes) + 1,
+                                block_on_cg_boundary=True,
+                            )
+                            if _r_f:
+                                _comb_f_m |= _v_f[0]
+                                if _loc_f_unres is None and _u_f is not None:
+                                    _loc_f_unres = _u_f
+                            if _bv_f[0]:
+                                _comb_f_m |= _bv_f[0]
+                                if _loc_f_unres is None and _bu_f is not None:
+                                    _loc_f_unres = _bu_f
+                        if _comb_f_m:
+                            _loc_f_mask = _comb_f_m
+                    if _loc_f_unres is not None:
+                        cg_viewport_px, cg_viewport_unresolved = None, _loc_f_unres
+                    else:
+                        cg_viewport_px, cg_viewport_unresolved = _cg_viewport_from_spec_and_flags(
+                            _cg_spec_call, _loc_f_mask, bg_off_x=0
+                        )
+            elif func_name in (
+                "StartBoxDialogue",
+                "StartBoxDialogueExt",
+                "EventText_StartBoxDialogueMsg",
+                "StartBoxDialogueDrawText",
+            ):
+                if func_name == "EventText_StartBoxDialogueMsg" and len(raw_args) > 2:
+                    _b_flags_expr = raw_args[2].strip()
+                    _b_flags_vals = _eval_finite_int_expr(_b_flags_expr, use_pos=call_pos)
+                    _b_init_caps, _b_init_unres = _box_caps_for_values(
+                        _b_flags_vals, _b_flags_expr, allow_event_center_bit=True
+                    )
+                else:
+                    _b_init_caps, _b_init_unres = _DEFAULT_BOX_PROFILE_LIST, None
+                _b_mode = "before" if func_name == "StartBoxDialogueDrawText" else "after"
+                _b_site_kind = "box_draw" if _b_mode == "before" else "box_start"
+                _b_site_nids = _box_site_node.get((_b_site_kind, call_pos))
+                box_max_rows, box_config_unresolved = _eval_direct_box_cfg(
+                    _b_init_caps,
+                    _b_init_unres,
+                    _box_cfg_nodes,
+                    _box_cfg_edges,
+                    mode=_b_mode,
+                    site_node=_b_site_nids,
+                )
+                box_config_timeline = {
+                    "mode": _b_mode,
+                    "site_node": _b_site_nids[0] if _b_site_nids else None,
+                    "site_nodes": list(_b_site_nids) if _b_site_nids else [],
+                    "init_caps": _b_init_caps,
+                    "init_unresolved": _b_init_unres,
+                    "nodes": _box_cfg_nodes,
+                    "edges": _box_cfg_edges,
+                }
+                if func_name == "StartBoxDialogueDrawText":
+                    _draw_arg_spans = _cfg_split_call_arg_spans(
+                        masked_block, open_idx + 1, close_idx
+                    )
+                    if len(_draw_arg_spans) >= 3:
+                        _ys, _ye = _draw_arg_spans[2]
+                        _y_comma_parts = _cfg_find_top_level_comma_splits(
+                            masked_block, _ys, _ye
+                        )
+                        if _y_comma_parts:
+                            _ys, _ye = _y_comma_parts[-1]
+                        _raw_y_arg = block[_ys:_ye].rstrip("; \t\r\n").strip()
+                        _y_vals = (
+                            _eval_finite_int_expr(_raw_y_arg, use_pos=call_pos)
+                            if _raw_y_arg
+                            else None
+                        )
+                        if _y_vals:
+                            box_initial_page_rows = sorted(
+                                {_box_draw_initial_rows_for_y(v) for v in _y_vals}
+                            )
+                        elif _raw_y_arg and func_param_lists and caller_fn in func_param_lists:
+                            _y_ident, _y_casts, _y_unres = _strip_tree_casts_checked(
+                                _raw_y_arg,
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            _fn_plist = func_param_lists[caller_fn]
+                            if (
+                                not _y_unres
+                                and _y_ident in _fn_plist
+                                and not re.search(
+                                    rf"(?<![.\w>])\b{re.escape(_y_ident)}\b\s*(?:\+\+|--|[+\-*/%&|^<>]*=(?!=))",
+                                    masked_block[max(0, _fn_body_open) : call_pos],
+                                )
+                                and not re.search(
+                                    rf"(?:\+\+|--|&)\s*\b{re.escape(_y_ident)}\b",
+                                    masked_block[max(0, _fn_body_open) : call_pos],
+                                )
+                            ):
+                                box_draw_y_param = [
+                                    _fn_plist.index(_y_ident),
+                                    [[int(c[0]), bool(c[1])] for c in _y_casts],
+                                ]
+            elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
+                item_vals = _eval_finite_int_expr(raw_args[0])
+                if item_vals:
+                    helpbox_items = [v & 0xFFFF for v in item_vals]
+                else:
+                    helpbox_item_unresolved = raw_args[0].strip()
+            enclosing_renderers: list[list[Any]] = []
+            if func_name in (
+                "GetStringFromIndex",
+                "GetStringFromIndexInBuffer",
+                "GetStringFromIndexInBufferWithLimit",
+            ):
+                best_span: int | None = None
+                direct_encs: list[tuple[str, str, int | None, dict[str, Any] | None]] = []
+                for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
+                    if s_open < call_pos < s_close:
+                        span_len = s_close - s_open
+                        if best_span is None or span_len < best_span:
+                            best_span = span_len
+                            direct_encs = [(e_fn, e_role, e_px, e_fmeta)]
+                        elif span_len == best_span:
+                            direct_encs.append((e_fn, e_role, e_px, e_fmeta))
+                for de_fn, de_role, de_px, de_fmeta in direct_encs:
+                    entry_enc: list[Any] = [de_fn, de_role]
+                    if de_px is not None or de_fmeta is not None:
+                        entry_enc.append(de_px)
+                    if de_fmeta is not None:
+                        entry_enc.append(de_fmeta)
+                    if entry_enc not in enclosing_renderers:
+                        enclosing_renderers.append(entry_enc)
+
+                # Collect pointer/buffer variables populated by this decoder call:
+                #   1. Assigned return pointer (`str = GetStringFromIndex*(...)` or ternary
+                #      `str = flag ? GetStringFromIndex(1) : GetStringFromIndex(2)`, 4929607825)
+                #   2. Destination buffer argument (`GetStringFromIndexInBuffer*(id, buf[, lim])`, 4927241497)
+                #   3. Any live pointer previously assigned from GetStringFromIndex whose shared
+                #      decode buffer this GetStringFromIndex overwrites (4929607896).
+                propagated_str_vars: list[str] = []
+                stmt_sep = max(
+                    masked_block.rfind(";", 0, call_pos),
+                    masked_block.rfind("{", 0, call_pos),
+                    masked_block.rfind("}", 0, call_pos),
+                )
+                lhs_text = masked_block[stmt_sep + 1 : call_pos]
+                assign_m = re.search(
+                    r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$",
+                    lhs_text,
+                )
+                if assign_m is None:
+                    # Also handle ternary assignment arms: `s = flag ? GetStringFromIndex(1) : GetStringFromIndex(2);`
+                    tern_lhs_m = re.match(
+                        r"^\s*(?:const\s+)?(?:char\s*\*\s*)?([A-Za-z_]\w*)\s*=(?!=)(.*)$",
+                        lhs_text,
+                        re.DOTALL,
+                    )
+                    if tern_lhs_m is not None and re.search(r"[?:]\s*(?:\([^)]*\)\s*)*$", tern_lhs_m.group(2)):
+                        assign_m = tern_lhs_m
+                if assign_m is not None:
+                    assigned_var = assign_m.group(1)
+                    if assigned_var not in ("return", "case"):
+                        propagated_str_vars.append(assigned_var)
+                if func_name == "GetStringFromIndex":
+                    # Any live local pointer previously assigned from GetStringFromIndex (or
+                    # copied from one before this call) shares the same decode buffer; overwriting
+                    # the cache means subsequent draws of that pointer display THIS call's message (4929607896).
+                    _cache_alias_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+                    _live_cache_vars: list[tuple[int, str]] = []
+                    for _pc_pos, _pc_var in _prior_cache_str_vars:
+                        if _pc_pos >= call_pos:
+                            continue
+                        if _is_disjoint_if_else(_pc_pos, call_pos):
+                            continue
+                        _pc_re = re.compile(rf"(?<![.\w>])\b{re.escape(_pc_var)}\b\s*=(?!=)")
+                        _pc_killed = any(
+                            _event_dominates(_pc_rm.start(), call_pos)
+                            for _pc_rm in _pc_re.finditer(masked_block, _pc_pos + 1, call_pos)
+                        )
+                        if not _pc_killed:
+                            _live_cache_vars.append((_pc_pos, _pc_var))
+                            if _pc_var not in propagated_str_vars:
+                                propagated_str_vars.append(_pc_var)
+                    _idx_lcv = 0
+                    while _idx_lcv < len(_live_cache_vars):
+                        _lv_pos, _lv_var = _live_cache_vars[_idx_lcv]
+                        _idx_lcv += 1
+                        _lv_use_re = re.compile(rf"(?<![.\w>])\b{re.escape(_lv_var)}\b(?!\s*(?:\.|->|\())")
+                        for _am_c in _cache_alias_re.finditer(masked_block, _lv_pos + 1, call_pos):
+                            _al_lhs = _am_c.group(1)
+                            if _al_lhs in _C_KEYWORDS or _al_lhs in propagated_str_vars:
+                                continue
+                            if _is_disjoint_if_else(_lv_pos, _am_c.start()) or _is_disjoint_if_else(_am_c.start(), call_pos):
+                                continue
+                            if _lv_use_re.search(_am_c.group(2)):
+                                _al_re = re.compile(rf"(?<![.\w>])\b{re.escape(_al_lhs)}\b\s*=(?!=)")
+                                if not any(
+                                    _event_dominates(_arm.start(), call_pos)
+                                    for _arm in _al_re.finditer(masked_block, _am_c.end(), call_pos)
+                                ):
+                                    propagated_str_vars.append(_al_lhs)
+                                    _live_cache_vars.append((_am_c.start(), _al_lhs))
+                if func_name in ("GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit") and len(raw_args) >= 2:
+                    buf_clean, _, _ = _strip_tree_casts_checked(
+                        raw_args[1].strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_buf_addr = re.fullmatch(r"&\s*([A-Za-z_]\w*)\s*(?:\[\s*0\s*\])?", buf_clean)
+                    if m_buf_addr:
+                        buf_var = m_buf_addr.group(1)
+                    elif re.fullmatch(r"[A-Za-z_]\w*", buf_clean):
+                        buf_var = buf_clean
+                    else:
+                        buf_var = None
+                    if buf_var and buf_var not in _C_KEYWORDS and buf_var not in propagated_str_vars:
+                        propagated_str_vars.append(buf_var)
+
+                call_scope_set = set(call_enclosing)
+                assign_inner = call_enclosing[0] if call_enclosing else default_scope
+                # Transitive forward propagation of string pointer aliases (`q = s;`, `r = flag ? q : other;`)
+                # so copied message pointers retain every renderer/width constraint (4929330385).
+                str_worklist: list[tuple[str, int, set[tuple[int, int]], tuple[int, int]]] = [
+                    (v, close_idx + 1, call_scope_set, assign_inner) for v in propagated_str_vars
+                ]
+                seen_str_states: set[tuple[str, int]] = set()
+                while str_worklist:
+                    tracked_var, start_pos, cur_scope_set, cur_inner = str_worklist.pop(0)
+                    state_k = (tracked_var, start_pos)
+                    if state_k in seen_str_states:
+                        continue
+                    seen_str_states.add(state_k)
+                    use_limit = len(masked_block)
+                    reassign_re = re.compile(
+                        rf"(?<![.\w>])\b{re.escape(tracked_var)}\b\s*=(?!=)"
+                    )
+                    for rm in reassign_re.finditer(masked_block, start_pos):
+                        rm_abs = rm.start()
+                        rm_scope = _innermost_scope(rm_abs)
+                        if rm_scope not in cur_scope_set:
+                            # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
+                            # does not kill this reaching definition at the post-branch join.
+                            continue
+                        rm_sep = max(
+                            masked_block.rfind(";", 0, rm_abs),
+                            masked_block.rfind("{", 0, rm_abs),
+                            masked_block.rfind("}", 0, rm_abs),
+                        )
+                        if re.match(r"^\s*else\b", masked_block[rm_sep + 1 : rm_abs]):
+                            continue
+                        use_limit = rm_abs
+                        break
+                    var_use_re = re.compile(
+                        rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
+                    )
+                    line_split_re = re.compile(
+                        rf"\b{re.escape(tracked_var)}\s*=\s*(?:\([^)]*\)\s*)*(GetStringLineEnd)\s*\([^;]*\b{re.escape(tracked_var)}\b"
+                    )
+                    for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
+                        if start_pos - 1 < s_open < use_limit:
+                            use_scope = _innermost_scope(s_open)
+                            # Reachable if in the same/inner block OR in an enclosing scope
+                            # after our branch joins (never inside a disjoint sibling branch).
+                            if (
+                                use_scope in cur_scope_set
+                                or (cur_inner[0] <= s_open <= cur_inner[1])
+                            ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
+                                eff_e_role = e_role
+                                if e_role in ("single_line_system", "single_line_talk") and any(
+                                    ls <= s_open
+                                    and s_close < le
+                                    and any(
+                                        not _is_member_qualified_callee(masked_block, m_ls.start(1))
+                                        and not _is_callee_shadowed(m_ls.start(1), "GetStringLineEnd")
+                                        for m_ls in line_split_re.finditer(masked_block, s_close, le)
+                                    )
+                                    for ls, le in loop_intervals
+                                ):
+                                    eff_e_role = (
+                                        "multiline_talk"
+                                        if e_role == "single_line_talk"
+                                        else "multiline_system"
+                                    )
+                                pair: list[Any] = [e_fn, eff_e_role]
+                                if e_px is not None or e_fmeta is not None:
+                                    pair.append(e_px)
+                                if e_fmeta is not None:
+                                    pair.append(e_fmeta)
+                                if pair not in enclosing_renderers:
+                                    enclosing_renderers.append(pair)
+                                # If any helper call runs between this GetStringFromIndex and this draw
+                                # of its shared-buffer pointer, record it so transitive decoders inside
+                                # that helper receive this draw's renderer/width constraints (4930225521).
+                                if func_name == "GetStringFromIndex":
+                                    for h_pos, h_name in potential_font_helper_calls:
+                                        if h_name == "<indirect>":
+                                            continue
+                                        if call_pos < h_pos < s_open and not _is_disjoint_if_else(h_pos, s_open):
+                                            cache_overwrite_helper_calls.append({
+                                                "caller": caller_fn,
+                                                "callee": h_name,
+                                                "enclosing_renderers": [pair],
+                                            })
+                    # Enqueue downstream local copies `alias_var = ...tracked_var...;` within (start_pos, use_limit).
+                    copy_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+                    for cm in copy_re.finditer(masked_block, start_pos, use_limit):
+                        c_lhs = cm.group(1)
+                        if c_lhs in _C_KEYWORDS or c_lhs == tracked_var:
+                            continue
+                        c_pos = cm.start(1)
+                        c_scope = _innermost_scope(c_pos)
+                        if not (
+                            c_scope in cur_scope_set
+                            or (cur_inner[0] <= c_pos <= cur_inner[1])
+                        ):
+                            continue
+                        c_rhs = cm.group(2)
+                        if var_use_re.search(c_rhs):
+                            c_enc = _enclosing_scopes(scopes, c_pos)
+                            c_inner = c_enc[0] if c_enc else default_scope
+                            str_worklist.append((c_lhs, cm.end(), set(c_enc), c_inner))
+            enclosing_fn = enclosing_renderers[0][0] if enclosing_renderers else None
+            enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
+            in_subtitle_help = any(r[1] == "subtitle" for r in enclosing_renderers)
             call_reaches_string_transform = False
             call_reaches_unconditional_special = False
             call_reaches_tact_transform = False
@@ -8218,6 +17788,28 @@ def _parse_tree_original(
                     entry["dest_buffer_excluded_locales"] = list(call_dest_buffer_excluded_locales)
                 if call_dest_buffer_unresolved is not None:
                     entry["dest_buffer_unresolved"] = call_dest_buffer_unresolved
+                if cg_call_context is not None:
+                    entry["cg_context"] = cg_call_context
+                    if cg_viewport_px is not None and "viewport_px" not in entry:
+                        entry["viewport_px"] = cg_viewport_px
+                    if cg_viewport_unresolved is not None and "viewport_unresolved" not in entry:
+                        entry["viewport_unresolved"] = cg_viewport_unresolved
+                    if cg_auto_size and "cg_auto_size" not in entry:
+                        entry["cg_auto_size"] = True
+                    if cg_box_height is not None and "cg_box_height" not in entry:
+                        entry["cg_box_height"] = cg_box_height
+                if box_max_rows is not None and "box_max_rows" not in entry:
+                    entry["box_max_rows"] = box_max_rows
+                if box_config_unresolved is not None and "box_config_unresolved" not in entry:
+                    entry["box_config_unresolved"] = box_config_unresolved
+                if box_config_timeline is not None and "box_config_timeline" not in entry:
+                    entry["box_config_timeline"] = box_config_timeline
+                    entry.setdefault("caller", caller_fn)
+                if box_initial_page_rows is not None and "box_initial_page_rows" not in entry:
+                    entry["box_initial_page_rows"] = list(box_initial_page_rows)
+                if box_draw_y_param is not None and "box_draw_y_param" not in entry:
+                    entry["box_draw_y_param"] = box_draw_y_param
+                    entry.setdefault("caller", caller_fn)
 
             def _inspect_operand(
                 arg_index: int,
@@ -8280,13 +17872,37 @@ def _parse_tree_original(
                         return
                     val = _apply_c_int_casts(int(operand, 0), all_casts)
                     if is_shop:
-                        shop_calls.append({"function": func_name, "base_value": val})
+                        _sc_e: dict[str, Any] = {"function": func_name, "base_value": val}
+                        if caller_fn:
+                            _sc_e["caller"] = caller_fn
+                        shop_calls.append(_sc_e)
                     else:
-                        dc_entry: dict[str, Any] = {
+                        call_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
                         }
-                        _apply_call_transform_flags(dc_entry)
-                        direct_calls.append(dc_entry)
+                        if caller_fn:
+                            call_entry["caller"] = caller_fn
+                        if in_subtitle_help:
+                            call_entry["is_subtitle"] = True
+                        if enclosing_renderers:
+                            call_entry["enclosing_renderers"] = enclosing_renderers
+                            call_entry["enclosing_renderer"] = enclosing_renderer
+                            call_entry["enclosing_function"] = enclosing_fn
+                        if cg_viewport_px is not None:
+                            call_entry["viewport_px"] = cg_viewport_px
+                        if cg_viewport_unresolved is not None:
+                            call_entry["viewport_unresolved"] = cg_viewport_unresolved
+                        if cg_auto_size:
+                            call_entry["cg_auto_size"] = True
+                        if cg_box_height is not None:
+                            call_entry["cg_box_height"] = cg_box_height
+                        if helpbox_items is not None:
+                            call_entry["helpbox_items"] = helpbox_items
+                            call_entry["helpbox_item"] = helpbox_items[0]
+                        if helpbox_item_unresolved is not None:
+                            call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
+                        _apply_call_transform_flags(call_entry)
+                        direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
                     operand,
@@ -8344,6 +17960,12 @@ def _parse_tree_original(
                             "is_shop": is_shop,
                             "offset_delta": offset_delta,
                         }
+                        if in_subtitle_help:
+                            ref_entry["is_subtitle"] = True
+                        if enclosing_renderers:
+                            ref_entry["enclosing_renderers"] = enclosing_renderers
+                            ref_entry["enclosing_renderer"] = enclosing_renderer
+                            ref_entry["enclosing_function"] = enclosing_fn
                         if p_spec is not None and not is_direct:
                             ref_entry["ptr_elem_spec"] = [p_spec[0], p_spec[1]]
                         if base_casts:
@@ -8352,9 +17974,67 @@ def _parse_tree_original(
                             ref_entry["casts"] = eff_outer_casts
                         if sentinels:
                             ref_entry["guarded_sentinels"] = sentinels
+                        if cg_viewport_px is not None:
+                            ref_entry["viewport_px"] = cg_viewport_px
+                        if cg_viewport_unresolved is not None:
+                            ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                        if cg_auto_size:
+                            ref_entry["cg_auto_size"] = True
+                        if cg_box_height is not None:
+                            ref_entry["cg_box_height"] = cg_box_height
+                        if helpbox_items is not None:
+                            ref_entry["helpbox_items"] = helpbox_items
+                            ref_entry["helpbox_item"] = helpbox_items[0]
+                        if helpbox_item_unresolved is not None:
+                            ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
                         _apply_call_transform_flags(ref_entry)
                         array_call_refs.append(ref_entry)
                 else:
+                    # Capture direct getter-function calls passed to message consumers
+                    # (e.g. ParsePrepMenuDescTexts(Prep_GetActiveMenuItemTextId()),
+                    # StartHelpBoxExt_Unk(..., SaveCompatMenu_GetDiagnosticMsgId(...)),
+                    # PutSioText(SioMenu_GetItemHelpText(...), ...)).
+                    callee_m = re.match(r"^([A-Za-z_]\w*)\s*\(", operand)
+                    if callee_m is not None:
+                        callee_name = callee_m.group(1)
+                        c_open = callee_m.end() - 1
+                        c_close = _matching_paren(operand, c_open)
+                        if (
+                            callee_name not in _C_CALL_KEYWORDS
+                            and c_close == len(operand) - 1
+                            and not any_unresolved_cast
+                        ):
+                            gref: dict[str, Any] = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "callee": callee_name,
+                                "is_shop": is_shop,
+                            }
+                            if all_casts:
+                                gref["casts"] = all_casts
+                            if in_subtitle_help:
+                                gref["is_subtitle"] = True
+                            if enclosing_renderers:
+                                gref["enclosing_renderers"] = enclosing_renderers
+                                gref["enclosing_renderer"] = enclosing_renderer
+                                gref["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                gref["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                gref["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                gref["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                gref["cg_box_height"] = cg_box_height
+                            if helpbox_items is not None:
+                                gref["helpbox_items"] = helpbox_items
+                                gref["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                gref["helpbox_item_unresolved"] = helpbox_item_unresolved
+                            _apply_call_transform_flags(gref)
+                            getter_call_refs.append(gref)
+                            return
                     # Preserve finite-table provenance through scalar temporaries (`id = sIds[i]; fn(id)`),
                     # including shop-offset wrappers and optional casts / `+/- CONST` offsets (4924330616).
                     split = _split_top_level_additive_offset(operand)
@@ -8414,6 +18094,25 @@ def _parse_tree_original(
                                 "is_shop": is_shop,
                                 "offset_delta": c_delta,
                             }
+                            if in_subtitle_help:
+                                ref_entry["is_subtitle"] = True
+                            if enclosing_renderers:
+                                ref_entry["enclosing_renderers"] = enclosing_renderers
+                                ref_entry["enclosing_renderer"] = enclosing_renderer
+                                ref_entry["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                ref_entry["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                ref_entry["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                ref_entry["cg_box_height"] = cg_box_height
+                            if helpbox_items is not None:
+                                ref_entry["helpbox_items"] = helpbox_items
+                                ref_entry["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
                             if c_psp is not None:
                                 ref_entry["ptr_elem_spec"] = [c_psp[0], c_psp[1]]
                             if c_unres:
@@ -8458,13 +18157,37 @@ def _parse_tree_original(
                                 _apply_c_int_casts(cv, s_base_casts) + use_delta, eff_outer_casts
                             )
                             if is_shop:
-                                shop_calls.append({"function": func_name, "base_value": eff_cv})
+                                _sc_e2: dict[str, Any] = {"function": func_name, "base_value": eff_cv}
+                                if caller_fn:
+                                    _sc_e2["caller"] = caller_fn
+                                shop_calls.append(_sc_e2)
                             else:
-                                sc_entry: dict[str, Any] = {
+                                sc_call_entry: dict[str, Any] = {
                                     "function": func_name, "arg_index": arg_index, "value": eff_cv,
                                 }
-                                _apply_call_transform_flags(sc_entry)
-                                direct_calls.append(sc_entry)
+                                if caller_fn:
+                                    sc_call_entry["caller"] = caller_fn
+                                if in_subtitle_help:
+                                    sc_call_entry["is_subtitle"] = True
+                                if enclosing_renderers:
+                                    sc_call_entry["enclosing_renderers"] = enclosing_renderers
+                                    sc_call_entry["enclosing_renderer"] = enclosing_renderer
+                                    sc_call_entry["enclosing_function"] = enclosing_fn
+                                if cg_viewport_px is not None:
+                                    sc_call_entry["viewport_px"] = cg_viewport_px
+                                if cg_viewport_unresolved is not None:
+                                    sc_call_entry["viewport_unresolved"] = cg_viewport_unresolved
+                                if cg_auto_size:
+                                    sc_call_entry["cg_auto_size"] = True
+                                if cg_box_height is not None:
+                                    sc_call_entry["cg_box_height"] = cg_box_height
+                                if helpbox_items is not None:
+                                    sc_call_entry["helpbox_items"] = helpbox_items
+                                    sc_call_entry["helpbox_item"] = helpbox_items[0]
+                                if helpbox_item_unresolved is not None:
+                                    sc_call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
+                                _apply_call_transform_flags(sc_call_entry)
+                                direct_calls.append(sc_call_entry)
                         # Also emit any reaching cross-unit scalar global origins on the same local (4930248293).
                         for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in [
                             sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
@@ -8491,6 +18214,25 @@ def _parse_tree_original(
                                     sg_c_ref["casts"] = eff_oc
                                 if sc_guards:
                                     sg_c_ref["guarded_sentinels"] = sc_guards
+                            if in_subtitle_help:
+                                sg_c_ref["is_subtitle"] = True
+                            if enclosing_renderers:
+                                sg_c_ref["enclosing_renderers"] = enclosing_renderers
+                                sg_c_ref["enclosing_renderer"] = enclosing_renderer
+                                sg_c_ref["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                sg_c_ref["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                sg_c_ref["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                sg_c_ref["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                sg_c_ref["cg_box_height"] = cg_box_height
+                            if helpbox_items is not None:
+                                sg_c_ref["helpbox_items"] = helpbox_items
+                                sg_c_ref["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                sg_c_ref["helpbox_item_unresolved"] = helpbox_item_unresolved
                             _apply_call_transform_flags(sg_c_ref)
                             array_call_refs.append(sg_c_ref)
                         return
@@ -8530,6 +18272,25 @@ def _parse_tree_original(
                                         sg_c_ref2["casts"] = eff_oc2
                                     if sc_guards_sg:
                                         sg_c_ref2["guarded_sentinels"] = sc_guards_sg
+                                if in_subtitle_help:
+                                    sg_c_ref2["is_subtitle"] = True
+                                if enclosing_renderers:
+                                    sg_c_ref2["enclosing_renderers"] = enclosing_renderers
+                                    sg_c_ref2["enclosing_renderer"] = enclosing_renderer
+                                    sg_c_ref2["enclosing_function"] = enclosing_fn
+                                if cg_viewport_px is not None:
+                                    sg_c_ref2["viewport_px"] = cg_viewport_px
+                                if cg_viewport_unresolved is not None:
+                                    sg_c_ref2["viewport_unresolved"] = cg_viewport_unresolved
+                                if cg_auto_size:
+                                    sg_c_ref2["cg_auto_size"] = True
+                                if cg_box_height is not None:
+                                    sg_c_ref2["cg_box_height"] = cg_box_height
+                                if helpbox_items is not None:
+                                    sg_c_ref2["helpbox_items"] = helpbox_items
+                                    sg_c_ref2["helpbox_item"] = helpbox_items[0]
+                                if helpbox_item_unresolved is not None:
+                                    sg_c_ref2["helpbox_item_unresolved"] = helpbox_item_unresolved
                                 _apply_call_transform_flags(sg_c_ref2)
                                 array_call_refs.append(sg_c_ref2)
                             reaching_mf_chk = [
@@ -8604,6 +18365,25 @@ def _parse_tree_original(
                             sg_ref["casts"] = list(all_casts)
                         if any_unresolved_cast or s_base_unres:
                             sg_ref["unresolved_expr"] = raw_operand.strip()
+                        if in_subtitle_help:
+                            sg_ref["is_subtitle"] = True
+                        if enclosing_renderers:
+                            sg_ref["enclosing_renderers"] = enclosing_renderers
+                            sg_ref["enclosing_renderer"] = enclosing_renderer
+                            sg_ref["enclosing_function"] = enclosing_fn
+                        if cg_viewport_px is not None:
+                            sg_ref["viewport_px"] = cg_viewport_px
+                        if cg_viewport_unresolved is not None:
+                            sg_ref["viewport_unresolved"] = cg_viewport_unresolved
+                        if cg_auto_size:
+                            sg_ref["cg_auto_size"] = True
+                        if cg_box_height is not None:
+                            sg_ref["cg_box_height"] = cg_box_height
+                        if helpbox_items is not None:
+                            sg_ref["helpbox_items"] = helpbox_items
+                            sg_ref["helpbox_item"] = helpbox_items[0]
+                        if helpbox_item_unresolved is not None:
+                            sg_ref["helpbox_item_unresolved"] = helpbox_item_unresolved
                         _apply_call_transform_flags(sg_ref)
                         array_call_refs.append(sg_ref)
                         return
@@ -8831,9 +18611,390 @@ def _parse_tree_original(
                 _apply_call_transform_flags(dst_check_ref)
                 array_call_refs.append(dst_check_ref)
 
+        # 2b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(...)
+        #     through binding-aware engine call matching (excluding shadowed/member callbacks).
+        for _sub_m, _sub_open, _sub_close in _iter_engine_call_matches(
+            _SUBTITLE_HELP_CALL_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            for _gm, _g_open, _g_close in _iter_engine_call_matches(
+                _GETSTRING_SINGLE_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                if not (_sub_open < _gm.start() and _g_close < _sub_close):
+                    continue
+                _g_lit = _parse_int_lit_simple(block[_g_open + 1 : _g_close])
+                if _g_lit is not None:
+                    subtitle_help_targets.add(_g_lit)
+                    _sub_rec: dict[str, Any] = {"value": _g_lit}
+                    if caller_fn and caller_fn != "<anon>":
+                        _sub_rec["caller"] = caller_fn
+                    subtitle_help_calls.append(_sub_rec)
+        for slotc_call, sc_open, sc_close in _iter_engine_call_matches(
+            _SET_EVENT_SLOT_C_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            sc_pos = slotc_call.start()
+            sc_raw = block[sc_open + 1 : sc_close].strip()
+            sc_enclosing = _enclosing_scopes(scopes, sc_pos)
+
+            def _collect_slotc_vals(
+                expr: str,
+                outer_casts: Sequence[Sequence[Any]] = (),
+                outer_unres: bool = False,
+            ) -> None:
+                op, l_casts, unres = _strip_tree_casts_checked(
+                    expr,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                all_c = list(outer_casts) + l_casts
+                any_unres = outer_unres or unres
+                tern = _split_top_level_ternary(op)
+                if tern is not None:
+                    _collect_slotc_vals(tern[0], all_c, any_unres)
+                    _collect_slotc_vals(tern[1], all_c, any_unres)
+                    return
+                if _INT_LITERAL_RE.fullmatch(op):
+                    if any_unres:
+                        event_slot_c_calls.append({
+                            "caller": caller_fn,
+                            "unresolved_expr": expr.strip(),
+                        })
+                        return
+                    val = _apply_c_int_casts(int(op, 0), all_c)
+                    event_slot_c_targets.add(val)
+                    event_slot_c_calls.append({"caller": caller_fn, "value": val})
+                    return
+                arr_p = _parse_full_array_operand(
+                    op,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if arr_p is not None:
+                    sym, delta, norm_idx, b_casts, b_unres = arr_p
+                    local_key, min_gpos = _resolve_local_array(sc_pos, sym)
+                    if any_unres or b_unres:
+                        event_slot_c_calls.append({
+                            "caller": caller_fn,
+                            "symbol": sym,
+                            "local_key": local_key,
+                            "unresolved_expr": expr.strip(),
+                        })
+                        return
+                    eff_c = list(all_c)
+                    if (
+                        eff_c
+                        and b_casts
+                        and delta != 0
+                        and b_casts[0][0] < 32
+                        and b_casts[0][1] is False
+                    ):
+                        eff_c.append(b_casts[0])
+                    sentinels = _dominating_excluded_sentinels(
+                        masked_block,
+                        sc_pos,
+                        sym,
+                        norm_idx,
+                        min_guard_pos=min_gpos,
+                        enclosing_call_scopes=sc_enclosing,
+                        ident_decl_scopes=ident_decl_scopes,
+                    )
+                    rec: dict[str, Any] = {
+                        "caller": caller_fn,
+                        "symbol": sym,
+                        "local_key": local_key,
+                        "offset_delta": delta,
+                    }
+                    if b_casts:
+                        rec["base_casts"] = b_casts
+                    if eff_c:
+                        rec["casts"] = eff_c
+                    if sentinels:
+                        rec["guarded_sentinels"] = sentinels
+                    event_slot_c_calls.append(rec)
+                    return
+                event_slot_c_calls.append({
+                    "caller": caller_fn,
+                    "unresolved_expr": expr.strip(),
+                })
+
+            _collect_slotc_vals(sc_raw)
+
+        # 2c. Capture finite message-ID getter return values (integer literals, observed
+        #     integer-array subscripts, and retained struct-field reads) for interprocedural
+        #     message-consumer and renderer-limit propagation (4924954340).
+        fn_ret_literals: set[int] = set()
+        fn_ret_arrays: list[dict[str, Any]] = []
+        seen_ret_arrays: set[str] = set()
+        fn_ret_fields: list[dict[str, Any]] = []
+        seen_ret_fields: set[str] = set()
+        fn_has_unresolved_return = False
+
+        def _collect_getter_return(
+            expr: str,
+            ret_pos: int,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            outer_unres: bool = False,
+        ) -> None:
+            nonlocal fn_has_unresolved_return
+            cleaned_ret = re.sub(r"^<retval>\s*=\s*", "", expr.strip())
+            op, l_casts, unres = _strip_tree_casts_checked(
+                cleaned_ret,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            all_c = list(outer_casts) + l_casts
+            any_unres = outer_unres or unres
+            tern = _split_top_level_ternary(op)
+            if tern is not None:
+                _collect_getter_return(tern[0], ret_pos, all_c, any_unres)
+                _collect_getter_return(tern[1], ret_pos, all_c, any_unres)
+                return
+            if any_unres:
+                fn_has_unresolved_return = True
+                return
+            if _INT_LITERAL_RE.fullmatch(op):
+                val = _apply_c_int_casts(int(op, 0), all_c)
+                fn_ret_literals.add(val)
+                return
+            arr_p = _parse_full_array_operand(
+                op,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if arr_p is not None:
+                sym, delta, _norm_idx, b_casts, b_unres = arr_p
+                if b_unres:
+                    fn_has_unresolved_return = True
+                    return
+                eff_c = list(all_c)
+                if (
+                    eff_c
+                    and b_casts
+                    and delta != 0
+                    and b_casts[0][0] < 32
+                    and b_casts[0][1] is False
+                ):
+                    eff_c.append(b_casts[0])
+                for t_sym, local_key, _mp, _is_d, reint, _p_spec in _expand_table_sym(sym, ret_pos):
+                    if reint:
+                        fn_has_unresolved_return = True
+                        continue
+                    arec: dict[str, Any] = {
+                        "symbol": t_sym,
+                        "local_key": local_key,
+                        "offset_delta": delta,
+                    }
+                    if b_casts:
+                        arec["base_casts"] = b_casts
+                    if eff_c:
+                        arec["casts"] = eff_c
+                    sig = json.dumps(arec, sort_keys=True)
+                    if sig not in seen_ret_arrays:
+                        seen_ret_arrays.add(sig)
+                        fn_ret_arrays.append(arec)
+                return
+            # Recognize validated retained struct-field returns (e.g. `return ent->titleTextId;`
+            # in GetPidTitleTextId or `return (ptr + (sizetype)...)->helpTextId;` in GetLATeamListHelpTextId)
+            # and record their struct/field binding so caller renderer/width caps propagate to every
+            # retained message ID in those struct tables (4924954340).
+            fm_ret = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op)
+            if fm_ret and fm_ret.group(1) in MESSAGE_FIELD_NAMES and _split_top_level_additive_offset(op) is None:
+                fname_ret = fm_ret.group(1)
+                # Ensure no top-level binary operator wraps the member access itself (e.g. `p->mid * 2`).
+                before_member = op[: fm_ret.start()].strip()
+                depth = 0
+                has_outer_op = False
+                for ch in before_member:
+                    if ch in "([":
+                        depth += 1
+                    elif ch in ")]":
+                        depth = max(0, depth - 1)
+                    elif depth == 0 and ch in "+-*/%&|^~":
+                        has_outer_op = True
+                        break
+                if not has_outer_op:
+                    # Unwrap outer balanced parens & leading casts from `before_member` to find base var/symbol.
+                    base_expr = before_member
+                    while base_expr.startswith("(") and _matching_paren(base_expr, 0) == len(base_expr) - 1:
+                        base_expr = base_expr[1:-1].strip()
+                    base_expr = re.sub(
+                        r"^(?:\(\s*(?:(?:const|volatile|restrict|struct|union|enum)\s+)*[A-Za-z_]\w*(?:\s*\*)*\s*\)\s*)+",
+                        "",
+                        base_expr,
+                    ).strip()
+                    while base_expr.startswith("(") and _matching_paren(base_expr, 0) == len(base_expr) - 1:
+                        base_expr = base_expr[1:-1].strip()
+                    base_m = re.match(r"^([A-Za-z_]\w*)(?:\s*(?:\[|[+-]|$))", base_expr)
+                    base_ident = base_m.group(1) if base_m and base_m.group(1) not in _C_KEYWORDS else None
+                    matched_structs: list[str] = []
+                    if base_ident is not None:
+                        for tk in _resolve_local_struct(ret_pos, base_ident):
+                            if _struct_type_accepts_field(tk, fname_ret, valid_map, excluded_map, ordered_map):
+                                st_lbl = disp_map.get(tk, tk)
+                                if st_lbl not in matched_structs:
+                                    matched_structs.append(st_lbl)
+                    else:
+                        ret_call_m = re.match(r"^([A-Za-z_]\w*)\s*\(", base_expr)
+                        if (
+                            ret_call_m is not None
+                            and ret_call_m.group(1) not in _C_KEYWORDS
+                            and _matching_paren(base_expr, ret_call_m.end() - 1) == len(base_expr) - 1
+                        ):
+                            for tk in var_types_map.get((None, f"__fnret__:{ret_call_m.group(1)}"), ()):
+                                if _struct_type_accepts_field(tk, fname_ret, valid_map, excluded_map, ordered_map):
+                                    st_lbl = disp_map.get(tk, tk)
+                                    if st_lbl not in matched_structs:
+                                        matched_structs.append(st_lbl)
+                    if matched_structs:
+                        for st_lbl in matched_structs:
+                            frec: dict[str, Any] = {"struct": st_lbl, "field": fname_ret}
+                            if all_c:
+                                frec["casts"] = all_c
+                            fsig_r = json.dumps(frec, sort_keys=True)
+                            if fsig_r not in seen_ret_fields:
+                                seen_ret_fields.add(fsig_r)
+                                fn_ret_fields.append(frec)
+                        return
+                    if base_ident is not None:
+                        # Global struct array/variable (e.g. `gFoo[i].helpTextId`) — resolved
+                        # against retained_fields/field_table_refs by symbol+field at call validation time
+                        # (failing closed if no matching retained struct symbol exists).
+                        frec = {"symbol": base_ident, "field": fname_ret}
+                        if all_c:
+                            frec["casts"] = all_c
+                        fsig_r = json.dumps(frec, sort_keys=True)
+                        if fsig_r not in seen_ret_fields:
+                            seen_ret_fields.add(fsig_r)
+                            fn_ret_fields.append(frec)
+                        return
+            fn_has_unresolved_return = True
+
+        for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
+            ret_pos = ret_m.start()
+            ret_line_start = masked_block.rfind("\n", 0, ret_pos) + 1
+            if masked_block[ret_line_start:ret_pos].lstrip().startswith(";;"):
+                continue
+            ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
+            if ret_expr:
+                _collect_getter_return(ret_expr, ret_pos)
+        if caller_fn == "GetItemData" and caller_fn not in local_def_fns:
+            # Extract the exact ItemData table symbol(s) consumed by GetItemData so
+            # StartHelpBoxTextInit never joins unrelated ItemData tables by bare index (4938239613).
+            def _extract_item_table_expr(
+                expr_i: str,
+                at_p: int,
+                seen_pv: frozenset[tuple[tuple[int, int], str]] = frozenset(),
+            ) -> tuple[list[tuple[str, str]], bool]:
+                cur_i = _strip_outer_parens_balanced(expr_i.strip())
+                if not cur_i:
+                    return [], True
+                tern_i = _split_top_level_ternary(cur_i)
+                if tern_i is not None:
+                    t1, u1 = _extract_item_table_expr(tern_i[0], at_p, seen_pv)
+                    t2, u2 = _extract_item_table_expr(tern_i[1], at_p, seen_pv)
+                    return t1 + t2, (u1 or u2)
+                if cur_i in ("0", "0B", "0b", "NULL", "nullptr"):
+                    return [], False
+                add_i = _split_top_level_additive_any(cur_i)
+                if add_i is not None:
+                    return _extract_item_table_expr(add_i[0], at_p, seen_pv)
+                stripped_i, _ = _strip_outer_ptr_casts(
+                    cur_i,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                stripped_i = _strip_outer_parens_balanced(stripped_i)
+                if stripped_i != cur_i:
+                    return _extract_item_table_expr(stripped_i, at_p, seen_pv)
+                if cur_i.startswith("&"):
+                    return _extract_item_table_expr(cur_i[1:], at_p, seen_pv)
+                m_it = re.fullmatch(
+                    r"([A-Za-z_]\w*)((?:\[[^\]]*\]|\.[A-Za-z_]\w*)*)",
+                    re.sub(r"\s+", "", cur_i),
+                )
+                if m_it is None:
+                    return [], True
+                it_var, it_chain = m_it.group(1), m_it.group(2)
+                if it_var in _C_KEYWORDS:
+                    return [], True
+                if not it_chain and it_var in ident_decl_scopes:
+                    it_pk = _resolve_ident_key(at_p, it_var)
+                    if it_pk in seen_pv:
+                        return [], True
+                    edges_it = [
+                        (pr, pd)
+                        for (pr, pd) in raw_ptr_rhs_edges.get(it_pk, ())
+                        if pd < at_p and not _scalar_is_disjoint_if_else(pd, at_p)
+                    ]
+                    if edges_it:
+                        out_t: list[tuple[str, str]] = []
+                        any_u = False
+                        for pr, pd in edges_it:
+                            st_t, st_u = _extract_item_table_expr(pr, pd, seen_pv | {it_pk})
+                            out_t.extend(st_t)
+                            any_u = any_u or st_u
+                        return out_t, any_u
+                it_toks = re.findall(r"\[[^\]]*\]|\.[A-Za-z_]\w*", it_chain)
+                if it_toks and it_toks[-1].startswith("["):
+                    it_toks = it_toks[:-1]
+                ap_parts: list[str] = []
+                for tk_i in it_toks:
+                    if tk_i.startswith("["):
+                        ap_parts.append(tk_i)
+                    else:
+                        fn_part = tk_i[1:]
+                        ap_parts.append(f".{fn_part}" if ap_parts else fn_part)
+                return [(_local_owner_sym(it_var, at_p), "".join(ap_parts))], False
+
+            saw_get_item_ret = False
+            seen_item_tbl_sigs: set[tuple[str, str]] = set()
+            for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
+                ret_pos = ret_m.start()
+                ret_line_start = masked_block.rfind("\n", 0, ret_pos) + 1
+                if masked_block[ret_line_start:ret_pos].lstrip().startswith(";;"):
+                    continue
+                ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
+                if not ret_expr:
+                    continue
+                saw_get_item_ret = True
+                it_tables, it_unres = _extract_item_table_expr(ret_expr, ret_pos)
+                if it_unres:
+                    get_item_data_unresolved = True
+                for it_sym, it_ap in it_tables:
+                    sig_it = (it_sym, it_ap)
+                    if sig_it not in seen_item_tbl_sigs:
+                        seen_item_tbl_sigs.add(sig_it)
+                        get_item_data_tables.append({
+                            "symbol": it_sym,
+                            "array_path": it_ap,
+                        })
+            if not saw_get_item_ret:
+                get_item_data_unresolved = True
+        if fn_ret_literals or fn_ret_arrays or fn_ret_fields:
+            g_entry: dict[str, Any] = {
+                "literals": sorted(fn_ret_literals),
+                "arrays": fn_ret_arrays,
+            }
+            if fn_ret_fields:
+                g_entry["fields"] = fn_ret_fields
+            if fn_has_unresolved_return:
+                g_entry["has_unresolved_return"] = True
+            message_getters[caller_fn] = g_entry
+        if caller_fn != "<anon>":
+            for _lf_item in local_fields[_prev_local_fields_len:]:
+                _lf_item.setdefault("caller", caller_fn)
+
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
-    seen_local: set[tuple[str, str, str, int, str | None]] = set()
+    seen_local: set[tuple[Any, ...]] = set()
     for item in local_fields:
         sig = (
             item["symbol"],
@@ -8841,10 +19002,21 @@ def _parse_tree_original(
             item["field"],
             item["value"],
             item.get("unresolved_mutation"),
+            item.get("caller"),
+            item.get("array_index"),
+            item.get("array_path"),
         )
         if sig not in seen_local:
             seen_local.add(sig)
             dedup_local.append(item)
+
+    dedup_slotc: list[dict[str, Any]] = []
+    seen_slotc: set[str] = set()
+    for item in event_slot_c_calls:
+        sig_sc = json.dumps(item, sort_keys=True)
+        if sig_sc not in seen_slotc:
+            seen_slotc.add(sig_sc)
+            dedup_slotc.append(item)
 
     dedup_field_table_refs: list[dict[str, Any]] = []
     seen_ftrefs: set[tuple[Any, ...]] = set()
@@ -8861,10 +19033,139 @@ def _parse_tree_original(
             tuple(tuple(c) for c in fref.get("casts", ())),
             tuple(fref.get("guarded_sentinels", ())),
             fref.get("unresolved_expr"),
+            fref.get("array_index"),
+            fref.get("array_path"),
         )
         if fsig not in seen_ftrefs:
             seen_ftrefs.add(fsig)
             dedup_field_table_refs.append(fref)
+
+    _all_callees: set[str] = {
+        c for cs in function_calls.values() for c in cs
+    }
+    for _refs in fnptr_call_refs.values():
+        for _r in _refs:
+            if _r and _r[0] == "global_fnptr" and len(_r) >= 2:
+                _all_callees.add(str(_r[1]))
+    (
+        fnptr_return_targets,
+        global_fnptr_writes,
+        iram_clean_buffer_writers,
+        iram_slot_targets,
+    ) = _analyze_unit_iram_and_global_fnptrs(
+        func_blocks_parsed,
+        tu_defined_functions,
+        local_def_fns,
+        per_fn_local_fnptr_res,
+        fnptr_call_refs,
+        global_scalar_writes_by_fn,
+        global_scalar_mutated_or_escaped,
+        _all_callees,
+    )
+
+    # Resolve caller-provided `y` height arguments passed through unit-local static wrappers
+    # to StartBoxDialogueDrawText(msg, x, y); fall back to None (payload-derived height)
+    # whenever any caller passes dynamic `y` or the wrapper is external/address-taken/uncalled.
+    _y_param_entries = [
+        ent
+        for ent in (*direct_calls, *array_call_refs, *getter_call_refs)
+        if "box_draw_y_param" in ent
+    ]
+    if _y_param_entries:
+        _local_addr_taken_text: set[str] = set()
+        for _cb_list in callback_table_refs.values():
+            for _cb_fn, _ in _cb_list:
+                _local_addr_taken_text.add(_cb_fn)
+        for _ret_list in fnptr_return_targets.values():
+            for _rfn in _ret_list:
+                _local_addr_taken_text.add(str(_rfn))
+        for _gw_list in global_fnptr_writes.values():
+            for _gfn in _gw_list:
+                _local_addr_taken_text.add(str(_gfn))
+
+        def _resolve_wrapper_y_values(
+            target_fn: str,
+            param_idx: int,
+            casts: Sequence[Sequence[Any]],
+            visited: frozenset[str],
+            used_wrappers: set[str],
+        ) -> list[int] | None:
+            if (
+                target_fn not in local_def_fns
+                or target_fn in _local_addr_taken_text
+                or target_fn in visited
+            ):
+                return None
+            used_wrappers.add(target_fn)
+            call_re = re.compile(rf"\b({re.escape(target_fn)})\s*\(")
+            found_call = False
+            collected: list[int] = []
+            for p_fn, (p_blk, p_mblk, p_eval, p_shad, p_bopen) in per_fn_box_y_ctx.items():
+                if target_fn not in p_mblk:
+                    continue
+                for cm, c_open, c_close in _iter_engine_call_matches(
+                    call_re, p_blk, p_mblk, is_shadowed=p_shad
+                ):
+                    if p_bopen != -1 and cm.start() <= p_bopen:
+                        continue
+                    found_call = True
+                    c_spans = _cfg_split_call_arg_spans(p_mblk, c_open + 1, c_close)
+                    if param_idx >= len(c_spans):
+                        return None
+                    as_, ae_ = c_spans[param_idx]
+                    a_comma = _cfg_find_top_level_comma_splits(p_mblk, as_, ae_)
+                    if a_comma:
+                        as_, ae_ = a_comma[-1]
+                    raw_arg = p_blk[as_:ae_].rstrip("; \t\r\n").strip()
+                    vals = p_eval(raw_arg, use_pos=cm.start()) if raw_arg else None
+                    if vals is None:
+                        if raw_arg and func_param_lists and p_fn in func_param_lists:
+                            aid, acasts, aunres = _strip_tree_casts_checked(
+                                raw_arg,
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            plist = func_param_lists[p_fn]
+                            if (
+                                not aunres
+                                and aid in plist
+                                and not re.search(
+                                    rf"(?<![.\w>])\b{re.escape(aid)}\b\s*(?:\+\+|--|[+\-*/%&|^<>]*=(?!=))",
+                                    p_mblk[max(0, p_bopen) : cm.start()],
+                                )
+                                and not re.search(
+                                    rf"(?:\+\+|--|&)\s*\b{re.escape(aid)}\b",
+                                    p_mblk[max(0, p_bopen) : cm.start()],
+                                )
+                            ):
+                                vals = _resolve_wrapper_y_values(
+                                    p_fn,
+                                    plist.index(aid),
+                                    acasts,
+                                    visited | {target_fn},
+                                    used_wrappers,
+                                )
+                    if not vals:
+                        return None
+                    for v in vals:
+                        cv = _apply_c_int_casts(v, casts) if casts else v
+                        if cv not in collected:
+                            collected.append(cv)
+            return collected if found_call and collected else None
+
+        for ent in _y_param_entries:
+            p_idx, p_casts = ent.pop("box_draw_y_param")
+            w_fn = ent.get("caller")
+            if w_fn:
+                used_w: set[str] = set()
+                w_vals = _resolve_wrapper_y_values(
+                    str(w_fn), int(p_idx), p_casts, frozenset(), used_w
+                )
+                if w_vals:
+                    ent["box_initial_page_rows"] = sorted(
+                        {_box_draw_initial_rows_for_y(v) for v in w_vals}
+                    )
+                    ent["box_initial_page_rows_from_param"] = sorted(used_w)
 
     return (
         direct_calls,
@@ -8874,7 +19175,36 @@ def _parse_tree_original(
         local_integer_arrays,
         sorted(unresolved_local_arrays),
         sorted(escaped_global_idents),
+        sorted(subtitle_help_targets),
+        sorted(event_slot_c_targets),
+        dedup_slotc,
+        sorted(set(defined_functions)),
+        function_calls,
+        sorted(queue_mutating_functions),
+        sorted(slot_c_mutating_functions),
+        sorted(raw_slot_c_mutating_functions),
+        sorted(unconditional_slot_c_functions),
+        sorted(indirect_call_functions),
+        callback_table_refs,
+        message_getters,
+        getter_call_refs,
         dedup_field_table_refs,
+        func_font_summaries,
+        cache_overwrite_helper_calls,
+        fixed_width_surface_allocations,
+        fixed_width_surface_resolvers,
+        subtitle_help_calls,
+        func_cg_summaries,
+        func_cg_state_summaries,
+        get_item_data_tables,
+        get_item_data_unresolved,
+        fnptr_call_refs,
+        fnptr_return_targets,
+        global_fnptr_writes,
+        iram_clean_buffer_writers,
+        iram_slot_targets,
+        font_initializer_behaviors,
+        func_box_config_summaries,
     )
 
 
@@ -8908,9 +19238,43 @@ _STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
     "shop_calls": list,
     "array_call_refs": list,
     "field_table_refs": list,
+    "message_getters": dict,
+    "getter_call_refs": list,
     "integer_arrays": dict,
     "local_integer_arrays": dict,
     "unresolved_local_arrays": list,
+    "subtitle_help_targets": list,
+    "subtitle_help_calls": list,
+    "event_slot_c_targets": list,
+    "event_slot_c_calls": list,
+    "function_calls": dict,
+    "fnptr_call_refs": dict,
+    "fnptr_return_targets": dict,
+    "global_fnptr_writes": dict,
+    "iram_clean_buffers": list,
+    "iram_slot_targets": dict,
+    "elf_fnptr_data_inits": dict,
+    "func_font_summaries": dict,
+    "font_initializer_behaviors": dict,
+    "func_cg_summaries": dict,
+    "func_cg_state_summaries": dict,
+    "func_box_config_summaries": dict,
+    "cg_proc_scripts": list,
+    "referenced_local_functions": list,
+    "referenced_global_functions": list,
+    "address_taken_local_functions": list,
+    "address_taken_global_functions": list,
+    "get_item_data_tables": list,
+    "get_item_data_unresolved": bool,
+    "cache_overwrite_helper_calls": list,
+    "fixed_width_surface_allocations": dict,
+    "fixed_width_surface_resolvers": list,
+    "queue_mutating_functions": list,
+    "slot_c_mutating_functions": list,
+    "raw_slot_c_mutating_functions": list,
+    "unconditional_slot_c_functions": list,
+    "indirect_call_functions": list,
+    "defined_functions": list,
     "local_defined_functions": list,
     "global_defined_functions": list,
     "global_symbol_bindings": dict,
@@ -8922,6 +19286,7 @@ _STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
     "mutable_global_arrays": list,
     "mutable_global_scalars": list,
     "escaped_globals": list,
+    "static_defined_symbols": list,
     "data_escaped_globals": list,
     "struct_scalar_edges": list,
     "non_readonly_struct_holders": list,
@@ -8940,6 +19305,7 @@ _STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
     "external_call_event_roots": list,
     "local_non_call_referenced_events": list,
     "external_non_call_referenced_events": list,
+    "tactician_grids": dict,
 }
 _STEP2_OBSERVATION_KEYS: frozenset[str] = frozenset(_STEP2_OBSERVATION_KEY_TYPES)
 
@@ -9009,6 +19375,7 @@ def _compute_step2_cache_key(
     pre_path: Path,
     obj_path: Path,
     dump_path: Path,
+    cfg_dump_path: Path | None = None,
     readelf: str,
     logical_source: str,
     source_root: Path,
@@ -9021,8 +19388,16 @@ def _compute_step2_cache_key(
     if cc_id is None or readelf_id is None:
         return None
     pre_s, obj_s, dump_s = str(pre_path), str(obj_path), str(dump_path)
+    cfg_s = str(cfg_dump_path) if cfg_dump_path is not None else None
     norm_cmd = [
-        arg.replace(pre_s, "<PRE>").replace(obj_s, "<OBJ>").replace(dump_s, "<DUMP>")
+        (
+            arg.replace(pre_s, "<PRE>")
+            .replace(obj_s, "<OBJ>")
+            .replace(dump_s, "<DUMP>")
+            .replace(cfg_s, "<CFG>")
+            if cfg_s is not None
+            else arg.replace(pre_s, "<PRE>").replace(obj_s, "<OBJ>").replace(dump_s, "<DUMP>")
+        )
         for arg in step2_cmd
     ]
     payload = {
@@ -9169,6 +19544,7 @@ def observe_compile_unit(
         pre_path = tmp / "unit.i"
         obj_path = tmp / "unit.o"
         dump_path = tmp / "unit.orig"
+        cfg_dump_path = tmp / "unit.cfg"
         # Step 1: Preprocess with the EXACT selected flags (preserving -O2/-Os,
         # __OPTIMIZE__, __OPTIMIZE_SIZE__, __NO_INLINE__, -DNDEBUG, etc.).
         pre_cmd = _observation_preprocess_command(
@@ -9204,6 +19580,7 @@ def observe_compile_unit(
             preprocessed_input=pre_path,
             object_output=obj_path,
             tree_dump_output=dump_path,
+            cfg_dump_output=cfg_dump_path,
         )
         char_sign_flags = [
             flag for flag in unit.get("argv", ())
@@ -9217,6 +19594,7 @@ def observe_compile_unit(
                 pre_path=pre_path,
                 obj_path=obj_path,
                 dump_path=dump_path,
+                cfg_dump_path=cfg_dump_path,
                 readelf=readelf,
                 logical_source=unit["logical_source"],
                 source_root=source_root,
@@ -9263,7 +19641,7 @@ def observe_compile_unit(
                 + compiled.stdout + compiled.stderr
             )
 
-        sections, relocs, symbols, debug_info_shndx = _parse_elf32(obj_path)
+        sections, relocs, symbols, debug_info_shndx, reloc_types = _parse_elf32(obj_path)
         dies, _ = _parse_dwarf_info(obj_path, readelf)
         (
             valid_struct_fields,
@@ -9284,10 +19662,29 @@ def observe_compile_unit(
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
         typedef_int_specs = _collect_dwarf_int_typedefs(dies)
         dwarf_ptr_elem_specs, dwarf_arr_elem_specs = _collect_dwarf_elem_specs(dies)
+        dwarf_ptr_byte_sizes = _collect_dwarf_ptr_byte_sizes(dies)
         dwarf_var_array_specs, dwarf_member_array_specs = _collect_dwarf_buffer_sizes(dies)
         func_param_names: dict[str, set[str]] = {}
+        func_param_lists: dict[str, list[str]] = {}
         file_scope_var_names: set[str] = set()
+        file_scope_static_var_names: set[str] = set()
+        file_scope_external_var_names: set[str] = set()
         func_return_struct_types: dict[str, str] = {}
+        def _die_is_external(d_obj: Mapping[str, Any]) -> bool:
+            seen_ext: set[int] = set()
+            cur_d: Mapping[str, Any] | None = d_obj
+            while cur_d is not None:
+                if "DW_AT_external" in cur_d["attrs"]:
+                    return True
+                ref_off = _die_ref(cur_d, "DW_AT_specification")
+                if ref_off is None:
+                    ref_off = _die_ref(cur_d, "DW_AT_abstract_origin")
+                if ref_off is None or ref_off in seen_ext or ref_off not in dies:
+                    break
+                seen_ext.add(ref_off)
+                cur_d = dies[ref_off]
+            return False
+
         for die in dies.values():
             if die["tag"] == "DW_TAG_subprogram":
                 fn_nm = _die_name(dies, die)
@@ -9321,10 +19718,15 @@ def observe_compile_unit(
                         p_nm = _die_name(dies, cd)
                         if p_nm:
                             func_param_names.setdefault(fn_nm, set()).add(p_nm)
+                            func_param_lists.setdefault(fn_nm, []).append(p_nm)
             elif die["tag"] == "DW_TAG_variable" and die["depth"] == 1:
                 v_nm = _die_name(dies, die)
                 if v_nm:
                     file_scope_var_names.add(v_nm)
+                    if _die_is_external(die):
+                        file_scope_external_var_names.add(v_nm)
+                    else:
+                        file_scope_static_var_names.add(v_nm)
 
         # Index defined ELF OBJECT and FUNC symbols by exact (shndx, offset) and exact name,
         # plus preserve STB_LOCAL vs STB_GLOBAL vs STB_WEAK binding independently of text refs.
@@ -9333,6 +19735,7 @@ def observe_compile_unit(
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
         unit_static_defined_names: set[str] = set()
         elf_external_names: set[str] = set()
+        defined_functions: set[str] = set()
         local_defined_functions: set[str] = set()
         global_defined_functions: set[str] = set()
         global_symbol_bindings: dict[str, str] = {}
@@ -9352,7 +19755,8 @@ def observe_compile_unit(
                 elf_external_names.add(sname)
             if sym["shndx"] == 0 or sym["shndx"] >= len(sections):
                 continue
-            if sym["type"] == 2:  # STT_FUNC (Thumb bit masked for section+addend lookup)
+            if sym["type"] == 2:  # STT_FUNC
+                defined_functions.add(sname)
                 elf_func_by_loc[(sym["shndx"], sym["value"] & ~1)] = sym
                 if sym["bind"] == 0:
                     local_defined_functions.add(sname)
@@ -9448,7 +19852,36 @@ def observe_compile_unit(
             local_integer_arrays,
             unresolved_local_arrays,
             escaped_global_idents,
+            subtitle_help_targets,
+            event_slot_c_targets,
+            event_slot_c_calls,
+            tree_defined_functions,
+            function_calls,
+            queue_mutating_functions,
+            slot_c_mutating_functions,
+            raw_slot_c_mutating_functions,
+            unconditional_slot_c_functions,
+            indirect_call_functions,
+            callback_table_refs,
+            message_getters,
+            getter_call_refs,
             field_table_refs,
+            func_font_summaries,
+            cache_overwrite_helper_calls,
+            fixed_width_surface_allocations,
+            fixed_width_surface_resolvers,
+            subtitle_help_calls,
+            func_cg_summaries,
+            func_cg_state_summaries,
+            get_item_data_tables,
+            get_item_data_unresolved,
+            fnptr_call_refs,
+            fnptr_return_targets,
+            global_fnptr_writes,
+            iram_clean_buffer_writers,
+            iram_slot_targets,
+            font_initializer_behaviors,
+            func_box_config_summaries,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -9468,20 +19901,45 @@ def observe_compile_unit(
             anon_struct_members=anon_struct_members,
             dwarf_ptr_elem_specs=dwarf_ptr_elem_specs,
             dwarf_arr_elem_specs=dwarf_arr_elem_specs,
+            dwarf_ptr_byte_sizes=dwarf_ptr_byte_sizes,
             func_param_names=func_param_names,
+            func_param_lists=func_param_lists,
             file_scope_var_names=file_scope_var_names,
             func_return_struct_types=func_return_struct_types,
             dwarf_var_array_specs=dwarf_var_array_specs,
             dwarf_member_array_specs=dwarf_member_array_specs,
             local_defined_functions=local_defined_functions,
             nonnull_local_ptr_arrays=nonnull_local_ptr_arrays,
+            logical_source=unit["logical_source"],
+            static_defined_symbols=(
+                unit_static_defined_names
+                | (file_scope_static_var_names - (elf_external_names | file_scope_external_var_names))
+            ),
+            external_var_names=elf_external_names | file_scope_external_var_names,
+            default_sprite_font_resets_system=_compiler_argv_enables_localized_font(
+                unit.get("compiler_argv", ())
+            ),
+            gcc_cfg_by_fn=(
+                _parse_gcc_cfg_dump(cfg_dump_path.read_text(encoding="utf-8", errors="replace"))
+                if cfg_dump_path.is_file()
+                else {}
+            ),
+            elf_defined_functions=defined_functions,
         )
+        defined_functions |= set(tree_defined_functions)
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
             | {fref["symbol"] for fref in field_table_refs}
+            | {rec["symbol"] for rec in event_slot_c_calls if rec.get("symbol")}
+            | {
+                a["symbol"]
+                for g in message_getters.values()
+                for a in g.get("arrays", ())
+                if a.get("symbol")
+            }
             | {
                 lref["symbol"]
-                for entry in (*direct_calls, *array_call_refs)
+                for entry in (*direct_calls, *array_call_refs, *getter_call_refs)
                 for lref in entry.get("dest_buffer_limit_refs", ())
                 if lref.get("kind") in ("limit_array", "limit_scalar_global") and lref.get("symbol")
             }
@@ -9490,6 +19948,66 @@ def observe_compile_unit(
         for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
             if w_fn in defined_functions:
                 referenced_arrays.add(w_tbl)
+
+        # Follow ELF data-section relocations from dispatched menu/proc tables
+        # (e.g. StartMenu(&MenuDef_RouteSplit) -> MenuItemDef_RouteSplit ->
+        # Command_EirikaMode / Command_EphraimMode) into function_calls so callback
+        # traversal reaches real dispatched handlers without guessing sibling functions.
+        if callback_table_refs:
+            for caller_fn, disp_pairs in callback_table_refs.items():
+                dispatched_fns: set[str] = set()
+                seen_objs: set[tuple[int, int]] = set()
+                obj_queue: list[tuple[dict[str, Any], int]] = []
+                resolved_dispatchers: set[str] = set()
+                unresolved_dispatchers: set[str] = set()
+                for d_fn, tname in disp_pairs:
+                    tsym = elf_by_exact_name.get(tname)
+                    if tsym is not None:
+                        obj_queue.append((tsym, 0))
+                        if d_fn:
+                            resolved_dispatchers.add(d_fn)
+                    elif d_fn:
+                        unresolved_dispatchers.add(d_fn)
+                resolved_dispatchers -= unresolved_dispatchers
+                while obj_queue:
+                    cur_obj, depth = obj_queue.pop()
+                    okey = (cur_obj["shndx"], cur_obj["value"])
+                    if okey in seen_objs or depth > 4:
+                        continue
+                    seen_objs.add(okey)
+                    osec_rmap = relocs.get(cur_obj["shndx"], {})
+                    osec_data = sections[cur_obj["shndx"]]["data"]
+                    ostart = cur_obj["value"]
+                    oend = ostart + cur_obj["size"]
+                    for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in osec_rmap.items():
+                        if not (ostart <= r_off < oend):
+                            continue
+                        target_func: dict[str, Any] | None = None
+                        target_data: dict[str, Any] | None = None
+                        if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
+                            if r_off + 4 <= len(osec_data):
+                                (addend,) = struct.unpack_from("<I", osec_data, r_off)
+                                target_func = elf_func_by_loc.get((r_sym_shndx, addend & ~1))
+                                target_data = elf_by_loc.get((r_sym_shndx, addend))
+                        elif r_sym_name and not r_sym_name.startswith("$"):
+                            rsym = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
+                            if rsym is not None and rsym["type"] == 2:
+                                target_func = rsym
+                            elif rsym is not None and rsym["type"] in (0, 1) and rsym["size"] > 0:
+                                target_data = rsym
+                            elif r_sym_name in defined_functions:
+                                dispatched_fns.add(r_sym_name)
+                        if target_func is not None and target_func["name"]:
+                            dispatched_fns.add(target_func["name"])
+                        elif target_data is not None:
+                            obj_queue.append((target_data, depth + 1))
+                if dispatched_fns or resolved_dispatchers:
+                    existing = set(function_calls.get(caller_fn, ())) - resolved_dispatchers
+                    merged = sorted(existing | (dispatched_fns - {caller_fn}))
+                    if merged:
+                        function_calls[caller_fn] = merged
+                    elif caller_fn in function_calls:
+                        del function_calls[caller_fn]
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -9510,6 +20028,8 @@ def observe_compile_unit(
             retained_fields.append(lf_rec)
         for fref in field_table_refs:
             fref["owner_binding"] = _sym_owner_binding(str(fref["field_symbol"]))
+        for it_rec in get_item_data_tables:
+            it_rec["owner_binding"] = _sym_owner_binding(str(it_rec["symbol"]))
         for ref in array_call_refs:
             if str(ref.get("symbol", "")).startswith("<retained_field:"):
                 ref_owner = ref.get("owner_symbol")
@@ -9532,6 +20052,12 @@ def observe_compile_unit(
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
         unit_event_ir: dict[str, dict[str, Any]] = {}
+        cg_proc_scripts: list[dict[str, Any]] = []
+        proc_script_ranges: set[tuple[int, int, int]] = set()
+        referenced_local_functions: set[str] = set()
+        referenced_global_functions: set[str] = set()
+        address_taken_local_functions: set[str] = set()
+        address_taken_global_functions: set[str] = set()
         unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
         weak_global_event_ir_names: set[str] = set()
@@ -9608,7 +20134,6 @@ def observe_compile_unit(
                                 or elf_func_by_loc.get((r_sym_shndx, addend & ~1))
                             )
                             if target_sym is None:
-                                # Match interior offset (`CALL(sStaticHelper + 2)`).
                                 for (t_shndx, t_off), cand in elf_by_loc.items():
                                     if t_shndx == r_sym_shndx and t_off <= addend < t_off + cand["size"]:
                                         target_sym = cand
@@ -9658,6 +20183,48 @@ def observe_compile_unit(
                             )
                         if is_weak_global or global_symbol_bindings.get(ev_key) == "weak":
                             weak_global_event_ir_names.add(ev_key)
+                continue
+
+            if _is_proccmd_array_type(dies, type_off):
+                proc_script_ranges.add((shndx, offset, offset + size))
+                proc_ops: list[list[Any]] = []
+                for p_off in range(0, len(raw) - (len(raw) % 8), 8):
+                    p_op, p_imm = struct.unpack_from("<hh", raw, p_off)
+                    p_tgt = rmap.get(p_off + 4)
+                    if p_op == 0x00:
+                        proc_ops.append(["end"])
+                    elif p_op in (0x02, 0x03, 0x04, 0x16, 0x18) and p_tgt:
+                        proc_ops.append(["call", p_op, p_tgt, p_tgt in local_defined_functions])
+                    elif p_op == 0x14:
+                        if p_tgt == "CgTextExists":
+                            proc_ops.append(["wait_cg"])
+                        elif p_tgt:
+                            proc_ops.append(["call", p_op, p_tgt, p_tgt in local_defined_functions])
+                    elif p_op in (0x08, 0x09) and p_tgt == "gProcScr_CgTextMain":
+                        proc_ops.append(["wait_cg"])
+                    elif p_op == 0x08:
+                        proc_ops.append(["may_yield"])
+                    elif p_op == 0x0B:
+                        proc_ops.append(["label", p_imm])
+                    elif p_op == 0x0C:
+                        proc_ops.append(["goto", p_imm])
+                    elif p_op == 0x0D and p_tgt:
+                        proc_ops.append(["jump", p_tgt, p_tgt in unit_static_defined_names])
+                    elif p_op in (0x0E, 0x10):
+                        proc_ops.append(["yield", int(p_imm) if p_op == 0x0E else 1])
+                if proc_ops:
+                    p_key = (
+                        sym["name"]
+                        if (sym is not None and sym.get("name"))
+                        else f"{name}@{shndx}:{offset}"
+                    )
+                    cg_proc_scripts.append({
+                        "symbol": p_key,
+                        "binding": (
+                            "weak" if is_weak_global else ("global" if is_global else "local")
+                        ),
+                        "ops": proc_ops,
+                    })
                 continue
 
             if name not in _EXCLUDED_GLOBAL_ARRAYS:
@@ -9810,11 +20377,25 @@ def observe_compile_unit(
         local_callees: dict[str, set[str]] = {}
         local_callers: dict[str, set[str]] = {}
         direct_ext_callers: set[str] = set()
+        ev_direct_asmc: set[str] = set()
+        ev_direct_queue: set[str] = set()
+        ev_direct_slotc_read: set[str] = set()
         for ev_name, ev_ir in unit_event_ir.items():
             for inst in ev_ir["insts"]:
-                if inst[0] in (0x0A, 0x0B):
+                if inst[0] == 0x0D:
+                    ev_direct_asmc.add(ev_name)
+                elif inst[0] == 0x07:
+                    ev_direct_queue.add(ev_name)
+                    if inst[1] == 0 and inst[2] == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
+                elif inst[0] == 0x06:
+                    if ((inst[2] >> 4) & 0xF) == 0xC or ((inst[2] >> 8) & 0xF) == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
+                elif inst[0] in (0x0A, 0x0B):
                     if inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
                         callee = inst[5]
+                        if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
+                            ev_direct_queue.add(ev_name)
                         if callee in unit_event_ir:
                             local_callees.setdefault(ev_name, set()).add(callee)
                             local_callers.setdefault(callee, set()).add(ev_name)
@@ -9832,6 +20413,29 @@ def observe_compile_unit(
                     local_callers.setdefault(callee, set()).add(ev_name)
                     if callee in weak_global_event_ir_names:
                         direct_ext_callers.add(ev_name)
+        # Compute replay eligibility across reachable local CALLs so parents that
+        # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
+        # are always replayed with the full cross-unit ASMC mutation oracles.
+        for ev_name in unit_event_ir:
+            seen_loc: set[str] = set()
+            lstack = [ev_name]
+            reaches_asmc = False
+            reaches_queue_or_slotc = False
+            while lstack:
+                cur_loc = lstack.pop()
+                if cur_loc in seen_loc:
+                    continue
+                seen_loc.add(cur_loc)
+                if cur_loc in ev_direct_asmc:
+                    reaches_asmc = True
+                if cur_loc in ev_direct_queue or cur_loc in ev_direct_slotc_read:
+                    reaches_queue_or_slotc = True
+                if reaches_asmc and reaches_queue_or_slotc:
+                    direct_ext_callers.add(ev_name)
+                    break
+                for c_loc in local_callees.get(cur_loc, ()):
+                    if c_loc not in seen_loc:
+                        lstack.append(c_loc)
 
         external_call_event_roots_set: set[str] = set()
         rev_stack = list(direct_ext_callers)
@@ -9859,8 +20463,6 @@ def observe_compile_unit(
             ev_name: unit_event_ir[ev_name] for ev_name in sorted(exported_names)
         }
 
-        # Decode entry points first; skip standalone decoding for call-only helpers
-        # (called via CALL with no non-CALL reference) once visited in caller context.
         unit_entry_roots = [
             ev_name
             for ev_name in unit_event_ir
@@ -9887,8 +20489,6 @@ def observe_compile_unit(
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
-        # Only replay external-calling entry roots (or unvisited helpers), never
-        # same-unit call-only bridge helpers already covered via their callers.
         external_call_event_roots = sorted(
             ev_name
             for ev_name in external_call_event_roots_set
@@ -10021,6 +20621,59 @@ def observe_compile_unit(
                         else:
                             data_scalar_escaped_global.add(t_name)
 
+        # Collect function relocation targets across allocated code/data sections:
+        # - referenced_*_functions excludes ProcCmd ranges (for CG lifetime ProcCmd isolation)
+        # - address_taken_*_functions captures ALL non-direct-call/branch references across
+        #   data/rodata (including ProcCmd/Menu/ASMC callbacks) AND executable literal pools
+        #   (e.g. R_ARM_ABS32 for function pointers) so active-font propagation seeds ONLY
+        #   real entry/callback/escaping/external roots (4936580916, 4938239761).
+        for fsec_idx, fsec_rmap in relocs.items():
+            if not (0 < fsec_idx < len(sections)):
+                continue
+            fsec = sections[fsec_idx]
+            if fsec["type"] != 1 or not (fsec["flags"] & 0x2):
+                continue
+            fsec_data = fsec["data"]
+            fsec_is_exec = bool(fsec["flags"] & 0x4)
+            fsec_tmap = reloc_types.get(fsec_idx, {})
+            fsec_proc_ranges = [
+                (ps_lo, ps_hi)
+                for (ps_sh, ps_lo, ps_hi) in proc_script_ranges
+                if ps_sh == fsec_idx
+            ]
+            for fr_off, (fr_sym_idx, fr_sym_name, fr_sym_type, fr_sym_shndx, _fr_sym_val) in fsec_rmap.items():
+                in_proc_range = any(ps_lo <= fr_off < ps_hi for ps_lo, ps_hi in fsec_proc_ranges)
+                r_type = fsec_tmap.get(fr_off, 0)
+                is_addr_taken = (not fsec_is_exec) or (r_type not in _ARM_DIRECT_CALL_BRANCH_RELOC_TYPES)
+                if fr_sym_type == 3 and 0 < fr_sym_shndx < len(sections):
+                    if fr_off + 4 <= len(fsec_data):
+                        (f_addend,) = struct.unpack_from("<I", fsec_data, fr_off)
+                        fsym = elf_func_by_loc.get((fr_sym_shndx, f_addend & ~1))
+                        if fsym is not None:
+                            if fsym["bind"] == 0:
+                                if not in_proc_range:
+                                    referenced_local_functions.add(fsym["name"])
+                                if is_addr_taken:
+                                    address_taken_local_functions.add(fsym["name"])
+                            else:
+                                if not in_proc_range:
+                                    referenced_global_functions.add(fsym["name"])
+                                if is_addr_taken:
+                                    address_taken_global_functions.add(fsym["name"])
+                elif fr_sym_name and not fr_sym_name.startswith("$"):
+                    fsym_rec = symbols[fr_sym_idx] if fr_sym_idx < len(symbols) else None
+                    if fsym_rec is not None and fsym_rec["type"] in (0, 2):
+                        if fsym_rec["bind"] == 0:
+                            if not in_proc_range:
+                                referenced_local_functions.add(fr_sym_name)
+                            if is_addr_taken:
+                                address_taken_local_functions.add(fr_sym_name)
+                        else:
+                            if not in_proc_range:
+                                referenced_global_functions.add(fr_sym_name)
+                            if is_addr_taken:
+                                address_taken_global_functions.add(fr_sym_name)
+
         non_readonly_struct_holders: set[str] = set()
         for sh_name in struct_holder_names:
             if not _is_holder_usage_strictly_readonly(
@@ -10090,14 +20743,128 @@ def observe_compile_unit(
         )
         data_escaped_globals = sorted(data_scalar_escaped_global - unit_static_defined_names)
 
+        # Record external global function-pointer or writable-buffer ELF .data initializers
+        # so static load-time initializers (e.g. `void (*gUnk_67)(...) = EvilHelper;`) are
+        # always observed alongside runtime C writes.
+        elf_fnptr_data_inits: dict[str, list[str]] = {}
+        for _esym_name, _esym_rec in elf_by_exact_name.items():
+            if _esym_rec["bind"] == 0 or _esym_rec["type"] not in (0, 1):
+                continue
+            _eshndx = _esym_rec["shndx"]
+            if not (0 < _eshndx < len(sections)):
+                continue
+            _esec = sections[_eshndx]
+            if _esec["type"] != 1 or not (_esec["flags"] & 0x2) or (_esec["flags"] & 0x4):
+                continue
+            _eoff = _esym_rec["value"]
+            _esz = _esym_rec["size"]
+            _ermap = relocs.get(_eshndx, {})
+            _edata = _esec["data"]
+            if _esz == 4 and _eoff + 4 <= len(_edata):
+                if _eoff in _ermap:
+                    _ri, _rn, _rt, _rsh, _rv = _ermap[_eoff]
+                    _tfn: str | None = None
+                    if _rt == 3 and 0 < _rsh < len(sections):
+                        (_radd,) = struct.unpack_from("<I", _edata, _eoff)
+                        _fs = elf_func_by_loc.get((_rsh, _radd & ~1))
+                        if _fs is not None and _fs["name"]:
+                            _tfn = _fs["name"]
+                    elif _rn and not _rn.startswith("$"):
+                        _rs = symbols[_ri] if _ri < len(symbols) else None
+                        if _rs is not None and _rs["type"] in (0, 2):
+                            _tfn = _rn
+                    elf_fnptr_data_inits[_esym_name] = [_tfn] if _tfn else ["<unproven>"]
+                elif _esec["flags"] & 0x1:
+                    (_eword,) = struct.unpack_from("<I", _edata, _eoff)
+                    if _eword != 0:
+                        elf_fnptr_data_inits[_esym_name] = ["<unproven>"]
+            elif (_esec["flags"] & 0x1) and _esz > 4 and _eoff + _esz <= len(_edata):
+                if any(_eoff <= _ro < _eoff + _esz for _ro in _ermap) or any(
+                    _edata[_eoff : _eoff + _esz]
+                ):
+                    elf_fnptr_data_inits[_esym_name] = ["<unproven>"]
+
+        # Finalize IRAM clean buffers & external global fnptr writes against ELF data escapes
+        # and address-taken static slot-writer helpers (finding 4942330122).
+        _data_escaped_any = data_escaped_local | data_escaped_global
+        iram_clean_buffers = sorted(
+            buf
+            for buf, writers in iram_clean_buffer_writers.items()
+            if buf not in unit_static_defined_names
+            and buf not in _data_escaped_any
+            and not any(w in address_taken_local_functions for w in writers)
+        )
+        _clean_buf_set = set(iram_clean_buffers)
+        iram_slot_targets = {
+            sk: vals
+            for sk, vals in iram_slot_targets.items()
+            if sk.split(":", 1)[0] in _clean_buf_set and vals
+        }
+        global_fnptr_writes = {
+            gname: vals
+            for gname, vals in global_fnptr_writes.items()
+            if gname not in unit_static_defined_names
+            and gname not in _data_escaped_any
+            and vals
+        }
+        tactician_grids = _extract_elf_tactician_grids(
+            sections=sections,
+            relocs=relocs,
+            symbols=symbols,
+            dies=dies,
+            elf_by_exact_name=elf_by_exact_name,
+            logical_source=unit["logical_source"],
+            selected_source=unit["selected_source"],
+            defined_functions=defined_functions,
+        )
+        for _box_ent in (*direct_calls, *array_call_refs, *getter_call_refs):
+            _used_box_wrappers = _box_ent.pop("box_initial_page_rows_from_param", None)
+            if _used_box_wrappers:
+                if any(w in address_taken_local_functions for w in _used_box_wrappers):
+                    _box_ent.pop("box_initial_page_rows", None)
+
     step2_computed: dict[str, Any] = {
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
         "array_call_refs": array_call_refs,
         "field_table_refs": field_table_refs,
+        "message_getters": message_getters,
+        "getter_call_refs": getter_call_refs,
         "integer_arrays": integer_arrays,
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
+        "subtitle_help_targets": subtitle_help_targets,
+        "subtitle_help_calls": subtitle_help_calls,
+        "event_slot_c_targets": event_slot_c_targets,
+        "event_slot_c_calls": event_slot_c_calls,
+        "function_calls": function_calls,
+        "fnptr_call_refs": fnptr_call_refs,
+        "fnptr_return_targets": fnptr_return_targets,
+        "global_fnptr_writes": global_fnptr_writes,
+        "iram_clean_buffers": iram_clean_buffers,
+        "iram_slot_targets": iram_slot_targets,
+        "elf_fnptr_data_inits": elf_fnptr_data_inits,
+        "func_font_summaries": func_font_summaries,
+        "font_initializer_behaviors": font_initializer_behaviors,
+        "func_cg_summaries": func_cg_summaries,
+        "func_cg_state_summaries": func_cg_state_summaries,
+        "func_box_config_summaries": func_box_config_summaries,
+        "cg_proc_scripts": cg_proc_scripts,
+        "referenced_local_functions": sorted(referenced_local_functions),
+        "referenced_global_functions": sorted(referenced_global_functions),
+        "address_taken_local_functions": sorted(address_taken_local_functions),
+        "address_taken_global_functions": sorted(address_taken_global_functions),
+        "get_item_data_tables": get_item_data_tables,
+        "get_item_data_unresolved": get_item_data_unresolved,
+        "cache_overwrite_helper_calls": cache_overwrite_helper_calls,
+        "fixed_width_surface_allocations": fixed_width_surface_allocations,
+        "fixed_width_surface_resolvers": fixed_width_surface_resolvers,
+        "queue_mutating_functions": queue_mutating_functions,
+        "slot_c_mutating_functions": slot_c_mutating_functions,
+        "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
+        "unconditional_slot_c_functions": unconditional_slot_c_functions,
+        "indirect_call_functions": indirect_call_functions,
+        "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
         "global_symbol_bindings": global_symbol_bindings,
@@ -10113,6 +20880,7 @@ def observe_compile_unit(
         "mutable_global_arrays": sorted(global_mutable_arrays),
         "mutable_global_scalars": sorted(global_mutable_scalars),
         "escaped_globals": escaped_globals,
+        "static_defined_symbols": sorted(unit_static_defined_names),
         "data_escaped_globals": data_escaped_globals,
         "struct_scalar_edges": external_struct_scalar_edges,
         "non_readonly_struct_holders": external_non_readonly_struct_holders,
@@ -10131,6 +20899,7 @@ def observe_compile_unit(
         "external_call_event_roots": external_call_event_roots,
         "local_non_call_referenced_events": sorted(local_non_call_referenced_events),
         "external_non_call_referenced_events": sorted(external_non_call_referenced_events),
+        "tactician_grids": tactician_grids,
     }
     if cache_dir is not None and cache_key is not None:
         _store_step2_cache(cache_dir, cache_key, step2_computed)
@@ -10288,6 +21057,24 @@ def _write_unit_observation_task(
     return index, depfile_path_str
 
 
+RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE = "src/data/localized_font_data.c"
+
+
+def _validate_excluded_logical_sources(
+    exclude_logical_sources: Iterable[str],
+) -> frozenset[str]:
+    """Allow excluding only the resource-only font atlas unit during source-only inventory observation."""
+    excluded = frozenset(exclude_logical_sources)
+    unsupported = excluded - {RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE}
+    if unsupported:
+        raise CompiledInputError(
+            "only the resource-only font atlas unit "
+            f"{RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE!r} may be excluded from "
+            f"source-only observation, got {sorted(unsupported)!r}"
+        )
+    return excluded
+
+
 def observe_all_units(
     context_path: Path,
     *,
@@ -10295,15 +21082,20 @@ def observe_all_units(
     stamp_path: Path | None = None,
     depfile_path: Path | None = None,
     generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
     max_workers: int | None = None,
 ) -> dict[str, int]:
     """Observe all selected units in parallel, reusing fresh per-unit .textobs.json caches."""
     context = load_compile_context(context_path)
     root = Path(context["source_root"])
+    excluded = _validate_excluded_logical_sources(exclude_logical_sources)
     units = [
         unit for unit in context["units"]
-        if unit["logical_source"] != "src/localized_game_text-catalog.c"
-        or generated_catalog_dir is not None
+        if (
+            unit["logical_source"] != "src/localized_game_text-catalog.c"
+            or generated_catalog_dir is not None
+        )
+        and unit["logical_source"] not in excluded
     ]
     obs_paths: list[Path] = []
     dep_paths: list[Path] = []
@@ -10520,14 +21312,19 @@ def collect_compiled_observations(
     *,
     observations_dir: Path | None = None,
     generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
     max_workers: int | None = None,
 ) -> tuple[CompileContext, list[dict[str, Any]]]:
     context = load_compile_context(context_path)
     root = Path(context["source_root"])
+    excluded = _validate_excluded_logical_sources(exclude_logical_sources)
     units = [
         unit for unit in context["units"]
-        if unit["logical_source"] != "src/localized_game_text-catalog.c"
-        or generated_catalog_dir is not None
+        if (
+            unit["logical_source"] != "src/localized_game_text-catalog.c"
+            or generated_catalog_dir is not None
+        )
+        and unit["logical_source"] not in excluded
     ]
     results: list[dict[str, Any] | None] = [None] * len(units)
     pending: list[tuple[int, CompileUnit, bool]] = []
@@ -10651,24 +21448,346 @@ def _resolve_external_definitions(
     return winners, ambiguous
 
 
-def validate_compiled_references(
-    context_path: Path,
-    *,
-    target_count: int,
-    valid_portrait_ids: frozenset[int] | None = None,
-    observations_dir: Path | None = None,
-    generated_catalog_dir: Path | None = None,
-) -> tuple[dict[int, tuple[EventContinuationModel, ...]], dict[str, int]]:
-    """Validate all compiler-selected message/portrait/event references."""
-    _context, observations = collect_compiled_observations(
-        context_path,
-        observations_dir=observations_dir,
-        generated_catalog_dir=generated_catalog_dir,
-    )
+def _entry_owner_binding(entry: Mapping[str, Any], owner_key: str) -> str | None:
+    binding = entry.get("owner_binding")
+    if binding is not None:
+        return str(binding)
+    owner_val = entry.get(owner_key)
+    if not owner_val:
+        return None
+    return "local" if str(owner_val).startswith("<local:") else "external"
 
-    # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >
-    # weak (STB_WEAK) precedence so cross-unit joins are strictly order-independent
-    # and reject ambiguous ownership across array, scalar, function, and event joins (4932541839).
+
+@dataclass
+class _ResolvedElfProgram:
+    """Order-independent strong (`STB_GLOBAL`) > weak (`STB_WEAK`) program symbol index."""
+
+    elf_sym_winner: dict[str, tuple[int, str, Any]]
+    elf_sym_ambiguous: dict[str, str]
+    global_arrays: dict[str, tuple[str, list[int]]]
+    ambiguous_global_arrays: dict[str, str]
+    global_scalars: dict[str, tuple[str, int]]
+    ambiguous_global_scalars: dict[str, str]
+    global_array_elem_specs: dict[str, tuple[int, bool]]
+    global_array_buffer_specs: dict[str, tuple[int, tuple[int, ...]]]
+    global_mutable_arrays: set[str]
+    global_mutable_scalars: set[str]
+    global_incbin_arrays_map: dict[str, str]
+    global_relocated_arrays_map: dict[str, str]
+    global_const_writes: dict[str, list[int]]
+    global_nonconst_writes: dict[str, str]
+    global_scalar_const_writes: dict[str, list[int]]
+    global_scalar_nonconst_writes: dict[str, str]
+    global_fn_def_obs: dict[str, Mapping[str, Any]]
+    ambiguous_global_functions: dict[str, str]
+
+    @staticmethod
+    def is_unit_local_array(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name not in unit_obs.get("global_integer_arrays", {})
+            and sym_name not in unit_obs.get("global_incbin_stubbed_arrays", ())
+        )
+
+    @staticmethod
+    def is_unit_local_scalar(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name in unit_obs.get("integer_scalars", {})
+            and sym_name not in unit_obs.get("global_integer_scalars", {})
+        )
+
+    def is_overridden_weak_retained_field(
+        self,
+        cand_idx: int,
+        item: Mapping[str, Any],
+        unit_obs: Mapping[str, Any] | None = None,
+    ) -> bool:
+        if unit_obs is not None:
+            caller = item.get("caller")
+            if caller and self.is_overridden_weak_function(cand_idx, unit_obs, caller):
+                return True
+        if not item.get("weak_definition") or _entry_owner_binding(item, "symbol") != "external":
+            return False
+        base = _base_elf_symbol(str(item.get("symbol", "")))
+        winner = self.elf_sym_winner.get(base)
+        return winner is not None and winner[0] != cand_idx
+
+    def is_overridden_weak_function(
+        self, cand_idx: int, unit_obs: Mapping[str, Any], fn_name: str
+    ) -> bool:
+        if fn_name in unit_obs.get("local_defined_functions", ()):
+            return False
+        if fn_name not in unit_obs.get("global_defined_functions", ()):
+            return False
+        winner = self.elf_sym_winner.get(fn_name)
+        return winner is not None and winner[0] != cand_idx
+
+    def resolve_scalar_global_values(
+        self, unit_obs: Mapping[str, Any], sym_name: str
+    ) -> list[int] | None:
+        unit_scalars = unit_obs.get("integer_scalars", {})
+        unit_larr = unit_obs.get("local_integer_arrays", {})
+        sgkey = f"<scalar_global>::{sym_name}"
+        if self.is_unit_local_scalar(unit_obs, sym_name):
+            init_v = int(unit_scalars[sym_name])
+            extra_sc = unit_larr.get(sgkey, ())
+            return [init_v] + [v for v in extra_sc if v != init_v]
+        if sym_name in self.ambiguous_global_scalars:
+            raise CompiledInputError(
+                f"{unit_obs['selected_source']}: {self.ambiguous_global_scalars[sym_name]}"
+            )
+        if sym_name in self.global_scalars:
+            init_v = int(self.global_scalars[sym_name][1])
+            return [init_v] + [
+                v for v in self.global_scalar_const_writes.get(sym_name, ()) if v != init_v
+            ]
+        if sgkey in unit_larr:
+            return [0] + [v for v in unit_larr[sgkey] if v != 0]
+        return None
+
+    def resolve_retained_field_values(
+        self,
+        observations: Sequence[Mapping[str, Any]],
+        ref_obs_idx: int,
+        ref_obs: Mapping[str, Any],
+        ref: Mapping[str, Any],
+        *,
+        fail_on_unresolved_mutation: bool,
+    ) -> list[int]:
+        ref_sym = str(ref["symbol"])
+        rf_name = ref_sym[len("<retained_field:") : -1]
+        rf_struct_hint = ref.get("local_key")
+        rf_owner_sym = ref.get("owner_symbol")
+        rf_owner_binding = _entry_owner_binding(ref, "owner_symbol")
+        rf_src = ref_obs["selected_source"]
+        rf_vals: list[int] = []
+
+        def _owner_matches(
+            entry: Mapping[str, Any],
+            owner_key: str,
+            cand_obs_idx: int,
+        ) -> bool:
+            f_raw = str(entry.get("field", ""))
+            if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
+                return False
+            if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
+                return False
+            if rf_owner_sym:
+                c_sym = entry.get(owner_key)
+                if not c_sym or c_sym != rf_owner_sym:
+                    return False
+                c_binding = _entry_owner_binding(entry, owner_key)
+                if rf_owner_binding == "local":
+                    if cand_obs_idx != ref_obs_idx or c_binding != "local":
+                        return False
+                elif rf_owner_binding == "external":
+                    if c_binding != "external":
+                        return False
+            return True
+
+        search_units = (
+            ((ref_obs_idx, ref_obs),)
+            if (rf_owner_sym and rf_owner_binding == "local")
+            else tuple(enumerate(observations))
+        )
+        for cand_idx, any_obs in search_units:
+            for rf in any_obs.get("retained_fields", ()):
+                if not _owner_matches(rf, "symbol", cand_idx):
+                    continue
+                if self.is_overridden_weak_retained_field(cand_idx, rf, any_obs):
+                    continue
+                if _entry_owner_binding(rf, "symbol") == "external":
+                    rf_base = _base_elf_symbol(str(rf.get("symbol", "")))
+                    if rf_base in self.elf_sym_ambiguous:
+                        raise CompiledInputError(f"{rf_src}: {self.elf_sym_ambiguous[rf_base]}")
+                if rf.get("unresolved_mutation"):
+                    if fail_on_unresolved_mutation:
+                        raise CompiledInputError(
+                            f"{rf_src}: unresolved mutation of retained message field "
+                            f"{rf_name} passed to {ref['function']}"
+                        )
+                    continue
+                rv = int(rf["value"])
+                if rv not in rf_vals:
+                    rf_vals.append(rv)
+            for ft in any_obs.get("field_table_refs", ()):
+                if ft.get("unresolved_expr"):
+                    continue
+                ft_caller = ft.get("caller")
+                if ft_caller and self.is_overridden_weak_function(cand_idx, any_obs, ft_caller):
+                    continue
+                if not _owner_matches(ft, "field_symbol", cand_idx):
+                    continue
+                ft_tsym = ft["symbol"]
+                ft_lkey = ft.get("local_key")
+                ft_larr = any_obs.get("local_integer_arrays", {})
+                ft_uarr = any_obs.get("integer_arrays", {})
+                if ft.get("is_scalar_global"):
+                    ft_vals: Sequence[int] = self.resolve_scalar_global_values(any_obs, ft_tsym) or ()
+                elif ft_lkey is not None and ft_lkey in ft_larr:
+                    ft_vals = ft_larr[ft_lkey]
+                elif ft_tsym in ft_uarr and self.is_unit_local_array(any_obs, ft_tsym):
+                    ft_vals = list(ft_uarr[ft_tsym]) + [
+                        v
+                        for v in ft_larr.get(f"<global>::{ft_tsym}", ())
+                        if v not in ft_uarr[ft_tsym]
+                    ]
+                elif ft_tsym in self.ambiguous_global_arrays:
+                    raise CompiledInputError(f"{rf_src}: {self.ambiguous_global_arrays[ft_tsym]}")
+                elif ft_tsym in self.global_arrays:
+                    ft_base = self.global_arrays[ft_tsym][1]
+                    ft_vals = list(ft_base) + [
+                        v for v in self.global_const_writes.get(ft_tsym, ()) if v not in ft_base
+                    ]
+                elif f"<global>::{ft_tsym}" in ft_larr:
+                    ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
+                else:
+                    ft_vals = ()
+                ft_guarded = set(ft.get("guarded_sentinels", ()))
+                ft_delta = int(ft.get("offset_delta", 0))
+                ft_bc = ft.get("base_casts", ())
+                ft_oc = ft.get("casts", ())
+                for fv in ft_vals:
+                    if fv in ft_guarded:
+                        continue
+                    fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
+                    if fe not in rf_vals:
+                        rf_vals.append(fe)
+        return rf_vals
+
+    def resolve_shop_offsets(
+        self,
+        obs: Mapping[str, Any],
+        offset_table_name: str,
+        fn_name: str,
+        src: str,
+        *,
+        allow_legacy_fallback: bool = False,
+    ) -> list[int]:
+        """Resolve shop offset table in the wrapper's winning ELF defining TU."""
+        local_fns = obs.get("local_defined_functions", ())
+        global_fns = obs.get("global_defined_functions", ())
+        has_linkage = bool(local_fns or global_fns)
+        if fn_name in local_fns:
+            wrapper_obs: Mapping[str, Any] | None = obs
+        elif fn_name in self.ambiguous_global_functions:
+            raise CompiledInputError(
+                f"{src}: {self.ambiguous_global_functions[fn_name]} (called via {fn_name})"
+            )
+        elif fn_name in self.global_fn_def_obs:
+            wrapper_obs = self.global_fn_def_obs[fn_name]
+        elif allow_legacy_fallback and not has_linkage:
+            wrapper_obs = obs
+        else:
+            wrapper_obs = None
+        gkey = f"<global>::{offset_table_name}"
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs.get("integer_arrays", {})
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
+            w_reloc = set(wrapper_obs.get("relocated_integer_arrays", ()))
+            w_is_local = self.is_unit_local_array(wrapper_obs, offset_table_name)
+            if w_is_local:
+                if offset_table_name in w_incbin:
+                    raise CompiledInputError(
+                        f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                        "cannot be validated through stubbed observation"
+                    )
+                if offset_table_name in w_reloc:
+                    raise CompiledInputError(
+                        f"{src}: offset table {offset_table_name} used by {fn_name} contains "
+                        "relocated address-valued element(s)"
+                    )
+                if offset_table_name in w_arrays:
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    vals = list(w_arrays[offset_table_name])
+                    for wval in w_local_arrays.get(gkey, ()):
+                        if wval not in vals:
+                            vals.append(wval)
+                    return vals
+                if offset_table_name in wrapper_obs.get("static_written_symbols", ()):
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    if gkey in w_local_arrays:
+                        return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+        if offset_table_name in self.ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"{src}: {self.ambiguous_global_arrays[offset_table_name]} (used by {fn_name})"
+            )
+        if offset_table_name in self.global_incbin_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
+                f"(from {self.global_incbin_arrays_map[offset_table_name]}) used by {fn_name} "
+                "cannot be validated through stubbed observation"
+            )
+        if offset_table_name in self.global_relocated_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit offset table {offset_table_name} "
+                f"(from {self.global_relocated_arrays_map[offset_table_name]}) used by {fn_name} "
+                "contains relocated address-valued element(s)"
+            )
+        if offset_table_name in self.global_arrays:
+            if offset_table_name in self.global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            vals = list(self.global_arrays[offset_table_name][1])
+            for wval in self.global_const_writes.get(offset_table_name, ()):
+                if wval not in vals:
+                    vals.append(wval)
+            return vals
+        if offset_table_name in self.global_nonconst_writes:
+            raise CompiledInputError(
+                f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                "has an unresolved non-constant write"
+            )
+        if offset_table_name in self.global_const_writes:
+            return [0] + [v for v in self.global_const_writes[offset_table_name] if v != 0]
+        if wrapper_obs is not None:
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            if gkey in w_unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+        return [0, 1, 2]
+
+    def effective_unit_defined_fns(
+        self, observations: Sequence[Mapping[str, Any]]
+    ) -> list[tuple[str, frozenset[str]]]:
+        """Return per-unit defined functions excluding overridden weak or ambiguous external definitions."""
+        result: list[tuple[str, frozenset[str]]] = []
+        for oi, obs in enumerate(observations):
+            local_fns = set(obs.get("local_defined_functions", ()))
+            global_fns = set(obs.get("global_defined_functions", ()))
+            if local_fns or global_fns:
+                eff_fns = local_fns | {
+                    gfn
+                    for gfn in global_fns
+                    if gfn not in self.ambiguous_global_functions
+                    and not self.is_overridden_weak_function(oi, obs, gfn)
+                }
+            else:
+                eff_fns = set(obs.get("defined_functions", ()))
+            result.append((obs["selected_source"], frozenset(eff_fns)))
+        return result
+
+
+def _resolve_program_elf_symbols(
+    observations: Sequence[Mapping[str, Any]],
+) -> _ResolvedElfProgram:
+    """Resolve program-wide external ELF symbol ownership (strong > weak, order-independent)."""
     elf_sym_candidates: dict[str, list[tuple[int, str, str, None]]] = {}
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -10712,6 +21831,7 @@ def validate_compiled_references(
     global_nonconst_writes: dict[str, str] = {}
     global_scalar_const_writes: dict[str, list[int]] = {}
     global_scalar_nonconst_writes: dict[str, str] = {}
+
     for obs_idx, obs in enumerate(observations):
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
@@ -10831,6 +21951,7 @@ def validate_compiled_references(
                 ):
                     continue
                 global_scalar_nonconst_writes.setdefault(ssym, obs["selected_source"])
+
     # Fail closed if a weak global array/scalar was overridden by an incompatible strong symbol.
     for sym in seen_global_array_keys:
         if sym in ambiguous_global_arrays or sym in global_arrays or sym in global_incbin_arrays_map:
@@ -10857,177 +21978,6 @@ def validate_compiled_references(
     for sym in global_mutable_scalars & global_data_escaped_symbols.keys():
         global_scalar_nonconst_writes.setdefault(sym, global_data_escaped_symbols[sym])
 
-    def _require_active(value: int, source: str, desc: str) -> None:
-        if not (0 <= value < target_count):
-            raise CompiledInputError(
-                f"{source}: native {desc} ({value} / 0x{value & 0xFFFF:04X}) is outside "
-                f"the active message set of {target_count} targets"
-            )
-
-    def _is_unit_local_array(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
-        return (
-            sym_name not in unit_obs.get("global_integer_arrays", {})
-            and sym_name not in unit_obs.get("global_incbin_stubbed_arrays", ())
-        )
-
-    def _is_unit_local_scalar(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
-        return (
-            sym_name in unit_obs.get("integer_scalars", {})
-            and sym_name not in unit_obs.get("global_integer_scalars", {})
-        )
-
-    def _resolve_scalar_global_values(
-        unit_obs: Mapping[str, Any], sym_name: str
-    ) -> list[int] | None:
-        unit_scalars = unit_obs.get("integer_scalars", {})
-        unit_larr = unit_obs.get("local_integer_arrays", {})
-        sgkey = f"<scalar_global>::{sym_name}"
-        if _is_unit_local_scalar(unit_obs, sym_name):
-            init_v = int(unit_scalars[sym_name])
-            extra_sc = unit_larr.get(sgkey, ())
-            return [init_v] + [v for v in extra_sc if v != init_v]
-        if sym_name in ambiguous_global_scalars:
-            raise CompiledInputError(
-                f"{unit_obs['selected_source']}: {ambiguous_global_scalars[sym_name]}"
-            )
-        if sym_name in global_scalars:
-            init_v = int(global_scalars[sym_name][1])
-            return [init_v] + [
-                v for v in global_scalar_const_writes.get(sym_name, ()) if v != init_v
-            ]
-        if sgkey in unit_larr:
-            return [0] + [v for v in unit_larr[sgkey] if v != 0]
-        return None
-
-    def _entry_owner_binding(entry: Mapping[str, Any], owner_key: str) -> str | None:
-        binding = entry.get("owner_binding")
-        if binding is not None:
-            return str(binding)
-        owner_val = entry.get(owner_key)
-        if not owner_val:
-            return None
-        return "local" if str(owner_val).startswith("<local:") else "external"
-
-    def _is_overridden_weak_retained_field(cand_idx: int, item: Mapping[str, Any]) -> bool:
-        if not item.get("weak_definition") or _entry_owner_binding(item, "symbol") != "external":
-            return False
-        base = _base_elf_symbol(str(item.get("symbol", "")))
-        winner = elf_sym_winner.get(base)
-        return winner is not None and winner[0] != cand_idx
-
-    def _resolve_retained_field_values(
-        ref_obs_idx: int,
-        ref_obs: Mapping[str, Any],
-        ref: Mapping[str, Any],
-        *,
-        fail_on_unresolved_mutation: bool,
-    ) -> list[int]:
-        ref_sym = str(ref["symbol"])
-        rf_name = ref_sym[len("<retained_field:") : -1]
-        rf_struct_hint = ref.get("local_key")
-        rf_owner_sym = ref.get("owner_symbol")
-        rf_owner_binding = _entry_owner_binding(ref, "owner_symbol")
-        rf_src = ref_obs["selected_source"]
-        rf_vals: list[int] = []
-
-        def _owner_matches(
-            entry: Mapping[str, Any],
-            owner_key: str,
-            cand_obs_idx: int,
-        ) -> bool:
-            f_raw = str(entry.get("field", ""))
-            if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
-                return False
-            if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
-                return False
-            if rf_owner_sym:
-                c_sym = entry.get(owner_key)
-                if not c_sym or c_sym != rf_owner_sym:
-                    return False
-                c_binding = _entry_owner_binding(entry, owner_key)
-                if rf_owner_binding == "local":
-                    if cand_obs_idx != ref_obs_idx or c_binding != "local":
-                        return False
-                elif rf_owner_binding == "external":
-                    if c_binding != "external":
-                        return False
-            return True
-
-        search_units = (
-            ((ref_obs_idx, ref_obs),)
-            if (rf_owner_sym and rf_owner_binding == "local")
-            else tuple(enumerate(observations))
-        )
-        for cand_idx, any_obs in search_units:
-            for rf in any_obs.get("retained_fields", ()):
-                if not _owner_matches(rf, "symbol", cand_idx):
-                    continue
-                if _entry_owner_binding(rf, "symbol") == "external":
-                    rf_base = _base_elf_symbol(str(rf.get("symbol", "")))
-                    if rf_base in elf_sym_ambiguous:
-                        raise CompiledInputError(f"{rf_src}: {elf_sym_ambiguous[rf_base]}")
-                    if _is_overridden_weak_retained_field(cand_idx, rf):
-                        continue
-                if rf.get("unresolved_mutation"):
-                    if fail_on_unresolved_mutation:
-                        raise CompiledInputError(
-                            f"{rf_src}: unresolved mutation of retained message field "
-                            f"{rf_name} passed to {ref['function']}"
-                        )
-                    continue
-                rv = int(rf["value"])
-                if rv not in rf_vals:
-                    rf_vals.append(rv)
-            for ft in any_obs.get("field_table_refs", ()):
-                if ft.get("unresolved_expr"):
-                    continue
-                if not _owner_matches(ft, "field_symbol", cand_idx):
-                    continue
-                ft_tsym = ft["symbol"]
-                ft_lkey = ft.get("local_key")
-                ft_larr = any_obs.get("local_integer_arrays", {})
-                ft_uarr = any_obs.get("integer_arrays", {})
-                if ft.get("is_scalar_global"):
-                    ft_vals: Sequence[int] = _resolve_scalar_global_values(any_obs, ft_tsym) or ()
-                elif ft_lkey is not None and ft_lkey in ft_larr:
-                    ft_vals = ft_larr[ft_lkey]
-                elif ft_tsym in ft_uarr and _is_unit_local_array(any_obs, ft_tsym):
-                    ft_vals = list(ft_uarr[ft_tsym]) + [
-                        v
-                        for v in ft_larr.get(f"<global>::{ft_tsym}", ())
-                        if v not in ft_uarr[ft_tsym]
-                    ]
-                elif ft_tsym in ambiguous_global_arrays:
-                    raise CompiledInputError(f"{rf_src}: {ambiguous_global_arrays[ft_tsym]}")
-                elif ft_tsym in global_arrays:
-                    ft_base = global_arrays[ft_tsym][1]
-                    ft_vals = list(ft_base) + [
-                        v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
-                    ]
-                elif f"<global>::{ft_tsym}" in ft_larr:
-                    ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
-                else:
-                    ft_vals = ()
-                ft_guarded = set(ft.get("guarded_sentinels", ()))
-                ft_delta = int(ft.get("offset_delta", 0))
-                ft_bc = ft.get("base_casts", ())
-                ft_oc = ft.get("casts", ())
-                for fv in ft_vals:
-                    if fv in ft_guarded:
-                        continue
-                    fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
-                    if fe not in rf_vals:
-                        rf_vals.append(fe)
-        return rf_vals
-
-    direct_count = 0
-    shop_count = 0
-    table_count = 0
-    field_count = 0
-    event_msg_count = 0
-    event_portrait_count = 0
-    cont_by_target: dict[int, list[EventContinuationModel]] = {}
-
     global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
     ambiguous_global_functions: dict[str, str] = {}
     seen_global_fn_names: set[str] = set()
@@ -11050,103 +22000,5110 @@ def validate_compiled_references(
                 f"in {elf_sym_winner[_gfn][1]}"
             )
 
+    return _ResolvedElfProgram(
+        elf_sym_winner=elf_sym_winner,
+        elf_sym_ambiguous=elf_sym_ambiguous,
+        global_arrays=global_arrays,
+        ambiguous_global_arrays=ambiguous_global_arrays,
+        global_scalars=global_scalars,
+        ambiguous_global_scalars=ambiguous_global_scalars,
+        global_array_elem_specs=global_array_elem_specs,
+        global_array_buffer_specs=global_array_buffer_specs,
+        global_mutable_arrays=global_mutable_arrays,
+        global_mutable_scalars=global_mutable_scalars,
+        global_incbin_arrays_map=global_incbin_arrays_map,
+        global_relocated_arrays_map=global_relocated_arrays_map,
+        global_const_writes=global_const_writes,
+        global_nonconst_writes=global_nonconst_writes,
+        global_scalar_const_writes=global_scalar_const_writes,
+        global_scalar_nonconst_writes=global_scalar_nonconst_writes,
+        global_fn_def_obs=global_fn_def_obs,
+        ambiguous_global_functions=ambiguous_global_functions,
+    )
+
+
+def _build_program_fnptr_resolver(
+    observations: Sequence[Mapping[str, Any]],
+    elf: _ResolvedElfProgram,
+    unit_local_fns: Mapping[int, set[str]],
+    unit_global_fns: Mapping[int, set[str]],
+    global_fn_def_units: Mapping[str, list[int]],
+):
+    """Build a program-wide compiler-observed function-pointer & IRAM slot target resolver.
+
+    Never exempts any wrapper by pathname: every global function pointer and IRAM buffer slot
+    must have all writes across all selected units proven cleanly, and every resolved target
+    carries its `(origin_oi, symbol)` so even cross-TU static helpers are traversed.
+    """
+    unit_touched_globals: list[set[str]] = []
+    unit_buf_touched: list[set[str]] = []
+    candidate_buffers: set[str] = set()
+    candidate_globals: set[str] = set()
+
+    for obs in observations:
+        touched_g: set[str] = set(obs.get("data_escaped_globals", ()))
+        for k in obs.get("unresolved_local_arrays", ()):
+            if k.startswith("<scalar_global>::"):
+                touched_g.add(k[len("<scalar_global>::") :])
+            elif k.startswith("<global>::"):
+                touched_g.add(k[len("<global>::") :])
+        for k in obs.get("local_integer_arrays", {}):
+            if k.startswith("<scalar_global>::"):
+                touched_g.add(k[len("<scalar_global>::") :])
+            elif k.startswith("<global>::"):
+                touched_g.add(k[len("<global>::") :])
+        for gname in obs.get("global_fnptr_writes", {}):
+            touched_g.add(gname)
+            candidate_globals.add(gname)
+        for gname in obs.get("elf_fnptr_data_inits", {}):
+            candidate_globals.add(gname)
+        unit_touched_globals.append(touched_g)
+
+        buf_t = set(touched_g) | set(obs.get("escaped_globals", ())) | set(
+            obs.get("elf_fnptr_data_inits", {})
+        )
+        unit_buf_touched.append(buf_t)
+        candidate_buffers.update(obs.get("iram_clean_buffers", ()))
+
+    # 1. Verify IRAM code buffers across all units.
+    program_clean_buffers: set[str] = set()
+    program_slot_targets: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    for buf in candidate_buffers:
+        all_clean = True
+        for oi, obs in enumerate(observations):
+            clean_here = buf in obs.get("iram_clean_buffers", ())
+            if buf in obs.get("elf_fnptr_data_inits", {}):
+                all_clean = False
+                break
+            if buf in unit_buf_touched[oi] and not clean_here:
+                all_clean = False
+                break
+        if not all_clean:
+            continue
+        program_clean_buffers.add(buf)
+        for oi, obs in enumerate(observations):
+            for sk, vals in obs.get("iram_slot_targets", {}).items():
+                if not sk.startswith(f"{buf}:"):
+                    continue
+                try:
+                    off_i = int(sk.split(":", 1)[1], 0)
+                except ValueError:
+                    continue
+                bucket = program_slot_targets.setdefault((buf, off_i), [])
+                for v in vals:
+                    if v and v[0] == "sym" and len(v) >= 2:
+                        item = (oi, str(v[1]))
+                        if item not in bucket:
+                            bucket.append(item)
+
+    # 2. Resolve global function-pointer variables across all units.
+    resolved_global_fnptrs: dict[str, list[tuple[int, str]]] = {}
+    for gname in candidate_globals:
+        targets: list[tuple[int, str]] = []
+        ok = True
+        for oi, obs in enumerate(observations):
+            elf_inits = obs.get("elf_fnptr_data_inits", {}).get(gname)
+            if elf_inits is not None:
+                for et in elf_inits:
+                    if et == "<unproven>":
+                        ok = False
+                        break
+                    item = (oi, str(et))
+                    if item not in targets:
+                        targets.append(item)
+                if not ok:
+                    break
+            if gname in unit_touched_globals[oi]:
+                gw = obs.get("global_fnptr_writes", {}).get(gname)
+                if gw is None:
+                    ok = False
+                    break
+                for entry in gw:
+                    if not entry:
+                        ok = False
+                        break
+                    if entry[0] == "sym" and len(entry) >= 2:
+                        item = (oi, str(entry[1]))
+                        if item not in targets:
+                            targets.append(item)
+                    elif entry[0] == "iram_sym" and len(entry) >= 3:
+                        buf_s, target_s = str(entry[1]), str(entry[2])
+                        if buf_s not in program_clean_buffers:
+                            ok = False
+                            break
+                        item = (oi, target_s)
+                        if item not in targets:
+                            targets.append(item)
+                    else:
+                        ok = False
+                        break
+                if not ok:
+                    break
+        if ok and targets:
+            resolved_global_fnptrs[gname] = targets
+
+    def _expand_refs(
+        origin_oi: int,
+        refs: Sequence[Sequence[Any]],
+        seen_ret: set[tuple[int, str]] | None = None,
+    ) -> list[tuple[int, str]] | None:
+        if seen_ret is None:
+            seen_ret = set()
+        out: list[tuple[int, str]] = []
+        for ref in refs:
+            if not ref:
+                return None
+            kind = ref[0]
+            if kind == "sym" and len(ref) >= 2:
+                item = (origin_oi, str(ref[1]))
+                if item not in out:
+                    out.append(item)
+            elif kind == "global_fnptr" and len(ref) >= 2:
+                g_t = resolved_global_fnptrs.get(str(ref[1]))
+                if not g_t:
+                    return None
+                for item in g_t:
+                    if item not in out:
+                        out.append(item)
+            elif kind == "buf_slot" and len(ref) >= 3:
+                buf_s, off_i = str(ref[1]), int(ref[2])
+                if buf_s not in program_clean_buffers:
+                    return None
+                slot_t = program_slot_targets.get((buf_s, off_i))
+                if not slot_t:
+                    return None
+                for item in slot_t:
+                    if item not in out:
+                        out.append(item)
+            elif kind == "ret_of" and len(ref) >= 2:
+                helper = str(ref[1])
+                if helper in unit_local_fns[origin_oi]:
+                    h_units = [origin_oi]
+                elif helper in elf.ambiguous_global_functions:
+                    return None
+                elif helper in unit_global_fns[origin_oi]:
+                    h_units = [origin_oi]
+                elif helper in global_fn_def_units:
+                    h_units = list(global_fn_def_units[helper])
+                else:
+                    return None
+                for h_oi in h_units:
+                    if (h_oi, helper) in seen_ret:
+                        continue
+                    seen_ret.add((h_oi, helper))
+                    h_rets = observations[h_oi].get("fnptr_return_targets", {}).get(helper)
+                    if h_rets is None:
+                        return None
+                    sub = _expand_refs(h_oi, h_rets, seen_ret)
+                    if sub is None:
+                        return None
+                    for item in sub:
+                        if item not in out:
+                            out.append(item)
+            else:
+                return None
+        return out
+
+    return resolved_global_fnptrs, _expand_refs
+
+
+def _build_slot_c_callback_resolver(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    elf_program: _ResolvedElfProgram | None = None,
+):
+    """Build a TU/linkage-scoped resolver mapping (consumer_obs_idx, asmc_name) -> [(call_src, val), ...].
+
+    Supports literal values, finite compiler-observed tables (e.g. `SetEventSlotC(ids[i])`),
+    and fails closed with CompiledInputError if a text-bound callback has an unresolved producer.
+    """
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    global_arrays = elf.global_arrays
+    ambiguous_global_arrays = elf.ambiguous_global_arrays
+    global_incbin_arrays_map = elf.global_incbin_arrays_map
+    global_const_writes = elf.global_const_writes
+    global_nonconst_writes = elf.global_nonconst_writes
+
+    recs_by_unit_fn: dict[tuple[int, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    recs_by_obs: dict[int, list[tuple[int, Mapping[str, Any]]]] = {}
+    recs_by_fn_fallback: dict[str, list[tuple[int, Mapping[str, Any]]]] = {}
+    unit_local_fns: dict[int, set[str]] = {}
+    unit_global_fns: dict[int, set[str]] = {}
+    global_fn_def_units: dict[str, list[int]] = {}
+    legacy_fn_def_units: dict[str, list[int]] = {}
+    all_recs: list[tuple[int, Mapping[str, Any]]] = []
+
+    for obs_idx, obs in enumerate(observations):
+        has_linkage = (
+            "local_defined_functions" in obs or "global_defined_functions" in obs
+        )
+        l_fns = set(obs.get("local_defined_functions", ()))
+        g_fns = {
+            fn
+            for fn in obs.get("global_defined_functions", ())
+            if fn not in elf.ambiguous_global_functions
+            and not elf.is_overridden_weak_function(obs_idx, obs, fn)
+        }
+        unit_local_fns[obs_idx] = l_fns
+        unit_global_fns[obs_idx] = g_fns
+        if has_linkage:
+            for fn in g_fns:
+                global_fn_def_units.setdefault(fn, []).append(obs_idx)
+        else:
+            for fn in obs.get("defined_functions", ()):
+                legacy_fn_def_units.setdefault(fn, []).append(obs_idx)
+
+        slot_c_calls = obs.get("event_slot_c_calls")
+        if slot_c_calls is not None:
+            for rec in slot_c_calls:
+                caller = rec.get("caller")
+                if caller:
+                    if has_linkage and elf.is_overridden_weak_function(obs_idx, obs, caller):
+                        continue
+                    recs_by_unit_fn.setdefault((obs_idx, caller), []).append((obs_idx, rec))
+                    if not has_linkage or caller in g_fns:
+                        recs_by_fn_fallback.setdefault(caller, []).append((obs_idx, rec))
+                recs_by_obs.setdefault(obs_idx, []).append((obs_idx, rec))
+                all_recs.append((obs_idx, rec))
+        else:
+            for val in obs.get("event_slot_c_targets", ()):
+                rec = {"value": int(val)}
+                recs_by_obs.setdefault(obs_idx, []).append((obs_idx, rec))
+                all_recs.append((obs_idx, rec))
+
+    def _expand_rec(oi: int, rec: Mapping[str, Any]) -> list[tuple[str, int]]:
+        obs = observations[oi]
+        src = obs["selected_source"]
+        if rec.get("unresolved_expr"):
+            raise CompiledInputError(
+                f"{src}: SetEventSlotC({rec['unresolved_expr']}) in {rec.get('caller', '<unknown>')} "
+                "feeds a dynamic event-text consumer with an unresolved non-constant operand"
+            )
+        if "value" in rec:
+            return [(src, int(rec["value"]))]
+        sym = rec.get("symbol")
+        if not sym:
+            return []
+        caller = rec.get("caller")
+        delta = int(rec.get("offset_delta", 0))
+        guarded = set(rec.get("guarded_sentinels", ()))
+        base_casts = rec.get("base_casts", ())
+        outer_casts = rec.get("casts", ())
+        local_key = rec.get("local_key")
+        local_arrays = obs.get("local_integer_arrays", {})
+        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        unit_arrays = obs.get("integer_arrays", {})
+        if local_key is not None and local_key in local_arrays:
+            values = local_arrays[local_key]
+        elif local_key is not None and local_key in unresolved_locals:
+            raise CompiledInputError(
+                f"{src}: finite automatic array {sym} in {caller} passed to SetEventSlotC "
+                "has an unresolved non-constant initializer"
+            )
+        elif elf.is_unit_local_array(obs, sym) and sym in unit_incbin:
+            raise CompiledInputError(
+                f"{src}: INCBIN-backed table {sym} passed to SetEventSlotC cannot be validated"
+            )
+        elif elf.is_unit_local_array(obs, sym) and sym in unit_arrays:
+            gkey = f"<global>::{sym}"
+            if gkey in unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: mutable table {sym} passed to SetEventSlotC has an unresolved write"
+                )
+            extra = local_arrays.get(gkey, ())
+            values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+        elif sym in ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"{src}: {ambiguous_global_arrays[sym]} (passed to SetEventSlotC)"
+            )
+        elif sym in global_incbin_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit INCBIN-backed table {sym} passed to SetEventSlotC cannot be validated"
+            )
+        elif sym in global_arrays:
+            if sym in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{src}: cross-unit mutable table {sym} passed to SetEventSlotC has an unresolved write"
+                )
+            base_vals = global_arrays[sym][1]
+            values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+        elif f"<global>::{sym}" in unresolved_locals or sym in global_nonconst_writes:
+            raise CompiledInputError(
+                f"{src}: mutable table {sym} passed to SetEventSlotC has an unresolved write"
+            )
+        elif f"<global>::{sym}" in local_arrays:
+            values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+        else:
+            raise CompiledInputError(
+                f"{src}: table {sym} passed to SetEventSlotC in {caller} could not be resolved"
+            )
+        out: list[tuple[str, int]] = []
+        for raw_val in values:
+            if raw_val in guarded:
+                continue
+            eff = _apply_c_int_casts(
+                _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+            )
+            out.append((src, eff))
+        return out
+
+    unit_raw_slot_c_mutators: dict[int, set[str]] = {
+        oi: set(obs.get("raw_slot_c_mutating_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    unit_indirect_callers: dict[int, set[str]] = {
+        oi: set(obs.get("indirect_call_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    resolved_global_fnptrs, expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations, elf, unit_local_fns, unit_global_fns, global_fn_def_units
+    )
+
+    def _collect_reachable_recs(
+        start_nodes: Sequence[tuple[int, str, bool]],
+    ) -> list[tuple[int, Mapping[str, Any]]]:
+        visited_fns: set[tuple[int, str]] = set()
+        queue_fns: list[tuple[int, str, bool]] = list(start_nodes)
+        collected: list[tuple[int, Mapping[str, Any]]] = []
+        while queue_fns:
+            cur_oi, cur_fn, _cur_is_global = queue_fns.pop()
+            if (cur_oi, cur_fn) in visited_fns:
+                continue
+            visited_fns.add((cur_oi, cur_fn))
+            if cur_fn in unit_raw_slot_c_mutators[cur_oi]:
+                raise CompiledInputError(
+                    f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
+                    "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
+                )
+            if cur_fn in unit_indirect_callers[cur_oi]:
+                raise CompiledInputError(
+                    f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
+                    "an indirect call that may overwrite EVT_SLOT_C and cannot be statically admitted"
+                )
+            collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
+            pending_callees: list[tuple[int, str]] = [
+                (cur_oi, c)
+                for c in observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
+            ]
+            f_refs = observations[cur_oi].get("fnptr_call_refs", {}).get(cur_fn)
+            if f_refs:
+                resolved_refs = expand_fnptr_refs(cur_oi, f_refs)
+                if resolved_refs is None:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
+                        "an unproven function-pointer dispatch that may overwrite EVT_SLOT_C"
+                    )
+                pending_callees.extend(resolved_refs)
+            expanded_gfnptrs: set[str] = set()
+            while pending_callees:
+                c_oi, callee = pending_callees.pop()
+                if callee in unit_local_fns[c_oi]:
+                    if (c_oi, callee) not in visited_fns:
+                        queue_fns.append((c_oi, callee, False))
+                elif callee in elf.ambiguous_global_functions:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: "
+                        f"{elf.ambiguous_global_functions[callee]} (called from callback {cur_fn})"
+                    )
+                elif callee in unit_global_fns[c_oi]:
+                    if (c_oi, callee) not in visited_fns:
+                        queue_fns.append((c_oi, callee, True))
+                elif callee in global_fn_def_units:
+                    for g_oi in global_fn_def_units[callee]:
+                        if (g_oi, callee) not in visited_fns:
+                            queue_fns.append((g_oi, callee, True))
+                elif callee in resolved_global_fnptrs:
+                    if callee not in expanded_gfnptrs:
+                        expanded_gfnptrs.add(callee)
+                        pending_callees.extend(resolved_global_fnptrs[callee])
+                elif callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+                    # Uncompiled BIOS/assembly/libc primitive with no selected C definition.
+                    continue
+                else:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: callback {cur_fn} calls "
+                        f"unresolved external function {callee} that may overwrite EVT_SLOT_C"
+                    )
+        return collected
+
+    def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
+        if (
+            asmc
+            and asmc not in unit_local_fns[consumer_obs_idx]
+            and asmc in elf.ambiguous_global_functions
+        ):
+            raise CompiledInputError(
+                f"{observations[consumer_obs_idx]['selected_source']}: "
+                f"{elf.ambiguous_global_functions[asmc]} (called as event Slot-C callback {asmc})"
+            )
+        if (
+            not all_recs
+            and not any(unit_raw_slot_c_mutators.values())
+            and not any(unit_indirect_callers.values())
+            and not any(obs.get("fnptr_call_refs") for obs in observations)
+        ):
+            return []
+        selected: list[tuple[int, Mapping[str, Any]]] | None = None
+        if asmc:
+            if asmc in unit_local_fns[consumer_obs_idx]:
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc, False)])
+            elif asmc in unit_global_fns[consumer_obs_idx]:
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc, True)])
+            elif asmc in global_fn_def_units:
+                g_units = global_fn_def_units[asmc]
+                selected = _collect_reachable_recs([(oi, asmc, True) for oi in g_units])
+            elif asmc in recs_by_fn_fallback:
+                selected = recs_by_fn_fallback[asmc]
+            elif asmc in legacy_fn_def_units:
+                tu_recs = [r for oi in legacy_fn_def_units[asmc] for r in recs_by_obs.get(oi, ())]
+                if tu_recs:
+                    selected = tu_recs
+            else:
+                # Unknown/uncompiled named ASMC callback has no resolvable producer.
+                selected = []
+        if selected is None:
+            selected = all_recs
+        expanded: list[tuple[str, int]] = []
+        for oi, rec in selected:
+            expanded.extend(_expand_rec(oi, rec))
+        return expanded
+
+    return _resolve
+
+
+def _resolve_slot_c_text_bindings(
+    observations: Sequence[Mapping[str, Any]],
+    cross_unit_event_results: Mapping[
+        tuple[int, str],
+        tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]],
+    ] | None = None,
+    suppressed_cross_unit_helpers: frozenset[tuple[int, str]] | set[tuple[int, str]] | None = None,
+    *,
+    elf_program: _ResolvedElfProgram | None = None,
+    overridden_weak_events: frozenset[tuple[int, str]] | set[tuple[int, str]] | None = None,
+) -> list[tuple[str, int, str, str, int]]:
+    """Bind SetEventSlotC callback values to dynamic event-text consumers reading EVT_SLOT_C.
+
+    Returns deduplicated (call_source, target_id, event_symbol, event_kind, text_mode) tuples.
+    """
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    resolve_cb = _build_slot_c_callback_resolver(observations, elf_program=elf)
+    redecoded_map = cross_unit_event_results or {}
+    suppressed = suppressed_cross_unit_helpers or set()
+    overridden = overridden_weak_events or set()
+    bound: list[tuple[str, int, str, str, int]] = []
+    seen: set[tuple[str, int, str, str, int]] = set()
+    for obs_idx, obs in enumerate(observations):
+        redecoded_syms = {sym for (oi, sym) in redecoded_map if oi == obs_idx}
+        suppressed_syms = {sym for (oi, sym) in suppressed if oi == obs_idx}
+        overridden_syms = {sym for (oi, sym) in overridden if oi == obs_idx}
+        skip = redecoded_syms | suppressed_syms | overridden_syms
+        eff_msgs = [
+            ev for ev in obs.get("event_messages", ())
+            if ev.get("symbol") not in skip
+        ]
+        for sym in sorted(redecoded_syms - suppressed_syms):
+            eff_msgs.extend(redecoded_map[(obs_idx, sym)][0])
+        for ev in eff_msgs:
+            if not ev.get("slot_c_consumer"):
+                continue
+            sc_asmc = ev.get("slot_c_asmc")
+            sc_unit = ev.get("slot_c_unit", obs_idx)
+            candidates = resolve_cb(sc_unit, sc_asmc)
+            ev_sym = str(ev.get("symbol", ""))
+            ev_kind = str(ev.get("kind", "TEXTSHOW"))
+            tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
+            if sc_asmc and not candidates:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: event {ev_sym} {ev_kind} consumes EVT_SLOT_C "
+                    f"from {sc_asmc} with no resolvable SetEventSlotC producer"
+                )
+            sc_ops = ev.get("slot_c_ops")
+            for call_src, val in candidates:
+                eff_val = _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
+                if eff_val == 0 and ev_kind in ("TEXTSHOW", "EvtTextShow2", "Text_BG", "TutEventExecType0", "TutEventExecType1"):
+                    continue
+                sig = (call_src, eff_val, ev_sym, ev_kind, tmode)
+                if sig not in seen:
+                    seen.add(sig)
+                    bound.append(sig)
+    return bound
+
+
+def _index_retained_field_values(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    global_arrays: Mapping[str, Any],
+    global_const_writes: Mapping[str, Sequence[int]],
+    elf_program: _ResolvedElfProgram | None = None,
+) -> tuple[
+    dict[tuple[str, str], list[int]],
+    dict[int, dict[tuple[str, str], list[int]]],
+    dict[tuple[str, str], list[int]],
+]:
+    """Index retained struct-field message IDs by `(struct, field)` and TU/linkage-scoped `(symbol, field)`."""
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    by_struct: dict[tuple[str, str], set[int]] = {}
+    unit_by_symbol: dict[int, dict[tuple[str, str], set[int]]] = {}
+    global_by_symbol: dict[tuple[str, str], set[int]] = {}
+    for obs_idx, obs in enumerate(observations):
+        obs_id = id(obs)
+        u_sym_map = unit_by_symbol.setdefault(obs_id, {})
+        static_syms = set(obs.get("static_defined_symbols", ())) | set(
+            obs.get("static_written_symbols", ())
+        )
+        for item in obs.get("retained_fields", ()):
+            if item.get("unresolved_mutation"):
+                continue
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
+            val = int(item["value"])
+            sname = str(item.get("struct", ""))
+            fname = str(item.get("field", "")).split("[", 1)[0]
+            sym = str(item.get("symbol", ""))
+            if sname and fname:
+                by_struct.setdefault((sname, fname), set()).add(val)
+            if sym and fname and not sym.startswith("<"):
+                u_sym_map.setdefault((sym, fname), set()).add(val)
+                if sym not in static_syms:
+                    global_by_symbol.setdefault((sym, fname), set()).add(val)
+        unit_arrays = obs.get("integer_arrays", {})
+        local_arrays = obs.get("local_integer_arrays", {})
+        for fref in obs.get("field_table_refs", ()):
+            if fref.get("unresolved_expr"):
+                continue
+            f_caller = fref.get("caller")
+            if f_caller and elf.is_overridden_weak_function(obs_idx, obs, f_caller):
+                continue
+            sym = fref["symbol"]
+            local_key = fref.get("local_key")
+            delta = int(fref.get("offset_delta", 0))
+            guarded = set(fref.get("guarded_sentinels", ()))
+            base_casts = fref.get("base_casts", ())
+            outer_casts = fref.get("casts", ())
+            if fref.get("is_scalar_global"):
+                sc_vals = elf.resolve_scalar_global_values(obs, sym)
+                if sc_vals is None:
+                    continue
+                vals: Sequence[int] = sc_vals
+            elif local_key is not None and local_key in local_arrays:
+                vals = local_arrays[local_key]
+            elif elf.is_unit_local_array(obs, sym) and sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                extra = local_arrays.get(gkey, ())
+                vals = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in elf.ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: {elf.ambiguous_global_arrays[sym]}"
+                )
+            elif sym in global_arrays:
+                raw_g = global_arrays[sym]
+                base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
+                vals = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                vals = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                continue
+            sname = str(fref.get("struct", ""))
+            fname = str(fref.get("field", "")).split("[", 1)[0]
+            fsym = str(fref.get("field_symbol", ""))
+            for raw_v in vals:
+                if raw_v in guarded:
+                    continue
+                eff_v = _apply_c_int_casts(
+                    _apply_c_int_casts(raw_v, base_casts) + delta, outer_casts
+                )
+                if sname and fname:
+                    by_struct.setdefault((sname, fname), set()).add(eff_v)
+                if fsym and fname and not fsym.startswith("<"):
+                    u_sym_map.setdefault((fsym, fname), set()).add(eff_v)
+                    if fsym not in static_syms:
+                        global_by_symbol.setdefault((fsym, fname), set()).add(eff_v)
+    return (
+        {k: sorted(v) for k, v in by_struct.items()},
+        {oid: {k: sorted(v) for k, v in smap.items()} for oid, smap in unit_by_symbol.items()},
+        {k: sorted(v) for k, v in global_by_symbol.items()},
+    )
+
+
+def _resolve_getter_call_values(
+    obs_idx: int,
+    gref: Mapping[str, Any],
+    *,
+    unit_getters_by_idx: Sequence[Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    global_getters: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+    global_arrays: Mapping[str, Any],
+    global_const_writes: Mapping[str, Sequence[int]],
+    global_nonconst_writes: frozenset[str] | set[str] | Mapping[str, str] = frozenset(),
+    global_incbin_arrays_map: Mapping[str, str] = (),
+    global_relocated_arrays_map: Mapping[str, str] = (),
+    retained_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    unit_symbol_field_values: Mapping[int, Mapping[tuple[str, str], Sequence[int]]] | None = None,
+    global_symbol_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    unit_defined_fns_by_idx: Sequence[tuple[str, frozenset[str]]] | None = None,
+    global_defined_fns: Mapping[str, str] | None = None,
+    ambiguous_global_arrays: Mapping[str, str] = (),
+    ambiguous_global_functions: Mapping[str, str] = (),
+) -> tuple[str, list[int]] | None:
+    callee = gref["callee"]
+    fn = gref["function"]
+    outer_casts = gref.get("casts", ())
+    caller_src = (
+        unit_defined_fns_by_idx[obs_idx][0]
+        if (unit_defined_fns_by_idx is not None and obs_idx < len(unit_defined_fns_by_idx))
+        else "<unknown>"
+    )
+    g_entry = unit_getters_by_idx[obs_idx].get(callee)
+    if g_entry is None:
+        # Never fall back to an unrelated external/global getter when `callee` is defined
+        # in the caller's own translation unit with only unresolved returns (4925751396).
+        if unit_defined_fns_by_idx is not None and obs_idx < len(unit_defined_fns_by_idx):
+            _csrc, local_fns = unit_defined_fns_by_idx[obs_idx]
+            if callee in local_fns:
+                raise CompiledInputError(
+                    f"{caller_src}: locally defined getter {callee} passed to {fn} has an "
+                    "unresolved non-constant return and cannot be admitted as a complete finite set"
+                )
+        if ambiguous_global_functions and callee in ambiguous_global_functions:
+            raise CompiledInputError(
+                f"{caller_src}: {ambiguous_global_functions[callee]} (passed to {fn})"
+            )
+        g_entry = global_getters.get(callee)
+        if g_entry is None:
+            # Reject globally defined getters in other selected translation units whose returns
+            # are all unresolved, without confusing them with unrelated file-local static
+            # functions (4932778490).
+            if global_defined_fns is not None and callee in global_defined_fns:
+                def_src = global_defined_fns[callee]
+                raise CompiledInputError(
+                    f"{def_src}: globally defined getter {callee} passed to {fn} "
+                    f"(from {caller_src}) has an unresolved non-constant return and "
+                    "cannot be admitted as a complete finite set"
+                )
+            return None
+    g_obs, g_spec = g_entry
+    g_src = g_obs["selected_source"]
+    if g_spec.get("has_unresolved_return"):
+        raise CompiledInputError(
+            f"{g_src}: getter {callee} passed to {fn} has an unresolved non-constant return "
+            "and cannot be admitted as a complete finite set"
+        )
+    g_unit_arrays = g_obs.get("integer_arrays", {})
+    g_local_arrays = g_obs.get("local_integer_arrays", {})
+    g_unresolved_locals = set(g_obs.get("unresolved_local_arrays", ()))
+    g_unit_incbin = set(g_obs.get("incbin_stubbed_arrays", ()))
+    g_unit_reloc = set(g_obs.get("relocated_integer_arrays", ()))
+    incbin_map = dict(global_incbin_arrays_map) if global_incbin_arrays_map else {}
+    reloc_map = dict(global_relocated_arrays_map) if global_relocated_arrays_map else {}
+    ambig_arr_map = dict(ambiguous_global_arrays) if ambiguous_global_arrays else {}
+    resolved_vals: list[int] = [
+        _apply_c_int_casts(int(v), outer_casts)
+        for v in g_spec.get("literals", ())
+    ]
+    for aref in g_spec.get("arrays", ()):
+        asym = aref["symbol"]
+        alocal = aref.get("local_key")
+        adelta = int(aref.get("offset_delta", 0))
+        ab_casts = aref.get("base_casts", ())
+        # Cast lists are outermost-first (_apply_c_int_casts applies reversed(casts)),
+        # so caller casts wrap outside the getter's return casts (4924237487).
+        ao_casts = list(outer_casts) + list(aref.get("casts", ()))
+        is_unit_local = _ResolvedElfProgram.is_unit_local_array(g_obs, asym)
+        if alocal is not None and alocal in g_local_arrays:
+            avals = g_local_arrays[alocal]
+        elif alocal is not None and alocal in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: finite automatic array {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant initializer or write"
+            )
+        elif is_unit_local and asym in g_unit_incbin:
+            raise CompiledInputError(
+                f"{g_src}: INCBIN-backed message table {asym} returned by getter {callee} "
+                f"passed to {fn} cannot be validated through stubbed observation"
+            )
+        elif is_unit_local and asym in g_unit_reloc:
+            raise CompiledInputError(
+                f"{g_src}: finite integer table {asym} returned by getter {callee} "
+                f"passed to {fn} contains relocated address-valued element(s)"
+            )
+        elif is_unit_local and asym in g_unit_arrays:
+            agkey = f"<global>::{asym}"
+            if agkey in g_unresolved_locals:
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
+            extra = g_local_arrays.get(agkey, ())
+            avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
+        elif asym in ambig_arr_map:
+            raise CompiledInputError(
+                f"{g_src}: {ambig_arr_map[asym]} (returned by getter {callee} passed to {fn})"
+            )
+        elif asym in incbin_map:
+            raise CompiledInputError(
+                f"{g_src}: cross-unit INCBIN-backed message table {asym} (from "
+                f"{incbin_map[asym]}) returned by getter {callee} passed to {fn} "
+                "cannot be validated through stubbed observation"
+            )
+        elif asym in reloc_map:
+            raise CompiledInputError(
+                f"{g_src}: cross-unit finite integer table {asym} (from "
+                f"{reloc_map[asym]}) returned by getter {callee} passed to {fn} "
+                "contains relocated address-valued element(s)"
+            )
+        elif asym in global_arrays:
+            if asym in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
+            raw_g = global_arrays[asym]
+            base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
+            avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
+        elif f"<global>::{asym}" in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant write or escape"
+            )
+        elif f"<global>::{asym}" in g_local_arrays:
+            avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
+        else:
+            avals = None
+        if avals is None:
+            continue
+        for raw_v in avals:
+            eff_v = _apply_c_int_casts(
+                _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
+            )
+            resolved_vals.append(eff_v)
+    g_unit_sym_fields = (unit_symbol_field_values or {}).get(id(g_obs), {})
+    for fref in g_spec.get("fields", ()):
+        fname = fref["field"]
+        fo_casts = list(outer_casts) + list(fref.get("casts", ()))
+        if "struct" in fref:
+            sname = fref["struct"]
+            fvals = (retained_field_values or {}).get((sname, fname), ())
+        else:
+            fsym = fref["symbol"]
+            # Resolve against the getter's defining translation unit first so unrelated
+            # static tables with the same symbol name in other units never leak (4925575239).
+            if (fsym, fname) in g_unit_sym_fields:
+                fvals = g_unit_sym_fields[(fsym, fname)]
+            elif global_symbol_field_values is not None and (fsym, fname) in global_symbol_field_values:
+                fvals = global_symbol_field_values[(fsym, fname)]
+            else:
+                raise CompiledInputError(
+                    f"{g_src}: getter {callee} passed to {fn} returns unresolved struct field "
+                    f"{fsym}.{fname} not present in observed retained tables"
+                )
+        for raw_v in fvals:
+            # Preserve message ID 0 through getter resolution so consumers like PutSioText
+            # retain their renderer/width requirements on slot 0 (4925575315).
+            resolved_vals.append(_apply_c_int_casts(raw_v, fo_casts))
+    return g_src, resolved_vals
+
+
+def _index_message_getters(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    elf_program: _ResolvedElfProgram | None = None,
+) -> tuple[
+    list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+    dict[str, str],
+]:
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
+    global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+    global_defined_fns: dict[str, str] = {}
+    for obs_idx, obs in enumerate(observations):
+        local_defined = set(obs.get("local_defined_functions", ()))
+        global_defined = set(obs.get("global_defined_functions", ()))
+        for gfn in global_defined:
+            if gfn in elf.ambiguous_global_functions or elf.is_overridden_weak_function(obs_idx, obs, gfn):
+                continue
+            global_defined_fns[gfn] = obs["selected_source"]
+        has_linkage = bool(local_defined or global_defined)
+        u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+        for gname, gspec in obs.get("message_getters", {}).items():
+            if gname in local_defined:
+                u_map[gname] = (obs, gspec)
+            elif has_linkage and gname in global_defined:
+                if gname in elf.ambiguous_global_functions or elf.is_overridden_weak_function(obs_idx, obs, gname):
+                    continue
+                u_map[gname] = (obs, gspec)
+                global_getters[gname] = (obs, gspec)
+            else:
+                u_map[gname] = (obs, gspec)
+                if (not has_linkage) or (gname not in local_defined):
+                    global_getters[gname] = (obs, gspec)
+        unit_getters_by_idx.append(u_map)
+    return unit_getters_by_idx, global_getters, global_defined_fns
+
+
+def extract_renderer_observations(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    target_count: int,
+    cross_unit_event_results: Mapping[
+        tuple[int, str],
+        tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]],
+    ] | None = None,
+    suppressed_cross_unit_helpers: frozenset[tuple[int, str]] | set[tuple[int, str]] | None = None,
+    elf_program: _ResolvedElfProgram | None = None,
+    overridden_weak_events: frozenset[tuple[int, str]] | set[tuple[int, str]] | None = None,
+) -> dict[str, Any]:
+    """Derive renderer surface, description, and direct talk/box/cg/subtitle sets from compiled observations."""
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    global_arrays = elf.global_arrays
+    ambiguous_global_arrays = elf.ambiguous_global_arrays
+    global_const_writes = elf.global_const_writes
+    global_nonconst_writes = elf.global_nonconst_writes
+    global_incbin_arrays_map = elf.global_incbin_arrays_map
+    global_relocated_arrays_map = elf.global_relocated_arrays_map
+    if overridden_weak_events is None:
+        eff_overridden_weak_events: set[tuple[int, str]] = set()
+        for _oi, _obs in enumerate(observations):
+            for _ev_sym in _obs.get("global_event_script_names", ()):
+                _ev_w = elf.elf_sym_winner.get(_ev_sym)
+                if _ev_w is not None and _ev_w[0] != _oi:
+                    eff_overridden_weak_events.add((_oi, _ev_sym))
+    else:
+        eff_overridden_weak_events = set(overridden_weak_events)
+
+    def _resolve_renderer_shop_offsets(
+        obs: Mapping[str, Any], offset_table_name: str, fn_name: str
+    ) -> list[int]:
+        return elf.resolve_shop_offsets(
+            obs,
+            offset_table_name,
+            fn_name,
+            obs["selected_source"],
+            allow_legacy_fallback=True,
+        )
+
+    surface_targets: dict[str, set[int]] = {
+        "character_name_40": set(),
+        "class_name_64": set(),
+        "item_name_56": set(),
+    }
+    description_targets: set[int] = set()
+    ending_title_targets: set[int] = set()
+    ending_body_targets: set[int] = set()
+    ending_targets: set[int] = set()
+    helpbox_max_lines: dict[int, int] = {}
+    direct_system: dict[int, set[str]] = {}
+    direct_system_widths: dict[int, int] = {}
+    direct_system_strlen_ids: set[int] = set()
+    # Preserve per-consumer bytewise-ASCII rendering mode and dynamic tile-allocation
+    # bounds paired with each consumer's style so shared message IDs never merge width
+    # caps or strlen_sized flags across modes/styles (4932018013, 4932778315, 4932931189).
+    direct_ascii_constraints: dict[
+        int, dict[tuple[str, int | None, bool, tuple[DynamicTileAlloc, ...]], set[str]]
+    ] = {}
+    direct_text_constraints: dict[
+        int, dict[tuple[str, int | None, int | None, bool, tuple[DynamicTileAlloc, ...]], set[str]]
+    ] = {}
+    direct_system_max_lines: dict[int, int] = {}
+
+    # Interprocedural active-font propagation (4930225571, 4937538235):
+    #   1. Bottom-up monotone fixed point: compute each function's exact exit transfer
+    #      `callee_exit_out[fk] ⊆ {"<entry>", "system", "talk"}` across all return/exit paths
+    #      so BOTH Talk-setting AND System-restoring helpers propagate cleanly (including
+    #      dominating restorations and conditional `{system, talk}` ambiguity).
+    #   2. Top-down monotone fixed point: compute each function's reachable entry font set
+    #      `func_entry_styles[fk] ⊆ {"system", "talk"}` along every call edge timeline.
+    # Note: unit-local `static` functions are keyed by `(obs_idx, fn)` while external/global
+    # functions share `(None, fn)` so static helpers in unrelated TUs never collide.
+    _local_only_fns: dict[int, set[str]] = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+
+    def _fn_key(oi: int, fn_name: str) -> tuple[int | None, str]:
+        return (oi, fn_name) if fn_name in _local_only_fns.get(oi, ()) else (None, fn_name)
+
+    _font_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, fsum in obs.get("func_font_summaries", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, fn_nm):
+                continue
+            _font_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, fsum))
+
+    # Compute flow-sensitive per-font-object styles for ProcCmd-only callbacks (e.g.
+    # ProcScr_HelpBoxIntro: HelpBoxSetupstringLines sets &gHelpBoxSt.font -> system before
+    # HelpBoxDrawstring draws MSG_535/MSG_538 [DashedLine] under &gHelpBoxSt.font).
+    _font_called_fns: set[tuple[int | None, str]] = set()
+    _font_addr_taken_fns: set[tuple[int | None, str]] = set()
+    _font_nonproc_reloc_fns: set[tuple[int | None, str]] = set()
+    _font_proc_script_fns: set[tuple[int | None, str]] = set()
+    _font_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
+    _font_proc_by_key: dict[tuple[int | None, str], int] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, fsum in obs.get("func_font_summaries", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, fn_nm):
+                continue
+            for edge in fsum.get("call_edges", ()):
+                _font_called_fns.add(_fn_key(oi, edge["callee"]))
+        for at_lfn in obs.get("address_taken_local_functions", ()):
+            _font_addr_taken_fns.add((oi, at_lfn))
+        for at_gfn in obs.get("address_taken_global_functions", ()):
+            _font_addr_taken_fns.add((None, at_gfn))
+        for r_lfn in obs.get("referenced_local_functions", ()):
+            _font_nonproc_reloc_fns.add((oi, r_lfn))
+        for r_gfn in obs.get("referenced_global_functions", ()):
+            _font_nonproc_reloc_fns.add((None, r_gfn))
+        for pscr in obs.get("cg_proc_scripts", ()):
+            p_sym = str(pscr["symbol"])
+            p_bind = str(pscr.get("binding", "global"))
+            if p_bind == "weak":
+                p_win = elf.elf_sym_winner.get(p_sym)
+                if p_win is not None and p_win[0] != oi:
+                    continue
+            p_ops = pscr.get("ops", ())
+            p_idx = len(_font_proc_scripts)
+            _font_proc_scripts.append((oi, p_sym, p_bind, p_ops))
+            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
+            _font_proc_by_key[p_key] = p_idx
+            for op in p_ops:
+                if op and op[0] == "call" and len(op) >= 4:
+                    op_fk = (
+                        (oi, op[2])
+                        if (op[3] or op[2] in _local_only_fns.get(oi, ()))
+                        else (None, op[2])
+                    )
+                    _font_addr_taken_fns.add(op_fk)
+                    _font_proc_script_fns.add(op_fk)
+
+    _proccmd_only_font_fns: frozenset[tuple[int | None, str]] = frozenset(
+        fk
+        for fk in _font_proc_script_fns
+        if fk not in _font_called_fns and fk not in _font_nonproc_reloc_fns
+    )
+    # Forward dataflow over live ProcCmd scripts tracking linkage/TU-qualified font-object
+    # styles: state dict maps qualified font_obj_key -> frozenset[str] (absent means unconstrained).
+    _obs_static_syms: dict[int, frozenset[str]] = {
+        oi: frozenset(obs.get("static_defined_symbols", ()))
+        | frozenset(obs.get("static_written_symbols", ()))
+        for oi, obs in enumerate(observations)
+    }
+
+    def _qualify_obs_font_obj_key(oi: int | None, fk_name: str) -> str:
+        if fk_name.startswith(_QUALIFIED_FONT_KEY_PREFIXES):
+            return fk_name
+        norm = _canonicalize_ptr_expr(re.sub(r"\s+", "", fk_name), is_text_ptr=False)
+        root_ident, extra_idents = _extract_font_expr_roots(norm)
+        if oi is not None and 0 <= oi < len(observations):
+            src_id = str(observations[oi].get("logical_source") or f"obs:{oi}")
+            s_syms = _obs_static_syms.get(oi, frozenset())
+            if root_ident is None:
+                return f"expr:{src_id}:{norm}"
+            if root_ident in s_syms or any(ei in s_syms for ei in extra_idents):
+                return f"static:{src_id}:{norm}"
+        return f"extern:{norm}"
+
+    # Resolve InitSpriteTextFont's actual glyph-reset behavior from the selected compiled
+    # definition (src/fontgrp.c:1279-1291); fall back to each unit's compile profile only
+    # when InitSpriteTextFont is not compiled in the context (finding 4942330205).
+    _program_sprite_font_behavior: str | None = None
+    if "InitSpriteTextFont" in elf.ambiguous_global_functions:
+        _program_sprite_font_behavior = "both"
+    else:
+        _observed_sprite_behaviors: set[str] = set()
+        for _oi_sb, _obs_sb in enumerate(observations):
+            if elf.is_overridden_weak_function(_oi_sb, _obs_sb, "InitSpriteTextFont"):
+                continue
+            _sb_val = _obs_sb.get("font_initializer_behaviors", {}).get("InitSpriteTextFont")
+            if isinstance(_sb_val, str) and "InitSpriteTextFont" in _obs_sb.get(
+                "global_defined_functions", ()
+            ):
+                _observed_sprite_behaviors.add(_sb_val)
+        if len(_observed_sprite_behaviors) == 1:
+            _program_sprite_font_behavior = next(iter(_observed_sprite_behaviors))
+        elif len(_observed_sprite_behaviors) > 1:
+            _program_sprite_font_behavior = "both"
+
+    def _sprite_font_behavior_for(oi: int | None) -> str:
+        if _program_sprite_font_behavior is not None:
+            return _program_sprite_font_behavior
+        if oi is not None and 0 <= oi < len(observations):
+            if _compiler_argv_enables_localized_font(observations[oi].get("compiler_argv", ())):
+                return "system"
+        return "preserve"
+
+    _fn_font_obj_exits: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
+    for fk, entries in _font_summaries.items():
+        merged_fo: dict[str, set[str]] = {}
+        for _oi, fsum in entries:
+            _sb = _sprite_font_behavior_for(_oi)
+            base_fo = fsum.get("font_obj_exits", {})
+            loc_fo = fsum.get("font_obj_exits_localized")
+            if _sb == "system" and loc_fo is not None:
+                eff_fo = loc_fo
+            elif _sb == "conditional_system" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok, fvals in loc_fo.items():
+                    cur_s = set(eff_fo.get(fok, ()))
+                    if fok not in base_fo:
+                        cur_s.add("<entry>")
+                    cur_s.update(fvals)
+                    eff_fo[fok] = sorted(cur_s)
+            elif _sb == "talk" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok, fvals in loc_fo.items():
+                    cur_s = set(eff_fo.get(fok, ()))
+                    cur_s.update("talk" if v == "system" else v for v in fvals)
+                    eff_fo[fok] = sorted(cur_s)
+            elif _sb == "both" and loc_fo is not None:
+                eff_fo = {k: list(v) for k, v in base_fo.items()}
+                for fok in loc_fo:
+                    cur_s = set(eff_fo.get(fok, ()))
+                    cur_s.update(("system", "talk"))
+                    eff_fo[fok] = sorted(cur_s)
+            else:
+                eff_fo = base_fo
+            for fok, fvals in eff_fo.items():
+                q_fok = _qualify_obs_font_obj_key(_oi, str(fok))
+                merged_fo.setdefault(q_fok, set()).update(str(v) for v in fvals)
+        if merged_fo:
+            _fn_font_obj_exits[fk] = {k: frozenset(v) for k, v in merged_fo.items()}
+
+    _fobj_writers_by_key: dict[str, set[tuple[int | None, str]]] = {}
+    _fobj_all_written_styles: dict[str, set[str]] = {}
+    for fk, fomap in _fn_font_obj_exits.items():
+        for fok, fvals in fomap.items():
+            _fobj_writers_by_key.setdefault(fok, set()).add(fk)
+            _fobj_all_written_styles.setdefault(fok, set()).update(fvals - {"<entry>"})
+
+    # Interprocedural reachability for font-object writers so a ProcCmd callback whose
+    # transitive C callee writes `fok` never falsely keeps a stale `fok` style.
+    _font_direct_callees: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    for fk_fc, entries_fc in _font_summaries.items():
+        b_fc = _font_direct_callees.setdefault(fk_fc, set())
+        for oi_fc, fsum_fc in entries_fc:
+            for edge_fc in fsum_fc.get("call_edges", ()):
+                b_fc.add(_fn_key(oi_fc, edge_fc["callee"]))
+
+    def _callee_transitively_writes_fobj(
+        root_fk: tuple[int | None, str], fok: str
+    ) -> bool:
+        writers = _fobj_writers_by_key.get(fok)
+        if not writers:
+            return False
+        seen_w: set[tuple[int | None, str]] = {root_fk}
+        stack_w = list(_font_direct_callees.get(root_fk, ()))
+        while stack_w:
+            cur_w = stack_w.pop()
+            if cur_w in seen_w:
+                continue
+            seen_w.add(cur_w)
+            if cur_w in writers:
+                return True
+            stack_w.extend(_font_direct_callees.get(cur_w, ()))
+        return False
+
+    def _merge_fobj_state(
+        dst: dict[str, set[str]] | None,
+        src: Mapping[str, frozenset[str]],
+    ) -> tuple[dict[str, set[str]], bool]:
+        if dst is None:
+            return {k: set(v) for k, v in src.items()}, True
+        changed = False
+        for k in list(dst):
+            if k not in src:
+                del dst[k]
+                changed = True
+            else:
+                before = len(dst[k])
+                dst[k].update(src[k])
+                if len(dst[k]) > before:
+                    changed = True
+        return dst, changed
+
+    fn_entry_font_objs: dict[tuple[int | None, str], dict[str, frozenset[str]]] = {}
+    if _font_proc_scripts and _proccmd_only_font_fns:
+        _ps_fobj_in: list[list[dict[str, set[str]] | None]] = [
+            [None for _ in p_ops] for _oi, _psym, _pbind, p_ops in _font_proc_scripts
+        ]
+        _ps_labels: list[dict[int, list[int]]] = []
+        for s_idx, (_oi, _psym, _pbind, p_ops) in enumerate(_font_proc_scripts):
+            if p_ops:
+                _ps_fobj_in[s_idx][0] = {}
+            lmap: dict[int, list[int]] = {}
+            for idx_op, op in enumerate(p_ops):
+                if op and op[0] == "label":
+                    lmap.setdefault(int(op[1]), []).append(idx_op)
+            _ps_labels.append(lmap)
+        _cb_entry_acc: dict[tuple[int | None, str], dict[str, set[str]] | None] = {}
+        _fobj_fp = True
+        while _fobj_fp:
+            _fobj_fp = False
+            for s_idx, (s_oi, _psym, _pbind, p_ops) in enumerate(_font_proc_scripts):
+                s_in = _ps_fobj_in[s_idx]
+                lmap = _ps_labels[s_idx]
+                n_ops = len(p_ops)
+                for idx_op, op in enumerate(p_ops):
+                    cur_state = s_in[idx_op]
+                    if not op or cur_state is None:
+                        continue
+                    cur_frozen = {k: frozenset(v) for k, v in cur_state.items()}
+                    kind = op[0]
+                    if kind in ("yield", "wait_cg", "label"):
+                        if idx_op + 1 < n_ops:
+                            new_st, ch = _merge_fobj_state(s_in[idx_op + 1], cur_frozen)
+                            s_in[idx_op + 1] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "goto":
+                        for ti in lmap.get(int(op[1]), ()):
+                            new_st, ch = _merge_fobj_state(s_in[ti], cur_frozen)
+                            s_in[ti] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "jump":
+                        jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                        j_idx = _font_proc_by_key.get(jk)
+                        if j_idx is not None and _font_proc_scripts[j_idx][3]:
+                            new_st, ch = _merge_fobj_state(_ps_fobj_in[j_idx][0], cur_frozen)
+                            _ps_fobj_in[j_idx][0] = new_st
+                            _fobj_fp = _fobj_fp or ch
+                    elif kind == "call":
+                        c_opcode, c_fn, c_is_loc = int(op[1]), str(op[2]), bool(op[3])
+                        cfk = (
+                            (s_oi, c_fn)
+                            if (c_is_loc or c_fn in _local_only_fns.get(s_oi, ()))
+                            else (None, c_fn)
+                        )
+                        if cfk in _proccmd_only_font_fns:
+                            acc_st, ch_cb = _merge_fobj_state(_cb_entry_acc.get(cfk), cur_frozen)
+                            _cb_entry_acc[cfk] = acc_st
+                            _fobj_fp = _fobj_fp or ch_cb
+                        out_state: dict[str, frozenset[str]] = dict(cur_frozen)
+                        cb_writes = _fn_font_obj_exits.get(cfk, {})
+                        for fok in list(out_state):
+                            if fok not in cb_writes and _callee_transitively_writes_fobj(cfk, fok):
+                                out_state.pop(fok, None)
+                        for fok, fvals in cb_writes.items():
+                            f_sets = fvals - {"<entry>"}
+                            if (
+                                "<entry>" not in fvals
+                                and f_sets
+                                and not _callee_transitively_writes_fobj(cfk, fok)
+                            ):
+                                out_state[fok] = f_sets
+                            elif (
+                                fok in out_state
+                                and f_sets
+                                and not _callee_transitively_writes_fobj(cfk, fok)
+                            ):
+                                out_state[fok] = out_state[fok] | f_sets
+                            else:
+                                out_state.pop(fok, None)
+                        if c_opcode == 0x03:  # PROC_REPEAT loops on itself
+                            new_self, ch_s = _merge_fobj_state(s_in[idx_op], out_state)
+                            s_in[idx_op] = new_self
+                            _fobj_fp = _fobj_fp or ch_s
+                        if idx_op + 1 < n_ops:
+                            new_nxt, ch_n = _merge_fobj_state(s_in[idx_op + 1], out_state)
+                            s_in[idx_op + 1] = new_nxt
+                            _fobj_fp = _fobj_fp or ch_n
+        for cfk, acc in _cb_entry_acc.items():
+            if acc:
+                fn_entry_font_objs[cfk] = {k: frozenset(v) for k, v in acc.items() if v}
+
+    def _resolve_font_obj_styles(
+        caller_fk: tuple[int | None, str] | None,
+        oi: int | None,
+        fk_name: str,
+        fb_kind: str,
+    ) -> frozenset[str]:
+        q_fk = _qualify_obs_font_obj_key(oi, fk_name)
+        if caller_fk is not None and caller_fk in fn_entry_font_objs:
+            known = fn_entry_font_objs[caller_fk].get(q_fk)
+            if known:
+                return known
+        if fb_kind == "unwritten":
+            written = _fobj_all_written_styles.get(q_fk)
+            if written:
+                return frozenset(written)
+            return frozenset(("system", "talk"))
+        fb_set = {"system", "talk"} if fb_kind == "both" else {fb_kind}
+        if q_fk.startswith("extern:"):
+            cross_styles = _fobj_all_written_styles.get(q_fk)
+            if cross_styles:
+                fb_set |= cross_styles
+        return frozenset(fb_set)
+
+    def _resolve_sprite_init_styles(
+        caller_fk: tuple[int | None, str] | None,
+        oi: int | None,
+        fk_name: str,
+        fb_kind: str,
+        is_local_exact: bool,
+    ) -> frozenset[str]:
+        sb = _sprite_font_behavior_for(oi)
+        if sb == "system":
+            return frozenset(("system",))
+        if sb == "talk":
+            return frozenset(("talk",))
+        if sb == "both":
+            return frozenset(("system", "talk"))
+        if is_local_exact:
+            preserved = (
+                frozenset(("system", "talk"))
+                if fb_kind in ("both", "unwritten")
+                else frozenset((fb_kind,))
+            )
+        else:
+            preserved = _resolve_font_obj_styles(caller_fk, oi, fk_name, fb_kind)
+        if sb == "conditional_system":
+            return preserved | frozenset(("system",))
+        return preserved
+
+    def _resolve_sprite_init_default_styles(
+        oi: int | None,
+        pres_spec: str,
+        entry_styles: frozenset[str],
+    ) -> frozenset[str]:
+        sb = _sprite_font_behavior_for(oi)
+        if sb == "system":
+            return frozenset(("system",))
+        if sb == "talk":
+            return frozenset(("talk",))
+        if sb == "both":
+            return frozenset(("system", "talk"))
+        if pres_spec == "restore_entry":
+            preserved = frozenset(entry_styles)
+        elif pres_spec == "both":
+            preserved = frozenset(("system", "talk"))
+        else:
+            preserved = frozenset((pres_spec,))
+        if sb == "conditional_system":
+            return preserved | frozenset(("system",))
+        return preserved
+
+    def _eval_font_timeline(
+        oi: int | None,
+        tl: Mapping[str, Any],
+        entry_styles: frozenset[str],
+        exit_map: Mapping[tuple[int | None, str], frozenset[str]],
+        *,
+        finalize: bool = False,
+        caller_fk: tuple[int | None, str] | None = None,
+    ) -> frozenset[str]:
+        if "base_sprite_init" in tl:
+            bsi = tl["base_sprite_init"]
+            styles: set[str] = set(
+                _resolve_sprite_init_styles(
+                    caller_fk, oi, str(bsi[0]), str(bsi[1]), bool(bsi[2]) if len(bsi) >= 3 else False
+                )
+            )
+        elif "base_sprite_init_default" in tl:
+            styles = set(
+                _resolve_sprite_init_default_styles(
+                    oi, str(tl["base_sprite_init_default"]), entry_styles
+                )
+            )
+        elif "base_font_obj" in tl:
+            bfo = tl["base_font_obj"]
+            styles = set(
+                _resolve_font_obj_styles(caller_fk, oi, str(bfo[0]), str(bfo[1]))
+            )
+        elif tl.get("base_inherits", True):
+            styles = set(entry_styles)
+        else:
+            styles = set(tl.get("base_styles", ()))
+        for step in tl.get("steps", ()):
+            kind = step[0]
+            if kind == "direct":
+                gk = step[1]
+                if gk == "both":
+                    styles.update(("system", "talk"))
+                else:
+                    styles.add(gk)
+            elif kind == "restore_entry":
+                styles.update(entry_styles)
+            elif kind == "sprite_init":
+                styles.update(
+                    _resolve_sprite_init_styles(
+                        caller_fk,
+                        oi,
+                        str(step[1]),
+                        str(step[2]),
+                        bool(step[3]) if len(step) >= 4 else False,
+                    )
+                )
+            elif kind == "sprite_init_default":
+                styles.update(
+                    _resolve_sprite_init_default_styles(oi, str(step[1]), entry_styles)
+                )
+            elif kind == "font_obj":
+                styles.update(
+                    _resolve_font_obj_styles(caller_fk, oi, str(step[1]), str(step[2]))
+                )
+            elif kind == "call":
+                callee_nm = str(step[1])
+                dominates = bool(step[2])
+                ck = _fn_key(oi, callee_nm) if oi is not None else (None, callee_nm)
+                if ck not in exit_map:
+                    # External/unobserved callee: conservative passthrough.
+                    continue
+                c_out = exit_map[ck]
+                if finalize and not c_out:
+                    continue
+                c_sets = c_out - {"<entry>"}
+                if dominates and "<entry>" not in c_out:
+                    styles = set(c_sets)
+                else:
+                    styles.update(c_sets)
+        return frozenset(styles)
+
+    callee_exit_out: dict[tuple[int | None, str], frozenset[str]] = {
+        fk: frozenset() for fk in _font_summaries
+    }
+
+    def _run_callee_exit_fp() -> None:
+        fp_changed = True
+        while fp_changed:
+            fp_changed = False
+            for fk, entries in _font_summaries.items():
+                cur = set(callee_exit_out[fk])
+                for oi, fsum in entries:
+                    if "exit_timelines" in fsum:
+                        for etl in fsum["exit_timelines"]:
+                            cur.update(
+                                _eval_font_timeline(
+                                    oi,
+                                    etl,
+                                    frozenset(("<entry>",)),
+                                    callee_exit_out,
+                                    caller_fk=fk,
+                                )
+                            )
+                    else:
+                        # Backward compatibility with legacy synthetic summary fixtures.
+                        if fsum.get("sets_talk"):
+                            cur.add("talk")
+                        if fsum.get("sets_system"):
+                            cur.add("system")
+                        if fsum.get("inherits_entry_at_exit", True):
+                            cur.add("<entry>")
+                        for c_nm in fsum.get("exit_pre_callees", ()):
+                            c_out = callee_exit_out.get(_fn_key(oi, c_nm))
+                            if c_out:
+                                cur.update(c_out - {"<entry>"})
+                new_out = frozenset(cur)
+                if new_out != callee_exit_out[fk]:
+                    callee_exit_out[fk] = new_out
+                    fp_changed = True
+
+    _run_callee_exit_fp()
+    _patched_empty_exit = False
+    for fk, out_val in list(callee_exit_out.items()):
+        if not out_val:
+            callee_exit_out[fk] = frozenset(("<entry>",))
+            _patched_empty_exit = True
+    if _patched_empty_exit:
+        _run_callee_exit_fp()
+
+    # Seed ONLY actual entry/callback/escaping/external/address-taken roots with System;
+    # non-escaping internal/static helpers derive their entry styles strictly from their
+    # observed callers' call-site timelines (4938239761).
+    func_entry_styles: dict[tuple[int | None, str], frozenset[str]] = {}
+    for fk in _font_summaries:
+        is_root = (
+            fk[0] is None
+            or fk in _font_addr_taken_fns
+            or fk not in _font_called_fns
+        )
+        func_entry_styles[fk] = frozenset(("system",)) if is_root else frozenset()
+
+    def _run_entry_style_fp() -> None:
+        fp_changed = True
+        while fp_changed:
+            fp_changed = False
+            for fk, entries in _font_summaries.items():
+                caller_entry = func_entry_styles[fk]
+                if not caller_entry:
+                    continue
+                for oi, fsum in entries:
+                    for edge in fsum.get("call_edges", ()):
+                        ck = _fn_key(oi, edge["callee"])
+                        if ck not in func_entry_styles:
+                            continue
+                        if "timeline" in edge:
+                            edge_styles = _eval_font_timeline(
+                                oi,
+                                edge["timeline"],
+                                caller_entry,
+                                callee_exit_out,
+                                finalize=True,
+                                caller_fk=fk,
+                            )
+                        else:
+                            edge_styles_s: set[str] = set()
+                            if edge.get("local_talk"):
+                                edge_styles_s.add("talk")
+                            if edge.get("local_system"):
+                                edge_styles_s.add("system")
+                            if edge.get("inherits_entry"):
+                                edge_styles_s.update(caller_entry)
+                            for pc in edge.get("pre_callees", ()):
+                                c_out = callee_exit_out.get(_fn_key(oi, pc))
+                                if c_out:
+                                    edge_styles_s.update(c_out - {"<entry>"})
+                            edge_styles = frozenset(edge_styles_s)
+                        merged = func_entry_styles[ck] | edge_styles
+                        if merged != func_entry_styles[ck]:
+                            func_entry_styles[ck] = merged
+                            fp_changed = True
+
+    _run_entry_style_fp()
+    # Unreachable dead static cycles (no path from any root) fall back to System so
+    # dead-code checks remain deterministic without polluting reachable Talk-only helpers.
+    _patched_dead_entry = False
+    for fk, est in list(func_entry_styles.items()):
+        if not est:
+            func_entry_styles[fk] = frozenset(("system",))
+            _patched_dead_entry = True
+    if _patched_dead_entry:
+        _run_entry_style_fp()
+
+    # Program-wide function-pointer resolver shared by interprocedural CG state and BoxDialogue analyses.
+    _box_unit_local_fns: dict[int, set[str]] = {}
+    _box_unit_global_fns: dict[int, set[str]] = {}
+    _box_global_fn_def_units: dict[str, list[int]] = {}
+    _box_defined_fns: set[tuple[int | None, str]] = set()
+    _box_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    _cg_state_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for _oi_b, _obs_b in enumerate(observations):
+        _loc_b = set(_obs_b.get("local_defined_functions", ()))
+        _glob_b = {
+            _fn_b
+            for _fn_b in _obs_b.get("global_defined_functions", ())
+            if not elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b)
+        }
+        _box_unit_local_fns[_oi_b] = _loc_b
+        _box_unit_global_fns[_oi_b] = _glob_b
+        for _fn_b in _loc_b:
+            _box_defined_fns.add((_oi_b, _fn_b))
+        for _fn_b in _glob_b:
+            _box_defined_fns.add((None, _fn_b))
+            _box_global_fn_def_units.setdefault(_fn_b, []).append(_oi_b)
+        _obs_box_sums = _obs_b.get("func_box_config_summaries", {})
+        _obs_cg_sums = _obs_b.get("func_cg_state_summaries", {})
+        for _fn_b, _bsum in _obs_box_sums.items():
+            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b):
+                continue
+            _fk_b = _fn_key(_oi_b, _fn_b)
+            _box_defined_fns.add(_fk_b)
+            _box_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
+            if _fn_b not in _obs_cg_sums:
+                _cg_state_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
+        for _fn_c, _csum_st in _obs_cg_sums.items():
+            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_c):
+                continue
+            _fk_c = _fn_key(_oi_b, _fn_c)
+            _box_defined_fns.add(_fk_c)
+            _cg_state_summaries.setdefault(_fk_c, []).append((_oi_b, _csum_st))
+
+    _box_resolved_global_fnptrs, _box_expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations,
+        elf,
+        _box_unit_local_fns,
+        _box_unit_global_fns,
+        _box_global_fn_def_units,
+    )
+
+    # Collect non-overridden ProcCmd scripts early so both synchronous Proc_Start modeling
+    # and ProcCmd CG lifecycle dataflow share the exact same live script table.
+    live_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
+    proc_script_by_key: dict[tuple[int | None, str], int] = {}
+    all_proc_script_fns: set[tuple[int | None, str]] = set()
+    for oi, obs in enumerate(observations):
+        for pscr in obs.get("cg_proc_scripts", ()):
+            p_sym = str(pscr["symbol"])
+            p_bind = str(pscr.get("binding", "global"))
+            if p_bind == "weak":
+                p_win = elf.elf_sym_winner.get(p_sym)
+                if p_win is not None and p_win[0] != oi:
+                    continue
+            p_ops = pscr.get("ops", ())
+            p_idx = len(live_proc_scripts)
+            live_proc_scripts.append((oi, p_sym, p_bind, p_ops))
+            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
+            proc_script_by_key[p_key] = p_idx
+            for op in p_ops:
+                if op and op[0] == "call" and len(op) >= 4:
+                    op_fk = (
+                        (oi, op[2])
+                        if (op[3] or op[2] in _local_only_fns.get(oi, ()))
+                        else (None, op[2])
+                    )
+                    all_proc_script_fns.add(op_fk)
+
+    def _eval_proc_start_flag_effect(
+        oi: int, script_nm: str
+    ) -> tuple[tuple[int, ...], str | None]:
+        """Compute synchronous pre-yield CG flag transfer for Proc_Start(script_nm, ...)."""
+        s_idx = proc_script_by_key.get((oi, script_nm))
+        if s_idx is None:
+            s_idx = proc_script_by_key.get((None, script_nm))
+        if s_idx is None:
+            if (None, "Proc_Start") not in _box_defined_fns:
+                return (_CG_FLAGS_ID_TABLE, None)
+            return ((0,) * 16, f"unresolved Proc_Start({script_nm!r}) may mutate CG text flags")
+        in_map: dict[tuple[int, int], tuple[tuple[int, ...], str | None]] = {
+            (s_idx, 0): (_CG_FLAGS_ID_TABLE, None)
+        }
+        work: deque[tuple[int, int]] = deque([(s_idx, 0)])
+        exit_tbl = [0] * 16
+        exit_u: str | None = None
+
+        def _merge_st(
+            key: tuple[int, int], tbl: tuple[int, ...], u_msg: str | None
+        ) -> None:
+            prev = in_map.get(key)
+            if prev is None:
+                in_map[key] = (tbl, u_msg)
+                work.append(key)
+                return
+            mt = tuple(prev[0][i] | tbl[i] for i in range(16))
+            mu = prev[1] or u_msg
+            if (mt, mu) != prev:
+                in_map[key] = (mt, mu)
+                work.append(key)
+
+        def _add_exit(tbl: tuple[int, ...], u_msg: str | None) -> None:
+            nonlocal exit_u
+            for i in range(16):
+                exit_tbl[i] |= tbl[i]
+            if exit_u is None and u_msg is not None:
+                exit_u = u_msg
+
+        while work:
+            cur_s, idx_op = work.popleft()
+            cur_tbl, cur_u = in_map[(cur_s, idx_op)]
+            s_oi, _psym, _pbind, p_ops = live_proc_scripts[cur_s]
+            if not (0 <= idx_op < len(p_ops)):
+                _add_exit(cur_tbl, cur_u)
+                continue
+            op = p_ops[idx_op]
+            if not op:
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+                continue
+            kind = op[0]
+            if kind in ("end", "yield", "wait_cg"):
+                _add_exit(cur_tbl, cur_u)
+            elif kind == "may_yield":
+                _add_exit(cur_tbl, cur_u)
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+            elif kind == "label":
+                _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+            elif kind == "goto":
+                target_lbl = int(op[1])
+                matched = False
+                for j_op, o2 in enumerate(p_ops):
+                    if o2 and o2[0] == "label" and int(o2[1]) == target_lbl:
+                        _merge_st((cur_s, j_op + 1), cur_tbl, cur_u)
+                        matched = True
+                if not matched:
+                    _add_exit(cur_tbl, cur_u)
+            elif kind == "jump":
+                jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                j_idx = proc_script_by_key.get(jk)
+                if j_idx is None:
+                    return ((0,) * 16, f"unresolved PROC_JUMP({op[1]!r}) in Proc_Start({script_nm!r})")
+                _merge_st((j_idx, 0), cur_tbl, cur_u)
+            elif kind == "call":
+                c_opcode, c_fn = int(op[1]), str(op[2])
+                if c_opcode == 0x03:  # PROC_REPEAT sets idleCb & yields immediately
+                    _add_exit(cur_tbl, cur_u)
+                    continue
+                if c_opcode == 0x04:  # PROC_SET_END_CB only registers destructor
+                    _merge_st((cur_s, idx_op + 1), cur_tbl, cur_u)
+                    continue
+                ct, cu = _resolve_cg_flag_callee_effect(s_oi, c_fn)
+                nxt_tbl_l = [0] * 16
+                for i in range(16):
+                    sm = cur_tbl[i]
+                    om = 0
+                    for b in range(16):
+                        if sm & (1 << b):
+                            om |= ct[b]
+                    nxt_tbl_l[i] = om
+                nxt_tbl = tuple(nxt_tbl_l)
+                is_const_set = cu is None and ct[0] != 0 and all(m == ct[0] for m in ct)
+                nxt_u = None if is_const_set else (cur_u or cu)
+                if c_opcode == 0x14:  # PROC_WHILE may yield after running callback
+                    _add_exit(nxt_tbl, nxt_u)
+                _merge_st((cur_s, idx_op + 1), nxt_tbl, nxt_u)
+        return (tuple(exit_tbl), exit_u)
+
+    def _eval_proc_start_bg_effect(
+        oi: int, script_nm: str
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        """Compute synchronous pre-yield 4-BG offset transfer for Proc_Start(script_nm, ...)."""
+        s_idx = proc_script_by_key.get((oi, script_nm))
+        if s_idx is None:
+            s_idx = proc_script_by_key.get((None, script_nm))
+        if s_idx is None:
+            if (None, "Proc_Start") not in _box_defined_fns:
+                return _CG_ALL_BG_UNTOUCHED
+            return (
+                (frozenset(), False, f"unresolved Proc_Start({script_nm!r}) may mutate BG scroll offset"),
+            ) * 4
+        in_map: dict[
+            tuple[int, int], tuple[tuple[frozenset[int], bool, str | None], ...]
+        ] = {(s_idx, 0): _CG_ALL_BG_UNTOUCHED}
+        work: deque[tuple[int, int]] = deque([(s_idx, 0)])
+        exit_st = _empty_bg_4
+
+        def _merge_st(
+            key: tuple[int, int],
+            st: tuple[tuple[frozenset[int], bool, str | None], ...],
+        ) -> None:
+            prev = in_map.get(key)
+            if prev is None:
+                in_map[key] = st
+                work.append(key)
+                return
+            merged = _merge_bg_state_4(prev, st)
+            if merged != prev:
+                in_map[key] = merged
+                work.append(key)
+
+        while work:
+            cur_s, idx_op = work.popleft()
+            cur_st = in_map[(cur_s, idx_op)]
+            s_oi, _psym, _pbind, p_ops = live_proc_scripts[cur_s]
+            if not (0 <= idx_op < len(p_ops)):
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+                continue
+            op = p_ops[idx_op]
+            if not op:
+                _merge_st((cur_s, idx_op + 1), cur_st)
+                continue
+            kind = op[0]
+            if kind in ("end", "yield", "wait_cg"):
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+            elif kind == "may_yield":
+                exit_st = _merge_bg_state_4(exit_st, cur_st)
+                _merge_st((cur_s, idx_op + 1), cur_st)
+            elif kind == "label":
+                _merge_st((cur_s, idx_op + 1), cur_st)
+            elif kind == "goto":
+                target_lbl = int(op[1])
+                matched = False
+                for j_op, o2 in enumerate(p_ops):
+                    if o2 and o2[0] == "label" and int(o2[1]) == target_lbl:
+                        _merge_st((cur_s, j_op + 1), cur_st)
+                        matched = True
+                if not matched:
+                    exit_st = _merge_bg_state_4(exit_st, cur_st)
+            elif kind == "jump":
+                jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                j_idx = proc_script_by_key.get(jk)
+                if j_idx is None:
+                    return (
+                        (frozenset(), False, f"unresolved PROC_JUMP({op[1]!r}) in Proc_Start({script_nm!r})"),
+                    ) * 4
+                _merge_st((j_idx, 0), cur_st)
+            elif kind == "call":
+                c_opcode, c_fn = int(op[1]), str(op[2])
+                if c_opcode == 0x03:  # PROC_REPEAT yields immediately
+                    exit_st = _merge_bg_state_4(exit_st, cur_st)
+                    continue
+                if c_opcode == 0x04:  # PROC_SET_END_CB only registers destructor
+                    _merge_st((cur_s, idx_op + 1), cur_st)
+                    continue
+                nxt_st = _compose_bg_state_4(cur_st, _resolve_bg_callee_effect(s_oi, c_fn))
+                if c_opcode == 0x14:  # PROC_WHILE may yield after callback
+                    exit_st = _merge_bg_state_4(exit_st, nxt_st)
+                _merge_st((cur_s, idx_op + 1), nxt_st)
+        return exit_st
+
+    # Interprocedural CG horizontal-viewport flag (`gCgTextSt.flags & 0xC003`) & BG scroll offset
+    # (`gLCDControlBuffer.bgoffset[0..3].x & 0x1FF`) summaries (src/cgtext.c, finding 4957310385).
+    _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str],
+        tuple[tuple[int, ...], str | None],
+    ] = {
+        (None, "SetCgTextFlags"): (
+            (0,) * 16,
+            "indirect call to SetCgTextFlags with dynamic flags",
+        ),
+        (None, "SetCgTextFlag"): (
+            (0,) * 16,
+            "indirect call to SetCgTextFlag with dynamic flag",
+        ),
+        (None, "ClearCgTextFlag"): (
+            (0,) * 16,
+            "indirect call to ClearCgTextFlag with dynamic flag",
+        ),
+        (None, "EventText_StartCgTextMsg"): (
+            (0,) * 16,
+            "indirect call to EventText_StartCgTextMsg with dynamic flags",
+        ),
+        (None, "StartCgText"): (
+            (1 << _pack_cg_flags(_CG_INIT_DEFAULT_FLAGS),) * 16,
+            None,
+        ),
+    }
+    _BG_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str],
+        tuple[tuple[frozenset[int], bool, str | None], ...],
+    ] = {
+        (None, "BG_SetPosition"): (
+            (frozenset(), False, "indirect call to BG_SetPosition with dynamic offset"),
+        ) * 4,
+        (None, "StartCgText"): _CG_ALL_BG_UNTOUCHED,
+        (None, "EventText_StartCgTextMsg"): _CG_ALL_BG_UNTOUCHED,
+        (None, "SetCgTextFlags"): _CG_ALL_BG_UNTOUCHED,
+        (None, "SetCgTextFlag"): _CG_ALL_BG_UNTOUCHED,
+        (None, "ClearCgTextFlag"): _CG_ALL_BG_UNTOUCHED,
+        (None, "EndCgText"): _CG_ALL_BG_UNTOUCHED,
+    }
+
+    _cg_flag_exit_effect: dict[tuple[int | None, str], tuple[tuple[int, ...], str | None]] = {}
+    _bg_exit_effect: dict[
+        tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]
+    ] = {}
+    _empty_bg_4: tuple[tuple[frozenset[int], bool, str | None], ...] = (
+        (frozenset(), False, None),
+    ) * 4
+    for _fk_c in _box_defined_fns:
+        if _fk_c in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
+            _cg_flag_exit_effect[_fk_c] = _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS[_fk_c]
+        elif _fk_c in _cg_state_summaries:
+            _cg_flag_exit_effect[_fk_c] = ((0,) * 16, None)
+        else:
+            _cg_flag_exit_effect[_fk_c] = (_CG_FLAGS_ID_TABLE, None)
+        if _fk_c in _BG_PRIMITIVE_FNPTR_EFFECTS:
+            _bg_exit_effect[_fk_c] = _BG_PRIMITIVE_FNPTR_EFFECTS[_fk_c]
+        elif _fk_c in _cg_state_summaries:
+            _bg_exit_effect[_fk_c] = _empty_bg_4
+        else:
+            _bg_exit_effect[_fk_c] = _CG_ALL_BG_UNTOUCHED
+    for _pfk, _peff in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS.items():
+        _cg_flag_exit_effect.setdefault(_pfk, _peff)
+    for _pfk, _peff in _BG_PRIMITIVE_FNPTR_EFFECTS.items():
+        _bg_exit_effect.setdefault(_pfk, _peff)
+
+    def _resolve_cg_flag_callee_effect(
+        oi: int,
+        callee_nm: str,
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[tuple[int, ...], str | None]:
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return ((0,) * 16, f"ambiguous global helper {callee_nm!r}")
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in _cg_flag_exit_effect:
+            return _cg_flag_exit_effect[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return (_CG_FLAGS_ID_TABLE, None)
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return ((0,) * 16, f"unresolved global function pointer {callee_nm!r}")
+            acc = [0] * 16
+            unres_u: str | None = None
+            for t_oi, t_fn in targets:
+                tt, tu = _resolve_cg_flag_callee_effect(
+                    t_oi, t_fn, _seen_gfnptrs=_seen_gfnptrs | {callee_nm}
+                )
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        if (
+            callee_nm in _CG_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
+            return (_CG_FLAGS_ID_TABLE, None)
+        return (
+            (0,) * 16,
+            f"unresolved external helper {callee_nm!r} may mutate CG text flags",
+        )
+
+    def _resolve_cg_flag_call_node(
+        oi: int | None, node: Sequence[Any]
+    ) -> tuple[tuple[int, ...], str | None]:
+        if oi is None:
+            return (_CG_FLAGS_ID_TABLE, None)
+        nkind = str(node[0])
+        if nkind == "call":
+            return _resolve_cg_flag_callee_effect(oi, str(node[1]))
+        if nkind == "proc_start":
+            return _eval_proc_start_flag_effect(oi, str(node[1]))
+        if nkind == "fnptr_targets":
+            t_names = list(node[1])
+            if not t_names:
+                return ((0,) * 16, "empty function-pointer dispatch may mutate CG text flags")
+            acc = [0] * 16
+            unres_u: str | None = None
+            for t_nm in t_names:
+                tt, tu = _resolve_cg_flag_callee_effect(oi, str(t_nm))
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        if nkind in ("fnptr_ref", "fnptr_bundle"):
+            if nkind == "fnptr_ref":
+                dsyms_b: list[str] = []
+                drefs_b = [node[1]]
+            else:
+                dsyms_b = [str(s) for s in node[1][0]]
+                drefs_b = list(node[1][1])
+            resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+            failed_ref = False
+            if drefs_b:
+                exp = _box_expand_fnptr_refs(oi, drefs_b)
+                if exp is None:
+                    failed_ref = True
+                else:
+                    resolved_pairs.extend(exp)
+            if failed_ref or not resolved_pairs:
+                return (
+                    (0,) * 16,
+                    f"unresolved function-pointer dispatch {node[1]!r} may mutate CG text flags",
+                )
+            acc = [0] * 16
+            unres_u = None
+            for t_oi, t_nm in resolved_pairs:
+                tt, tu = _resolve_cg_flag_callee_effect(t_oi, t_nm)
+                for i in range(16):
+                    acc[i] |= tt[i]
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (tuple(acc), unres_u)
+        return (_CG_FLAGS_ID_TABLE, None)
+
+    def _resolve_bg_callee_effect(
+        oi: int,
+        callee_nm: str,
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return ((frozenset(), False, f"ambiguous global helper {callee_nm!r}"),) * 4
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in _bg_exit_effect:
+            return _bg_exit_effect[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return _CG_ALL_BG_UNTOUCHED
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return (
+                    (frozenset(), False, f"unresolved global function pointer {callee_nm!r}"),
+                ) * 4
+            acc = _empty_bg_4
+            for t_oi, t_fn in targets:
+                acc = _merge_bg_state_4(
+                    acc,
+                    _resolve_bg_callee_effect(
+                        t_oi, t_fn, _seen_gfnptrs=_seen_gfnptrs | {callee_nm}
+                    ),
+                )
+            return acc
+        if (
+            callee_nm in _CG_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
+            return _CG_ALL_BG_UNTOUCHED
+        return (
+            (
+                frozenset(),
+                False,
+                f"unresolved external helper {callee_nm!r} may mutate BG scroll offset",
+            ),
+        ) * 4
+
+    def _resolve_bg_call_node(
+        oi: int | None, node: Sequence[Any]
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        if oi is None:
+            return _CG_ALL_BG_UNTOUCHED
+        nkind = str(node[0])
+        if nkind == "call":
+            return _resolve_bg_callee_effect(oi, str(node[1]))
+        if nkind == "proc_start":
+            return _eval_proc_start_bg_effect(oi, str(node[1]))
+        if nkind == "fnptr_targets":
+            t_names = list(node[1])
+            if not t_names:
+                return (
+                    (frozenset(), False, "empty function-pointer dispatch may mutate BG scroll offset"),
+                ) * 4
+            acc = _empty_bg_4
+            for t_nm in t_names:
+                acc = _merge_bg_state_4(acc, _resolve_bg_callee_effect(oi, str(t_nm)))
+            return acc
+        if nkind in ("fnptr_ref", "fnptr_bundle"):
+            if nkind == "fnptr_ref":
+                dsyms_b: list[str] = []
+                drefs_b = [node[1]]
+            else:
+                dsyms_b = [str(s) for s in node[1][0]]
+                drefs_b = list(node[1][1])
+            resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+            failed_ref = False
+            if drefs_b:
+                exp = _box_expand_fnptr_refs(oi, drefs_b)
+                if exp is None:
+                    failed_ref = True
+                else:
+                    resolved_pairs.extend(exp)
+            if failed_ref or not resolved_pairs:
+                return (
+                    (
+                        frozenset(),
+                        False,
+                        f"unresolved function-pointer dispatch {node[1]!r} may mutate BG scroll offset",
+                    ),
+                ) * 4
+            acc = _empty_bg_4
+            for t_oi, t_nm in resolved_pairs:
+                acc = _merge_bg_state_4(acc, _resolve_bg_callee_effect(t_oi, t_nm))
+            return acc
+        return _CG_ALL_BG_UNTOUCHED
+
+    def _run_cg_state_exit_fp() -> None:
+        changed = True
+        while changed:
+            changed = False
+            for fk_c, entries_c in _cg_state_summaries.items():
+                if fk_c not in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
+                    old_tbl, old_u = _cg_flag_exit_effect[fk_c]
+                    new_tbl = list(old_tbl)
+                    new_u = old_u
+                    for oi_c, csum_st in entries_c:
+                        c_nodes = csum_st.get("nodes", ())
+                        c_edges = csum_st.get("edges", ())
+                        if not c_nodes:
+                            for i in range(16):
+                                new_tbl[i] |= 1 << i
+                            continue
+                        r_f, out_v, out_u, _, _ = _eval_cg_flags_cfg(
+                            oi_c,
+                            c_nodes,
+                            c_edges,
+                            seed_node=0,
+                            seed_vec=_CG_FLAGS_ID_TABLE,
+                            target_node=len(c_nodes) + 1,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_cg_flag_call_node,
+                        )
+                        if not r_f:
+                            continue
+                        for i in range(16):
+                            new_tbl[i] |= out_v[i]
+                        if new_u is None and out_u is not None:
+                            new_u = out_u
+                    merged_f = (tuple(new_tbl), new_u)
+                    if merged_f != (old_tbl, old_u):
+                        _cg_flag_exit_effect[fk_c] = merged_f
+                        changed = True
+                if fk_c not in _BG_PRIMITIVE_FNPTR_EFFECTS:
+                    old_bg = _bg_exit_effect[fk_c]
+                    new_bg = old_bg
+                    for oi_c, csum_st in entries_c:
+                        c_nodes = csum_st.get("nodes", ())
+                        c_edges = csum_st.get("edges", ())
+                        if not c_nodes:
+                            new_bg = _merge_bg_state_4(new_bg, _CG_ALL_BG_UNTOUCHED)
+                            continue
+                        r_b, out_b, _ = _eval_bg_pos_cfg(
+                            oi_c,
+                            c_nodes,
+                            c_edges,
+                            seed_node=0,
+                            seed_state=_CG_ALL_BG_UNTOUCHED,
+                            target_node=len(c_nodes) + 1,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_bg_call_node,
+                        )
+                        if not r_b:
+                            continue
+                        new_bg = _merge_bg_state_4(new_bg, out_b)
+                    if new_bg != old_bg:
+                        _bg_exit_effect[fk_c] = new_bg
+                        changed = True
+
+    _run_cg_state_exit_fp()
+    _patched_empty_cg_exit = False
+    for _fk_c, (_ct, _cu) in list(_cg_flag_exit_effect.items()):
+        if not any(_ct) and _cu is None:
+            _cg_flag_exit_effect[_fk_c] = (_CG_FLAGS_ID_TABLE, None)
+            _patched_empty_cg_exit = True
+    for _fk_c, _cb in list(_bg_exit_effect.items()):
+        if all(not v and not p and u is None for v, p, u in _cb):
+            _bg_exit_effect[_fk_c] = _CG_ALL_BG_UNTOUCHED
+            _patched_empty_cg_exit = True
+    if _patched_empty_cg_exit:
+        _run_cg_state_exit_fp()
+
+    _cg_caller_sites: dict[
+        tuple[int | None, str], list[tuple[int, tuple[int | None, str], int, Mapping[str, Any]]]
+    ] = {}
+    for _pfk, _pentries in _cg_state_summaries.items():
+        for _poi, _psum in _pentries:
+            for _pnode_i, _pnode in enumerate(_psum.get("nodes", ())):
+                _pk = str(_pnode[0])
+                _target_fks: list[tuple[int | None, str]] = []
+                if _pk == "call":
+                    _target_fks.append(_fn_key(_poi, str(_pnode[1])))
+                elif _pk == "fnptr_targets":
+                    for _tnm in _pnode[1]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                elif _pk == "fnptr_ref":
+                    _exp = _box_expand_fnptr_refs(_poi, [_pnode[1]])
+                    if _exp:
+                        for _toi, _tnm in _exp:
+                            _target_fks.append(_fn_key(_toi, _tnm))
+                elif _pk == "fnptr_bundle":
+                    for _tnm in _pnode[1][0]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                    if _pnode[1][1]:
+                        _exp = _box_expand_fnptr_refs(_poi, _pnode[1][1])
+                        if _exp:
+                            for _toi, _tnm in _exp:
+                                _target_fks.append(_fn_key(_toi, _tnm))
+                for _tfk in dict.fromkeys(_target_fks):
+                    _cg_caller_sites.setdefault(_tfk, []).append(
+                        (_poi, _pfk, _pnode_i + 1, _psum)
+                    )
+
+    def _get_cg_state_entry(oi: int, fn_nm: str) -> Mapping[str, Any] | None:
+        obs_cur = observations[oi]
+        st = obs_cur.get("func_cg_state_summaries", {}).get(fn_nm)
+        if st is not None:
+            return st
+        return obs_cur.get("func_box_config_summaries", {}).get(fn_nm)
+
+    def _resolve_cg_site_post_flags(
+        oi: int | None,
+        caller_nm: str | None,
+        site_pos: int | None,
+        init_mask: int,
+        init_unres: str | None,
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> tuple[int, str | None]:
+        if init_unres is not None or not init_mask:
+            return 0, init_unres or "<unresolved CG flags>"
+        if oi is None or not caller_nm:
+            return init_mask, None
+        st_entry = _get_cg_state_entry(oi, caller_nm)
+        if st_entry is None:
+            return init_mask, None
+        t_nodes = st_entry.get("nodes", ())
+        t_edges = st_entry.get("edges", ())
+        if explicit_site_nodes:
+            site_nids = [int(n) for n in explicit_site_nodes]
+        elif site_pos is not None:
+            site_nids = [
+                int(n)
+                for n in st_entry.get("site_nodes", {}).get(str(site_pos), ())
+            ]
+        else:
+            site_nids = []
+        if not site_nids or not t_nodes:
+            return init_mask, None
+        seed_v = (init_mask,) + (0,) * 15
+        loc_reached = False
+        exit_mask = 0
+        stopped_mask = 0
+        for snid in site_nids:
+            r_i, v_i, u_i, bv_i, bu_i = _eval_cg_flags_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_vec=seed_v,
+                target_node=len(t_nodes) + 1,
+                block_on_cg_boundary=True,
+                resolve_callee=_resolve_cg_flag_call_node,
+            )
+            if not r_i:
+                if bu_i is not None:
+                    return 0, bu_i
+                stopped_mask |= bv_i[0] if bv_i[0] else init_mask
+            else:
+                if u_i is not None:
+                    return 0, u_i
+                loc_reached = True
+                exit_mask |= v_i[0]
+        if not loc_reached:
+            return (stopped_mask if stopped_mask else init_mask), None
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post_mask = 0
+        visited_post: set[tuple[tuple[int | None, str], int]] = set()
+        work_post: list[tuple[tuple[int | None, str], int]] = [(caller_fk, exit_mask)]
+        while work_post:
+            cur_fk, cur_m = work_post.pop()
+            st_key = (cur_fk, cur_m)
+            if st_key in visited_post:
+                continue
+            visited_post.add(st_key)
+            sites = _cg_caller_sites.get(cur_fk, ())
+            is_direct_entry = (
+                cur_fk[0] is None
+                or cur_fk in _font_addr_taken_fns
+                or not sites
+            )
+            if is_direct_entry:
+                all_post_mask |= cur_m
+            for p_oi, p_fk, p_node_id, p_sum in sites:
+                p_nodes = p_sum.get("nodes", ())
+                pr_i, pv_i, pu_i, pbv_i, pbu_i = _eval_cg_flags_cfg(
+                    p_oi,
+                    p_nodes,
+                    p_sum.get("edges", ()),
+                    seed_node=p_node_id,
+                    seed_vec=(cur_m,) + (0,) * 15,
+                    target_node=len(p_nodes) + 1,
+                    block_on_cg_boundary=True,
+                    resolve_callee=_resolve_cg_flag_call_node,
+                )
+                if not pr_i:
+                    if pbu_i is not None:
+                        return 0, pbu_i
+                    all_post_mask |= pbv_i[0] if pbv_i[0] else cur_m
+                    continue
+                if pu_i is not None:
+                    return 0, pu_i
+                next_m = pv_i[0]
+                if (p_fk, next_m) not in visited_post:
+                    work_post.append((p_fk, next_m))
+                else:
+                    all_post_mask |= next_m
+        final_mask = (all_post_mask if all_post_mask else exit_mask) | stopped_mask
+        return (final_mask if final_mask else init_mask), None
+
+    def _resolve_cg_site_bg_for_reuse(
+        oi: int | None,
+        caller_nm: str | None,
+        site_pos: int | None,
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> tuple[tuple[frozenset[int], bool, str | None], ...]:
+        """Return 4-BG offset transfer effect on paths through a reusing StartCgText site."""
+        if oi is None or not caller_nm:
+            return _CG_ALL_BG_UNTOUCHED
+        st_entry = _get_cg_state_entry(oi, caller_nm)
+        if st_entry is None:
+            return _CG_ALL_BG_UNTOUCHED
+        t_nodes = st_entry.get("nodes", ())
+        t_edges = st_entry.get("edges", ())
+        if explicit_site_nodes:
+            site_nids = [int(n) for n in explicit_site_nodes]
+        elif site_pos is not None:
+            site_nids = [
+                int(n)
+                for n in st_entry.get("site_nodes", {}).get(str(site_pos), ())
+            ]
+        else:
+            site_nids = []
+        if not site_nids or not t_nodes:
+            return _CG_ALL_BG_UNTOUCHED
+
+        # 1. Pre-site BG writes (0 -> snid), plus caller prefix if entry preserves through.
+        pre_state = _empty_bg_4
+        any_pre_reached = False
+        for snid in site_nids:
+            r_pre, st_pre, _ = _eval_bg_pos_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=0,
+                seed_state=_CG_ALL_BG_UNTOUCHED,
+                target_node=snid,
+                block_on_cg_boundary=False,
+                resolve_callee=_resolve_bg_call_node,
+            )
+            if r_pre:
+                any_pre_reached = True
+                pre_state = _merge_bg_state_4(pre_state, st_pre)
+        if not any_pre_reached:
+            pre_state = _CG_ALL_BG_UNTOUCHED
+        if any(p for _, p, _ in pre_state):
+            caller_fk = _fn_key(oi, caller_nm)
+            sites_pre = _cg_caller_sites.get(caller_fk, ())
+            if sites_pre:
+                caller_pre_acc = _empty_bg_4
+                visited_pre: set[tuple[int | None, str]] = {caller_fk}
+                q_pre: list[tuple[int | None, str]] = [caller_fk]
+                any_root_pre = False
+                while q_pre:
+                    cfk = q_pre.pop()
+                    csites = _cg_caller_sites.get(cfk, ())
+                    if cfk[0] is None or cfk in _font_addr_taken_fns or not csites:
+                        any_root_pre = True
+                    for p_oi, p_fk, p_nid, p_sum in csites:
+                        pr, pst, _ = _eval_bg_pos_cfg(
+                            p_oi,
+                            p_sum.get("nodes", ()),
+                            p_sum.get("edges", ()),
+                            seed_node=0,
+                            seed_state=_CG_ALL_BG_UNTOUCHED,
+                            target_node=p_nid,
+                            block_on_cg_boundary=False,
+                            resolve_callee=_resolve_bg_call_node,
+                        )
+                        if not pr:
+                            continue
+                        caller_pre_acc = _merge_bg_state_4(caller_pre_acc, pst)
+                        if any(p for _, p, _ in pst) and p_fk not in visited_pre:
+                            visited_pre.add(p_fk)
+                            q_pre.append(p_fk)
+                if any_root_pre:
+                    caller_pre_acc = _merge_bg_state_4(caller_pre_acc, _CG_ALL_BG_UNTOUCHED)
+                if any(v or p or u is not None for v, p, u in caller_pre_acc):
+                    pre_state = _compose_bg_state_4(caller_pre_acc, pre_state)
+
+        # 2. Post-site BG writes (snid -> exit / boundary), plus caller continuations.
+        exit_state = _empty_bg_4
+        stopped_state = _empty_bg_4
+        any_exit = False
+        for snid in site_nids:
+            r_post, st_post, st_blk = _eval_bg_pos_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_state=pre_state,
+                target_node=len(t_nodes) + 1,
+                block_on_cg_boundary=True,
+                resolve_callee=_resolve_bg_call_node,
+            )
+            if not r_post:
+                stopped_state = _merge_bg_state_4(stopped_state, st_blk)
+            else:
+                any_exit = True
+                exit_state = _merge_bg_state_4(exit_state, st_post)
+        if not any_exit:
+            return stopped_state if any(v or p or u is not None for v, p, u in stopped_state) else pre_state
+
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post = _empty_bg_4
+        visited_post_b: set[
+            tuple[tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]]
+        ] = set()
+        work_post_b: list[
+            tuple[tuple[int | None, str], tuple[tuple[frozenset[int], bool, str | None], ...]]
+        ] = [(caller_fk, exit_state)]
+        while work_post_b:
+            cur_fk, cur_st = work_post_b.pop()
+            bk = (cur_fk, cur_st)
+            if bk in visited_post_b:
+                continue
+            visited_post_b.add(bk)
+            sites = _cg_caller_sites.get(cur_fk, ())
+            if cur_fk[0] is None or cur_fk in _font_addr_taken_fns or not sites:
+                all_post = _merge_bg_state_4(all_post, cur_st)
+            for p_oi, p_fk, p_nid, p_sum in sites:
+                p_nodes = p_sum.get("nodes", ())
+                pr_b, pst_b, pblk_b = _eval_bg_pos_cfg(
+                    p_oi,
+                    p_nodes,
+                    p_sum.get("edges", ()),
+                    seed_node=p_nid,
+                    seed_state=cur_st,
+                    target_node=len(p_nodes) + 1,
+                    block_on_cg_boundary=True,
+                    resolve_callee=_resolve_bg_call_node,
+                )
+                if not pr_b:
+                    all_post = _merge_bg_state_4(all_post, pblk_b)
+                    continue
+                if (p_fk, pst_b) not in visited_post_b:
+                    work_post_b.append((p_fk, pst_b))
+                else:
+                    all_post = _merge_bg_state_4(all_post, pst_b)
+        combined = _merge_bg_state_4(
+            all_post if any(v or p or u is not None for v, p, u in all_post) else exit_state,
+            stopped_state,
+        )
+        return combined if any(v or p or u is not None for v, p, u in combined) else pre_state
+
+    # Interprocedural & ProcCmd CG proc retained-geometry analysis (src/cgtext.c:610-628,
+    # 4936580916, 4957310385):
+    # When gProcScr_CgTextMain is already active, StartCgText replaces proc->str while retaining
+    # the active proc's already-adjusted proc->x, boxWidth, boxHeight, flags BG, and bgoffset.
+    # Geometry key:
+    #   (width_px, box_height, auto_size, unresolved,
+    #    adj_x, box_width, flag_idx, bg_off_x, yield_frames, raw_x,
+    #    site_oi, site_fn, site_pos, const_tid, in_loop)
+    _cg_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, csum in obs.get("func_cg_summaries", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, fn_nm):
+                continue
+            _cg_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, csum))
+
+    CgGeomKey = tuple[
+        int | None,
+        int | None,
+        bool,
+        str | None,
+        int | None,
+        int | None,
+        int | None,
+        int | None,
+        int,
+        int | None,
+        int,
+        str,
+        int,
+        int | None,
+        bool,
+    ]
+
+    def _cg_expand_fresh_geoms(
+        oi: int,
+        fn_nm: str,
+        g: Mapping[str, Any],
+        *,
+        explicit_site_nodes: Sequence[int] | None = None,
+    ) -> set[CgGeomKey]:
+        site_pos = int(g.get("site_pos", -1))
+        const_tid = g.get("const_tid")
+        in_loop = bool(g.get("in_loop", False) or g.get("loop_self", False))
+        spec = g.get("spec")
+        if spec is None:
+            return {
+                (
+                    g.get("width_px"),
+                    g.get("box_height"),
+                    bool(g.get("auto_size", False)),
+                    g.get("unresolved"),
+                    None,
+                    None,
+                    None,
+                    0,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        box_h = spec.get("box_height")
+        auto_s = bool(spec.get("auto_size", False))
+        raw_u = spec.get("unresolved")
+        if raw_u is not None:
+            return {
+                (
+                    None,
+                    box_h,
+                    auto_s,
+                    str(raw_u),
+                    None,
+                    None,
+                    None,
+                    None,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        init_fl = spec.get("init_flags") or [_pack_cg_flags(_CG_INIT_DEFAULT_FLAGS)]
+        init_mask = 0
+        for fi in init_fl:
+            init_mask |= 1 << int(fi)
+        flags_mask, flags_u = _resolve_cg_site_post_flags(
+            oi,
+            fn_nm,
+            site_pos if site_pos >= 0 else None,
+            init_mask,
+            None,
+            explicit_site_nodes=explicit_site_nodes,
+        )
+        if flags_u is not None or not flags_mask:
+            return {
+                (
+                    None,
+                    box_h,
+                    auto_s,
+                    flags_u or "<unresolved CG flags>",
+                    None,
+                    None,
+                    None,
+                    None,
+                    0,
+                    None,
+                    oi,
+                    fn_nm,
+                    site_pos,
+                    const_tid,
+                    in_loop,
+                )
+            }
+        out_geoms: set[CgGeomKey] = set()
+        x_vals = spec.get("x_vals") or ()
+        fixed_ws = spec.get("fixed_widths") or ()
+        for f_idx in range(16):
+            if not (flags_mask & (1 << f_idx)):
+                continue
+            flags = _unpack_cg_flags(f_idx)
+            for x_u8 in x_vals:
+                x_b = int(x_u8) & 0xFF
+                for w in fixed_ws:
+                    adj_x = _cg_adjusted_tile_x(x_b, w, flags)
+                    w_px = _cg_fixed_viewport_for_adj_x(adj_x, w, 0)
+                    out_geoms.add((
+                        w_px,
+                        box_h,
+                        False,
+                        None,
+                        adj_x,
+                        w,
+                        f_idx,
+                        0,
+                        0,
+                        x_b,
+                        oi,
+                        fn_nm,
+                        site_pos,
+                        const_tid,
+                        in_loop,
+                    ))
+                if auto_s:
+                    w_px = _cg_auto_viewport(x_b, flags, 0)
+                    out_geoms.add((
+                        w_px,
+                        box_h,
+                        True,
+                        None,
+                        x_b,
+                        None,
+                        f_idx,
+                        0,
+                        0,
+                        x_b,
+                        oi,
+                        fn_nm,
+                        site_pos,
+                        const_tid,
+                        in_loop,
+                    ))
+        return out_geoms
+
+    # Bottom-up fixed point: compute functions that unconditionally end CG proc (`fn_must_end_cg`)
+    # and CG geometries a function may leave active on exit (`fn_exit_cg_geoms`).
+    fn_must_end_cg: set[tuple[int | None, str]] = {(None, "EndCgText")}
+    fn_exit_cg_geoms: dict[tuple[int | None, str], set[CgGeomKey]] = {}
+    if (None, "EventText_StartCgTextMsg") not in _cg_summaries:
+        fn_exit_cg_geoms[(None, "EventText_StartCgTextMsg")] = {
+            (160, 4, False, None, 5, 20, 0, 0, 0, 3, -1, "EventText_StartCgTextMsg", -1, None, False)
+        }
+
+    def _cg_ctx_geoms(
+        oi: int,
+        caller_nm: str,
+        ctx: Mapping[str, Any],
+        entry_geoms: set[CgGeomKey],
+    ) -> set[CgGeomKey]:
+        eff_dom_end = -1
+        for c_pos, c_nm in ctx.get("dom_pre_callees", ()):
+            if _fn_key(oi, c_nm) in fn_must_end_cg:
+                eff_dom_end = max(eff_dom_end, int(c_pos))
+        eff_inherits = bool(ctx.get("inherits_entry", True)) and (eff_dom_end == -1)
+        out: set[CgGeomKey] = set(entry_geoms) if eff_inherits else set()
+        for g in ctx.get("local_prev_geoms", ()):
+            if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
+                continue
+            out |= _cg_expand_fresh_geoms(oi, caller_nm, g)
+        for c_pos, c_nm in ctx.get("pre_callees", ()):
+            if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
+                continue
+            out |= fn_exit_cg_geoms.get(_fn_key(oi, c_nm), set())
+        return out
+
+    _cg_fp = True
+    while _cg_fp:
+        _cg_fp = False
+        for fk, entries in _cg_summaries.items():
+            cur_geoms = fn_exit_cg_geoms.setdefault(fk, set())
+            before_len = len(cur_geoms)
+            all_end = bool(entries)
+            for oi, csum in entries:
+                fn_nm = fk[1]
+                eff_dom_end = -1
+                for c_pos, c_nm in csum.get("exit_dom_pre_callees", ()):
+                    if _fn_key(oi, c_nm) in fn_must_end_cg:
+                        eff_dom_end = max(eff_dom_end, int(c_pos))
+                has_end = bool(csum.get("has_dom_end_at_exit")) or (eff_dom_end != -1)
+                entry_has_after = False
+                for g in csum.get("exit_local_starts", ()):
+                    if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
+                        continue
+                    cur_geoms |= _cg_expand_fresh_geoms(oi, fn_nm, g)
+                    entry_has_after = True
+                for c_pos, c_nm in csum.get("exit_pre_callees", ()):
+                    if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
+                        continue
+                    cg_c = fn_exit_cg_geoms.get(_fn_key(oi, c_nm), set())
+                    if cg_c:
+                        cur_geoms |= cg_c
+                        entry_has_after = True
+                if not has_end or entry_has_after:
+                    all_end = False
+            if len(cur_geoms) > before_len:
+                _cg_fp = True
+            if all_end and fk not in fn_must_end_cg:
+                fn_must_end_cg.add(fk)
+                _cg_fp = True
+
+    def _fn_cg_exit_inherits_entry(fk: tuple[int | None, str]) -> bool:
+        if fk in fn_must_end_cg:
+            return False
+        entries = _cg_summaries.get(fk)
+        if not entries:
+            return True
+        for oi, csum in entries:
+            if not csum.get("exit_inherits_entry", True):
+                continue
+            if any(
+                _fn_key(oi, c_nm) in fn_must_end_cg
+                for _, c_nm in csum.get("exit_dom_pre_callees", ())
+            ):
+                continue
+            return True
+        return False
+
+    # Function reachability sets (using `live_proc_scripts` / `all_proc_script_fns` built above).
+    all_called_fns: set[tuple[int | None, str]] = set()
+    all_nonproc_reloc_fns: set[tuple[int | None, str]] = set()
+    for fk_c, c_entries in _cg_summaries.items():
+        for oi_c, csum_c in c_entries:
+            for edge_c in csum_c.get("call_edges", ()):
+                all_called_fns.add(_fn_key(oi_c, edge_c["callee"]))
+    for oi, obs in enumerate(observations):
+        for r_lfn in obs.get("referenced_local_functions", ()):
+            all_nonproc_reloc_fns.add((oi, r_lfn))
+        for r_gfn in obs.get("referenced_global_functions", ()):
+            all_nonproc_reloc_fns.add((None, r_gfn))
+
+    has_rom_entry = any(
+        "AgbMain" in obs.get("global_defined_functions", ()) for obs in observations
+    )
+    _ROM_ENTRY_FNS = frozenset(((None, "AgbMain"), (None, "IrqMain"), (None, "IntrMain")))
+
+    def _is_dead_cg_fn(fk: tuple[int | None, str]) -> bool:
+        return (
+            has_rom_entry
+            and fk not in _ROM_ENTRY_FNS
+            and fk not in all_called_fns
+            and fk not in all_nonproc_reloc_fns
+            and fk not in all_proc_script_fns
+        )
+
+    def _is_proccmd_only_cg_fn(fk: tuple[int | None, str]) -> bool:
+        return (
+            fk in all_proc_script_fns
+            and fk not in all_called_fns
+            and fk not in all_nonproc_reloc_fns
+        )
+
+    def _cg_with_yield_frames(geoms: Iterable[CgGeomKey], delta: int) -> set[CgGeomKey]:
+        out: set[CgGeomKey] = set()
+        for g in geoms:
+            nyf = 0 if delta == 0 else min(2, g[8] + delta)
+            if nyf == g[8]:
+                out.add(g)
+            else:
+                out.add((*g[:8], nyf, *g[9:]))
+        return out
+
+    def _cg_reset_yield_frames(geoms: Iterable[CgGeomKey]) -> set[CgGeomKey]:
+        return {g if g[8] == 0 else (*g[:8], 0, *g[9:]) for g in geoms}
+
+    # Site-level tightenings when a later ProcCmd callback mutates BG scroll or flags while active.
+    active_cg_site_tightenings: dict[tuple[int, str, int], tuple[int | None, str | None]] = {}
+    active_cg_site_right_anchors: dict[tuple[int, str, int], set[tuple[int, int]]] = {}
+
+    def _record_active_cg_tightening(
+        site_oi: int, site_fn: str, site_pos: int, w_px: int | None, unres: str | None
+    ) -> None:
+        if site_oi < 0 or site_pos < 0:
+            return
+        sk = (site_oi, site_fn, site_pos)
+        prev_w, prev_u = active_cg_site_tightenings.get(sk, (None, None))
+        new_w = prev_w
+        if w_px is not None:
+            new_w = w_px if prev_w is None else min(prev_w, w_px)
+        new_u = prev_u or unres
+        active_cg_site_tightenings[sk] = (new_w, new_u)
+
+    def _record_active_cg_right_anchor(
+        site_oi: int, site_fn: str, site_pos: int, x_u8: int, bg_off_x: int
+    ) -> None:
+        if site_oi < 0 or site_pos < 0:
+            return
+        active_cg_site_right_anchors.setdefault((site_oi, site_fn, site_pos), set()).add(
+            (x_u8 & 0xFF, bg_off_x & 0xFFFF)
+        )
+
+    def _cg_propagate_active_through_callback(
+        cfk: tuple[int | None, str], active_geoms: Iterable[CgGeomKey]
+    ) -> set[CgGeomKey]:
+        """Apply a ProcCmd callback's flag/BG-scroll effects to already-active CG procs."""
+        f_tbl, f_u = _cg_flag_exit_effect.get(cfk, (_CG_FLAGS_ID_TABLE, None))
+        bg_eff = _bg_exit_effect.get(cfk, _CG_ALL_BG_UNTOUCHED)
+        is_flag_id = f_u is None and f_tbl == _CG_FLAGS_ID_TABLE
+        is_bg_id = bg_eff == _CG_ALL_BG_UNTOUCHED
+        if is_flag_id and is_bg_id:
+            return set(active_geoms)
+        out: set[CgGeomKey] = set()
+        for g in active_geoms:
+            (
+                g_w, g_h, g_auto, g_unres,
+                g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                g_oi, g_fn, g_pos, g_ctid, g_loop,
+            ) = g
+            if g_unres is not None or g_fidx is None:
+                out.add(g)
+                continue
+            # Pre-init path (yield_frames in {0, 1}): CgText_Init has not yet run (yf==0) or
+            # may not yet have run (yf==1), so flag mutations change CgText_AdjustBoxPosition
+            # while CgText_Init still zeroes bgoffset[new_bg].x to 0.
+            if g_yf in (0, 1) and not is_flag_id:
+                if f_u is not None:
+                    _record_active_cg_tightening(g_oi, g_fn, g_pos, None, f_u)
+                    out.add((
+                        None, g_h, g_auto, f_u,
+                        g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+                else:
+                    pre_mask = f_tbl[g_fidx] or (1 << g_fidx)
+                    for nfidx in range(16):
+                        if not (pre_mask & (1 << nfidx)):
+                            continue
+                        nflags = _unpack_cg_flags(nfidx)
+                        if not g_auto and g_raw_x is not None and g_box_w is not None:
+                            nadj = _cg_adjusted_tile_x(g_raw_x, g_box_w, nflags)
+                            nw = _cg_fixed_viewport_for_adj_x(nadj, g_box_w, 0)
+                        elif g_auto and g_raw_x is not None:
+                            nadj = g_raw_x
+                            nw = _cg_auto_viewport(g_raw_x, nflags, 0)
+                            if (
+                                not (nflags & _CG_FLAG_NO_BUBBLE)
+                                and (nflags & _CG_FLAG_RIGHT_ALIGN)
+                            ):
+                                _record_active_cg_right_anchor(g_oi, g_fn, g_pos, g_raw_x, 0)
+                        else:
+                            nadj = g_adj_x
+                            nw = g_w
+                        if nw is not None and (g_w is None or nw < g_w):
+                            _record_active_cg_tightening(g_oi, g_fn, g_pos, nw, None)
+                        out.add((
+                            nw, g_h, g_auto, None,
+                            nadj, g_box_w, nfidx, 0, g_yf, g_raw_x,
+                            g_oi, g_fn, g_pos, g_ctid, g_loop,
+                        ))
+            elif g_yf == 0:
+                out.add(g)
+            if g_yf == 0:
+                continue
+            # Post-init path (yield_frames >= 1): CgText_AdjustBoxPosition already ran;
+            # flag updates switch BG layer and BG_SetPosition shifts bgoffset[bg].x.
+            old_bg = (g_fidx >> 2) & 0x3
+            if f_u is not None:
+                _record_active_cg_tightening(g_oi, g_fn, g_pos, None, f_u)
+                out.add((
+                    None, g_h, g_auto, f_u,
+                    g_adj_x, g_box_w, g_fidx, g_bgoff, g_yf, g_raw_x,
+                    g_oi, g_fn, g_pos, g_ctid, g_loop,
+                ))
+                continue
+            new_fmask = f_tbl[g_fidx]
+            new_bgs = {((fi >> 2) & 0x3) for fi in range(16) if new_fmask & (1 << fi)}
+            if not new_bgs:
+                new_bgs = {old_bg}
+            for nbg in new_bgs:
+                bv, bp, bu = bg_eff[nbg]
+                if bu is not None:
+                    _record_active_cg_tightening(g_oi, g_fn, g_pos, None, bu)
+                    out.add((
+                        None, g_h, g_auto, bu,
+                        g_adj_x, g_box_w, (g_fidx & 0x3) | (nbg << 2), None, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+                    continue
+                if nbg == old_bg:
+                    offs = set(bv)
+                    if bp and g_bgoff is not None:
+                        offs.add(g_bgoff)
+                    if not offs and g_bgoff is not None:
+                        offs.add(g_bgoff)
+                else:
+                    if bp or not bv:
+                        u_sw = (
+                            f"active CG proc switched from BG_{old_bg} to BG_{nbg} "
+                            "without proving BG_SetPosition"
+                        )
+                        _record_active_cg_tightening(g_oi, g_fn, g_pos, None, u_sw)
+                        out.add((
+                            None, g_h, g_auto, u_sw,
+                            g_adj_x, g_box_w, (g_fidx & 0x3) | (nbg << 2), None, g_yf, g_raw_x,
+                            g_oi, g_fn, g_pos, g_ctid, g_loop,
+                        ))
+                        continue
+                    offs = set(bv)
+                if g_yf == 1 and nbg == old_bg and g_bgoff is not None:
+                    offs.add(g_bgoff)
+                nfidx = (g_fidx & 0x3) | (nbg << 2)
+                for off_x in offs:
+                    if not g_auto and g_adj_x is not None and g_box_w is not None:
+                        nw = _cg_fixed_viewport_for_adj_x(g_adj_x, g_box_w, off_x)
+                    elif g_auto and g_adj_x is not None:
+                        nflags = _unpack_cg_flags(nfidx)
+                        nw = _cg_auto_viewport(g_adj_x, nflags, off_x)
+                        if (
+                            not (nflags & _CG_FLAG_NO_BUBBLE)
+                            and (nflags & _CG_FLAG_RIGHT_ALIGN)
+                        ):
+                            _record_active_cg_right_anchor(g_oi, g_fn, g_pos, g_adj_x, off_x)
+                    else:
+                        nw = g_w
+                    if nw is not None and (g_w is None or nw < g_w):
+                        _record_active_cg_tightening(g_oi, g_fn, g_pos, nw, None)
+                    out.add((
+                        nw, g_h, g_auto, None,
+                        g_adj_x, g_box_w, nfidx, off_x, g_yf, g_raw_x,
+                        g_oi, g_fn, g_pos, g_ctid, g_loop,
+                    ))
+        return out
+
+    global_escaped_cg_geoms: set[CgGeomKey] = set()
+    for fk, ex_geoms in fn_exit_cg_geoms.items():
+        if not ex_geoms or fk not in _cg_summaries or _is_dead_cg_fn(fk) or _is_proccmd_only_cg_fn(fk):
+            continue
+        # EventText_StartCgTextMsg is a primitive whose callers supply concrete flags at each
+        # call site (e.g. Event1B_TEXTSHOW passes zeroFlag=0); only escape its parameterized body
+        # if its address is taken as an indirect callback.
+        if fk == (None, "EventText_StartCgTextMsg") and fk not in all_nonproc_reloc_fns:
+            continue
+        if fk[0] is None or fk not in all_called_fns or fk in all_nonproc_reloc_fns:
+            global_escaped_cg_geoms |= _cg_reset_yield_frames(ex_geoms)
+
+    fn_entry_cg_geoms: dict[tuple[int | None, str], set[CgGeomKey]] = {}
+
+    # Top-down + ProcCmd dataflow fixed point until global_escaped_cg_geoms & fn_entry_cg_geoms stabilize.
+    _cg_td_fp = True
+    while _cg_td_fp:
+        _cg_td_fp = False
+        # Seed non-dead, non-ProcCmd-only top-level/callback functions with global_escaped_cg_geoms.
+        if global_escaped_cg_geoms:
+            for fk in _cg_summaries:
+                if _is_dead_cg_fn(fk) or _is_proccmd_only_cg_fn(fk):
+                    continue
+                if fk[0] is None or fk not in all_called_fns or fk in all_nonproc_reloc_fns:
+                    ent = fn_entry_cg_geoms.setdefault(fk, set())
+                    if not global_escaped_cg_geoms.issubset(ent):
+                        ent |= global_escaped_cg_geoms
+                        _cg_td_fp = True
+
+        # Forward dataflow over every live ProcCmd script (respecting PROC_WHILE(CgTextExists),
+        # PROC_WHILE_EXISTS/PROC_END_EACH(gProcScr_CgTextMain), PROC_REPEAT, PROC_GOTO/JUMP,
+        # PROC_SLEEP/PROC_YIELD frame boundaries, BG/flag mutations while active, and
+        # callback-initiated Proc_Goto skipping wait_cg).
+        if live_proc_scripts:
+            scr_local_in: list[list[set[CgGeomKey]]] = [
+                [set() for _ in p_ops] for _oi, _psym, _pbind, p_ops in live_proc_scripts
+            ]
+            scr_esc_in: list[list[set[CgGeomKey]]] = [
+                [set() for _ in p_ops] for _oi, _psym, _pbind, p_ops in live_proc_scripts
+            ]
+            for s_idx, (_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
+                if p_ops and global_escaped_cg_geoms:
+                    scr_esc_in[s_idx][0] |= global_escaped_cg_geoms
+            scr_labels: list[dict[int, list[int]]] = []
+            for _oi, _psym, _pbind, p_ops in live_proc_scripts:
+                lmap: dict[int, list[int]] = {}
+                for idx_op, op in enumerate(p_ops):
+                    if op and op[0] == "label":
+                        lmap.setdefault(int(op[1]), []).append(idx_op)
+                scr_labels.append(lmap)
+            _ps_fp = True
+            while _ps_fp:
+                _ps_fp = False
+                for s_idx, (s_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
+                    s_loc = scr_local_in[s_idx]
+                    s_esc = scr_esc_in[s_idx]
+                    lmap = scr_labels[s_idx]
+                    n_ops = len(p_ops)
+                    for idx_op, op in enumerate(p_ops):
+                        if not op:
+                            continue
+                        cur_loc = s_loc[idx_op]
+                        cur_esc = s_esc[idx_op]
+                        cur_g = cur_loc | cur_esc
+                        kind = op[0]
+                        if kind == "end":
+                            esc_g = _cg_reset_yield_frames(cur_loc)
+                            if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= esc_g
+                                _cg_td_fp = True
+                        elif kind == "wait_cg":
+                            pass  # Clears active CG proc: out = set()
+                        elif kind == "yield":
+                            esc_g = _cg_reset_yield_frames(cur_loc)
+                            if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= esc_g
+                                _cg_td_fp = True
+                            y_frames = max(1, int(op[1])) if len(op) > 1 else 1
+                            if idx_op + 1 < n_ops:
+                                adv_loc = _cg_with_yield_frames(cur_loc, y_frames)
+                                adv_esc = _cg_with_yield_frames(cur_esc, y_frames)
+                                if adv_loc and not adv_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= adv_loc
+                                    _ps_fp = True
+                                if adv_esc and not adv_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= adv_esc
+                                    _ps_fp = True
+                        elif kind == "may_yield":
+                            if idx_op + 1 < n_ops:
+                                if cur_loc and not cur_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= cur_loc
+                                    _ps_fp = True
+                                if cur_esc and not cur_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= cur_esc
+                                    _ps_fp = True
+                        elif kind == "label":
+                            if idx_op + 1 < n_ops:
+                                if cur_loc and not cur_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= cur_loc
+                                    _ps_fp = True
+                                if cur_esc and not cur_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= cur_esc
+                                    _ps_fp = True
+                        elif kind == "goto":
+                            tgts = lmap.get(int(op[1]), ())
+                            if tgts:
+                                for ti in tgts:
+                                    if cur_loc and not cur_loc.issubset(s_loc[ti]):
+                                        s_loc[ti] |= cur_loc
+                                        _ps_fp = True
+                                    if cur_esc and not cur_esc.issubset(s_esc[ti]):
+                                        s_esc[ti] |= cur_esc
+                                        _ps_fp = True
+                            else:
+                                esc_g = _cg_reset_yield_frames(cur_loc)
+                                if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_g
+                                    _cg_td_fp = True
+                        elif kind == "jump":
+                            jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                            j_idx = proc_script_by_key.get(jk)
+                            if j_idx is not None and live_proc_scripts[j_idx][3]:
+                                if cur_loc and not cur_loc.issubset(scr_local_in[j_idx][0]):
+                                    scr_local_in[j_idx][0] |= cur_loc
+                                    _ps_fp = True
+                                if cur_esc and not cur_esc.issubset(scr_esc_in[j_idx][0]):
+                                    scr_esc_in[j_idx][0] |= cur_esc
+                                    _ps_fp = True
+                            else:
+                                esc_g = _cg_reset_yield_frames(cur_loc)
+                                if esc_g and not esc_g.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_g
+                                    _cg_td_fp = True
+                        elif kind == "call":
+                            c_opcode, c_fn, c_is_loc = int(op[1]), str(op[2]), bool(op[3])
+                            cfk = (
+                                (s_oi, c_fn)
+                                if (c_is_loc or c_fn in _local_only_fns.get(s_oi, ()))
+                                else (None, c_fn)
+                            )
+                            if cur_g:
+                                c_ent = fn_entry_cg_geoms.setdefault(cfk, set())
+                                if not cur_g.issubset(c_ent):
+                                    c_ent |= cur_g
+                                    _cg_td_fp = True
+                            if cfk in fn_must_end_cg:
+                                out_loc: set[CgGeomKey] = set()
+                                out_esc: set[CgGeomKey] = set()
+                            elif not _fn_cg_exit_inherits_entry(cfk):
+                                out_loc = set(fn_exit_cg_geoms.get(cfk, set()))
+                                out_esc = set()
+                            else:
+                                # Only propagate flag/BG-scroll callbacks onto CG procs originated
+                                # by this ProcCmd script, not unrelated global_escaped_cg_geoms
+                                # passing passively through non-CG ProcCmd scripts.
+                                prop_loc = (
+                                    _cg_propagate_active_through_callback(cfk, cur_loc)
+                                    if cur_loc
+                                    else set()
+                                )
+                                out_loc = prop_loc | fn_exit_cg_geoms.get(cfk, set())
+                                out_esc = set(cur_esc)
+                            if c_opcode == 0x03:  # PROC_REPEAT loops on itself (1 frame/tick)
+                                if out_loc:
+                                    rep_loc = _cg_with_yield_frames(out_loc, 1)
+                                    if not rep_loc.issubset(s_loc[idx_op]):
+                                        s_loc[idx_op] |= rep_loc
+                                        _ps_fp = True
+                                if out_esc:
+                                    rep_esc = _cg_with_yield_frames(out_esc, 1)
+                                    if not rep_esc.issubset(s_esc[idx_op]):
+                                        s_esc[idx_op] |= rep_esc
+                                        _ps_fp = True
+                            # If callback calls Proc_Goto/Proc_GotoScript while CG proc can be active,
+                            # it may bypass a following PROC_WHILE(CgTextExists).
+                            for g_oi, g_csum in _cg_summaries.get(cfk, ()):
+                                for gctx in g_csum.get("goto_contexts", ()):
+                                    g_geoms = _cg_ctx_geoms(g_oi, c_fn, gctx, cur_loc)
+                                    if g_geoms:
+                                        for l_indices in lmap.values():
+                                            for li in l_indices:
+                                                if not g_geoms.issubset(s_loc[li]):
+                                                    s_loc[li] |= g_geoms
+                                                    _ps_fp = True
+                                        esc_gg = _cg_reset_yield_frames(g_geoms)
+                                        if not esc_gg.issubset(global_escaped_cg_geoms):
+                                            global_escaped_cg_geoms |= esc_gg
+                                            _cg_td_fp = True
+                            if idx_op + 1 < n_ops:
+                                if out_loc and not out_loc.issubset(s_loc[idx_op + 1]):
+                                    s_loc[idx_op + 1] |= out_loc
+                                    _ps_fp = True
+                                if out_esc and not out_esc.issubset(s_esc[idx_op + 1]):
+                                    s_esc[idx_op + 1] |= out_esc
+                                    _ps_fp = True
+                            else:
+                                esc_og = _cg_reset_yield_frames(out_loc)
+                                if esc_og and not esc_og.issubset(global_escaped_cg_geoms):
+                                    global_escaped_cg_geoms |= esc_og
+                                    _cg_td_fp = True
+
+        # Propagate top-down along C call edges.
+        for fk, entries in _cg_summaries.items():
+            if _is_dead_cg_fn(fk):
+                continue
+            caller_entry = fn_entry_cg_geoms.get(fk, set())
+            for oi, csum in entries:
+                for edge in csum.get("call_edges", ()):
+                    edge_g = _cg_ctx_geoms(oi, fk[1], edge, caller_entry)
+                    if not edge_g:
+                        continue
+                    ck = _fn_key(oi, edge["callee"])
+                    c_ent = fn_entry_cg_geoms.setdefault(ck, set())
+                    if not edge_g.issubset(c_ent):
+                        c_ent |= edge_g
+                        _cg_td_fp = True
+
+    def _apply_retained_cg_geoms(
+        tid: int,
+        src: str,
+        fn: str,
+        prev_geoms: Iterable[CgGeomKey],
+        *,
+        cur_site_key: tuple[int | None, str | None, int | None] = (None, None, None),
+        cur_in_loop: bool = False,
+        cur_site_nodes: Sequence[int] | None = None,
+        cur_spec: Mapping[str, Any] | None = None,
+    ) -> None:
+        cur_oi, cur_caller, cur_pos = cur_site_key
+        reuse_bg_eff: tuple[tuple[frozenset[int], bool, str | None], ...] | None = None
+        if cur_oi is not None and cur_caller:
+            reuse_bg_eff = _resolve_cg_site_bg_for_reuse(
+                cur_oi,
+                cur_caller,
+                cur_pos,
+                explicit_site_nodes=cur_site_nodes,
+            )
+        for (
+            p_w,
+            p_h,
+            p_auto,
+            p_unres,
+            p_adj_x,
+            p_box_w,
+            p_fidx,
+            p_bgoff,
+            _p_yf,
+            _p_raw_x,
+            p_oi,
+            p_fn,
+            p_pos,
+            p_const_tid,
+            p_in_loop,
+        ) in prev_geoms:
+            if p_unres:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} may reuse an active CG proc with "
+                    f"unresolved geometry ({p_unres})"
+                )
+            if p_auto:
+                # Re-entering the exact same non-loop single-literal auto-size StartCgText
+                # for the exact same message ID retains identical measured dimensions; any
+                # other auto-sized prior proc retains data-dependent geometry from an earlier
+                # message and must fail closed unless proven ended.
+                if (
+                    cur_site_key == (p_oi, p_fn, p_pos)
+                    and not cur_in_loop
+                    and not p_in_loop
+                    and p_const_tid is not None
+                    and p_const_tid == tid
+                ):
+                    continue
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} may reuse an active auto-sized CG proc "
+                    f"(from {p_fn}) without establishing that the previous CG proc ended"
+                )
+            eff_widths: list[int] = []
+            if (
+                p_adj_x is not None
+                and p_box_w is not None
+                and p_fidx is not None
+                and cur_oi is not None
+                and cur_caller
+            ):
+                p_bg = (p_fidx >> 2) & 0x3
+                # On reuse, StartCgText does not reset gCgTextSt.flags, whereas
+                # EventText_StartCgTextMsg always calls SetCgTextFlags(flags) after StartCgText.
+                if fn == "EventText_StartCgTextMsg":
+                    ev_init_fl = (cur_spec or {}).get("init_flags") or [0]
+                    ev_init_u = (
+                        (cur_spec or {}).get("unresolved")
+                        if not (cur_spec or {}).get("init_flags")
+                        else None
+                    )
+                    seed_m = 0
+                    for fi in ev_init_fl:
+                        seed_m |= 1 << int(fi)
+                    rf_mask, rf_u = _resolve_cg_site_post_flags(
+                        cur_oi,
+                        cur_caller,
+                        cur_pos,
+                        seed_m,
+                        ev_init_u,
+                        explicit_site_nodes=cur_site_nodes,
+                    )
+                else:
+                    rf_mask, rf_u = _resolve_cg_site_post_flags(
+                        cur_oi,
+                        cur_caller,
+                        cur_pos,
+                        1 << p_fidx,
+                        None,
+                        explicit_site_nodes=cur_site_nodes,
+                    )
+                if rf_u is not None or not rf_mask:
+                    raise CompiledInputError(
+                        f"{src}: {fn} target 0x{tid:04X} reuses active CG proc with "
+                        f"unresolved flags ({rf_u or '<empty>'})"
+                    )
+                reused_bgs = {((fi >> 2) & 0x3) for fi in range(16) if rf_mask & (1 << fi)}
+                bg_eff_use = reuse_bg_eff if reuse_bg_eff is not None else _CG_ALL_BG_UNTOUCHED
+                for nbg in reused_bgs:
+                    bv, bp, bu = bg_eff_use[nbg]
+                    if bu is not None:
+                        raise CompiledInputError(
+                            f"{src}: {fn} target 0x{tid:04X} reuses active CG proc with "
+                            f"unresolved BG scroll offset ({bu})"
+                        )
+                    if nbg == p_bg:
+                        offs = set(bv)
+                        if bp and p_bgoff is not None:
+                            offs.add(p_bgoff)
+                        if not offs and p_bgoff is not None:
+                            offs.add(p_bgoff)
+                    else:
+                        if bp or not bv:
+                            raise CompiledInputError(
+                                f"{src}: {fn} target 0x{tid:04X} reuses active CG proc and "
+                                f"switches BG_{p_bg} -> BG_{nbg} without proving BG_SetPosition"
+                            )
+                        offs = set(bv)
+                    for off_x in offs:
+                        eff_widths.append(_cg_fixed_viewport_for_adj_x(p_adj_x, p_box_w, off_x))
+            elif isinstance(p_w, int) and p_w >= 0:
+                eff_widths.append(p_w)
+
+            for ew in eff_widths:
+                prev_w = direct_cg_widths.get(tid)
+                direct_cg_widths[tid] = ew if prev_w is None else min(prev_w, ew)
+            if isinstance(p_h, int) and p_h >= 0:
+                prev_h = direct_cg_heights.get(tid)
+                direct_cg_heights[tid] = p_h if prev_h is None else min(prev_h, p_h)
+    # Interprocedural BoxDialogue configuration propagation (src/helpbox.c:SetDialogueBoxConfig,
+    # gBoxDialogueConf.unk_42, finding 4944497368):
+    #   1. Bottom-up monotone fixed point: compute each selected function's exit effect
+    #      `(caps, preserves_entry, unresolved)` across same-TU and cross-TU helpers,
+    #      respecting static vs global linkage, weak overrides, ambiguous globals,
+    #      function-pointer dispatches, direct gBoxDialogueConf.unk_42 writes, and cycles.
+    #   2. Site timeline + caller-continuation / caller-prefix evaluation: propagate both
+    #      callee effects after StartBoxDialogue* (or before StartBoxDialogueDrawText) and
+    #      caller effects around wrappers before choosing row capacity, failing closed on
+    #      any unresolved/invalid config or unproven indirect/external helper.
+
+    _BOX_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str],
+        tuple[frozenset[tuple[int, int, int]], bool, str | None],
+    ] = {
+        (None, "SetDialogueBoxConfig"): (
+            frozenset(),
+            False,
+            "indirect call to SetDialogueBoxConfig with dynamic config",
+        ),
+        (None, "EventText_StartBoxDialogueMsg"): (
+            frozenset(),
+            False,
+            "indirect call to EventText_StartBoxDialogueMsg with dynamic config",
+        ),
+        (None, "StartBoxDialogue"): (frozenset((_DEFAULT_BOX_PROFILE,)), False, None),
+        (None, "StartBoxDialogueExt"): (frozenset((_DEFAULT_BOX_PROFILE,)), False, None),
+    }
+
+    _box_exit_effect: dict[
+        tuple[int | None, str],
+        tuple[frozenset[tuple[int, int, int]], bool, str | None],
+    ] = {}
+    for _fk_b in _box_defined_fns:
+        if _fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
+            _box_exit_effect[_fk_b] = _BOX_PRIMITIVE_FNPTR_EFFECTS[_fk_b]
+        elif _fk_b in _box_summaries:
+            _box_exit_effect[_fk_b] = (frozenset(), False, None)
+        else:
+            _box_exit_effect[_fk_b] = (frozenset(), True, None)
+    for _pfk, _peff in _BOX_PRIMITIVE_FNPTR_EFFECTS.items():
+        _box_exit_effect.setdefault(_pfk, _peff)
+
+    def _resolve_box_callee_effect(
+        oi: int,
+        callee_nm: str,
+        effect_map: Mapping[
+            tuple[int | None, str],
+            tuple[frozenset[tuple[int, int, int]], bool, str | None],
+        ],
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[frozenset[tuple[int, int, int]], bool, str | None]:
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return (
+                frozenset(),
+                False,
+                f"ambiguous global helper {callee_nm!r}",
+            )
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in effect_map:
+            return effect_map[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return (frozenset(), True, None)
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return (
+                    frozenset(),
+                    False,
+                    f"unresolved global function pointer {callee_nm!r}",
+                )
+            caps_u: set[tuple[int, int, int]] = set()
+            pres_u = False
+            unres_u: str | None = None
+            for t_oi, t_fn in targets:
+                tc, tp, tu = _resolve_box_callee_effect(
+                    t_oi,
+                    t_fn,
+                    effect_map,
+                    _seen_gfnptrs=_seen_gfnptrs | {callee_nm},
+                )
+                caps_u |= tc
+                pres_u = pres_u or tp
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (frozenset(caps_u), pres_u, unres_u)
+        if (
+            callee_nm in _BOX_SAFE_NOOP_PRIMITIVES
+            or callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+        ):
+            return (frozenset(), True, None)
+        return (
+            frozenset(),
+            False,
+            f"unresolved external helper {callee_nm!r} may mutate BoxDialogue config",
+        )
+
+    def _resolve_box_call_node(
+        oi: int | None,
+        node: Sequence[Any],
+    ) -> tuple[frozenset[tuple[int, int, int]], bool, str | None]:
+        if oi is None:
+            return (frozenset(), True, None)
+        nkind = str(node[0])
+        if nkind == "call":
+            return _resolve_box_callee_effect(oi, str(node[1]), _box_exit_effect)
+        if nkind == "fnptr_targets":
+            t_names = list(node[1])
+            if not t_names:
+                return (
+                    frozenset(),
+                    False,
+                    "empty function-pointer dispatch may mutate BoxDialogue config",
+                )
+            caps_u: set[tuple[int, int, int]] = set()
+            pres_u = False
+            unres_u: str | None = None
+            for t_nm in t_names:
+                tc, tp, tu = _resolve_box_callee_effect(oi, str(t_nm), _box_exit_effect)
+                caps_u |= tc
+                pres_u = pres_u or tp
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (frozenset(caps_u), pres_u, unres_u)
+        if nkind in ("fnptr_ref", "fnptr_bundle"):
+            if nkind == "fnptr_ref":
+                dsyms_b: list[str] = []
+                drefs_b = [node[1]]
+            else:
+                dsyms_b = [str(s) for s in node[1][0]]
+                drefs_b = list(node[1][1])
+            resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+            failed_ref = False
+            if drefs_b:
+                exp = _box_expand_fnptr_refs(oi, drefs_b)
+                if exp is None:
+                    failed_ref = True
+                else:
+                    resolved_pairs.extend(exp)
+            if failed_ref or not resolved_pairs:
+                return (
+                    frozenset(),
+                    False,
+                    f"unresolved function-pointer dispatch {node[1]!r} may mutate BoxDialogue config",
+                )
+            caps_u = set()
+            pres_u = False
+            unres_u = None
+            for t_oi, t_nm in resolved_pairs:
+                tc, tp, tu = _resolve_box_callee_effect(t_oi, t_nm, _box_exit_effect)
+                caps_u |= tc
+                pres_u = pres_u or tp
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (frozenset(caps_u), pres_u, unres_u)
+        return (frozenset(), True, None)
+
+    def _run_box_exit_fp() -> None:
+        changed = True
+        while changed:
+            changed = False
+            for fk_b, entries_b in _box_summaries.items():
+                if fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
+                    continue
+                old_caps, old_pres, old_unres = _box_exit_effect[fk_b]
+                new_caps = set(old_caps)
+                new_pres = old_pres
+                new_unres = old_unres
+                for oi_b, bsum in entries_b:
+                    b_nodes = bsum.get("nodes", ())
+                    b_edges = bsum.get("edges", ())
+                    reached, ec, ep, eu, _, _ = _eval_box_cfg(
+                        oi_b,
+                        b_nodes,
+                        b_edges,
+                        seed_node=0,
+                        seed_profiles=(),
+                        seed_preserves=True,
+                        target_node=len(b_nodes) + 1,
+                        block_on_box_start=False,
+                        resolve_callee=_resolve_box_call_node,
+                    )
+                    if not reached:
+                        continue
+                    new_caps |= ec
+                    new_pres = new_pres or ep
+                    if new_unres is None and eu is not None:
+                        new_unres = eu
+                merged = (frozenset(new_caps), new_pres, new_unres)
+                if merged != (old_caps, old_pres, old_unres):
+                    _box_exit_effect[fk_b] = merged
+                    changed = True
+
+    _run_box_exit_fp()
+    _patched_empty_box_exit = False
+    for _fk_b, (_bc, _bp, _bu) in list(_box_exit_effect.items()):
+        if not _bc and not _bp and _bu is None:
+            _box_exit_effect[_fk_b] = (frozenset(), True, None)
+            _patched_empty_box_exit = True
+    if _patched_empty_box_exit:
+        _run_box_exit_fp()
+
+    # Index call sites in every selected summary so wrappers around StartBoxDialogue*
+    # (or StartBoxDialogueDrawText) also inherit caller-side config effects.
+    _box_caller_sites: dict[
+        tuple[int | None, str], list[tuple[int, tuple[int | None, str], int, Mapping[str, Any]]]
+    ] = {}
+    for _pfk, _pentries in _box_summaries.items():
+        for _poi, _psum in _pentries:
+            for _pnode_i, _pnode in enumerate(_psum.get("nodes", ())):
+                _pk = str(_pnode[0])
+                _target_fks: list[tuple[int | None, str]] = []
+                if _pk == "call":
+                    _target_fks.append(_fn_key(_poi, str(_pnode[1])))
+                elif _pk == "fnptr_targets":
+                    for _tnm in _pnode[1]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                elif _pk == "fnptr_ref":
+                    _exp = _box_expand_fnptr_refs(_poi, [_pnode[1]])
+                    if _exp:
+                        for _toi, _tnm in _exp:
+                            _target_fks.append(_fn_key(_toi, _tnm))
+                elif _pk == "fnptr_bundle":
+                    for _tnm in _pnode[1][0]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                    if _pnode[1][1]:
+                        _exp = _box_expand_fnptr_refs(_poi, _pnode[1][1])
+                        if _exp:
+                            for _toi, _tnm in _exp:
+                                _target_fks.append(_fn_key(_toi, _tnm))
+                for _tfk in dict.fromkeys(_target_fks):
+                    _box_caller_sites.setdefault(_tfk, []).append(
+                        (_poi, _pfk, _pnode_i + 1, _psum)
+                    )
+
+    def _resolve_box_site_configs(
+        oi: int | None,
+        caller_nm: str | None,
+        timeline: Mapping[str, Any] | None,
+        fallback_rows: int | None,
+        fallback_unres: str | None,
+    ) -> tuple[frozenset[tuple[int, int, int]], str | None]:
+        if timeline is None or oi is None:
+            if fallback_unres:
+                return frozenset(), fallback_unres
+            fb_r = 3 if fallback_rows is None else int(fallback_rows)
+            return frozenset(((fb_r, 3, 0),)), None
+        init_unres = timeline.get("init_unresolved")
+        if init_unres is not None:
+            return frozenset(), str(init_unres)
+        raw_init = timeline.get("init_caps") or _DEFAULT_BOX_PROFILE_LIST
+        init_profs = frozenset((int(c[0]), int(c[1]), int(c[2])) for c in raw_init)
+        b_mode = str(timeline.get("mode", "after"))
+        t_nodes = timeline.get("nodes", ())
+        t_edges = timeline.get("edges", ())
+        raw_site_nodes = timeline.get("site_nodes")
+        if raw_site_nodes:
+            site_nids = [int(n) for n in raw_site_nodes]
+        else:
+            single_sn = timeline.get("site_node")
+            site_nids = [int(single_sn)] if single_sn is not None else []
+
+        if not site_nids or not t_nodes:
+            return init_profs, None
+
+        if b_mode == "before":
+            loc_reached = False
+            loc_profs_all: set[tuple[int, int, int]] = set()
+            loc_pres = False
+            for snid in site_nids:
+                r_i, p_i, pr_i, u_i, _, _ = _eval_box_cfg(
+                    oi,
+                    t_nodes,
+                    t_edges,
+                    seed_node=0,
+                    seed_profiles=(),
+                    seed_preserves=True,
+                    target_node=snid,
+                    block_on_box_start=False,
+                    resolve_callee=_resolve_box_call_node,
+                )
+                if u_i is not None:
+                    return frozenset(), u_i
+                if r_i:
+                    loc_reached = True
+                    loc_profs_all |= p_i
+                    loc_pres = loc_pres or pr_i
+            if not loc_reached:
+                return init_profs, None
+            if not loc_pres or not caller_nm:
+                eff_profs = set(loc_profs_all)
+                if loc_pres or not eff_profs:
+                    eff_profs.update(init_profs)
+                return frozenset(eff_profs), None
+            caller_fk = _fn_key(oi, caller_nm)
+            all_pre_profs: set[tuple[int, int, int]] = set(loc_profs_all)
+            visited_pre: set[tuple[int | None, str]] = {caller_fk}
+            queue_pre: list[tuple[int | None, str]] = [caller_fk]
+            any_reaches_root_default = False
+            while queue_pre:
+                cur_fk = queue_pre.pop()
+                sites = _box_caller_sites.get(cur_fk, ())
+                is_root_fn = (
+                    cur_fk[0] is None
+                    or cur_fk in _font_addr_taken_fns
+                    or not sites
+                )
+                if is_root_fn:
+                    any_reaches_root_default = True
+                for p_oi, p_fk, p_node_id, p_sum in sites:
+                    p_reached, pc, pp, pu, _, _ = _eval_box_cfg(
+                        p_oi,
+                        p_sum.get("nodes", ()),
+                        p_sum.get("edges", ()),
+                        seed_node=0,
+                        seed_profiles=(),
+                        seed_preserves=True,
+                        target_node=p_node_id,
+                        block_on_box_start=False,
+                        resolve_callee=_resolve_box_call_node,
+                    )
+                    if not p_reached:
+                        continue
+                    if pu is not None:
+                        return frozenset(), pu
+                    all_pre_profs |= pc
+                    if pp and p_fk not in visited_pre:
+                        visited_pre.add(p_fk)
+                        queue_pre.append(p_fk)
+            if any_reaches_root_default or not all_pre_profs:
+                all_pre_profs.update(init_profs)
+            return frozenset(all_pre_profs), None
+
+        loc_reached = False
+        exit_profs: set[tuple[int, int, int]] = set()
+        stopped_profs: set[tuple[int, int, int]] = set()
+        for snid in site_nids:
+            r_i, p_i, _pr_i, u_i, b_profs_i, b_unres_i = _eval_box_cfg(
+                oi,
+                t_nodes,
+                t_edges,
+                seed_node=snid,
+                seed_profiles=init_profs,
+                seed_preserves=False,
+                target_node=len(t_nodes) + 1,
+                block_on_box_start=True,
+                resolve_callee=_resolve_box_call_node,
+            )
+            if not r_i:
+                if b_unres_i is not None:
+                    return frozenset(), b_unres_i
+                stopped_profs |= b_profs_i if b_profs_i else init_profs
+            else:
+                if u_i is not None:
+                    return frozenset(), u_i
+                loc_reached = True
+                exit_profs |= p_i
+        if not loc_reached:
+            return (frozenset(stopped_profs) if stopped_profs else init_profs), None
+        loc_profs = frozenset(exit_profs)
+        if not caller_nm:
+            comb = set(loc_profs) | stopped_profs
+            return (frozenset(comb) if comb else init_profs), None
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post_profs: set[tuple[int, int, int]] = set()
+        visited_post: set[
+            tuple[tuple[int | None, str], frozenset[tuple[int, int, int]]]
+        ] = set()
+        work_post: list[
+            tuple[tuple[int | None, str], frozenset[tuple[int, int, int]]]
+        ] = [(caller_fk, loc_profs)]
+        while work_post:
+            cur_fk, cur_profs = work_post.pop()
+            st_key = (cur_fk, cur_profs)
+            if st_key in visited_post:
+                continue
+            visited_post.add(st_key)
+            sites = _box_caller_sites.get(cur_fk, ())
+            is_direct_entry = (
+                cur_fk[0] is None
+                or cur_fk in _font_addr_taken_fns
+                or not sites
+            )
+            if is_direct_entry:
+                all_post_profs |= cur_profs
+            for p_oi, p_fk, p_node_id, p_sum in sites:
+                p_nodes = p_sum.get("nodes", ())
+                p_reached, pc, _pp, pu, pb_profs, pb_unres = _eval_box_cfg(
+                    p_oi,
+                    p_nodes,
+                    p_sum.get("edges", ()),
+                    seed_node=p_node_id,
+                    seed_profiles=cur_profs,
+                    seed_preserves=False,
+                    target_node=len(p_nodes) + 1,
+                    block_on_box_start=True,
+                    resolve_callee=_resolve_box_call_node,
+                )
+                if not p_reached:
+                    if pb_unres is not None:
+                        return frozenset(), pb_unres
+                    all_post_profs |= pb_profs if pb_profs else cur_profs
+                    continue
+                if pu is not None:
+                    return frozenset(), pu
+                if (p_fk, pc) not in visited_post:
+                    work_post.append((p_fk, pc))
+                else:
+                    all_post_profs |= pc
+        final_profs = (all_post_profs if all_post_profs else set(loc_profs)) | stopped_profs
+        if not final_profs:
+            return frozenset(), "<empty BoxDialogue row capacity>"
+        return frozenset(final_profs), None
+
+    direct_single_line_system: dict[int, set[str]] = {}
+    direct_talk: dict[int, set[str]] = {}
+    direct_talk_single_line: dict[int, set[str]] = {}
+    direct_talk_single_line_widths: dict[int, int] = {}
+    choice_entry_pairs: set[tuple[int, int]] = set()
+    direct_box: dict[int, set[str]] = {}
+    direct_box_max_rows: dict[int, int] = {}
+    direct_box_configs: dict[int, set[tuple[int, int, int]]] = {}
+    direct_box_profiles: dict[int, set[tuple[int, int, int, int | None]]] = {}
+    direct_helpbox: dict[int, set[str]] = {}
+    direct_cg: dict[int, set[str]] = {}
+    direct_cg_widths: dict[int, int] = {}
+    direct_cg_auto_size: set[int] = set()
+    direct_cg_auto_right_anchors: dict[int, set[tuple[int, int]]] = {}
+    direct_cg_heights: dict[int, int] = {}
+    direct_subtitle: dict[int, set[str]] = {}
+
+    struct_to_surface = {
+        "CharacterData": "character_name_40",
+        "ClassData": "class_name_64",
+        "ItemData": "item_name_56",
+    }
+
+    def _record_renderer_call(
+        fn: str,
+        tid: int,
+        src: str,
+        *,
+        obs_idx: int | None = None,
+        arg_index: int | None = None,
+        caller: str | None = None,
+        viewport_px: int | None = None,
+        viewport_unresolved: str | None = None,
+        cg_auto_size: bool = False,
+        cg_box_height: int | None = None,
+        cg_context: Mapping[str, Any] | None = None,
+        box_max_rows: int | None = None,
+        box_config_unresolved: str | None = None,
+        box_config_timeline: Mapping[str, Any] | None = None,
+        box_initial_page_rows: Sequence[int] | None = None,
+        helpbox_item: int | None = None,
+        helpbox_items: Sequence[int] | None = None,
+        helpbox_item_unresolved: str | None = None,
+        is_subtitle: bool = False,
+        enclosing_renderer: str | None = None,
+        enclosing_function: str | None = None,
+        enclosing_renderers: Sequence[Sequence[Any]] | None = None,
+    ) -> None:
+        if not (0 <= tid < target_count):
+            return
+        if (
+            obs_idx is not None
+            and caller
+            and elf.is_overridden_weak_function(obs_idx, observations[obs_idx], caller)
+        ):
+            return
+        enc_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
+        if enclosing_renderers:
+            for item_pair in enclosing_renderers:
+                if len(item_pair) >= 2:
+                    epx = int(item_pair[2]) if len(item_pair) >= 3 and isinstance(item_pair[2], int) else None
+                    emeta = item_pair[3] if len(item_pair) >= 4 and isinstance(item_pair[3], Mapping) else None
+                    enc_items.append((item_pair[0], item_pair[1], epx, emeta))
+        else:
+            eff_enc = enclosing_renderer or ("subtitle" if is_subtitle else None)
+            if eff_enc is not None:
+                enc_items.append((enclosing_function, eff_enc, None, None))
+        # Resolve exact interprocedural active glyph styles ({system}, {talk}, or {system, talk})
+        # at every text draw site using the caller's entry fonts and callee exit effects,
+        # propagating BOTH Talk-setting AND System-restoring helpers (4930225571, 4937538235).
+        if enc_items and caller:
+            c_fk = _fn_key(obs_idx, caller) if obs_idx is not None else (None, caller)
+            caller_entry = func_entry_styles.get(c_fk, frozenset(("system",)))
+            resolved_enc_items: list[
+                tuple[str | None, str, int | None, Mapping[str, Any] | None]
+            ] = []
+            seen_resolved_keys: set[tuple[Any, ...]] = set()
+            _TEXT_STYLE_ROLES = frozenset((
+                "single_line_system",
+                "single_line_talk",
+                "single_line_ascii_system",
+                "single_line_ascii_talk",
+                "multiline_system",
+                "multiline_talk",
+            ))
+
+            def _role_for_style(base_role_i: str, st: str) -> str:
+                if base_role_i in ("single_line_ascii_system", "single_line_ascii_talk"):
+                    return "single_line_ascii_talk" if st == "talk" else "single_line_ascii_system"
+                if base_role_i in ("multiline_system", "multiline_talk"):
+                    return "multiline_talk" if st == "talk" else "multiline_system"
+                return "single_line_talk" if st == "talk" else "single_line_system"
+
+            for enc_fn_i, enc_role_i, enc_px_i, emeta in enc_items:
+                if enc_role_i in _TEXT_STYLE_ROLES and emeta and "font_timeline" in emeta:
+                    eff_styles = _eval_font_timeline(
+                        obs_idx,
+                        emeta["font_timeline"],
+                        caller_entry,
+                        callee_exit_out,
+                        finalize=True,
+                        caller_fk=c_fk,
+                    )
+                    if not eff_styles:
+                        eff_styles = frozenset(("system",))
+                    out_meta = (
+                        {"dynamic_allocs": emeta["dynamic_allocs"]}
+                        if emeta.get("dynamic_allocs")
+                        else None
+                    )
+                    dyn_sig = (
+                        json.dumps(emeta["dynamic_allocs"], sort_keys=True)
+                        if emeta.get("dynamic_allocs")
+                        else None
+                    )
+                    for st in sorted(eff_styles):
+                        r_role = _role_for_style(enc_role_i, st)
+                        r_key = (enc_fn_i, r_role, enc_px_i, dyn_sig)
+                        if r_key not in seen_resolved_keys:
+                            seen_resolved_keys.add(r_key)
+                            resolved_enc_items.append((enc_fn_i, r_role, enc_px_i, out_meta))
+                    continue
+                resolved_enc_items.append((enc_fn_i, enc_role_i, enc_px_i, emeta))
+                # Legacy synthetic fixture fallback (inherits_entry/pre_callees without font_timeline).
+                if enc_role_i in _TEXT_STYLE_ROLES and emeta:
+                    inh = bool(emeta.get("inherits_entry"))
+                    pre_cs = emeta.get("pre_callees", ())
+                    extra_styles: set[str] = set()
+                    if inh:
+                        extra_styles.update(caller_entry)
+                    for pc in pre_cs:
+                        c_out = callee_exit_out.get(
+                            _fn_key(obs_idx, pc) if obs_idx is not None else (None, pc)
+                        )
+                        if c_out:
+                            extra_styles.update(c_out - {"<entry>"})
+                    out_meta = (
+                        {"dynamic_allocs": emeta["dynamic_allocs"]}
+                        if emeta.get("dynamic_allocs")
+                        else None
+                    )
+                    for st in sorted(extra_styles):
+                        r_role = _role_for_style(enc_role_i, st)
+                        if r_role != enc_role_i:
+                            resolved_enc_items.append((enc_fn_i, r_role, enc_px_i, out_meta))
+            enc_items = resolved_enc_items
+        if enc_items:
+            for enc_fn_i, enc_role_i, enc_px_i, emeta in enc_items:
+                if enc_role_i == "subtitle":
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"{enc_fn_i or 'StartSubtitleHelp'}({fn}) consumer in {src}"
+                    )
+                elif enc_role_i == "talk":
+                    direct_talk.setdefault(tid, set()).add(
+                        f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
+                    )
+                elif enc_role_i in (
+                    "single_line_system",
+                    "single_line_talk",
+                    "single_line_ascii_system",
+                    "single_line_ascii_talk",
+                    "multiline_system",
+                    "multiline_talk",
+                ):
+                    enc_label = enc_fn_i or "Text_DrawString"
+                    is_ascii_role = enc_role_i in (
+                        "single_line_ascii_system",
+                        "single_line_ascii_talk",
+                    )
+                    is_talk_role = enc_role_i in (
+                        "single_line_talk",
+                        "single_line_ascii_talk",
+                        "multiline_talk",
+                    )
+                    is_multiline_role = enc_role_i in ("multiline_system", "multiline_talk")
+                    dyn_list: list[DynamicTileAlloc] = []
+                    if isinstance(emeta, Mapping):
+                        for raw_d in emeta.get("dynamic_allocs", ()):
+                            if isinstance(raw_d, Mapping):
+                                dyn_list.append(
+                                    DynamicTileAlloc(
+                                        kind=str(raw_d.get("kind", "")),
+                                        terms=tuple(str(t) for t in raw_d.get("terms", ())),
+                                        const_px=int(raw_d.get("const_px", 0)),
+                                        cursor_px=int(raw_d.get("cursor_px", 0)),
+                                        extra_tiles=int(raw_d.get("extra_tiles", 0)),
+                                        prior_terms=tuple(
+                                            str(t) for t in raw_d.get("prior_terms", ())
+                                        ),
+                                        center_slack_px=int(raw_d.get("center_slack_px", 0)),
+                                    )
+                                )
+                    is_strlen_role = any(d.kind == "strlen" for d in dyn_list)
+                    if isinstance(enc_px_i, int):
+                        if enc_px_i == -4000000:
+                            is_strlen_role = True
+                            if not any(d.kind == "strlen" for d in dyn_list):
+                                dyn_list.append(DynamicTileAlloc(kind="strlen"))
+                            enc_px_i = None
+                        elif enc_px_i <= -3000000:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has unresolved Text allocation width "
+                                f"for message ID 0x{tid:04X}"
+                            )
+                        elif enc_px_i <= -2000000:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has unproven Text cursor/remaining "
+                                f"capacity (unresolved cursor/skip or prior draw without reset) for message ID 0x{tid:04X}"
+                            )
+                        elif enc_px_i < 0:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
+                                f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
+                            )
+                    dyn_tuple = tuple(sorted(set(dyn_list)))
+                    eff_px: int | None = enc_px_i if isinstance(enc_px_i, int) else None
+                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                        eff_px = c_cap if eff_px is None else min(eff_px, c_cap)
+                    row_cap: int | None = None if is_multiline_role else 1
+                    if is_ascii_role:
+                        ascii_style = "talk" if is_talk_role else "system"
+                        reason_ascii = (
+                            f"{enc_label}({fn}) single-line bytewise-ASCII "
+                            f"{'Talk-font' if is_talk_role else 'system'} consumer in {src}"
+                        )
+                        direct_ascii_constraints.setdefault(tid, {}).setdefault(
+                            (ascii_style, eff_px, is_strlen_role, dyn_tuple), set()
+                        ).add(reason_ascii)
+                    elif is_talk_role:
+                        reason_tk = (
+                            f"{enc_label}({fn}) "
+                            f"{'multi-line' if is_multiline_role else 'single-line'} "
+                            f"Talk-font consumer in {src}"
+                        )
+                        if is_multiline_role:
+                            # Preserve style="talk", renderer=TEXT with observed static/dynamic
+                            # buffer width and unrestricted row count (max_lines=None) instead
+                            # of collapsing to the 240px dialogue limit (4938239555).
+                            direct_text_constraints.setdefault(tid, {}).setdefault(
+                                ("talk", eff_px, None, is_strlen_role, dyn_tuple), set()
+                            ).add(reason_tk)
+                        else:
+                            if dyn_tuple or is_strlen_role:
+                                direct_text_constraints.setdefault(tid, {}).setdefault(
+                                    ("talk", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
+                                ).add(reason_tk)
+                            direct_talk_single_line.setdefault(tid, set()).add(reason_tk)
+                            if eff_px is not None:
+                                prev_tk = direct_talk_single_line_widths.get(tid)
+                                direct_talk_single_line_widths[tid] = (
+                                    eff_px if prev_tk is None else min(prev_tk, eff_px)
+                                )
+                    else:
+                        reason_sys = f"{enc_label}({fn}) system consumer in {src}"
+                        if is_strlen_role:
+                            direct_system_strlen_ids.add(tid)
+                        if dyn_tuple or is_strlen_role:
+                            direct_text_constraints.setdefault(tid, {}).setdefault(
+                                ("system", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
+                            ).add(reason_sys)
+                        direct_system.setdefault(tid, set()).add(reason_sys)
+                        if not is_multiline_role:
+                            direct_single_line_system.setdefault(tid, set()).add(
+                                f"{enc_label}({fn}) single-line system consumer in {src}"
+                            )
+                        if eff_px is not None:
+                            prev_sys = direct_system_widths.get(tid)
+                            direct_system_widths[tid] = (
+                                eff_px if prev_sys is None else min(prev_sys, eff_px)
+                            )
+            return
+        if arg_index is None:
+            args = DIRECT_MESSAGE_CALLS.get(fn, ())
+            if len(args) == 1:
+                arg_index = args[0]
+            else:
+                raise CompiledInputError(
+                    f"{src}: multi-argument consumer {fn} requires an explicit arg_index"
+                )
+        family = CALL_ARG_RENDERER_FAMILIES.get((fn, arg_index))
+        if family == "system":
+            direct_system.setdefault(tid, set()).add(f"{fn} system consumer in {src}")
+            if (fn, arg_index) in SINGLE_LINE_SYSTEM_CALLS:
+                direct_single_line_system.setdefault(tid, set()).add(
+                    f"{fn} single-line system consumer in {src}"
+                )
+            sys_cap = _DIRECT_SYSTEM_PIXEL_LIMITS.get(fn)
+            if sys_cap is not None:
+                prev_sys = direct_system_widths.get(tid)
+                direct_system_widths[tid] = (
+                    sys_cap if prev_sys is None else min(prev_sys, sys_cap)
+                )
+            sys_lines = _DIRECT_SYSTEM_MAX_LINES.get(fn)
+            if sys_lines is not None:
+                prev_lines = direct_system_max_lines.get(tid)
+                direct_system_max_lines[tid] = (
+                    sys_lines if prev_lines is None else min(prev_lines, sys_lines)
+                )
+        elif family == "talk":
+            direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+        elif family == "box":
+            direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            eff_box_profiles, resolved_box_unres = _resolve_box_site_configs(
+                obs_idx,
+                caller,
+                box_config_timeline,
+                box_max_rows,
+                box_config_unresolved,
+            )
+            if resolved_box_unres:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} has unresolved or invalid "
+                    f"BoxDialogue config expression {resolved_box_unres!r}"
+                )
+            direct_box_configs.setdefault(tid, set()).update(eff_box_profiles)
+            eff_init_page_rows: tuple[int | None, ...] = (
+                tuple(sorted({int(r) for r in box_initial_page_rows}))
+                if fn == "StartBoxDialogueDrawText" and box_initial_page_rows
+                else (None,)
+            )
+            box_prof_bucket = direct_box_profiles.setdefault(tid, set())
+            for p_init, p_clr, p_nl2 in eff_box_profiles:
+                for init_pr in eff_init_page_rows:
+                    box_prof_bucket.add((p_init, p_clr, p_nl2, init_pr))
+            eff_box_rows = min(p[0] for p in eff_box_profiles)
+            prev_box_rows = direct_box_max_rows.get(tid)
+            direct_box_max_rows[tid] = (
+                eff_box_rows
+                if prev_box_rows is None
+                else min(prev_box_rows, eff_box_rows)
+            )
+        elif family == "helpbox":
+            direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if helpbox_item_unresolved:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} has unresolved item capacity "
+                    f"expression {helpbox_item_unresolved!r}"
+                )
+            eff_items: list[int] = (
+                [int(it) for it in helpbox_items]
+                if helpbox_items
+                else ([helpbox_item] if isinstance(helpbox_item, int) else [])
+            )
+            for it in eff_items:
+                if it == 0xFFFE:  # HB_EXTINFO_SAVEINFO (pretext_lines = 1 -> 2 rows)
+                    rows = 2
+                elif item_data_table_unresolved:
+                    rows = 1
+                elif (it & 0xFF) in item_rows_by_index:
+                    rows = item_rows_by_index[it & 0xFF]
+                else:
+                    rows = 3
+                prev_rows = helpbox_max_lines.get(tid)
+                helpbox_max_lines[tid] = rows if prev_rows is None else min(prev_rows, rows)
+        elif family == "cg":
+            direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if cg_context is not None and obs_idx is not None and caller:
+                c_fk_cg = _fn_key(obs_idx, caller)
+                prev_cg = _cg_ctx_geoms(
+                    obs_idx,
+                    caller,
+                    cg_context,
+                    fn_entry_cg_geoms.get(c_fk_cg, set()),
+                )
+                cur_spec = cg_context.get("spec")
+                cur_sn = cg_context.get("site_nodes")
+                cur_pos = cg_context.get("site_pos")
+                reuse_only = (
+                    bool(cg_context.get("reuse_only_guarded", False))
+                    and bool(prev_cg)
+                    and all(int(pg[8]) >= 2 for pg in prev_cg)
+                )
+                if not reuse_only:
+                    if cur_spec is not None:
+                        fresh_geoms = _cg_expand_fresh_geoms(
+                            obs_idx,
+                            caller,
+                            {
+                                "spec": cur_spec,
+                                "site_pos": cur_pos if cur_pos is not None else -1,
+                                "in_loop": bool(cg_context.get("in_loop", False)),
+                            },
+                            explicit_site_nodes=cur_sn,
+                        )
+                        for fg in fresh_geoms:
+                            fg_w, fg_h, fg_auto, fg_u = fg[0], fg[1], fg[2], fg[3]
+                            fg_adj_x, fg_fidx, fg_bgoff = fg[4], fg[6], fg[7]
+                            if fg_u:
+                                raise CompiledInputError(
+                                    f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                                    f"expression {fg_u!r}"
+                                )
+                            if isinstance(fg_w, int) and fg_w >= 0:
+                                prev = direct_cg_widths.get(tid)
+                                direct_cg_widths[tid] = fg_w if prev is None else min(prev, fg_w)
+                            if fg_auto:
+                                direct_cg_auto_size.add(tid)
+                                if fg_adj_x is not None and fg_fidx is not None:
+                                    fg_flags = _unpack_cg_flags(fg_fidx)
+                                    if (
+                                        not (fg_flags & _CG_FLAG_NO_BUBBLE)
+                                        and (fg_flags & _CG_FLAG_RIGHT_ALIGN)
+                                    ):
+                                        direct_cg_auto_right_anchors.setdefault(tid, set()).add(
+                                            (fg_adj_x & 0xFF, (fg_bgoff or 0) & 0xFFFF)
+                                        )
+                            eff_cg_h = fg_h
+                            if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                                eff_cg_h = 4
+                            if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                                prev_h = direct_cg_heights.get(tid)
+                                direct_cg_heights[tid] = (
+                                    eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
+                                )
+                    else:
+                        if viewport_unresolved:
+                            raise CompiledInputError(
+                                f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                                f"expression {viewport_unresolved!r}"
+                            )
+                        if isinstance(viewport_px, int) and viewport_px >= 0:
+                            prev = direct_cg_widths.get(tid)
+                            direct_cg_widths[tid] = (
+                                viewport_px if prev is None else min(prev, viewport_px)
+                            )
+                        if cg_auto_size:
+                            direct_cg_auto_size.add(tid)
+                        eff_cg_h = cg_box_height
+                        if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                            eff_cg_h = 4
+                        if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                            prev_h = direct_cg_heights.get(tid)
+                            direct_cg_heights[tid] = (
+                                eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
+                            )
+                if cur_pos is not None:
+                    t_w, t_u = active_cg_site_tightenings.get(
+                        (obs_idx, caller, int(cur_pos)), (None, None)
+                    )
+                    if t_u is not None:
+                        raise CompiledInputError(
+                            f"{src}: {fn} target 0x{tid:04X} active CG viewport invalidated "
+                            f"by later callback ({t_u})"
+                        )
+                    if isinstance(t_w, int) and t_w >= 0:
+                        prev = direct_cg_widths.get(tid)
+                        direct_cg_widths[tid] = t_w if prev is None else min(prev, t_w)
+                    t_ra = active_cg_site_right_anchors.get((obs_idx, caller, int(cur_pos)))
+                    if t_ra:
+                        direct_cg_auto_right_anchors.setdefault(tid, set()).update(t_ra)
+                if prev_cg:
+                    _apply_retained_cg_geoms(
+                        tid,
+                        src,
+                        fn,
+                        prev_cg,
+                        cur_site_key=(obs_idx, caller, cur_pos),
+                        cur_in_loop=bool(cg_context.get("in_loop", False)),
+                        cur_site_nodes=cur_sn,
+                        cur_spec=cur_spec,
+                    )
+            else:
+                if viewport_unresolved:
+                    raise CompiledInputError(
+                        f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                        f"expression {viewport_unresolved!r}"
+                    )
+                if isinstance(viewport_px, int) and viewport_px >= 0:
+                    prev = direct_cg_widths.get(tid)
+                    direct_cg_widths[tid] = (
+                        viewport_px if prev is None else min(prev, viewport_px)
+                    )
+                if cg_auto_size:
+                    direct_cg_auto_size.add(tid)
+                eff_cg_h = cg_box_height
+                if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                    eff_cg_h = 4
+                if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
+                    prev_h = direct_cg_heights.get(tid)
+                    direct_cg_heights[tid] = (
+                        eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
+                    )
+
+    # Resolve ItemData attributes strictly from the selected table(s) consumed by
+    # GetItemData, preserving table ownership and linkage rather than merging unrelated
+    # struct ItemData tables by bare index in last-wins order (4938239613).
+    selected_item_tables: set[tuple[int | None, str, str]] = set()
+    has_live_get_item_data = False
+    item_data_table_unresolved = False
+    for oi_gid, obs in enumerate(observations):
+        if "GetItemData" not in obs.get("defined_functions", ()):
+            continue
+        if elf.is_overridden_weak_function(oi_gid, obs, "GetItemData"):
+            continue
+        has_live_get_item_data = True
+        if obs.get("get_item_data_unresolved"):
+            item_data_table_unresolved = True
+        for trec in obs.get("get_item_data_tables", ()):
+            t_sym = _base_elf_symbol(str(trec.get("symbol", "")))
+            if not t_sym:
+                continue
+            t_bind = trec.get("owner_binding")
+            t_scope = (
+                oi_gid
+                if (t_bind == "local" or str(trec.get("symbol", "")).startswith("<local:"))
+                else None
+            )
+            if t_scope is None and t_sym in elf.elf_sym_ambiguous:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: {elf.elf_sym_ambiguous[t_sym]} (consumed by GetItemData)"
+                )
+            selected_item_tables.add((t_scope, t_sym, str(trec.get("array_path", ""))))
+    if not has_live_get_item_data:
+        selected_item_tables.add((None, "gItemData", ""))
+
+    item_rows_by_index: dict[int, int] = {}
+    for oi_attr, obs in enumerate(observations):
+        for item in obs.get("retained_fields", ()):
+            if elf.is_overridden_weak_retained_field(oi_attr, item, obs):
+                continue
+            if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
+                raw_sym = str(item.get("symbol", ""))
+                item_sym = _base_elf_symbol(raw_sym)
+                item_bind = _entry_owner_binding(item, "symbol")
+                item_scope = (
+                    oi_attr
+                    if (item_bind == "local" or raw_sym.startswith("<local:"))
+                    else None
+                )
+                item_apath = str(item.get("array_path", ""))
+                if (item_scope, item_sym, item_apath) not in selected_item_tables:
+                    continue
+                if item_scope is None and item_sym in elf.elf_sym_ambiguous:
+                    raise CompiledInputError(
+                        f"{obs['selected_source']}: {elf.elf_sym_ambiguous[item_sym]}"
+                    )
+                idx = item.get("item_index")
+                attrs = item.get("item_attributes")
+                if isinstance(idx, int) and isinstance(attrs, int):
+                    rows = _helpbox_rows_for_item_attributes(attrs)
+                    prev_rows = item_rows_by_index.get(idx)
+                    item_rows_by_index[idx] = (
+                        rows if prev_rows is None else min(prev_rows, rows)
+                    )
+    unit_getters_by_idx, global_getters, global_defined_fns = _index_message_getters(
+        observations, elf_program=elf
+    )
+    unit_defined_fns_by_idx = elf.effective_unit_defined_fns(observations)
+    (
+        retained_field_values,
+        unit_symbol_field_values,
+        global_symbol_field_values,
+    ) = _index_retained_field_values(
+        observations,
+        global_arrays=global_arrays,
+        global_const_writes=global_const_writes,
+        elf_program=elf,
+    )
+
+    # Index ALL resolved GetStringFromIndex targets per defining function (literal direct_calls,
+    # array/scalar/field refs, and getter calls) before propagating helper cache-overwrite
+    # constraints (4930225521, 4934112147).
+    _fn_gsi_targets: dict[tuple[int | None, str], set[tuple[int, str]]] = {}
+
+    def _record_gsi_target(
+        oi: int, obs_cur: Mapping[str, Any], caller_nm: str | None, tid: int, dsrc: str
+    ) -> None:
+        if not caller_nm or not (0 <= tid < target_count):
+            return
+        if elf.is_overridden_weak_function(oi, obs_cur, caller_nm):
+            return
+        _fn_gsi_targets.setdefault(_fn_key(oi, caller_nm), set()).add((tid, dsrc))
+
+    def _record_retained_field(
+        sname: str,
+        fname: str,
+        val: int,
+        src: str,
+        *,
+        item_attributes: int | None = None,
+    ) -> None:
+        if not (0 <= val < target_count):
+            return
+        if fname == "nameTextId" and sname in struct_to_surface:
+            surface_targets[struct_to_surface[sname]].add(val)
+        elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and (
+            val != 0 or (sname in ("ItemData", "ClassData") and fname == "descTextId")
+        ):
+            description_targets.add(val)
+            if sname == "ItemData" and fname == "descTextId":
+                rows = _helpbox_rows_for_item_attributes(item_attributes)
+                prev_rows = helpbox_max_lines.get(val)
+                helpbox_max_lines[val] = rows if prev_rows is None else min(prev_rows, rows)
+        elif (sname, fname) in ENDING_TITLE_STRUCT_FIELDS:
+            ending_title_targets.add(val)
+            ending_targets.add(val)
+        elif (sname, fname) in ENDING_BODY_STRUCT_FIELDS:
+            ending_body_targets.add(val)
+            ending_targets.add(val)
+        elif (sname, fname) in HELPBOX_STRUCT_FIELDS and (
+            val != 0 or (sname in ("HelpBoxInfo", "HelpBoxProc") and fname == "mid")
+        ):
+            direct_helpbox.setdefault(val, set()).add(
+                f"{sname}.{fname} help-box consumer in {src}"
+            )
+        elif (sname, fname) in SYSTEM_STRUCT_FIELDS and val != 0:
+            direct_system.setdefault(val, set()).add(
+                f"{sname}.{fname} system consumer in {src}"
+            )
+            direct_single_line_system.setdefault(val, set()).add(
+                f"{sname}.{fname} single-line system consumer in {src}"
+            )
+            if (sname, fname) in SYSTEM_STRUCT_FIELD_WIDTHS:
+                w_px = SYSTEM_STRUCT_FIELD_WIDTHS[(sname, fname)]
+                prev_w = direct_system_widths.get(val)
+                direct_system_widths[val] = w_px if prev_w is None else min(prev_w, w_px)
+        elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS:
+            direct_talk_single_line.setdefault(val, set()).add(
+                f"{sname}.{fname} Talk-font label consumer in {src}"
+            )
+
+    # Pair consecutive ChoiceEntryInfo[2] entries (src/scene.c:StartTalkChoice) across
+    # ELF static/global tables, automatic initializers, field assignments, and table-backed
+    # field refs, keyed by (scope_owner, symbol, group_key) so nested choice arrays and
+    # distinct automatic/static variables never collide (4929330461, 4937538344).
+    choice_by_sym: dict[tuple[int | None, str, tuple[str, Any]], dict[int | str, set[int]]] = {}
+
+    def _record_choice_entry(
+        obs_i: int,
+        sym_name: str,
+        owner_binding: Any,
+        aidx: Any,
+        apath: Any,
+        abase: Any,
+        val: int,
+    ) -> None:
+        if not (isinstance(aidx, int) or aidx == "*") or not (0 <= val < target_count):
+            return
+        scope_k = (
+            obs_i
+            if (owner_binding == "local" or sym_name.startswith("<local:"))
+            else None
+        )
+        if isinstance(apath, str):
+            grp_k: tuple[str, Any] = ("path", apath)
+        else:
+            grp_k = ("off", abase if isinstance(abase, int) else None)
+        choice_by_sym.setdefault((scope_k, sym_name, grp_k), {}).setdefault(aidx, set()).add(val)
+
+    for obs_idx, obs in enumerate(observations):
+        src = obs["selected_source"]
+        unit_arrays = obs.get("integer_arrays", {})
+        local_arrays = obs.get("local_integer_arrays", {})
+        for item in obs.get("retained_fields", ()):
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
+            if _entry_owner_binding(item, "symbol") == "external":
+                item_base = _base_elf_symbol(str(item.get("symbol", "")))
+                if item_base in elf.elf_sym_ambiguous:
+                    raise CompiledInputError(f"{src}: {elf.elf_sym_ambiguous[item_base]}")
+            _record_retained_field(
+                item.get("struct", ""),
+                item.get("field", "").split("[", 1)[0],
+                item["value"],
+                src,
+                item_attributes=item.get("item_attributes"),
+            )
+
+        # Also propagate renderer/width limits to finite-table field assignments
+        # (e.g. `character->nameTextId = ids[i]`, `item->descTextId = ids[i]`, 4925575367).
+        for fref in obs.get("field_table_refs", ()):
+            if fref.get("unresolved_expr"):
+                continue
+            f_caller = fref.get("caller")
+            if f_caller and elf.is_overridden_weak_function(obs_idx, obs, f_caller):
+                continue
+            sym = fref["symbol"]
+            local_key = fref.get("local_key")
+            delta = int(fref.get("offset_delta", 0))
+            guarded = set(fref.get("guarded_sentinels", ()))
+            base_casts = fref.get("base_casts", ())
+            outer_casts = fref.get("casts", ())
+            if fref.get("is_scalar_global"):
+                f_values = elf.resolve_scalar_global_values(obs, sym)
+                if f_values is None:
+                    continue
+            elif local_key is not None and local_key in local_arrays:
+                f_values = local_arrays[local_key]
+            elif elf.is_unit_local_array(obs, sym) and sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                extra = local_arrays.get(gkey, ())
+                f_values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(f"{src}: {ambiguous_global_arrays[sym]}")
+            elif sym in global_arrays:
+                base_vals = global_arrays[sym][1]
+                f_values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                f_values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                continue
+            f_sname = fref.get("struct", "")
+            f_fname = fref.get("field", "").split("[", 1)[0]
+            for raw_val in f_values:
+                if raw_val in guarded:
+                    continue
+                eff_val = _apply_c_int_casts(
+                    _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+                )
+                _record_retained_field(f_sname, f_fname, eff_val, src)
+                if f_sname == "ChoiceEntryInfo" and f_fname == "msgid":
+                    _record_choice_entry(
+                        obs_idx,
+                        str(fref.get("field_symbol", "")),
+                        fref.get("owner_binding"),
+                        fref.get("array_index"),
+                        fref.get("array_path"),
+                        fref.get("array_base_offset"),
+                        eff_val,
+                    )
+
+        for item in obs.get("retained_fields", ()):
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
+            if item.get("struct") == "ChoiceEntryInfo" and item.get("field") == "msgid":
+                _record_choice_entry(
+                    obs_idx,
+                    str(item.get("symbol", "")),
+                    item.get("owner_binding"),
+                    item.get("array_index"),
+                    item.get("array_path"),
+                    item.get("array_base_offset"),
+                    item["value"],
+                )
+
+        for call in obs.get("direct_calls", ()):
+            c_caller = call.get("caller")
+            if c_caller and elf.is_overridden_weak_function(obs_idx, obs, c_caller):
+                continue
+            if call["function"] == "GetStringFromIndex":
+                _record_gsi_target(obs_idx, obs, c_caller, int(call["value"]), src)
+            _record_renderer_call(
+                call["function"],
+                call["value"],
+                src,
+                obs_idx=obs_idx,
+                arg_index=call.get("arg_index"),
+                caller=c_caller,
+                viewport_px=call.get("viewport_px"),
+                viewport_unresolved=call.get("viewport_unresolved"),
+                cg_auto_size=bool(call.get("cg_auto_size", False)),
+                cg_box_height=call.get("cg_box_height"),
+                cg_context=call.get("cg_context"),
+                box_max_rows=call.get("box_max_rows"),
+                box_config_unresolved=call.get("box_config_unresolved"),
+                box_config_timeline=call.get("box_config_timeline"),
+                box_initial_page_rows=call.get("box_initial_page_rows"),
+                helpbox_item=call.get("helpbox_item"),
+                helpbox_items=call.get("helpbox_items"),
+                helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
+                is_subtitle=bool(call.get("is_subtitle", False)),
+                enclosing_renderer=call.get("enclosing_renderer"),
+                enclosing_function=call.get("enclosing_function"),
+                enclosing_renderers=call.get("enclosing_renderers"),
+            )
+
+        for ref in obs.get("array_call_refs", ()):
+            if ref.get("unresolved_expr"):
+                continue
+            fn = ref["function"]
+            sym = ref["symbol"]
+            caller = ref.get("caller")
+            if caller and elf.is_overridden_weak_function(obs_idx, obs, caller):
+                continue
+            delta = int(ref.get("offset_delta", 0))
+            guarded = set(ref.get("guarded_sentinels", ()))
+            base_casts = ref.get("base_casts", ())
+            outer_casts = ref.get("casts", ())
+            if "local_key" in ref:
+                local_key = ref["local_key"]
+            else:
+                local_key = f"{caller}::{sym}" if caller else None
+            if ref.get("is_scalar_global"):
+                values = elf.resolve_scalar_global_values(obs, sym)
+            elif local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+            elif elf.is_unit_local_array(obs, sym) and sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                extra = local_arrays.get(gkey, ())
+                values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_arrays[sym]} (passed to {fn})"
+                )
+            elif sym in global_arrays:
+                base_vals = global_arrays[sym][1]
+                values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif sym.startswith("<retained_field:") and sym.endswith(">") and not ref.get("provenance_only"):
+                rf_vals_r = elf.resolve_retained_field_values(
+                    observations, obs_idx, obs, ref, fail_on_unresolved_mutation=False
+                )
+                values = rf_vals_r if rf_vals_r else None
+            elif f"<global>::{sym}" in local_arrays:
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                values = None
+            if values is None:
+                continue
+            if ref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
+                for raw_base in values:
+                    if raw_base in guarded:
+                        continue
+                    cast_base = _apply_c_int_casts(
+                        _apply_c_int_casts(raw_base, base_casts) + delta, outer_casts
+                    )
+                    for offset in offsets:
+                        tid = cast_base + offset
+                        if 0 <= tid < target_count:
+                            direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
+            else:
+                for raw_val in values:
+                    if raw_val in guarded:
+                        continue
+                    eff_val = _apply_c_int_casts(
+                        _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+                    )
+                    if fn == "GetStringFromIndex":
+                        _record_gsi_target(obs_idx, obs, caller, eff_val, src)
+                    _record_renderer_call(
+                        fn,
+                        eff_val,
+                        src,
+                        obs_idx=obs_idx,
+                        arg_index=ref.get("arg_index"),
+                        caller=caller,
+                        viewport_px=ref.get("viewport_px"),
+                        viewport_unresolved=ref.get("viewport_unresolved"),
+                        cg_auto_size=bool(ref.get("cg_auto_size", False)),
+                        cg_box_height=ref.get("cg_box_height"),
+                        cg_context=ref.get("cg_context"),
+                        box_max_rows=ref.get("box_max_rows"),
+                        box_config_unresolved=ref.get("box_config_unresolved"),
+                        box_config_timeline=ref.get("box_config_timeline"),
+                        box_initial_page_rows=ref.get("box_initial_page_rows"),
+                        helpbox_item=ref.get("helpbox_item"),
+                        helpbox_items=ref.get("helpbox_items"),
+                        helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
+                        is_subtitle=bool(ref.get("is_subtitle", False)),
+                        enclosing_renderer=ref.get("enclosing_renderer"),
+                        enclosing_function=ref.get("enclosing_function"),
+                        enclosing_renderers=ref.get("enclosing_renderers"),
+                    )
+
+        for gref in obs.get("getter_call_refs", ()):
+            callee = gref["callee"]
+            fn = gref["function"]
+            caller = gref.get("caller")
+            if caller and elf.is_overridden_weak_function(obs_idx, obs, caller):
+                continue
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+                global_relocated_arrays_map=global_relocated_arrays_map,
+                retained_field_values=retained_field_values,
+                unit_symbol_field_values=unit_symbol_field_values,
+                global_symbol_field_values=global_symbol_field_values,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx,
+                global_defined_fns=global_defined_fns,
+                ambiguous_global_arrays=ambiguous_global_arrays,
+                ambiguous_global_functions=elf.ambiguous_global_functions,
+            )
+            if resolved is None:
+                continue
+            g_src, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        tid = base_v + offset
+                        if 0 <= tid < target_count:
+                            direct_talk.setdefault(tid, set()).add(
+                                f"shop talk getter {callee} consumer in {src}"
+                            )
+            else:
+                for eff_v in resolved_vals:
+                    if eff_v < 0:
+                        continue
+                    g_reason_src = f"{src} via {callee} ({g_src})"
+                    if fn == "GetStringFromIndex":
+                        _record_gsi_target(obs_idx, obs, caller, eff_v, g_reason_src)
+                    _record_renderer_call(
+                        fn,
+                        eff_v,
+                        g_reason_src,
+                        obs_idx=obs_idx,
+                        arg_index=gref.get("arg_index"),
+                        caller=caller,
+                        viewport_px=gref.get("viewport_px"),
+                        viewport_unresolved=gref.get("viewport_unresolved"),
+                        cg_auto_size=bool(gref.get("cg_auto_size", False)),
+                        cg_box_height=gref.get("cg_box_height"),
+                        cg_context=gref.get("cg_context"),
+                        box_max_rows=gref.get("box_max_rows"),
+                        box_config_unresolved=gref.get("box_config_unresolved"),
+                        box_config_timeline=gref.get("box_config_timeline"),
+                        box_initial_page_rows=gref.get("box_initial_page_rows"),
+                        helpbox_item=gref.get("helpbox_item"),
+                        helpbox_items=gref.get("helpbox_items"),
+                        helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
+                        is_subtitle=bool(gref.get("is_subtitle", False)),
+                        enclosing_renderer=gref.get("enclosing_renderer"),
+                        enclosing_function=gref.get("enclosing_function"),
+                        enclosing_renderers=gref.get("enclosing_renderers"),
+                    )
+
+        for call in obs.get("shop_calls", ()):
+            s_caller = call.get("caller")
+            if s_caller and elf.is_overridden_weak_function(obs_idx, obs, s_caller):
+                continue
+            base = call["base_value"]
+            _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
+            offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, call["function"])
+            for offset in offsets:
+                tid = base + offset
+                if 0 <= tid < target_count:
+                    direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
+
+        if "subtitle_help_calls" in obs:
+            for sc in obs["subtitle_help_calls"]:
+                sc_caller = sc.get("caller")
+                if sc_caller and elf.is_overridden_weak_function(obs_idx, obs, sc_caller):
+                    continue
+                tid = sc["value"]
+                if 0 <= tid < target_count:
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"StartSubtitleHelp consumer in {src}"
+                    )
+        else:
+            for tid in obs.get("subtitle_help_targets", ()):
+                if 0 <= tid < target_count:
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"StartSubtitleHelp consumer in {src}"
+                    )
+
+    # Finalize ChoiceEntryInfo[2] pairs across all observations, merging wildcard outer
+    # subscripts (`grid[*][0]`) into matching concrete paths on the same owner symbol.
+    _wild_choice_paths = [
+        (k, idx_map)
+        for k, idx_map in choice_by_sym.items()
+        if k[2][0] == "path" and "[*]" in str(k[2][1])
+    ]
+    if _wild_choice_paths:
+        for (w_scope, w_sym, (_, w_pat)), w_map in _wild_choice_paths:
+            w_re = re.compile(
+                "^" + re.escape(str(w_pat)).replace(re.escape("[*]"), r"\[\d+\]") + "$"
+            )
+            for (c_scope, c_sym, (c_kind, c_val)), c_map in choice_by_sym.items():
+                if c_scope == w_scope and c_sym == w_sym and c_kind == "path" and "[*]" not in str(c_val):
+                    if w_re.fullmatch(str(c_val)):
+                        for wi, wvals in w_map.items():
+                            c_map.setdefault(wi, set()).update(wvals)
+    for idx_map in choice_by_sym.values():
+        wild_vals = idx_map.get("*", set())
+        int_indices = sorted(k for k in idx_map if isinstance(k, int))
+        seen_even_bases: set[int] = set()
+        for k in int_indices:
+            seen_even_bases.add(k - (k % 2))
+        for even_i in sorted(seen_even_bases):
+            left_vals = idx_map.get(even_i, set()) | wild_vals
+            right_vals = idx_map.get(even_i + 1, set()) | wild_vals
+            if left_vals and right_vals:
+                for v0 in left_vals:
+                    for v1 in right_vals:
+                        choice_entry_pairs.add((v0, v1))
+        if not seen_even_bases and wild_vals:
+            for v0 in wild_vals:
+                for v1 in wild_vals:
+                    choice_entry_pairs.add((v0, v1))
+
+    cg_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    box_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    for _yn_sym, _yn_dest in (
+        ("gTextIds_YesNo", cg_yes_no_choice_pairs),
+        ("gTextIds_AskExit", cg_yes_no_choice_pairs),
+        ("gHelpbox_2", box_yes_no_choice_pairs),
+    ):
+        if _yn_sym in ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"StartYesNoChoice label table {_yn_sym}: {ambiguous_global_arrays[_yn_sym]}"
+            )
+        _yn_entry = global_arrays.get(_yn_sym)
+        if _yn_entry is not None and len(_yn_entry[1]) >= 2:
+            _v0, _v1 = _yn_entry[1][0], _yn_entry[1][1]
+            if (
+                isinstance(_v0, int)
+                and isinstance(_v1, int)
+                and 0 <= _v0 < target_count
+                and 0 <= _v1 < target_count
+            ):
+                _yn_dest.add((_v0, _v1))
+
+    # Compiler-observed event popups (NOTIFY -> NewPopup_VerySimple, BROWNBOXTEXT -> StartBrownTextBoxCore)
+    # render in single-line System font and must retain System requirements alongside any Talk uses.
+    redecoded_map = cross_unit_event_results or {}
+    suppressed = suppressed_cross_unit_helpers or set()
+    for obs_idx, obs in enumerate(observations):
+        src = obs["selected_source"]
+        redecoded_syms = {sym for (oi, sym) in redecoded_map if oi == obs_idx}
+        suppressed_syms = {sym for (oi, sym) in suppressed if oi == obs_idx}
+        overridden_syms = {sym for (oi, sym) in eff_overridden_weak_events if oi == obs_idx}
+        skip = redecoded_syms | suppressed_syms | overridden_syms
+        eff_ev_msgs = [
+            ev for ev in obs.get("event_messages", ())
+            if ev.get("symbol") not in skip
+        ]
+        for sym in sorted(redecoded_syms - suppressed_syms):
+            eff_ev_msgs.extend(redecoded_map[(obs_idx, sym)][0])
+        for ev in eff_ev_msgs:
+            if ev.get("dynamic") or ev.get("kind") not in ("NOTIFY", "BROWNBOXTEXT"):
+                continue
+            tid = ev.get("target_id")
+            if isinstance(tid, int) and 0 <= tid < target_count:
+                ev_sym = ev.get("symbol", "")
+                ev_kind = ev["kind"]
+                direct_system.setdefault(tid, set()).add(
+                    f"event {ev_sym} {ev_kind} system consumer in {src}"
+                )
+                direct_single_line_system.setdefault(tid, set()).add(
+                    f"event {ev_sym} {ev_kind} single-line system consumer in {src}"
+                )
+        # Apply any retained CG proc geometry to event-script mode-2 CG continuations as well.
+        if global_escaped_cg_geoms and any(
+            p_auto
+            or p_unres
+            or (isinstance(p_w, int) and p_w < 160)
+            or (isinstance(p_h, int) and p_h < 4)
+            for p_w, p_h, p_auto, p_unres, *_ in global_escaped_cg_geoms
+        ):
+            eff_ev_conts_r = [
+                ec for ec in obs.get("event_continuations", ())
+                if ec.get("symbol") not in skip
+            ]
+            for sym in sorted(redecoded_syms - suppressed_syms):
+                eff_ev_conts_r.extend(redecoded_map[(obs_idx, sym)][2])
+            for ec in eff_ev_conts_r:
+                if int(ec.get("text_mode", 0)) != int(EventTextMode.CG):
+                    continue
+                ec_tid = ec.get("target_id")
+                if isinstance(ec_tid, int) and 0 <= ec_tid < target_count:
+                    direct_cg.setdefault(ec_tid, set()).add(
+                        f"event {ec.get('symbol', '')} CG consumer in {src}"
+                    )
+                    prev_h_ec = direct_cg_heights.get(ec_tid)
+                    direct_cg_heights[ec_tid] = (
+                        4 if prev_h_ec is None else min(prev_h_ec, 4)
+                    )
+                    _apply_retained_cg_geoms(
+                        ec_tid,
+                        src,
+                        "EventText_StartCgTextMsg",
+                        global_escaped_cg_geoms,
+                    )
+
+    for call_src, tid, ev_sym, ev_kind, tmode in _resolve_slot_c_text_bindings(
+        observations,
+        cross_unit_event_results,
+        suppressed_cross_unit_helpers,
+        elf_program=elf,
+        overridden_weak_events=eff_overridden_weak_events,
+    ):
+        if not (0 <= tid < target_count):
+            continue
+        reason = f"SetEventSlotC -> event {ev_sym} {ev_kind} consumer in {call_src}"
+        if ev_kind in ("NOTIFY", "BROWNBOXTEXT"):
+            direct_system.setdefault(tid, set()).add(reason)
+            direct_single_line_system.setdefault(tid, set()).add(reason)
+        elif tmode >= 3:
+            direct_box.setdefault(tid, set()).add(reason)
+            if tmode == int(EventTextMode.TUTORIAL_BOX):
+                sc_box_profile = (5, 5, 5)
+            elif tmode == int(EventTextMode.BOX_TYPE5):
+                sc_box_profile = (3, 3, 3)
+            else:
+                sc_box_profile = (3, 3, 0)
+            direct_box_configs.setdefault(tid, set()).add(sc_box_profile)
+            direct_box_profiles.setdefault(tid, set()).add((*sc_box_profile, None))
+            sc_box_rows = sc_box_profile[0]
+            prev_br = direct_box_max_rows.get(tid)
+            direct_box_max_rows[tid] = (
+                sc_box_rows if prev_br is None else min(prev_br, sc_box_rows)
+            )
+        elif tmode == int(EventTextMode.CG):
+            direct_cg.setdefault(tid, set()).add(reason)
+            prev_w = direct_cg_widths.get(tid)
+            direct_cg_widths[tid] = 160 if prev_w is None else min(prev_w, 160)
+            prev_h = direct_cg_heights.get(tid)
+            direct_cg_heights[tid] = 4 if prev_h is None else min(prev_h, 4)
+            if global_escaped_cg_geoms:
+                _apply_retained_cg_geoms(
+                    tid,
+                    call_src,
+                    "EventText_StartCgTextMsg",
+                    global_escaped_cg_geoms,
+                )
+        else:
+            direct_talk.setdefault(tid, set()).add(reason)
+
+    # Propagate fixed-size/enclosing renderer constraints across transitive helper calls that
+    # overwrite the shared GetStringFromIndex decode cache before drawing (4930225521, 4934112147).
+    _fn_callees_graph: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    for oi, obs in enumerate(observations):
+        for c_fn, c_list in obs.get("function_calls", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, c_fn):
+                continue
+            cfk = _fn_key(oi, c_fn)
+            b = _fn_callees_graph.setdefault(cfk, set())
+            for callee_nm in c_list:
+                b.add(_fn_key(oi, callee_nm))
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for ov in obs.get("cache_overwrite_helper_calls", ()):
+            if ov.get("caller") and elf.is_overridden_weak_function(oi, obs, ov["caller"]):
+                continue
+            start_k = _fn_key(oi, ov["callee"])
+            seen_ov: set[tuple[int | None, str]] = set()
+            stack_ov = [start_k]
+            while stack_ov:
+                cur_k = stack_ov.pop()
+                if cur_k in seen_ov:
+                    continue
+                seen_ov.add(cur_k)
+                if cur_k[0] is None and cur_k[1] in elf.ambiguous_global_functions:
+                    raise CompiledInputError(
+                        f"{osrc}: {elf.ambiguous_global_functions[cur_k[1]]} "
+                        f"(reached via cache-overwriting helper {ov['callee']})"
+                    )
+                for tid_ov, dsrc_ov in _fn_gsi_targets.get(cur_k, ()):
+                    _record_renderer_call(
+                        "GetStringFromIndex",
+                        tid_ov,
+                        f"{osrc} via {ov['callee']} ({dsrc_ov})",
+                        obs_idx=oi,
+                        caller=ov.get("caller"),
+                        enclosing_renderers=ov.get("enclosing_renderers"),
+                    )
+                for nxt_k in _fn_callees_graph.get(cur_k, ()):
+                    if nxt_k not in seen_ov:
+                        stack_ov.append(nxt_k)
+
+    surface_allocations: dict[str, int] = {}
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for surface, info in obs.get("fixed_width_surface_allocations", {}).items():
+            alloc_fn = info.get("function", "")
+            if alloc_fn and elf.is_overridden_weak_function(oi, obs, alloc_fn):
+                continue
+            allocs = info.get("allocations", ())
+            if not allocs:
+                raise CompiledInputError(
+                    f"{osrc}: {alloc_fn} defines fixed-width surface {surface} "
+                    "without an observable InitText/InitTextDb allocation"
+                )
+            resolved_pxs: list[int] = []
+            for a_val in allocs:
+                if not isinstance(a_val, int) or a_val <= 0:
+                    raise CompiledInputError(
+                        f"{osrc}: {alloc_fn} has unresolved or out-of-range allocation "
+                        f"for fixed-width surface {surface}: {a_val!r}"
+                    )
+                resolved_pxs.append(a_val)
+            min_px = min(resolved_pxs)
+            prev_px = surface_allocations.get(surface)
+            surface_allocations[surface] = min_px if prev_px is None else min(prev_px, min_px)
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for rinfo in obs.get("fixed_width_surface_resolvers", ()):
+            rcaller = rinfo.get("caller", "")
+            if rcaller and elf.is_overridden_weak_function(oi, obs, rcaller):
+                continue
+            rsurface = rinfo["surface"]
+            rapi = rinfo["api"]
+            rmax = rinfo.get("max_pixels")
+            if not isinstance(rmax, int) or rmax <= 0:
+                raise CompiledInputError(
+                    f"{osrc}: {rcaller} calls {rapi} with unresolved or invalid maxPixels"
+                )
+            alloc_px = surface_allocations.get(rsurface)
+            if alloc_px is not None and rmax > alloc_px:
+                raise CompiledInputError(
+                    f"{osrc}: {rcaller} calls {rapi}(..., {rmax}) exceeding compiled "
+                    f"{rsurface} allocation ({alloc_px}px)"
+                )
+
+    tact_ja: list[tuple[str, str]] = []
+    tact_zh: list[tuple[str, str]] = []
+    tact_ascii: list[str] | None = None
+    saw_tactician_provider = False
+    _tact_ext_entry_syms = (
+        "gTacticianTextConf",
+        "GetTacticianTextConf",
+        "Tactician_InitScreen",
+        "TacticianTryAppendChar",
+        "Tactician_DrawCharGrid",
+        "Tactician_MapNameToConfIndices",
+    )
+    if "gTacticianTextConf" in elf.elf_sym_ambiguous:
+        raise CompiledInputError(elf.elf_sym_ambiguous["gTacticianTextConf"])
+    conf_winner = elf.elf_sym_winner.get("gTacticianTextConf")
+    for oi, obs in enumerate(observations):
+        tg = obs.get("tactician_grids")
+        if not isinstance(tg, Mapping) or not tg:
+            continue
+        obs_bindings = obs.get("global_symbol_bindings", {})
+        unit_tact_ext = [s for s in _tact_ext_entry_syms if s in obs_bindings]
+        unit_overridden = bool(unit_tact_ext) and all(
+            (w := elf.elf_sym_winner.get(s)) is not None and w[0] != oi
+            for s in unit_tact_ext
+        )
+        if not unit_overridden and tg.get("provider"):
+            saw_tactician_provider = True
+        if "ascii" in tg:
+            if conf_winner is None or conf_winner[0] == oi:
+                tact_ascii = [str(s) for s in tg["ascii"]]
+        for loc_key, bucket in (("ja", tact_ja), ("zh-Hans", tact_zh)):
+            for item in tg.get(loc_key, ()):
+                if not isinstance(item, (list, tuple)) or len(item) != 2:
+                    continue
+                gsym, gtext = str(item[0]), str(item[1])
+                if gsym in obs_bindings:
+                    if gsym in elf.elf_sym_ambiguous:
+                        raise CompiledInputError(elf.elf_sym_ambiguous[gsym])
+                    gw = elf.elf_sym_winner.get(gsym)
+                    if gw is not None and gw[0] != oi:
+                        continue
+                elif unit_overridden:
+                    continue
+                bucket.append((gsym, gtext))
+    tactician_grids_out: dict[str, Any] = {}
+    if tact_ja or saw_tactician_provider:
+        tactician_grids_out["ja"] = tuple(tact_ja)
+    if tact_zh or saw_tactician_provider:
+        tactician_grids_out["zh-Hans"] = tuple(tact_zh)
+    if tact_ascii is not None:
+        tactician_grids_out["ascii"] = tuple(tact_ascii)
+
+    return {
+        "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
+        "surface_allocations": surface_allocations,
+        "description_targets": frozenset(description_targets),
+        "ending_targets": frozenset(ending_targets),
+        "ending_title_targets": frozenset(ending_title_targets),
+        "ending_body_targets": frozenset(ending_body_targets),
+        "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
+        "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
+        "direct_system_widths": dict(sorted(direct_system_widths.items())),
+        "direct_system_strlen_ids": tuple(sorted(direct_system_strlen_ids)),
+        "direct_ascii_constraints": {
+            tid: tuple(
+                RendererConstraint(
+                    style=style,
+                    max_pixels=max_px,
+                    max_lines=1,
+                    strlen_sized=is_strlen,
+                    bytewise_ascii=True,
+                    dynamic_allocs=dyn_allocs,
+                    sources=tuple(sorted(reasons)),
+                )
+                for (style, max_px, is_strlen, dyn_allocs), reasons in sorted(
+                    cmap.items(),
+                    key=lambda kv: (
+                        kv[0][0],
+                        -1 if kv[0][1] is None else kv[0][1],
+                        kv[0][2],
+                        kv[0][3],
+                    ),
+                )
+            )
+            for tid, cmap in sorted(direct_ascii_constraints.items())
+        },
+        "direct_text_constraints": {
+            tid: tuple(
+                RendererConstraint(
+                    style=style,
+                    max_pixels=max_px,
+                    max_lines=row_cap,
+                    strlen_sized=is_strlen,
+                    bytewise_ascii=False,
+                    dynamic_allocs=dyn_allocs,
+                    sources=tuple(sorted(reasons)),
+                )
+                for (style, max_px, row_cap, is_strlen, dyn_allocs), reasons in sorted(
+                    cmap.items(),
+                    key=lambda kv: (
+                        kv[0][0],
+                        -1 if kv[0][1] is None else kv[0][1],
+                        -1 if kv[0][2] is None else kv[0][2],
+                        kv[0][3],
+                        kv[0][4],
+                    ),
+                )
+            )
+            for tid, cmap in sorted(direct_text_constraints.items())
+        },
+        "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
+        "direct_single_line_system": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
+        },
+        "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
+        "direct_talk_single_line": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
+        },
+        "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
+        "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
+        "cg_yes_no_choice_pairs": tuple(sorted(cg_yes_no_choice_pairs)),
+        "box_yes_no_choice_pairs": tuple(sorted(box_yes_no_choice_pairs)),
+        "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
+        "direct_box_max_rows": dict(sorted(direct_box_max_rows.items())),
+        "direct_box_configs": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_box_configs.items())
+        },
+        "direct_box_profiles": {
+            k: tuple(
+                sorted(
+                    v,
+                    key=lambda p: (p[0], p[1], p[2], -1 if p[3] is None else p[3]),
+                )
+            )
+            for k, v in sorted(direct_box_profiles.items())
+        },
+        "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
+        "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
+        "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
+        "direct_cg_auto_size": frozenset(direct_cg_auto_size),
+        "direct_cg_auto_right_anchors": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_cg_auto_right_anchors.items())
+        },
+        "direct_cg_heights": dict(sorted(direct_cg_heights.items())),
+        "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
+        "tactician_grids": tactician_grids_out,
+    }
+
+
+_SAFE_NON_QUEUE_RUNTIME_SYMBOLS: frozenset[str] = _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+_SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS: frozenset[str] = (
+    _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS - frozenset(("SetEventSlotC",))
+)
+
+
+def _build_asmc_safe_checker(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    mutating_field: str,
+    elf_program: _ResolvedElfProgram | None = None,
+):
+    """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
+    safe_runtime_callees = (
+        _SAFE_NON_QUEUE_RUNTIME_SYMBOLS
+        if mutating_field == "queue_mutating_functions"
+        else _SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS
+    )
+    unit_local_fns: dict[int, set[str]] = {}
+    unit_global_fns: dict[int, set[str]] = {}
+    global_fn_units: dict[str, list[int]] = {}
+    unit_mutators: dict[int, set[str]] = {}
+    for oi, obs in enumerate(observations):
+        l_fns = set(obs.get("local_defined_functions", ()))
+        g_fns = {
+            fn
+            for fn in obs.get("global_defined_functions", ())
+            if fn not in elf.ambiguous_global_functions
+            and not elf.is_overridden_weak_function(oi, obs, fn)
+        }
+        unit_local_fns[oi] = l_fns
+        unit_global_fns[oi] = g_fns
+        for fn in g_fns:
+            global_fn_units.setdefault(fn, []).append(oi)
+        unit_mutators[oi] = set(obs.get(mutating_field, ()))
+    resolved_global_fnptrs, expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations, elf, unit_local_fns, unit_global_fns, global_fn_units
+    )
+    cache: dict[tuple[int, str], bool] = {}
+
+    def _is_safe(consumer_oi: int, fn_name: str | None) -> bool:
+        if not fn_name:
+            return False
+        key = (consumer_oi, fn_name)
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        if fn_name in unit_local_fns[consumer_oi]:
+            starts = [(consumer_oi, fn_name, False)]
+        elif fn_name in elf.ambiguous_global_functions:
+            cache[key] = False
+            return False
+        elif fn_name in unit_global_fns[consumer_oi]:
+            starts = [(consumer_oi, fn_name, True)]
+        elif fn_name in global_fn_units:
+            starts = [(oi, fn_name, True) for oi in global_fn_units[fn_name]]
+        else:
+            cache[key] = False
+            return False
+        visited: set[tuple[int, str]] = set()
+        stack = list(starts)
+        while stack:
+            cur_oi, cur_fn, _cur_is_global = stack.pop()
+            if (cur_oi, cur_fn) in visited:
+                continue
+            visited.add((cur_oi, cur_fn))
+            if cur_fn in unit_mutators[cur_oi]:
+                cache[key] = False
+                return False
+            pending_callees: list[tuple[int, str]] = [
+                (cur_oi, c)
+                for c in observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
+            ]
+            f_refs = observations[cur_oi].get("fnptr_call_refs", {}).get(cur_fn)
+            if f_refs:
+                resolved_refs = expand_fnptr_refs(cur_oi, f_refs)
+                if resolved_refs is None:
+                    cache[key] = False
+                    return False
+                pending_callees.extend(resolved_refs)
+            expanded_gfnptrs: set[str] = set()
+            while pending_callees:
+                c_oi, callee = pending_callees.pop()
+                if callee in unit_local_fns[c_oi]:
+                    if (c_oi, callee) not in visited:
+                        stack.append((c_oi, callee, False))
+                elif callee in elf.ambiguous_global_functions:
+                    cache[key] = False
+                    return False
+                elif callee in unit_global_fns[c_oi]:
+                    if (c_oi, callee) not in visited:
+                        stack.append((c_oi, callee, True))
+                elif callee in global_fn_units:
+                    for g_oi in global_fn_units[callee]:
+                        if (g_oi, callee) not in visited:
+                            stack.append((g_oi, callee, True))
+                elif callee in resolved_global_fnptrs:
+                    if callee not in expanded_gfnptrs:
+                        expanded_gfnptrs.add(callee)
+                        pending_callees.extend(resolved_global_fnptrs[callee])
+                elif callee in safe_runtime_callees:
+                    # Proven BIOS/assembly/libc primitive with no selected C definition; any
+                    # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.
+                    continue
+                else:
+                    # Unknown/uncompiled callee cannot be proven non-mutating.
+                    cache[key] = False
+                    return False
+        cache[key] = True
+        return True
+
+    return _is_safe
+
+
+def validate_compiled_references(
+    context_path: Path,
+    *,
+    target_count: int,
+    valid_portrait_ids: frozenset[int] | None = None,
+    observations_dir: Path | None = None,
+    generated_catalog_dir: Path | None = None,
+    exclude_logical_sources: Iterable[str] = (),
+    return_renderer_observations: bool = False,
+):
+    """Validate all compiler-selected message/portrait/event references."""
+    _context, observations = collect_compiled_observations(
+        context_path,
+        observations_dir=observations_dir,
+        generated_catalog_dir=generated_catalog_dir,
+        exclude_logical_sources=exclude_logical_sources,
+    )
+
+    # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >
+    # weak (STB_WEAK) precedence so cross-unit joins are strictly order-independent
+    # and reject ambiguous ownership across array, scalar, function, and event joins (4932541839, 4934112071).
+    elf_program = _resolve_program_elf_symbols(observations)
+    elf_sym_winner = elf_program.elf_sym_winner
+    elf_sym_ambiguous = elf_program.elf_sym_ambiguous
+    global_arrays = elf_program.global_arrays
+    ambiguous_global_arrays = elf_program.ambiguous_global_arrays
+    global_scalars = elf_program.global_scalars
+    ambiguous_global_scalars = elf_program.ambiguous_global_scalars
+    global_array_elem_specs = elf_program.global_array_elem_specs
+    global_array_buffer_specs = elf_program.global_array_buffer_specs
+    global_incbin_arrays_map = elf_program.global_incbin_arrays_map
+    global_relocated_arrays_map = elf_program.global_relocated_arrays_map
+    global_const_writes = elf_program.global_const_writes
+    global_nonconst_writes = elf_program.global_nonconst_writes
+    global_scalar_const_writes = elf_program.global_scalar_const_writes
+    global_scalar_nonconst_writes = elf_program.global_scalar_nonconst_writes
+    ambiguous_global_functions = elf_program.ambiguous_global_functions
+
+    def _require_active(value: int, source: str, desc: str) -> None:
+        if not (0 <= value < target_count):
+            raise CompiledInputError(
+                f"{source}: native {desc} ({value} / 0x{value & 0xFFFF:04X}) is outside "
+                f"the active message set of {target_count} targets"
+            )
+
+    _is_unit_local_array = elf_program.is_unit_local_array
+    _is_unit_local_scalar = elf_program.is_unit_local_scalar
+    _resolve_scalar_global_values = elf_program.resolve_scalar_global_values
+    _is_overridden_weak_retained_field = elf_program.is_overridden_weak_retained_field
+    _is_overridden_weak_function = elf_program.is_overridden_weak_function
+
+    def _resolve_retained_field_values(
+        ref_obs_idx: int,
+        ref_obs: Mapping[str, Any],
+        ref: Mapping[str, Any],
+        *,
+        fail_on_unresolved_mutation: bool,
+    ) -> list[int]:
+        return elf_program.resolve_retained_field_values(
+            observations,
+            ref_obs_idx,
+            ref_obs,
+            ref,
+            fail_on_unresolved_mutation=fail_on_unresolved_mutation,
+        )
+
+    direct_count = 0
+    shop_count = 0
+    table_count = 0
+    field_count = 0
+    event_msg_count = 0
+    event_portrait_count = 0
+    cont_by_target: dict[int, list[EventContinuationModel]] = {}
+
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        # Resolve shop offset tables in the shop wrapper's winning ELF defining TU (NOT the caller's TU
-        # or an overridden weak definition) so an unrelated caller-local `static const gShopDialogueOffsetLut[]`
-        # or overridden weak wrapper cannot shadow the linked wrapper's offset table (4923049071, 4932541839).
-        if fn_name in obs.get("local_defined_functions", ()):
-            wrapper_obs: Mapping[str, Any] | None = obs
-        else:
-            if fn_name in ambiguous_global_functions:
-                raise CompiledInputError(
-                    f"{src}: {ambiguous_global_functions[fn_name]} (called via {fn_name})"
-                )
-            wrapper_obs = global_fn_def_obs.get(fn_name)
-        gkey = f"<global>::{offset_table_name}"
-        if wrapper_obs is not None:
-            w_arrays = wrapper_obs["integer_arrays"]
-            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
-            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
-            w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
-            w_reloc = set(wrapper_obs.get("relocated_integer_arrays", ()))
-            w_is_local = _is_unit_local_array(wrapper_obs, offset_table_name)
-            if w_is_local:
-                if offset_table_name in w_incbin:
-                    raise CompiledInputError(
-                        f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                        "cannot be validated through stubbed observation"
-                    )
-                if offset_table_name in w_reloc:
-                    raise CompiledInputError(
-                        f"{src}: offset table {offset_table_name} used by {fn_name} contains "
-                        "relocated address-valued element(s)"
-                    )
-                if offset_table_name in w_arrays:
-                    if gkey in w_unresolved_locals:
-                        raise CompiledInputError(
-                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                            "has an unresolved non-constant write"
-                        )
-                    vals = list(w_arrays[offset_table_name])
-                    for wval in w_local_arrays.get(gkey, ()):
-                        if wval not in vals:
-                            vals.append(wval)
-                    return vals
-                if offset_table_name in wrapper_obs.get("static_written_symbols", ()):
-                    if gkey in w_unresolved_locals:
-                        raise CompiledInputError(
-                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                            "has an unresolved non-constant write"
-                        )
-                    if gkey in w_local_arrays:
-                        return [0] + [v for v in w_local_arrays[gkey] if v != 0]
-        if offset_table_name in ambiguous_global_arrays:
-            raise CompiledInputError(
-                f"{src}: {ambiguous_global_arrays[offset_table_name]} (used by {fn_name})"
-            )
-        if offset_table_name in global_incbin_arrays_map:
-            raise CompiledInputError(
-                f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
-                f"(from {global_incbin_arrays_map[offset_table_name]}) used by {fn_name} "
-                "cannot be validated through stubbed observation"
-            )
-        if offset_table_name in global_relocated_arrays_map:
-            raise CompiledInputError(
-                f"{src}: cross-unit offset table {offset_table_name} "
-                f"(from {global_relocated_arrays_map[offset_table_name]}) used by {fn_name} "
-                "contains relocated address-valued element(s)"
-            )
-        if offset_table_name in global_arrays:
-            if offset_table_name in global_nonconst_writes:
-                raise CompiledInputError(
-                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                    "has an unresolved non-constant write"
-                )
-            vals = list(global_arrays[offset_table_name][1])
-            for wval in global_const_writes.get(offset_table_name, ()):
-                if wval not in vals:
-                    vals.append(wval)
-            return vals
-        if offset_table_name in global_nonconst_writes:
-            raise CompiledInputError(
-                f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                "has an unresolved non-constant write"
-            )
-        if offset_table_name in global_const_writes:
-            return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
-        if wrapper_obs is not None:
-            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
-            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
-            if gkey in w_unresolved_locals:
-                raise CompiledInputError(
-                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                    "has an unresolved non-constant write"
-                )
-            if gkey in w_local_arrays:
-                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
-        return [0, 1, 2]
+        return elf_program.resolve_shop_offsets(obs, offset_table_name, fn_name, src)
 
     # Build unit-scoped EventScr IR maps and ELF-resolved external-only global index so
     # private static scripts never collide across units, strong scripts beat weak scripts
@@ -11186,6 +27143,45 @@ def validate_compiled_references(
                 f"is overridden by incompatible strong definition in {elf_sym_winner[_ov_sym][1]}"
             )
 
+    asmc_queue_safe = _build_asmc_safe_checker(
+        observations, mutating_field="queue_mutating_functions", elf_program=elf_program
+    )
+    asmc_slot_c_safe = _build_asmc_safe_checker(
+        observations, mutating_field="slot_c_mutating_functions", elf_program=elf_program
+    )
+    unit_uncond_slot_c = {
+        oi: set(obs.get("unconditional_slot_c_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    unit_local_fns_u = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    unit_global_fns_u = {
+        oi: {
+            fn
+            for fn in obs.get("global_defined_functions", ())
+            if fn not in ambiguous_global_functions
+            and not _is_overridden_weak_function(oi, obs, fn)
+        }
+        for oi, obs in enumerate(observations)
+    }
+    global_uncond_slot_c_units: dict[str, list[int]] = {}
+    for oi, g_fns in unit_global_fns_u.items():
+        for fn in g_fns:
+            global_uncond_slot_c_units.setdefault(fn, []).append(oi)
+
+    def asmc_slot_c_uncond(consumer_oi: int, fn_name: str | None) -> bool:
+        if not fn_name:
+            return False
+        # Resolve TU-local linkage before consulting global summaries so a same-named
+        # static conditional callback never inherits another unit's global unconditional setter.
+        if fn_name in unit_local_fns_u[consumer_oi] or fn_name in unit_global_fns_u[consumer_oi]:
+            return fn_name in unit_uncond_slot_c[consumer_oi]
+        g_units = global_uncond_slot_c_units.get(fn_name)
+        return bool(g_units) and all(fn_name in unit_uncond_slot_c[oi] for oi in g_units)
+
+    resolve_slot_c_cb = _build_slot_c_callback_resolver(observations, elf_program=elf_program)
     cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
@@ -11205,6 +27201,11 @@ def validate_compiled_references(
                     global_event_ir=global_event_ir,
                     unit_global_event_names=unit_global_event_names,
                     called_targets_out=cross_unit_called_targets,
+                    asmc_queue_safe=asmc_queue_safe,
+                    asmc_slot_c_safe=asmc_slot_c_safe,
+                    asmc_slot_c_uncond=asmc_slot_c_uncond,
+                    slot_c_resolver=resolve_slot_c_cb,
+                    strict_unknown_queue=True,
                 )
     suppressed_cross_unit_helpers: set[tuple[int, str]] = {
         (oi, sym)
@@ -11212,6 +27213,21 @@ def validate_compiled_references(
         if sym not in unit_local_non_call_refs[oi]
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
+
+    unit_getters_by_idx, global_getters, global_defined_fns_v = _index_message_getters(
+        observations, elf_program=elf_program
+    )
+    unit_defined_fns_by_idx_v = elf_program.effective_unit_defined_fns(observations)
+    (
+        retained_field_values_v,
+        unit_symbol_field_values_v,
+        global_symbol_field_values_v,
+    ) = _index_retained_field_values(
+        observations,
+        global_arrays=global_arrays,
+        global_const_writes=global_const_writes,
+        elf_program=elf_program,
+    )
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -11231,10 +27247,16 @@ def validate_compiled_references(
             )
 
         for call in obs["direct_calls"]:
+            c_caller = call.get("caller")
+            if c_caller and _is_overridden_weak_function(obs_idx, obs, c_caller):
+                continue
             _require_active(call["value"], src, f"{call['function']}(arg{call['arg_index']})")
             direct_count += 1
 
         for call in obs["shop_calls"]:
+            s_caller = call.get("caller")
+            if s_caller and _is_overridden_weak_function(obs_idx, obs, s_caller):
+                continue
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
             offsets = _resolve_shop_offsets(obs, offset_table_name, call["function"], src)
@@ -11251,6 +27273,8 @@ def validate_compiled_references(
             if sym in _EXCLUDED_GLOBAL_ARRAYS:
                 continue
             caller = ref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             delta = int(ref.get("offset_delta", 0))
             if "local_key" in ref:
                 local_key = ref["local_key"]
@@ -11428,11 +27452,63 @@ def validate_compiled_references(
                     )
                     table_count += 1
 
+        for gref in obs.get("getter_call_refs", ()):
+            g_caller = gref.get("caller")
+            if g_caller and _is_overridden_weak_function(obs_idx, obs, g_caller):
+                continue
+            fn = gref["function"]
+            callee = gref["callee"]
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+                global_relocated_arrays_map=global_relocated_arrays_map,
+                retained_field_values=retained_field_values_v,
+                unit_symbol_field_values=unit_symbol_field_values_v,
+                global_symbol_field_values=global_symbol_field_values_v,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
+                global_defined_fns=global_defined_fns_v,
+                ambiguous_global_arrays=ambiguous_global_arrays,
+                ambiguous_global_functions=ambiguous_global_functions,
+            )
+            if resolved is None:
+                continue
+            g_src, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, src)
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        _require_active(
+                            base_v + offset,
+                            f"{src} via {callee} ({g_src})",
+                            f"{fn}({callee}() + offset {offset})",
+                        )
+                        shop_count += 1
+            else:
+                for eff_v in resolved_vals:
+                    # src/sio_main2.c:PutSioText explicitly treats negative msg as blank clear.
+                    if fn == "PutSioText" and eff_v < 0:
+                        continue
+                    _require_active(
+                        eff_v,
+                        f"{src} via {callee} ({g_src})",
+                        f"{fn}({callee}())",
+                    )
+                    direct_count += 1
+
         for fref in obs.get("field_table_refs", ()):
             sym = fref["symbol"]
             if sym in _EXCLUDED_GLOBAL_ARRAYS:
                 continue
             caller = fref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             delta = int(fref.get("offset_delta", 0))
             local_key = fref.get("local_key")
             local_arrays = obs.get("local_integer_arrays", {})
@@ -11573,12 +27649,12 @@ def validate_compiled_references(
                 table_count += 1
 
         for item in obs["retained_fields"]:
+            if _is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
             if _entry_owner_binding(item, "symbol") == "external":
                 item_base = _base_elf_symbol(str(item.get("symbol", "")))
                 if item_base in elf_sym_ambiguous:
                     raise CompiledInputError(f"{src}: {elf_sym_ambiguous[item_base]}")
-                if _is_overridden_weak_retained_field(obs_idx, item):
-                    continue
             if item.get("unresolved_mutation"):
                 raise CompiledInputError(
                     f"{src}: unresolved mutation of retained message field "
@@ -11650,6 +27726,30 @@ def validate_compiled_references(
             event_portrait_count += 1
 
         for ec in eff_event_continuations:
+            if ec.get("slot_c_consumer"):
+                sc_ops = ec.get("slot_c_ops")
+                sc_u = ec.get("slot_c_unit", obs_idx)
+                for _call_src, bound_val in resolve_slot_c_cb(sc_u, ec.get("slot_c_asmc")):
+                    eff_bound = _apply_slot_c_ops(
+                        bound_val,
+                        sc_ops,
+                        kind=ec["start_kind"],
+                        symbol=str(ec.get("symbol", "")),
+                    )
+                    if eff_bound == 0 and ec["start_kind"] in ("TEXTSHOW", "EvtTextShow2", "Text_BG", "TutEventExecType0", "TutEventExecType1"):
+                        continue
+                    if 0 <= eff_bound < target_count:
+                        cont_by_target.setdefault(eff_bound, []).append(
+                            EventContinuationModel(
+                                target_id=eff_bound,
+                                start_kind=ec["start_kind"],
+                                continuation_count=ec["continuation_count"],
+                                source_path=src,
+                                dialogue_skipped=bool(ec.get("dialogue_skipped", False)),
+                                text_mode=EventTextMode(ec.get("text_mode", int(EventTextMode.TALK))),
+                            )
+                        )
+                continue
             model = EventContinuationModel(
                 target_id=ec["target_id"],
                 start_kind=ec["start_kind"],
@@ -11659,6 +27759,21 @@ def validate_compiled_references(
                 text_mode=EventTextMode(ec.get("text_mode", int(EventTextMode.TALK))),
             )
             cont_by_target.setdefault(ec["target_id"], []).append(model)
+
+    slot_c_bindings = _resolve_slot_c_text_bindings(
+        observations,
+        cross_unit_event_results,
+        suppressed_cross_unit_helpers,
+        elf_program=elf_program,
+        overridden_weak_events=overridden_weak_events,
+    )
+    for call_src, val, ev_sym, ev_kind, _tmode in slot_c_bindings:
+        _require_active(
+            val,
+            call_src,
+            f"SetEventSlotC callback target for event {ev_sym} {ev_kind}",
+        )
+        event_msg_count += 1
 
     continuations = {
         tid: tuple(
@@ -11821,6 +27936,9 @@ def validate_compiled_references(
         unit_arrays = obs["integer_arrays"]
         local_arrays = obs.get("local_integer_arrays", {})
         for call in obs["direct_calls"]:
+            c_caller_tr = call.get("caller")
+            if c_caller_tr and _is_overridden_weak_function(obs_idx, obs, c_caller_tr):
+                continue
             if not (0 <= call["value"] < target_count):
                 continue
             fn = call["function"]
@@ -11851,6 +27969,9 @@ def validate_compiled_references(
         for ref in obs["array_call_refs"]:
             if ref.get("unresolved_expr"):
                 continue
+            caller = ref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             fn = ref["function"]
             arg_idx = ref.get("arg_index")
             is_uncond_special = bool(ref.get("unconditional_special_transform"))
@@ -11866,7 +27987,6 @@ def validate_compiled_references(
             if not (is_special or is_cond_special or is_tact or ref_dest_cap is not None):
                 continue
             sym = ref["symbol"]
-            caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
             base_casts = ref.get("base_casts", ())
@@ -11915,8 +28035,71 @@ def validate_compiled_references(
                             tact_transform_targets.add(eff)
                         if ref_dest_cap is not None:
                             _record_dest_buffer_limit(eff, ref_dest_cap, r_desc, r_excl)
+        for gref in obs.get("getter_call_refs", ()):
+            g_caller_tr = gref.get("caller")
+            if g_caller_tr and _is_overridden_weak_function(obs_idx, obs, g_caller_tr):
+                continue
+            fn = gref["function"]
+            arg_idx = gref.get("arg_index")
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+                global_relocated_arrays_map=global_relocated_arrays_map,
+                retained_field_values=retained_field_values_v,
+                unit_symbol_field_values=unit_symbol_field_values_v,
+                global_symbol_field_values=global_symbol_field_values_v,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
+                global_defined_fns=global_defined_fns_v,
+                ambiguous_global_arrays=ambiguous_global_arrays,
+                ambiguous_global_functions=ambiguous_global_functions,
+            )
+            if resolved is None:
+                continue
+            _, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, obs["selected_source"])
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        tid = base_v + offset
+                        if 0 <= tid < target_count:
+                            special_transform_targets.add(tid)
+                continue
+            g_uncond_special = bool(gref.get("unconditional_special_transform"))
+            g_special = (
+                g_uncond_special
+                or bool(gref.get("special_transform"))
+                or fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            )
+            g_cond_special = (not g_special) and (fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS)
+            g_tact = bool(gref.get("tact_transform"))
+            g_dest_cap = _resolve_entry_dest_buffer_limit(obs, gref)
+            if not (g_special or g_cond_special or g_tact or g_dest_cap is not None):
+                continue
+            g_caller = gref.get("caller")
+            g_desc = f"{obs_src}:{g_caller} ({fn})" if g_caller else f"{obs_src} ({fn})"
+            g_excl = gref.get("dest_buffer_excluded_locales", ())
+            for eff in resolved_vals:
+                if 0 <= eff < target_count:
+                    if g_special:
+                        special_transform_targets.add(eff)
+                    if g_uncond_special:
+                        unconditional_special_transform_targets.add(eff)
+                    if g_cond_special:
+                        conditional_special_transform_targets.add(eff)
+                    if g_tact:
+                        tact_transform_targets.add(eff)
+                    if g_dest_cap is not None:
+                        _record_dest_buffer_limit(eff, g_dest_cap, g_desc, g_excl)
         for item in obs["retained_fields"]:
-            if _is_overridden_weak_retained_field(obs_idx, item):
+            if _is_overridden_weak_retained_field(obs_idx, item, obs):
                 continue
             val = item["value"]
             if val < 0 or val >= target_count:
@@ -11936,13 +28119,18 @@ def validate_compiled_references(
                 val > 0
                 or (
                     val == 0
-                    and base_field == "mid"
-                    and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc")
+                    and (
+                        (base_field == "mid" and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc"))
+                        or (base_field == "descTextId" and item.get("struct") in ("ItemData", "ClassData"))
+                    )
                 )
             ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)
         for fref in obs.get("field_table_refs", ()):
             if fref.get("unresolved_expr"):
+                continue
+            f_caller_tr = fref.get("caller")
+            if f_caller_tr and _is_overridden_weak_function(obs_idx, obs, f_caller_tr):
                 continue
             sym = fref["symbol"]
             delta = int(fref.get("offset_delta", 0))
@@ -11992,8 +28180,10 @@ def validate_compiled_references(
                     val > 0
                     or (
                         val == 0
-                        and base_field == "mid"
-                        and f_struct in ("HelpBoxInfo", "HelpBoxProc")
+                        and (
+                            (base_field == "mid" and f_struct in ("HelpBoxInfo", "HelpBoxProc"))
+                            or (base_field == "descTextId" and f_struct in ("ItemData", "ClassData"))
+                        )
                     )
                 ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                     special_transform_targets.add(val)
@@ -12016,14 +28206,26 @@ def validate_compiled_references(
             # Event modes 3/4/5 (TUTORIAL_BOX / SOLO_BOX / BOX_TYPE5) invoke StartBoxDialogue
             # -> StringInsertSpecialPrefixByCtrl unconditionally (src/eventscr.c, src/helpbox.c).
             # Event mode 2 (CG) invokes StartCgText, which transforms only when DoesStringContainTact().
+            tid = ec.get("target_id")
+            if not isinstance(tid, int):
+                continue
             mode = ec.get("text_mode", 0)
-            if 0 <= ec["target_id"] < target_count:
+            if 0 <= tid < target_count:
                 if mode >= 3:
-                    special_transform_targets.add(ec["target_id"])
+                    special_transform_targets.add(tid)
                 elif mode == int(EventTextMode.CG):
-                    conditional_special_transform_targets.add(ec["target_id"])
+                    conditional_special_transform_targets.add(tid)
 
-    return continuations, {
+    for _call_src, val, _ev_sym, ev_kind, tmode in slot_c_bindings:
+        if ev_kind in ("NOTIFY", "BROWNBOXTEXT"):
+            continue
+        if 0 <= val < target_count:
+            if tmode >= 3:
+                special_transform_targets.add(val)
+            elif tmode == int(EventTextMode.CG):
+                conditional_special_transform_targets.add(val)
+
+    summary = {
         "observed_unit_count": len(observations),
         "direct_call_count": direct_count,
         "shop_call_count": shop_count,
@@ -12062,3 +28264,13 @@ def validate_compiled_references(
             if any(excl for excl in buckets)
         },
     }
+    if return_renderer_observations:
+        return continuations, summary, extract_renderer_observations(
+            observations,
+            target_count=target_count,
+            cross_unit_event_results=cross_unit_event_results,
+            suppressed_cross_unit_helpers=suppressed_cross_unit_helpers,
+            elf_program=elf_program,
+            overridden_weak_events=overridden_weak_events,
+        )
+    return continuations, summary

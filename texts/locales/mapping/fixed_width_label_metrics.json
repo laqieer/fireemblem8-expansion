@@ -6,15 +6,15 @@
   "font_inputs": {
     "ja": {
       "codepoints_path": "graphics/fonts/cjk/ja.system.codepoints.u32le",
-      "codepoints_sha256": "473bbd9bf18e70bd8c3bd732f83e6bbe35769dc2c7b846a2c7df0d6d2d35b9a3",
+      "codepoints_sha256": "2470b697793c9c2a83a961220d4a26614a8e62769326b50b2e7d675f6389371c",
       "widths_path": "graphics/fonts/cjk/ja.system.widths.u8",
-      "widths_sha256": "a928715e8634099cf61100411414e4ab6d016229054c78872f155b2a69ebc9c2"
+      "widths_sha256": "4bc5f77d5974b78e1b8feb10877bb94442bde82b2889dadd605955c964569a14"
     },
     "zh-Hans": {
       "codepoints_path": "graphics/fonts/cjk/zh-Hans.system.codepoints.u32le",
-      "codepoints_sha256": "132f7f7e6f947e9c21e808d5b1aae21f259c5c938397571bfd06ea963e04454c",
+      "codepoints_sha256": "95cceb704b9ab5834848f0a7f24e3602cae0d958e456304991e052f371ff81a6",
       "widths_path": "graphics/fonts/cjk/zh-Hans.system.widths.u8",
-      "widths_sha256": "379cead8e454b06562b0fcb2b14aca4f58e67d89ead32bd41594af27ad4167a9"
+      "widths_sha256": "bbec2b08435e21e9f4fd5cfb16ca4a88108360ba7900a5acef9fb96d64125da1"
     }
   },
   "kind": "fe8u-fixed-width-label-metrics",

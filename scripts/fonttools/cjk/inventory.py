@@ -12,6 +12,8 @@ from typing import Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 
 from scripts.localization.game_locales.parsers import parse_hash_indexed
 from scripts.localization.game_locales.width_contract import (
+    _direct_talk_target_ids,
+    _extract_source_tactician_grids,
     classify_targets,
     load_width_registry,
 )
@@ -202,168 +204,216 @@ def _scalar_sets(texts: Iterable[str], *, expansion: bool = False) -> Set[int]:
     return scalars
 
 
-def _description_target_ids(root: Path, target_count: int) -> Set[int]:
-    """Return all data-owned descriptions, which have both UI and talk users."""
-
-    ids: Set[int] = set()
-    pattern = re.compile(r"\.descTextId\s*=\s*(0x[0-9A-Fa-f]+|\d+)")
-    for relative in ("src/data_characters.c", "src/data_classes.c", "src/data_items.c"):
-        source = (root / relative).read_text(encoding="utf-8")
-        ids.update(
-            int(value, 0)
-            for value in pattern.findall(source)
-            if int(value, 0) < target_count
-        )
-    return ids
-
-
-def _tactician_grid_strings(root: Path, locale: str) -> Tuple[Tuple[str, str], ...]:
+def _tactician_grid_strings(
+    root: Path,
+    locale: str,
+    *,
+    compiled_tactician_grids: Mapping[str, Sequence[Sequence[str]]] | None = None,
+) -> Tuple[Tuple[str, str], ...]:
     """Static locale input grids are system-font UI, not catalog messages."""
 
-    source = (root / "src/sio_tactician.c").read_text(encoding="utf-8")
-    prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
-    pattern = re.compile(
-        rf"static const char ({prefix}[A-Za-z0-9_]+)\[\]\s*=\s*"
-        r"((?:\s*\"[^\"]*\")+)\s*;"
-    )
-    grids = []
-    for name, literals in pattern.findall(source):
-        grids.append((name, "".join(re.findall(r'"([^"]*)"', literals))))
+    if compiled_tactician_grids is not None and locale in compiled_tactician_grids:
+        grids = [
+            (str(name), str(text))
+            for name, text in compiled_tactician_grids[locale]
+        ]
+    else:
+        source = (root / "src/sio_tactician.c").read_text(encoding="utf-8")
+        prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
+        grids = _extract_source_tactician_grids(source, (prefix,))
     if len(grids) != 2 or any(len(text) != 75 for _, text in grids):
         raise CjkFontError(f"{locale}: static tactician grid contract drifted")
     return tuple(grids)
 
 
-def _direct_talk_target_ids(root: Path, target_count: int) -> Dict[int, str]:
-    """Discover non-event talk-font message paths with literal/table IDs."""
-
-    result: Dict[int, str] = {}
-
-    def add(value: int, reason: str) -> None:
-        if value < target_count:
-            result[value] = reason
-
-    arena = (root / "src/uiarena.c").read_text(encoding="utf-8")
-    for value in re.findall(r"\bStartArenaDialogue\s*\(\s*(0x[0-9A-Fa-f]+|\d+)", arena):
-        add(int(value, 0), "arena StartArenaDialogue talk-font consumer")
-
-    shop = (root / "src/bmshop.c").read_text(encoding="utf-8")
-    offsets = [
-        int(value, 0)
-        for value in re.findall(
-            r"\[SHOP_TYPE_[A-Z_]+\]\s*=\s*(0x[0-9A-Fa-f]+|\d+)",
-            shop,
-        )
-    ]
-    if not offsets:
-        raise CjkFontError("shop dialogue offset table is unavailable")
-    for value in re.findall(r"\bStartShopDialogue\s*\(\s*(0x[0-9A-Fa-f]+|\d+)", shop):
-        base = int(value, 0)
-        for offset in offsets:
-            add(base + offset, "shop dialogue base plus type-offset talk consumer")
-
-    for path in sorted((root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8")
-        for value in re.findall(
-            r"\bStartTalkMsg(?:Ext)?\s*\([^;{}]*?,\s*"
-            r"(0x[0-9A-Fa-f]+|\d+)\s*(?:,|\))",
-            source,
-        ):
-            add(int(value, 0), f"literal StartTalkMsg consumer in {path.name}")
-        for value in re.findall(
-            r"\bStartTalkExt\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
-            r"(0x[0-9A-Fa-f]+|\d+)\s*\)",
-            source,
-        ):
-            add(int(value, 0), f"literal StartTalkExt consumer in {path.name}")
-    return result
-
-
 def _runtime_catalog_usage(
-    root: Path, locale: str
+    root: Path,
+    locale: str,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
 ) -> Tuple[Dict[str, List[str]], List[Dict[str, object]], Dict[str, int]]:
     """Classify every emitted runtime string before deriving a font corpus.
 
-    The game catalog is the authoritative FE8U target resolver.  The width
-    registry supplies source-visible dialogue geometry; descriptions are
-    explicitly ``both`` because they are consumed by both menu/help UI and
-    talk/text presentations.  The remaining target strings have only
-    system-font consumers in the supported runtime path.  This is
-    intentionally an allow-nothing-by-default contract: each target gets one
-    of system, talk, or both and no target is silently omitted.
+    Width checking and glyph inventory require the compiler-selected native
+    observation context (never silently falling back to raw-source scanning)
+    and propagate dynamic substitution glyph sets ([Tact], [Item], [Char0..3])
+    into every consuming font style.
     """
 
+    if compile_context_path is None:
+        raise CjkFontError(
+            "compiler-selected observation context (--compile-context) is required; "
+            "run 'make -f cjk_fonts.mk cjk-fonts-prepare-observations' or pass "
+            "compile_context_path"
+        )
     root = root.resolve()
     from scripts.localization.game_catalog import build as catalog
+    from scripts.localization.game_catalog.compiled_inputs import (
+        RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,
+        load_valid_portrait_ids,
+        validate_compiled_references,
+    )
     from scripts.localization.game_catalog.control_streams import tokenize_payload
 
-    build = catalog.build_game_catalog(
-        enabled_locales=(locale,),
-        english_texts_path=root / catalog.DEFAULT_ENGLISH_TEXTS_PATH,
-        english_definitions_path=root / catalog.DEFAULT_ENGLISH_DEFINITIONS_PATH,
-        ja_indexed_path=root / catalog.DEFAULT_JA_INDEXED_PATH,
-        ja_raw_path=root / catalog.DEFAULT_JA_RAW_PATH,
-        zh_indexed_path=root / catalog.DEFAULT_ZH_INDEXED_PATH,
-        zh_raw_path=root / catalog.DEFAULT_ZH_RAW_PATH,
-        mapping_path=root / catalog.DEFAULT_MAPPING_PATH,
-        eu_mapping_path=root / catalog.DEFAULT_EU_MAPPING_PATH,
-        target_header_path=root / catalog.DEFAULT_TARGET_HEADER_PATH,
-        authored_paths={
+    compose_kwargs: Dict[str, object] = {
+        "enabled_locales": (locale,),
+        "english_texts_path": root / catalog.DEFAULT_ENGLISH_TEXTS_PATH,
+        "english_definitions_path": root / catalog.DEFAULT_ENGLISH_DEFINITIONS_PATH,
+        "ja_indexed_path": root / catalog.DEFAULT_JA_INDEXED_PATH,
+        "ja_raw_path": root / catalog.DEFAULT_JA_RAW_PATH,
+        "zh_indexed_path": root / catalog.DEFAULT_ZH_INDEXED_PATH,
+        "zh_raw_path": root / catalog.DEFAULT_ZH_RAW_PATH,
+        "mapping_path": root / catalog.DEFAULT_MAPPING_PATH,
+        "eu_mapping_path": root / catalog.DEFAULT_EU_MAPPING_PATH,
+        "target_header_path": root / catalog.DEFAULT_TARGET_HEADER_PATH,
+        "authored_paths": {
             name: root / path for name, path in catalog.DEFAULT_AUTHORED_PATHS.items()
         },
-        fixed_width_aliases_path=root / catalog.FIXED_WIDTH_ALIASES_PATH,
-        width_registry_path=root / catalog.DEFAULT_WIDTH_REGISTRY_PATH,
-        engine_root_path=root,
-        event_root_path=root / catalog.DEFAULT_EVENT_ROOT,
-        portrait_map_path=root / catalog.DEFAULT_PORTRAIT_MAP_PATH,
-        portrait_root_path=root,
-        font_root_path=root,
-    )
+        "engine_root_path": root,
+        "portrait_map_path": root / catalog.DEFAULT_PORTRAIT_MAP_PATH,
+        "portrait_root_path": root,
+    }
+    if catalog_overrides:
+        overrides_copy = dict(catalog_overrides)
+        if (
+            "authored_paths" in overrides_copy
+            and isinstance(overrides_copy["authored_paths"], Mapping)
+            and overrides_copy["authored_paths"]
+        ):
+            merged_authored = dict(compose_kwargs["authored_paths"])
+            merged_authored.update(overrides_copy["authored_paths"])
+            overrides_copy["authored_paths"] = merged_authored
+        compose_kwargs.update(overrides_copy)
+        compose_kwargs["enabled_locales"] = (locale,)
+    build = catalog.compose_game_catalog(**compose_kwargs)
     registry = load_width_registry(root / WIDTH_REGISTRY_PATH)
-    classifications, _ = classify_targets(
-        root, target_count=build.target_count, registry=registry
-    )
-    description_ids = _description_target_ids(root, build.target_count)
-    direct_talk_ids = _direct_talk_target_ids(root, build.target_count)
-    strings = {style: [] for style in STYLES}
-    records: List[Dict[str, object]] = []
-    counts = {"system": 0, "talk": 0, "both": 0}
-    for entry in build.locale_bundle(locale).entries:
+    bundle = next(item for item in build.locales if item.locale == locale)
+    for entry in bundle.entries:
         if entry.source_text is None or entry.encoded_bytes is None:
             raise CjkFontError(
                 f"{locale} 0x{entry.target_id:04X}: runtime catalog payload is absent"
             )
-        context, context_reason = classifications[entry.target_id]
-        has_talk_control = any(
-            token.kind == "control"
-            and token.control is not None
-            and 0x08 <= token.control <= 0x11
-            for token in tokenize_payload(
+
+    valid_portraits = load_valid_portrait_ids(root)
+    compiled_models, _, renderer_observations = validate_compiled_references(
+        compile_context_path,
+        target_count=build.target_count,
+        valid_portrait_ids=valid_portraits,
+        observations_dir=observations_dir,
+        exclude_logical_sources=(RESOURCE_ONLY_FONT_ATLAS_LOGICAL_SOURCE,),
+        return_renderer_observations=True,
+    )
+
+    fixed_label_ids = frozenset(
+        tid
+        for ids in renderer_observations["surface_targets"].values()
+        for tid in ids
+    )
+    description_target_ids = renderer_observations["description_targets"]
+    classifications, _ = classify_targets(
+        root,
+        target_count=build.target_count,
+        registry=registry,
+        compiled_models=compiled_models,
+        compiled_direct_system=renderer_observations["direct_system"],
+        compiled_direct_single_line_system=renderer_observations.get(
+            "direct_single_line_system"
+        ),
+        compiled_direct_ascii_constraints=renderer_observations.get(
+            "direct_ascii_constraints"
+        ),
+        compiled_direct_text_constraints=renderer_observations.get(
+            "direct_text_constraints"
+        ),
+        compiled_direct_talk=renderer_observations["direct_talk"],
+        compiled_direct_talk_single_line=renderer_observations.get(
+            "direct_talk_single_line"
+        ),
+        compiled_direct_talk_single_line_widths=renderer_observations.get(
+            "direct_talk_single_line_widths"
+        ),
+        compiled_direct_box=renderer_observations["direct_box"],
+        compiled_direct_box_max_rows=renderer_observations.get(
+            "direct_box_max_rows"
+        ),
+        compiled_direct_box_configs=renderer_observations.get(
+            "direct_box_configs"
+        ),
+        compiled_direct_helpbox=renderer_observations["direct_helpbox"],
+        compiled_direct_cg=renderer_observations["direct_cg"],
+        compiled_direct_cg_widths=renderer_observations["direct_cg_widths"],
+        compiled_direct_cg_auto_size=renderer_observations.get(
+            "direct_cg_auto_size"
+        ),
+        compiled_direct_cg_heights=renderer_observations.get(
+            "direct_cg_heights"
+        ),
+        compiled_direct_subtitle=renderer_observations["direct_subtitle"],
+        compiled_ending_targets=renderer_observations["ending_targets"],
+        compiled_ending_title_targets=renderer_observations.get(
+            "ending_title_targets"
+        ),
+        compiled_ending_body_targets=renderer_observations.get(
+            "ending_body_targets"
+        ),
+        compiled_helpbox_max_lines=renderer_observations["helpbox_max_lines"],
+        fixed_label_ids=fixed_label_ids,
+        description_target_ids=description_target_ids,
+        target_payloads=tuple(entry.encoded_bytes for entry in bundle.entries),
+    )
+    from scripts.localization.game_locales.width_contract import (
+        TextRenderer,
+        _split_cg_name_prefix,
+    )
+    strings = {style: [] for style in STYLES}
+    records: List[Dict[str, object]] = []
+    counts = {"system": 0, "talk": 0, "both": 0}
+    style_substitutions: Dict[str, Set[int]] = {style: set() for style in STYLES}
+    entry_by_id = {entry.target_id: entry for entry in bundle.entries}
+    for entry in bundle.entries:
+        requirements = classifications[entry.target_id]
+        styles = list(
+            style for style in STYLES if any(item.style == style for item in requirements)
+        )
+        cg_name_bytes = None
+        if any(item.renderer == TextRenderer.CG for item in requirements):
+            cg_name_bytes, _, _ = _split_cg_name_prefix(entry.encoded_bytes)
+            if cg_name_bytes is not None and "system" not in styles:
+                styles.insert(0, "system")
+        category = "both" if len(styles) == 2 else styles[0]
+        reason = "; ".join(sorted({
+            source for requirement in requirements for source in requirement.sources
+        }))
+        sub_ops = {
+            tok.scalar
+            for tok in tokenize_payload(
                 entry.encoded_bytes,
                 source_name=f"{locale} 0x{entry.target_id:04X}",
+                native_english=False,
             )
-        )
-        if entry.target_id in description_ids:
-            styles = STYLES
-            category = "both"
-            reason = "data description: UI/help and talk/text consumers"
-        elif (
-            context in (registry.talk_context, registry.subtitle_context)
-            or has_talk_control
-            or entry.target_id in direct_talk_ids
-        ):
-            styles = ("talk",)
-            category = "talk"
-            if entry.target_id in direct_talk_ids:
-                reason = direct_talk_ids[entry.target_id]
-            else:
-                reason = context_reason if not has_talk_control else "talk control stream"
-        else:
-            styles = ("system",)
-            category = "system"
-            reason = context_reason
+            if tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+        }
         for style in styles:
+            if style == "system" and cg_name_bytes is not None and not any(
+                item.style == "system" for item in requirements
+            ):
+                # Only the [SetName]...[NL] prefix draws in System font (src/cgtext.c:CgText_DrawNameBox).
+                cg_name_sub_ops = {
+                    tok.scalar
+                    for tok in tokenize_payload(
+                        cg_name_bytes,
+                        source_name=f"{locale} 0x{entry.target_id:04X} ([SetName])",
+                        native_english=False,
+                    )
+                    if tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+                }
+                style_substitutions["system"].update(cg_name_sub_ops)
+                strings["system"].append(cg_name_bytes.rstrip(b"\x00").decode("utf-8", errors="ignore"))
+                continue
             strings[style].append(entry.source_text)
+            style_substitutions[style].update(sub_ops)
         counts[category] += 1
         records.append(
             {
@@ -373,6 +423,36 @@ def _runtime_catalog_usage(
                 "styles": list(styles),
             }
         )
+
+    # Propagate dynamic substitution glyph sets into every font style that renders them.
+    char_ids = renderer_observations["surface_targets"].get(
+        "character_name_40", frozenset()
+    )
+    item_ids = renderer_observations["surface_targets"].get(
+        "item_name_56", frozenset()
+    )
+    tact_grids = _tactician_grid_strings(
+        root,
+        locale,
+        compiled_tactician_grids=renderer_observations.get("tactician_grids"),
+    )
+    for style in STYLES:
+        subs = style_substitutions[style]
+        if 0x20 in subs:
+            # Own-locale [Tact] glyphs must exist in this locale's font; cross-locale CJK
+            # glyphs absent from this locale's verified font face fall back to '?' at runtime.
+            for _name, text in tact_grids:
+                strings[style].append(text)
+        if 0x22 in subs:
+            for tid in sorted(item_ids):
+                ent = entry_by_id.get(tid)
+                if ent is not None and ent.source_text:
+                    strings[style].append(ent.source_text)
+        if subs & {0x12, 0x13, 0x14, 0x15}:
+            for tid in sorted(char_ids):
+                ent = entry_by_id.get(tid)
+                if ent is not None and ent.source_text:
+                    strings[style].append(ent.source_text)
 
     expansion, expansion_metadata = _load_expansion_strings(root, locale)
     for key, text in zip(
@@ -396,7 +476,7 @@ def _runtime_catalog_usage(
         )
         counts["system"] += 1
 
-    for name, text in _tactician_grid_strings(root, locale):
+    for name, text in tact_grids:
         strings["system"].append(text)
         records.append(
             {
@@ -413,7 +493,19 @@ def _runtime_catalog_usage(
     return strings, records, counts
 
 
-def collect_inventory(root: Path) -> Dict[str, object]:
+def collect_inventory(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, object]:
+    if compile_context_path is None:
+        raise CjkFontError(
+            "compiler-selected observation context (--compile-context) is required; "
+            "run 'make -f cjk_fonts.mk cjk-fonts-prepare-observations' or pass "
+            "compile_context_path"
+        )
     locale_records: Dict[str, object] = {}
     locale_glyphs: Dict[str, Dict[str, Tuple[int, ...]]] = {}
     runtime_usage: Dict[str, object] = {}
@@ -422,7 +514,13 @@ def collect_inventory(root: Path) -> Dict[str, object]:
     union_spacing: Set[int] = set()
 
     for locale in LOCALES:
-        style_strings, usage_records, usage_counts = _runtime_catalog_usage(root, locale)
+        style_strings, usage_records, usage_counts = _runtime_catalog_usage(
+            root,
+            locale,
+            compile_context_path=compile_context_path,
+            observations_dir=observations_dir,
+            catalog_overrides=catalog_overrides,
+        )
         _, locale_metadata = _locale_texts(root, locale)
         contribution_sets = {
             style: _scalar_sets(texts, expansion=True)
@@ -464,7 +562,11 @@ def collect_inventory(root: Path) -> Dict[str, object]:
             ],
             "runtime_usage": {
                 "record_count": len(usage_records),
-                "game_target_count": 3414,
+                "game_target_count": (
+                    len(usage_records)
+                    - locale_metadata["expansion"]["active_key_count"]
+                    - 2
+                ),
                 "expansion_key_count": locale_metadata["expansion"][
                     "active_key_count"
                 ],
@@ -677,8 +779,19 @@ def _febuilder_job(
     }
 
 
-def build_generated_files(root: Path) -> Dict[str, bytes]:
-    inventory = collect_inventory(root)
+def build_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    inventory = collect_inventory(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     locale_glyphs = inventory["locale_glyphs"]
     generated: Dict[str, bytes] = {}
 
@@ -794,8 +907,19 @@ def build_generated_files(root: Path) -> Dict[str, bytes]:
     return generated
 
 
-def write_generated_files(root: Path) -> Dict[str, bytes]:
-    generated = build_generated_files(root)
+def write_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    generated = build_generated_files(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     for relative_path, data in generated.items():
         path = root / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -803,8 +927,19 @@ def write_generated_files(root: Path) -> Dict[str, bytes]:
     return generated
 
 
-def check_generated_files(root: Path) -> Dict[str, bytes]:
-    generated = build_generated_files(root)
+def check_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    generated = build_generated_files(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     mismatches = []
     for relative_path, expected in generated.items():
         path = root / relative_path

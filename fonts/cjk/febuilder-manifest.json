@@ -3,7 +3,7 @@
     {
       "corpus": {
         "path": "corpora/ja.system.txt",
-        "sha256": "97d558bb64524ab5eed07a83b27857fbb56114875a33c87bbfa990bd7780bcd2"
+        "sha256": "ee18f297f6dba3a91206f7471d1dbd68b7c46502f153933920d040aa2f16bb5c"
       },
       "font": {
         "byteLength": 4533028,
@@ -39,7 +39,7 @@
     {
       "corpus": {
         "path": "corpora/ja.talk.txt",
-        "sha256": "115e3265aeeb9a812cffe4153cb636ff6ae1706867fef96ef94dc7f55eb716db"
+        "sha256": "a5dadd248809ebbb76b7d0e6e6f2cdd6ad991bf76ec2ed7d2cb82eedca5bd474"
       },
       "font": {
         "byteLength": 4533028,
@@ -75,7 +75,7 @@
     {
       "corpus": {
         "path": "corpora/zh-Hans.system.txt",
-        "sha256": "fc7770f158eca3e13c240f041d148909a37e517d05ee45760254315b1ce2c47a"
+        "sha256": "5f90828f81d0770319e5da893222a887c14e43f08f2ac58e5874fc59d806faec"
       },
       "font": {
         "byteLength": 8331336,
@@ -111,7 +111,7 @@
     {
       "corpus": {
         "path": "corpora/zh-Hans.talk.txt",
-        "sha256": "89410f80531bacfcce6b7e24fb294a318ab30902cb5ea55de40923948b024deb"
+        "sha256": "6b3edd15e210252c3564de1e5dfef80e93dcb30d6150c33d06ce6ccf3034fb8b"
       },
       "font": {
         "byteLength": 8331336,

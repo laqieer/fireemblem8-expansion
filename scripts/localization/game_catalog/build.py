@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -10,6 +11,9 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple
+
+from scripts.generated_data.diagnostics import GeneratedDataError
+from scripts.generated_data.schema import SchemaInputs
 
 if TYPE_CHECKING:
     from .compiled_fonts import SelectedFontMetrics
@@ -26,6 +30,7 @@ from scripts.localization.game_locales.mapping import (
 )
 from scripts.localization.game_locales.fixed_width_labels import (
     ALIASES_PATH as FIXED_WIDTH_ALIASES_PATH,
+    SURFACES as FIXED_WIDTH_SURFACES,
     FixedWidthLabelError,
     build_fixed_width_label_metrics,
     load_fixed_width_aliases,
@@ -82,10 +87,12 @@ from .english_source import (
     validate_english_source_header,
 )
 from .compiled_inputs import (
+    _helpbox_rows_for_item_attributes,
     load_valid_portrait_ids,
     validate_compiled_references,
 )
 from .model import (
+    ComposedGameCatalog,
     EnglishCatalogBundle,
     EntryPayloadMeta,
     GameCatalogBuild,
@@ -1435,7 +1442,204 @@ def _build_budget(
     }
 
 
-def build_game_catalog(
+def _resolve_description_target_ids(
+    repo_root: Path,
+    *,
+    target_count: int,
+    schema_inputs: SchemaInputs | None = None,
+    compiled_description_targets: frozenset[int] | None = None,
+) -> frozenset[int] | None:
+    """Return the complete union of inherited and replaced description IDs."""
+    if schema_inputs is None and compiled_description_targets is None:
+        return None
+    found: set[int] = set()
+    if compiled_description_targets is not None:
+        found.update(tid for tid in compiled_description_targets if 0 <= tid < target_count)
+    if schema_inputs is not None:
+        # Always include BOTH overridden and inherited tables so overriding one
+        # table (e.g. characters) never drops inherited classes/items descriptions.
+        table_to_c = {
+            "characters": "src/data_characters.c",
+            "classes": "src/data_classes.c",
+            "items": "src/data_items.c",
+        }
+        for table, default_c in table_to_c.items():
+            if table in schema_inputs.sources:
+                schema = schema_inputs.resolve(table)
+                source = Path(schema_inputs.source(schema))
+                if not source.is_absolute():
+                    source = repo_root / source
+                try:
+                    records = schema.load_records(str(source))
+                except GeneratedDataError as error:
+                    raise GameCatalogError(str(error)) from error
+                for record in records:
+                    for is_desc, value in (
+                        (True, record.desc_text_id),
+                        (False, getattr(record, "use_desc_text_id", 0)),
+                    ):
+                        if value or (table in ("items", "classes") and is_desc and value == 0):
+                            if value >= target_count:
+                                raise GameCatalogError(
+                                    f"{table}: selected description ID 0x{value:04X} "
+                                    "is outside the active set"
+                                )
+                            found.add(value)
+            elif compiled_description_targets is None:
+                c_path = repo_root / default_c
+                if c_path.is_file():
+                    source_text = c_path.read_text(encoding="utf-8")
+                    found.update(
+                        int(value, 0)
+                        for value in re.findall(
+                            r"\.(?:descTextId|useDescTextId)\s*=\s*(0x[0-9A-Fa-f]+|\d+)",
+                            source_text,
+                        )
+                        if int(value, 0) < target_count
+                    )
+    return frozenset(found)
+
+
+def _merge_schema_item_helpbox_max_lines(
+    repo_root: Path,
+    *,
+    target_count: int,
+    schema_inputs: SchemaInputs | None,
+    compiled_helpbox_max_lines: Mapping[int, int] | None,
+) -> Dict[int, int] | None:
+    """Merge schema-sourced item HelpBox description row limits with compiled observations."""
+    if schema_inputs is None or "items" not in schema_inputs.sources:
+        return (
+            dict(compiled_helpbox_max_lines)
+            if compiled_helpbox_max_lines is not None
+            else None
+        )
+    schema_items = schema_inputs.resolve("items")
+    item_src = Path(schema_inputs.source(schema_items))
+    if not item_src.is_absolute():
+        item_src = repo_root / item_src
+    try:
+        item_records = schema_items.load_records(str(item_src))
+    except GeneratedDataError as error:
+        raise GameCatalogError(str(error)) from error
+    hb_merged = dict(compiled_helpbox_max_lines or {})
+    for rec in item_records:
+        did = rec.desc_text_id
+        if not (0 <= did < target_count):
+            continue
+        raw_attrs = getattr(rec, "attributes", ())
+        if isinstance(raw_attrs, int) and not isinstance(raw_attrs, bool):
+            cap = _helpbox_rows_for_item_attributes(raw_attrs)
+        else:
+            aset = set(raw_attrs or ())
+            if "IA_LOCK_3" in aset:
+                cap = 3
+            elif "IA_WEAPON" in aset:
+                cap = 1
+            elif "IA_STAFF" in aset:
+                cap = 2
+            else:
+                cap = 3
+        prev = hb_merged.get(did)
+        hb_merged[did] = cap if prev is None else min(prev, cap)
+    return hb_merged
+
+
+def _canonical_json_sha256(obj: Any) -> str:
+    return _sha256_bytes(
+        json.dumps(
+            obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    )
+
+
+def validate_cjk_atlas_report_consistency(repo_root: Path) -> Dict[str, Any]:
+    """Verify JA/ZH System & Talk atlases agree across disk, manifest, and dependent metrics."""
+    root = Path(repo_root)
+    manifest_path = root / "graphics/fonts/cjk/manifest.json"
+    fixed_path = root / "texts/locales/mapping/fixed_width_label_metrics.json"
+    ending_path = root / "texts/locales/mapping/ending_layout_metrics.json"
+    final_path = root / "texts/locales/mapping/final_mapping_report.json"
+
+    for required_path in (manifest_path, fixed_path, ending_path, final_path):
+        if not required_path.is_file():
+            raise GameCatalogError(
+                f"{required_path}: missing required CJK atlas/mapping report"
+            )
+
+    manifest = _load_json(manifest_path)
+    assets = manifest.get("assets")
+    if not isinstance(assets, dict):
+        raise GameCatalogError(f"{manifest_path}: missing assets dictionary")
+
+    observed: Dict[str, Dict[str, str]] = {}
+    for locale in CJK_LOCALE_IDS:
+        for style in ("system", "talk"):
+            key = f"{locale}.{style}"
+            asset = assets.get(key)
+            if not isinstance(asset, dict):
+                raise GameCatalogError(f"{manifest_path}: missing atlas record {key}")
+            style_hashes: Dict[str, str] = {}
+            for part in ("codepoints", "widths", "bitmap"):
+                entry = asset.get(part)
+                if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                    raise GameCatalogError(f"{manifest_path}: {key}.{part} is invalid")
+                file_path = root / entry["path"]
+                if not file_path.is_file():
+                    raise GameCatalogError(f"{manifest_path}: missing atlas file {file_path}")
+                disk_sha = _sha256_bytes(file_path.read_bytes())
+                if disk_sha != entry.get("sha256"):
+                    raise GameCatalogError(
+                        f"{manifest_path}: {key}.{part} SHA-256 {entry.get('sha256')} "
+                        f"disagrees with on-disk {file_path} ({disk_sha})"
+                    )
+                style_hashes[part] = disk_sha
+            observed[key] = style_hashes
+
+    fixed_report = _load_json(fixed_path)
+    ending_report = _load_json(ending_path)
+    for report_path, report in ((fixed_path, fixed_report), (ending_path, ending_report)):
+        font_inputs = report.get("font_inputs")
+        if not isinstance(font_inputs, dict):
+            raise GameCatalogError(f"{report_path}: missing font_inputs")
+        for locale in CJK_LOCALE_IDS:
+            entry = font_inputs.get(locale)
+            if not isinstance(entry, dict):
+                raise GameCatalogError(f"{report_path}: missing {locale} font_inputs")
+            expected = observed[f"{locale}.system"]
+            if (
+                entry.get("codepoints_sha256") != expected["codepoints"]
+                or entry.get("widths_sha256") != expected["widths"]
+            ):
+                raise GameCatalogError(
+                    f"{report_path}: stale {locale}.system atlas identity "
+                    f"(expected codepoints={expected['codepoints'][:12]}, "
+                    f"widths={expected['widths'][:12]})"
+                )
+
+    final_report = _load_json(final_path)
+    inputs = final_report.get("inputs")
+    if not isinstance(inputs, dict):
+        raise GameCatalogError(f"{final_path}: missing inputs digest block")
+    fixed_sha = _canonical_json_sha256(fixed_report)
+    ending_sha = _canonical_json_sha256(ending_report)
+    if inputs.get("fixed_width_label_metrics_sha256") != fixed_sha:
+        raise GameCatalogError(
+            f"{final_path}: fixed_width_label_metrics_sha256 "
+            f"{inputs.get('fixed_width_label_metrics_sha256')!r} disagrees with "
+            f"{fixed_path} ({fixed_sha})"
+        )
+    if inputs.get("ending_layout_metrics_sha256") != ending_sha:
+        raise GameCatalogError(
+            f"{final_path}: ending_layout_metrics_sha256 "
+            f"{inputs.get('ending_layout_metrics_sha256')!r} disagrees with "
+            f"{ending_path} ({ending_sha})"
+        )
+
+    return observed
+
+
+def compose_game_catalog(
     *,
     english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
     english_definitions_path: Path = DEFAULT_ENGLISH_DEFINITIONS_PATH,
@@ -1449,22 +1653,15 @@ def build_game_catalog(
     eu_authored_paths: Optional[Mapping[str, Path]] = None,
     target_header_path: Path = DEFAULT_TARGET_HEADER_PATH,
     authored_paths: Optional[Mapping[str, Path]] = None,
-    fixed_width_aliases_path: Path = FIXED_WIDTH_ALIASES_PATH,
-    width_registry_path: Path = DEFAULT_WIDTH_REGISTRY_PATH,
     engine_root_path: Path | None = None,
-    event_root_path: Path = DEFAULT_EVENT_ROOT,
     portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
     portrait_root_path: Path = Path("."),
-    font_root_path: Path = Path("."),
-    font_metrics: SelectedFontMetrics | None = None,
-    compile_context_path: Path | None = None,
-    observations_dir: Path | None = None,
-    max_storage_bytes: int | None = None,
     enabled_locales: Sequence[str] = CJK_LOCALE_IDS,
     suffix_share: bool = True,
     ja_raw_expected_repository: str | None = PINNED_SOURCE_REPOSITORY,
     ja_raw_expected_revision: str | None = PINNED_SOURCE_REVISION,
-) -> GameCatalogBuild:
+) -> ComposedGameCatalog:
+    """Compose selected English and enabled locale bundles before font/width qualification."""
     repo_root = (
         Path(engine_root_path).resolve()
         if engine_root_path is not None else Path(__file__).resolve().parents[3]
@@ -1477,6 +1674,10 @@ def build_game_catalog(
         target_count=target_count,
     )
     validate_english_source_header(english_entries, target_header_path)
+    message_ids = {
+        entry.definition or f"MSG_{entry.target_id:03X}": entry.target_id
+        for entry in english_entries
+    }
     english_definitions = load_english_definitions(english_definitions_path)
     english_bundle = EnglishCatalogBundle(
         locale="en",
@@ -1561,99 +1762,462 @@ def build_game_catalog(
                     suffix_share=suffix_share,
                 )
             )
-    locale_bundles = tuple(locale_bundles_list)
-    width_validation = None
+    return ComposedGameCatalog(
+        target_count=target_count,
+        mapping=mapping,
+        english=english_bundle,
+        locales=tuple(locale_bundles_list),
+        message_ids=message_ids,
+        portrait_map=portrait_map,
+    )
+
+
+def build_game_catalog(
+    *,
+    english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
+    english_definitions_path: Path = DEFAULT_ENGLISH_DEFINITIONS_PATH,
+    ja_indexed_path: Path = DEFAULT_JA_INDEXED_PATH,
+    ja_raw_path: Path = DEFAULT_JA_RAW_PATH,
+    zh_indexed_path: Path = DEFAULT_ZH_INDEXED_PATH,
+    zh_raw_path: Path = DEFAULT_ZH_RAW_PATH,
+    mapping_path: Path = DEFAULT_MAPPING_PATH,
+    eu_mapping_path: Path = DEFAULT_EU_MAPPING_PATH,
+    eu_indexed_paths: Optional[Mapping[str, Path]] = None,
+    eu_authored_paths: Optional[Mapping[str, Path]] = None,
+    target_header_path: Path = DEFAULT_TARGET_HEADER_PATH,
+    authored_paths: Optional[Mapping[str, Path]] = None,
+    fixed_width_aliases_path: Path = FIXED_WIDTH_ALIASES_PATH,
+    width_registry_path: Path = DEFAULT_WIDTH_REGISTRY_PATH,
+    engine_root_path: Path | None = None,
+    event_root_path: Path = DEFAULT_EVENT_ROOT,
+    portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
+    portrait_root_path: Path = Path("."),
+    font_root_path: Path = Path("."),
+    font_metrics: SelectedFontMetrics | None = None,
+    schema_inputs: SchemaInputs | None = None,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    max_storage_bytes: int | None = None,
+    enabled_locales: Sequence[str] = CJK_LOCALE_IDS,
+    suffix_share: bool = True,
+    ja_raw_expected_repository: str | None = PINNED_SOURCE_REPOSITORY,
+    ja_raw_expected_revision: str | None = PINNED_SOURCE_REVISION,
+) -> GameCatalogBuild:
+    repo_root = (
+        Path(engine_root_path).resolve()
+        if engine_root_path is not None else Path(__file__).resolve().parents[3]
+    )
+    composition = compose_game_catalog(
+        english_texts_path=english_texts_path,
+        english_definitions_path=english_definitions_path,
+        ja_indexed_path=ja_indexed_path,
+        ja_raw_path=ja_raw_path,
+        zh_indexed_path=zh_indexed_path,
+        zh_raw_path=zh_raw_path,
+        mapping_path=mapping_path,
+        eu_mapping_path=eu_mapping_path,
+        eu_indexed_paths=eu_indexed_paths,
+        eu_authored_paths=eu_authored_paths,
+        target_header_path=target_header_path,
+        authored_paths=authored_paths,
+        engine_root_path=repo_root,
+        portrait_map_path=portrait_map_path,
+        portrait_root_path=portrait_root_path,
+        enabled_locales=enabled_locales,
+        suffix_share=suffix_share,
+        ja_raw_expected_repository=ja_raw_expected_repository,
+        ja_raw_expected_revision=ja_raw_expected_revision,
+    )
+    if schema_inputs is not None:
+        if (
+            schema_inputs.message_header is not None
+            and Path(schema_inputs.message_header).resolve()
+            != Path(target_header_path).resolve()
+        ):
+            raise GameCatalogError("selected name context uses a different message header")
+        schema_inputs = copy.copy(schema_inputs)
+        schema_inputs.message_header = str(target_header_path)
+
+    target_count = composition.target_count
+    mapping = composition.mapping
+    english_bundle = composition.english
+    english_entries = english_bundle.entries
+    locale_bundles = composition.locales
+    enabled_locales = tuple(bundle.locale for bundle in locale_bundles)
+    portrait_map = composition.portrait_map
+    mapping_source_counts = _mapping_source_counts(mapping)
+
+    compiled_models = None
+    reference_validation = None
+    renderer_observations: Dict[str, Any] | None = None
+    if compile_context_path is not None:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+        compiled_models, reference_validation, renderer_observations = (
+            validate_compiled_references(
+                compile_context_path,
+                target_count=target_count,
+                valid_portrait_ids=valid_portrait_ids,
+                observations_dir=observations_dir,
+                return_renderer_observations=True,
+            )
+        )
+
+    alias_path = Path(fixed_width_aliases_path)
+    if not alias_path.is_absolute():
+        alias_path = repo_root / alias_path
+    english_by_id = {entry.target_id: entry.encoded_bytes for entry in english_entries}
+    label_payloads: Dict[str, Mapping[int, bytes]] = {
+        "en": english_by_id,
+        **{
+            bundle.locale: {
+                entry.target_id: entry.encoded_bytes
+                for entry in bundle.entries
+                if entry.encoded_bytes is not None
+            }
+            for bundle in locale_bundles
+        },
+    }
+    standalone_surface_targets = (
+        {surface: frozenset() for surface in FIXED_WIDTH_SURFACES}
+        if renderer_observations is None and schema_inputs is None and target_count != 3414
+        else None
+    )
+    try:
+        fixed_width_metrics = build_fixed_width_label_metrics(
+            repo_root,
+            localized_payloads=label_payloads,
+            aliases_path=alias_path,
+            fallback_payloads=english_by_id,
+            schema_inputs=schema_inputs,
+            compiled_surface_targets=(
+                renderer_observations["surface_targets"]
+                if renderer_observations is not None
+                else standalone_surface_targets
+            ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
+            ),
+            font_metrics=font_metrics,
+            native_english=False,
+        )
+        all_aliases = load_fixed_width_aliases(alias_path)
+    except (FixedWidthLabelError, ControlStreamError) as error:
+        raise GameCatalogError(str(error)) from error
+
+    surface_target_ids = {
+        surface: frozenset(
+            int(target, 16)
+            for target in contract["target_ids"]
+            if int(target, 16) < target_count
+        )
+        for surface, contract in fixed_width_metrics["source_contract"].items()
+    }
+    fixed_label_ids = frozenset().union(*surface_target_ids.values())
+    description_label_ids = _resolve_description_target_ids(
+        repo_root,
+        target_count=target_count,
+        schema_inputs=schema_inputs,
+        compiled_description_targets=(
+            renderer_observations["description_targets"]
+            if renderer_observations is not None
+            else None
+        ),
+    )
+    display_aliases: Mapping[str, Mapping[str, Mapping[int, str]]] = {
+        locale: (
+            {
+                surface: {
+                    tid: text
+                    for tid, text in all_aliases[locale][surface].items()
+                    if tid in surface_target_ids.get(surface, ())
+                }
+                for surface in all_aliases[locale]
+            }
+            if locale in CJK_LOCALE_IDS
+            else {}
+        )
+        for locale in enabled_locales
+    }
+
     unwrapped_locale_entries = {
         bundle.locale: bundle.entries for bundle in locale_bundles
     }
-    if target_count == 3414:
-        registry_path = Path(width_registry_path)
-        if not registry_path.is_absolute():
-            registry_path = repo_root / registry_path
-        try:
-            width_registry = load_width_registry(registry_path)
-            rewritten_bundles = []
-            width_validation = {}
-            for bundle in locale_bundles:
-                if bundle.locale not in CJK_LOCALE_IDS:
-                    rewritten_bundles.append(bundle)
-                    continue
-                payloads, validation = apply_width_contract(
-                    repo_root=repo_root,
-                    locale=bundle.locale,
-                    target_payloads=tuple(
-                        entry.encoded_bytes for entry in bundle.entries
-                    ),
-                    registry=width_registry,
-                    font_metrics=font_metrics,
-                )
-                entries = tuple(
-                    replace(entry, encoded_bytes=payload)
-                    for entry, payload in zip(bundle.entries, payloads)
-                )
-                rewritten_bundles.append(
-                    LocaleCatalogBundle(
-                        locale=bundle.locale,
-                        entries=entries,
-                        catalog=build_catalog(
-                            payloads, suffix_share=suffix_share, bit_framed=True
-                        ),
-                    )
-                )
-                width_validation[bundle.locale] = validation
-            locale_bundles = tuple(rewritten_bundles)
-        except TextWidthContractError as error:
-            raise GameCatalogError(str(error)) from error
-    display_aliases: Mapping[str, Mapping[str, Mapping[int, str]]] = {}
-    fixed_width_metrics = None
-    if target_count == 3414:
-        alias_path = Path(fixed_width_aliases_path)
-        if not alias_path.is_absolute():
-            alias_path = repo_root / alias_path
-        cjk_locale_bundles = tuple(
-            bundle for bundle in locale_bundles
-            if bundle.locale in CJK_LOCALE_IDS
+    registry_path = Path(width_registry_path)
+    if not registry_path.is_absolute():
+        registry_path = repo_root / registry_path
+    try:
+        width_registry = load_width_registry(registry_path)
+        compiled_direct_system = (
+            renderer_observations["direct_system"]
+            if renderer_observations is not None
+            else None
         )
-        try:
-            fixed_width_metrics = build_fixed_width_label_metrics(
-                repo_root,
-                localized_payloads={
-                    bundle.locale: {
-                        entry.target_id: entry.source_text
-                        for entry in bundle.entries
-                        if entry.source_text is not None
-                    }
-                    for bundle in cjk_locale_bundles
-                },
-                aliases_path=alias_path,
+        compiled_direct_system_widths = (
+            renderer_observations.get("direct_system_widths")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_system_strlen_ids = (
+            renderer_observations.get("direct_system_strlen_ids")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_ascii_constraints = (
+            renderer_observations.get("direct_ascii_constraints")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_text_constraints = (
+            renderer_observations.get("direct_text_constraints")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_talk = (
+            renderer_observations["direct_talk"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_talk_single_line = (
+            renderer_observations.get("direct_talk_single_line")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_talk_single_line_widths = (
+            renderer_observations.get("direct_talk_single_line_widths")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box = (
+            renderer_observations["direct_box"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box_max_rows = (
+            renderer_observations.get("direct_box_max_rows")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box_configs = (
+            renderer_observations.get("direct_box_configs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box_profiles = (
+            renderer_observations.get("direct_box_profiles")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_helpbox = (
+            renderer_observations["direct_helpbox"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg = (
+            renderer_observations["direct_cg"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_widths = (
+            renderer_observations["direct_cg_widths"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_auto_size = (
+            renderer_observations.get("direct_cg_auto_size")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_auto_right_anchors = (
+            renderer_observations.get("direct_cg_auto_right_anchors")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_heights = (
+            renderer_observations.get("direct_cg_heights")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_subtitle = (
+            renderer_observations["direct_subtitle"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_ending_targets = (
+            renderer_observations["ending_targets"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_ending_title_targets = (
+            renderer_observations.get("ending_title_targets")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_ending_body_targets = (
+            renderer_observations.get("ending_body_targets")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_single_line_system = (
+            renderer_observations.get("direct_single_line_system")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_system_max_lines = (
+            renderer_observations.get("direct_system_max_lines")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_choice_pairs = (
+            renderer_observations.get("choice_entry_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_cg_choice_pairs = (
+            renderer_observations.get("cg_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_box_choice_pairs = (
+            renderer_observations.get("box_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_helpbox_max_lines = _merge_schema_item_helpbox_max_lines(
+            repo_root,
+            target_count=target_count,
+            schema_inputs=schema_inputs,
+            compiled_helpbox_max_lines=(
+                renderer_observations["helpbox_max_lines"]
+                if renderer_observations is not None
+                else None
+            ),
+        )
+        compiled_tactician_grids = (
+            renderer_observations.get("tactician_grids")
+            if renderer_observations is not None
+            else None
+        )
+        width_char_targets = surface_target_ids.get("character_name_40", ())
+        width_item_targets = surface_target_ids.get("item_name_56", ())
+        all_active_locales = ("en", *enabled_locales)
+        _, english_width_validation = apply_width_contract(
+            repo_root=repo_root,
+            locale="en",
+            target_payloads=tuple(entry.encoded_bytes for entry in english_entries),
+            registry=width_registry,
+            event_root=event_root_path,
+            compiled_models=compiled_models,
+            compiled_direct_system=compiled_direct_system,
+            compiled_direct_system_widths=compiled_direct_system_widths,
+            compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+            compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
+            compiled_direct_text_constraints=compiled_direct_text_constraints,
+            compiled_direct_system_max_lines=compiled_direct_system_max_lines,
+            compiled_direct_single_line_system=compiled_direct_single_line_system,
+            compiled_direct_talk=compiled_direct_talk,
+            compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+            compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
+            compiled_choice_pairs=compiled_choice_pairs,
+            compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+            compiled_box_choice_pairs=compiled_box_choice_pairs,
+            compiled_direct_box=compiled_direct_box,
+            compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+            compiled_direct_box_configs=compiled_direct_box_configs,
+            compiled_direct_box_profiles=compiled_direct_box_profiles,
+            compiled_direct_helpbox=compiled_direct_helpbox,
+            compiled_direct_cg=compiled_direct_cg,
+            compiled_direct_cg_widths=compiled_direct_cg_widths,
+            compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+            compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
+            compiled_direct_cg_heights=compiled_direct_cg_heights,
+            compiled_direct_subtitle=compiled_direct_subtitle,
+            compiled_ending_targets=compiled_ending_targets,
+            compiled_ending_title_targets=compiled_ending_title_targets,
+            compiled_ending_body_targets=compiled_ending_body_targets,
+            compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+            compiled_tactician_grids=compiled_tactician_grids,
+            fixed_label_ids=fixed_label_ids,
+            description_target_ids=description_label_ids,
+            character_name_targets=width_char_targets,
+            item_name_targets=width_item_targets,
+            font_metrics=font_metrics,
+            rewrite=False,
+            native_english=False,
+            enabled_locales=all_active_locales,
+        )
+        width_validation: Dict[str, Any] = {"en": english_width_validation}
+        rewritten_bundles = []
+        for bundle in locale_bundles:
+            payloads, validation = apply_width_contract(
+                repo_root=repo_root,
+                locale=bundle.locale,
+                target_payloads=tuple(entry.encoded_bytes for entry in bundle.entries),
+                registry=width_registry,
+                fallback_payloads=tuple(entry.encoded_bytes for entry in english_entries),
+                event_root=event_root_path,
+                compiled_models=compiled_models,
+                compiled_direct_system=compiled_direct_system,
+                compiled_direct_system_widths=compiled_direct_system_widths,
+                compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+                compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
+                compiled_direct_text_constraints=compiled_direct_text_constraints,
+                compiled_direct_system_max_lines=compiled_direct_system_max_lines,
+                compiled_direct_single_line_system=compiled_direct_single_line_system,
+                compiled_direct_talk=compiled_direct_talk,
+                compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+                compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
+                compiled_choice_pairs=compiled_choice_pairs,
+                compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+                compiled_box_choice_pairs=compiled_box_choice_pairs,
+                compiled_direct_box=compiled_direct_box,
+                compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+                compiled_direct_box_configs=compiled_direct_box_configs,
+                compiled_direct_box_profiles=compiled_direct_box_profiles,
+                compiled_direct_helpbox=compiled_direct_helpbox,
+                compiled_direct_cg=compiled_direct_cg,
+                compiled_direct_cg_widths=compiled_direct_cg_widths,
+                compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+                compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
+                compiled_direct_cg_heights=compiled_direct_cg_heights,
+                compiled_direct_subtitle=compiled_direct_subtitle,
+                compiled_ending_targets=compiled_ending_targets,
+                compiled_ending_title_targets=compiled_ending_title_targets,
+                compiled_ending_body_targets=compiled_ending_body_targets,
+                compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+                compiled_tactician_grids=compiled_tactician_grids,
+                fixed_label_ids=fixed_label_ids,
+                description_target_ids=description_label_ids,
+                character_name_targets=width_char_targets,
+                item_name_targets=width_item_targets,
                 font_metrics=font_metrics,
+                native_english=False,
+                enabled_locales=all_active_locales,
             )
-            all_aliases = load_fixed_width_aliases(alias_path)
-        except FixedWidthLabelError as error:
-            raise GameCatalogError(str(error)) from error
-        display_aliases = {
-            locale: (
-                all_aliases[locale]
-                if locale in CJK_LOCALE_IDS
-                else {}
+            entries = tuple(
+                replace(entry, encoded_bytes=payload)
+                for entry, payload in zip(bundle.entries, payloads)
             )
-            for locale in enabled_locales
-        }
+            rewritten_bundles.append(
+                LocaleCatalogBundle(
+                    locale=bundle.locale,
+                    entries=entries,
+                    catalog=build_catalog(
+                        payloads, suffix_share=suffix_share, bit_framed=True
+                    ),
+                )
+            )
+            width_validation[bundle.locale] = validation
+        locale_bundles = tuple(rewritten_bundles)
+    except TextWidthContractError as error:
+        raise GameCatalogError(str(error)) from error
+
     locale_reports = {
         bundle.locale: _locale_report(bundle, suffix_share=suffix_share)
         for bundle in locale_bundles
     }
     english_report = _english_report(english_bundle, suffix_share=suffix_share)
-    compiled_models = None
-    reference_validation = None
-    if compile_context_path is not None:
-        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
-        compiled_models, reference_validation = validate_compiled_references(
-            compile_context_path,
-            target_count=target_count,
-            valid_portrait_ids=valid_portrait_ids,
-            observations_dir=observations_dir,
-        )
     observed_char_names = (
         frozenset(reference_validation.get("character_name_targets", ()))
         if reference_validation is not None
@@ -1674,6 +2238,7 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    # Re-invoke #374's reusable final-payload storage validator AFTER wrapping/transforms.
     observed_unconditional_special_targets = (
         frozenset(reference_validation.get("unconditional_special_transform_targets", ()))
         if reference_validation is not None
@@ -1824,11 +2389,16 @@ def admit_english_catalog(
     english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
     english_definitions_path: Path = DEFAULT_ENGLISH_DEFINITIONS_PATH,
     target_header_path: Path = DEFAULT_TARGET_HEADER_PATH,
+    fixed_width_aliases_path: Path = FIXED_WIDTH_ALIASES_PATH,
+    width_registry_path: Path = DEFAULT_WIDTH_REGISTRY_PATH,
+    engine_root_path: Path | None = None,
     compile_context_path: Path | None = None,
     observations_dir: Path | None = None,
     event_root_path: Path = DEFAULT_EVENT_ROOT,
     portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
     portrait_root_path: Path = Path("."),
+    font_metrics: SelectedFontMetrics | None = None,
+    schema_inputs: SchemaInputs | None = None,
     max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
     item_name_targets: Sequence[int] | None = None,
     item_article_kinds: Mapping[Any, str] | None = None,
@@ -1839,7 +2409,11 @@ def admit_english_catalog(
     tact_transform_targets: Sequence[int] | None = None,
     dest_buffer_limits: Mapping[Any, Any] | None = None,
 ) -> Dict[str, Any]:
-    """Run EN/qps-only source, allocation, control, storage, and reference admission."""
+    """Run EN/qps-only source, allocation, control, storage, reference, and renderer admission."""
+    repo_root = (
+        Path(engine_root_path).resolve()
+        if engine_root_path is not None else Path(__file__).resolve().parents[3]
+    )
     target_count = len(load_fe8u_target_ids(target_header_path))
     english_entries = load_native_english_source_entries(
         english_texts_path,
@@ -1847,6 +2421,15 @@ def admit_english_catalog(
         target_count=target_count,
     )
     validate_english_source_header(english_entries, target_header_path)
+    if schema_inputs is not None:
+        if (
+            schema_inputs.message_header is not None
+            and Path(schema_inputs.message_header).resolve()
+            != Path(target_header_path).resolve()
+        ):
+            raise GameCatalogError("selected name context uses a different message header")
+        schema_inputs = copy.copy(schema_inputs)
+        schema_inputs.message_header = str(target_header_path)
     try:
         valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
     except Exception as error:
@@ -1859,12 +2442,16 @@ def admit_english_catalog(
 
     compiled_models = None
     reference_validation = None
+    renderer_observations: Dict[str, Any] | None = None
     if compile_context_path is not None:
-        compiled_models, reference_validation = validate_compiled_references(
-            compile_context_path,
-            target_count=target_count,
-            valid_portrait_ids=valid_portrait_ids,
-            observations_dir=observations_dir,
+        compiled_models, reference_validation, renderer_observations = (
+            validate_compiled_references(
+                compile_context_path,
+                target_count=target_count,
+                valid_portrait_ids=valid_portrait_ids,
+                observations_dir=observations_dir,
+                return_renderer_observations=True,
+            )
         )
 
     effective_item_names = frozenset(
@@ -2029,8 +2616,237 @@ def admit_english_catalog(
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
 
+    alias_path = Path(fixed_width_aliases_path)
+    if not alias_path.is_absolute():
+        alias_path = repo_root / alias_path
+    english_by_id = {entry.target_id: entry.encoded_bytes for entry in english_entries}
+    standalone_surface_targets = (
+        {surface: frozenset() for surface in FIXED_WIDTH_SURFACES}
+        if renderer_observations is None and schema_inputs is None and target_count != 3414
+        else None
+    )
+    try:
+        fixed_width_metrics = build_fixed_width_label_metrics(
+            repo_root,
+            localized_payloads={"en": english_by_id},
+            aliases_path=alias_path,
+            fallback_payloads=english_by_id,
+            schema_inputs=schema_inputs,
+            compiled_surface_targets=(
+                renderer_observations["surface_targets"]
+                if renderer_observations is not None
+                else standalone_surface_targets
+            ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
+            ),
+            font_metrics=font_metrics,
+            native_english=True,
+        )
+    except (FixedWidthLabelError, ControlStreamError) as error:
+        raise GameCatalogError(str(error)) from error
+
+    fixed_label_ids = frozenset(
+        int(target, 16)
+        for contract in fixed_width_metrics["source_contract"].values()
+        for target in contract["target_ids"]
+        if int(target, 16) < target_count
+    )
+    description_label_ids = _resolve_description_target_ids(
+        repo_root,
+        target_count=target_count,
+        schema_inputs=schema_inputs,
+        compiled_description_targets=(
+            renderer_observations["description_targets"]
+            if renderer_observations is not None
+            else None
+        ),
+    )
+    registry_path = Path(width_registry_path)
+    if not registry_path.is_absolute():
+        registry_path = repo_root / registry_path
+    try:
+        width_registry = load_width_registry(registry_path)
+        en_surface_targets = {
+            surface: tuple(
+                int(target, 16)
+                for target in contract["target_ids"]
+                if int(target, 16) < target_count
+            )
+            for surface, contract in fixed_width_metrics["source_contract"].items()
+        }
+        _, english_width_validation = apply_width_contract(
+            repo_root=repo_root,
+            locale="en",
+            target_payloads=tuple(entry.raw_native_bytes for entry in english_entries),
+            registry=width_registry,
+            event_root=event_root_path,
+            compiled_models=compiled_models,
+            compiled_direct_system=(
+                renderer_observations["direct_system"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_system_widths=(
+                renderer_observations.get("direct_system_widths")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_system_strlen_ids=(
+                renderer_observations.get("direct_system_strlen_ids")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_ascii_constraints=(
+                renderer_observations.get("direct_ascii_constraints")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_text_constraints=(
+                renderer_observations.get("direct_text_constraints")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_system_max_lines=(
+                renderer_observations.get("direct_system_max_lines")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_single_line_system=(
+                renderer_observations.get("direct_single_line_system")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_talk=(
+                renderer_observations["direct_talk"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_talk_single_line=(
+                renderer_observations.get("direct_talk_single_line")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_talk_single_line_widths=(
+                renderer_observations.get("direct_talk_single_line_widths")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_choice_pairs=(
+                renderer_observations.get("choice_entry_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_cg_choice_pairs=(
+                renderer_observations.get("cg_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_box_choice_pairs=(
+                renderer_observations.get("box_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box=(
+                renderer_observations["direct_box"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_max_rows=(
+                renderer_observations.get("direct_box_max_rows")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_configs=(
+                renderer_observations.get("direct_box_configs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_profiles=(
+                renderer_observations.get("direct_box_profiles")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_helpbox=(
+                renderer_observations["direct_helpbox"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg=(
+                renderer_observations["direct_cg"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_widths=(
+                renderer_observations["direct_cg_widths"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_auto_size=(
+                renderer_observations.get("direct_cg_auto_size")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_auto_right_anchors=(
+                renderer_observations.get("direct_cg_auto_right_anchors")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_heights=(
+                renderer_observations.get("direct_cg_heights")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_subtitle=(
+                renderer_observations["direct_subtitle"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_targets=(
+                renderer_observations["ending_targets"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_title_targets=(
+                renderer_observations.get("ending_title_targets")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_body_targets=(
+                renderer_observations.get("ending_body_targets")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_helpbox_max_lines=_merge_schema_item_helpbox_max_lines(
+                repo_root,
+                target_count=target_count,
+                schema_inputs=schema_inputs,
+                compiled_helpbox_max_lines=(
+                    renderer_observations["helpbox_max_lines"]
+                    if renderer_observations is not None
+                    else None
+                ),
+            ),
+            compiled_tactician_grids=(
+                renderer_observations.get("tactician_grids")
+                if renderer_observations is not None
+                else None
+            ),
+            fixed_label_ids=fixed_label_ids,
+            description_target_ids=description_label_ids,
+            character_name_targets=en_surface_targets.get("character_name_40", ()),
+            item_name_targets=en_surface_targets.get("item_name_56", ()),
+            font_metrics=font_metrics,
+            rewrite=False,
+            native_english=True,
+        )
+    except TextWidthContractError as error:
+        raise GameCatalogError(str(error)) from error
+
     report: Dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "fe8u-english-text-admission",
         "target_count": target_count,
         "storage": {
@@ -2042,6 +2858,8 @@ def admit_english_catalog(
             "face_operand_count": total_face_operands,
             **continuation_validation,
         },
+        "fixed_width_labels": fixed_width_metrics,
+        "width_validation": {"en": english_width_validation},
     }
     if reference_validation is not None:
         report["reference_admission"] = reference_validation

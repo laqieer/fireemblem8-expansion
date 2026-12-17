@@ -34,8 +34,63 @@ def _root(value: str) -> Path:
     return Path(value).resolve()
 
 
+def _inventory_selected_kwargs(
+    args: argparse.Namespace, *, require_compile_context: bool = False
+) -> dict:
+    compile_context = getattr(args, "compile_context", None)
+    if require_compile_context and compile_context is None:
+        raise CjkFontError(
+            "--compile-context is required for compiler-selected CJK inventory "
+            "operations (run 'make -f cjk_fonts.mk cjk-fonts-prepare-observations' "
+            "or pass --compile-context <selected-text-inputs.json>)"
+        )
+    overrides: dict[str, object] = {}
+    if getattr(args, "english_texts", None) is not None:
+        overrides["english_texts_path"] = args.english_texts
+    if getattr(args, "english_definitions", None) is not None:
+        overrides["english_definitions_path"] = args.english_definitions
+    if getattr(args, "target_header", None) is not None:
+        overrides["target_header_path"] = args.target_header
+    if getattr(args, "mapping", None) is not None:
+        overrides["mapping_path"] = args.mapping
+    authored_pairs = getattr(args, "authored", None) or ()
+    if authored_pairs:
+        authored_map: dict[str, Path] = {}
+        for item in authored_pairs:
+            if "=" not in item:
+                raise CjkFontError(f"--authored expects LOCALE=PATH, got {item!r}")
+            loc, path_s = item.split("=", 1)
+            authored_map[loc] = Path(path_s)
+        overrides["authored_paths"] = authored_map
+    return {
+        "compile_context_path": compile_context,
+        "observations_dir": getattr(args, "observations_dir", None),
+        "catalog_overrides": overrides or None,
+    }
+
+
+def _add_selected_input_args(
+    subparser: argparse.ArgumentParser, *, require_compile_context: bool = False
+) -> None:
+    subparser.add_argument(
+        "--compile-context",
+        type=Path,
+        default=None,
+        required=require_compile_context,
+        help="path to compiler-selected selected-text-inputs.json observation context",
+    )
+    subparser.add_argument("--observations-dir", type=Path, default=None)
+    subparser.add_argument("--english-texts", type=Path, default=None)
+    subparser.add_argument("--english-definitions", type=Path, default=None)
+    subparser.add_argument("--target-header", type=Path, default=None)
+    subparser.add_argument("--mapping", type=Path, default=None)
+    subparser.add_argument("--authored", action="append", default=None)
+
+
 def _generate_inventory(args: argparse.Namespace) -> int:
-    generated = write_generated_files(args.root)
+    generated = write_generated_files(
+        args.root, **_inventory_selected_kwargs(args, require_compile_context=True)
+    )
     inventory = generated["fonts/cjk/inventory.json"]
     print(
         f"generated deterministic CJK inventory: {len(generated)} files, "
@@ -118,8 +173,19 @@ def _split_runtime_corpora(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    inventory = check_generated_files(args.root)
+    inventory = check_generated_files(
+        args.root, **_inventory_selected_kwargs(args, require_compile_context=True)
+    )
     assets = check_compact_assets(args.root)
+    from scripts.localization.game_catalog.build import (
+        GameCatalogError,
+        validate_cjk_atlas_report_consistency,
+    )
+
+    try:
+        validate_cjk_atlas_report_consistency(args.root)
+    except GameCatalogError as error:
+        raise CjkFontError(str(error)) from error
     inventory_document = json.loads(
         inventory["fonts/cjk/inventory.json"].decode("utf-8")
     )
@@ -152,8 +218,16 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _repack_index(args: argparse.Namespace) -> int:
+    selected = _inventory_selected_kwargs(
+        args, require_compile_context=args.index == "runtime-usage"
+    )
     outputs = write_resource_index(
-        args.root, args.index, packed=args.format == "packed",
+        args.root,
+        args.index,
+        packed=args.format == "packed",
+        compile_context_path=selected["compile_context_path"],
+        observations_dir=selected["observations_dir"],
+        catalog_overrides=selected["catalog_overrides"],
     )
     print(f"stored CJK resource index: index={args.index} format={args.format} files={len(outputs)}")
     return 0
@@ -168,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
         "generate-inventory",
         help="write deterministic corpora, maps, provenance, and FEBuilder manifest",
     )
+    _add_selected_input_args(inventory, require_compile_context=True)
     inventory.set_defaults(handler=_generate_inventory)
 
     bootstrap = subparsers.add_parser(
@@ -257,12 +332,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     repack.add_argument("--index", choices=("fehrr", "runtime-usage"), required=True)
     repack.add_argument("--format", choices=("plain", "packed"), required=True)
+    _add_selected_input_args(repack, require_compile_context=False)
     repack.set_defaults(handler=_repack_index)
 
     check = subparsers.add_parser(
         "check",
         help="verify inventory, gate evidence, compact assets, hashes, and coverage",
     )
+    _add_selected_input_args(check, require_compile_context=True)
     check.set_defaults(handler=_check)
     return parser
 

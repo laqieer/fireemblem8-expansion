@@ -72,7 +72,7 @@
     },
     "structural_completion_evidence": {
       "path": "texts/locales/mapping/structural_completion_evidence.json",
-      "sha256": "205924c5a36f8d9076cfa122a567d24f218dc275769cb961873a86b3f94b8aa6"
+      "sha256": "40aae869289922acec949ff7a3980d9014b9929f2373ac6942bda1fb279624fc"
     },
     "structural_crosswalk_evidence": {
       "path": "texts/locales/mapping/fe8u_structural_evidence.json",
@@ -80,7 +80,7 @@
     },
     "target_map": {
       "path": "texts/locales/mapping/fe8u_target_map.json",
-      "sha256": "0ec770175b42fc5f5babe2bd1af7a27597f5e0f1dc75d0a2d3ff18f32c821313"
+      "sha256": "bab96d1a2411754c18f2bbf1a0688369936b52fa7f0d5866f941b6ec8ec9f636"
     },
     "target_map_coverage": {
       "path": "texts/locales/mapping/fe8u_target_map.coverage.json",

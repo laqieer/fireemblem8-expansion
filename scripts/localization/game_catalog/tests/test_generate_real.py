@@ -99,8 +99,8 @@ class RealGenerateTests(unittest.TestCase):
             self.assertEqual(report["locales"]["zh-Hans"]["explicit_fallback_count"], 0)
             self.assertTrue(report["locales"]["ja"]["storage"]["target_fits"])
             self.assertTrue(report["locales"]["zh-Hans"]["storage"]["target_fits"])
-            self.assertEqual(report["locales"]["ja"]["storage"]["required_bytes"], 4715)
-            self.assertEqual(report["locales"]["zh-Hans"]["storage"]["required_bytes"], 3743)
+            self.assertEqual(report["locales"]["ja"]["storage"]["required_bytes"], 4709)
+            self.assertEqual(report["locales"]["zh-Hans"]["storage"]["required_bytes"], 3729)
             self.assertEqual(
                 report["locales"]["ja"]["hashes"]["source_framed_sha256"],
                 report["locales"]["ja"]["hashes"]["round_trip_framed_sha256"],
@@ -115,19 +115,28 @@ class RealGenerateTests(unittest.TestCase):
             self.assertIn("codec_budget", budget["locales"]["zh-Hans"])
             self.assertIn("codec_budget", budget["shared_english"])
             self.assertEqual(budget["compiled_locales"], ["en", "ja", "zh-Hans"])
-            for locale, inserted in (("ja", 2033), ("zh-Hans", 2062)):
+            for locale, inserted in (("ja", 4), ("zh-Hans", 10)):
                 width = report["width_validation"][locale]
                 self.assertEqual(width["target_count"], 3414)
                 self.assertEqual(width["unclassified_target_count"], 0)
                 self.assertEqual(width["generated_line_break_count"], inserted)
                 self.assertEqual(
+                    width["generated_line_break_count"],
+                    sum(
+                        record["generated_line_break_count"]
+                        for record in width["records"]
+                    ),
+                )
+                self.assertEqual(
                     width["context_counts"],
                     {
-                        "ending_layout": 99,
+                        "box_dialogue_192": 614,
+                        "cg_dialogue_160": 15,
+                        "ending_layout": 100,
                         "fixed_width_label": 331,
-                        "subtitle_help_scroll": 21,
-                        "system_default_240": 1814,
-                        "talk_dialogue_240": 1149,
+                        "subtitle_help_scroll": 22,
+                        "system_default_240": 1615,
+                        "talk_dialogue_240": 1462,
                     },
                 )
 
@@ -357,9 +366,9 @@ class RealGenerateTests(unittest.TestCase):
                 ja_budget["shared_english"]["estimated_total_c_bytes"],
                 both_budget["shared_english"]["estimated_total_c_bytes"],
             )
-            self.assertEqual(ja_budget["locales"]["ja"]["max_decoded_bytes"], 4715)
+            self.assertEqual(ja_budget["locales"]["ja"]["max_decoded_bytes"], 4709)
             self.assertEqual(
-                zh_budget["locales"]["zh-Hans"]["max_decoded_bytes"], 3743
+                zh_budget["locales"]["zh-Hans"]["max_decoded_bytes"], 3729
             )
             self.assertLess(
                 ja_budget["totals"]["estimated_total_c_bytes"],

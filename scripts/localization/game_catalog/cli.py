@@ -660,19 +660,29 @@ def cmd_observe_all(args: argparse.Namespace) -> int:
         observations_dir=args.observations_dir,
         stamp_path=args.stamp,
         depfile_path=args.depfile,
+        exclude_logical_sources=tuple(args.exclude_logical_source or ()),
         max_workers=args.max_workers,
     )
     return 0
 
 
 def cmd_admit_english(args: argparse.Namespace) -> int:
+    font_metrics = None
+    if args.compile_context is not None and not args.no_measure_fonts:
+        with TemporaryDirectory(prefix="selected-font-metrics-") as directory:
+            font_metrics = measure_selected_fonts(
+                args.compile_context, output_dir=Path(directory)
+            )
     report = admit_english_catalog(
         english_texts_path=args.english_texts,
         english_definitions_path=args.english_definitions,
         target_header_path=args.target_header,
+        fixed_width_aliases_path=args.fixed_width_aliases,
+        width_registry_path=args.width_registry,
         compile_context_path=args.compile_context,
         observations_dir=args.observations_dir,
         event_root_path=args.event_root,
+        font_metrics=font_metrics,
     )
     if args.output is not None:
         payload = canonical_json_bytes(report)
@@ -848,6 +858,12 @@ def build_parser() -> argparse.ArgumentParser:
     observe_all_p.add_argument("--observations-dir", type=Path)
     observe_all_p.add_argument("--stamp", type=Path)
     observe_all_p.add_argument("--depfile", type=Path)
+    observe_all_p.add_argument(
+        "--exclude-logical-source",
+        action="append",
+        default=None,
+        help="exclude resource-only logical source(s) such as src/data/localized_font_data.c for source-only observation",
+    )
     observe_all_p.add_argument("--max-workers", type=int)
     observe_all_p.set_defaults(handler=cmd_observe_all)
 
@@ -861,6 +877,15 @@ def build_parser() -> argparse.ArgumentParser:
     admit_p.add_argument("--compile-context", type=Path)
     admit_p.add_argument("--observations-dir", type=Path)
     admit_p.add_argument("--event-root", type=Path, default=Path("src/events"))
+    admit_p.add_argument("--fixed-width-aliases", type=Path, default=ALIASES_PATH)
+    admit_p.add_argument(
+        "--width-registry", type=Path, default=DEFAULT_WIDTH_REGISTRY_PATH
+    )
+    admit_p.add_argument(
+        "--no-measure-fonts",
+        action="store_true",
+        help="skip compiling selected font objects (host-only unit tests)",
+    )
     admit_p.add_argument("--output", type=Path)
     admit_p.set_defaults(handler=cmd_admit_english)
 

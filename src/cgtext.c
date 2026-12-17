@@ -19,8 +19,13 @@
 
 EWRAM_DATA struct CgTextSt gCgTextSt = { 0 };
 
-#ifdef FE8_TEXT_UTF8_ENABLED
+#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)
 #define CG_TEXT_NAME_BUFFER_CAPACITY 0x100u
+#ifdef FE8_TEXT_UTF8_ENABLED
+#define CG_TEXT_STREAM_NEXT(text, out) TextUtf8_Next((text), (out))
+#else
+#define CG_TEXT_STREAM_NEXT(text, out) TextUtf8_NextLegacy((text), (out))
+#endif
 
 static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
 {
@@ -39,7 +44,7 @@ static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
 
     for (;;)
     {
-        next = TextUtf8_Next(cursor, &token);
+        next = CG_TEXT_STREAM_NEXT(cursor, &token);
         if (token.kind == TEXT_UTF8_TOKEN_END)
         {
             status = 2;
@@ -208,12 +213,12 @@ void CgText_DrawNameBox(struct CgTextMainProc * proc)
 {
     struct Font font;
     struct Text th;
-#ifdef FE8_TEXT_UTF8_ENABLED
+#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)
     struct TextUtf8Token token;
     const char *next;
     char buf[CG_TEXT_NAME_BUFFER_CAPACITY];
 
-    next = TextUtf8_Next(proc->str, &token);
+    next = CG_TEXT_STREAM_NEXT(proc->str, &token);
     if (token.kind == TEXT_UTF8_TOKEN_EXTENDED_CONTROL
         && token.payload == 0x23)
     {

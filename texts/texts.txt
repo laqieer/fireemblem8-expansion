@@ -40272,15 +40272,13 @@ info is corrupted and[.][LF]
 cannot be read.[X]
 
 ## MSG_SAVE_COMPAT_OLDER
-This save data is from an[.][LF]
-older version of this[.][LF]
-expansion. It can be migrated[.][LF]
+This save data is from an older[.][LF]
+expansion version. Migrate it[.][LF]
 using an external tool.[X]
 
 ## MSG_SAVE_COMPAT_NEWER
-This save data is from a[.][LF]
-newer version of this[.][LF]
-expansion and is not[.][LF]
+This save data is from a newer[.][LF]
+expansion version and is not[.][LF]
 supported here.[X]
 
 ## MSG_SAVE_COMPAT_CONFIG_INCOMPATIBLE

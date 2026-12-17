@@ -3,6 +3,7 @@
 MODERN_GOALS := \
 	expansion-modern-toolchain-check \
 	expansion-modern-text-inputs \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations \
 	expansion-modern-cohort \
 	expansion-modern-all \
@@ -1590,6 +1591,7 @@ MODERN_DRY_RUN := $(findstring n,$(filter-out -%,$(firstword $(MAKEFLAGS))))
 MODERN_CLEAN_GOALS := clean clean_fast clean_tools distclean expansion-modern-clean assets-clean
 MODERN_TEXT_NONCONSUMER_GOALS := $(MODERN_CLEAN_GOALS) expansion-modern-toolchain-check \
 	expansion-modern-text-inputs $(MODERN_TEXT_COMPILE_CONTEXT) \
+	expansion-modern-text-observations \
 	expansion-modern-game-localization-declarations $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) \
 	game_localization_declarations.h $(ARCHIVAL_KNOWN_GOALS) $(ALL_OBJECTS)
 # Replay target scopes without starting recursive profile builds.
@@ -2577,9 +2579,25 @@ MODERN_TEXT_DATA_OBSERVATION_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.textobs.json
 MODERN_TEXT_C_OBSERVATION_FILES := $(filter-out $(MODERN_TEXT_DATA_OBSERVATION_FILES),$(MODERN_TEXT_OBSERVATION_FILES))
 MODERN_TEXT_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-observations.stamp
 MODERN_TEXT_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-observations.d
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.stamp
+MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP := $(MODERN_OUTPUT_DIR)/selected-text-source-observations.d
 MODERN_TEXT_DATA_PRE_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.pre.c)
 MODERN_TEXT_C_LOGICAL_SOURCES := $(patsubst $(MODERN_OUTPUT_DIR)/%.o,%.c,$(filter-out $(MODERN_ALL_DATA_OBJECTS),$(MODERN_TEXT_OBSERVED_OBJECTS)))
 MODERN_TEXT_C_SOURCE_FILES := $(sort $(foreach f,$(MODERN_TEXT_C_LOGICAL_SOURCES),$(call modern_text_unit_source,$(f))))
+
+.PHONY: expansion-modern-text-observations
+expansion-modern-text-observations: \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$(MODERN_TEXT_C_SOURCE_FILES) \
+		$(filter-out src/data/localized_font_data.c,$(MODERN_ALL_DATA_C_SOURCES)) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
+	@mkdir -p "$(MODERN_OUTPUT_DIR)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-all \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--exclude-logical-source src/data/localized_font_data.c \
+		--stamp "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP)" \
+		--depfile "$(MODERN_TEXT_SOURCE_OBSERVATION_STAMP_DEP)"
 
 $(MODERN_TEXT_OBSERVATION_STAMP): \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
@@ -2662,18 +2680,23 @@ expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
 $(MODERN_TEXT_ADMISSION_REPORT): \
 		$(MODERN_TEXT_COMPILE_CONTEXT) \
 		$(MODERN_TEXT_OBSERVATION_STAMP) \
+		$(MODERN_TEXT_FONT_OBJECTS) \
 		$(MODERN_TEXT_ADMISSION_TOOL_DEPS) \
 		$$(or $$(FE8_PROJECT_TEXT_MAIN),$$(TEXT_MAIN) $$(TEXT_SRC)) \
 		$$(or $$(FE8_PROJECT_TEXT_DEFS),$$(TEXT_DEFS)) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$(FE8_PROJECT_DECLARATION) \
 		texts/locales/mapping/fe8j_to_fe8u_portrait_operands.json \
+		$(call fe8_project_source,game-width-registry,texts/locales/mapping/text_width_contexts.json) \
+		$(call fe8_project_source,game-fixed-width-aliases,texts/locales/fixed_width_display_aliases.json) \
 		assets/portrait_registry.json
 	@mkdir -p "$(@D)"
 	@$(PYTHON) -m scripts.localization.game_catalog admit-english \
 		--english-texts "$(or $(FE8_PROJECT_TEXT_MAIN),$(TEXT_MAIN))" \
 		--english-definitions "$(or $(FE8_PROJECT_TEXT_DEFS),$(TEXT_DEFS))" \
 		--target-header "$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER))" \
+		--width-registry "$(call fe8_project_source,game-width-registry,texts/locales/mapping/text_width_contexts.json)" \
+		--fixed-width-aliases "$(call fe8_project_source,game-fixed-width-aliases,texts/locales/fixed_width_display_aliases.json)" \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
 		--output "$@"
 

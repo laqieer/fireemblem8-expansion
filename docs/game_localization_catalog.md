@@ -111,15 +111,20 @@ dependencies so unchanged builds perform zero re-observations) validate active
 compiler-selected direct text calls, finite ID tables, nested/positional
 retained struct fields, `StartShopDialogue` offset boundaries, compiled
 `EventScr` message/speaker/portrait operands and continuations, allocation
-header ownership, and the reusable `validate_final_payload_storage` raw and
-substitution capacity checks against the fixed 4 KiB modern `MsgBuffer` and
-native transform buffers. Modern English lookups also enforce exact buffer and
-`MSG_COUNT` bounds via `GetStringFromIndex` and
-`GetStringFromIndexInBufferWithLimit`. Archival builds retain the historical
-unbounded ARM decoder path with zero modern English/CJK payload.
-European and CJK profiles share the bounded UTF-8 decoder/cache path and run
-the same compiler-selected reference admission and final-payload storage
-validator before publishing per-file atomic outputs.
+header ownership, selected compiled-font narrow-label (`40`/`56`/`64`px) and
+renderer width contracts (`box_dialogue_192`, `cg_dialogue_160`,
+`talk_dialogue_240`, `system_default_240`), and the reusable
+`validate_final_payload_storage` raw and substitution capacity checks against
+the fixed 4 KiB modern `MsgBuffer` and native transform buffers. Modern English
+lookups also enforce exact buffer and `MSG_COUNT` bounds via
+`GetStringFromIndex` and `GetStringFromIndexInBufferWithLimit`. Archival builds
+retain the historical unbounded ARM decoder path with zero modern English/CJK
+payload. European and CJK profiles share the bounded UTF-8 decoder/cache path
+and run the same compiler-selected reference admission, English/EU/CJK
+renderer-requirement union qualification (with zero catalog-cardinality
+exemptions, inherited-plus-replacement description coverage, and CJK atlas
+report consistency checks), and post-wrap final-payload storage validator
+before publishing per-file atomic outputs.
 
 Production CJK assets are selected directly from the validated locale profile:
 
