@@ -2689,7 +2689,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, summary_mode["special_transform_targets"])
             self.assertIn(2, summary_mode["special_transform_targets"])
 
-            # 5 (Round-16). DISPLAYFACE(0, -1) after CALL(NoOp) validates portrait ID 0x01FE!
+            # 5 (Round-16). DISPLAYFACE(0, -1) after CALL(NoOp) validates byte-sized portrait ID (u8)0x01FE == 0x00FE!
             src.write_text(
                 '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
                 "extern const EventScr gExtNoOp[];\n"
@@ -2701,7 +2701,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 "};\n",
                 encoding="ascii",
             )
-            with self.assertRaisesRegex(CompiledInputError, "0x01FE.*not an active portrait"):
+            with self.assertRaisesRegex(CompiledInputError, "0x00FE.*not an active portrait"):
                 validate_compiled_references(
                     ctx, target_count=3, valid_portrait_ids=frozenset((1, 2))
                 )
@@ -6217,6 +6217,3012 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     with self.subTest(case=f"event-ambiguous-{kind}", order=label):
                         with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
                             validate_compiled_references(ctx_p, target_count=3)
+
+    def test_pr530_review_6356160610_direct_cache_transforms_shadowing_displayface_and_process_pool(self):
+        """PR #530 review 6356160610: direct cache-transform seams (4933442113), lexical callee shadowing (4933442236), Event1E_ DISPLAYFACE byte-sized portrait resolution (4933442314), and ProcessPoolExecutor collection."""
+        from unittest.mock import patch
+        from scripts.localization.game_catalog import compiled_inputs as _ci
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _extract_local_fnptr_decl_name,
+            _parse_tree_original,
+            collect_compiled_observations,
+        )
+        from scripts.localization.game_catalog.control_streams import (
+            ControlStreamError,
+            validate_final_payload_storage,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6356160610-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            # === (1) Finding 4933442113: direct StringInsertSpecialPrefixIfNeeded / ByCtrl / StrInsertTact ===
+            # (1a) GetStringFromIndex(1); StringInsertSpecialPrefixIfNeeded();
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *UseIfNeeded(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_if = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_if["special_transform_targets"])
+            self.assertNotIn(1, sum_if["unconditional_special_transform_targets"])
+
+            def _wrap_ascii(n: int, chunk: int = 16) -> str:
+                parts: list[str] = []
+                rem = n
+                while rem > chunk:
+                    parts.append(("A" * (chunk - 1)) + "[LF]")
+                    rem -= chunk
+                if rem > 0:
+                    parts.append("A" * rem)
+                return "".join(parts)
+
+            # [Tact] + 850 ASCII bytes expands to 861B > 854B (0x356) -> MUST fail admission!
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n[Tact]" + _wrap_ascii(850) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            # Exact fit: [Tact] (max 10B) + 843 ASCII + NUL == 854B == 0x356 -> passes!
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n[Tact]" + _wrap_ascii(843) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+                event_root_path=ev_dir,
+            )
+            # Substitution-free 854 ASCII bytes + NUL bypasses buffer3 in StringInsertSpecialPrefixIfNeeded -> passes!
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n" + _wrap_ascii(854) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+                event_root_path=ev_dir,
+            )
+
+            # (1b) GetStringFromIndex(1); StringInsertSpecialPrefixByCtrl(); (NO substitution-free bypass!)
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixByCtrl(void);\n"
+                "char *UseByCtrl(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    return StringInsertSpecialPrefixByCtrl();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_by = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_by["special_transform_targets"])
+            self.assertIn(1, sum_by["unconditional_special_transform_targets"])
+            # 854 ASCII bytes + NUL (no substitutions) overflows buffer3 in direct ByCtrl -> MUST fail!
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            # [Tact] + 850 ASCII bytes also fails direct ByCtrl!
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n[Tact]" + _wrap_ascii(850) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            # Exact fit: 853 ASCII bytes + NUL == 854B == 0x356 passes direct ByCtrl!
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n" + _wrap_ascii(853) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+                event_root_path=ev_dir,
+            )
+
+            # (1c) Direct StrInsertTact() enforces 0x100 Tact buffer without adding an item article prefix:
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StrInsertTact(void);\n"
+                "char *UseTact(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    return StrInsertTact();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_tact = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_tact["tact_transform_targets"])
+            self.assertNotIn(1, sum_tact["item_name_targets"])
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n" + _wrap_ascii(256) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x100|Tact"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n" + _wrap_ascii(255) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+                event_root_path=ev_dir,
+            )
+
+            # (1d) Overwritten-cache control: dominating GetStringFromIndex(2) kills 1 before IfNeeded:
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *Overwritten(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ov = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(1, sum_ov["special_transform_targets"])
+            self.assertIn(2, sum_ov["special_transform_targets"])
+
+            # (1e) Localized 0x400 transform output: substitution-free 1024B passes IfNeeded, fails ByCtrl:
+            validate_final_payload_storage(
+                (b"L" * 1024) + b"\x00",
+                source_name="localized ifneeded bypass",
+                max_storage_bytes=0x1600,
+                english_native_buffers=False,
+                force_special_transform=True,
+                unconditional_special_transform=False,
+            )
+            with self.assertRaisesRegex(ControlStreamError, "0x400"):
+                validate_final_payload_storage(
+                    (b"L" * 1024) + b"\x00",
+                    source_name="localized direct byctrl",
+                    max_storage_bytes=0x1600,
+                    english_native_buffers=False,
+                    force_special_transform=True,
+                    unconditional_special_transform=True,
+                )
+
+            # === (2) Finding 4933442236: lexical binding for shadowed function-pointer params & locals ===
+            # (2a) Exact repro: function-pointer parameter shadows GetStringFromIndex -> NOT rejected!
+            src.write_text(
+                '#include "global.h"\n'
+                "void Invoke(char *(*GetStringFromIndex)(int)) {\n"
+                "    GetStringFromIndex(999);\n"
+                "    (*GetStringFromIndex)(998);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_fp_param = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_fp_param["direct_call_count"], 0)
+
+            # (2b) Typedef function-pointer parameters shadowing engine lookups AND transform consumers:
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef char *(*MsgFn)(int);\n"
+                "typedef char *(*TransformFn)(void);\n"
+                "typedef void (*BoxFn)(const char *, int *, int *);\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void InvokeTypedef(MsgFn GetStringFromIndex) {\n"
+                "    GetStringFromIndex(999);\n"
+                "}\n"
+                "void ShadowConsumers(\n"
+                "    TransformFn StringInsertSpecialPrefixIfNeeded,\n"
+                "    TransformFn StringInsertSpecialPrefixByCtrl,\n"
+                "    TransformFn StrInsertTact,\n"
+                "    BoxFn GetStringTextBox,\n"
+                "    int *w, int *h\n"
+                ") {\n"
+                "    GetStringFromIndex(1);\n"
+                "    StringInsertSpecialPrefixIfNeeded();\n"
+                "    StringInsertSpecialPrefixByCtrl();\n"
+                "    StrInsertTact();\n"
+                "    GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_tp = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_tp["direct_call_count"], 1)
+            self.assertEqual(sum_tp["special_transform_targets"], [])
+            self.assertEqual(sum_tp["unconditional_special_transform_targets"], [])
+            self.assertEqual(sum_tp["tact_transform_targets"], [])
+
+            # (2c) Inner-block local function-pointer shadowing preserves outer cache write AND
+            #      non-shadowed calls after the inner block ends are still recognized!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void ScopedShadow(char *(*cb)(int), char *(*tcb)(void)) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    {\n"
+                "        char *(*GetStringFromIndex)(int) = cb;\n"
+                "        char *(*StringInsertSpecialPrefixIfNeeded)(void) = tcb;\n"
+                "        GetStringFromIndex(999);\n"
+                "        StringInsertSpecialPrefixIfNeeded();\n"
+                "    }\n"
+                "    StringInsertSpecialPrefixIfNeeded();\n"
+                "    GetStringFromIndex(2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_scoped = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_scoped["direct_call_count"], 2)
+            self.assertIn(1, sum_scoped["special_transform_targets"])
+            self.assertNotIn(2, sum_scoped["special_transform_targets"])
+
+            # Negative control: invalid call AFTER the inner shadowing block ends MUST still fail!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void BadAfterBlock(char *(*cb)(int)) {\n"
+                "    {\n"
+                "        char *(*GetStringFromIndex)(int) = cb;\n"
+                "        GetStringFromIndex(999);\n"
+                "    }\n"
+                "    GetStringFromIndex(998);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "998.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (2d) Mixed declaration in same block (gnu89): call BEFORE decl is validated, AFTER is shadowed!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void MixedDecl(char *(*cb)(int)) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    char *(*GetStringFromIndex)(int) = cb;\n"
+                "    GetStringFromIndex(999);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_mixed = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_mixed["direct_call_count"], 1)
+
+            # (2e) Inner `extern` function redeclaration un-shadows outer param and does not false-match as call!
+            src.write_text(
+                '#include "global.h"\n'
+                "void UnshadowExtern(char *(*GetStringFromIndex)(int)) {\n"
+                "    GetStringFromIndex(999);\n"
+                "    {\n"
+                "        extern char *GetStringFromIndex(int);\n"
+                "        GetStringFromIndex(1);\n"
+                "    }\n"
+                "    GetStringFromIndex(998);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ext = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_ext["direct_call_count"], 1)
+
+            # (2f) Raw C declarator forms and non-declaration negatives in _extract_local_fnptr_decl_name:
+            self.assertEqual(
+                _extract_local_fnptr_decl_name("    char *(*GetStringFromIndex)(int) = cb;"),
+                "GetStringFromIndex",
+            )
+            self.assertEqual(
+                _extract_local_fnptr_decl_name("    char *(*const GetStringFromIndex[2])(int) = {0};"),
+                "GetStringFromIndex",
+            )
+            self.assertEqual(
+                _extract_local_fnptr_decl_name("    char *(*(*GetStringFromIndex)(int))(int) = 0;"),
+                "GetStringFromIndex",
+            )
+            self.assertEqual(
+                _extract_local_fnptr_decl_name("    char * (*<T2d0>) (int) * GetStringFromIndex = &cb;"),
+                "GetStringFromIndex",
+            )
+            self.assertIsNone(_extract_local_fnptr_decl_name("    (*GetStringFromIndex)(999);"))
+            self.assertIsNone(_extract_local_fnptr_decl_name("    typedef char * (*MsgFn) (int) MsgFn;"))
+            self.assertIsNone(_extract_local_fnptr_decl_name("    extern char * GetStringFromIndex (int);"))
+
+            # === (3) Finding 4933442314: Event1E_ DISPLAYFACE single-step slot2 + byte-sized portrait ID ===
+            ev_hdr = (
+                '#include "global.h"\n#include "event.h"\n'
+                '#include "eventscript.h"\n#include "EAstdlib.h"\n'
+            )
+            # (3a) Exact repro: SVAL(2, 0xFFFF); EvtDisplayFace(0, -1) loads portrait 0xFF -> MUST fail!
+            for label, sval_expr, expected_hex in (
+                ("sval-0xFFFF", "0xFFFF", "0x00FF"),
+                ("sval-neg1", "-1", "0x00FF"),
+                ("sval-0x0100", "0x0100", "0x0000"),
+                ("direct-0x0100", None, "0x0000"),
+            ):
+                with self.subTest(case=label):
+                    if sval_expr is not None:
+                        body = f"    SVAL(2, {sval_expr})\n    EvtDisplayFace(0, -1)\n"
+                    else:
+                        body = "    EvtDisplayFace(0, 0x0100)\n"
+                    src.write_text(
+                        ev_hdr + f"const EventScr gFaceTest[] = {{\n{body}    ENDA\n}};\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, f"{expected_hex}.*not an active portrait"):
+                        validate_compiled_references(
+                            ctx, target_count=3, valid_portrait_ids=frozenset((1, 2))
+                        )
+
+            # (3b) Valid slot2 portrait (2 and byte-truncated 0x0102 -> 2), post-resolution -2/-3
+            #      sentinels, and unknown uninitialized slot2 ALL pass portrait validation!
+            src.write_text(
+                ev_hdr
+                + "const EventScr gFaceValid[] = {\n"
+                + "    EvtDisplayFace(0, -1)\n"
+                + "    SVAL(2, 2)\n"
+                + "    EvtDisplayFace(0, -1)\n"
+                + "    SVAL(2, 0x0102)\n"
+                + "    EvtDisplayFace(0, -1)\n"
+                + "    SVAL(2, 0xFFFE)\n"
+                + "    EvtDisplayFace(0, -1)\n"
+                + "    SVAL(2, 0xFFFD)\n"
+                + "    EvtDisplayFace(0, -1)\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(
+                ctx, target_count=3, valid_portrait_ids=frozenset((1, 2))
+            )
+
+            # === (4) ProcessPoolExecutor deterministic collection & PermissionError fallback ===
+            pa = work / "pool_a.c"
+            pb = work / "pool_b.c"
+            pc = work / "pool_c.c"
+            pa.write_text('#include "global.h"\nchar *GetStringFromIndex(int); void Fa(void){ GetStringFromIndex(0); }\n', encoding="ascii")
+            pb.write_text('#include "global.h"\nchar *GetStringFromIndex(int); void Fb(void){ GetStringFromIndex(1); }\n', encoding="ascii")
+            pc.write_text('#include "global.h"\nchar *GetStringFromIndex(int); void Fc(void){ GetStringFromIndex(2); }\n', encoding="ascii")
+            pool_ctx = _write_context(
+                work / "pool_ctx.json",
+                [
+                    _unit_dict(self.compiler, logical_source="src/pool_a.c", source_path=pa, object_path=work / "pool_a.o"),
+                    _unit_dict(self.compiler, logical_source="src/pool_b.c", source_path=pb, object_path=work / "pool_b.o"),
+                    _unit_dict(self.compiler, logical_source="src/pool_c.c", source_path=pc, object_path=work / "pool_c.o"),
+                ],
+            )
+            _, seq_obs = collect_compiled_observations(pool_ctx, max_workers=1)
+            _, par_obs = collect_compiled_observations(pool_ctx, max_workers=3)
+            self.assertEqual(
+                [o["logical_source"] for o in par_obs],
+                ["src/pool_a.c", "src/pool_b.c", "src/pool_c.c"],
+            )
+            self.assertEqual(par_obs, seq_obs)
+            with patch.object(_ci, "ProcessPoolExecutor", side_effect=PermissionError("no semaphores")):
+                _, fb_obs = collect_compiled_observations(pool_ctx, max_workers=3)
+            self.assertEqual(fb_obs, seq_obs)
+
+    def test_pr530_review_6357305567_implicit_zero_inits_and_full_expr_cache_ordering(self):
+        """PR #530 review 6357305567: compiler-implied zero init for automatic retained structs/arrays (4934377614) and full-expression execution-order cache/scalar reaching analysis (4934377724)."""
+        from scripts.localization.game_catalog.compiled_inputs import collect_compiled_observations
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6357305567-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            files["defs"].write_text(
+                files["defs"].read_text(encoding="utf-8") + "[.] = 0x1F\n",
+                encoding="utf-8",
+            )
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            def _pad_helpbox_bytes(total_bytes: int) -> str:
+                # Interior 0x1F ([.]) before 'A' is preserved by SetMsgTerminator (1 byte each)
+                # and has 0px width in talk font, isolating the exact 0x356 buffer3 storage limit
+                # inside HelpBox's 192px x 3-row rendered envelope.
+                return ("[.]" * (total_bytes - 1)) + "A"
+
+            def _wrap_ascii(n: int, chunk: int = 16) -> str:
+                parts: list[str] = []
+                rem = n
+                while rem > chunk:
+                    parts.append(("A" * (chunk - 1)) + "[LF]")
+                    rem -= chunk
+                if rem > 0:
+                    parts.append("A" * rem)
+                return "".join(parts)
+
+            def _write_texts(m0: str, m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4934377614: implicit zero initialization in automatic retained structs & arrays ===
+            # (1a) Explicit { .mid = 0 } and implicit {}, { 0 }, { .xDisplay = 16 }, and compound literals
+            #      must emit equivalent HelpBoxInfo.mid == 0 retained refs & transform requirements.
+            hb_hdr = '#include "global.h"\n#include "statscreen.h"\nvoid UseHb(const struct HelpBoxInfo *p);\n'
+            for label, body in (
+                ("explicit-zero", "struct HelpBoxInfo info = { .mid = 0 }; UseHb(&info);"),
+                ("empty-braces", "struct HelpBoxInfo info = {}; UseHb(&info);"),
+                ("positional-zero", "struct HelpBoxInfo info = { 0 }; UseHb(&info);"),
+                ("partial-xDisplay", "struct HelpBoxInfo info = { .xDisplay = 16 }; UseHb(&info);"),
+                ("compound-empty", "UseHb(&(struct HelpBoxInfo){});"),
+                ("compound-partial", "UseHb(&(struct HelpBoxInfo){ .xDisplay = 16 });"),
+                ("array-trailing-omitted", "struct HelpBoxInfo infos[2] = { { .mid = 1 } }; UseHb(infos);"),
+                ("array-empty-braces", "struct HelpBoxInfo infos[2] = {}; UseHb(infos);"),
+                ("array-leading-omitted", "struct HelpBoxInfo infos[2] = { [1] = { .mid = 1 } }; UseHb(infos);"),
+                ("array-2d-partial", "struct HelpBoxInfo infos[2][2] = { { { .mid = 1 } } }; UseHb(&infos[0][0]);"),
+                ("nested-struct-omitted", "struct Outer { struct HelpBoxInfo inner; int x; } o = { .x = 1 }; UseHb(&o.inner);"),
+                ("nested-array-partial", "struct OuterA { struct HelpBoxInfo items[2]; int x; } oa = { .items = { { .mid = 1 } } }; UseHb(oa.items);"),
+                ("union-empty-braces", "union HbUnion { int x; struct HelpBoxInfo hb; } u = {}; UseHb(&u.hb);"),
+            ):
+                with self.subTest(case=f"auto-zero-{label}"):
+                    src.write_text(f"{hb_hdr}void F(void) {{\n    {body}\n}}\n", encoding="ascii")
+                    _, summary = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(0, summary["special_transform_targets"])
+                    if "mid = 1" in body:
+                        self.assertIn(1, summary["special_transform_targets"])
+                    # Valid short message 0 passes admission.
+                    _write_texts("Zero[X]")
+                    _admit()
+                    # Oversized [Tact] payload at message 0 (861B > 0x356) MUST fail admission.
+                    _write_texts("[Tact]" + _pad_helpbox_bytes(850) + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+                    # Exact-fit [Tact] payload at message 0 (10 + 843 + 1 == 854 == 0x356) passes.
+                    _write_texts("[Tact]" + _pad_helpbox_bytes(843) + "[X]")
+                    _admit()
+
+            # (1b) Negative control: fully initialized struct array with non-zero mids does NOT add 0.
+            src.write_text(
+                hb_hdr
+                + "void FullArray(void) {\n"
+                + "    struct HelpBoxInfo infos[2] = { { .mid = 1 }, { .mid = 2 } };\n"
+                + "    UseHb(infos);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            _, sum_full = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_full["special_transform_targets"], [1, 2])
+            _write_texts("[Tact]" + _wrap_ascii(850) + "[X]")
+            _admit()
+
+            # (1c) Static/global .bss & partial .rodata HelpBoxInfo parity with automatic zero-init.
+            for label, decl in (
+                ("global-bss-empty", "struct HelpBoxInfo gHbZero = {};"),
+                ("global-bss-tentative", "struct HelpBoxInfo gHbTentative;"),
+                ("global-rodata-partial", "const struct HelpBoxInfo gHbPartial = { .xDisplay = 10 };"),
+                ("global-rodata-arr-partial", "const struct HelpBoxInfo gHbArr[2] = { { .mid = 1 } };"),
+            ):
+                with self.subTest(case=f"static-zero-{label}"):
+                    src.write_text(f"{hb_hdr}{decl}\n", encoding="ascii")
+                    _, sum_st = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(0, sum_st["special_transform_targets"])
+                    _write_texts("[Tact]" + _pad_helpbox_bytes(850) + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+
+            # (1d) Other retained struct schemas: ItemData, PopupInstruction, MenuItemDef, message-array fields,
+            #      anonymous nested structs, and bitfield retained fields.
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "void AutoItem(void) {\n"
+                "    struct ItemData it = {};\n"
+                "    struct ItemData arr[2] = { { .nameTextId = 1 } };\n"
+                "    (void)it; (void)arr;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_item = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(0, sum_item["item_name_targets"])
+            self.assertIn(1, sum_item["item_name_targets"])
+
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "void AutoPopup(void) {\n"
+                "    struct PopupInstruction empty_p = {};\n"
+                "    struct PopupInstruction msg_omitted = { .opcode = 6 };\n"
+                "    (void)empty_p; (void)msg_omitted;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_pop = collect_compiled_observations(ctx)
+            pop_fields = [
+                (rf["struct"], rf["field"], rf["value"])
+                for rf in obs_pop[0]["retained_fields"]
+            ]
+            self.assertIn(("PopupInstruction", "data", 0), pop_fields)
+            # Empty PopupInstruction alone (opcode == 0 != POPUP_OP_MSG) emits no retained message ref.
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "void AutoPopupEmpty(void) {\n"
+                "    struct PopupInstruction empty_p[2] = {};\n"
+                "    (void)empty_p;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_pop_empty = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_pop_empty["retained_field_count"], 0)
+
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n'
+                "int ExpansionMapMenuItem_Draw(struct MenuProc *m, struct MenuItemProc *mi);\n"
+                "void AutoMenu(void) {\n"
+                "    struct MenuItemDef exp_row = { .onDraw = ExpansionMapMenuItem_Draw, .nameMsgId = 999 };\n"
+                "    struct MenuItemDef std_row = {};\n"
+                "    (void)exp_row; (void)std_row;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_menu = collect_compiled_observations(ctx)
+            menu_vals = {(rf["field"], rf["value"]) for rf in obs_menu[0]["retained_fields"]}
+            self.assertEqual(menu_vals, {("nameMsgId", 0), ("helpMsgId", 0)})
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct WithMsgArr { u16 msgId[3]; int y; };\n"
+                "struct AnonMsgWrap { struct { u16 msgId; u16 other; }; int k; };\n"
+                "struct BitMsg { u16 x : 4; u16 msgId : 12; };\n"
+                "void AutoOtherSchemas(void) {\n"
+                "    struct WithMsgArr wa = { .msgId = { [1] = 2 } };\n"
+                "    struct AnonMsgWrap aw = { .other = 5 };\n"
+                "    struct BitMsg bm = { .x = 1 };\n"
+                "    (void)wa; (void)aw; (void)bm;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_other = collect_compiled_observations(ctx)
+            other_pairs = {(rf["struct"], rf["field"], rf["value"]) for rf in obs_other[0]["retained_fields"]}
+            self.assertIn(("WithMsgArr", "msgId[0]", 0), other_pairs)
+            self.assertIn(("WithMsgArr", "msgId[1]", 2), other_pairs)
+            self.assertIn(("WithMsgArr", "msgId[2]", 0), other_pairs)
+            self.assertIn(("BitMsg", "msgId", 0), other_pairs)
+            self.assertTrue(
+                any(rf["field"] == "msgId" and rf["value"] == 0 and rf["struct"] not in ("WithMsgArr", "BitMsg")
+                    for rf in obs_other[0]["retained_fields"])
+            )
+
+            # === (2) Finding 4934377724: execution-order / full-expression cache & scalar reaching analysis ===
+            # (2a) Exact repro: nested GetStringFromIndex(1) in outer GetStringFromIndex((..., 2)) must NOT kill 2!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *NestedComma(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nested = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nested["special_transform_targets"])
+            # Oversized [Tact] in message 2 MUST fail admission!
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + _wrap_ascii(850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+            # Exact-fit [Tact] in message 2 passes!
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + _wrap_ascii(843) + "[X]")
+            _admit()
+
+            # (2b) Same nested-lookup protection across ByCtrl, StrInsertTact, and GetStringTextBox!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixByCtrl(void);\n"
+                "char *NestedByCtrl(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StringInsertSpecialPrefixByCtrl();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nbc = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nbc["unconditional_special_transform_targets"])
+            _write_texts("Zero[X]", "One[X]", _wrap_ascii(854) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StrInsertTact(void);\n"
+                "char *NestedTact(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StrInsertTact();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nt = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nt["tact_transform_targets"])
+            _write_texts("Zero[X]", "One[X]", _wrap_ascii(256) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x100|Tact"):
+                _admit()
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void NestedBox(int *w, int *h) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nbox = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nbox["special_transform_targets"])
+
+            # (2c) Unsequenced sibling arguments retain BOTH messages 1 and 2!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "char *UnsequencedArgs(void) {\n"
+                "    Helper(GetStringFromIndex(1), GetStringFromIndex(2));\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_unseq = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_unseq["special_transform_targets"])
+            self.assertIn(2, sum_unseq["special_transform_targets"])
+            _write_texts("Zero[X]", "[Tact]" + _wrap_ascii(850) + "[X]", "Two[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + _wrap_ascii(850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            # (2d) Consumer and write as unsequenced sibling arguments (either order) & unsequenced
+            #      aggregate initializer & conditional ternary comma after `;,`.
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "void ConsumerBeforeUnseqWrite(void) {\n"
+                "    Helper(StringInsertSpecialPrefixIfNeeded(), GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_cbw = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_cbw["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "void UnseqWriteDoesNotKillPrior(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    Helper(GetStringFromIndex(2), StringInsertSpecialPrefixIfNeeded());\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_uwd = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_uwd["special_transform_targets"])
+            self.assertIn(2, sum_uwd["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "int IntOf(char *s);\n"
+                "struct Pair { int a; int b; };\n"
+                "char *UnseqInit(void) {\n"
+                "    struct Pair p = { .a = IntOf(GetStringFromIndex(1)), .b = IntOf(GetStringFromIndex(2)) };\n"
+                "    (void)p;\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_uinit = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_uinit["special_transform_targets"])
+            self.assertIn(2, sum_uinit["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void SideEffect(void);\n"
+                "char *TernaryComma(int cond) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    cond ? (SideEffect(), GetStringFromIndex(2)) : (char *)0;\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_tcomma = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_tcomma["special_transform_targets"])
+            self.assertIn(2, sum_tcomma["special_transform_targets"])
+
+            # (2e) Sequential unconditional overwrite control: separate-statement write 2 STILL kills 1!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *SeqOverwrite(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_seq = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(1, sum_seq["special_transform_targets"])
+            self.assertIn(2, sum_seq["special_transform_targets"])
+            _write_texts("Zero[X]", "[Tact]" + _wrap_ascii(850) + "[X]", "Two[X]")
+            _admit()
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + _wrap_ascii(850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            # Consumer strictly inside outer write's argument (no loop) executes BEFORE outer write.
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void ConsumerInWriteArg(void) {\n"
+                "    GetStringFromIndex((StringInsertSpecialPrefixIfNeeded(), 2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ciw = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(2, sum_ciw["special_transform_targets"])
+
+            # (2f) Sibling scalar reaching-definition kill soundness: nested `id = 1` inside
+            #      `id = ComputeBadId(id = 1)` must NOT kill the outer unresolved assignment,
+            #      and intra-expression `GetStringFromIndex((id = 99, id))` must fail closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "int ComputeBadId(int x);\n"
+                "void NestedScalarKillBug(void) {\n"
+                "    int id = 0;\n"
+                "    id = ComputeBadId(id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar id"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void IntraExprScalarDef(void) {\n"
+                "    int id = 1;\n"
+                "    GetStringFromIndex((id = 99, id));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "99.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void SeqScalarOverwrite(void) {\n"
+                "    int id = 99;\n"
+                "    id = 1;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_sc_ok = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_sc_ok["direct_call_count"], 1)
+
+    def test_pr530_review_6358167574_dest_buffer_limits_textbox_cache_and_observe_all(self):
+        """PR #530 review 6358167574: destination buffer capacities (4935106047), GetStringTextBox active-cache-only transform semantics (4935106183), and parallel observe-all."""
+        import os
+        import time
+        from scripts.localization.game_catalog.build import (
+            _dest_buffer_limit_for_target,
+            _parse_dest_buffer_limit_entries,
+            _parse_dest_buffer_limits,
+            _validate_final_catalog_payloads,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import observe_all_units
+        from scripts.localization.game_catalog.constants import FALLBACK_KIND_NONE
+        from scripts.localization.game_catalog.control_streams import (
+            CONTROL_DOMAIN_FE8U,
+            load_portrait_operand_map,
+        )
+        from scripts.localization.game_catalog.model import (
+            EnglishSourceEntry,
+            EntryPayloadMeta,
+            LocaleCatalogBundle,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6358167574-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            src2 = work / "unit2.c"
+            src2.write_text('#include "global.h"\nchar gExtBuf[12];\n', encoding="ascii")
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit2.c",
+                        source_path=src2,
+                        object_path=work / "unit2.o",
+                    ),
+                ],
+            )
+
+            def _write_texts(m0: str = "Zero[X]", m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4935106047: Destination buffer capacities ===
+            # (1a) Direct GetStringFromIndexInBufferWithLimit(1, buf, 20):
+            #      19 ASCII chars + NUL (20 B <= 20 B) PASSES; 20 ASCII chars + NUL (21 B > 20 B) FAILS!
+            src.write_text(
+                '#include "global.h"\n'
+                "void DirectLimit20(char *buf) {\n"
+                "    GetStringFromIndexInBufferWithLimit(1, buf, 20);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_dir20 = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_dir20["dest_buffer_limits"]["0x0001"][0], 20)
+            self.assertIn("DirectLimit20", sum_dir20["dest_buffer_limits"]["0x0001"][1])
+            _write_texts(m1=("A" * 19) + "[X]")
+            _admit()
+            _write_texts(m1=("A" * 20) + "[X]")
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"21 bytes including NUL.*destination buffer capacity 20 bytes.*DirectLimit20",
+            ):
+                _admit()
+
+            # (1b) Field-backed GetStringFromIndexInBufferWithLimit(cls->nameTextId, (char *)str, sizeof(str))
+            #      (mirrors src/classchg-sel.c:LoadClassReelFontPalette with s8 str[20]):
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "bmunit.h"\n'
+                "const struct ClassData gTestClasses[2] = {\n"
+                "    { .nameTextId = 1 },\n"
+                "    { .nameTextId = 2 },\n"
+                "};\n"
+                "void LoadClassReelFontPalette_Like(const struct ClassData *cls) {\n"
+                "    s8 str[20];\n"
+                "    GetStringFromIndexInBufferWithLimit(cls->nameTextId, (char *)str, (u32)sizeof(str));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_cls = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_cls["dest_buffer_limits"]["0x0001"][0], 20)
+            self.assertEqual(sum_cls["dest_buffer_limits"]["0x0002"][0], 20)
+            self.assertIn("LoadClassReelFontPalette_Like", sum_cls["dest_buffer_limits"]["0x0001"][1])
+            # 19 narrow ASCII + NUL = 20 bytes fits both s8 str[20] and 64px class_name_64 width.
+            _write_texts(m1=("i" * 19) + "[X]", m2=("l" * 19) + "[X]")
+            _admit()
+            # 20 narrow ASCII + NUL = 21 bytes fails admission on destination buffer capacity!
+            _write_texts(m1=("i" * 19) + "[X]", m2=("l" * 20) + "[X]")
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0002.*21 bytes including NUL.*destination buffer capacity 20 bytes.*LoadClassReelFontPalette_Like",
+            ):
+                _admit()
+
+            # (1c) Siblings: fixed-size dst array in GetStringFromIndexInBuffer, struct member dst,
+            #      cross-TU extern array dst, static const limit scalar, smaller dst than explicit limit,
+            #      and array-backed message IDs!
+            src.write_text(
+                '#include "global.h"\n'
+                "extern char gExtBuf[];\n"
+                "struct TeamRow { char name[14]; };\n"
+                "static const u32 kCap = 18;\n"
+                "static const u16 sTableIds[2] = { 1, 2 };\n"
+                "void Siblings(struct TeamRow *row, char *dyn, int i) {\n"
+                "    char local16[16];\n"
+                "    char small15[15];\n"
+                "    GetStringFromIndexInBuffer(0, local16);\n"
+                "    GetStringFromIndexInBuffer(1, gExtBuf);\n"
+                "    GetStringFromIndexInBuffer(2, row->name);\n"
+                "    GetStringFromIndexInBufferWithLimit(0, small15, 32);\n"
+                "    GetStringFromIndexInBufferWithLimit(sTableIds[i], dyn, kCap);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_sib = validate_compiled_references(ctx, target_count=3)
+            # target 0: min(local16=16, min(small15=15, 32)=15) = 15
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0000"][0], 15)
+            # target 1: min(gExtBuf=12, kCap=18) = 12
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0001"][0], 12)
+            # target 2: min(row->name=14, kCap=18) = 14
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0002"][0], 14)
+            _write_texts(m0=("X" * 14) + "[X]", m1=("Y" * 11) + "[X]", m2=("Z" * 13) + "[X]")
+            _admit()
+            _write_texts(m0=("X" * 14) + "[X]", m1=("Y" * 12) + "[X]", m2=("Z" * 13) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*13 bytes including NUL.*capacity 12 bytes"):
+                _admit()
+
+            # (1d) Localized catalog enforcement + static locale-guard exclusion (mirrors src/bmsave-multiarena.c):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const char sJa0[] = \"A\";\n"
+                "static const char sJa1[] = \"B\";\n"
+                "static const char *const sJaNames[2] = { sJa0, sJa1 };\n"
+                "static const char *GetJaOverride(int i) {\n"
+                "    switch (ExpansionLocale_GetCurrent()) {\n"
+                "    case EXPANSION_LOCALE_JA:\n"
+                "        return sJaNames[i];\n"
+                "    default:\n"
+                "        return 0;\n"
+                "    }\n"
+                "}\n"
+                "void GuardedSave(int i, char *buf32) {\n"
+                "    char rank_name[18];\n"
+                "    const char *ov = GetJaOverride(i);\n"
+                "    if (ov != 0) {\n"
+                "        (void)ov;\n"
+                "    } else {\n"
+                "        GetStringFromIndexInBufferWithLimit(1, rank_name, (u32)sizeof(rank_name));\n"
+                "    }\n"
+                "    GetStringFromIndexInBufferWithLimit(1, buf32, 32);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_loc = validate_compiled_references(ctx, target_count=3)
+            parsed_limits = _parse_dest_buffer_limits(sum_loc["dest_buffer_limits"])
+            parsed_entries = _parse_dest_buffer_limit_entries(sum_loc["dest_buffer_limit_entries"])
+            # EN and FR enforce 18B; JA bypasses the 18B branch and enforces 32B!
+            self.assertEqual(_dest_buffer_limit_for_target(1, "en", parsed_limits, parsed_entries)[0], 18)
+            self.assertEqual(_dest_buffer_limit_for_target(1, "fr", parsed_limits, parsed_entries)[0], 18)
+            self.assertEqual(_dest_buffer_limit_for_target(1, "ja", parsed_limits, parsed_entries)[0], 32)
+            pmap = load_portrait_operand_map()
+            en_ents = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="Z", message_text="Z", encoded_bytes=b"Z\x00"
+                ),
+                EnglishSourceEntry(
+                    target_id=1,
+                    definition=None,
+                    source_text="A" * 17,
+                    message_text="A" * 17,
+                    encoded_bytes=(b"A" * 17) + b"\x00",
+                ),
+            )
+            def _loc_entry(tid: int, txt: str) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="authored",
+                    mapping_source={},
+                    locale_provider_kind="authored",
+                    control_domain=CONTROL_DOMAIN_FE8U,
+                    source_text=txt,
+                    encoded_bytes=txt.encode("utf-8") + b"\x00",
+                    fallback_kind=FALLBACK_KIND_NONE,
+                    fallback_reason=None,
+                    note=None,
+                )
+
+            # JA payload of 22 bytes fits JA's 32B limit (18B excluded for JA):
+            ja_ok_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 21)),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_ok_bundle,),
+                english_entries=en_ents,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                dest_buffer_limits=parsed_limits,
+                dest_buffer_limit_entries=parsed_entries,
+            )
+            # JA payload of 33 bytes (> 32B) MUST be rejected by _validate_final_catalog_payloads!
+            ja_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 32)),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"ja target 0x0001.*33 bytes including NUL.*capacity 32 bytes"):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_ovf_bundle,),
+                    english_entries=en_ents,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    dest_buffer_limits=parsed_limits,
+                    dest_buffer_limit_entries=parsed_entries,
+                )
+            # FR payload of 19 bytes (> 18B) MUST be rejected!
+            fr_ovf_bundle = LocaleCatalogBundle(
+                locale="fr",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 18)),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"fr target 0x0001.*19 bytes including NUL.*capacity 18 bytes"):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(fr_ovf_bundle,),
+                    english_entries=en_ents,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    dest_buffer_limits=parsed_limits,
+                    dest_buffer_limit_entries=parsed_entries,
+                )
+
+            # === (2) Finding 4935106183: GetStringTextBox transforms ONLY the active cache ===
+            for label, body in (
+                (
+                    "separate-buf-stmt",
+                    "char buf[2048];\n"
+                    "GetStringFromIndex(1);\n"
+                    "GetStringFromIndexInBuffer(2, buf);\n"
+                    "GetStringTextBox(buf, w, h);\n",
+                ),
+                (
+                    "inline-inbuffer-arg",
+                    "char buf[2048];\n"
+                    "GetStringFromIndex(1);\n"
+                    "GetStringTextBox(GetStringFromIndexInBufferWithLimit(2, buf, (u32)sizeof(buf)), w, h);\n",
+                ),
+            ):
+                with self.subTest(case=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                        "void MeasureSeparateBuf(int *w, int *h) {\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, sum_tb = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(1, sum_tb["special_transform_targets"])
+                    self.assertNotIn(2, sum_tb["special_transform_targets"])
+                    self.assertEqual(sum_tb["dest_buffer_limits"]["0x0002"][0], 2048)
+                    # Message 2 (separate buffer, NOT active cache) with [Tact] + >0x356 wrapped bytes (<= 2048) PASSES!
+                    wrapped_930 = "[LF]".join(["A" * 30] * 30)
+                    _write_texts(m1="Short[X]", m2="[Tact]" + wrapped_930 + "[X]")
+                    _admit()
+                    # Message 1 (in active cache) with [Tact] + >0x356 wrapped bytes MUST FAIL!
+                    _write_texts(m1="[Tact]" + wrapped_930 + "[X]", m2="Short[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+                    # Message 2 exceeding its own 2048-byte destination buffer STILL fails on buffer capacity!
+                    wrapped_2048 = "[LF]".join(["A" * 30] * 66) + "[LF]AA"
+                    _write_texts(m1="Short[X]", m2=wrapped_2048 + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, r"2049 bytes including NUL.*capacity 2048 bytes"):
+                        _admit()
+
+            # === (3) Parallel observe-all batching, warm reuse, and merged depfile invalidation ===
+            inc_h = work / "shared_obs.h"
+            inc_h.write_text("#define SHARED_ID 1\n", encoding="ascii")
+            src.write_text(
+                f'#include "global.h"\n#include "{inc_h}"\n'
+                "void U1(void) { GetStringFromIndex(SHARED_ID); }\n",
+                encoding="ascii",
+            )
+            src2.write_text(
+                '#include "global.h"\n'
+                "void U2(void) { GetStringFromIndex(2); }\n",
+                encoding="ascii",
+            )
+            stamp = work / "obs.stamp"
+            merged_dep = work / "obs.d"
+            r_cold = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_cold, {"unit_count": 2, "reused_count": 0, "refreshed_count": 2})
+            self.assertTrue(stamp.is_file())
+            self.assertTrue(merged_dep.is_file())
+            self.assertIn(str(inc_h), merged_dep.read_text(encoding="utf-8"))
+            self.assertTrue((work / "unit.textobs.json").is_file())
+            self.assertTrue((work / "unit2.textobs.json").is_file())
+
+            # Warm second run reuses both units without recompiling either!
+            r_warm = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_warm, {"unit_count": 2, "reused_count": 2, "refreshed_count": 0})
+
+            # Editing shared_obs.h (included ONLY by unit.c) refreshes ONLY unit.c!
+            future_ns = time.time_ns() + 2_000_000_000
+            inc_h.write_text("#define SHARED_ID 2\n", encoding="ascii")
+            os.utime(inc_h, ns=(future_ns, future_ns))
+            r_inc = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_inc, {"unit_count": 2, "reused_count": 1, "refreshed_count": 1})
+
+    def test_pr530_review_6359502758_indexed_dest_capacity_and_fallback_substitution_bounds(self):
+        """PR #530 review 6359502758: dynamic indexed/offset destination fail-closed (4936228670) and English-fallback localized substitution bounds (4936228737)."""
+        from scripts.localization.game_catalog.build import _validate_final_catalog_payloads
+        from scripts.localization.game_catalog.constants import (
+            FALLBACK_KIND_EXPLICIT_ENGLISH,
+            FALLBACK_KIND_NONE,
+        )
+        from scripts.localization.game_catalog.control_streams import (
+            CONTROL_DOMAIN_FE8U,
+            ITEM_ARTICLE_JUNA_FRUIT,
+            load_portrait_operand_map,
+        )
+        from scripts.localization.game_catalog.model import (
+            EnglishSourceEntry,
+            EntryPayloadMeta,
+            LocaleCatalogBundle,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6359502758-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            src2 = work / "unit2.c"
+            src2.write_text(
+                '#include "global.h"\n'
+                "char gBuf[20];\n"
+                "char gBufComplete[20];\n"
+                "char gRows[4][20];\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit2.c",
+                        source_path=src2,
+                        object_path=work / "unit2.o",
+                    ),
+                ],
+            )
+
+            def _write_texts(m0: str = "Zero[X]", m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4936228670: Indexed/offset destination buffer capacity ===
+            # (1a) Intra-unit constant indices & row subarray: exact remaining capacities!
+            for label, decls, call_stmt, expected_cap in (
+                ("local-idx0", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[0]);", 20),
+                ("local-idx5", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[5]);", 15),
+                ("local-add5", "char buf[20];", "GetStringFromIndexInBuffer(1, buf + 5);", 15),
+                ("local-ptr-idx5", "char buf[20]; char *p = &buf[5];", "GetStringFromIndexInBuffer(1, p);", 15),
+                ("local-ptr-add5", "char buf[20]; char *p = buf;", "GetStringFromIndexInBuffer(1, &p[5]);", 15),
+                ("local-rows-subarray", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i]);", 20),
+                ("local-rows-idx0", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][0]);", 20),
+                ("local-rows-idx5", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][5]);", 15),
+                ("local-rows-add5", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i] + 5);", 15),
+                ("member-idx5", "", "GetStringFromIndexInBuffer(1, &s->name[5]);", 15),
+                ("member-rows-subarray", "", "GetStringFromIndexInBuffer(1, s->rows[i]);", 20),
+                ("extern-complete-idx0", "", "GetStringFromIndexInBuffer(1, &gBufComplete[0]);", 20),
+                ("extern-complete-idx5", "", "GetStringFromIndexInBuffer(1, &gBufComplete[5]);", 15),
+                ("extern-incomplete-idx0", "", "GetStringFromIndexInBuffer(1, &gBuf[0]);", 20),
+                ("extern-incomplete-idx5", "", "GetStringFromIndexInBuffer(1, &gBuf[5]);", 15),
+                ("extern-incomplete-add5", "", "GetStringFromIndexInBuffer(1, gBuf + 5);", 15),
+                ("extern-rows-subarray", "", "GetStringFromIndexInBuffer(1, gRows[i]);", 20),
+                ("extern-rows-idx5", "", "GetStringFromIndexInBuffer(1, &gRows[i][5]);", 15),
+            ):
+                with self.subTest(case=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "extern char gBuf[];\n"
+                        "extern char gBufComplete[20];\n"
+                        "extern char gRows[][20];\n"
+                        "struct S { char name[20]; char rows[4][20]; };\n"
+                        "void F(int i, struct S *s) {\n"
+                        f"    {decls}\n"
+                        f"    {call_stmt}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, summary = validate_compiled_references(ctx, target_count=3)
+                    self.assertEqual(summary["dest_buffer_limits"]["0x0001"][0], expected_cap)
+                    # Exact capacity - 1 chars + NUL passes; capacity chars + NUL fails!
+                    _write_texts(m1=("A" * (expected_cap - 1)) + "[X]")
+                    _admit()
+                    _write_texts(m1=("A" * expected_cap) + "[X]")
+                    with self.assertRaisesRegex(
+                        GameCatalogError,
+                        rf"0x0001.*{expected_cap + 1} bytes including NUL.*capacity {expected_cap} bytes",
+                    ):
+                        _admit()
+
+            # (1b) Adversarial: unknown/non-constant final element index or offset MUST FAIL CLOSED
+            #      for intra-unit, struct member, pointer alias, complete extern, and incomplete cross-TU join!
+            _write_texts(m1="A[X]")
+            for label, decls, call_stmt in (
+                ("local-dynamic-idx", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[i]);"),
+                ("local-dynamic-idx-with-limit", "char buf[20];", "GetStringFromIndexInBufferWithLimit(1, &buf[i], 10);"),
+                ("local-dynamic-add", "char buf[20];", "GetStringFromIndexInBuffer(1, buf + i);"),
+                ("local-neg-idx", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[-1]);"),
+                ("local-neg-add", "char buf[20];", "GetStringFromIndexInBuffer(1, buf - 1);"),
+                ("local-ternary-dynamic", "char buf[20];", "GetStringFromIndexInBuffer(1, i ? buf : &buf[i]);"),
+                ("local-ptr-dynamic-idx", "char buf[20]; char *p = &buf[i];", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-ptr-dynamic-add", "char buf[20]; char *p = buf;", "GetStringFromIndexInBuffer(1, &p[i]);"),
+                ("local-ptr-mutated", "char buf[20]; char *p = buf; p++;", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-ptr-self-shift", "char buf[20]; char *p = buf; p = p + 1;", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-rows-dynamic-col", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][j]);"),
+                ("local-rows-dynamic-add", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i] + j);"),
+                ("member-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &s->name[i]);"),
+                ("member-dynamic-add", "", "GetStringFromIndexInBuffer(1, s->name + i);"),
+                ("member-rows-dynamic-col", "", "GetStringFromIndexInBuffer(1, &s->rows[i][j]);"),
+                ("extern-complete-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &gBufComplete[i]);"),
+                ("extern-complete-dynamic-add", "", "GetStringFromIndexInBuffer(1, gBufComplete + i);"),
+                ("extern-incomplete-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &gBuf[i]);"),
+                ("extern-incomplete-dynamic-add", "", "GetStringFromIndexInBuffer(1, gBuf + i);"),
+                ("extern-incomplete-neg-idx", "", "GetStringFromIndexInBuffer(1, &gBuf[-1]);"),
+                ("extern-rows-dynamic-col", "", "GetStringFromIndexInBuffer(1, &gRows[i][j]);"),
+                ("extern-rows-dynamic-add", "", "GetStringFromIndexInBuffer(1, gRows[i] + j);"),
+                ("param-msgid-local-dynamic-idx", "char buf[20];", "GetStringFromIndexInBuffer(msgId, &buf[i]);"),
+                ("param-msgid-extern-dynamic-idx", "", "GetStringFromIndexInBuffer(msgId, &gBuf[i]);"),
+            ):
+                with self.subTest(adversarial=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "extern char gBuf[];\n"
+                        "extern char gBufComplete[20];\n"
+                        "extern char gRows[][20];\n"
+                        "struct S { char name[20]; char rows[4][20]; };\n"
+                        "void F(int msgId, int i, int j, struct S *s) {\n"
+                        f"    {decls}\n"
+                        f"    {call_stmt}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(
+                        CompiledInputError,
+                        r"cannot establish remaining capacity|negative|out-of-range",
+                    ):
+                        validate_compiled_references(ctx, target_count=3)
+                    with self.assertRaises(GameCatalogError):
+                        _admit()
+
+            # (1c) Array of buffer pointers (`char *ptrs[4]`) is NOT a byte-array destination buffer!
+            src.write_text(
+                '#include "global.h"\n'
+                "void PtrArray(char *ptrs[4], int i) {\n"
+                "    char *localPtrs[4];\n"
+                "    localPtrs[0] = ptrs[0];\n"
+                "    GetStringFromIndexInBuffer(1, localPtrs[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ptrs = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn("0x0001", sum_ptrs["dest_buffer_limits"])
+
+            # === (2) Finding 4936228737: English-fallback entries enforce current locale substitution bounds ===
+            pmap = load_portrait_operand_map()
+            # Target 0: character name ("Eirika" = 6B EN, vs longer JA translation)
+            # Target 1: item name ("Rapier" = 6B EN, vs longer JA translation)
+            # Target 2: fallback parent with [CHAR] (\x80\x12) + 1005 'A's + NUL (1008B raw)
+            #   -> EN expanded: 1008 + (6 - 2) = 1012 <= 1024 (0x400) -> FITS EN!
+            # Target 3: fallback parent with [Item] (\x80\x22) + 1005 'B's + NUL (1008B raw)
+            #   -> EN expanded: 1008 + (6 - 2) = 1012 <= 1024 (0x400) -> FITS EN!
+            # Target 4: fallback item-name target (Juna Fruit article = 5B "Some ")
+            #   -> 1019 'C's + NUL = 1020B; +5B article = 1025 > 1024 (0x400) when item_article_kind applies!
+            en_entries = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="Eirika",
+                    message_text="Eirika", encoded_bytes=b"Eirika\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=1, definition=None, source_text="Rapier",
+                    message_text="Rapier", encoded_bytes=b"Rapier\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=2, definition=None, source_text="[CHAR]" + ("A" * 1005),
+                    message_text="[CHAR]" + ("A" * 1005),
+                    encoded_bytes=b"\x80\x12" + (b"A" * 1005) + b"\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=3, definition=None, source_text="[Item]" + ("B" * 1005),
+                    message_text="[Item]" + ("B" * 1005),
+                    encoded_bytes=b"\x80\x22" + (b"B" * 1005) + b"\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=4, definition=None, source_text="C" * 1018,
+                    message_text="C" * 1018,
+                    encoded_bytes=(b"C" * 1018) + b"\x00",
+                ),
+            )
+
+            def _ja_translated(tid: int, txt: str) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="authored",
+                    mapping_source={},
+                    locale_provider_kind="authored",
+                    control_domain=CONTROL_DOMAIN_FE8U,
+                    source_text=txt,
+                    encoded_bytes=txt.encode("utf-8") + b"\x00",
+                    fallback_kind=FALLBACK_KIND_NONE,
+                    fallback_reason=None,
+                    note=None,
+                )
+
+            def _ja_fallback(tid: int) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="english_fallback",
+                    mapping_source={"reason": "test fallback"},
+                    locale_provider_kind=None,
+                    control_domain=None,
+                    source_text=None,
+                    encoded_bytes=None,
+                    fallback_kind=FALLBACK_KIND_EXPLICIT_ENGLISH,
+                    fallback_reason="test fallback",
+                    note=None,
+                )
+
+            # Positive boundary: 6 CJK chars = 18 UTF-8 bytes -> 1008 + (18 - 2) = 1024 == 0x400 -> PASSES!
+            ja_fit_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 6),
+                    _ja_translated(1, "い" * 6),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_fit_bundle,),
+                english_entries=en_entries,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                character_name_targets=frozenset((0,)),
+                item_name_targets=frozenset((1,)),
+            )
+
+            # Adversarial (2a): longer localized character name (7 CJK chars = 21 UTF-8 bytes)
+            # overflows fallback target 0x0002 containing [CHAR]: 1008 + (21 - 2) = 1027 > 0x400!
+            ja_char_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 7),
+                    _ja_translated(1, "い" * 6),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0002:.*expanded substitutions \(1027 bytes\).*0x400",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_char_ovf_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                )
+
+            # Adversarial (2b): longer localized item name (7 CJK chars = 21 UTF-8 bytes)
+            # overflows fallback target 0x0003 containing [Item]: 1008 + (21 - 2) = 1027 > 0x400!
+            ja_item_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 6),
+                    _ja_translated(1, "い" * 7),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0003:.*expanded substitutions \(1027 bytes\).*0x400",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_item_ovf_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                )
+
+            # Adversarial (2c): fallback entry enforces locale-specific dest_buffer_limit!
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0004:.*1019 bytes including NUL.*capacity 512 bytes",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_fit_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                    dest_buffer_limit_entries={
+                        4: ((512, "src/unit.c:F (GetStringFromIndexInBuffer)", frozenset(("en",))),)
+                    },
+                )
+
+            # Also verify fallback target 0x0004 as an English-grammar item name with Juna Fruit
+            # 5-byte article prefix ("Some "): 1018+'\\0'=1019+5=1024 passes on EN & JA fallback;
+            # 1019+'\\0'=1020+5=1025 > 0x400 fails on EN and when locale-specific dest/transform applies!
+            en_art_ok = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="C" * 1018,
+                    message_text="C" * 1018, encoded_bytes=(b"C" * 1018) + b"\x00",
+                ),
+            )
+            ja_art_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_ja_fallback(0),),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_art_bundle,),
+                english_entries=en_art_ok,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                item_name_targets=frozenset((0,)),
+                item_article_kinds={0: ITEM_ARTICLE_JUNA_FRUIT},
+            )
+
+    def test_pr530_round63_compiler_generated_labels_block_sentinel_exclusion(self):
+        """PR #530 Round-63 (4936809601): compiler-generated labels (<D.N>:, <bb N>:) must block sentinel exclusion in both indexed and scalar helpers."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _dominating_excluded_sentinels,
+            _dominating_scalar_excluded_sentinels,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r63-4936809601-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            # Adversarial (1): exact Round-63 finding cases where a loop guard can be skipped
+            # when flag == 0 (or exited early via break), leaving compiler-generated <D.N>: labels
+            # between the guard and GetStringFromIndex. Both indexed and scalar helpers must fail closed.
+            for label, body in (
+                (
+                    "indexed-while-loop",
+                    "while (flag)\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-table-while-loop",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-const-while-loop",
+                    "int id = i ? 1 : 99;\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "indexed-for-loop",
+                    "for (; flag; )\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-do-break",
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (sIds[i] == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-do-break",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (id == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(adversarial=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"99.*outside the active message set"):
+                        validate_compiled_references(ctx, target_count=3)
+                    with self.assertRaisesRegex(GameCatalogError, r"99.*outside the active message set"):
+                        admit_english_catalog(
+                            english_texts_path=files["texts"],
+                            english_definitions_path=files["defs"],
+                            target_header_path=files["header"],
+                            compile_context_path=ctx,
+                            event_root_path=ev_dir,
+                        )
+
+            # Positive controls (2): genuine dominating guards without any intervening
+            # compiler-generated label still exclude sentinel 99 cleanly in both helpers.
+            for label, body in (
+                (
+                    "indexed-dominating-early-return",
+                    "if (sIds[i] == 99) return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-dominating-ne",
+                    "if (sIds[i] != 99) {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "indexed-dominating-else",
+                    "if (sIds[i] == 99) {\n"
+                    "    return;\n"
+                    "} else {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "scalar-table-dominating-early-return",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-table-dominating-ne",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id != 99) {\n"
+                    "    GetStringFromIndex(id);\n"
+                    "}",
+                ),
+                (
+                    "scalar-const-dominating-early-return",
+                    "int id = i ? 1 : 99;\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(positive=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        "    (void)flag;\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    validate_compiled_references(ctx, target_count=3)
+                    admit_english_catalog(
+                        english_texts_path=files["texts"],
+                        english_definitions_path=files["defs"],
+                        target_header_path=files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+        # Direct helper checks for both <D.100>: and <bb 2>: generated label formats across
+        # early-return, !=, and else branches in both indexed and scalar sentinel helpers.
+        for gen_label in ("<D.100>:", "<bb 2>:"):
+            for branch_name, idx_block, sc_block in (
+                (
+                    "early-return",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(sIds[i]);\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(id);\n}}",
+                ),
+                (
+                    "ne-branch",
+                    f"{{\n  if (sIds[i] != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+                (
+                    "else-branch",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+            ):
+                with self.subTest(gen_label=gen_label, branch=branch_name):
+                    self.assertEqual(
+                        _dominating_excluded_sentinels(
+                            idx_block, idx_block.index("GetStringFromIndex"), "sIds", "i"
+                        ),
+                        [],
+                    )
+                    self.assertEqual(
+                        _dominating_scalar_excluded_sentinels(
+                            sc_block, sc_block.index("GetStringFromIndex"), "id"
+                        ),
+                        [],
+                    )
+
+    def test_pr531_review_6364777985_weak_asmc_safe_and_unconditional_overrides(self):
+        """PR #531 Review 6364777985: ELF winner resolution for ASMC safe checkers (4940727347) and unconditional Slot-C callback indexes (4940727404)."""
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6364777985-", dir=ROOT / "build") as td:
+            work = Path(td)
+            u_strong = work / "strong_unit.c"
+            u_weak = work / "weak_unit.c"
+            u_ext = work / "ext_unit.c"
+            unit_s = _unit_dict(
+                self.compiler,
+                logical_source="src/strong_unit.c",
+                source_path=u_strong,
+                object_path=work / "strong_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_w = _unit_dict(
+                self.compiler,
+                logical_source="src/weak_unit.c",
+                source_path=u_weak,
+                object_path=work / "weak_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_e = _unit_dict(
+                self.compiler,
+                logical_source="src/ext_unit.c",
+                source_path=u_ext,
+                object_path=work / "ext_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_sw = _write_context(work / "ctx_sw.json", [unit_s, unit_w, unit_e])
+            ctx_ws = _write_context(work / "ctx_ws.json", [unit_w, unit_s, unit_e])
+
+            ev_hdr = (
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n'
+            )
+
+            # === (1) Finding 4940727347: Weak no-op ASMC callback & transitive callee overridden
+            #         by strong Slot-C or queue mutator in another TU ===
+            # (1a) Weak no-op defined in the event's OWN source file overridden by strong SetEventSlotC(99):
+            #      MUST NOT accept the weak no-op as safe; MUST reject 99 in both observation orders!
+            u_strong.write_text(
+                ev_hdr + "void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; }\n"
+                + "CONST_DATA EventScr gEvWeakSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(WeakNoopCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-weak-noop-overridden-by-strong-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (1b) Valid strong SetEventSlotC(2) overriding weak no-op after SVAL(EVT_SLOT_C, 1):
+            #      MUST qualify 2 in continuations + direct_talk (NOT falsely keep stale 1 only)!
+            u_strong.write_text(
+                ev_hdr + "void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-weak-noop-overridden-by-strong-2", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(2, conts)
+                    self.assertNotIn(1, conts)
+                    self.assertIn(2, robs["direct_talk"])
+                    self.assertNotIn(1, robs["direct_talk"])
+
+            # (1c) Transitive callee: static entry calls weak no-op helper in same TU, overridden by
+            #      strong SetEventSlotC(99) / SetEventSlotC(2) in another TU!
+            u_strong.write_text(
+                ev_hdr + "void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; }\n"
+                + "static void StaticEntryCb(struct EventEngineProc *proc) { WeakHelperCb(proc); }\n"
+                + "CONST_DATA EventScr gEvWeakTransitiveSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(StaticEntryCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-transitive-weak-noop-strong-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            u_strong.write_text(
+                ev_hdr + "void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-transitive-weak-noop-strong-2", order=label):
+                    _, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(2, robs["direct_talk"])
+
+            # (1d) Weak no-op (both direct callback and transitive callee) overridden by strong queue mutator:
+            #      MUST NOT preserve stale queued 1; MUST fail closed with unreconstructable queue mutation!
+            for q_case, weak_defs, asmc_sym, strong_def in (
+                (
+                    "queue-direct-weak-noop-strong-mutator",
+                    "__attribute__((weak)) void WeakQueueCb(struct EventEngineProc *proc) { (void)proc; }\n",
+                    "WeakQueueCb",
+                    "void WeakQueueCb(struct EventEngineProc *proc) { (void)proc; SlotQueuePush(99); }\n",
+                ),
+                (
+                    "queue-transitive-weak-noop-strong-mutator",
+                    "__attribute__((weak)) void WeakQueueHelper(struct EventEngineProc *proc) { (void)proc; }\n"
+                    "static void StaticQueueEntry(struct EventEngineProc *proc) { WeakQueueHelper(proc); }\n",
+                    "StaticQueueEntry",
+                    "void WeakQueueHelper(struct EventEngineProc *proc) { (void)proc; SlotQueuePush(99); }\n",
+                ),
+            ):
+                u_strong.write_text(ev_hdr + strong_def, encoding="ascii")
+                u_weak.write_text(
+                    ev_hdr
+                    + weak_defs
+                    + "CONST_DATA EventScr gEvWeakQueue[] = {\n"
+                    + "    SVAL(EVT_SLOT_D, 0)\n"
+                    + "    SVAL(EVT_SLOT_1, 1)\n"
+                    + "    SENQUEUE1\n"
+                    + f"    ASMC({asmc_sym})\n"
+                    + "    SDEQUEUE(EVT_SLOT_2)\n"
+                    + "    TEXTSHOW(0xFFFF)\n"
+                    + "    TEXTEND\n"
+                    + "    REMA\n"
+                    + "    ENDA\n"
+                    + "};\n",
+                    encoding="ascii",
+                )
+                for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                    with self.subTest(case=q_case, order=label):
+                        with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                            validate_compiled_references(ctx_p, target_count=4)
+
+            # (1e) Positive control: strong no-op overrides weak Slot-C & queue mutator -> preserves 1 & 2!
+            u_strong.write_text(
+                ev_hdr + "void StrongSafeCb(struct EventEngineProc *proc) { (void)proc; }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void StrongSafeCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(99);\n"
+                + "    SlotQueuePush(99);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStrongSafeQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 1)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(StrongSafeCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStrongSafeSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(StrongSafeCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="strong-noop-beats-weak-mutator", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, conts)
+                    self.assertIn(2, conts)
+                    self.assertNotIn(99, conts)
+                    self.assertNotIn(99, robs["direct_talk"])
+
+            # === (2) Finding 4940727404: Weak unconditional Slot-C setter overridden by strong
+            #         conditional Slot-C setter ===
+            # (2a) Event in the weak TU AND event in a separate TU: incoming Slot-C 99 survives
+            #      when strong conditional setter skips SetEventSlotC -> MUST reject 99 in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(1);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTu[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 99)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="uncond-weak-overridden-by-strong-cond-same-tu-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (2b) Valid incoming Slot-C (both concrete SVAL 2 and prior ASMC SetPrior3 -> 3) with
+            #      weak unconditional setter overridden by strong conditional setter: BOTH incoming
+            #      targets AND callback's 1 MUST be qualified (for same-TU and external-TU events)!
+            u_weak.write_text(
+                ev_hdr
+                + "static void SetPrior3(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(3); }\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTuValid[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTuPriorAsmc[] = {\n"
+                + "    ASMC(SetPrior3)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text(
+                ev_hdr
+                + "extern void MaybeSetSlotC(struct EventEngineProc *proc);\n"
+                + "CONST_DATA EventScr gEvWeakUncondExtTuValid[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="uncond-weak-overridden-by-strong-cond-qualifies-both", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, conts)
+                    self.assertIn(2, conts)
+                    self.assertIn(3, conts)
+                    self.assertIn(1, robs["direct_talk"])
+                    self.assertIn(3, robs["direct_talk"])
+
+            # (2c) Ambiguous two-weak callbacks (no strong override) fail closed in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(2);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("ab", ctx_sw), ("ba", ctx_ws)):
+                with self.subTest(case="uncond-ambiguous-two-weak", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (2d) Positive control: strong unconditional SetEventSlotC(1) overriding weak conditional
+            #      setter overwrites incoming 99 and admits cleanly in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStrongUncondWins[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 99)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="strong-uncond-beats-weak-cond", order=label):
+                    _, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs["direct_talk"])
+
+    def test_pr531_review_6366198650_local_primitive_shadow_mutations(self):
+        """PR #531 Review 6366198650 finding 4941896817: resolve selected definitions before primitive exemptions."""
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6366198650-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            u_ev = work / "ev_shadow.c"
+            u_other = work / "other_shadow.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/other_shadow.c",
+                        source_path=u_other,
+                        object_path=work / "other_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            ev_hdr = (
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n'
+            )
+            u_other.write_text('#include "global.h"\nvoid DummyOther6366(void) {}\n', encoding="ascii")
+
+            # (1a) Local `static void Decompress` writing gEventSlots[0xC] directly after SVAL(EVT_SLOT_C, 1):
+            #      MUST invalidate stale 1 in _build_asmc_safe_checker AND reject raw Slot-C write in
+            #      _build_slot_c_callback_resolver instead of exempting "Decompress"!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { gEventSlots[0xC] = 2; }\n"
+                + "static void HelperCallsLocalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressRawSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1b) Slot-C callback combining SetEventSlotC(1) with local `static void Decompress`
+            #      that writes gEventSlots[0xC] = 2 directly: _build_slot_c_callback_resolver MUST
+            #      traverse local Decompress and fail closed instead of skipping it!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { gEventSlots[0xC] = 2; }\n"
+                + "static void SlotCCbCallsLocalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvSlotCCbLocalDecompress[] = {\n"
+                + "    ASMC(SlotCCbCallsLocalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1c) Local `static void Decompress` calling SetEventSlotC(2) after SVAL(EVT_SLOT_C, 1):
+            #      MUST qualify target 2 (NOT preserve stale 1 only) and reject out-of-range 99!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SetEventSlotC(2); }\n"
+                + "static void HelperCallsLocalDecompressSet(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressSetSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompressSet)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts, _, robs = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(2, conts)
+            self.assertIn(2, robs["direct_talk"])
+
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SetEventSlotC(99); }\n"
+                + "static void HelperCallsLocalDecompressSetBad(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressSetSlotCBad[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompressSetBad)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1d) Local `static void Decompress` mutating gEventSlotQueue between SENQUEUE1 and SDEQUEUE:
+            #      MUST NOT preserve stale queued 1; MUST fail closed with unreconstructable queue mutation!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SlotQueuePush(99); }\n"
+                + "static void HelperCallsLocalDecompressQueue(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 1)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(HelperCallsLocalDecompressQueue)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # (1e) Non-stock global `void Decompress` in another TU writing gEventSlots[0xC] directly:
+            #      MUST also resolve and reject!
+            u_other.write_text(
+                ev_hdr + "void Decompress(const void *src, void *dst) { (void)src; (void)dst; gEventSlots[0xC] = 2; }\n",
+                encoding="ascii",
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void HelperCallsGlobalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvGlobalCustomDecompress[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsGlobalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1f) Positive control: real stock src/bmlib.c:Decompress preserves Slot-C and queue
+            #      AND is admitted inside a SetEventSlotC callback, while a local non-mutating
+            #      `static void Decompress(void) {}` also passes!
+            ctx_stock = _write_context(
+                work / "ctx_stock.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/bmlib.c",
+                        source_path=ROOT / "src/bmlib.c",
+                        object_path=work / "bmlib.o",
+                    ),
+                ],
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void SafeStockDecompressCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "static void SafeStockDecompressSlotCCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "    SetEventSlotC(3);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStockDecompressSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(SafeStockDecompressCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStockDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 2)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(SafeStockDecompressCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStockDecompressCbProducer[] = {\n"
+                + "    ASMC(SafeStockDecompressSlotCCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts_s, _, robs_s = validate_compiled_references(
+                ctx_stock, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_s)
+            self.assertIn(2, conts_s)
+            self.assertIn(3, conts_s)
+            self.assertIn(3, robs_s["direct_talk"])
+
+            # (1g) Local non-mutating `static void Decompress(void) {}` preserves Slot-C and queue.
+            u_other.write_text('#include "global.h"\nvoid DummyOther6366(void) {}\n', encoding="ascii")
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) {}\n"
+                + "static void SafeLocalDecompressCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalNoopDecompressSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(SafeLocalDecompressCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvLocalNoopDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 2)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(SafeLocalDecompressCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts_ln, _, _ = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_ln)
+            self.assertIn(2, conts_ln)
+
+            # (1h) Overridden logical_source="src/bmlib.c" pointing to a non-canonical file
+            #      whose global Decompress writes gEventSlots[0xC] MUST NOT get stock exemption!
+            u_bmlib_ov = work / "bmlib_override.c"
+            u_bmlib_ov.write_text(
+                ev_hdr
+                + "void Decompress(const void *src, void *dst) { (void)src; (void)dst; gEventSlots[0xC] = 2; }\n",
+                encoding="ascii",
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void HelperCallsOverriddenBmlib(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvOverriddenBmlib[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsOverriddenBmlib)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            ctx_ov = _write_context(
+                work / "ctx_ov.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/bmlib.c",
+                        source_path=u_bmlib_ov,
+                        object_path=work / "bmlib_ov.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx_ov, target_count=4, return_renderer_observations=True)
+
+            # (1i) Direct observation check: even canonical src/bmlib.c:Decompress fails closed
+            #      if its observation records direct Slot-C or direct queue mutations!
+            from scripts.localization.game_catalog.compiled_inputs import (
+                _build_asmc_safe_checker,
+                _build_slot_c_callback_resolver,
+            )
+
+            caller_obs = {
+                "logical_source": "src/caller.c",
+                "selected_source": "src/caller.c",
+                "local_defined_functions": ["MyCb"],
+                "global_defined_functions": [],
+                "function_calls": {"MyCb": ["Decompress"]},
+                "event_slot_c_calls": [{"caller": "MyCb", "value": 1}],
+            }
+            mut_bmlib_obs = {
+                "logical_source": "src/bmlib.c",
+                "selected_source": "src/bmlib.c",
+                "local_defined_functions": [],
+                "global_defined_functions": ["Decompress"],
+                "function_calls": {"Decompress": ["func_lut"]},
+                "indirect_call_functions": ["Decompress"],
+                "queue_mutating_functions": ["Decompress"],
+                "slot_c_mutating_functions": ["Decompress"],
+                "raw_slot_c_mutating_functions": ["Decompress"],
+            }
+            q_chk = _build_asmc_safe_checker(
+                [caller_obs, mut_bmlib_obs], mutating_field="queue_mutating_functions"
+            )
+            sc_chk = _build_asmc_safe_checker(
+                [caller_obs, mut_bmlib_obs], mutating_field="slot_c_mutating_functions"
+            )
+            self.assertFalse(q_chk(0, "MyCb"))
+            self.assertFalse(sc_chk(0, "MyCb"))
+            cb_res = _build_slot_c_callback_resolver([caller_obs, mut_bmlib_obs])
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                cb_res(0, "MyCb")
+
+    def test_pr531_review_6366729561_compiled_wrapper_dispatch_targets(self) -> None:
+        """PR #531 Review 6366729561 finding 4942330122: resolve compiled wrapper dispatch targets instead of exempting by pathname."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _build_asmc_safe_checker,
+            _build_slot_c_callback_resolver,
+            observe_compile_unit,
+        )
+
+        ev_hdr = (
+            '#include "global.h"\n'
+            '#include "event.h"\n'
+            '#include "eventscript.h"\n'
+            '#include "EAstdlib.h"\n'
+        )
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r6366729561-f1-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            (work / "src").mkdir(parents=True, exist_ok=True)
+            u_ev = work / "src/ev_dispatch.c"
+            u_ev.write_text(
+                ev_hdr
+                + "extern u32 CallARM_DecompTextBounded(const u8 *, char *, u32, const u32 *, u32);\n"
+                + "extern void DrawGlyphRam(u16 *, u32 *, u32 *, int);\n"
+                + "extern void CallARM_DecompText(const char *, char *);\n"
+                + "static void AsmcCallsBounded(struct EventEngineProc *proc) {\n"
+                + "    char buf[8];\n"
+                + "    (void)proc;\n"
+                + "    CallARM_DecompTextBounded((const u8 *)0, buf, 8u, (const u32 *)0, 0u);\n"
+                + "}\n"
+                + "static void AsmcCallsDrawGlyph(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    DrawGlyphRam((u16 *)0, (u32 *)0, (u32 *)0, 0);\n"
+                + "    CallARM_DecompText((const char *)0, (char *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvBounded[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(AsmcCallsBounded)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+
+            # (1) Genuine unmodified stock src/ramfunc.c passes cleanly via compiled target resolution!
+            ctx_stock = _write_context(
+                work / "ctx_stock.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_dispatch.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_dispatch.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ramfunc.c",
+                        source_path=ROOT / "src/ramfunc.c",
+                        object_path=work / "ramfunc_stock.o",
+                        extra_flags=("-O2", "-g2"),
+                    ),
+                ],
+            )
+            ev_obs = observe_compile_unit(
+                json.loads(ctx_stock.read_text(encoding="utf-8"))["units"][0],
+                source_root=ROOT,
+            )
+            stock_rf_obs = observe_compile_unit(
+                json.loads(ctx_stock.read_text(encoding="utf-8"))["units"][1],
+                source_root=ROOT,
+            )
+            q_stock = _build_asmc_safe_checker(
+                [ev_obs, stock_rf_obs], mutating_field="queue_mutating_functions"
+            )
+            sc_stock = _build_asmc_safe_checker(
+                [ev_obs, stock_rf_obs], mutating_field="slot_c_mutating_functions"
+            )
+            cb_stock = _build_slot_c_callback_resolver([ev_obs, stock_rf_obs])
+            self.assertTrue(q_stock(0, "AsmcCallsBounded"))
+            self.assertTrue(sc_stock(0, "AsmcCallsBounded"))
+            self.assertEqual(cb_stock(0, "AsmcCallsBounded"), [])
+            self.assertTrue(q_stock(0, "AsmcCallsDrawGlyph"))
+            self.assertTrue(sc_stock(0, "AsmcCallsDrawGlyph"))
+            self.assertEqual(cb_stock(0, "AsmcCallsDrawGlyph"), [])
+            models_stock, _, _ = validate_compiled_references(
+                ctx_stock, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, models_stock)
+
+            # Helper to build a context whose source_root is `work` so `src/ramfunc.c` and
+            # `src/bmlib.c` live at their EXACT canonical relative pathnames!
+            def _canonical_unit(rel_src: str, obj_name: str) -> dict:
+                return {
+                    "logical_source": rel_src,
+                    "selected_source": rel_src,
+                    "compiler_input": rel_src,
+                    "object": obj_name,
+                    "preprocessor_argv": [],
+                    "compiler_argv": [
+                        self.compiler,
+                        "-mcpu=arm7tdmi",
+                        "-mthumb",
+                        "-std=gnu11",
+                        "-fgnu89-inline",
+                        "-DMODERN=1",
+                        "-DNONMATCHING=1",
+                        "-DBUGFIX=1",
+                        f"-I{ROOT / 'include'}",
+                        f"-I{ROOT}",
+                        "-O0",
+                        "-g2",
+                        "-c",
+                        rel_src,
+                        "-o",
+                        obj_name,
+                    ],
+                }
+
+            def _write_canonical_ctx(name: str, units: list[dict]) -> Path:
+                p = work / name
+                p.write_text(
+                    json.dumps({
+                        "schema_version": 1,
+                        "kind": "fe8-selected-text-inputs",
+                        "source_root": str(work),
+                        "linker": "arm-none-eabi-ld",
+                        "units": units,
+                    }),
+                    encoding="utf-8",
+                )
+                return p
+
+            # (2) Canonical `src/ramfunc.c` where CallARM_DecompTextBounded assigns `ramFn` to a
+            #     helper calling SetEventSlotC(99): BOTH _build_asmc_safe_checker AND
+            #     _build_slot_c_callback_resolver MUST traverse the helper and catch ID 99!
+            stock_rf_src = (ROOT / "src/ramfunc.c").read_text(encoding="utf-8")
+            evil_rf = work / "src/ramfunc.c"
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "u32 CallARM_DecompTextBounded(",
+                    "extern void SetEventSlotC(u32 value);\n"
+                    "static u32 EvilSlotC99(\n"
+                    "    const u8 *input, char *buffer, u32 capacity, const u32 *table, u32 rootNode)\n"
+                    "{\n"
+                    "    (void)input; (void)buffer; (void)capacity; (void)table; (void)rootNode;\n"
+                    "    SetEventSlotC(99);\n"
+                    "    return 0u;\n"
+                    "}\n"
+                    "u32 CallARM_DecompTextBounded(",
+                    1,
+                ).replace(
+                    "BoundedDecodeRamFn ramFn = ReadBoundedDecodeRamSlot();",
+                    "BoundedDecodeRamFn ramFn = EvilSlotC99;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            u_ev_can = _canonical_unit("src/ev_dispatch.c", "ev_dispatch_can.o")
+            u_rf_can = _canonical_unit("src/ramfunc.c", "ramfunc_evil.o")
+            ctx_evil_rf = _write_canonical_ctx("ctx_evil_rf.json", [u_ev_can, u_rf_can])
+            obs_ev_can = observe_compile_unit(u_ev_can, source_root=work)
+            obs_rf_evil = observe_compile_unit(u_rf_can, source_root=work)
+            sc_evil = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_evil], mutating_field="slot_c_mutating_functions"
+            )
+            cb_evil = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_evil])
+            self.assertFalse(sc_evil(0, "AsmcCallsBounded"))
+            self.assertEqual([v for _s, v in cb_evil(0, "AsmcCallsBounded")], [99])
+            with self.assertRaisesRegex(CompiledInputError, r"99 / 0x0063.*outside the active message set"):
+                validate_compiled_references(ctx_evil_rf, target_count=4, return_renderer_observations=True)
+
+            # (3) Canonical `src/ramfunc.c` where CallARM_DecompTextBounded assigns `ramFn` to an
+            #     unproven external dynamic pointer: BOTH analyses MUST fail closed!
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "u32 CallARM_DecompTextBounded(",
+                    "extern BoundedDecodeRamFn gUnprovenDynamicFn;\n"
+                    "u32 CallARM_DecompTextBounded(",
+                    1,
+                ).replace(
+                    "BoundedDecodeRamFn ramFn = ReadBoundedDecodeRamSlot();",
+                    "BoundedDecodeRamFn ramFn = gUnprovenDynamicFn;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            obs_rf_dyn = observe_compile_unit(
+                _canonical_unit("src/ramfunc.c", "ramfunc_dyn.o"), source_root=work
+            )
+            q_dyn = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_dyn], mutating_field="queue_mutating_functions"
+            )
+            sc_dyn = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_dyn], mutating_field="slot_c_mutating_functions"
+            )
+            cb_dyn = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_dyn])
+            self.assertFalse(q_dyn(0, "AsmcCallsBounded"))
+            self.assertFalse(sc_dyn(0, "AsmcCallsBounded"))
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved external function gUnprovenDynamicFn"):
+                cb_dyn(0, "AsmcCallsBounded")
+
+            # (4) Canonical `src/ramfunc.c` where StoreRoutinesToIRAM redirects `gUnk_67` (DrawGlyphRam)
+            #     to a helper calling SetEventSlotC(99): BOTH analyses MUST catch ID 99!
+            evil_rf.write_text(
+                stock_rf_src.replace(
+                    "void StoreRoutinesToIRAM(void)",
+                    "extern void SetEventSlotC(u32 value);\n"
+                    "static void EvilGlyph99(u16 *a, u32 *b, u32 *c, int d) {\n"
+                    "    (void)a; (void)b; (void)c; (void)d;\n"
+                    "    SetEventSlotC(99);\n"
+                    "}\n"
+                    "void StoreRoutinesToIRAM(void)",
+                    1,
+                ).replace(
+                    "gUnk_67 = (void *)(gUnk_68 + (DrawGlyph    - ARMCodeToCopy_Start));",
+                    "gUnk_67 = EvilGlyph99;",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            obs_rf_g67 = observe_compile_unit(
+                _canonical_unit("src/ramfunc.c", "ramfunc_g67.o"), source_root=work
+            )
+            sc_g67 = _build_asmc_safe_checker(
+                [obs_ev_can, obs_rf_g67], mutating_field="slot_c_mutating_functions"
+            )
+            cb_g67 = _build_slot_c_callback_resolver([obs_ev_can, obs_rf_g67])
+            self.assertFalse(sc_g67(0, "AsmcCallsDrawGlyph"))
+            self.assertEqual([v for _s, v in cb_g67(0, "AsmcCallsDrawGlyph")], [99])
+
+            # (5) Canonical `src/bmlib.c` where Decompress's static `func_lut` includes a helper
+            #     calling SetEventSlotC(99): BOTH analyses MUST traverse the modified LUT target!
+            u_ev_decomp = work / "src/ev_decomp.c"
+            u_ev_decomp.write_text(
+                ev_hdr
+                + "extern void Decompress(const void *src, void *dst);\n"
+                + "static void AsmcCallsDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_bmlib_can = work / "src/bmlib.c"
+            u_bmlib_can.write_text(
+                '#include "global.h"\n'
+                "extern void SetEventSlotC(u32 value);\n"
+                "static void EvilDecomp99(const void *src, void *dst) {\n"
+                "    (void)src; (void)dst;\n"
+                "    SetEventSlotC(99);\n"
+                "}\n"
+                "void Decompress(const void *src, void *dst) {\n"
+                "    typedef void (*DecompressFunc)(const void *src, void *dst);\n"
+                "    static CONST_DATA DecompressFunc func_lut[] = {\n"
+                "        EvilDecomp99,\n"
+                "        LZ77UnCompWram,\n"
+                "    };\n"
+                "    func_lut[((uintptr_t)src) & 1u](src, dst);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            obs_ev_d = observe_compile_unit(
+                _canonical_unit("src/ev_decomp.c", "ev_decomp.o"), source_root=work
+            )
+            obs_bm_d = observe_compile_unit(
+                _canonical_unit("src/bmlib.c", "bmlib_evil_lut.o"), source_root=work
+            )
+            sc_bm = _build_asmc_safe_checker(
+                [obs_ev_d, obs_bm_d], mutating_field="slot_c_mutating_functions"
+            )
+            cb_bm = _build_slot_c_callback_resolver([obs_ev_d, obs_bm_d])
+            self.assertFalse(sc_bm(0, "AsmcCallsDecompress"))
+            self.assertEqual([v for _s, v in cb_bm(0, "AsmcCallsDecompress")], [99])
+
+    def test_step2_content_cache_parity_invalidation_and_corruption_recovery(self):
+        from scripts.localization.game_catalog import compiled_inputs as ci
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cache_dir = work / "step2_cache"
+            inc_early = work / "inc_early"
+            inc_late = work / "inc_late"
+            inc_early.mkdir()
+            inc_late.mkdir()
+            hdr = inc_late / "local_val.h"
+            hdr.write_text("#define TEST_MSG_ID 1\n", encoding="ascii")
+            src = work / "cached_unit.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "local_val.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *Lookup(void) { return GetStringFromIndex(TEST_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            unit = _unit_dict(
+                self.compiler,
+                logical_source="src/cached_unit.c",
+                source_path=src,
+                object_path=work / "cached_unit.o",
+                extra_flags=[f"-I{inc_early}", f"-I{inc_late}", "-g3"],
+            )
+            # 1. Strip -g3 from preprocess command so debug builds never dump unused #defines.
+            pre_cmd = ci._observation_preprocess_command(
+                unit, preprocessed_output=work / "probe.i"
+            )
+            self.assertNotIn("-g3", pre_cmd)
+
+            # 2. Exact byte-for-byte parity across cache=off, cache=cold, and cache=warm.
+            old_env = os.environ.get("FE8_TEXTOBS_CACHE_DIR")
+            try:
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = "off"
+                obs_off = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertFalse(cache_dir.exists())
+
+                os.environ["FE8_TEXTOBS_CACHE_DIR"] = str(cache_dir)
+                dep_cold = work / "cold.d"
+                obs_cold = ci.observe_compile_unit(
+                    unit, source_root=ROOT, depfile_path=dep_cold, depfile_target=work / "cold.obs"
+                )
+                self.assertEqual(obs_cold, obs_off)
+                step2_files = list(cache_dir.rglob("*.json"))
+                self.assertEqual(len(step2_files), 1)
+
+                # Warm hit keeps Step-1 gcc -E live (fresh depfile) while skipping Step-2 gcc -c.
+                orig_run = ci.subprocess.run
+                seen_preprocess = []
+                seen_compile = []
+
+                def guard_run(cmd, *a, **kw):
+                    if isinstance(cmd, (list, tuple)):
+                        if "-E" in cmd:
+                            seen_preprocess.append(cmd)
+                        if "-c" in cmd:
+                            seen_compile.append(cmd)
+                    return orig_run(cmd, *a, **kw)
+
+                ci.subprocess.run = guard_run
+                dep_warm = work / "warm.d"
+                try:
+                    obs_warm = ci.observe_compile_unit(
+                        unit, source_root=ROOT, depfile_path=dep_warm, depfile_target=work / "warm.obs"
+                    )
+                finally:
+                    ci.subprocess.run = orig_run
+                self.assertEqual(len(seen_preprocess), 1)
+                self.assertEqual(seen_compile, [])
+                self.assertEqual(obs_warm, obs_off)
+                self.assertTrue(dep_warm.is_file())
+                self.assertIn("local_val.h", dep_warm.read_text(encoding="utf-8"))
+
+                # 3a. Malformed-JSON Step-2 cache entry fails closed and recomputes.
+                step2_files[0].write_text("{corrupt json", encoding="utf-8")
+                obs_repaired = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired, obs_off)
+
+                # 3b. Valid-JSON corruption (wrong field type or tampered digest) also fails closed.
+                corrupt_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                corrupt_doc["step2"]["direct_calls"] = {}
+                step2_files[0].write_text(json.dumps(corrupt_doc), encoding="utf-8")
+                obs_repaired_type = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_type, obs_off)
+
+                tampered_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                tampered_doc["step2"]["direct_calls"] = []
+                step2_files[0].write_text(json.dumps(tampered_doc), encoding="utf-8")
+                obs_repaired_digest = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_digest, obs_off)
+
+                # Non-JSON NaN payload inside step2 must fail closed without raising.
+                nan_doc = json.loads(step2_files[0].read_text(encoding="utf-8"))
+                nan_doc["step2"]["direct_calls"] = [float("nan")]
+                step2_files[0].write_text(json.dumps(nan_doc, allow_nan=True), encoding="utf-8")
+                obs_repaired_nan = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_repaired_nan, obs_off)
+
+                # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
+                hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
+                obs_updated = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_updated["direct_calls"][0]["value"], 2)
+
+                # 5. Adding a shadowing header in an earlier -I directory updates live unit.i!
+                (inc_early / "local_val.h").write_text("#define TEST_MSG_ID 3\n", encoding="ascii")
+                obs_shadowed = ci.observe_compile_unit(unit, source_root=ROOT)
+                self.assertEqual(obs_shadowed["direct_calls"][0]["value"], 3)
+
+                # 6. Editing a -isystem header updates live unit.i cleanly.
+                sys_inc = work / "custom_sys"
+                sys_inc.mkdir()
+                sys_hdr = sys_inc / "sys_val.h"
+                sys_hdr.write_text("#define SYS_MSG_ID 7\n", encoding="ascii")
+                src_sys = work / "sys_unit.c"
+                src_sys.write_text(
+                    '#include "global.h"\n'
+                    "#include <sys_val.h>\n"
+                    "char *GetStringFromIndex(int index);\n"
+                    "char *Lookup(void) { return GetStringFromIndex(SYS_MSG_ID); }\n",
+                    encoding="ascii",
+                )
+                unit_sys = _unit_dict(
+                    self.compiler,
+                    logical_source="src/sys_unit.c",
+                    source_path=src_sys,
+                    object_path=work / "sys_unit.o",
+                    extra_flags=["-isystem", str(sys_inc)],
+                )
+                self.assertEqual(
+                    ci.observe_compile_unit(unit_sys, source_root=ROOT)["direct_calls"][0]["value"],
+                    7,
+                )
+                sys_hdr.write_text("#define SYS_MSG_ID 8\n", encoding="ascii")
+                self.assertEqual(
+                    ci.observe_compile_unit(unit_sys, source_root=ROOT)["direct_calls"][0]["value"],
+                    8,
+                )
+            finally:
+                if old_env is None:
+                    os.environ.pop("FE8_TEXTOBS_CACHE_DIR", None)
+                else:
+                    os.environ["FE8_TEXTOBS_CACHE_DIR"] = old_env
+
+    def test_raw_provider_anchor_and_english_source_include_invalidation(self):
+        from scripts.localization.game_catalog.english_source import load_english_source_entries
+        from scripts.localization.game_locales.raw_providers import _extract_c_anchor_bytes
+
+        sample_c = (
+            '#include "global.h"\n'
+            'const char gAnchorEx[] = "wrong";\n'
+            'const char gAnchor[] = "ok";\n'
+        )
+        self.assertEqual(
+            _extract_c_anchor_bytes(sample_c, source_path=Path("sample.c"), source_anchor="gAnchor"),
+            b"ok",
+        )
+        extern_c = 'extern const char gAnchor[] = "no";\n'
+        self.assertIsNone(
+            _extract_c_anchor_bytes(extern_c, source_path=Path("sample.c"), source_anchor="gAnchor")
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0\n", encoding="utf-8")
+            empty_inc = work / "empty.txt"
+            empty_inc.write_text("", encoding="utf-8")
+            main_txt = work / "texts.txt"
+            main_txt.write_text(
+                '#include "empty.txt"\n'
+                "#0x0\n"
+                "Hello[X]\n",
+                encoding="utf-8",
+            )
+            first = load_english_source_entries(main_txt, defs, target_count=1)
+            self.assertEqual(first[0].message_text.strip(), "Hello[X]")
+            # Editing ONLY the initially-empty included file (main_txt untouched)
+            # must invalidate the cache and surface the duplicate-ID error.
+            empty_inc.write_text("#0x0\nChanged[X]\n", encoding="utf-8")
+            with self.assertRaises(Exception):
+                load_english_source_entries(main_txt, defs, target_count=1)
+
+            # Retargeting an included symlink (included.txt -> old.txt -> new.txt)
+            # must invalidate the cache even when old.txt and new.txt stay unmodified.
+            old_target = work / "old.txt"
+            new_target = work / "new.txt"
+            old_target.write_text("#0x0\nOldText[X]\n", encoding="utf-8")
+            new_target.write_text("#0x0\nNewText[X]\n", encoding="utf-8")
+            sym_inc = work / "included.txt"
+            sym_inc.symlink_to(old_target)
+            sym_main = work / "sym_texts.txt"
+            sym_main.write_text('#include "included.txt"\n', encoding="utf-8")
+            res_old = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_old[0].message_text.strip(), "OldText[X]")
+            sym_inc.unlink()
+            sym_inc.symlink_to(new_target)
+            res_new = load_english_source_entries(sym_main, defs, target_count=1)
+            self.assertEqual(res_new[0].message_text.strip(), "NewText[X]")
+
+            # Symlink parent traversal (link/../part.txt where link -> real/sub)
+            # must track real/part.txt rather than lexically-collapsed <work>/part.txt.
+            real_dir = work / "real"
+            (real_dir / "sub").mkdir(parents=True)
+            real_part = real_dir / "part.txt"
+            real_part.write_text("#0x0\nRealV1[X]\n", encoding="utf-8")
+            (work / "part.txt").write_text("#0x0\nDecoy[X]\n", encoding="utf-8")
+            (work / "dirlink").symlink_to(real_dir / "sub")
+            dotdot_main = work / "dotdot_texts.txt"
+            dotdot_main.write_text('#include "dirlink/../part.txt"\n', encoding="utf-8")
+            r1 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r1[0].message_text.strip(), "RealV1[X]")
+            real_part.write_text("#0x0\nRealV2[X]\n", encoding="utf-8")
+            r2 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r2[0].message_text.strip(), "RealV2[X]")
 
 
 if __name__ == "__main__":

@@ -87,6 +87,7 @@ from .english_source import (
     validate_english_source_header,
 )
 from .compiled_inputs import (
+    _helpbox_rows_for_item_attributes,
     load_valid_portrait_ids,
     validate_compiled_references,
 )
@@ -860,6 +861,64 @@ def _article_kind_for_target(
     return None
 
 
+def _parse_dest_buffer_limits(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[int, str]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[int, str]] = {}
+    for key, value in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        if isinstance(value, (list, tuple)) and len(value) == 2:
+            result[tid] = (int(value[0]), str(value[1]))
+        elif isinstance(value, dict) and "capacity_bytes" in value:
+            result[tid] = (int(value["capacity_bytes"]), str(value.get("source", "<destination buffer>")))
+        elif isinstance(value, int):
+            result[tid] = (int(value), "<destination buffer>")
+    return result
+
+
+def _parse_dest_buffer_limit_entries(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[tuple[int, str, frozenset[str]], ...]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[tuple[int, str, frozenset[str]], ...]] = {}
+    for key, entries in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        parsed: list[tuple[int, str, frozenset[str]]] = []
+        for item in entries or ():
+            if isinstance(item, dict) and "capacity_bytes" in item:
+                parsed.append((
+                    int(item["capacity_bytes"]),
+                    str(item.get("source", "<destination buffer>")),
+                    frozenset(str(loc) for loc in item.get("excluded_locales", ())),
+                ))
+        if parsed:
+            result[tid] = tuple(parsed)
+    return result
+
+
+def _dest_buffer_limit_for_target(
+    target_id: int,
+    locale: str,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None,
+) -> tuple[int, str] | None:
+    if dest_buffer_limit_entries and target_id in dest_buffer_limit_entries:
+        applicable = [
+            (cap, src)
+            for cap, src, excl in dest_buffer_limit_entries[target_id]
+            if locale not in excl
+        ]
+        if not applicable:
+            return None
+        return min(applicable, key=lambda pair: (pair[0], pair[1]))
+    if dest_buffer_limits and target_id in dest_buffer_limits:
+        return dest_buffer_limits[target_id]
+    return None
+
+
 def _validate_final_catalog_payloads(
     *,
     locale_bundles: Sequence[LocaleCatalogBundle],
@@ -872,7 +931,11 @@ def _validate_final_catalog_payloads(
     item_name_targets: frozenset[int] | None = None,
     item_article_kinds: Mapping[int, str] | None = None,
     special_transform_targets: frozenset[int] | None = None,
+    unconditional_special_transform_targets: frozenset[int] | None = None,
     conditional_special_transform_targets: frozenset[int] | None = None,
+    tact_transform_targets: frozenset[int] | None = None,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None = None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -911,16 +974,32 @@ def _validate_final_catalog_payloads(
                 entry.encoded_bytes,
                 source_name=f"English target 0x{entry.target_id:04X}",
                 max_storage_bytes=storage_limit,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    dest_buffer_limits,
+                    dest_buffer_limit_entries,
+                ),
                 english_native_buffers=False,
                 native_english=False,
                 strict_opcodes=True,
                 force_tact_transform=(
-                    item_name_targets is not None
-                    and entry.target_id in item_name_targets
+                    (
+                        item_name_targets is not None
+                        and entry.target_id in item_name_targets
+                    )
+                    or (
+                        tact_transform_targets is not None
+                        and entry.target_id in tact_transform_targets
+                    )
                 ),
                 force_special_transform=(
                     special_transform_targets is not None
                     and entry.target_id in special_transform_targets
+                ),
+                unconditional_special_transform=(
+                    unconditional_special_transform_targets is not None
+                    and entry.target_id in unconditional_special_transform_targets
                 ),
                 conditional_special_transform=(
                     conditional_special_transform_targets is not None
@@ -973,24 +1052,49 @@ def _validate_final_catalog_payloads(
         except ControlStreamError as error:
             raise GameCatalogError(str(error)) from error
         for entry in bundle.entries:
-            if entry.encoded_bytes is None:
-                continue
-            assert entry.control_domain is not None
+            loc_dest_limit = _dest_buffer_limit_for_target(
+                entry.target_id,
+                bundle.locale,
+                dest_buffer_limits,
+                dest_buffer_limit_entries,
+            )
+            is_fallback = entry.encoded_bytes is None
+            effective_payload = (
+                english_entries[entry.target_id].encoded_bytes
+                if is_fallback
+                else entry.encoded_bytes
+            )
+            source_name = (
+                f"{bundle.locale} fallback target 0x{entry.target_id:04X}"
+                if is_fallback
+                else f"{bundle.locale} target 0x{entry.target_id:04X}"
+            )
             try:
                 validate_final_payload_storage(
-                    entry.encoded_bytes,
-                    source_name=f"{bundle.locale} target 0x{entry.target_id:04X}",
+                    effective_payload,
+                    source_name=source_name,
                     max_storage_bytes=storage_limit,
+                    dest_buffer_limit=loc_dest_limit,
                     english_native_buffers=False,
                     native_english=False,
                     strict_opcodes=True,
                     force_tact_transform=(
-                        item_name_targets is not None
-                        and entry.target_id in item_name_targets
+                        (
+                            item_name_targets is not None
+                            and entry.target_id in item_name_targets
+                        )
+                        or (
+                            tact_transform_targets is not None
+                            and entry.target_id in tact_transform_targets
+                        )
                     ),
                     force_special_transform=(
                         special_transform_targets is not None
                         and entry.target_id in special_transform_targets
+                    ),
+                    unconditional_special_transform=(
+                        unconditional_special_transform_targets is not None
+                        and entry.target_id in unconditional_special_transform_targets
                     ),
                     conditional_special_transform=(
                         conditional_special_transform_targets is not None
@@ -1000,7 +1104,7 @@ def _validate_final_catalog_payloads(
                         _article_kind_for_target(
                             entry.target_id, item_name_targets, item_article_kinds,
                         )
-                        if entry.fallback_kind != FALLBACK_KIND_NONE
+                        if (is_fallback or entry.fallback_kind != FALLBACK_KIND_NONE)
                         else None
                     ),
                     char_substitution_max_bytes=loc_char_max,
@@ -1010,6 +1114,12 @@ def _validate_final_catalog_payloads(
                     char_decode_max_bytes=loc_char_decode,
                     item_decode_max_bytes=loc_item_decode,
                 )
+            except ControlStreamError as error:
+                raise GameCatalogError(str(error)) from error
+            if is_fallback:
+                continue
+            assert entry.control_domain is not None
+            try:
                 stats = validate_final_payload(
                     entry.encoded_bytes,
                     english_payload=english_entries[entry.target_id].encoded_bytes,
@@ -1390,6 +1500,51 @@ def _resolve_description_target_ids(
     return frozenset(found)
 
 
+def _merge_schema_item_helpbox_max_lines(
+    repo_root: Path,
+    *,
+    target_count: int,
+    schema_inputs: SchemaInputs | None,
+    compiled_helpbox_max_lines: Mapping[int, int] | None,
+) -> Dict[int, int] | None:
+    """Merge schema-sourced item HelpBox description row limits with compiled observations."""
+    if schema_inputs is None or "items" not in schema_inputs.sources:
+        return (
+            dict(compiled_helpbox_max_lines)
+            if compiled_helpbox_max_lines is not None
+            else None
+        )
+    schema_items = schema_inputs.resolve("items")
+    item_src = Path(schema_inputs.source(schema_items))
+    if not item_src.is_absolute():
+        item_src = repo_root / item_src
+    try:
+        item_records = schema_items.load_records(str(item_src))
+    except GeneratedDataError as error:
+        raise GameCatalogError(str(error)) from error
+    hb_merged = dict(compiled_helpbox_max_lines or {})
+    for rec in item_records:
+        did = rec.desc_text_id
+        if not (0 <= did < target_count):
+            continue
+        raw_attrs = getattr(rec, "attributes", ())
+        if isinstance(raw_attrs, int) and not isinstance(raw_attrs, bool):
+            cap = _helpbox_rows_for_item_attributes(raw_attrs)
+        else:
+            aset = set(raw_attrs or ())
+            if "IA_LOCK_3" in aset:
+                cap = 3
+            elif "IA_WEAPON" in aset:
+                cap = 1
+            elif "IA_STAFF" in aset:
+                cap = 2
+            else:
+                cap = 3
+        prev = hb_merged.get(did)
+        hb_merged[did] = cap if prev is None else min(prev, cap)
+    return hb_merged
+
+
 def _canonical_json_sha256(obj: Any) -> str:
     return _sha256_bytes(
         json.dumps(
@@ -1405,6 +1560,12 @@ def validate_cjk_atlas_report_consistency(repo_root: Path) -> Dict[str, Any]:
     fixed_path = root / "texts/locales/mapping/fixed_width_label_metrics.json"
     ending_path = root / "texts/locales/mapping/ending_layout_metrics.json"
     final_path = root / "texts/locales/mapping/final_mapping_report.json"
+
+    for required_path in (manifest_path, fixed_path, ending_path, final_path):
+        if not required_path.is_file():
+            raise GameCatalogError(
+                f"{required_path}: missing required CJK atlas/mapping report"
+            )
 
     manifest = _load_json(manifest_path)
     assets = manifest.get("assets")
@@ -1456,25 +1617,24 @@ def validate_cjk_atlas_report_consistency(repo_root: Path) -> Dict[str, Any]:
                     f"widths={expected['widths'][:12]})"
                 )
 
-    if final_path.is_file():
-        final_report = _load_json(final_path)
-        inputs = final_report.get("inputs")
-        if not isinstance(inputs, dict):
-            raise GameCatalogError(f"{final_path}: missing inputs digest block")
-        fixed_sha = _canonical_json_sha256(fixed_report)
-        ending_sha = _canonical_json_sha256(ending_report)
-        if inputs.get("fixed_width_label_metrics_sha256") != fixed_sha:
-            raise GameCatalogError(
-                f"{final_path}: fixed_width_label_metrics_sha256 "
-                f"{inputs.get('fixed_width_label_metrics_sha256')!r} disagrees with "
-                f"{fixed_path} ({fixed_sha})"
-            )
-        if inputs.get("ending_layout_metrics_sha256") != ending_sha:
-            raise GameCatalogError(
-                f"{final_path}: ending_layout_metrics_sha256 "
-                f"{inputs.get('ending_layout_metrics_sha256')!r} disagrees with "
-                f"{ending_path} ({ending_sha})"
-            )
+    final_report = _load_json(final_path)
+    inputs = final_report.get("inputs")
+    if not isinstance(inputs, dict):
+        raise GameCatalogError(f"{final_path}: missing inputs digest block")
+    fixed_sha = _canonical_json_sha256(fixed_report)
+    ending_sha = _canonical_json_sha256(ending_report)
+    if inputs.get("fixed_width_label_metrics_sha256") != fixed_sha:
+        raise GameCatalogError(
+            f"{final_path}: fixed_width_label_metrics_sha256 "
+            f"{inputs.get('fixed_width_label_metrics_sha256')!r} disagrees with "
+            f"{fixed_path} ({fixed_sha})"
+        )
+    if inputs.get("ending_layout_metrics_sha256") != ending_sha:
+        raise GameCatalogError(
+            f"{final_path}: ending_layout_metrics_sha256 "
+            f"{inputs.get('ending_layout_metrics_sha256')!r} disagrees with "
+            f"{ending_path} ({ending_sha})"
+        )
 
     return observed
 
@@ -1734,6 +1894,11 @@ def build_game_catalog(
                 if renderer_observations is not None
                 else standalone_surface_targets
             ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
+            ),
             font_metrics=font_metrics,
             native_english=False,
         )
@@ -1829,6 +1994,21 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_box_max_rows = (
+            renderer_observations.get("direct_box_max_rows")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box_configs = (
+            renderer_observations.get("direct_box_configs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_box_profiles = (
+            renderer_observations.get("direct_box_profiles")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_helpbox = (
             renderer_observations["direct_helpbox"]
             if renderer_observations is not None
@@ -1846,6 +2026,11 @@ def build_game_catalog(
         )
         compiled_direct_cg_auto_size = (
             renderer_observations.get("direct_cg_auto_size")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_auto_right_anchors = (
+            renderer_observations.get("direct_cg_auto_right_anchors")
             if renderer_observations is not None
             else None
         )
@@ -1889,48 +2074,31 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
-        compiled_helpbox_max_lines = (
-            dict(renderer_observations["helpbox_max_lines"])
+        compiled_cg_choice_pairs = (
+            renderer_observations.get("cg_yes_no_choice_pairs")
             if renderer_observations is not None
             else None
         )
-        if schema_inputs is not None and "items" in schema_inputs.sources:
-            schema_items = schema_inputs.resolve("items")
-            item_src = Path(schema_inputs.source(schema_items))
-            if not item_src.is_absolute():
-                item_src = repo_root / item_src
-            try:
-                item_records = schema_items.load_records(str(item_src))
-            except GeneratedDataError as error:
-                raise GameCatalogError(str(error)) from error
-            hb_merged = dict(compiled_helpbox_max_lines or {})
-            for rec in item_records:
-                did = rec.desc_text_id
-                if not (0 <= did < target_count):
-                    continue
-                raw_attrs = getattr(rec, "attributes", ())
-                if isinstance(raw_attrs, int):
-                    if raw_attrs & 0x00004000:  # IA_LOCK_3
-                        cap = 3
-                    elif raw_attrs & 0x00000001:  # IA_WEAPON
-                        cap = 1
-                    elif raw_attrs & 0x00000004:  # IA_STAFF
-                        cap = 2
-                    else:
-                        cap = 3
-                else:
-                    aset = set(raw_attrs or ())
-                    if "IA_LOCK_3" in aset:
-                        cap = 3
-                    elif "IA_WEAPON" in aset:
-                        cap = 1
-                    elif "IA_STAFF" in aset:
-                        cap = 2
-                    else:
-                        cap = 3
-                prev = hb_merged.get(did)
-                hb_merged[did] = cap if prev is None else min(prev, cap)
-            compiled_helpbox_max_lines = hb_merged
+        compiled_box_choice_pairs = (
+            renderer_observations.get("box_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_helpbox_max_lines = _merge_schema_item_helpbox_max_lines(
+            repo_root,
+            target_count=target_count,
+            schema_inputs=schema_inputs,
+            compiled_helpbox_max_lines=(
+                renderer_observations["helpbox_max_lines"]
+                if renderer_observations is not None
+                else None
+            ),
+        )
+        compiled_tactician_grids = (
+            renderer_observations.get("tactician_grids")
+            if renderer_observations is not None
+            else None
+        )
         width_char_targets = surface_target_ids.get("character_name_40", ())
         width_item_targets = surface_target_ids.get("item_name_56", ())
         all_active_locales = ("en", *enabled_locales)
@@ -1952,17 +2120,24 @@ def build_game_catalog(
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
             compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
             compiled_choice_pairs=compiled_choice_pairs,
+            compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+            compiled_box_choice_pairs=compiled_box_choice_pairs,
             compiled_direct_box=compiled_direct_box,
+            compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+            compiled_direct_box_configs=compiled_direct_box_configs,
+            compiled_direct_box_profiles=compiled_direct_box_profiles,
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
             compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+            compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
             compiled_direct_cg_heights=compiled_direct_cg_heights,
             compiled_direct_subtitle=compiled_direct_subtitle,
             compiled_ending_targets=compiled_ending_targets,
             compiled_ending_title_targets=compiled_ending_title_targets,
             compiled_ending_body_targets=compiled_ending_body_targets,
             compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+            compiled_tactician_grids=compiled_tactician_grids,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
             character_name_targets=width_char_targets,
@@ -1994,17 +2169,24 @@ def build_game_catalog(
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
                 compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
                 compiled_choice_pairs=compiled_choice_pairs,
+                compiled_cg_choice_pairs=compiled_cg_choice_pairs,
+                compiled_box_choice_pairs=compiled_box_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
+                compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+                compiled_direct_box_configs=compiled_direct_box_configs,
+                compiled_direct_box_profiles=compiled_direct_box_profiles,
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
                 compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+                compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
                 compiled_direct_cg_heights=compiled_direct_cg_heights,
                 compiled_direct_subtitle=compiled_direct_subtitle,
                 compiled_ending_targets=compiled_ending_targets,
                 compiled_ending_title_targets=compiled_ending_title_targets,
                 compiled_ending_body_targets=compiled_ending_body_targets,
                 compiled_helpbox_max_lines=compiled_helpbox_max_lines,
+                compiled_tactician_grids=compiled_tactician_grids,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
                 character_name_targets=width_char_targets,
@@ -2057,8 +2239,28 @@ def build_game_catalog(
         else None
     )
     # Re-invoke #374's reusable final-payload storage validator AFTER wrapping/transforms.
+    observed_unconditional_special_targets = (
+        frozenset(reference_validation.get("unconditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
     observed_conditional_special_targets = (
         frozenset(reference_validation.get("conditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_tact_targets = (
+        frozenset(reference_validation.get("tact_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_dest_buffer_limits = (
+        _parse_dest_buffer_limits(reference_validation.get("dest_buffer_limits"))
+        if reference_validation is not None
+        else None
+    )
+    observed_dest_buffer_limit_entries = (
+        _parse_dest_buffer_limit_entries(reference_validation.get("dest_buffer_limit_entries"))
         if reference_validation is not None
         else None
     )
@@ -2073,7 +2275,11 @@ def build_game_catalog(
         item_name_targets=observed_item_names,
         item_article_kinds=observed_item_articles,
         special_transform_targets=observed_special_targets,
+        unconditional_special_transform_targets=observed_unconditional_special_targets,
         conditional_special_transform_targets=observed_conditional_special_targets,
+        tact_transform_targets=observed_tact_targets,
+        dest_buffer_limits=observed_dest_buffer_limits,
+        dest_buffer_limit_entries=observed_dest_buffer_limit_entries,
     )
     try:
         control_validation = validate_event_continuations(
@@ -2198,7 +2404,10 @@ def admit_english_catalog(
     item_article_kinds: Mapping[Any, str] | None = None,
     character_name_targets: Sequence[int] | None = None,
     special_transform_targets: Sequence[int] | None = None,
+    unconditional_special_transform_targets: Sequence[int] | None = None,
     conditional_special_transform_targets: Sequence[int] | None = None,
+    tact_transform_targets: Sequence[int] | None = None,
+    dest_buffer_limits: Mapping[Any, Any] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, reference, and renderer admission."""
     repo_root = (
@@ -2281,6 +2490,15 @@ def admit_english_catalog(
             else ()
         )
     )
+    effective_unconditional_special_targets = frozenset(
+        unconditional_special_transform_targets
+        if unconditional_special_transform_targets is not None
+        else (
+            reference_validation.get("unconditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
     effective_conditional_special_targets = frozenset(
         conditional_special_transform_targets
         if conditional_special_transform_targets is not None
@@ -2288,6 +2506,35 @@ def admit_english_catalog(
             reference_validation.get("conditional_special_transform_targets", ())
             if reference_validation is not None
             else ()
+        )
+    )
+    effective_tact_targets = frozenset(
+        tact_transform_targets
+        if tact_transform_targets is not None
+        else (
+            reference_validation.get("tact_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_dest_buffer_limits = _parse_dest_buffer_limits(
+        dest_buffer_limits
+        if dest_buffer_limits is not None
+        else (
+            reference_validation.get("dest_buffer_limits")
+            if reference_validation is not None
+            else None
+        )
+    )
+    effective_dest_buffer_limit_entries = (
+        None
+        if dest_buffer_limits is not None
+        else (
+            _parse_dest_buffer_limit_entries(
+                reference_validation.get("dest_buffer_limit_entries")
+            )
+            if reference_validation is not None
+            else None
         )
     )
     raw_english_payloads = tuple(entry.raw_native_bytes for entry in english_entries)
@@ -2316,11 +2563,23 @@ def admit_english_catalog(
                 payload,
                 source_name=f"English target 0x{entry.target_id:04X}",
                 max_storage_bytes=max_storage_bytes,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    effective_dest_buffer_limits,
+                    effective_dest_buffer_limit_entries,
+                ),
                 english_native_buffers=True,
                 native_english=True,
                 strict_opcodes=True,
-                force_tact_transform=(entry.target_id in effective_item_names),
+                force_tact_transform=(
+                    (entry.target_id in effective_item_names)
+                    or (entry.target_id in effective_tact_targets)
+                ),
                 force_special_transform=(entry.target_id in effective_special_targets),
+                unconditional_special_transform=(
+                    entry.target_id in effective_unconditional_special_targets
+                ),
                 conditional_special_transform=(
                     entry.target_id in effective_conditional_special_targets
                 ),
@@ -2377,6 +2636,11 @@ def admit_english_catalog(
                 renderer_observations["surface_targets"]
                 if renderer_observations is not None
                 else standalone_surface_targets
+            ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
             ),
             font_metrics=font_metrics,
             native_english=True,
@@ -2475,8 +2739,33 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_cg_choice_pairs=(
+                renderer_observations.get("cg_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_box_choice_pairs=(
+                renderer_observations.get("box_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_box=(
                 renderer_observations["direct_box"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_max_rows=(
+                renderer_observations.get("direct_box_max_rows")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_configs=(
+                renderer_observations.get("direct_box_configs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_profiles=(
+                renderer_observations.get("direct_box_profiles")
                 if renderer_observations is not None
                 else None
             ),
@@ -2497,6 +2786,11 @@ def admit_english_catalog(
             ),
             compiled_direct_cg_auto_size=(
                 renderer_observations.get("direct_cg_auto_size")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_auto_right_anchors=(
+                renderer_observations.get("direct_cg_auto_right_anchors")
                 if renderer_observations is not None
                 else None
             ),
@@ -2525,8 +2819,18 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
-            compiled_helpbox_max_lines=(
-                renderer_observations["helpbox_max_lines"]
+            compiled_helpbox_max_lines=_merge_schema_item_helpbox_max_lines(
+                repo_root,
+                target_count=target_count,
+                schema_inputs=schema_inputs,
+                compiled_helpbox_max_lines=(
+                    renderer_observations["helpbox_max_lines"]
+                    if renderer_observations is not None
+                    else None
+                ),
+            ),
+            compiled_tactician_grids=(
+                renderer_observations.get("tactician_grids")
                 if renderer_observations is not None
                 else None
             ),
