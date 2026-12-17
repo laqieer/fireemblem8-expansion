@@ -210,7 +210,7 @@ static const struct UnitDefinition sGradoCh02NpcUnits[] = {
         .level = 4,
         .xPosition = 7,
         .yPosition = 4,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_IRON, ITEM_LANCE_HEAVYSPEAR, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     {
@@ -538,7 +538,7 @@ static const struct UnitDefinition sGradoCh02R2Hard[] = {
     { 0 },
 };
 
-/* Capital Armory inventory (Iron/Steel Sword/Lance/Axe, Vulnerary, Door Key). */
+/* Capital Armory inventory (Iron/Steel weapons, Heavy Spear anti-armor, Vulnerary, Door Key). */
 static CONST_DATA u16 sGradoCh02ArmoryItems[] = {
     ITEM_SWORD_IRON,
     ITEM_LANCE_IRON,
@@ -546,10 +546,16 @@ static CONST_DATA u16 sGradoCh02ArmoryItems[] = {
     ITEM_SWORD_STEEL,
     ITEM_LANCE_STEEL,
     ITEM_AXE_STEEL,
+    ITEM_LANCE_HEAVYSPEAR,
     ITEM_VULNERARY,
     ITEM_DOORKEY,
     ITEM_NONE,
 };
+
+const u16 * GradoCh02_GetArmoryItems(void)
+{
+    return sGradoCh02ArmoryItems;
+}
 
 void GradoCh02_EnforcePreRetreat(void)
 {
