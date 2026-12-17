@@ -753,9 +753,11 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("legal_turn_player_actions", 0) <= 0
             or res.get("legal_turn_enemy_phase_actions", 0) <= 0
             or res.get("legal_turn_enemy_phase_combats", 0) <= 0
+            or res.get("legal_turn_enemy_staff_casts", 0) <= 0
             or res.get("legal_turn_turn_events_fired", 0) <= 0
             or res.get("legal_turn_ch16_fissures_opened") is not True
             or res.get("legal_turn_heals_executed", 0) <= 0
+            or res.get("legal_turn_restores_executed", 0) <= 0
             or res.get("legal_turn_terrain_heals_applied", 0) <= 0
             or res.get("legal_turn_terrain_hp_restored", 0) <= 0
             or res.get("legal_turn_chests_opened", 0) <= 0
@@ -765,6 +767,8 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("legal_turn_secondary_weapon_control_verified") is not True
             or res.get("legal_turn_exposed_escort_rejected") is not True
             or res.get("legal_turn_regen_neg_control_verified") is not True
+            or res.get("legal_turn_sleep_control_verified") is not True
+            or res.get("legal_turn_restore_control_verified") is not True
             or res.get("legal_turn_blocked_route_rejected") is not True
             or res.get("legal_turn_blocked_route_controls_verified", 0) < 2
             or res.get("no_grind_sim_passed") is not True
@@ -1122,6 +1126,8 @@ def check_m9_emulator(
     unit_action_items_addr = resolver("gUnitActionMenuItems")[0]
     item_submenu_items_addr = resolver("gItemSubMenuItems")[0]
     promo_main_proc_addr = resolver("ProcScr_PromoMain")[0]
+    char_data_addr = resolver("gCharacterData")[0]
+    class_data_addr = resolver("gClassData")[0]
 
     # Exact MenuItemDef addresses inside gUnitActionMenuItems (sizeof == 0x24):
     visit_def_addr  = unit_action_items_addr + 14 * 0x24
@@ -1461,11 +1467,16 @@ def check_m9_emulator(
         #    (d) Negative control 2: Tethys Lv20 CLASS_DANCER (0x4D) + ITEM_MASTERSEAL -> Use DISABLED (2)!
         # ------------------------------------------------------------------
         promo_results: dict[str, Any] = {}
+        promo_probes = menu_probes + [
+            {"address": "gUnitArrayBlue+0x00", "size": 4},  # pCharacterData
+            {"address": "gUnitArrayBlue+0x04", "size": 4},  # pClassData
+            {"address": "gUnitArrayBlue+0x08", "size": 1},  # level
+        ]
         promo_cases = (
             ("amelia_lv10_recruit_master_seal", 0x12, 0x47, 10, master_seal, True),
             ("amelia_lv10_cav_f_knight_crest",  0x12, 0x06, 10, knight_crest, True),
             ("amelia_lv9_recruit_neg_control",  0x12, 0x47,  9, master_seal, False),
-            ("tethys_lv20_dancer_neg_control",  0x19, 0x4D, 20, master_seal, False),
+            ("tethys_lv20_dancer_neg_control",  0x15, 0x4D, 20, master_seal, False),
         )
         for pname, pid, jid, lvl, pitem, expect_usable in promo_cases:
             sram_p = td / f"promo_{pname}.sav"
@@ -1482,25 +1493,49 @@ def check_m9_emulator(
             # select slot 0 (promotion item) -> press A -> inspect gItemSubMenuItems[0] (Use) availability!
             # If expect_usable, press A on Use and confirm ProcScr_PromoMain starts!
             frames_pr = _emu_boot_frames(resume_suspend=True) + [
-                {"start": 1400, "end": 1405, "keys": ["A"]},  # select Amelia
+                {"start": 1400, "end": 1405, "keys": ["A"]},  # select unit
                 {"start": 1460, "end": 1465, "keys": ["A"]},  # open Unit Action Menu (Item is top command)
                 {"start": 1520, "end": 1525, "keys": ["A"]},  # enter Item Menu
                 {"start": 1580, "end": 1585, "keys": ["A"]},  # select promotion item (slot 0) -> Item SubMenu!
             ]
-            cps_list = [{"name": "item_submenu", "frame": 1660, "framebuffer": False, "probes": menu_probes}]
+            cps_list = [{"name": "item_submenu", "frame": 1660, "framebuffer": False, "probes": promo_probes}]
             if expect_usable:
                 frames_pr.append({"start": 1700, "end": 1705, "keys": ["A"]})  # press Use!
-                cps_list.append({"name": "promo_screen", "frame": 1860, "framebuffer": False, "probes": menu_probes})
+                cps_list.append({"name": "promo_screen", "frame": 1860, "framebuffer": False, "probes": promo_probes})
             cps_pr = _run_scen(td, f"m9-promo-{pname}", frames_pr, cps_list, sram_p)
+            exp_pchar = char_data_addr + (pid - 1) * 0x34
+            exp_pclass = class_data_addr + (jid - 1) * 0x54
+            obs_pchar = cps_pr["item_submenu"]["gunitarrayblue+0x00"]
+            obs_pclass = cps_pr["item_submenu"]["gunitarrayblue+0x04"]
+            obs_level = cps_pr["item_submenu"]["gunitarrayblue+0x08"]
+            if obs_pchar != exp_pchar or obs_pclass != exp_pclass or obs_level != lvl:
+                raise M9VerificationError(
+                    f"live promo {pname}: loaded unit mismatch "
+                    f"(pChar=0x{obs_pchar:08X} exp 0x{exp_pchar:08X} pid=0x{pid:02X}, "
+                    f"pClass=0x{obs_pclass:08X} exp 0x{exp_pclass:08X} jid=0x{jid:02X}, "
+                    f"lvl={obs_level} exp {lvl})"
+                )
             use_avail = _menu_def_avail(cps_pr["item_submenu"], use_def_addr)
             _validate_promo_use_availability(pname, use_avail, expect_usable)
             if expect_usable:
                 promo_active = _has_proc(cps_pr["promo_screen"], promo_main_proc_addr)
                 if not promo_active:
                     raise M9VerificationError(f"live promo {pname}: ProcScr_PromoMain did not activate after Use!")
-                promo_results[pname] = {"use_availability": use_avail, "promo_proc_active": True}
+                promo_results[pname] = {
+                    "char_id": pid,
+                    "class_id": jid,
+                    "level": lvl,
+                    "use_availability": use_avail,
+                    "promo_proc_active": True,
+                }
             else:
-                promo_results[pname] = {"use_availability": use_avail, "rejected": True}
+                promo_results[pname] = {
+                    "char_id": pid,
+                    "class_id": jid,
+                    "level": lvl,
+                    "use_availability": use_avail,
+                    "rejected": True,
+                }
 
     return {
         "status": "ok",
