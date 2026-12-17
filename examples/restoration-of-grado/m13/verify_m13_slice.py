@@ -1661,12 +1661,14 @@ def _advance_blockquote_state(
     return was_in_para, None, 0
 
 
-def _consume_html_open_tag_end(line: str, start: int) -> int:
-    """Advance past an HTML opening tag's attributes and closing `>` on `line`, skipping
-    quoted attribute values, or return `len(line)` if the opening tag continues onto later lines."""
+def _consume_html_open_tag_end(
+    line: str, start: int, quote: str | None = None
+) -> tuple[int, bool, str | None]:
+    """Advance past an HTML opening tag's attributes and closing `>` on `line`, preserving
+    unfinished opening-tag and quoted-attribute state across line breaks.
+    Returns `(new_index, still_in_open_tag, open_quote)`."""
     i = start
     n = len(line)
-    quote: str | None = None
     while i < n:
         ch = line[i]
         if quote is not None:
@@ -1675,18 +1677,23 @@ def _consume_html_open_tag_end(line: str, start: int) -> int:
         elif ch in ('"', "'"):
             quote = ch
         elif ch == ">":
-            return i + 1
+            return i + 1, False, None
         i += 1
-    return n
+    return n, True, quote
 
 
 def _strip_html_on_line(
-    line: str, html_mode: str | None, html_depth: int
-) -> tuple[str, str | None, int, bool, bool]:
+    line: str,
+    html_mode: str | None,
+    html_depth: int,
+    html_open_tag: bool = False,
+    html_attr_quote: str | None = None,
+) -> tuple[str, str | None, int, bool, str | None, bool, bool]:
     """Strip HTML comments (`<!-- ... -->`, including multiline/unclosed) and HTML code/raw-text
     blocks (`<pre>`, `<code>`, `<textarea>`, `<script>`, `<style>`, case-insensitive, including
-    multiline/unclosed) on one line while respecting single-line backtick code spans.
-    Returns `(cleaned, new_mode, new_depth, touched, opened_block_html)`."""
+    multiline/unclosed and multiline opening tags with quoted attributes) on one line while
+    respecting single-line backtick code spans.
+    Returns `(cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, touched, opened_block_html)`."""
     out: list[str] = []
     i = 0
     n = len(line)
@@ -1697,14 +1704,31 @@ def _strip_html_on_line(
         if html_mode == "comment":
             end = line.find("-->", i)
             if end == -1:
-                return "".join(out), html_mode, html_depth, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, True, opened_block_html
             i = end + 3
             html_mode = None
             html_depth = 0
+            html_open_tag = False
+            html_attr_quote = None
             out.append(" ")
             continue
 
         if html_mode is not None:
+            if html_open_tag:
+                i, html_open_tag, html_attr_quote = _consume_html_open_tag_end(
+                    line, i, html_attr_quote
+                )
+                if html_open_tag:
+                    return (
+                        "".join(out),
+                        html_mode,
+                        html_depth,
+                        html_open_tag,
+                        html_attr_quote,
+                        True,
+                        opened_block_html,
+                    )
+                continue
             close_pat = _HTML_CLOSE_TAG_PATS[html_mode]
             m_close = close_pat.search(line, i)
             if html_mode in _HTML_NESTABLE_CODE_TAGS:
@@ -1712,15 +1736,19 @@ def _strip_html_on_line(
                 m_open = open_pat.search(line, i)
                 if m_open is not None and (m_close is None or m_open.start() < m_close.start()):
                     html_depth += 1
-                    i = _consume_html_open_tag_end(line, m_open.end())
+                    i, html_open_tag, html_attr_quote = _consume_html_open_tag_end(
+                        line, m_open.end(), None
+                    )
                     continue
             if m_close is None:
-                return "".join(out), html_mode, html_depth, True, opened_block_html
+                return "".join(out), html_mode, html_depth, False, None, True, opened_block_html
             i = m_close.end()
             html_depth -= 1
             if html_depth <= 0:
                 html_mode = None
                 html_depth = 0
+                html_open_tag = False
+                html_attr_quote = None
                 out.append(" ")
             continue
 
@@ -1771,13 +1799,23 @@ def _strip_html_on_line(
                     opened_block_html = True
                 html_mode = tag_name
                 html_depth = 1
-                i = _consume_html_open_tag_end(line, m_tag.end())
+                i, html_open_tag, html_attr_quote = _consume_html_open_tag_end(
+                    line, m_tag.end(), None
+                )
                 continue
 
         out.append(ch)
         i += 1
 
-    return "".join(out), html_mode, html_depth, touched, opened_block_html
+    return (
+        "".join(out),
+        html_mode,
+        html_depth,
+        html_open_tag,
+        html_attr_quote,
+        touched,
+        opened_block_html,
+    )
 
 
 def _scan_markdown_outside_quotes_and_fences(
@@ -1803,6 +1841,8 @@ def _scan_markdown_outside_quotes_and_fences(
     fence_lines: list[str] = []
     html_mode: str | None = None
     html_depth = 0
+    html_open_tag = False
+    html_attr_quote: str | None = None
     in_blockquote_para = False
     bq_fence_char: str | None = None
     bq_fence_len = 0
@@ -1811,12 +1851,19 @@ def _scan_markdown_outside_quotes_and_fences(
     in_list_para = False
 
     def _emit_after_html_filter(prefix: str, content: str, *, update_list_para: bool) -> None:
-        nonlocal html_mode, html_depth, in_list_para
-        cleaned, new_mode, new_depth, touched, opened_block_html = _strip_html_on_line(content, None, 0)
+        nonlocal html_mode, html_depth, html_open_tag, html_attr_quote, in_list_para
+        cleaned, new_mode, new_depth, new_open_tag, new_attr_quote, touched, opened_block_html = (
+            _strip_html_on_line(content, None, 0, False, None)
+        )
         if not touched:
             events.append(("line", prefix + content))
             return
-        html_mode, html_depth = new_mode, new_depth
+        html_mode, html_depth, html_open_tag, html_attr_quote = (
+            new_mode,
+            new_depth,
+            new_open_tag,
+            new_attr_quote,
+        )
         if not cleaned.strip():
             if opened_block_html or new_mode not in (None, "code"):
                 if update_list_para:
@@ -1832,7 +1879,11 @@ def _scan_markdown_outside_quotes_and_fences(
     for raw_line in text.splitlines():
         if html_mode is not None:
             prev_mode = html_mode
-            cleaned, html_mode, html_depth, _, _ = _strip_html_on_line(raw_line, html_mode, html_depth)
+            cleaned, html_mode, html_depth, html_open_tag, html_attr_quote, _, _ = (
+                _strip_html_on_line(
+                    raw_line, html_mode, html_depth, html_open_tag, html_attr_quote
+                )
+            )
             if not cleaned.strip():
                 if prev_mode == "code":
                     events.append(("skipped_inline", ""))
@@ -4229,9 +4280,16 @@ def _observe_manual_criteria(
             f"failed to fetch timeline for originating issue #{originating_issue_number}: {err}"
         )
 
-    for prepo, pnum in _query_closed_by_prs_graphql(api, repo_name, originating_issue_number, include_unmerged=True):
-        if prepo == repo_name:
-            graphql_linked_prs.add(pnum)
+    try:
+        for prepo, pnum in _query_closed_by_prs_graphql(
+            api, repo_name, originating_issue_number, include_unmerged=True, strict=True
+        ):
+            if prepo == repo_name:
+                graphql_linked_prs.add(pnum)
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        discovery_errors.append(
+            f"failed to query GraphQL closedByPullRequestsReferences for originating issue #{originating_issue_number}: {err}"
+        )
 
     if linked_open_pr_discoverer is not None:
         try:
@@ -4543,10 +4601,24 @@ def _closing_keyword_pattern(issue_number: int, *, issue_repo: str, is_cross_rep
 
 
 def _query_closed_by_prs_graphql(
-    api: worktree_cleanup.GitHub, repo_name: str, issue_number: int, *, include_unmerged: bool = False
+    api: worktree_cleanup.GitHub,
+    repo_name: str,
+    issue_number: int,
+    *,
+    include_unmerged: bool = False,
+    strict: bool = False,
 ) -> frozenset[tuple[str, int]]:
-    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative closing PRs."""
+    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative closing PRs.
+
+    When `strict=True`, lookup unavailability, transport/CLI failures, GraphQL `errors`,
+    and malformed responses fail closed by raising `worktree_cleanup.Retain` instead of
+    silently returning an empty set.
+    """
     if "/" not in repo_name:
+        if strict:
+            raise worktree_cleanup.Retain(
+                f"invalid repository name {repo_name!r} for GraphQL closedByPullRequestsReferences lookup"
+            )
         return frozenset()
     owner, name = repo_name.split("/", 1)
     resp: Any = None
@@ -4564,22 +4636,57 @@ def _query_closed_by_prs_graphql(
                 api.root,
             )
             resp = json.loads(raw)
-    except (worktree_cleanup.Retain, OSError, ValueError, KeyError, TypeError):
+        elif strict:
+            raise worktree_cleanup.Retain(
+                "GraphQL closedByPullRequestsReferences lookup is unavailable on API client"
+            )
+    except (worktree_cleanup.Retain, OSError, ValueError, KeyError, TypeError) as err:
+        if strict:
+            raise worktree_cleanup.Retain(
+                f"GraphQL closedByPullRequestsReferences lookup failed: {err}"
+            ) from err
         return frozenset()
     if not isinstance(resp, Mapping):
+        if strict:
+            raise worktree_cleanup.Retain(
+                "GraphQL closedByPullRequestsReferences response is malformed (expected mapping)"
+            )
         return frozenset()
-    issue_node = ((resp.get("data") or {}).get("repository") or {}).get("issue") if isinstance(resp.get("data"), Mapping) else None
-    nodes = (issue_node.get("closedByPullRequestsReferences") or {}).get("nodes") if isinstance(issue_node, Mapping) else None
+    if resp.get("errors"):
+        if strict:
+            raise worktree_cleanup.Retain(
+                f"GraphQL closedByPullRequestsReferences returned errors: {resp['errors']!r}"
+            )
+        return frozenset()
+    data_obj = resp.get("data")
+    repo_node = data_obj.get("repository") if isinstance(data_obj, Mapping) else None
+    issue_node = repo_node.get("issue") if isinstance(repo_node, Mapping) else None
+    conn = issue_node.get("closedByPullRequestsReferences") if isinstance(issue_node, Mapping) else None
+    nodes = conn.get("nodes") if isinstance(conn, Mapping) else None
     if not isinstance(nodes, list):
+        if strict:
+            raise worktree_cleanup.Retain(
+                "GraphQL closedByPullRequestsReferences response missing data.repository.issue.closedByPullRequestsReferences.nodes"
+            )
         return frozenset()
     out: set[tuple[str, int]] = set()
     for node in nodes:
-        if not isinstance(node, Mapping) or (not include_unmerged and node.get("merged") is not True):
+        if not isinstance(node, Mapping):
+            if strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences returned malformed node entry"
+                )
+            continue
+        if not include_unmerged and node.get("merged") is not True:
             continue
         pnum = node.get("number")
         prepo = node.get("repository", {}).get("nameWithOwner") if isinstance(node.get("repository"), Mapping) else None
         if isinstance(prepo, str) and _is_strict_int(pnum) and pnum > 0:
             out.add((prepo, pnum))
+        elif strict:
+            raise worktree_cleanup.Retain(
+                f"GraphQL closedByPullRequestsReferences returned incomplete node entry: {node!r}"
+            )
     return frozenset(out)
 
 

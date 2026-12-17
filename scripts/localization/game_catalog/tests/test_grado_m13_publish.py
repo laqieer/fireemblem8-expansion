@@ -37,6 +37,8 @@ def _load_module(name: str, rel_path: str):
 
 class _DeterministicWorktreeGitHub(wc.GitHub):
     """Deterministic in-memory GitHub API stub for real disposable-Git worktree_cleanup tests."""
+    def graphql(self, _query: str, _variables: dict | None = None):
+        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
     def __init__(self, root: pathlib.Path, repo_name: str, head: str, merge: str, branch: str = "completed-topic"):
         super().__init__(root)
@@ -1085,6 +1087,8 @@ class GradoM13PublishTests(unittest.TestCase):
             tag_name = published_release["tag_name"]
 
             class _LiveObserverGitHub(wc.GitHub):
+                def graphql(self, _query: str, _variables: dict | None = None):
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, r: pathlib.Path):
                     super().__init__(r)
                     self.seen_endpoints: list[str] = []
@@ -2917,6 +2921,8 @@ class GradoM13PublishTests(unittest.TestCase):
 
         # And verify _observe_manual_criteria ALWAYS fetches issue timeline even when explicit activation URL is supplied!
         class _ExplicitActTimelineGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(self):
                 super().__init__(REPO_ROOT)
                 self.seen: list[str] = []
@@ -3114,6 +3120,8 @@ class GradoM13PublishTests(unittest.TestCase):
             post_mixed["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
 
             class _MixedPRStreamGitHub(wc.GitHub):
+                def graphql(self, _query: str, _variables: dict | None = None):
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, comp_html: str):
                     super().__init__(REPO_ROOT)
                     self._comp_html = comp_html
@@ -3498,6 +3506,8 @@ class GradoM13PublishTests(unittest.TestCase):
             post_pr_head["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = ux_url
 
             class _OpenPRHeadGitHub(wc.GitHub):
+                def graphql(self, _query: str, _variables: dict | None = None):
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
                 def __init__(self, comp_html: str, state: str, head_sha: str, merged: bool):
                     super().__init__(REPO_ROOT)
                     self._comp_html = comp_html
@@ -6727,6 +6737,8 @@ class GradoM13PublishTests(unittest.TestCase):
         }
 
         class _TargetSetGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -6889,11 +6901,11 @@ class GradoM13PublishTests(unittest.TestCase):
         # while STILL keeping waiting-for-manual-testing MUST STILL HOLD (manual_handoff_label_not_removed);
         # removing waiting-for-manual-testing and temporary assignee clears cleanly!
         api_cleanup_missing = _TargetSetGitHub(
-            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            timeline_341=[_tl_xref(556, "Closes #341. Superseded draft for #341.")],
             prs={
                 556: {
                     "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
-                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "body": "Closes #341. Superseded draft for #341.", "head": {"sha": advanced_head_h2},
                     "labels": [{"name": "waiting-for-manual-testing"}],
                     "assignees": [],
                 }
@@ -6924,11 +6936,11 @@ class GradoM13PublishTests(unittest.TestCase):
 
         # Even WITH accepted comment on #556, leaving waiting-for-manual-testing on #556 STILL HOLDS!
         api_cleanup_still_labeled = _TargetSetGitHub(
-            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            timeline_341=[_tl_xref(556, "Closes #341. Superseded draft for #341.")],
             prs={
                 556: {
                     "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
-                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "body": "Closes #341. Superseded draft for #341.", "head": {"sha": advanced_head_h2},
                     "labels": [{"name": "waiting-for-manual-testing"}],
                     "assignees": [],
                 }
@@ -6956,11 +6968,11 @@ class GradoM13PublishTests(unittest.TestCase):
 
         # After removing waiting-for-manual-testing and temporary assignee on #556, cleanup completes!
         api_cleanup_ok = _TargetSetGitHub(
-            timeline_341=[_tl_xref(556, "Superseded draft for #341.")],
+            timeline_341=[_tl_xref(556, "Closes #341. Superseded draft for #341.")],
             prs={
                 556: {
                     "number": 556, "state": "closed", "merged": False, "title": "Draft M13 (#341)",
-                    "body": "Superseded draft for #341.", "head": {"sha": advanced_head_h2},
+                    "body": "Closes #341. Superseded draft for #341.", "head": {"sha": advanced_head_h2},
                     "labels": [],
                     "assignees": [],
                 }
@@ -9757,6 +9769,8 @@ class GradoM13PublishTests(unittest.TestCase):
             }
 
         class _CleanupStateGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -10189,6 +10203,8 @@ class GradoM13PublishTests(unittest.TestCase):
         }
 
         class _EditedCommentGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(self, comments_341: list[dict], by_id: dict[int, dict]):
                 super().__init__(REPO_ROOT)
                 self._comments_341 = comments_341
@@ -10513,6 +10529,8 @@ class GradoM13PublishTests(unittest.TestCase):
         }
 
         class _ReviewCommentEditGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def request(self, endpoint: str):
                 path, _, _ = endpoint.partition("?")
                 if path == f"repos/{repo_name}/issues/341":
@@ -10686,6 +10704,8 @@ class GradoM13PublishTests(unittest.TestCase):
         ]
 
         class _HistoryDiscoveryGitHub(wc.GitHub):
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -11138,7 +11158,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 return self.get(endpoint)
 
             def graphql(self, _query: str, _vars=None):
-                return {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}}}
 
         # 38a. Open `Depends on #341` PR #560 carrying `waiting-for-manual-testing` + `laqieer` +
         # unrelated case `TC-OTHER-001`, PLUS closed `Depends on #341` PR #561 with historical
@@ -11204,6 +11224,193 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual([p["number"] for p in obs_m13["linked_open_implementation_prs"]], [562])
         self.assertFalse(res_m13["manual_handoff_verified"])
         self.assertEqual(res_m13["status"], "pending_manual_handoff")
+
+
+    def test_control_39_multiline_html_opening_tags_and_graphql_lookup_failure_fail_closed(self) -> None:
+        """PR #555 Review 6389756859 (4961003188 & 4961003287):
+        1. Multiline HTML opening tags with quoted closing tags in attributes (e.g.
+           `<pre\n title="</pre>">`) MUST NOT prematurely exit the HTML block; text inside
+           must NOT satisfy manual-acceptance (`outcome: accepted`) or dependent-delivery
+           (`Closes #340`) checks.
+        2. Failed, unavailable, malformed, or GraphQL-errored `closedByPullRequestsReferences`
+           lookups MUST propagate into `target_discovery_error` and block issue-only completion."""
+        repo_name = "laqieer/fireemblem8-expansion"
+
+        # 39a. Multiline `<pre\n title="</pre>">` hiding `outcome: accepted` -> MUST NOT parse as accepted!
+        multiline_pre_accept = (
+            "<pre\n"
+            ' title="</pre>">\n'
+            "case_id: TC-GRADO-M13-001\n"
+            "commit: " + ("a" * 40) + "\n"
+            "manual_criterion: physical_gba_hardware\n"
+            "outcome: accepted\n"
+            "actual_result: spoofed inside pre\n"
+            f"evidence_url: https://github.com/{repo_name}/issues/341#issuecomment-1\n"
+            "</pre>"
+        )
+        parsed_fields, _errs = self.verifier._parse_handoff_comment_body(
+            multiline_pre_accept, mention="@laqieer"
+        )
+        self.assertIsNone(parsed_fields.get("outcome"), parsed_fields)
+
+        # 39b. Multiline quoted attribute spanning multiple lines inside `<code\n title="a\n</code>\nb">`!
+        multiline_code_attr_accept = (
+            "<code\n"
+            ' title="line1\n'
+            '</code>\n'
+            'line3">\n'
+            "outcome: accepted\n"
+            "</code>"
+        )
+        parsed_code, _ = self.verifier._parse_handoff_comment_body(
+            multiline_code_attr_accept, mention="@laqieer"
+        )
+        self.assertIsNone(parsed_code.get("outcome"), parsed_code)
+
+        # 39c. Multiline `<pre\n title="</pre>">` hiding `Closes #340` in PR body -> MUST NOT match closing keyword!
+        multiline_pre_close = (
+            "<pre\n"
+            ' title="</pre>">\n'
+            "Closes #340\n"
+            "</pre>"
+        )
+        stripped_close = self.verifier._strip_markdown_code_and_quotes(multiline_pre_close)
+        close_pat_340 = self.verifier._closing_keyword_pattern(
+            340, issue_repo=repo_name, is_cross_repo=False
+        )
+        self.assertFalse(
+            self.verifier._has_closing_keyword(stripped_close, close_pat_340),
+            f"unexpected closing keyword match in {stripped_close!r}",
+        )
+
+        # 39d. Positive control: real text AFTER the real closing `</pre>` STILL counts!
+        real_after_pre = (
+            "<pre\n"
+            ' title="</pre>">\n'
+            "example ignored text\n"
+            "</pre>\n"
+            "Closes #340\n"
+        )
+        stripped_real = self.verifier._strip_markdown_code_and_quotes(real_after_pre)
+        self.assertTrue(
+            self.verifier._has_closing_keyword(stripped_real, close_pat_340),
+            f"expected closing keyword after </pre> in {stripped_real!r}",
+        )
+
+        # 39e. GraphQL lookup failure / errors / malformed response / unavailable API ->
+        # ALL MUST populate target_discovery_error and block issue-only completion!
+        post = self._valid_post_merge_evidence()
+        master_sha = post["master_commit"]
+        good_sha = self._DEFAULT_POSITIVE_ARTIFACT_SHA256
+        default_rel = self._passing_published_release(master_sha)
+        exp_pkg_files, exp_patch_sha = self._expected_package_identities_for_release(default_rel)
+
+        issue_act = {
+            "id": 9501,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T09:00:00Z",
+            "updated_at": "2026-05-20T09:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9501",
+            "body": self._format_activation_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+                positive_artifact_sha256=good_sha,
+            ),
+        }
+        issue_acc_hw = {
+            "id": 9502,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:00:00Z",
+            "updated_at": "2026-05-20T10:00:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9502",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                outcome="accepted",
+                actual_result="Physical GBA flashcart verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9502",
+            ),
+        }
+        issue_acc_ux = {
+            "id": 9503,
+            "user": {"login": "laqieer"},
+            "created_at": "2026-05-20T10:05:00Z",
+            "updated_at": "2026-05-20T10:05:00Z",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9503",
+            "body": self._format_completion_comment(
+                case_id="TC-GRADO-M13-001",
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                outcome="accepted",
+                actual_result="Visual/audio/UX verified.",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-9503",
+            ),
+        }
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = issue_acc_hw["html_url"]
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = issue_acc_ux["html_url"]
+
+        class _BaseIssueOnlyGitHub:
+            def get(self, endpoint: str):
+                base = endpoint.split("?", 1)[0]
+                if "page=2" in endpoint:
+                    return []
+                if base == f"repos/{repo_name}/issues/341":
+                    return {"number": 341, "state": "open", "labels": [], "assignees": []}
+                if base == f"repos/{repo_name}/issues/341/comments":
+                    return [issue_act, issue_acc_hw, issue_acc_ux]
+                if base == f"repos/{repo_name}/issues/comments/9502":
+                    return issue_acc_hw
+                if base == f"repos/{repo_name}/issues/comments/9503":
+                    return issue_acc_ux
+                if base == f"repos/{repo_name}/issues/341/timeline":
+                    return []
+                return []
+
+            def pages(self, endpoint: str):
+                return self.get(endpoint)
+
+        class _UnavailableGqlGitHub(_BaseIssueOnlyGitHub):
+            pass
+
+        class _RaisingGqlGitHub(_BaseIssueOnlyGitHub):
+            def graphql(self, _query: str, _vars=None):
+                raise wc.Retain("HTTP 503 GraphQL unavailable")
+
+        class _ErrorsGqlGitHub(_BaseIssueOnlyGitHub):
+            def graphql(self, _query: str, _vars=None):
+                return {"data": None, "errors": [{"message": "API rate limit exceeded"}]}
+
+        class _MalformedGqlGitHub(_BaseIssueOnlyGitHub):
+            def graphql(self, _query: str, _vars=None):
+                return {"data": {"repository": {}}}
+
+        for mode_label, bad_api in (
+            ("unavailable_graphql_method", _UnavailableGqlGitHub()),
+            ("raising_graphql_transport", _RaisingGqlGitHub()),
+            ("graphql_errors_payload", _ErrorsGqlGitHub()),
+            ("malformed_graphql_schema", _MalformedGqlGitHub()),
+        ):
+            with self.subTest(graphql_failure=mode_label):
+                obs = self.verifier._observe_manual_criteria(
+                    bad_api, repo_name, post["manual_testing_boundary"]
+                )
+                self.assertIsNotNone(obs["target_discovery_error"], mode_label)
+                self.assertIn("GraphQL closedByPullRequestsReferences", obs["target_discovery_error"])
+                res = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res["manual_handoff_verified"], mode_label)
+                self.assertEqual(res["status"], "pending_manual_handoff", mode_label)
 
 
 if __name__ == "__main__":
