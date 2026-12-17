@@ -6100,8 +6100,12 @@ class GradoM13PublishTests(unittest.TestCase):
             ("html_anchor_multiline_title_closing", '<a\n title="\nCloses #340\n">Details</a>\n'),
             ("md_link_title_closing", 'See [details](https://example.org "Closes #340").\n'),
             ("md_link_ref_title_closing", '[details]: https://example.org "Closes #340"\n\nSee [details].\n'),
+            ("ref_image_full_closing", "![Closes #340][evidence]\n\n[evidence]: https://example.org/image.png\n"),
+            ("ref_image_collapsed_closing", "![Closes #340][]\n\n[Closes #340]: https://example.org/image.png\n"),
+            ("ref_image_shortcut_closing", "[Closes #340]: https://example.org/image.png\n\n![Closes #340]\n"),
             ("ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only.\n"),
             ("ordered_2_nested_in_code_span", "1. Example `quoted\n   2. Closes #340\n   end` only.\n"),
+            ("ordered_2_nested_in_ul_code_span", "- Example `quoted\n  2. Closes #340\n  end` only.\n"),
             ("empty_ordered_1_in_code_span", "Example `quoted\n1.\nCloses #340\nend` only.\n"),
         )
         for label, bad_body in rejected_bodies:
@@ -6212,6 +6216,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 ("live_indented_4_spaces", "    Closes #340"),
                 ("live_unmatched_rparen_comment", '](https://example.org "<!--")\nCloses #340\n-->'),
                 ("live_html_attr_closing", '<a title="Closes #340">Details</a>'),
+                ("live_ref_image_closing", "![Closes #340][evidence]\n\n[evidence]: https://example.org/image.png"),
                 ("live_ordered_2_in_code_span", "Example `quoted\n2. Closes #340\nend` only."),
             ):
                 class _LiveRecheckGitHub(wc.GitHub):
@@ -11521,8 +11526,8 @@ class GradoM13PublishTests(unittest.TestCase):
         # 40a. Later owner rejection preceded by a multiline code span OR Markdown-escaped `\<`
         # containing literal `<pre>` or `<!--`!
         for lit_label, prefix_snippet in (
-            ("multiline_code_span_pre", "Saw literal `multiline\n<pre>\nspan` in log.\n\n"),
-            ("multiline_code_span_comment", "Saw literal `multiline\n<!--\nspan` in log.\n\n"),
+            ("multiline_code_span_pre", "Saw literal `multiline\nliteral <pre> tag\nspan` in log.\n\n"),
+            ("multiline_code_span_comment", "Saw literal `multiline\nliteral <!-- tag\nspan` in log.\n\n"),
             ("escaped_lt_pre", r"Saw literal \<pre> in log." + "\n\n"),
             ("escaped_lt_comment", r"Saw literal \<!-- in log." + "\n\n"),
         ):
@@ -11749,6 +11754,9 @@ class GradoM13PublishTests(unittest.TestCase):
             ("multiline_md_link_title_backtick_no_blank", 'See [log](https://example.org\n "`").\n' + base_rej + "\nTrailing ` note."),
             ("multiline_ref_link_title_backtick_no_blank", '[log]: https://example.org\n  "`"\n' + base_rej + "\nTrailing ` note."),
             ("pre_non_nesting_rejection", "<pre>\n<pre>\n</pre>\n\n" + base_rej),
+            ("html_pre_block_between_backticks_no_blank", "Retest notes `\n<pre>\nexample\n</pre>\n" + base_rej + "\nTrailing ` note."),
+            ("html_comment_block_between_backticks_no_blank", "Retest notes `\n<!--\nexample\n-->\n" + base_rej + "\nTrailing ` note."),
+            ("html_div_block_between_backticks_no_blank", "Retest notes `\n<div>\nexample\n</div>\n" + base_rej + "\nTrailing ` note."),
             ("image_in_link_comment_title", 'See [![alt](https://a.example) log](https://b.example "<!--").\n\n' + base_rej),
             ("balanced_brackets_link_title", 'See [a [b] c](https://example.org "<!--").\n\n' + base_rej),
             ("html_unclosed_tag_rejection", '<a title="unclosed\n' + base_rej),
@@ -11818,6 +11826,9 @@ class GradoM13PublishTests(unittest.TestCase):
             ("html_attr_multiline_dq", f'<a\n title="\n{fake_acc_raw}\n">Details</a>'),
             ("md_link_multiline_title", f'See [details](https://example.org "\n{fake_acc_raw}\n").'),
             ("md_link_ref_multiline_title", f'[details]: https://example.org "\n{fake_acc_raw}\n"\n\nSee [details].'),
+            ("ref_image_full_handoff", f"![\n{fake_acc_raw}\n][evidence]\n\n[evidence]: https://example.org/image.png"),
+            ("ref_image_collapsed_handoff", f"![\n{fake_acc_raw}\n][]\n\n[{fake_acc_raw}]: https://example.org/image.png"),
+            ("ref_image_shortcut_handoff", f"[{fake_acc_raw}]: https://example.org/image.png\n\n![\n{fake_acc_raw}\n]"),
             ("ordered_2_in_code_span_handoff", f"Example `quoted\n2. item\n{fake_acc_raw}\nend` only."),
             ("indented_after_blank", "Hardware retest:\n\n" + "\n".join("    " + ln for ln in fake_acc_raw.splitlines())),
         ):
