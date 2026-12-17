@@ -66,6 +66,25 @@ class TextRenderer(str, Enum):
     SUBTITLE = "subtitle"
 
 
+# Native renderers that unconditionally select Talk glyphs (SetTextFontGlyphs(1) /
+# TEXT_GLYPHS_TALK) regardless of a project registry's context style override:
+# - TALK: src/scene.c:341 (InitTalk)
+# - BOX / BOX_MEASURE: src/helpbox.c:1499,1604,2215 (explicit style="system" still
+#   preserves inherited-font premeasurement)
+# - HELPBOX: src/statscreen.c:2060,2132; src/helpbox.c:511,713
+# - CG / CG_MEASURE: src/cgtext.c:302,354,543,759,877 (CgText_Init)
+# - SUBTITLE: src/bb.c:40 (InitSubtitleHelpText)
+_NATIVE_RENDERER_DEFAULT_STYLE: Mapping[TextRenderer, str] = {
+    TextRenderer.HELPBOX: "talk",
+    TextRenderer.TALK: "talk",
+    TextRenderer.BOX: "talk",
+    TextRenderer.BOX_MEASURE: "talk",
+    TextRenderer.CG: "talk",
+    TextRenderer.CG_MEASURE: "talk",
+    TextRenderer.SUBTITLE: "talk",
+}
+
+
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -3447,10 +3466,17 @@ def classify_targets(
             raise TextWidthContractError(
                 f"{source}: target 0x{target:04X} is outside the active target set"
             )
+        resolved_style = (
+            style
+            if style is not None
+            else _NATIVE_RENDERER_DEFAULT_STYLE.get(
+                renderer, registry.contexts[context].style
+            )
+        )
         key = (
             context,
             renderer,
-            registry.contexts[context].style if style is None else style,
+            resolved_style,
             measure_only,
             max_pixels,
             max_lines,

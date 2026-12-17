@@ -1814,6 +1814,156 @@ class WidthContractTests(unittest.TestCase):
                 self.assertEqual(added, 1)
                 self.assertEqual(wrapped, choice_byte + b"AA \x01" + b"B" * 20 + b"\x00")
 
+    def test_review_6384963571_native_renderer_style_ignores_registry_style_override(self):
+        """PR #531 Review 6384963571 finding 4957129294: native CG, BOX/HELPBOX, TALK, and
+        SUBTITLE renderers select Talk glyphs regardless of a project registry's context
+        style override, while explicit inherited-font BOX_MEASURE(style='system') is preserved."""
+        import json
+        import tempfile
+        from scripts.localization.game_catalog.control_streams import (
+            EventContinuationModel,
+            EventTextMode,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+            classify_targets,
+            load_width_registry,
+        )
+
+        # Exact finding metrics: System 'A' = 6px (25 * 6 = 150px <= 160px),
+        # Talk 'A' = 10px (25 * 10 = 250px > 160px / 192px / 240px).
+        sys_ascii = {c: 6 for c in range(0x20, 0x7F)}
+        talk_ascii = {c: 10 for c in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": sys_ascii, "talk": talk_ascii},
+            "localized": {},
+        }
+        base_doc = json.loads(
+            (ROOT / "texts/locales/mapping/text_width_contexts.json").read_text(encoding="utf-8")
+        )
+        # Override EVERY Talk-native context's registry style to "system"!
+        sys_override_doc = json.loads(json.dumps(base_doc))
+        for ctx_name in (
+            "cg_dialogue_160",
+            "box_dialogue_192",
+            "talk_dialogue_240",
+            "subtitle_help_scroll",
+        ):
+            sys_override_doc["contexts"][ctx_name]["style"] = "system"
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            reg_path = Path(tmp) / "sys_override_registry.json"
+            reg_path.write_text(
+                json.dumps(sys_override_doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            override_reg = load_width_registry(reg_path)
+
+        ev_cg = EventContinuationModel(
+            target_id=1,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.CG,
+        )
+        ev_box = EventContinuationModel(
+            target_id=2,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.TUTORIAL_BOX,
+        )
+        ev_talk = EventContinuationModel(
+            target_id=3,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            source_path="test_ev.h",
+            text_mode=EventTextMode.TALK,
+        )
+        classified, _ = classify_targets(
+            ROOT,
+            registry=override_reg,
+            target_count=6,
+            compiled_models={1: (ev_cg,), 2: (ev_box,), 3: (ev_talk,)},
+            compiled_direct_system={},
+            compiled_direct_talk={},
+            compiled_direct_box={},
+            compiled_direct_helpbox={4: ("StartHelpBoxTextInit in test.c",)},
+            compiled_direct_cg={},
+            compiled_direct_subtitle={5: ("StartSubtitleHelp in test.c",)},
+            compiled_ending_targets=(),
+            compiled_ending_title_targets=(),
+            compiled_ending_body_targets=(),
+            compiled_helpbox_max_lines={},
+            fixed_label_ids=(),
+            description_target_ids=(),
+        )
+        # 1. CG & CG_MEASURE use "talk", ignoring cg_dialogue_160.style == "system".
+        self.assertEqual(
+            {(r.renderer, r.style) for r in classified[1]},
+            {(TextRenderer.CG, "talk"), (TextRenderer.CG_MEASURE, "talk")},
+        )
+        # 2. BOX uses "talk"; BOX_MEASURE keeps BOTH Talk measurement AND explicit inherited "system".
+        self.assertEqual(
+            {(r.renderer, r.style) for r in classified[2]},
+            {
+                (TextRenderer.BOX, "talk"),
+                (TextRenderer.BOX_MEASURE, "talk"),
+                (TextRenderer.BOX_MEASURE, "system"),
+            },
+        )
+        # 3. TALK, HELPBOX, and SUBTITLE all resolve to "talk".
+        self.assertEqual({(r.renderer, r.style) for r in classified[3]}, {(TextRenderer.TALK, "talk")})
+        self.assertEqual(
+            {(r.renderer, r.style) for r in classified[4]},
+            {(TextRenderer.HELPBOX, "talk"), (TextRenderer.BOX_MEASURE, "talk")},
+        )
+        self.assertEqual(
+            {(r.renderer, r.style) for r in classified[5]},
+            {(TextRenderer.SUBTITLE, "talk")},
+        )
+
+        # 4. End-to-end apply_width_contract rejects 25 'A's (150px System, 250px Talk)
+        #    for CG (160px), BOX (192px), HELPBOX (192px), and TALK (240px), and rejects
+        #    45 'A's (270px System <= 400px, 450px Talk > 2-slot/13-sprite limit) for SUBTITLE!
+        payload_25a = (b"A" * 25) + b"\x00"
+        payload_45a = (b"A" * 45) + b"\x00"
+        cases = (
+            ("cg", payload_25a, {"compiled_models": {1: (ev_cg,)}}, r"250px.*160px"),
+            ("box", payload_25a, {"compiled_models": {1: (ev_box,)}}, r"250px.*192px"),
+            ("helpbox", payload_25a, {"compiled_direct_helpbox": {1: ("StartHelpBoxTextInit in test.c",)}}, r"250px.*192px"),
+            ("talk", payload_25a, {"compiled_models": {1: (ev_talk,)}}, r"250px.*240px"),
+            ("subtitle", payload_45a, {"compiled_direct_subtitle": {1: ("StartSubtitleHelp in test.c",)}}, r"subtitle.*(slot 2|sprite segments)"),
+        )
+        for name, payload, extra, pattern in cases:
+            with self.subTest(renderer=name):
+                with self.assertRaisesRegex(TextWidthContractError, pattern):
+                    apply_width_contract(
+                        repo_root=ROOT,
+                        locale="en",
+                        target_payloads=(b"\x00", payload),
+                        fallback_payloads=(b"\x00", b"ok\x00"),
+                        registry=override_reg,
+                        compiled_models=extra.get("compiled_models", {}),
+                        compiled_direct_system={},
+                        compiled_direct_talk={},
+                        compiled_direct_box={},
+                        compiled_direct_helpbox=extra.get("compiled_direct_helpbox", {}),
+                        compiled_direct_cg={},
+                        compiled_direct_subtitle=extra.get("compiled_direct_subtitle", {}),
+                        compiled_ending_targets=(),
+                        compiled_ending_title_targets=(),
+                        compiled_ending_body_targets=(),
+                        compiled_helpbox_max_lines={},
+                        fixed_label_ids=(),
+                        description_target_ids=(),
+                        character_name_targets=(),
+                        item_name_targets=(),
+                        font_metrics=synth_fonts,
+                        rewrite=False,
+                        native_english=True,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
