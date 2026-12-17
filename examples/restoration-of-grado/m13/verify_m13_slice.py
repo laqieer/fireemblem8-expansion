@@ -2749,6 +2749,7 @@ def _reconcile_criterion_timeline(
     # on the full timeline regardless of artifact SHA-256 so any renewed or post-acceptance edited
     # activation supersedes earlier acceptances.
     all_valid_acts: list[tuple[tuple[datetime, int, bool], str, int, Mapping[str, Any]]] = []
+    matching_malformed_acts: list[tuple[tuple[datetime, int, bool], str, int, list[str]]] = []
     near_misses: list[str] = []
     for ident, cand in by_ident.items():
         if ident == comp_ident:
@@ -2777,9 +2778,15 @@ def _reconcile_criterion_timeline(
                 or act_crit is None
                 or expected_criterion in act_crit
             )
+            all_act_cases = cf_act.get("_all_case_ids") or (
+                frozenset({cf_act["case_id"]}) if isinstance(cf_act.get("case_id"), str) else frozenset()
+            )
+            all_act_commits = cf_act.get("_all_commits") or (
+                frozenset({cf_act["commit"]}) if isinstance(cf_act.get("commit"), str) else frozenset()
+            )
             if (
-                cf_act.get("case_id") == expected_case_id
-                and (cf_act.get("commit") == master_commit or cf_act.get("commit") is None)
+                expected_case_id in all_act_cases
+                and (master_commit in all_act_commits or not all_act_commits)
                 and covers_or_unscoped
             ):
                 if ak is None:
@@ -2791,6 +2798,8 @@ def _reconcile_criterion_timeline(
                         f"incomplete_renewal_activation: matching activation-shaped comment #{cid} on issue/PR #{comp_target} "
                         f"post-dates or ties acceptance comment #{comp_id} with schema errors ({'; '.join(creasons)}); hold retained"
                     )
+                else:
+                    matching_malformed_acts.append((ak, cand_kind, cid, list(creasons)))
             near_misses.extend(creasons)
     all_valid_acts.sort(key=lambda r: (r[0][0], r[0][1], r[1]))
 
@@ -2806,6 +2815,8 @@ def _reconcile_criterion_timeline(
 
     obs_act_id: int | None = None
     selected_act: Mapping[str, Any] | None = None
+    selected_act_key: tuple[datetime, int, bool] | None = None
+    selected_act_kind: str | None = None
     if explicit_act is not None:
         _, act_key, act_reasons = _validate_activation_comment(
             explicit_act, comp_id=comp_id, comp_target=comp_target, comp_key=comp_key,
@@ -2853,6 +2864,8 @@ def _reconcile_criterion_timeline(
             ):
                 obs_act_id = exp_id
                 selected_act = explicit_act
+                selected_act_key = act_key
+                selected_act_kind = exp_kind
     else:
         if not all_valid_acts:
             if near_misses:
@@ -2890,6 +2903,24 @@ def _reconcile_criterion_timeline(
             elif not edited_after_or_tie_acts and not is_ambiguous_latest:
                 obs_act_id = latest_act_id
                 selected_act = latest_act_obj
+                selected_act_key = latest_act_key
+                selected_act_kind = latest_act_kind
+
+    if selected_act is not None and selected_act_key is not None and selected_act_kind is not None:
+        superseding_malformed = [
+            (mcid, mreasons)
+            for mak, mkind, mcid, mreasons in matching_malformed_acts
+            if not _comment_strictly_after(selected_act_key, selected_act_kind, mak, mkind)
+        ]
+        if superseding_malformed:
+            for mcid, mreasons in superseding_malformed:
+                blockers.append(
+                    f"incomplete_renewal_activation: matching malformed activation-shaped comment #{mcid} "
+                    f"on issue/PR #{comp_target} supersedes earlier activation #{obs_act_id} before "
+                    f"acceptance comment #{comp_id} ({'; '.join(mreasons)}); hold retained"
+                )
+            obs_act_id = None
+            selected_act = None
 
     obs_pos_sha: str | None = None
     obs_act_criteria: frozenset[str] | None = None
@@ -5853,6 +5884,56 @@ def build_pre_merge_completion_evidence(repo_root: Path = REPO_ROOT, *, worktree
     }
 
 
+def build_post_merge_evidence_template(
+    repo_root: Path = REPO_ROOT,
+    *,
+    master_commit: str | None = None,
+    master_build_run_id: int | None = None,
+    preserve: Sequence[str | Path] = (),
+) -> dict[str, Any]:
+    """Generate a reusable post-merge `--evidence` JSON template pre-populated with all 32
+    required dependent issue slots, the retrospective structure, `.github/manual-testing-handoff.json`
+    criterion slots, and a live read-only `worktree_cleanup` plan (ready to fill with observed
+    master commit, Build CI run ID, and owner-recorded manual-testing comment evidence URLs)."""
+    repo_root = repo_root.resolve()
+    wt = check_m13_worktree_cleanup_plan(repo_root, preserve=preserve, all_registered=True)
+    resolved_commit = master_commit if _is_valid_commit_str(master_commit) else _git_head_sha(repo_root)
+    return {
+        "schema_version": 1,
+        "issue": M13_ISSUE,
+        "case_id": M13_CASE_ID,
+        "stage": "post_merge",
+        "master_commit": resolved_commit,
+        "master_build_run_id": master_build_run_id,
+        "remote_completion_check_passed": False,
+        "dependent_issues": {issue: {"status": "closed"} for issue in REQUIRED_DEPENDENT_ISSUES},
+        "retrospective": DEFAULT_DELIVERY_RETROSPECTIVE,
+        "manual_testing_boundary": {
+            "handoff_schema": str(MANUAL_HANDOFF_CONTRACT_REL),
+            "waiting_label": "waiting-for-manual-testing",
+            "recorded_by_owner": False,
+            "bypassed": False,
+            "human_native_lqa_claimed": False,
+            "physical_hardware_verified_by_agent": False,
+            "lqa_authority": M13_MANUAL_TESTING_BOUNDARY["lqa_authority"],
+            "open_manual_criteria": list(REQUIRED_MANUAL_CRITERIA),
+            "criteria": {
+                cname: {
+                    "case_id": M13_CASE_ID,
+                    "bypassed": False,
+                    "recorded_by_owner": False,
+                    "commit": resolved_commit,
+                    "actual_result": None,
+                    "evidence_url": None,
+                    "outcome": None,
+                }
+                for cname in REQUIRED_MANUAL_CRITERIA
+            },
+        },
+        "worktree_cleanup": {"mode": wt["mode"], "repository": wt.get("repository"), "results": wt["results"]},
+    }
+
+
 def check_m13_all(
     repo_root: Path = REPO_ROOT,
     *,
@@ -6059,6 +6140,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_wt.add_argument("--target", action="append", default=None)
     p_wt.add_argument("--all-registered", action="store_true")
 
+    p_tmpl = sub.add_parser(
+        "emit-evidence-template",
+        help="Emit a reusable post-merge --evidence JSON template populated with live read-only worktree_cleanup and required dependent_issues / manual_testing_boundary / retrospective slots",
+    )
+    p_tmpl.add_argument("--master-commit", default=None)
+    p_tmpl.add_argument("--master-build-run-id", type=int, default=None)
+    p_tmpl.add_argument("--preserve", action="append", default=[])
+    p_tmpl.add_argument("--output", type=Path, default=None)
+
     p_comp = sub.add_parser(
         "check-completion",
         help="Validate completion-evidence & retrospective payload (evidence-only; use check-all with production package & target ROM for closure readiness)",
@@ -6087,6 +6177,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = check_m13_release_docs_and_registry(REPO_ROOT)
         elif args.cmd == "check-worktree":
             out = check_m13_worktree_cleanup_plan(REPO_ROOT, targets=args.target, preserve=args.preserve, all_registered=args.all_registered)
+        elif args.cmd == "emit-evidence-template":
+            out = build_post_merge_evidence_template(
+                REPO_ROOT,
+                master_commit=args.master_commit,
+                master_build_run_id=args.master_build_run_id,
+                preserve=args.preserve,
+            )
+            rendered = json.dumps(out, indent=2, ensure_ascii=True)
+            if args.output is not None:
+                args.output.write_text(rendered + "\n", encoding="utf-8")
+            print(rendered)
+            return 0
         elif args.cmd == "check-completion":
             if args.apply_worktree_cleanup_target:
                 if not args.verify_authoritative:

@@ -565,9 +565,16 @@ python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest \
   --expected-target-rom /path/to/exact-master-primary.gba \
   --m12-qualification /path/to/m12-check-all-report.json
 
+# Generate a post-merge --evidence JSON template populated with all 32 dependent_issues, retrospective, manual_testing_boundary criterion slots, and the live read-only worktree_cleanup plan; then fill in observed master_build_run_id, remote_completion_check_passed, and owner-recorded manual-testing comment evidence_url / actual_result / outcome fields
+python3 examples/restoration-of-grado/m13/verify_m13_slice.py emit-evidence-template \
+  --master-commit "$(git rev-parse origin/master)" \
+  --master-build-run-id 123456789 \
+  --preserve /absolute/active-agent-worktree \
+  --output build/m13-post-merge-evidence.json
+
 # Inspect authoritative delivery/manual/worktree evidence standalone (strictly evidence-only: returns authoritative_evidence_only with publish_ready_for_closure=false, release_qualified=false, published_artifact_verified=false)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion \
-  --evidence /path/to/post-merge-evidence.json \
+  --evidence build/m13-post-merge-evidence.json \
   --preserve /absolute/active-agent-worktree \
   --verify-authoritative
 
@@ -577,7 +584,7 @@ python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all \
   --base-rom /path/to/legal-fe8u-rev0.gba \
   --expected-target-rom /path/to/exact-master-primary.gba \
   --m12-qualification /path/to/m12-check-all-report.json \
-  --evidence /path/to/post-merge-evidence.json \
+  --evidence build/m13-post-merge-evidence.json \
   --preserve /absolute/active-agent-worktree \
   --verify-authoritative
 

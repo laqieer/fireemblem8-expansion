@@ -10817,6 +10817,48 @@ class GradoM13PublishTests(unittest.TestCase):
                     (omit_label, res_ren["manual_handoff"]["blockers"]),
                 )
 
+                # Review 6394127393 (4964382484): Valid Activation A (09:00) -> Malformed Renewal B
+                # (09:30, changing positive_artifact_sha256 and omitting a required field) -> Owner
+                # Acceptance C (10:00) MUST NOT fall back to Activation A and clear the hold!
+                new_rom_sha = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"
+                between_renewal = _attach_fixture_html({
+                    "id": 9606,
+                    "user": {"login": "laqieer"},
+                    "created_at": "2026-05-20T09:30:00Z",
+                    "updated_at": "2026-05-20T09:30:00Z",
+                    "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+                    "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-9606",
+                    "body": "\n".join(
+                        ln
+                        for ln in self._format_activation_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=master_sha,
+                            manual_criteria=["physical_gba_hardware"],
+                            positive_artifact_sha256=new_rom_sha,
+                        ).splitlines()
+                        if omit_token not in ln.lower()
+                    ),
+                })
+                obs_between = self.verifier._observe_manual_criteria(
+                    _SingleIssueGitHub([issue_act, between_renewal, issue_acc_hw, issue_acc_ux]),
+                    repo_name,
+                    post["manual_testing_boundary"],
+                )
+                res_between = self.verifier.validate_m13_completion_evidence(
+                    post,
+                    active_worktree_paths=["/workspace/coordinator"],
+                    delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_between}),
+                    expected_package_files=exp_pkg_files,
+                    expected_patch_sha256=exp_patch_sha,
+                    expected_positive_artifact_sha256=good_sha,
+                )
+                self.assertFalse(res_between["manual_handoff_verified"], f"between_{omit_label}")
+                self.assertEqual(res_between["status"], "pending_manual_handoff", f"between_{omit_label}")
+                self.assertTrue(
+                    any("incomplete_renewal_activation" in b and "#9606" in b for b in res_between["manual_handoff"]["blockers"]),
+                    (f"between_{omit_label}", res_between["manual_handoff"]["blockers"]),
+                )
+
         obs_ok = self.verifier._observe_manual_criteria(
             _SingleIssueGitHub([issue_act, issue_acc_hw, issue_acc_ux]),
             repo_name,
@@ -10832,6 +10874,48 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertTrue(res_ok["manual_handoff_verified"], res_ok["manual_handoff"]["blockers"])
         self.assertEqual(res_ok["status"], "complete")
+
+        # Review 6394127393 (4964382584): CLI `emit-evidence-template` produces a reusable
+        # post-merge `--evidence` JSON document containing all required sections.
+        tmpl_buf = io.StringIO()
+        with contextlib.redirect_stdout(tmpl_buf):
+            tmpl_rc = self.verifier.main([
+                "emit-evidence-template",
+                "--master-commit", master_sha,
+                "--master-build-run-id", "987654321",
+            ])
+        self.assertEqual(tmpl_rc, 0)
+        tmpl = json.loads(tmpl_buf.getvalue())
+        self.assertEqual(tmpl["stage"], "post_merge")
+        self.assertEqual(tmpl["master_commit"], master_sha)
+        self.assertEqual(tmpl["master_build_run_id"], 987654321)
+        self.assertEqual(set(tmpl["dependent_issues"].keys()), set(self.verifier.REQUIRED_DEPENDENT_ISSUES))
+        self.assertIn("retrospective", tmpl)
+        self.assertIn("manual_testing_boundary", tmpl)
+        self.assertIn("worktree_cleanup", tmpl)
+
+        # Review 6394127393 (4964382388): verify actual M12 check_m12_reproducible_build() emits
+        # `git_commit` matching the embedded ROM build_commit (using a deterministic mocked build pair).
+        with tempfile.TemporaryDirectory(prefix="grado-m13-repro-commit-", dir=self.build_dir) as rtd_s:
+            rtd = pathlib.Path(rtd_s)
+            rom_a = rtd / "a.gba"
+            rom_b = rtd / "b.gba"
+            elf_a = rtd / "a.elf"
+            elf_b = rtd / "b.elf"
+            rom_a.write_bytes(self.syn_target)
+            rom_b.write_bytes(self.syn_target)
+            elf_a.write_bytes(b"\x7fELF")
+            elf_b.write_bytes(b"\x7fELF")
+            fake_pt = {"rom_sha256": patch_release.sha256(self.syn_target)}
+            with patch.object(self.m12, "_verify_elf_pt_load_rom_binding", return_value=fake_pt), patch.object(
+                self.m12, "_read_compiled_save_compat_epoch", return_value=256
+            ), patch.object(self.m12, "_load_py") as mock_load_py:
+                mock_m0b = mock_load_py.return_value
+                mock_m0b._read_elf_symbols.return_value = {}
+                repro_out = self.m12.check_m12_reproducible_build(
+                    REPO_ROOT, rom_a=rom_a, elf_a=elf_a, rom_b=rom_b, elf_b=elf_b, rebuild_second_root=False
+                )
+            self.assertEqual(repro_out.get("git_commit"), self.commit)
 
 
 if __name__ == "__main__":
