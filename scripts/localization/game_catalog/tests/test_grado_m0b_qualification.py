@@ -301,10 +301,10 @@ class GradoM0bQualificationTests(unittest.TestCase):
             self.assertGreater(pr_bk["english_catalog_bytes"], 0)
             self.assertGreater(pr_bk["translated_catalog_bytes"], 0)
             self.assertEqual(pr_bk["catalog_table_bytes"], 24)
-            # Production 20-byte catalog overhead strictly exceeds naive 4-byte pointer estimate.
+            # Production 20-byte catalog overhead strictly exceeds naive 4-byte pointer estimate
+            # on the exact same combined-corpus Huffman recompression delta (4925817362, 4964704930).
             naive_primary = sum(
-                rep_full["full_corpus_storage"][loc]["compressed_bytes"]
-                + rep_full["full_corpus_storage"][loc]["huffman_table_bytes"]
+                rep_full["full_corpus_storage"][loc]["combined_delta_bytes"]
                 + rep_full["full_corpus_storage"][loc]["legacy_pointer_table_bytes"]
                 for loc in ("en", "ja", "zh-Hans")
             )
@@ -318,14 +318,12 @@ class GradoM0bQualificationTests(unittest.TestCase):
             big_prod = big_bd["total_storage_bytes"]
             big_upper_prod = big_bd["upper_locale_bank_bytes"]
             big_naive = sum(
-                big_storage[loc]["compressed_bytes"]
-                + big_storage[loc]["huffman_table_bytes"]
+                big_storage[loc]["combined_delta_bytes"]
                 + big_storage[loc]["legacy_pointer_table_bytes"]
                 for loc in ("en", "ja", "zh-Hans")
             )
             big_upper_naive = sum(
-                big_storage[loc]["compressed_bytes"]
-                + big_storage[loc]["huffman_table_bytes"]
+                big_storage[loc]["combined_delta_bytes"]
                 + big_storage[loc]["legacy_pointer_table_bytes"]
                 for loc in ("ja", "zh-Hans")
             )
@@ -1122,6 +1120,221 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     prim["lower_floating_free_after_full_corpus_bytes"]
                     + prim["upper_bank_free_after_full_corpus_bytes"],
                 )
+
+    def test_combined_huffman_recompression_charges_retained_corpus_enlargement(self) -> None:
+        """PR #540 Review 6394523472 (4964704930): combined Huffman recompression captures
+        retained-message enlargement when added manuscripts shift symbol frequencies,
+        failing closed where standalone compression would overstate remaining ROM reserve."""
+        # Skewed retained baseline A dominated by 'a' (1-bit codeword in standalone T_A),
+        # paired with added manuscript B whose distinct bytes lengthen 'a' in combined T_{A+B}.
+        skewed_existing_bytes = tuple(
+            (f"{'a' * 200}{i:02x}\x00").encode("ascii") for i in range(160)
+        )
+        diverse_alphabet = "BCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@$%^&*()-_=+~?/<>bcdefghijklmnopqrstuvwxyz"
+        shifted_manuscript_bytes = tuple(
+            (
+                "".join(diverse_alphabet[(i * 7 + j) % len(diverse_alphabet)] for j in range(140))
+                + f"{i:03d}\x00"
+            ).encode("ascii")
+            for i in range(280)
+        )
+
+        # 1. Upper-bank build_catalog combined delta strictly exceeds standalone size.
+        cat_delta = self.mod._measure_combined_catalog_delta(
+            shifted_manuscript_bytes, skewed_existing_bytes
+        )
+        standalone_cat = cat_delta["compressed_bytes"] + cat_delta["huffman_table_bytes"]
+        self.assertGreater(cat_delta["combined_delta_bytes"], standalone_cat)
+
+        # 2. Lower-floating native textprocess.py combined delta strictly exceeds standalone size.
+        defs_path = ROOT / "examples/restoration-of-grado/text/textdefs.txt"
+        control_chars = self.mod.native_textprocess.load_control_chars(str(defs_path))
+        skewed_existing_u16 = [
+            self.mod.native_textprocess.text_to_utf8_u16_array(
+                b[:-1].decode("ascii") + "[X]", control_chars, "native"
+            )
+            for b in skewed_existing_bytes
+        ]
+        nat_delta = self.mod._measure_native_english_textprocess(
+            shifted_manuscript_bytes,
+            repo_root=ROOT,
+            existing_u16_messages=skewed_existing_u16,
+        )
+        standalone_nat = nat_delta["compressed_bytes"] + nat_delta["huffman_table_bytes"]
+        self.assertGreater(nat_delta["combined_delta_bytes"], standalone_nat)
+
+        # 3. compute_profile_full_corpus_storage fails closed if combined deltas are absent.
+        incomplete_storage = {
+            loc: {"entries": 10, "compressed_bytes": 100, "huffman_table_bytes": 40}
+            for loc in ("en", "ja", "zh-Hans")
+        }
+        with self.assertRaisesRegex(self.mod.M0bQualificationError, "native_textprocess_combined_delta_bytes"):
+            self.mod.compute_profile_full_corpus_storage("primary", incomplete_storage)
+        incomplete_storage["en"]["native_textprocess_combined_delta_bytes"] = 140
+        with self.assertRaisesRegex(self.mod.M0bQualificationError, "combined_delta_bytes"):
+            self.mod.compute_profile_full_corpus_storage("primary", incomplete_storage)
+
+        # 4. End-to-end check_built_roms: when ROM free space lies strictly between the
+        #    unsafe standalone estimate and the true combined recompression delta,
+        #    check_built_roms MUST reject both upper-bank and lower-floating reserves.
+        fake_baseline = {
+            "native_en_u16": tuple(tuple(u) for u in skewed_existing_u16),
+            "native_en_metrics": self.mod._measure_native_english_u16(skewed_existing_u16),
+            "catalogs": {
+                loc: {"entries": skewed_existing_bytes}
+                for loc in ("en", "ja", "zh-Hans")
+            },
+        }
+        with tempfile.TemporaryDirectory(prefix="grado-m0b-4964704930-") as td:
+            base = Path(td)
+            design_stub = _make_complete_design_stub(self.mod, base / "design-shift")
+            # Inject the diverse symbol-shifting prose into all 3 locales' CH00 script.
+            shift_lines = [
+                f"| CH00-SHIFT-{i:03d} | Test | "
+                + "".join(diverse_alphabet[(i * 7 + j) % len(diverse_alphabet)] for j in range(140))
+                + f"{i:03d} |"
+                for i in range(280)
+            ]
+            shift_block = "\n".join(shift_lines) + "\n"
+            first_ch = self.mod.REQUIRED_CHAPTER_SCRIPTS[0]
+            for rel in (
+                f"docs/05_scripts/locales/en/chapters/{first_ch}",
+                f"docs/05_scripts/locales/ja/chapters/{first_ch}",
+                f"docs/05_scripts/chapters/{first_ch}",
+            ):
+                p = design_stub / rel
+                p.write_text(p.read_text(encoding="utf-8") + shift_block, encoding="utf-8")
+
+            shift_storage = self.mod.measure_full_corpus_message_storage(
+                design_stub,
+                repo_root=ROOT,
+                verify_git_revision=False,
+                baseline=fake_baseline,
+            )
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertGreater(
+                    shift_storage[loc]["combined_delta_bytes"],
+                    shift_storage[loc]["compressed_bytes"] + shift_storage[loc]["huffman_table_bytes"],
+                    loc,
+                )
+            self.assertGreater(
+                shift_storage["en"]["native_textprocess_combined_delta_bytes"],
+                shift_storage["en"]["native_textprocess_compressed_bytes"]
+                + shift_storage["en"]["native_textprocess_huffman_table_bytes"],
+            )
+            shift_bd = self.mod.compute_profile_full_corpus_storage("primary", shift_storage)
+            shared_slots = shift_bd["shared_slot_count"]
+            unsafe_lower = (
+                shift_storage["en"]["native_textprocess_compressed_bytes"]
+                + shift_storage["en"]["native_textprocess_huffman_table_bytes"]
+                + self.mod.LEGACY_MSG_ROOT_BYTES
+                + shared_slots * self.mod.LEGACY_MSG_POINTER_BYTES
+            )
+            unsafe_upper = (
+                sum(
+                    self.mod.GAME_LOCALIZATION_LOCALE_CATALOG_BYTES
+                    + shared_slots * self.mod.GAME_LOCALIZATION_CATALOG_ENTRY_BYTES
+                    + shift_storage[loc]["compressed_bytes"]
+                    + shift_storage[loc]["huffman_table_bytes"]
+                    for loc in ("en", "ja", "zh-Hans")
+                )
+                + self.mod.GAME_LOCALIZATION_CATALOG_TABLE_BYTES
+            )
+            self.assertGreater(shift_bd["lower_floating_bytes"], unsafe_lower)
+            self.assertGreater(shift_bd["upper_locale_bank_bytes"], unsafe_upper)
+
+            elf_bins: dict[str, bytes] = {}
+            for prof in self.mod.EXPECTED_RELEASE_PROFILES:
+                art = base / "projects/restoration-of-grado" / prof / "release/aapcs"
+                art.mkdir(parents=True, exist_ok=True)
+                img = bytearray(b"\x00" * (EPOCH_ROM_OFFSET + 0x100))
+                struct.pack_into("<H", img, EPOCH_ROM_OFFSET, 256)
+                elf_bins[prof] = bytes(img)
+                (art / "fireemblem8.elf").write_bytes(b"\x7fELF" + b"\x00" * 60)
+                (art / "fireemblem8.gba").write_bytes(bytes(img) + b"\xff" * (32 * 1024 * 1024 - len(img)))
+
+            real_run = subprocess.run
+
+            def _fake_objcopy(cmd: list[str], **kw: Any) -> Any:
+                if cmd and "objcopy" in str(cmd[0]):
+                    out_path = Path(cmd[-1])
+                    elf_path = Path(cmd[-2])
+                    out_path.write_bytes(elf_bins[elf_path.parents[2].name])
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                return real_run(cmd, **kw)
+
+            def _fake_verify_hdr(rom_path: Path, **_kw: Any) -> dict[str, Any]:
+                prof = rom_path.parents[2].name
+                return {
+                    "title": "GRADO RESTOR",
+                    "game_code": "BE8E",
+                    "size": 32 * 1024 * 1024,
+                    "metadata": {
+                        "config_fingerprint": f"fp-{prof}",
+                        "enabled_locale_mask": (
+                            0x07 if prof == "primary"
+                            else 0x01 if prof == "en-backup"
+                            else 0x03 if prof == "ja-backup"
+                            else 0x05
+                        ),
+                        "default_locale": "en",
+                        "default_locale_id": 0,
+                    },
+                }
+
+            # Upper-bank squeeze: passes unsafe standalone estimate, fails combined delta.
+            mid_upper_needed = (unsafe_upper + shift_bd["upper_locale_bank_bytes"]) // 2
+            tight_upper_end = 0x0A000000 - (
+                self.mod.M1_TO_M8_REMAINING_ROM_RESERVE_BYTES + mid_upper_needed
+            )
+            with (
+                mock.patch.object(self.mod, "_load_existing_linked_catalog_baseline", return_value=fake_baseline),
+                mock.patch.object(
+                    self.mod,
+                    "_verify_design_repo_checkout",
+                    return_value={"revision": "0" * 40, "clean": True},
+                ),
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_hdr),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda e, _r: _baseline_sections()),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda e, _n: _baseline_symbols(e.parents[2].name, locale_end=tight_upper_end),
+                ),
+                mock.patch.object(
+                    self.mod, "check_saved_unit_and_worldmap_capacities", return_value={"status": "ok"}
+                ),
+            ):
+                with self.assertRaisesRegex(self.mod.M0bQualificationError, "upper 32 MiB locale bank headroom"):
+                    self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub, render_probe_passed=True)
+
+            # Lower-floating squeeze: passes unsafe standalone estimate, fails combined delta.
+            mid_lower_needed = (unsafe_lower + shift_bd["lower_floating_bytes"]) // 2
+            tight_lower_end = 0x08C00000 - (
+                self.mod.LOWER_FLOATING_CODE_RESERVE_BYTES + mid_lower_needed
+            )
+            with (
+                mock.patch.object(self.mod, "_load_existing_linked_catalog_baseline", return_value=fake_baseline),
+                mock.patch.object(
+                    self.mod,
+                    "_verify_design_repo_checkout",
+                    return_value={"revision": "0" * 40, "clean": True},
+                ),
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_hdr),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda e, _r: _baseline_sections()),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda e, _n: _baseline_symbols(e.parents[2].name, floating_end=tight_lower_end),
+                ),
+                mock.patch.object(
+                    self.mod, "check_saved_unit_and_worldmap_capacities", return_value={"status": "ok"}
+                ),
+            ):
+                with self.assertRaisesRegex(self.mod.M0bQualificationError, "lower floating ROM headroom after native English"):
+                    self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub, render_probe_passed=True)
 
 
 if __name__ == "__main__":
