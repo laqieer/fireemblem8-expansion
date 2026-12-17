@@ -39,6 +39,7 @@
       "grado-native-allocation",
       "grado-choice-checkpoints",
       "grado-narrative-bindings",
+      "grado-m0b-qualification",
       "save-compatibility",
       "generated-data-platform",
       "typed-id-item-cap",
@@ -118,6 +119,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-NARRATIVE-001"
+      ]
+    },
+    {
+      "id": "grado-m0b-qualification",
+      "title": "Restoration of Grado M0B qualification (four profiles, CJK glyphs, resource budgets, and save parity)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/328"
+      ],
+      "reference": "examples/restoration-of-grado/m0b/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M0B-001"
       ]
     },
     {
@@ -1286,6 +1299,37 @@
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M0B-001",
+      "title": "Qualify Restoration of Grado M0B content, four release profiles, CJK glyphs, resource budgets, and save compatibility",
+      "feature_id": "grado-m0b-qualification",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/328"
+      ],
+      "document": "examples/restoration-of-grado/m0b/README.md",
+      "anchor": "tc-grado-m0b-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en,ja,zh-Hans; default en; 32M; epoch 256)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=en-backup (en; 32M; epoch 256)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=ja-backup (en,ja; default ja; 32M; epoch 256)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=zh-Hans-backup (en,zh-Hans; default zh-Hans; 32M; epoch 256)"
+      ],
+      "purpose": "Execute the complete M0B stop/go qualification contract (TEST-TEXT-CJK-PREFLIGHT, TEST-I18N-BUILD-PARITY, TEST-TEXT-CJK-GLYPHS, TEST-ROM-SPACE, TEST-SAVE-COMPAT) over real unified four-profile 32 MiB release builds, real #325/#326/#327/#316 inputs, and headless libmGBA runtime scenarios.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and libmGBA from ./scripts/quickstart.sh; no external ROM or user save required.",
+      "actions": "Run python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles and check-corpus; run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.fonttools.cjk.tests.test_grado_fonts scripts.assets.tests.test_grado_visuals -v; build and boot-verify all four §2.3 profiles under a fresh MODERN_BUILD_ROOT and run qualify_m0b.py check-all --build-root <dir> --design-repo <design-repo>; run the 3-locale headless libmGBA selector/persistence scenarios on primary and the 2-locale backup scenarios (examples/restoration-of-grado/m0b/scenarios/grado-ja-backup-first-start.json and grado-zh-hans-backup-first-start.json) on ja-backup and zh-Hans-backup.",
+      "expected_result": "All four 32 MiB GRADO RESTOR release ROMs link, boot-verify, pass verify_rom_header and bytewise ELF-to-ROM binding, link all 3,535 wired message slots (3,414 stock + 121 Grado narrative segments), satisfy ROM/EWRAM/IWRAM/stack and full-corpus manuscript message-storage budgets with go_decision=conditional-primary (deterministic_checks_passed=true with --design-repo, >= 6 MiB free ROM reserve after full-corpus text), preserve identical non-locale gameplay/unit/flag/world-map ELF symbol sizes and compiled ROM epoch 256, reject partial CJK font leakage, reject unaccepted per-locale lqa_status, achieve zero missing glyphs across all 7,829 Grado CJK glyphs with lossless Huffman round-trip, and pass 3-locale primary and 2-locale backup headless libmGBA selector/persistence scenarios.",
+      "negative_control": "Contradicting MODERN_ROM_SIZE=16M or EXPANSION_SAVE_COMPAT_EPOCH=2 overrides on primary fail closed; unselected default builds preserve epoch 2 and stock CJK fonts; test_grado_m0b_qualification verifies ROM reserve overflow (including after full-corpus storage), IWRAM stack overflow, ELF/ROM mismatch, compiled epoch drift, missing wired Grado gMsgTable slots, non-locale symbol parity drift, unaccepted per-locale lqa_status, and single-table CJK font leakage on disabled profiles each fail loudly.",
+      "interactions": "Unifies #325 visual assets/providers, #326 full-corpus CJK fonts, #327 243-symbol state/save/guide/choice providers, and #316 typed narrative bindings under examples/restoration-of-grado/project.mk while keeping FE8_PROJECT=default and archival fireemblem8.gba untouched.",
+      "save_compatibility": "Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 across all four release profiles and preserved reference; default framework stays at epoch 2.",
+      "cleanup": "Temporary unit-test artifacts live in TemporaryDirectory sandboxes and are removed automatically; explicit MODERN_BUILD_ROOT probe trees can be removed after qualification.",
+      "limitations": "Deterministic emulator boot, selector, CJK rendering, SRAM persistence, and ELF budgets are automated; real GBA hardware / flashcart visual inspection remains an M12/M13 release-candidate check.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py"
         }
       ]
     },

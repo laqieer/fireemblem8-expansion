@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "name": "grado-ja-backup-first-start",
+  "description": "Restoration of Grado ja-backup (2-locale en,ja) first-start selector verification. A fresh UNSET prefs record shows the two-row selector (enabled_count == 2), DOWN+A selects Japanese (locale id 1), and the probe verifies Japanese is committed.",
+  "frames": [
+    {"start": 90, "end": 95, "keys": ["A"]},
+    {"start": 155, "end": 160, "keys": ["START"]},
+    {"start": 220, "end": 225, "keys": ["A"]},
+    {"start": 285, "end": 290, "keys": ["START"]},
+    {"start": 650, "end": 656, "keys": ["DOWN"]},
+    {"start": 700, "end": 706, "keys": ["A"]}
+  ],
+  "checkpoints": [
+    {
+      "frame": 600,
+      "framebuffer": true,
+      "name": "two-language-selector-shown",
+      "probes": [
+        {"address": "gExpansionLanguageMenuProbe+0x00", "size": 1, "expected": "0x01"},
+        {"address": "gExpansionLanguageMenuProbe+0x02", "size": 1, "expected": "0x01"},
+        {"address": "gExpansionLanguageMenuProbe+0x03", "size": 1, "expected": "0x00"},
+        {"address": "gExpansionLanguageMenuProbe+0x04", "size": 1, "expected": "0x01"},
+        {"address": "gExpansionLanguageMenuProbe+0x05", "size": 1, "expected": "0x00"},
+        {"address": "gExpansionLanguageMenuProbe+0x06", "size": 1, "expected": "0x00"},
+        {"address": "gExpansionLanguageMenuProbe+0x07", "size": 1, "expected": "0x00"},
+        {"address": "gExpansionLanguageMenuProbe+0x08", "size": 1, "expected": "0x02"},
+        {"address": "gExpansionLanguageMenuProbe+0x0a", "size": 2, "expected": "0x0000"},
+        {"address": "gExpansionLanguageMenuProbe+0x0c", "size": 2, "expected": "0x0001"},
+        {"address": "gExpansionLanguageMenuProbe+0x12", "size": 1, "expected": "0x01"}
+      ]
+    },
+    {
+      "frame": 800,
+      "framebuffer": true,
+      "name": "japanese-committed",
+      "probes": [
+        {"address": "gExpansionLanguageMenuProbe+0x00", "size": 1, "expected": "0x00"},
+        {"address": "gExpansionLanguageMenuProbe+0x06", "size": 1, "expected": "0x01"},
+        {"address": "gExpansionLanguageMenuProbe+0x07", "size": 1, "expected": "0x01"},
+        {"address": "gExpansionLanguageMenuProbe+0x08", "size": 1, "expected": "0x02"},
+        {"address": "gExpansionLanguageMenuProbe+0x0a", "size": 2, "expected": "0x0001"},
+        {"address": "gExpansionLanguageMenuProbe+0x12", "size": 1, "expected": "0x00"}
+      ]
+    }
+  ]
+}

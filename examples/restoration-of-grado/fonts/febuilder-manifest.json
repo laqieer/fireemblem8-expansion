@@ -3,7 +3,7 @@
     {
       "corpus": {
         "path": "fallback-corpora/ja.system.txt",
-        "sha256": "144ea8927d53b92d20ae2adac1940fda2a41e005e2750c94aebb693bafee758d"
+        "sha256": "072bfe09b3434836bc2d2876b1c6e59e4224f4f5f49e8bc7989fddfb8a4cdff8"
       },
       "font": {
         "byteLength": 4533028,
@@ -69,6 +69,42 @@
       "scalarRanges": [],
       "styles": [
         "text"
+      ],
+      "verticalOffset": 0
+    },
+    {
+      "corpus": {
+        "path": "fallback-corpora/zh-Hans.system.txt",
+        "sha256": "f8bf310263c1ac3ecd39fadaf73ef233d3a1e7f423e02afd8da0d4e8e38264af"
+      },
+      "font": {
+        "byteLength": 8331336,
+        "family": "Noto Sans SC",
+        "path": "upstream/NotoSansSC-Regular.otf",
+        "sha256": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9",
+        "size": 12,
+        "sourceUrl": "https://raw.githubusercontent.com/googlefonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+        "version": "Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603"
+      },
+      "format": "main-16x16",
+      "id": "zh-Hans-system",
+      "license": {
+        "licenseFile": "licenses/Noto-CJK-OFL-1.1.txt",
+        "licenseId": "OFL-1.1",
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "sourceUrl": "https://raw.githubusercontent.com/googlefonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE"
+      },
+      "locale": "zh-Hans",
+      "mapping": {
+        "mode": "range",
+        "mojiEnd": 65535,
+        "mojiStart": 32768,
+        "unicodeEnd": "U+10FFFF",
+        "unicodeStart": "U+0080"
+      },
+      "scalarRanges": [],
+      "styles": [
+        "item"
       ],
       "verticalOffset": 0
     },

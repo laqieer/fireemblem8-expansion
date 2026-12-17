@@ -247,43 +247,163 @@ def _load_ja_raw_records(
         raise GameCatalogError(f"{path}: {error}") from error
 
 
-def _load_authored_catalogs(paths: Optional[Mapping[str, Path]]) -> Dict[str, Dict[str, str]]:
+def _resolve_extends_path(
+    base_ref: Any, *, child_path: Path, repo_root: Path | None
+) -> Path:
+    if not isinstance(base_ref, str) or not base_ref.strip():
+        raise GameCatalogError(f"{child_path}: extends must be a non-empty relative path string")
+    ref_path = Path(base_ref)
+    if ref_path.is_absolute():
+        raise GameCatalogError(f"{child_path}: extends path must be relative, got {base_ref!r}")
+    root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
+    candidate = (root / ref_path).resolve()
+    if not candidate.is_file():
+        candidate = (child_path.resolve().parent / ref_path).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as error:
+        raise GameCatalogError(
+            f"{child_path}: extends path {base_ref!r} escapes repository root"
+        ) from error
+    if not candidate.is_file():
+        raise GameCatalogError(f"{child_path}: extends target {base_ref!r} does not exist")
+    return candidate
+
+
+def _load_authored_catalog_file(
+    locale: str,
+    path: Path,
+    *,
+    repo_root: Path | None = None,
+    seen: frozenset[Path] = frozenset(),
+) -> Dict[str, str]:
+    resolved = path.resolve()
+    if resolved in seen:
+        raise GameCatalogError(f"{path}: cyclic extends reference in authored catalog")
+    data = _load_json(path)
+    if not isinstance(data, dict):
+        raise GameCatalogError(f"{path}: authored catalog root must be an object")
+    if data.get("kind") not in (None, _AUTHORED_KIND):
+        raise GameCatalogError(
+            f"{path}: authored catalog kind must be {_AUTHORED_KIND!r} when present"
+        )
+    file_locale = data.get("locale", locale)
+    if file_locale != locale:
+        raise GameCatalogError(
+            f"{path}: authored catalog locale {file_locale!r} does not match {locale!r}"
+        )
+    normalized: Dict[str, str] = {}
+    if "extends" in data:
+        base_path = _resolve_extends_path(
+            data["extends"], child_path=path, repo_root=repo_root
+        )
+        normalized.update(
+            _load_authored_catalog_file(
+                locale,
+                base_path,
+                repo_root=repo_root,
+                seen=seen | {resolved},
+            )
+        )
+    strings = data.get("strings")
+    if not isinstance(strings, dict):
+        raise GameCatalogError(f"{path}: authored catalog strings must be an object")
+    for key, value in sorted(strings.items()):
+        if not isinstance(key, str) or not key:
+            raise GameCatalogError(
+                f"{path}: authored translation keys must be non-empty strings"
+            )
+        if not isinstance(value, str):
+            raise GameCatalogError(f"{path}: authored string {key!r} must be a string")
+        normalized[key] = value
+    return normalized
+
+
+def _load_authored_catalogs(
+    paths: Optional[Mapping[str, Path]], *, repo_root: Path | None = None
+) -> Dict[str, Dict[str, str]]:
     if not paths:
         return {}
     catalogs: Dict[str, Dict[str, str]] = {}
     for locale, path in sorted(paths.items()):
         if locale not in LOCALE_IDS:
             raise GameCatalogError(f"unsupported authored locale {locale!r}")
-        data = _load_json(path)
-        if not isinstance(data, dict):
-            raise GameCatalogError(f"{path}: authored catalog root must be an object")
-        if data.get("kind") not in (None, _AUTHORED_KIND):
-            raise GameCatalogError(
-                f"{path}: authored catalog kind must be {_AUTHORED_KIND!r} when present"
-            )
-        file_locale = data.get("locale", locale)
-        if file_locale != locale:
-            raise GameCatalogError(
-                f"{path}: authored catalog locale {file_locale!r} does not match {locale!r}"
-            )
-        strings = data.get("strings")
-        if not isinstance(strings, dict):
-            raise GameCatalogError(f"{path}: authored catalog strings must be an object")
-        normalized: Dict[str, str] = {}
-        for key, value in sorted(strings.items()):
-            if not isinstance(key, str) or not key:
-                raise GameCatalogError(
-                    f"{path}: authored translation keys must be non-empty strings"
-                )
-            if not isinstance(value, str):
-                raise GameCatalogError(f"{path}: authored string {key!r} must be a string")
-            normalized[key] = value
-        catalogs[locale] = normalized
+        catalogs[locale] = _load_authored_catalog_file(
+            locale, path, repo_root=repo_root
+        )
     return catalogs
 
 
-def _load_mapping(path: Path, *, target_count: int, repo_root: Path | None = None):
+def _load_mapping_document_dict(
+    path: Path,
+    *,
+    repo_root: Path | None = None,
+    seen: frozenset[Path] = frozenset(),
+) -> Dict[str, Any]:
+    resolved = path.resolve()
+    if resolved in seen:
+        raise GameCatalogError(f"{path}: cyclic extends reference in mapping document")
     data = _load_json(path)
+    if not isinstance(data, dict):
+        raise GameCatalogError(f"{path}: mapping root must be an object")
+    if "extends" not in data:
+        return data
+    base_path = _resolve_extends_path(
+        data["extends"], child_path=path, repo_root=repo_root
+    )
+    base_doc = _load_mapping_document_dict(
+        base_path, repo_root=repo_root, seen=seen | {resolved}
+    )
+    for field in ("schema_version", "kind", "authority", "authoritative", "locale_ids"):
+        if base_doc.get(field) != data.get(field):
+            raise GameCatalogError(
+                f"{path}: mapping {field!r} ({data.get(field)!r}) does not match "
+                f"extended base {base_path} ({base_doc.get(field)!r})"
+            )
+    base_rows = base_doc.get("rows")
+    child_rows = data.get("rows")
+    if not isinstance(base_rows, list) or not isinstance(child_rows, list):
+        raise GameCatalogError(f"{path}: mapping rows must be an array")
+    merged_by_id: Dict[int, Dict[str, Any]] = {}
+    seen_base_ids: set[int] = set()
+    for row in base_rows:
+        if not isinstance(row, dict) or not isinstance(row.get("target_id"), str):
+            raise GameCatalogError(f"{base_path}: malformed base mapping row")
+        try:
+            tid = int(row["target_id"], 16)
+        except ValueError as error:
+            raise GameCatalogError(
+                f"{base_path}: invalid target_id {row['target_id']!r} in base mapping row"
+            ) from error
+        if tid in seen_base_ids:
+            raise GameCatalogError(
+                f"{base_path}: duplicate target_id {row['target_id']!r} in base mapping document"
+            )
+        seen_base_ids.add(tid)
+        merged_by_id[tid] = row
+    seen_child_ids: set[int] = set()
+    for row in child_rows:
+        if not isinstance(row, dict) or not isinstance(row.get("target_id"), str):
+            raise GameCatalogError(f"{path}: malformed child mapping row")
+        try:
+            tid = int(row["target_id"], 16)
+        except ValueError as error:
+            raise GameCatalogError(
+                f"{path}: invalid target_id {row['target_id']!r} in child mapping row"
+            ) from error
+        if tid in seen_child_ids:
+            raise GameCatalogError(
+                f"{path}: duplicate target_id {row['target_id']!r} in child mapping document"
+            )
+        seen_child_ids.add(tid)
+        merged_by_id[tid] = row
+    merged = {k: v for k, v in data.items() if k != "extends"}
+    merged["rows"] = [merged_by_id[tid] for tid in sorted(merged_by_id)]
+    return merged
+
+
+def _load_mapping(path: Path, *, target_count: int, repo_root: Path | None = None):
+    data = _load_mapping_document_dict(path, repo_root=repo_root)
     try:
         mapping = validate_mapping_document(data, target_count=target_count, repo_root=repo_root)
     except MappingError as error:
@@ -1727,7 +1847,7 @@ def compose_game_catalog(
     mapping_source_counts = _mapping_source_counts(mapping)
     if authored_paths is None and mapping_source_counts["authored"]:
         authored_paths = DEFAULT_AUTHORED_PATHS
-    authored_records = _load_authored_catalogs(authored_paths)
+    authored_records = _load_authored_catalogs(authored_paths, repo_root=repo_root)
     if eu_authored_paths is None:
         eu_authored_paths = DEFAULT_EU_AUTHORED_PATHS
     eu_authored_records = (

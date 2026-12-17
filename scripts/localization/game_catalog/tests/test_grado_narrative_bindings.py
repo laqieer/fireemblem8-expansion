@@ -80,34 +80,27 @@ def _write_compile_context(
     return ctx_path
 
 
-def _complete_grado_font_metrics(text_dir: Path) -> dict:
-    """Extend stock font metrics with test widths for CH00/CH02 scalars owned by #326."""
-    ja_sys = dict(load_width_metrics(ROOT, locale="ja", style="system").cjk_widths)
-    ja_talk = dict(load_width_metrics(ROOT, locale="ja", style="talk").cjk_widths)
-    zh_sys = dict(load_width_metrics(ROOT, locale="zh-Hans", style="system").cjk_widths)
-    zh_talk = dict(load_width_metrics(ROOT, locale="zh-Hans", style="talk").cjk_widths)
+def _grado_committed_font_metrics() -> dict:
+    """Load real committed #326 Grado CJK font metrics from graphics/fonts/grado/."""
+    import struct
+
     en_sys = dict(load_width_metrics(ROOT, locale="en", style="system").ascii_widths)
     en_talk = dict(load_width_metrics(ROOT, locale="en", style="talk").ascii_widths)
-    for locale, sys_map, talk_map in (
-        ("ja", ja_sys, ja_talk),
-        ("zh-Hans", zh_sys, zh_talk),
-    ):
-        strings = json.loads(
-            (text_dir / f"catalog.{locale}.json").read_text(encoding="utf-8")
-        )["strings"]
-        for payload in strings.values():
-            for ch in payload:
-                cp = ord(ch)
-                if cp >= 0x80:
-                    sys_map.setdefault(cp, 11)
-                    talk_map.setdefault(cp, 12)
+    grado_dir = ROOT / "graphics/fonts/grado"
+    localized: dict[str, dict[str, dict[int, int]]] = {}
+    for locale in ("ja", "zh-Hans"):
+        localized[locale] = {}
+        for style in ("system", "talk"):
+            cp_raw = (grado_dir / f"{locale}.{style}.codepoints.u32le").read_bytes()
+            w_raw = (grado_dir / f"{locale}.{style}.widths.u8").read_bytes()
+            count = len(w_raw)
+            assert len(cp_raw) == count * 4
+            cps = struct.unpack(f"<{count}I", cp_raw)
+            localized[locale][style] = {cp: int(w) for cp, w in zip(cps, w_raw)}
     return {
-        "inputs": {"source": "grado-test-complete-cjk-metrics"},
+        "inputs": {"source": "graphics/fonts/grado"},
         "ascii": {"system": en_sys, "talk": en_talk},
-        "localized": {
-            "ja": {"system": ja_sys, "talk": ja_talk},
-            "zh-Hans": {"system": zh_sys, "talk": zh_talk},
-        },
+        "localized": localized,
     }
 
 
@@ -115,6 +108,7 @@ def _copy_text_dir(dst: Path) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
     for name in (
         "bindings.json",
+        "textdefs.txt",
         "catalog.en.json",
         "catalog.ja.json",
         "catalog.zh-Hans.json",
@@ -168,7 +162,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                         sys.executable,
                         str(ROOT / "scripts/texttools/textprocess.py"),
                         str(files["texts"]),
-                        str(ROOT / "texts/textdefs.txt"),
+                        str(GRADO_TEXT_DIR / "textdefs.txt"),
                         str(out_dir / "msg_data.c"),
                         str(out_dir / "msg.h"),
                         "utf8",
@@ -212,7 +206,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "scripts/texttools/textprocess.py"),
                     str(ret_files["texts"]),
-                    str(ROOT / "texts/textdefs.txt"),
+                    str(GRADO_TEXT_DIR / "textdefs.txt"),
                     str(ret_out / "msg_data.c"),
                     str(ret_out / "msg.h"),
                     "utf8",
@@ -225,10 +219,10 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], ROOT / "texts/textdefs.txt", target_count=122
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=122
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], ROOT / "texts/textdefs.txt", target_count=122
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=122
             )
             self.assertEqual(len(ret_entries), 122)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
@@ -658,7 +652,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "scripts/texttools/textprocess.py"),
                     str(files_a["texts"]),
-                    str(ROOT / "texts/textdefs.txt"),
+                    str(GRADO_TEXT_DIR / "textdefs.txt"),
                     str(out_a / "msg_data.c"),
                     str(out_a / "msg.h"),
                     "utf8",
@@ -674,7 +668,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             )
             en_report = admit_english_catalog(
                 english_texts_path=files_a["texts"],
-                english_definitions_path=ROOT / "texts/textdefs.txt",
+                english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
                 target_header_path=out_a / "msg.h",
                 compile_context_path=ctx,
                 event_root_path=out_a,
@@ -691,7 +685,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(GameCatalogError, r"U\+[0-9A-F]{4} is absent from the runtime font"):
                 build_game_catalog(
                     english_texts_path=files_a["texts"],
-                    english_definitions_path=ROOT / "texts/textdefs.txt",
+                    english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
                     target_header_path=out_a / "msg.h",
                     mapping_path=files_a["mapping"],
                     authored_paths={
@@ -704,11 +698,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     enabled_locales=("ja", "zh-Hans"),
                 )
 
-            # Positive trilingual compilation & deterministic C emission with complete font metrics.
-            font_metrics = _complete_grado_font_metrics(GRADO_TEXT_DIR)
+            # Positive trilingual compilation & deterministic C emission with real #326 Grado font metrics.
+            font_metrics = _grado_committed_font_metrics()
             build = build_game_catalog(
                 english_texts_path=files_a["texts"],
-                english_definitions_path=ROOT / "texts/textdefs.txt",
+                english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
                 target_header_path=out_a / "msg.h",
                 mapping_path=files_a["mapping"],
                 authored_paths={
@@ -754,7 +748,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "scripts/texttools/textprocess.py"),
                     str(files["texts"]),
-                    str(ROOT / "texts/textdefs.txt"),
+                    str(GRADO_TEXT_DIR / "textdefs.txt"),
                     str(out / "msg_data.c"),
                     str(out / "msg.h"),
                     "utf8",
@@ -767,7 +761,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(GameCatalogError, "exceeds 40px"):
                 admit_english_catalog(
                     english_texts_path=files["texts"],
-                    english_definitions_path=ROOT / "texts/textdefs.txt",
+                    english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
                     target_header_path=out / "msg.h",
                     compile_context_path=ctx_en,
                     event_root_path=out,
@@ -785,7 +779,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "scripts/texttools/textprocess.py"),
                     str(files_ja["texts"]),
-                    str(ROOT / "texts/textdefs.txt"),
+                    str(GRADO_TEXT_DIR / "textdefs.txt"),
                     str(out_ja / "msg_data.c"),
                     str(out_ja / "msg.h"),
                     "utf8",
@@ -795,11 +789,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 capture_output=True,
             )
             ctx_ja = _write_compile_context(out_ja, compiler=self.compiler, consumers_c=files_ja["consumers_c"])
-            font_metrics_ja = _complete_grado_font_metrics(d_ja)
+            font_metrics_ja = _grado_committed_font_metrics()
             with self.assertRaisesRegex(GameCatalogError, "exceeds 40px|display alias"):
                 build_game_catalog(
                     english_texts_path=files_ja["texts"],
-                    english_definitions_path=ROOT / "texts/textdefs.txt",
+                    english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
                     target_header_path=out_ja / "msg.h",
                     mapping_path=files_ja["mapping"],
                     authored_paths={

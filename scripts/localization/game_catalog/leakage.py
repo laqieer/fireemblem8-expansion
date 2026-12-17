@@ -194,8 +194,12 @@ def _load_json(path: Path) -> Tuple[Any, bytes]:
         raise GameCatalogError(f"{path}: expected valid UTF-8 JSON") from error
 
 
-def _latin_span_counts(text: str) -> Counter:
-    return Counter(_latin_spans(_visible_text(text)))
+def _latin_span_counts(
+    text: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> Counter:
+    return Counter(_latin_spans(_visible_text(text, control_tokens=control_tokens)))
 
 
 def _is_latin_letter(character: str) -> bool:
@@ -671,26 +675,41 @@ def load_review(path: Path = DEFAULT_REVIEW_PATH) -> ReviewCatalog:
     )
 
 
-def _strip_engine_controls(text: str, replacement: str) -> str:
+def _strip_engine_controls(
+    text: str,
+    replacement: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> str:
     def replace(match: re.Match[str]) -> str:
         token = match.group(0)
         if _CONTROL_TOKEN_RE.fullmatch(token):
             return replacement
-        if token[1:-1] in _NAMED_CONTROL_TOKENS:
+        if token[1:-1] in control_tokens:
             return replacement
         return token
 
     return _BRACKET_CANDIDATE_RE.sub(replace, text)
 
 
-def _visible_text(text: str) -> str:
-    without_tokens = _strip_engine_controls(text, " ")
+def _visible_text(
+    text: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> str:
+    without_tokens = _strip_engine_controls(text, " ", control_tokens=control_tokens)
     normalized = unicodedata.normalize("NFKC", without_tokens)
     return " ".join(normalized.split()).strip()
 
 
-def _copy_key(text: str) -> str:
-    normalized = unicodedata.normalize("NFKD", _visible_text(text).casefold())
+def _copy_key(
+    text: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> str:
+    normalized = unicodedata.normalize(
+        "NFKD", _visible_text(text, control_tokens=control_tokens).casefold()
+    )
     return "".join(
         character
         for character in normalized
@@ -721,8 +740,12 @@ def _mojibake_spans(text: str) -> Tuple[str, ...]:
     return tuple(spans)
 
 
-def _payload_artifacts(text: str) -> Dict[str, Any]:
-    visible = _strip_engine_controls(text, "")
+def _payload_artifacts(
+    text: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> Dict[str, Any]:
+    visible = _strip_engine_controls(text, "", control_tokens=control_tokens)
     replacement_count = visible.count("\uFFFD")
     c1_controls = tuple(
         f"U+{ord(character):04X}"
@@ -746,15 +769,20 @@ def _payload_artifacts(text: str) -> Dict[str, Any]:
     }
 
 
-def _classify_candidate(payload: str, english: str) -> Tuple[Tuple[str, ...], float]:
-    visible = _visible_text(payload)
-    english_visible = _visible_text(english)
+def _classify_candidate(
+    payload: str,
+    english: str,
+    *,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
+) -> Tuple[Tuple[str, ...], float]:
+    visible = _visible_text(payload, control_tokens=control_tokens)
+    english_visible = _visible_text(english, control_tokens=control_tokens)
     if not _latin_spans(visible):
         return (), 0.0
 
     classifications = []
-    payload_key = _copy_key(payload)
-    english_key = _copy_key(english)
+    payload_key = _copy_key(payload, control_tokens=control_tokens)
+    english_key = _copy_key(english, control_tokens=control_tokens)
     similarity = 0.0
     if payload_key and english_key and payload_key == english_key:
         classifications.append("exact-english-copy")
@@ -780,8 +808,9 @@ def _audit_script_payload(
     locale: str,
     target_key: str,
     review: ScriptReviewCatalog,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
 ) -> Tuple[Dict[str, Any], Tuple[str, ...]]:
-    visible = _strip_engine_controls(payload, "")
+    visible = _strip_engine_controls(payload, "", control_tokens=control_tokens)
     counts = Counter(visible)
     confusable_skeletons = tuple(
         item
@@ -889,6 +918,7 @@ def _audit_entries(
     scope: str,
     review: ReviewCatalog,
     script_review: ScriptReviewCatalog,
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
 ) -> Tuple[Dict[str, Any], Tuple[str, ...], Tuple[str, ...]]:
     latin_payloads = []
     used_decisions = []
@@ -921,7 +951,9 @@ def _audit_entries(
         audited_count += 1
         payload = entry["payload"]
         english = entry["english"]
-        classifications, similarity = _classify_candidate(payload, english)
+        classifications, similarity = _classify_candidate(
+            payload, english, control_tokens=control_tokens
+        )
         exact_count += "exact-english-copy" in classifications
         near_count += "near-english-copy" in classifications
         latin_only_count += "latin-only-payload" in classifications
@@ -931,6 +963,7 @@ def _audit_entries(
             locale=locale,
             target_key=target_key,
             review=script_review,
+            control_tokens=control_tokens,
         )
         approved_script_symbol_count += script_audit[
             "approved_symbol_count"
@@ -967,7 +1000,7 @@ def _audit_entries(
                     **script_audit,
                 }
             )
-        artifacts = _payload_artifacts(payload)
+        artifacts = _payload_artifacts(payload, control_tokens=control_tokens)
         replacement_character_count += artifacts["replacement_character_count"]
         c1_control_count += artifacts["c1_control_count"]
         format_character_count += artifacts["format_character_count"]
@@ -994,7 +1027,7 @@ def _audit_entries(
             and target_review.english_payload_sha256
             == sha256_bytes(english.encode("utf-8"))
         )
-        span_counts = _latin_span_counts(payload)
+        span_counts = _latin_span_counts(payload, control_tokens=control_tokens)
         if target_review is not None and not payload_matches:
             payload_mismatch_count += 1
         elif target_review is not None:
@@ -1247,6 +1280,7 @@ def build_leakage_report(
     raw_closure: Mapping[str, Any],
     expansion_catalogs: Mapping[str, Mapping[str, str]],
     inputs: Mapping[str, Mapping[str, Any]],
+    control_tokens: frozenset[str] = _NAMED_CONTROL_TOKENS,
 ) -> Dict[str, Any]:
     raw_closure = _validate_raw_closure(raw_closure)
     game_reports = {}
@@ -1261,6 +1295,7 @@ def build_leakage_report(
             scope="game",
             review=review,
             script_review=script_review,
+            control_tokens=control_tokens,
         )
         raw_report, raw_used, raw_script_used = _audit_entries(
             _raw_entries(
@@ -1273,6 +1308,7 @@ def build_leakage_report(
             scope="raw",
             review=review,
             script_review=script_review,
+            control_tokens=control_tokens,
         )
         (
             display_alias_report,
@@ -1284,6 +1320,7 @@ def build_leakage_report(
             scope="display",
             review=review,
             script_review=script_review,
+            control_tokens=control_tokens,
         )
         game_reports[locale] = game_report
         raw_reports[locale] = raw_report

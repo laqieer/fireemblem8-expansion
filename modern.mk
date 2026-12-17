@@ -318,15 +318,23 @@ MODERN_PROJECT_MSG_HEADER := $(MODERN_PROJECT_TEXT_DIR)/include/constants/msg.h
 MODERN_CFLAGS += -I$(MODERN_PROJECT_TEXT_DIR)/include -include $(MODERN_PROJECT_MSG_HEADER)
 
 # The content-stable writer follows actual includes without a second scanner.
+# Avoid grouped target "&:" with .PHONY FORCE_MODERN_PROJECT_TEXT: GNU Make 4.3
+# marks FORCE-triggered grouped targets changed even when mtimes are preserved,
+# causing included src/msg_data.headers.d to loop indefinitely on Re-exec.
+# Instead follow Makefile's non-grouped two-step chain so Make 4.3 re-stats both
+# outputs cleanly while keeping parallel builds serialized on msg_data.c.
 .PHONY: FORCE_MODERN_PROJECT_TEXT
 FORCE_MODERN_PROJECT_TEXT:
 
-$(MODERN_PROJECT_TEXT_C) $(MODERN_PROJECT_MSG_HEADER) &: FORCE_MODERN_PROJECT_TEXT \
+$(MODERN_PROJECT_TEXT_C): FORCE_MODERN_PROJECT_TEXT \
 	$(FE8_PROJECT_TEXT_MAIN) $(FE8_PROJECT_TEXT_DEFS) \
 	$(FE8_PROJECT_DECLARATION) scripts/texttools/textprocess.py scripts/texttools/huffman.py
 	@mkdir -p "$(MODERN_PROJECT_TEXT_DIR)/include/constants"
 	$(PYTHON) scripts/texttools/textprocess.py "$(FE8_PROJECT_TEXT_MAIN)" \
 		"$(FE8_PROJECT_TEXT_DEFS)" "$(MODERN_PROJECT_TEXT_C)" "$(MODERN_PROJECT_MSG_HEADER)" utf8 --grammar native
+
+$(MODERN_PROJECT_MSG_HEADER): FORCE_MODERN_PROJECT_TEXT $(MODERN_PROJECT_TEXT_C)
+	@test -e "$@"
 endif
 
 MODERN_COHORT_SOURCES ?= \
@@ -855,8 +863,12 @@ $(MODERN_PROJECT_DATA_TARGETS): $(FE8_PROJECT_DATA_INPUTS) $(FE8_PROJECT_UI_INPU
 endif
 
 ifneq ($(strip $(MODERN_PROJECT_MSG_HEADER)),)
-$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS) \
-$(MODERN_ALL_C_HEADER_DEPS): $(MODERN_PROJECT_MSG_HEADER)
+$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS) $(MODERN_COHORT_C_OBJECTS): $(MODERN_PROJECT_MSG_HEADER)
+# Order-only on included .headers.d files so FORCE_MODERN_PROJECT_TEXT (&:)
+# cannot trigger an infinite remake-restart loop on GNU Make 4.3 when msg.h
+# is content-stable; msg.h only defines numeric macros and never #includes
+# headers, while all .o targets above keep the normal prerequisite.
+$(MODERN_ALL_C_HEADER_DEPS): | $(MODERN_PROJECT_MSG_HEADER)
 $(MODERN_PROJECT_DATA_TARGETS): $(MODERN_PROJECT_MSG_HEADER)
 generated-data-validate generated-data-generate generated-data-manifest \
 generated-data-manifest-check generated-data-idspace-active \
