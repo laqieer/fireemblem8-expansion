@@ -23,7 +23,8 @@ _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
 	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
 	src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c \
 	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
-	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c
+	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c \
+	src/ending_details.c=examples/restoration-of-grado/providers/ending_details.c
 
 _GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \
@@ -89,9 +90,9 @@ FE8_PROJECT_zh-Hans-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
 ifeq ($(_GRADO_PROFILE),en-backup)
 # English-only backup keeps the untouched framework Latin font path with zero CJK tables
 # while compiling, admitting, and embedding the Grado release text provider and consumers.
-FE8_PROJECT_REPLACE := assets characters code game-text game-mapping game-fixed-width-aliases game-authored-ja game-authored-zh-Hans
+FE8_PROJECT_REPLACE := assets characters supports chapterbundle code game-text game-mapping game-fixed-width-aliases game-authored-ja game-authored-zh-Hans
 else
-FE8_PROJECT_REPLACE := assets characters code fonts game-text game-mapping game-fixed-width-aliases game-authored-ja game-authored-zh-Hans
+FE8_PROJECT_REPLACE := assets characters supports chapterbundle code fonts game-text game-mapping game-fixed-width-aliases game-authored-ja game-authored-zh-Hans
 FE8_PROJECT_FONT_REPLACEMENTS := \
 	src/data/localized_font_data.c=examples/restoration-of-grado/providers/localized_font_data.c
 endif
@@ -99,6 +100,8 @@ FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES
 
 FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
 FE8_PROJECT_SOURCE_characters := examples/restoration-of-grado/data/characters.json
+FE8_PROJECT_SOURCE_supports := examples/restoration-of-grado/data/supports.json
+FE8_PROJECT_SOURCE_chapterbundle := examples/restoration-of-grado/data/chapterbundle
 FE8_PROJECT_TEXT_MAIN := examples/restoration-of-grado/text/release_texts.txt
 FE8_PROJECT_TEXT_DEFS := examples/restoration-of-grado/text/textdefs.txt
 FE8_PROJECT_SOURCE_game-mapping := examples/restoration-of-grado/text/release_mapping.json

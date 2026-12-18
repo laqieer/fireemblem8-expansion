@@ -693,7 +693,21 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
     convoy["miniPortrait"] = 5
 
+    # 9. M7 (#335): bind authoritative SupportData_* strictly to the 26 playable
+    # Grado characters and strip stale vanilla supportData from all other 230 rows.
+    sup_doc = json.loads(
+        (repo_root / "examples/restoration-of-grado/data/supports.json").read_text(encoding="utf-8")
+    )
+    playable_support_map = {rec["owner"]: rec["symbol"] for rec in sup_doc["records"]}
+    for row in stock["characters"]:
+        char_key = row.get("character")
+        if char_key in playable_support_map:
+            row["supportData"] = playable_support_map[char_key]
+        else:
+            row.pop("supportData", None)
+
     return stock
+
 
 
 def main() -> int:

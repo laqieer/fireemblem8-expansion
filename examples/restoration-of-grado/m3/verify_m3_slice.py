@@ -224,6 +224,16 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M3VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M3VerificationError(f"{cid}: retained stock descTextId")
+    sup_path = repo_root / "examples/restoration-of-grado/data/supports.json"
+    grado_sup_owners = (
+        {r["owner"]: r["symbol"] for r in json.loads(sup_path.read_text(encoding="utf-8"))["records"]}
+        if sup_path.is_file()
+        else {}
+    )
+    for recruit_cid in ("CHARACTER_SYRENE", "CHARACTER_KYLE", "CHARACTER_GARCIA"):
+        expected_sd = grado_sup_owners.get(recruit_cid)
+        if by_id[recruit_cid].get("supportData") != expected_sd:
+            raise M3VerificationError(f"{recruit_cid}: unexpected supportData {by_id[recruit_cid].get('supportData')!r}")
     convoy = by_cid.get(0x97)
     if convoy is None:
         raise M3VerificationError("missing CH-08 convoy character row 0x97")
@@ -235,21 +245,21 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         raise M3VerificationError(
             f"CH-08 convoy (0x97) retained stock descTextId={convoy.get('descTextId')!r}"
         )
-    non_null_supports = [
+    unexpected_supports = [
         row.get("character") or row.get("characterId")
         for row in committed["characters"]
-        if row.get("supportData") is not None
+        if row.get("supportData") != grado_sup_owners.get(row.get("character"))
     ]
-    if non_null_supports:
+    if unexpected_supports:
         raise M3VerificationError(
-            f"inherited stock supportData retained on {len(non_null_supports)} character row(s): {non_null_supports[:5]}"
+            f"unexpected supportData on {len(unexpected_supports)} character row(s): {unexpected_supports[:5]}"
         )
     return {
         "character_count": len(committed["characters"]),
         "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS),
         "convoy_name_text_id": int(convoy["nameTextId"]),
         "convoy_desc_text_id": int(convoy["descTextId"]),
-        "support_data_count": 0,
+        "support_data_count": len(grado_sup_owners),
     }
 
 

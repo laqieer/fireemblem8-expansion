@@ -537,14 +537,20 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "examples/restoration-of-grado/data/characters.json drifted from build_grado_characters.py"
         )
 
+    sup_path = repo_root / "examples/restoration-of-grado/data/supports.json"
+    grado_sup_owners = (
+        {r["owner"]: r["symbol"] for r in json.loads(sup_path.read_text(encoding="utf-8"))["records"]}
+        if sup_path.is_file()
+        else {}
+    )
     remaining_supports = [
         row.get("character", row.get("characterId"))
         for row in committed["characters"]
-        if row.get("supportData") is not None
+        if row.get("supportData") != grado_sup_owners.get(row.get("character"))
     ]
     if remaining_supports:
         raise M2VerificationError(
-            f"Grado characters.json still inherits stock supportData on: {remaining_supports[:8]}"
+            f"Grado characters.json has unexpected supportData on: {remaining_supports[:8]}"
         )
 
     by_id = {row["character"]: row for row in committed["characters"] if "character" in row}
@@ -782,6 +788,34 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
             )
 
+        sup_json = repo_root / "examples/restoration-of-grado/data/supports.json"
+        if sup_json.is_file():
+            cp_sup = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.generated_data",
+                    "generate",
+                    "--table",
+                    "supports",
+                    "--source",
+                    str(sup_json),
+                    "--out-dir",
+                    str(gen_data),
+                    "--inventory",
+                    str(gen_data / "supports_inventory.md"),
+                    "--no-roundtrip",
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cp_sup.returncode != 0:
+                raise M2VerificationError(
+                    f"generated_data supports failed: {cp_sup.stdout}\n{cp_sup.stderr}"
+                )
+
         cp_movecost = subprocess.run(
             [
                 sys.executable,
@@ -980,6 +1014,11 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m2/test_m2_early_campaign.c"),
             ("data_characters", gen_data / "data_characters.c"),
+            *(
+                [("data_supports", gen_data / "data_supports.c")]
+                if (gen_data / "data_supports.c").is_file()
+                else []
+            ),
             ("test_classes", gen_classes_c),
             ("data_movecost", gen_data / "data_movecost.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),

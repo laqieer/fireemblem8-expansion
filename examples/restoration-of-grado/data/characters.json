@@ -95,7 +95,8 @@
         "res": 15,
         "lck": 25
       },
-      "visitGroup": 4
+      "visitGroup": 4,
+      "supportData": "SupportData_Gilliam"
     },
     {
       "character": "CHARACTER_FRANZ",
@@ -126,7 +127,8 @@
         "res": 20,
         "lck": 40
       },
-      "visitGroup": 3
+      "visitGroup": 3,
+      "supportData": "SupportData_Franz"
     },
     {
       "character": "CHARACTER_MOULDER",
@@ -162,7 +164,8 @@
       "visitGroup": 4,
       "attributes": [
         "CA_FEMALE"
-      ]
+      ],
+      "supportData": "SupportData_Moulder"
     },
     {
       "character": "CHARACTER_VANESSA",
@@ -198,7 +201,8 @@
         "CA_FEMALE",
         "CA_TRIANGLEATTACK_PEGASI"
       ],
-      "visitGroup": 10
+      "visitGroup": 10,
+      "supportData": "SupportData_Vanessa"
     },
     {
       "character": "CHARACTER_ROSS",
@@ -233,7 +237,8 @@
       "visitGroup": 5,
       "attributes": [
         "CA_FEMALE"
-      ]
+      ],
+      "supportData": "SupportData_Ross"
     },
     {
       "character": "CHARACTER_NEIMI",
@@ -266,7 +271,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 7
+      "visitGroup": 7,
+      "supportData": "SupportData_Neimi"
     },
     {
       "character": "CHARACTER_COLM",
@@ -297,7 +303,8 @@
         "def": 25,
         "res": 20,
         "lck": 45
-      }
+      },
+      "supportData": "SupportData_Colm"
     },
     {
       "character": "CHARACTER_GARCIA",
@@ -329,7 +336,8 @@
         "res": 15,
         "lck": 25
       },
-      "visitGroup": 1
+      "visitGroup": 1,
+      "supportData": "SupportData_Garcia"
     },
     {
       "character": "CHARACTER_INNES",
@@ -365,7 +373,8 @@
       "attributes": [
         "CA_STEAL",
         "CA_THIEF"
-      ]
+      ],
+      "supportData": "SupportData_Innes"
     },
     {
       "character": "CHARACTER_LUTE",
@@ -434,7 +443,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 10
+      "visitGroup": 10,
+      "supportData": "SupportData_Natasha"
     },
     {
       "character": "CHARACTER_CORMAG",
@@ -466,7 +476,8 @@
         "def": 25,
         "res": 15,
         "lck": 35
-      }
+      },
+      "supportData": "SupportData_Cormag"
     },
     {
       "character": "CHARACTER_EPHRAIM",
@@ -532,7 +543,8 @@
         "res": 20,
         "lck": 30
       },
-      "visitGroup": 3
+      "visitGroup": 3,
+      "supportData": "SupportData_Forde"
     },
     {
       "character": "CHARACTER_KYLE",
@@ -565,7 +577,8 @@
         "res": 15,
         "lck": 25
       },
-      "visitGroup": 3
+      "visitGroup": 3,
+      "supportData": "SupportData_Kyle"
     },
     {
       "character": "CHARACTER_AMELIA",
@@ -601,7 +614,8 @@
         "CA_FEMALE",
         "CA_LORD"
       ],
-      "visitGroup": 7
+      "visitGroup": 7,
+      "supportData": "SupportData_Amelia"
     },
     {
       "character": "CHARACTER_ARTUR",
@@ -632,7 +646,8 @@
         "def": 15,
         "res": 55,
         "lck": 25
-      }
+      },
+      "supportData": "SupportData_Artur"
     },
     {
       "character": "CHARACTER_GERIK",
@@ -665,7 +680,8 @@
         "res": 25,
         "lck": 30
       },
-      "visitGroup": 4
+      "visitGroup": 4,
+      "supportData": "SupportData_Gerik"
     },
     {
       "character": "CHARACTER_TETHYS",
@@ -696,7 +712,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 7
+      "visitGroup": 7,
+      "supportData": "SupportData_Tethys"
     },
     {
       "character": "CHARACTER_MARISA",
@@ -731,7 +748,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 12
+      "visitGroup": 12,
+      "supportData": "SupportData_Marisa"
     },
     {
       "character": "CHARACTER_SALEH",
@@ -766,7 +784,8 @@
         "res": 35,
         "lck": 40
       },
-      "visitGroup": 6
+      "visitGroup": 6,
+      "supportData": "SupportData_Saleh"
     },
     {
       "character": "CHARACTER_EWAN",
@@ -796,7 +815,8 @@
         "res": 40,
         "lck": 50
       },
-      "visitGroup": 5
+      "visitGroup": 5,
+      "supportData": "SupportData_Ewan"
     },
     {
       "character": "CHARACTER_LARACHEL",
@@ -831,7 +851,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 11
+      "visitGroup": 11,
+      "supportData": "SupportData_LArachel"
     },
     {
       "character": "CHARACTER_DOZLA",
@@ -864,7 +885,8 @@
         "res": 25,
         "lck": 30
       },
-      "visitGroup": 4
+      "visitGroup": 4,
+      "supportData": "SupportData_Dozla"
     },
     {
       "characterId": 27,
@@ -944,7 +966,8 @@
         "res": 30,
         "lck": 20
       },
-      "visitGroup": 4
+      "visitGroup": 4,
+      "supportData": "SupportData_Duessel"
     },
     {
       "character": "CHARACTER_MYRRH",
@@ -1005,7 +1028,8 @@
         "res": 45,
         "lck": 20
       },
-      "visitGroup": 3
+      "visitGroup": 3,
+      "supportData": "SupportData_Knoll"
     },
     {
       "character": "CHARACTER_JOSHUA",
@@ -1073,7 +1097,8 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "visitGroup": 10
+      "visitGroup": 10,
+      "supportData": "SupportData_Syrene"
     },
     {
       "character": "CHARACTER_TANA",
@@ -1109,7 +1134,8 @@
         "CA_FEMALE",
         "CA_TRIANGLEATTACK_PEGASI"
       ],
-      "visitGroup": 10
+      "visitGroup": 10,
+      "supportData": "SupportData_Tana"
     },
     {
       "character": "CHARACTER_LYON_CC",
