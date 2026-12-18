@@ -137,7 +137,8 @@ void GradoChFinal_CheckDirectionSet(void)
         gEventSlots[EVT_SLOT_C] = 0;
 }
 
-/* Seal (NOT purify/absolve!) the Dream of Empire and project GRADO_FLAG_FINAL_ENDING == STATE-DIRECTION. */
+/* Seal (NOT purify/absolve!) the Dream of Empire and project GRADO_FLAG_FINAL_ENDING == STATE-DIRECTION.
+ * REQ-STATE-SAFE / DEC-023: NEVER silently default an unset/invalid STATE-DIRECTION to AUTONOMY! */
 void GradoChFinal_RecordSealAndEnding(void)
 {
     u16 dir = GRADO_DIR_UNSET, ending = 0, cleared = 0;
@@ -149,8 +150,8 @@ void GradoChFinal_RecordSealAndEnding(void)
     if (GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, &dir) != GRADO_STATE_VALUE_VALID
         || dir < GRADO_DIR_CENTRAL || dir > GRADO_DIR_RECKONING)
     {
-        GradoCh18_ApplyDirectionChoice(GRADO_DIR_AUTONOMY);
-        dir = GRADO_DIR_AUTONOMY;
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
     }
 
     GradoState_WriteSymbol(GRADO_FLAG_FINAL_SEALED, GRADO_CHAPTER_CHFINAL, 1);
@@ -158,9 +159,180 @@ void GradoChFinal_RecordSealAndEnding(void)
     if (GradoState_ReadSymbol(GRADO_FLAG_FINAL_CLEAR, GRADO_CHAPTER_CHFINAL, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
         GradoState_WriteSymbol(GRADO_FLAG_FINAL_CLEAR, GRADO_CHAPTER_CHFINAL, 1);
 
-    GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &ending);
-    gEventSlots[EVT_SLOT_C] = (ending != 0) ? ending : dir;
+    if (GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &ending) != GRADO_STATE_VALUE_VALID
+        || ending != dir)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = ending;
 }
+
+static void GradoChFinal_ReadSymbolSlotC(enum GradoStateSymbol sym)
+{
+    u16 val = 0;
+    if (GradoState_ReadSymbol(sym, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID)
+        gEventSlots[EVT_SLOT_C] = val;
+    else
+        gEventSlots[EVT_SLOT_C] = 0;
+}
+
+void GradoChFinal_ReadTransition(void)
+{
+    u16 val = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH18_TRANSITION_SMOOTH, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val != 0)
+        gEventSlots[EVT_SLOT_C] = 1;
+    else if (GradoState_ReadSymbol(GRADO_FLAG_CH18_TRANSITION_MIXED, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val != 0)
+        gEventSlots[EVT_SLOT_C] = 2;
+    else if (GradoState_ReadSymbol(GRADO_FLAG_CH18_TRANSITION_CONFLICT, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val != 0)
+        gEventSlots[EVT_SLOT_C] = 3;
+    else
+        gEventSlots[EVT_SLOT_C] = 0;
+}
+
+void GradoChFinal_ReadLegitimacy(void)     { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_LEGITIMACY); }
+void GradoChFinal_ReadRenais(void)         { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RENAIS); }
+void GradoChFinal_ReadWyvern(void)         { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_WYVERN); }
+void GradoChFinal_ReadSaltroad(void)       { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_SALTROAD); }
+void GradoChFinal_ReadTruth(void)          { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_TRUTH); }
+void GradoChFinal_ReadRation(void)         { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RATION); }
+void GradoChFinal_ReadVillage(void)        { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_VILLAGE); }
+void GradoChFinal_ReadRaustenMed(void)     { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RAUSTEN_MED); }
+void GradoChFinal_ReadRaustenData(void)    { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RAUSTEN_DATA); }
+void GradoChFinal_ReadRoderich(void)       { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RODERICH); }
+void GradoChFinal_ReadLund(void)           { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_LUND); }
+void GradoChFinal_ReadCh18xOpen(void)      { GradoChFinal_ReadSymbolSlotC(GRADO_FLAG_CH18X_OPEN); }
+void GradoChFinal_ReadRetreatDuessel(void) { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RETREAT_DUESSEL); }
+void GradoChFinal_ReadRetreatKnoll(void)   { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RETREAT_KNOLL); }
+void GradoChFinal_ReadRetreatCormag(void)  { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RETREAT_CORMAG); }
+void GradoChFinal_ReadRetreatNatasha(void) { GradoChFinal_ReadSymbolSlotC(GRADO_STATE_RETREAT_NATASHA); }
+
+/* Static-admission-safe EventScr macros: every TEXTSHOW uses a literal GRADO_MSG_* constant! */
+#define GRADO_END_BOX(msgId) \
+    TUTORIALTEXTBOXSTART TEXTSHOW(msgId) TEXTEND REMA
+
+#define GRADO_END_3WAY(readerFn, msg1, msg2, msg3, lbl2, lbl3, lblDone) \
+    ASMC(readerFn) \
+    BEQ(lblDone, EVT_SLOT_C, EVT_SLOT_0) \
+    SVAL(EVT_SLOT_1, 1) \
+    BNE(lbl2, EVT_SLOT_C, EVT_SLOT_1) \
+    GRADO_END_BOX(msg1) \
+    GOTO(lblDone) \
+LABEL(lbl2) \
+    SVAL(EVT_SLOT_1, 2) \
+    BNE(lbl3, EVT_SLOT_C, EVT_SLOT_1) \
+    GRADO_END_BOX(msg2) \
+    GOTO(lblDone) \
+LABEL(lbl3) \
+    SVAL(EVT_SLOT_1, 3) \
+    BNE(lblDone, EVT_SLOT_C, EVT_SLOT_1) \
+    GRADO_END_BOX(msg3) \
+LABEL(lblDone)
+
+#define GRADO_END_IF_SET(readerFn, msgId, lblSkip) \
+    ASMC(readerFn) \
+    BEQ(lblSkip, EVT_SLOT_C, EVT_SLOT_0) \
+    GRADO_END_BOX(msgId) \
+LABEL(lblSkip)
+
+/* Shared post-Roderich overlays (verbatim identical across all 4 directions in en/ja/zh-Hans). */
+static CONST_DATA EventScr EventScr_GradoChFinal_SharedPostRoderich[] = {
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_RODERICH_SHARED)
+    GRADO_END_3WAY(
+        GradoChFinal_ReadLund,
+        GRADO_MSG_SCN_ENDING_LUND_EXPOSED,
+        GRADO_MSG_SCN_ENDING_LUND_RESCUED,
+        GRADO_MSG_SCN_ENDING_LUND_ABANDONED,
+        0x01, 0x02, 0x03)
+    ASMC(GradoChFinal_ReadCh18xOpen)
+    BEQ(0x04, EVT_SLOT_C, EVT_SLOT_0)
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_CH18X_OPEN)
+    GOTO(0x05)
+LABEL(0x04)
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_CH18X_ABSENT)
+LABEL(0x05)
+    ENDA
+};
+
+/* Shared Knoll / Cormag retirement echoes (verbatim identical across all 4 directions). */
+static CONST_DATA EventScr EventScr_GradoChFinal_SharedMidRetreats[] = {
+    GRADO_END_IF_SET(GradoChFinal_ReadRetreatKnoll,  GRADO_MSG_SCN_ENDING_RETREAT_KNOLL,  0x01)
+    GRADO_END_IF_SET(GradoChFinal_ReadRetreatCormag, GRADO_MSG_SCN_ENDING_RETREAT_CORMAG, 0x02)
+    ENDA
+};
+
+#define GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(fnName, DIR) \
+static CONST_DATA EventScr fnName[] = { \
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_OPEN) \
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_ENDING_##DIR##_TALK) TEXTEND REMA \
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_INTRO) \
+    GRADO_END_3WAY(GradoChFinal_ReadTransition, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRANSITION_SMOOTH, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRANSITION_MIXED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRANSITION_CONFLICT, \
+        0x01, 0x02, 0x03) \
+    GRADO_END_3WAY(GradoChFinal_ReadLegitimacy, \
+        GRADO_MSG_SCN_ENDING_##DIR##_LEGITIMACY_CENTRAL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_LEGITIMACY_COUNCIL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_LEGITIMACY_LOCAL, \
+        0x04, 0x05, 0x06) \
+    GRADO_END_3WAY(GradoChFinal_ReadRenais, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RENAIS_FULL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RENAIS_LIMITED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RENAIS_DECLINE, \
+        0x07, 0x08, 0x09) \
+    GRADO_END_3WAY(GradoChFinal_ReadWyvern, \
+        GRADO_MSG_SCN_ENDING_##DIR##_WYVERN_SHIELD, \
+        GRADO_MSG_SCN_ENDING_##DIR##_WYVERN_STATE_ARMY, \
+        GRADO_MSG_SCN_ENDING_##DIR##_WYVERN_DISBAND_MIN, \
+        0x0A, 0x0B, 0x0C) \
+    GRADO_END_3WAY(GradoChFinal_ReadSaltroad, \
+        GRADO_MSG_SCN_ENDING_##DIR##_SALTROAD_SUPPRESS, \
+        GRADO_MSG_SCN_ENDING_##DIR##_SALTROAD_CONCEDE, \
+        GRADO_MSG_SCN_ENDING_##DIR##_SALTROAD_AUTONOMY, \
+        0x0D, 0x0E, 0x0F) \
+    GRADO_END_3WAY(GradoChFinal_ReadTruth, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRUTH_FULL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRUTH_LIMITED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_TRUTH_SEALED, \
+        0x10, 0x11, 0x12) \
+    GRADO_END_3WAY(GradoChFinal_ReadRation, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RATION_CAPITAL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RATION_FRONTIER, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RATION_EVEN, \
+        0x13, 0x14, 0x15) \
+    GRADO_END_3WAY(GradoChFinal_ReadVillage, \
+        GRADO_MSG_SCN_ENDING_##DIR##_VILLAGE_SELF_RULE, \
+        GRADO_MSG_SCN_ENDING_##DIR##_VILLAGE_GARRISON, \
+        GRADO_MSG_SCN_ENDING_##DIR##_VILLAGE_MEDIATE, \
+        0x16, 0x17, 0x18) \
+    GRADO_END_3WAY(GradoChFinal_ReadRaustenMed, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_MED_FULL, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_MED_LIMITED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_MED_REFUSE, \
+        0x19, 0x1A, 0x1B) \
+    GRADO_END_3WAY(GradoChFinal_ReadRaustenData, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_DATA_SURRENDER, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_DATA_JOINT, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RAUSTEN_DATA_RETAIN, \
+        0x1C, 0x1D, 0x1E) \
+    GRADO_END_3WAY(GradoChFinal_ReadRoderich, \
+        GRADO_MSG_SCN_ENDING_RODERICH_KILLED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RODERICH_CAPTURED, \
+        GRADO_MSG_SCN_ENDING_##DIR##_RODERICH_EXILED, \
+        0x1F, 0x20, 0x21) \
+    CALL(EventScr_GradoChFinal_SharedPostRoderich) \
+    GRADO_END_IF_SET(GradoChFinal_ReadRetreatDuessel, GRADO_MSG_SCN_ENDING_##DIR##_RETREAT_DUESSEL, 0x22) \
+    CALL(EventScr_GradoChFinal_SharedMidRetreats) \
+    GRADO_END_IF_SET(GradoChFinal_ReadRetreatNatasha, GRADO_MSG_SCN_ENDING_##DIR##_RETREAT_NATASHA, 0x23) \
+    GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_CLOSE) \
+    ENDA \
+}
+
+GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndCentral,   CENTRAL);
+GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndAutonomy,  AUTONOMY);
+GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndForeign,   FOREIGN);
+GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndReckoning, RECKONING);
 
 static CONST_DATA EventScr EventScr_GradoChFinal_Opening[] = {
     MUSC(SONG_RETURN_OF_THE_DEMON_KING)
@@ -176,28 +348,31 @@ static CONST_DATA EventScr EventScr_GradoChFinal_Opening[] = {
 
 static CONST_DATA EventScr EventScr_GradoChFinal_Ending[] = {
     MUSC(SONG_VICTORY)
-    ASMC(GradoChFinal_CheckDirectionSet)
-    BNE(0x10, EVT_SLOT_C, EVT_SLOT_0)
-    /* REQ-STATE-SAFE fallback: if STATE-DIRECTION was unset, prompt all 4 directions explicitly! */
-    CALL(EventScr_GradoCh18_FourWayPrompt)
 LABEL(0x10)
+    ASMC(GradoChFinal_CheckDirectionSet)
+    BNE(0x11, EVT_SLOT_C, EVT_SLOT_0)
+    /* REQ-STATE-SAFE / DEC-023: missing STATE-DIRECTION loops back to explicit 4-way prompt, never guessing! */
+    CALL(EventScr_GradoCh18_FourWayPrompt)
+    GOTO(0x10)
+LABEL(0x11)
     ASMC(GradoChFinal_RecordSealAndEnding)
+    BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_1, GRADO_DIR_CENTRAL)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_END_CENTRAL) TEXTEND REMA
+    CALL(EventScr_GradoChFinal_EndCentral)
     GOTO(0x4)
 LABEL(0x1)
     SVAL(EVT_SLOT_1, GRADO_DIR_AUTONOMY)
     BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_END_AUTONOMY) TEXTEND REMA
+    CALL(EventScr_GradoChFinal_EndAutonomy)
     GOTO(0x4)
 LABEL(0x2)
     SVAL(EVT_SLOT_1, GRADO_DIR_FOREIGN)
     BNE(0x3, EVT_SLOT_C, EVT_SLOT_1)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_END_FOREIGN) TEXTEND REMA
+    CALL(EventScr_GradoChFinal_EndForeign)
     GOTO(0x4)
 LABEL(0x3)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_END_RECKONING) TEXTEND REMA
+    CALL(EventScr_GradoChFinal_EndReckoning)
 LABEL(0x4)
     MNC4
     ENDA

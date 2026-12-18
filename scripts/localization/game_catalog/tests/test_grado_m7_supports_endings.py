@@ -188,11 +188,12 @@ class GradoM7SupportsEndingsTests(unittest.TestCase):
 
             # Remove the highest-ID M7 segment so max_used drops, then tombstone both
             # its old slot AND the next slot at target_count!
-            highest_seg = max(bdoc["segments"], key=lambda s: int(s["msg_id"], 16))
+            m7_segs = [s for s in bdoc["segments"] if s["segment_id"].startswith(("SUP-", "END-"))]
+            highest_seg = max(m7_segs, key=lambda s: int(s["msg_id"], 16))
             removed_seg_id = highest_seg["segment_id"]
             removed_mid = int(highest_seg["msg_id"], 16)
             orig_target = int(bdoc["target_count"])
-            self.assertEqual(orig_target, removed_mid + 1)
+            self.assertGreaterEqual(orig_target, removed_mid + 1)
 
             bdoc["segments"] = [s for s in bdoc["segments"] if s["segment_id"] != removed_seg_id]
             bdoc["retired_identities"].extend([

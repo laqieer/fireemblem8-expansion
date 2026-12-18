@@ -1399,7 +1399,7 @@
       "msg_id": "0x0233"
     }
   ],
-  "target_count": 843,
+  "target_count": 1004,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -15067,6 +15067,4457 @@
         "SYSTEM"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CHAR-TANA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-OPEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x034B",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TALK",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x034C",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NPC-CH02-INGRID",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-INTRO",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x034D",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_INTRO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRANSITION-SMOOTH",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x034E",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_SMOOTH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRANSITION-MIXED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x034F",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_MIXED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRANSITION-CONFLICT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0350",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_CONFLICT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-LEGITIMACY-CENTRAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0351",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_CENTRAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_CENTRAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-LEGITIMACY-COUNCIL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0352",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_COUNCIL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_COUNCIL",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-LEGITIMACY-LOCAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0353",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_LOCAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_LOCAL",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RENAIS-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0354",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RENAIS-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0355",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RENAIS-DECLINE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0356",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_DECLINE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_DECLINE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-WYVERN-SHIELD",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0357",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_SHIELD",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_SHIELD",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-WYVERN-STATE-ARMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0358",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_STATE_ARMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_ARMY",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-WYVERN-DISBAND-MIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0359",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_DISBAND_MIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_DISBAND",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-SALTROAD-SUPPRESS",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035A",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_SUPPRESS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_SUPPRESS",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-SALTROAD-CONCEDE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035B",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_CONCEDE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_CONCEDE",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-SALTROAD-AUTONOMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035C",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_AUTONOMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_AUTONOMY",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRUTH-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035D",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRUTH-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035E",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-TRUTH-SEALED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x035F",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_SEALED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_SEALED",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RATION-CAPITAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0360",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RATION_CAPITAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_CAPITAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RATION-FRONTIER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0361",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RATION_FRONTIER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_FRONTIER",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RATION-EVEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0362",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RATION_EVEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_EVEN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-VILLAGE-SELF-RULE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0363",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_SELF_RULE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_SELF",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-VILLAGE-GARRISON",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0364",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_GARRISON",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_GARRISON",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-VILLAGE-MEDIATE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0365",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_MEDIATE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_MEDIATE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-MED-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0366",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-MED-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0367",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-MED-REFUSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0368",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_REFUSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_REFUSE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-DATA-SURRENDER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0369",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_SURRENDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_SURRENDER",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-DATA-JOINT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036A",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_JOINT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_JOINT",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RAUSTEN-DATA-RETAIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036B",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_RETAIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_RETAIN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RODERICH-CAPTURED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036C",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RODERICH_CAPTURED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RODERICH-EXILED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036D",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RODERICH_EXILED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RETREAT-DUESSEL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036E",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RETREAT_DUESSEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_DUESSEL"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-RETREAT-NATASHA",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x036F",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_RETREAT_NATASHA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+            "value": 1
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_NATASHA"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CENTRAL-CLOSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0370",
+      "macro": "GRADO_MSG_SCN_ENDING_CENTRAL_CLOSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_CENTRAL",
+        "value": 1
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-OPEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0371",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TALK",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0372",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NPC-CH02-INGRID",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-INTRO",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0373",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_INTRO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRANSITION-SMOOTH",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0374",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_SMOOTH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRANSITION-MIXED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0375",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_MIXED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRANSITION-CONFLICT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0376",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRANSITION_CONFLICT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-LEGITIMACY-CENTRAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0377",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_CENTRAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_CENTRAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-LEGITIMACY-COUNCIL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0378",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_COUNCIL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_COUNCIL",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-LEGITIMACY-LOCAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0379",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_LEGITIMACY_LOCAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_LOCAL",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RENAIS-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037A",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RENAIS-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037B",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RENAIS-DECLINE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037C",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RENAIS_DECLINE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_DECLINE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-WYVERN-SHIELD",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037D",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_SHIELD",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_SHIELD",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-WYVERN-STATE-ARMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037E",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_STATE_ARMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_ARMY",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-WYVERN-DISBAND-MIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x037F",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_WYVERN_DISBAND_MIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_DISBAND",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-SALTROAD-SUPPRESS",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0380",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_SUPPRESS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_SUPPRESS",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-SALTROAD-CONCEDE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0381",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_CONCEDE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_CONCEDE",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-SALTROAD-AUTONOMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0382",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_SALTROAD_AUTONOMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_AUTONOMY",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRUTH-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0383",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRUTH-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0384",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-TRUTH-SEALED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0385",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_SEALED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_SEALED",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RATION-CAPITAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0386",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_CAPITAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_CAPITAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RATION-FRONTIER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0387",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_FRONTIER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_FRONTIER",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RATION-EVEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0388",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_EVEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_EVEN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-VILLAGE-SELF-RULE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0389",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_SELF_RULE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_SELF",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-VILLAGE-GARRISON",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038A",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_GARRISON",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_GARRISON",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-VILLAGE-MEDIATE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038B",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_VILLAGE_MEDIATE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_MEDIATE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-MED-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038C",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-MED-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038D",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-MED-REFUSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038E",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_MED_REFUSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_REFUSE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-DATA-SURRENDER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x038F",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_SURRENDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_SURRENDER",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-DATA-JOINT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0390",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_JOINT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_JOINT",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RAUSTEN-DATA-RETAIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0391",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RAUSTEN_DATA_RETAIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_RETAIN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RODERICH-CAPTURED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0392",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RODERICH_CAPTURED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RODERICH-EXILED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0393",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RODERICH_EXILED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RETREAT-DUESSEL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0394",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RETREAT_DUESSEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_DUESSEL"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-RETREAT-NATASHA",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0395",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_RETREAT_NATASHA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+            "value": 2
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_NATASHA"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-AUTONOMY-CLOSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0396",
+      "macro": "GRADO_MSG_SCN_ENDING_AUTONOMY_CLOSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY",
+        "value": 2
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-AUTONOMY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-OPEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0397",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TALK",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0398",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NPC-CH02-INGRID",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-INTRO",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0399",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_INTRO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRANSITION-SMOOTH",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039A",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_SMOOTH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRANSITION-MIXED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039B",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_MIXED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRANSITION-CONFLICT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039C",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRANSITION_CONFLICT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-LEGITIMACY-CENTRAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039D",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_CENTRAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_CENTRAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-LEGITIMACY-COUNCIL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039E",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_COUNCIL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_COUNCIL",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-LEGITIMACY-LOCAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x039F",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_LEGITIMACY_LOCAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_LOCAL",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RENAIS-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A0",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RENAIS-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A1",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RENAIS-DECLINE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A2",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RENAIS_DECLINE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_DECLINE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-WYVERN-SHIELD",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A3",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_SHIELD",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_SHIELD",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-WYVERN-STATE-ARMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A4",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_STATE_ARMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_ARMY",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-WYVERN-DISBAND-MIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A5",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_WYVERN_DISBAND_MIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_DISBAND",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-SALTROAD-SUPPRESS",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A6",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_SUPPRESS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_SUPPRESS",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-SALTROAD-CONCEDE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A7",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_CONCEDE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_CONCEDE",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-SALTROAD-AUTONOMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A8",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_SALTROAD_AUTONOMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_AUTONOMY",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRUTH-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03A9",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRUTH-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AA",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-TRUTH-SEALED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AB",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_TRUTH_SEALED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_SEALED",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RATION-CAPITAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AC",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RATION_CAPITAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_CAPITAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RATION-FRONTIER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AD",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RATION_FRONTIER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_FRONTIER",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RATION-EVEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AE",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RATION_EVEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_EVEN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-VILLAGE-SELF-RULE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03AF",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_SELF_RULE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_SELF",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-VILLAGE-GARRISON",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B0",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_GARRISON",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_GARRISON",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-VILLAGE-MEDIATE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B1",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_VILLAGE_MEDIATE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_MEDIATE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-MED-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B2",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-MED-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B3",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-MED-REFUSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B4",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_MED_REFUSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_REFUSE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-DATA-SURRENDER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B5",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_SURRENDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_SURRENDER",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-DATA-JOINT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B6",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_JOINT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_JOINT",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RAUSTEN-DATA-RETAIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B7",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RAUSTEN_DATA_RETAIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_RETAIN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RODERICH-CAPTURED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B8",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RODERICH_CAPTURED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RODERICH-EXILED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03B9",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RODERICH_EXILED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RETREAT-DUESSEL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BA",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RETREAT_DUESSEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_DUESSEL"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-RETREAT-NATASHA",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BB",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_RETREAT_NATASHA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+            "value": 3
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_NATASHA"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-FOREIGN-CLOSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BC",
+      "macro": "GRADO_MSG_SCN_ENDING_FOREIGN_CLOSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_FOREIGN",
+        "value": 3
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-FOREIGN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-OPEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BD",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TALK",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BE",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NPC-CH02-INGRID",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-INTRO",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03BF",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_INTRO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRANSITION-SMOOTH",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C0",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_SMOOTH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRANSITION-MIXED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C1",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_MIXED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRANSITION-CONFLICT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C2",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRANSITION_CONFLICT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-LEGITIMACY-CENTRAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C3",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_CENTRAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_CENTRAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-LEGITIMACY-COUNCIL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C4",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_COUNCIL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_COUNCIL",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-LEGITIMACY-LOCAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C5",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_LEGITIMACY_LOCAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_LEGITIMACY",
+            "alias": "GRADO_FLAG_CH02_LOCAL",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RENAIS-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C6",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RENAIS-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C7",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RENAIS-DECLINE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C8",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RENAIS_DECLINE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RENAIS",
+            "alias": "GRADO_FLAG_CH06_DECLINE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-WYVERN-SHIELD",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03C9",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_SHIELD",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_SHIELD",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-WYVERN-STATE-ARMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CA",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_STATE_ARMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_ARMY",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-WYVERN-DISBAND-MIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CB",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_WYVERN_DISBAND_MIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_WYVERN",
+            "alias": "GRADO_FLAG_CH13_DISBAND",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-SALTROAD-SUPPRESS",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CC",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_SUPPRESS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_SUPPRESS",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-SALTROAD-CONCEDE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CD",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_CONCEDE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_CONCEDE",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-SALTROAD-AUTONOMY",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CE",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_SALTROAD_AUTONOMY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_SALTROAD",
+            "alias": "GRADO_FLAG_CH08_AUTONOMY",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRUTH-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03CF",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRUTH-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D0",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-TRUTH-SEALED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D1",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_TRUTH_SEALED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_TRUTH",
+            "alias": "GRADO_FLAG_CH10_SEALED",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RATION-CAPITAL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D2",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RATION_CAPITAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_CAPITAL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RATION-FRONTIER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D3",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RATION_FRONTIER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_FRONTIER",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RATION-EVEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D4",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RATION_EVEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RATION",
+            "alias": "GRADO_FLAG_CH11_EVEN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-VILLAGE-SELF-RULE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D5",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_SELF_RULE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_SELF",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-VILLAGE-GARRISON",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D6",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_GARRISON",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_GARRISON",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-VILLAGE-MEDIATE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D7",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_VILLAGE_MEDIATE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_VILLAGE",
+            "alias": "GRADO_FLAG_CH14_MEDIATE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-MED-FULL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D8",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_FULL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_FULL",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-MED-LIMITED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03D9",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_LIMITED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_LIMITED",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-MED-REFUSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DA",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_MED_REFUSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_MED",
+            "alias": "GRADO_FLAG_CH15_MED_REFUSE",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-DATA-SURRENDER",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DB",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_SURRENDER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_SURRENDER",
+            "value": 1
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-DATA-JOINT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DC",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_JOINT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_JOINT",
+            "value": 2
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RAUSTEN-DATA-RETAIN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DD",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RAUSTEN_DATA_RETAIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_RAUSTEN_DATA",
+            "alias": "GRADO_FLAG_CH15_DATA_RETAIN",
+            "value": 3
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RODERICH-CAPTURED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DE",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RODERICH_CAPTURED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RODERICH-EXILED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03DF",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RODERICH_EXILED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RETREAT-DUESSEL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E0",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_DUESSEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_DUESSEL"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-RETREAT-NATASHA",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E1",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_NATASHA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "all_of",
+        "predicates": [
+          {
+            "kind": "state_equals",
+            "field": "GRADO_STATE_DIRECTION",
+            "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+            "value": 4
+          },
+          {
+            "kind": "flag_set",
+            "field": "GRADO_STATE_RETREAT_NATASHA"
+          }
+        ]
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RECKONING-CLOSE",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E2",
+      "macro": "GRADO_MSG_SCN_ENDING_RECKONING_CLOSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "state_equals",
+        "field": "GRADO_STATE_DIRECTION",
+        "alias": "GRADO_FLAG_CH18_DIR_RECKONING",
+        "value": 4
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RODERICH-KILLED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E3",
+      "macro": "GRADO_MSG_SCN_ENDING_RODERICH_KILLED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RODERICH-SHARED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E4",
+      "macro": "GRADO_MSG_SCN_ENDING_RODERICH_SHARED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-LUND-EXPOSED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E5",
+      "macro": "GRADO_MSG_SCN_ENDING_LUND_EXPOSED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-LUND-RESCUED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E6",
+      "macro": "GRADO_MSG_SCN_ENDING_LUND_RESCUED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-LUND-ABANDONED",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E7",
+      "macro": "GRADO_MSG_SCN_ENDING_LUND_ABANDONED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CH18X-OPEN",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E8",
+      "macro": "GRADO_MSG_SCN_ENDING_CH18X_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_set",
+        "field": "GRADO_FLAG_CH18X_OPEN"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-CH18X-ABSENT",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03E9",
+      "macro": "GRADO_MSG_SCN_ENDING_CH18X_ABSENT",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_clear",
+        "field": "GRADO_FLAG_CH18X_OPEN"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RETREAT-KNOLL",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03EA",
+      "macro": "GRADO_MSG_SCN_ENDING_RETREAT_KNOLL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_set",
+        "field": "GRADO_STATE_RETREAT_KNOLL"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-ENDING-RETREAT-CORMAG",
+      "kind": "ending",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x03EB",
+      "macro": "GRADO_MSG_SCN_ENDING_RETREAT_CORMAG",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_set",
+        "field": "GRADO_STATE_RETREAT_CORMAG"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-CENTRAL",
       "lqa_status": "ai-lqa-accepted"
     }
   ]

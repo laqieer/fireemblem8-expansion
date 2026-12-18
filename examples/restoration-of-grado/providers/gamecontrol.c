@@ -2,6 +2,7 @@
 #include "gamecontrol.h"
 #include "EAstdlib.h"
 #include "ending_credits.h"
+#include "ending_details.h"
 
 /* Function-like macro leaves PROC_CALL(CallGameEndingEvent) in gProcScr_GameControl
  * pointing to our project override below while renaming the stock definition. */
@@ -16,6 +17,8 @@ static CONST_DATA EventScr EventScr_Grado_GameEnd[] = {
     ASMC(StartEndingCredits)
     STAL(90)
     ASMC(StartEndingTurnRecordScreen)
+    STAL(1)
+    ASMC(StartCharacterEndings)
     STAL(60)
     MNTS(0x0)
     ENDA
