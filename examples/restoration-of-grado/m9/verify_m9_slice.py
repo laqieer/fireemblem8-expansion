@@ -771,6 +771,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("legal_turn_restore_control_verified") is not True
             or res.get("legal_turn_blocked_route_rejected") is not True
             or res.get("legal_turn_blocked_route_controls_verified", 0) < 2
+            or res.get("legal_turn_ballista_control_verified") is not True
             or res.get("no_grind_sim_passed") is not True
             or res.get("no_grind_anchor_bands_reached") != 8
             or res.get("no_grind_deploy_cap_chapters_enforced") != 20

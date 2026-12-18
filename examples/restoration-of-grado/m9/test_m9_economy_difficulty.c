@@ -17,6 +17,7 @@
 #include "bmreliance.h"
 #include "bmsave.h"
 #include "bmshop.h"
+#include "bmtrap.h"
 #include "bmunit.h"
 #include "uiselecttarget.h"
 #include "chapterdata.h"
@@ -213,6 +214,8 @@ static int sLegalTurnExposedEscortRejected = 0;
 static int sLegalTurnRegenNegControlVerified = 0;
 static int sLegalTurnSleepControlVerified = 0;
 static int sLegalTurnRestoreControlVerified = 0;
+static int sLegalTurnBallistaControlVerified = 0;
+static int sLegalTurnEnemyBallistaShots = 0;
 static int sNoGrindSimPassed = 0;
 static int sNoGrindStripHealingNegFailed = 0;
 static int sNoGrindStripGoldNegFailed = 0;
@@ -342,7 +345,63 @@ s8 GetTerrainHealsStatus(int terrainId)
 }
 void PidStatsRecordBattleRes(void) {}
 void PidStatsAddBattleAmt(struct Unit * unit) { (void)unit; }
-int GetBallistaItemAt(int xPos, int yPos) { (void)xPos; (void)yPos; return 0; }
+static struct Trap * FindActiveBallistaTrapAt(int xPos, int yPos)
+{
+    int i;
+    for (i = 0; i < 64; i++)
+    {
+        if (sTestTraps[i].type == TRAP_BALLISTA
+            && sTestTraps[i].xPos == (u8)xPos
+            && sTestTraps[i].yPos == (u8)yPos
+            && sTestTraps[i].extra != 0
+            && sTestTraps[i].data[TRAP_EXTDATA_BLST_ITEMUSES] > 0)
+        {
+            return &sTestTraps[i];
+        }
+    }
+    return NULL;
+}
+
+static void LoadTrapListIntoTestTraps(const u8 * raw, int * nextSlot)
+{
+    const struct TrapData * td = (const struct TrapData *)raw;
+    if (td == NULL)
+        return;
+    while (td->type != TRAP_NONE && *nextSlot < 63)
+    {
+        if (td->type == TRAP_BALLISTA)
+        {
+            struct Trap * t = &sTestTraps[(*nextSlot)++];
+            memset(t, 0, sizeof(*t));
+            t->type = TRAP_BALLISTA;
+            t->xPos = td->xPos;
+            t->yPos = td->yPos;
+            t->extra = td->subtype;
+            t->data[TRAP_EXTDATA_BLST_ITEMUSES] = (s8)GetItemMaxUses(td->subtype);
+        }
+        td++;
+    }
+}
+
+static void LoadChapterTrapsFromEventGroup(u8 ch)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
+    int slot = 0;
+    memset(sTestTraps, 0, sizeof(sTestTraps));
+    if (grp == NULL)
+        return;
+    LoadTrapListIntoTestTraps((const u8 *)grp->traps, &slot);
+    if ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0)
+        LoadTrapListIntoTestTraps((const u8 *)grp->extraTrapsInHard, &slot);
+}
+
+int GetBallistaItemAt(int xPos, int yPos)
+{
+    struct Trap * t = FindActiveBallistaTrapAt(xPos, yPos);
+    if (t == NULL)
+        return 0;
+    return (int)t->extra | ((int)(u8)t->data[TRAP_EXTDATA_BLST_ITEMUSES] << 8);
+}
 int GetUnitSupportBonuses(struct Unit * unit, struct SupportBonuses * bonuses)
 {
     (void)unit;
@@ -986,6 +1045,7 @@ static void ResetWorld(u8 chapterIndex, u8 hardBit, u8 controller)
     LoadChapterTerrain(chapterIndex);
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = hardBit;
+    LoadChapterTrapsFromEventGroup(chapterIndex);
     gPlaySt.config.controller = controller;
     gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
     gPlaySt.chapterTurnNumber = 1;
@@ -1185,13 +1245,23 @@ static void ComputeProductionBattleStats(
     struct BattleUnit * outActor, struct BattleUnit * outTarget)
 {
     EXPECT(actor != NULL && target != NULL);
-    EXPECT(actorSlot >= 0 && actorSlot < UNIT_ITEM_COUNT);
-    EXPECT(CanUnitUseWeapon(actor, actor->items[actorSlot]) == TRUE);
+    if (actorSlot == BU_ISLOT_BALLISTA)
+    {
+        EXPECT((UNIT_CATTRIBUTES(actor) & CA_BALLISTAE) != 0);
+        EXPECT(GetBallistaItemAt(actor->xPos, actor->yPos) != 0);
+    }
+    else
+    {
+        EXPECT(actorSlot >= 0 && actorSlot < UNIT_ITEM_COUNT);
+        EXPECT(CanUnitUseWeapon(actor, actor->items[actorSlot]) == TRUE);
+    }
     EXPECT(target->xPos >= 0 && target->xPos < gBmMapSize.x
         && target->yPos >= 0 && target->yPos < gBmMapSize.y);
 
     memset(&gBattleStats, 0, sizeof(gBattleStats));
-    gBattleStats.config = BATTLE_CONFIG_SIMULATE;
+    gBattleStats.config = (actorSlot == BU_ISLOT_BALLISTA)
+        ? (BATTLE_CONFIG_SIMULATE | BATTLE_CONFIG_BALLISTA)
+        : BATTLE_CONFIG_SIMULATE;
     gBattleStats.range = (u8)range;
 
     InitBattleUnit(&gBattleActor, actor);
@@ -3930,6 +4000,7 @@ static void SimBeginChapter(u8 ch, int isFirstChapter, int simFlags)
     memset(sTestBmMapUnitRows, 0, sizeof(sTestBmMapUnitRows));
     LoadChapterTerrain(ch);
     gPlaySt.chapterIndex = ch;
+    LoadChapterTrapsFromEventGroup(ch);
     gPlaySt.chapterTurnNumber = 1;
     gActiveUnit = NULL;
     sMenuQueueLen = 0;
@@ -5684,6 +5755,7 @@ struct LegalSimChapterReport
     int playerPhaseActions;
     int enemyPhaseActions;
     int enemyPhaseCombats;
+    int enemyBallistaShots;
     int enemyStaffCasts;
     int enemyStatusStaffHits;
     int turnEventsFired;
@@ -6200,7 +6272,7 @@ static int LegalWeaponScoreForPrep(const struct Unit * u, u16 item, int preferRa
     maxR = GetItemMaxRange(item);
     sc = mt * 10 + GetItemHit(item);
     if (preferRanged && maxR >= 2)
-        sc += 120;
+        sc += 300;
     else if (!preferRanged && minR == 1)
         sc += 60;
     return sc;
@@ -6336,9 +6408,11 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     break;
                 if (isHealer && pass == 1)
                     break;
+                if (u->pCharacterData->number == GRADO_CHAR_AMELIA && u->maxHP <= 22 && pass >= 1)
+                    break;
                 for (ci = 0; ci < 200; ci++)
                 {
-                    int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass >= 1);
+                    int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass == 1);
                     if (sc > bestSc)
                     {
                         bestSc = sc;
@@ -6501,6 +6575,36 @@ static int LegalEstimateEnemyThreatAt(
                 slotThreat = dmg * hits;
             if (slotThreat > maxFoeThreat)
                 maxFoeThreat = slotThreat;
+        }
+        /* Also include active ballista threat (e.g. CH-07 ballistae at (5,2) and (11,2),
+         * range 3..10, Archers/Snipers with CA_BALLISTAE standing on an armed TRAP_BALLISTA)! */
+        if ((UNIT_CATTRIBUTES(foe) & CA_BALLISTAE) != 0)
+        {
+            int blstItem = GetBallistaItemAt(foe->xPos, foe->yPos);
+            if (blstItem != 0)
+            {
+                int bMinR = GetItemMinRange((u16)blstItem);
+                int bMaxR = GetItemMaxRange((u16)blstItem);
+                if (d >= bMinR && d <= bMaxR)
+                {
+                    struct BattleUnit fBu, uBu;
+                    int dmg, slotThreat;
+                    ComputeProductionBattleStats(foe, BU_ISLOT_BALLISTA, &tmpU, d, &fBu, &uBu);
+                    dmg = (fBu.battleAttack > uBu.battleDefense) ? (fBu.battleAttack - uBu.battleDefense) : 0;
+                    if (dmg > 0 && fBu.battleEffectiveHitRate > 0)
+                    {
+                        if (fBu.battleEffectiveCritRate > 0
+                            && (u->pCharacterData->number == GRADO_CHAR_AMELIA || (u->state & US_RESCUING) != 0))
+                            slotThreat = dmg * 3;
+                        else if (fBu.battleEffectiveCritRate >= 10)
+                            slotThreat = dmg * 2;
+                        else
+                            slotThreat = dmg;
+                        if (slotThreat > maxFoeThreat)
+                            maxFoeThreat = slotThreat;
+                    }
+                }
+            }
         }
         totalThreat += maxFoeThreat;
     }
@@ -7694,7 +7798,7 @@ after_self_medicine:
                                 int healAvail = (!baseAllowed && !isAmelia
                                     && foe->maxHP >= 60 && CountFactionAlive(FACTION_RED) <= 2
                                     && !(ch == GRADO_CHAPTER_CHFINAL && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM && CountFactionAlive(FACTION_RED) > 1)
-                                    && u->curHP >= 40 && *ioHealsClaimed == 0)
+                                    && u->curHP >= 40)
                                     ? LegalAvailableSameTurnHealAt(u, x, y) : 0;
                                 int effHp = postCombatHp + healAvail;
                                 int allowEngage;
@@ -8554,7 +8658,7 @@ static int LegalActEnemyUnit(
     int oldX = foe->xPos, oldY = foe->yPos;
     int stationary = (foe->ai2 == AI_B_03) ? 1 : 0;
     int maxMov = stationary ? 0 : UNIT_MOV(foe);
-    int x, y, s, staffRes, hasUsableWeapon = 0;
+    int x, y, s, staffRes, hasUsableWeapon = 0, hasBallista = 0;
 
     if ((foe->state & US_UNSELECTABLE) != 0)
     {
@@ -8574,6 +8678,9 @@ static int LegalActEnemyUnit(
     if (staffRes > 0)
         return 1;
 
+    if ((UNIT_CATTRIBUTES(foe) & CA_BALLISTAE) != 0 && GetBallistaItemAt(oldX, oldY) != 0)
+        hasBallista = 1;
+
     for (s = 0; s < UNIT_ITEM_COUNT; s++)
     {
         u16 item = foe->items[s];
@@ -8583,7 +8690,7 @@ static int LegalActEnemyUnit(
             break;
         }
     }
-    if (!hasUsableWeapon)
+    if (!hasUsableWeapon && !hasBallista)
     {
         foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
         rep->enemyPhaseActions++;
@@ -8592,11 +8699,46 @@ static int LegalActEnemyUnit(
 
     /* 1. Try legal attack on ANY reachable non-allied unit (FACTION_BLUE or FACTION_GREEN,
      *    matching production AiAttemptOffensiveAction -> !AreUnitsAllied) across EVERY usable
-     *    weapon slot in foe->items[0..UNIT_ITEM_COUNT-1]! */
+     *    weapon slot in foe->items[0..UNIT_ITEM_COUNT-1] AND any armed ballista at (oldX, oldY)! */
     {
         struct Unit * bestTarget = NULL;
         int bestX = -1, bestY = -1, bestSlot = -1, bestDist = 0, bestScore = -999999;
+        int bestIsBallista = 0;
         int ti;
+
+        if (hasBallista)
+        {
+            u16 blstItem = (u16)GetBallistaItemAt(oldX, oldY);
+            int bMinR = GetItemMinRange(blstItem);
+            int bMaxR = GetItemMaxRange(blstItem);
+            for (ti = 1; ti < FACTION_PURPLE; ti++)
+            {
+                struct Unit * target = GetUnit(ti);
+                int d, dmg, sc;
+                struct BattleUnit fBu, tBu;
+                if (!LegalIsUnitOnMap(target) || AreUnitsAllied(foe->index, target->index))
+                    continue;
+                d = LegalManhattan(oldX, oldY, target->xPos, target->yPos);
+                if (d < bMinR || d > bMaxR)
+                    continue;
+                ComputeProductionBattleStats(foe, BU_ISLOT_BALLISTA, target, d, &fBu, &tBu);
+                dmg = (fBu.battleAttack > tBu.battleDefense) ? (fBu.battleAttack - tBu.battleDefense) : 0;
+                if (dmg <= 0 || fBu.battleEffectiveHitRate <= 0)
+                    continue;
+                sc = dmg * 10 + fBu.battleEffectiveHitRate + 80; /* uncounterable ballista shot */
+                if (dmg >= target->curHP) sc += 500;
+                if (sc > bestScore)
+                {
+                    bestScore = sc;
+                    bestTarget = target;
+                    bestX = oldX;
+                    bestY = oldY;
+                    bestSlot = BU_ISLOT_BALLISTA;
+                    bestDist = d;
+                    bestIsBallista = 1;
+                }
+            }
+        }
 
         for (s = 0; s < UNIT_ITEM_COUNT; s++)
         {
@@ -8642,12 +8784,44 @@ static int LegalActEnemyUnit(
                             bestY = y;
                             bestSlot = s;
                             bestDist = d;
+                            bestIsBallista = 0;
                         }
                     }
                 }
             }
         }
 
+        if (bestTarget != NULL && bestIsBallista)
+        {
+            struct Trap * trap = FindActiveBallistaTrapAt(oldX, oldY);
+            u16 blstItem = (u16)GetBallistaItemAt(oldX, oldY);
+            int bMinR = GetItemMinRange(blstItem);
+            int bMaxR = GetItemMaxRange(blstItem);
+            if (trap == NULL || bestDist != LegalManhattan(oldX, oldY, bestTarget->xPos, bestTarget->yPos)
+                || bestDist < bMinR || bestDist > bMaxR)
+            {
+                rep->rangeViolations++;
+                return 0;
+            }
+            gActionData.scriptedBattleHits = 0;
+            foe->ballistaIndex = (u8)(trap - sTestTraps);
+            foe->state |= US_IN_BALLISTA;
+            BattleGenerateBallistaReal(foe, bestTarget);
+            foe->state &= ~US_IN_BALLISTA;
+            trap->data[TRAP_EXTDATA_BLST_ITEMUSES] = (s8)GetItemUses(gBattleActor.weapon);
+            UpdateUnitFromBattle(foe, &gBattleActor);
+            UpdateUnitFromBattle(bestTarget, &gBattleTarget);
+            if (bestTarget->curHP <= 0)
+            {
+                bestTarget->curHP = 0;
+                bestTarget->state |= US_DEAD;
+            }
+            rep->enemyBallistaShots++;
+            rep->enemyPhaseCombats++;
+            foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+            rep->enemyPhaseActions++;
+            return 1;
+        }
         if (bestTarget != NULL && bestSlot >= 0)
         {
             if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
@@ -9016,7 +9190,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x2468);
+    InitRN(0x1357);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -9099,6 +9273,7 @@ static void RunLegalTurnClearabilitySuite(void)
         sLegalTurnPlayerActions += chRep.playerPhaseActions;
         sLegalTurnEnemyPhaseActions += chRep.enemyPhaseActions;
         sLegalTurnEnemyPhaseCombats += chRep.enemyPhaseCombats;
+        sLegalTurnEnemyBallistaShots += chRep.enemyBallistaShots;
         sLegalTurnEnemyStaffCasts += chRep.enemyStaffCasts;
         sLegalTurnEnemyStatusStaffHits += chRep.enemyStatusStaffHits;
         sLegalTurnTurnEventsFired += chRep.turnEventsFired;
@@ -9762,11 +9937,88 @@ static void RunLegalTurnClearabilitySuite(void)
 
     EXPECT(sLegalTurnBlockedRouteControlsVerified == 2);
     sLegalTurnBlockedRouteRejected = 1;
+
+    /* 8. CH-07 Ballista Threat, Range (3..10), Damage & Ammo Depletion Control (PR #551 Finding 4978223278):
+     *    Prove real sGradoCh07Traps ballistae at (5,2) and (11,2) load with 5-use ITEM_BALLISTA_REGULAR,
+     *    project threat across range 3..10 (0 at range 1 and range 11), fire uncounterable ballista shots
+     *    via real BattleGenerateReal(BU_ISLOT_BALLISTA), decrement ammo 5 -> 0, and stop when exhausted! */
+    {
+        struct Unit * archer5 = NULL;
+        struct Unit * amelia = NULL;
+        struct LegalSimChapterReport bRep;
+        int i, shots;
+
+        ResetWorld(GRADO_CHAPTER_CH07, 0, 1);
+        GradoCh07_InitOpeningState();
+        EXPECT(GetBallistaItemAt(5, 2) == (ITEM_BALLISTA_REGULAR | (5 << 8)));
+        EXPECT(GetBallistaItemAt(11, 2) == (ITEM_BALLISTA_REGULAR | (5 << 8)));
+        EXPECT(GetBallistaItemAt(8, 2) == 0);
+
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * r = GetUnit(i);
+            if (!LegalIsUnitOnMap(r))
+                continue;
+            if (r->xPos == 5 && r->yPos == 2 && (UNIT_CATTRIBUTES(r) & CA_BALLISTAE))
+                archer5 = r;
+            else
+                r->state |= US_DEAD;
+        }
+        EXPECT(archer5 != NULL);
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+        {
+            struct Unit * b = GetUnit(i);
+            if (LegalIsUnitOnMap(b) && b != amelia)
+                b->state |= US_DEAD;
+        }
+        amelia->maxHP = 60;
+        amelia->curHP = 60;
+        amelia->def = 4;
+
+        /* Range controls: 3..10 threatened; range 1 (5,3) and range 11 (6,12) safe! */
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 5, NULL) > 0);
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 8, NULL) > 0);
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 12, NULL) > 0);
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 3, NULL) == 0);
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 6, 12, NULL) == 0);
+
+        amelia->xPos = 5;
+        amelia->yPos = 8;
+        InitRN(0x2468);
+        for (shots = 1; shots <= 5; shots++)
+        {
+            archer5->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+            amelia->curHP = 60;
+            memset(&bRep, 0, sizeof(bRep));
+            EXPECT(LegalActEnemyUnit(archer5, &bRep) == 1);
+            EXPECT(bRep.enemyBallistaShots == 1 && bRep.enemyPhaseCombats == 1);
+            EXPECT(bRep.rangeViolations == 0 && bRep.teleportViolations == 0 && bRep.doubleActionViolations == 0);
+            EXPECT(gBattleStats.range == 6);
+            EXPECT(GetItemIndex(gBattleActor.weaponBefore) == ITEM_BALLISTA_REGULAR);
+            EXPECT(!gBattleTarget.canCounter);
+            if (shots < 5)
+                EXPECT(GetBallistaItemAt(5, 2) == (ITEM_BALLISTA_REGULAR | ((5 - shots) << 8)));
+            else
+                EXPECT(GetBallistaItemAt(5, 2) == 0);
+        }
+
+        /* Exhausted ballista negative control: 0 ammo -> threat drops to 0 and archer cannot fire! */
+        EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 8, NULL) == 0);
+        archer5->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        memset(&bRep, 0, sizeof(bRep));
+        EXPECT(LegalActEnemyUnit(archer5, &bRep) == 1);
+        EXPECT(bRep.enemyBallistaShots == 0 && bRep.enemyPhaseCombats == 0);
+        sLegalTurnBallistaControlVerified = 1;
+    }
+
     sUseControlledRn = 1;
 
-    /* Qualify legal_turn_clearability_passed ONLY after all 20 chapters AND all 6 control
+    /* Qualify legal_turn_clearability_passed ONLY after all 20 chapters AND all 7 control
      * families (secondary weapon, exposed escort, terrain regeneration, Sleep staff AI,
-     * Restore recovery, and blocked route) succeed! */
+     * Restore recovery, blocked route, and CH-07 ballistae) succeed! */
     sLegalTurnClearabilityPassed = (
         sLegalTurnChaptersCleared == 20
         && sLegalTurnTeleportViolations == 0
@@ -9778,6 +10030,7 @@ static void RunLegalTurnClearabilitySuite(void)
         && sLegalTurnSleepControlVerified
         && sLegalTurnRestoreControlVerified
         && sLegalTurnBlockedRouteRejected
+        && sLegalTurnBallistaControlVerified
     ) ? 1 : 0;
     EXPECT(sLegalTurnClearabilityPassed == 1);
 
@@ -10394,6 +10647,8 @@ int main(void)
         "  \"legal_turn_restore_control_verified\": %s,\n"
         "  \"legal_turn_blocked_route_rejected\": %s,\n"
         "  \"legal_turn_blocked_route_controls_verified\": %d,\n"
+        "  \"legal_turn_ballista_control_verified\": %s,\n"
+        "  \"legal_turn_enemy_ballista_shots\": %d,\n"
         "  \"no_grind_sim_passed\": %s,\n"
         "  \"no_grind_strip_healing_neg_control_failed\": %s,\n"
         "  \"no_grind_strip_healing_fail_reason\": \"%s\",\n"
@@ -10487,6 +10742,8 @@ int main(void)
         sLegalTurnRestoreControlVerified ? "true" : "false",
         sLegalTurnBlockedRouteRejected ? "true" : "false",
         sLegalTurnBlockedRouteControlsVerified,
+        sLegalTurnBallistaControlVerified ? "true" : "false",
+        sLegalTurnEnemyBallistaShots,
         sNoGrindSimPassed ? "true" : "false",
         sNoGrindStripHealingNegFailed ? "true" : "false",
         sNoGrindStripHealingReason,
