@@ -206,7 +206,12 @@ void WriteGameSave(int slot)
     ReadGlobalSaveInfo(&info);
     
     for (i = 0; i < UNIT_SAVE_AMOUNT_BLUE; i++)
+#ifdef MODERN
+        if (NULL != gUnitArrayBlue[i].pCharacterData)
+            SGM_SetCharacterKnown(UNIT_CHAR_ID(&gUnitArrayBlue[i]), &info);
+#else
         SGM_SetCharacterKnown(UNIT_CHAR_ID(&gUnitArrayBlue[i]), &info);
+#endif
 
     WriteGlobalSaveInfo(&info);
     WriteGMMonsterRnState(&dest->gmUnit);
@@ -376,7 +381,19 @@ void WriteGameSavePackedUnit(struct Unit *unit, void *sram_dest)
 {
     int i;
     struct GameSavePackedUnit unitp;
+#ifdef MODERN
+    struct Unit tmp_unit;
 
+    if (NULL == unit->pCharacterData) {
+        unit = &tmp_unit;
+        ClearUnit(&tmp_unit);
+        unitp.pid = 0;
+        unitp.jid = 0;
+    } else {
+        unitp.pid = unit->pCharacterData->number;
+        unitp.jid = (NULL != unit->pClassData) ? unit->pClassData->number : 0;
+    }
+#else
 
     unitp.pid = UNIT_CHAR_ID(unit);
     unitp.jid = unit->pClassData->number;
@@ -393,6 +410,7 @@ void WriteGameSavePackedUnit(struct Unit *unit, void *sram_dest)
         unitp.pid = unit->pCharacterData->number;
         unitp.jid = unit->pClassData->number;
     }
+#endif
 #endif
 
     unitp.level = unit->level;

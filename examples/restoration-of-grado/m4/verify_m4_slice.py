@@ -1465,7 +1465,7 @@ def check_m4_emulator(
             sram_st = _decode_sram_game0(ch11_cleared_sav.read_bytes(), label)
             if (
                 sram_st["chapter_index"] != 13
-                or sram_st["gold"] != 3000
+                or sram_st["gold"] != 5000
                 or sram_st["perm"](213) != 1
                 or sram_st["perm"](274) != 1
                 or sram_st["onehot"](151, 3) != 2

@@ -2232,6 +2232,168 @@ def _cjk_resource(probe):
             original_inventory = (root / inventory_path).read_bytes()
             original_manifest = (root / manifest_path).read_bytes()
             initially_packed = json.loads(originals[1]).get("kind") == "cjk-resource-index"
+            from scripts.fonttools.cjk import inventory as inventory_mod
+            from scripts.localization.game_catalog import compiled_inputs as ci
+            from scripts.localization.game_locales.fixed_width_labels import (
+                SURFACES as fixed_surfaces,
+                _message_ids as fixed_message_ids,
+            )
+
+            obs_root = root / "build/review-obs"
+            obs_root.mkdir(parents=True, exist_ok=True)
+            obs_src = obs_root / "review_obs.c"
+            obs_src.write_bytes(b"/* owned review observation fixture */\n")
+            obs_sha = hashlib.sha256(obs_src.read_bytes()).hexdigest()
+            obs_rel = obs_src.relative_to(root).as_posix()
+            obs_obj = (obs_root / "review_obs.o").relative_to(root).as_posix()
+            obs_argv = ["arm-none-eabi-gcc", "-c", obs_rel, "-o", obs_obj]
+            ctx_path = obs_root / "selected-text-inputs.json"
+            ctx_path.write_text(json.dumps({
+                "schema_version": 1,
+                "kind": "fe8-selected-text-inputs",
+                "source_root": str(root.resolve()),
+                "linker": "arm-none-eabi-ld",
+                "units": [{
+                    "logical_source": "src/review_obs.c",
+                    "selected_source": obs_rel,
+                    "compiler_input": obs_rel,
+                    "object": obs_obj,
+                    "compiler_argv": obs_argv,
+                    "preprocessor_argv": [],
+                }],
+            }), encoding="utf-8")
+            direct_calls = []
+            for rec in stocks[1]["locales"]["ja"]["records"]:
+                if not rec["id"].startswith("game:0x"):
+                    continue
+                tid = int(rec["id"].split("0x", 1)[1], 16)
+                reason_l = rec["reason"].lower()
+                if (
+                    rec["styles"] == ["system", "talk"]
+                    and "mode 2:" in reason_l
+                    and not any(
+                        k in reason_l
+                        for k in (
+                            "system", "help", "description",
+                            "surface", "fixed-width", "inherited-font",
+                        )
+                    )
+                ):
+                    direct_calls.append({
+                        "arg_index": 4, "caller": "ReviewObs",
+                        "function": "StartCgText", "value": tid,
+                    })
+                    continue
+                if "talk" in rec["styles"]:
+                    direct_calls.append({
+                        "arg_index": 2, "caller": "ReviewObs",
+                        "function": "StartTalkMsg", "value": tid,
+                    })
+                if "system" in rec["styles"]:
+                    direct_calls.append({
+                        "arg_index": 0, "caller": "ReviewObs",
+                        "function": "NewPopup_VerySimple", "value": tid,
+                    })
+            retained_fields = []
+            for sname, struct_name, sym_name in (
+                ("character_name_40", "CharacterData", "gCharacterData"),
+                ("item_name_56", "ItemData", "gItemData"),
+            ):
+                for tid in sorted(fixed_message_ids(root / fixed_surfaces[sname]["data_path"])):
+                    retained_fields.append({
+                        "field": "nameTextId", "owner_binding": "external",
+                        "struct": struct_name, "symbol": sym_name, "value": tid,
+                    })
+            obs_dir = obs_root / "obs"
+            obs_file = obs_dir / "src/review_obs.textobs.json"
+            obs_file.parent.mkdir(parents=True, exist_ok=True)
+            (obs_dir / "src/review_obs.textobs.d").write_text(
+                f"{obs_file}: {obs_rel}\n", encoding="utf-8"
+            )
+            obs_file.write_text(json.dumps({
+                "schema_version": ci.OBSERVATION_SCHEMA_VERSION,
+                "kind": ci.OBSERVATION_KIND,
+                "logical_source": "src/review_obs.c",
+                "selected_source": obs_rel,
+                "compiler_input": obs_rel,
+                "compiler_argv": obs_argv,
+                "preprocessor_argv": [],
+                "use_preprocessed": False,
+                "selected_source_sha256": obs_sha,
+                "source_sha256": obs_sha,
+                "object": obs_obj,
+                "direct_calls": direct_calls,
+                "shop_calls": [], "array_call_refs": [], "field_table_refs": [],
+                "message_getters": {}, "getter_call_refs": [],
+                "integer_arrays": {}, "local_integer_arrays": {},
+                "unresolved_local_arrays": [],
+                "subtitle_help_targets": [], "subtitle_help_calls": [],
+                "event_slot_c_targets": [], "event_slot_c_calls": [],
+                "function_calls": {}, "func_font_summaries": {}, "func_cg_summaries": {},
+                "cg_proc_scripts": [], "referenced_local_functions": [],
+                "referenced_global_functions": [],
+                "address_taken_local_functions": [], "address_taken_global_functions": [],
+                "get_item_data_tables": [], "get_item_data_unresolved": False,
+                "cache_overwrite_helper_calls": [],
+                "fixed_width_surface_allocations": {},
+                "fixed_width_surface_resolvers": {},
+                "queue_mutating_functions": [], "slot_c_mutating_functions": [],
+                "raw_slot_c_mutating_functions": [],
+                "unconditional_slot_c_functions": [], "indirect_call_functions": [],
+                "defined_functions": ["ReviewObs"], "local_defined_functions": [],
+                "global_defined_functions": ["ReviewObs"], "global_symbol_bindings": {},
+                "global_integer_arrays": {}, "integer_scalars": {},
+                "global_integer_scalars": {},
+                "global_array_elem_specs": {}, "global_array_buffer_specs": {},
+                "mutable_global_arrays": [], "mutable_global_scalars": [],
+                "escaped_globals": [], "static_defined_symbols": [],
+                "data_escaped_globals": [], "struct_scalar_edges": [],
+                "non_readonly_struct_holders": [], "static_written_symbols": [],
+                "incbin_stubbed_arrays": [], "global_incbin_stubbed_arrays": [],
+                "relocated_integer_arrays": [], "global_relocated_integer_arrays": [],
+                "incbin_typed_consumers": [],
+                "retained_fields": retained_fields,
+                "event_messages": [], "event_portraits": [],
+                "event_continuations": [], "event_script_ir": {},
+                "global_event_script_names": [], "external_call_event_roots": [],
+                "local_non_call_referenced_events": [],
+                "external_non_call_referenced_events": [],
+            }), encoding="utf-8")
+            collected = accepted(
+                inventory_mod.collect_inventory,
+                root,
+                compile_context_path=ctx_path,
+                observations_dir=obs_dir,
+            )
+            expected_usage = {
+                "kind": "fe8u-cjk-runtime-font-usage",
+                "schema_version": 1,
+                "locales": collected["runtime_usage"],
+                "policy": {
+                    "description_strings_are_both": True,
+                    "every_supported_runtime_string_is_classified": True,
+                    "unclassified_strings_are_forbidden": True,
+                },
+            }
+            seeded_usage = accepted(
+                codec.encode_index, expected_usage, packed=initially_packed
+            )
+            (root / CJK_INDEXES[1]).write_bytes(seeded_usage)
+            seeded_inventory_doc = json.loads(original_inventory)
+            seeded_inventory_doc["locales"] = collected["locales"]
+            seeded_inventory_doc["outputs"][CJK_INDEXES[1]] = {
+                "byte_count": len(seeded_usage),
+                "sha256": hashlib.sha256(seeded_usage).hexdigest(),
+            }
+            original_inventory = canonical(seeded_inventory_doc)
+            (root / inventory_path).write_bytes(original_inventory)
+            seeded_manifest_doc = json.loads(original_manifest)
+            seeded_manifest_doc["sources"]["inventory"]["sha256"] = hashlib.sha256(
+                original_inventory
+            ).hexdigest()
+            original_manifest = canonical(seeded_manifest_doc)
+            (root / manifest_path).write_bytes(original_manifest)
+
             mapping = json.loads(
                 (root / "texts/locales/mapping/fe8u_target_map.json").read_bytes()
             )
@@ -2245,12 +2407,35 @@ def _cjk_resource(probe):
                 selected_source = root / relative
                 saved = selected_source.read_bytes()
                 selected_source.unlink()
-                reject(lambda: package.check_generated_files(root), ValueError)
+                reject(
+                    lambda: package.check_generated_files(
+                        root, compile_context_path=ctx_path, observations_dir=obs_dir
+                    ),
+                    ValueError,
+                )
+                if relative == "assets/portrait_registry.json":
+                    # Also perturb only the file hash (keeping valid JSON entries) so
+                    # control_streams.py's root-scoped pinned-SHA256 check is isolated
+                    # from load_valid_portrait_ids(root)'s presence/schema check.
+                    selected_source.write_bytes(saved + b"\n")
+                    reject(
+                        lambda: package.check_generated_files(
+                            root, compile_context_path=ctx_path, observations_dir=obs_dir
+                        ),
+                        ValueError,
+                    )
                 selected_source.write_bytes(saved)
             for packed in (not initially_packed, initially_packed):
-                outputs = accepted(package.write_resource_index, root, "runtime-usage", packed=packed)
+                outputs = accepted(
+                    package.write_resource_index,
+                    root,
+                    "runtime-usage",
+                    packed=packed,
+                    compile_context_path=ctx_path,
+                    observations_dir=obs_dir,
+                )
                 stored = (root / CJK_INDEXES[1]).read_bytes()
-                decoded(stored, stocks[1])
+                decoded(stored, expected_usage)
                 verify((json.loads(stored).get("kind") == "cjk-resource-index") == packed,
                        "runtime-usage maintainer changed the requested format")
                 expected_inventory = json.loads(original_inventory)

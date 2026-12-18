@@ -54,13 +54,11 @@
         ["SCN-CH02-SHOP", "event", [1, 9], 26],
         ["SCN-CH02-CIVIC", "event", [13, 5], 23],
         ["CH02-R1", "reinforcement", [11, 9], 26],
-        ["CH02-R2", "reinforcement", [5, 9], 30]
+        ["CH02-R2", "reinforcement", [5, 9], 23]
       ],
       "retainedWarnings": [
         "CH02 deployment (7,8), (8,8), (9,8), (8,9), (9,9) are wall terrain",
-        "CH02 deployment (7,10) is unreachable from (7,4) in the accepted terrain",
-        "CH02 X4 (6,4), Roderich (7,1), shop (1,9), and R1 (11,9) are wall terrain",
-        "CH02 R2 (5,9) is door terrain"
+        "CH02 X4 (6,4), Roderich (7,1), shop (1,9), and R1 (11,9) are wall terrain"
       ]
     }
   }

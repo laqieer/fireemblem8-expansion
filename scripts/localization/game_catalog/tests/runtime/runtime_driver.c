@@ -11,6 +11,7 @@ char *GetStringFromIndex(int index);
 char *GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity);
 char *GetStringFromIndexInBuffer(int index, char *buffer);
 char *StringInsertSpecialPrefixByCtrl(void);
+char *StringInsertSpecialPrefixIfNeeded(void);
 char *StrInsertTact(void);
 char *InsertPrefix(char *str, const char *prefix, bool capital);
 extern struct MsgBuffer sMsgString;
@@ -835,6 +836,50 @@ static void TestTransformationPreservesControlOperandZeros(void)
     CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_OK);
 }
 
+static void TestSpecialPrefixIfNeededBypass(void)
+{
+    const char *active;
+    const char *result;
+
+    ResetHarness(EXPANSION_LOCALE_JA);
+
+    /* Exact 0x400 transform-output boundary (1023 'E' + NUL): delegates and fits. */
+    active = GetStringFromIndex(28);
+    result = StringInsertSpecialPrefixIfNeeded();
+    CHECK(result != active);
+    CHECK(strlen(result) == 1023u);
+    CHECK(result[0] == 'E' && result[1022] == 'E' && result[1023] == '\0');
+    CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_OK);
+
+    /* Beyond 0x400 substitution-free (1024 'L' + NUL): bypasses ByCtrl and returns active cache. */
+    active = GetStringFromIndex(29);
+    result = StringInsertSpecialPrefixIfNeeded();
+    CHECK(result == active);
+    CHECK(strlen(result) == 1024u);
+    CHECK(result[0] == 'L' && result[1023] == 'L' && result[1024] == '\0');
+    CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_OK);
+
+    /* Negative control: direct ByCtrl on message 29 overflows with <!LOC_OVF!>. */
+    result = StringInsertSpecialPrefixByCtrl();
+    CHECK(result != active);
+    CHECK(strcmp(result, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW) == 0);
+    CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_DECODE_OVERFLOW);
+
+    /* Beyond 0x400 with [Tact]: delegates to ByCtrl and overflows cleanly. */
+    active = GetStringFromIndex(30);
+    result = StringInsertSpecialPrefixIfNeeded();
+    CHECK(result != active);
+    CHECK(strcmp(result, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW) == 0);
+    CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_DECODE_OVERFLOW);
+
+    /* Within 0x400 with [Tact]: delegates and expands tactician name. */
+    active = GetStringFromIndex(31);
+    result = StringInsertSpecialPrefixIfNeeded();
+    CHECK(result != active);
+    CHECK(strcmp(result, "\xE7\x8C\xAB\xE8\xBB\x8D\xE5\xB8\xAB" "Z") == 0);
+    CHECK(LocalizedGameText_GetLastStatus() == LOCALIZED_GAME_TEXT_STATUS_OK);
+}
+
 int main(void)
 {
     TestFixedWidthDisplayAlias();
@@ -869,6 +914,7 @@ int main(void)
     TestControlOperandZerosAndFallback();
     TestMalformedFramedStreamsFailVisibly();
     TestTransformationPreservesControlOperandZeros();
+    TestSpecialPrefixIfNeededBypass();
 
     if (failures == 0)
     {

@@ -21,6 +21,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -28,6 +29,15 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.localization.game_catalog.build import (
+    DEFAULT_AUTHORED_PATHS,
+    DEFAULT_JA_INDEXED_PATH,
+    DEFAULT_JA_RAW_PATH,
+    DEFAULT_MAPPING_PATH,
+    DEFAULT_ZH_INDEXED_PATH,
+    DEFAULT_ZH_RAW_PATH,
+    compose_game_catalog,
+)
 from scripts.localization.game_catalog.english_source import (
     encode_english_source_text,
     load_english_definitions,
@@ -583,22 +593,15 @@ def _extract_ui_entries(ui_path: Path, locale: str) -> list[bytes]:
     return entries
 
 
-def _measure_native_english_textprocess(
-    entries: Sequence[bytes],
-    *,
-    repo_root: Path = REPO_ROOT,
+_LINKED_CATALOG_BASELINE_CACHE: dict[tuple[str, tuple[tuple[str, int, int], ...]], dict[str, Any]] = {}
+
+
+def _measure_native_english_u16(
+    u16_messages: Sequence[Sequence[int]],
 ) -> dict[str, int]:
-    """Measure legacy English gMsgTable/gMsgHuffmanTable/CompressedText_* using native textprocess.py (4926311678)."""
-    defs_path = repo_root / "examples/restoration-of-grado/text/textdefs.txt"
-    control_chars = native_textprocess.load_control_chars(str(defs_path))
-    u16_messages: list[list[int]] = []
+    """Build one native textprocess.py Huffman tree over u16 messages and measure exact storage."""
     all_u16: list[int] = []
-    for raw in entries:
-        # Manuscript prose is raw UTF-8 + NUL; neutralize literal '['/']' so it is encoded
-        # as literal text rather than parsed as unknown control tags, and append [X].
-        body = raw[:-1].decode("utf-8").replace("[", "(").replace("]", ")") + "[X]"
-        arr = native_textprocess.text_to_utf8_u16_array(body, control_chars, "utf8")
-        u16_messages.append(arr)
+    for arr in u16_messages:
         all_u16.extend(arr)
     freq_table = native_textprocess.GenerateFreqTable(all_u16)
     native_huffman.all_nodes.clear()
@@ -618,6 +621,172 @@ def _measure_native_english_textprocess(
         "root_bytes": LEGACY_MSG_ROOT_BYTES,
         "pointer_table_bytes": len(u16_messages) * LEGACY_MSG_POINTER_BYTES,
     }
+
+
+def _measure_native_english_textprocess(
+    entries: Sequence[bytes],
+    *,
+    repo_root: Path = REPO_ROOT,
+    existing_u16_messages: Sequence[Sequence[int]] | None = None,
+    existing_native_metrics: Mapping[str, int] | None = None,
+) -> dict[str, int]:
+    """Measure legacy English gMsgTable/gMsgHuffmanTable/CompressedText_* using native textprocess.py (4926311678, 4964704930)."""
+    defs_path = repo_root / "examples/restoration-of-grado/text/textdefs.txt"
+    control_chars = native_textprocess.load_control_chars(str(defs_path))
+    u16_messages: list[list[int]] = []
+    for raw in entries:
+        # Manuscript prose is raw UTF-8 + NUL; neutralize literal '['/']' so it is encoded
+        # as literal text rather than parsed as unknown control tags, and append [X].
+        body = raw[:-1].decode("utf-8").replace("[", "(").replace("]", ")") + "[X]"
+        arr = native_textprocess.text_to_utf8_u16_array(body, control_chars, "native")
+        u16_messages.append(arr)
+    rep = _measure_native_english_u16(u16_messages)
+    if existing_u16_messages is not None:
+        existing_m = (
+            dict(existing_native_metrics)
+            if existing_native_metrics is not None
+            else _measure_native_english_u16(existing_u16_messages)
+        )
+        combined_m = _measure_native_english_u16(list(existing_u16_messages) + u16_messages)
+        exist_total = existing_m["compressed_bytes"] + existing_m["huffman_table_bytes"]
+        comb_total = combined_m["compressed_bytes"] + combined_m["huffman_table_bytes"]
+        rep["existing_compressed_bytes"] = existing_m["compressed_bytes"]
+        rep["existing_huffman_table_bytes"] = existing_m["huffman_table_bytes"]
+        rep["combined_compressed_bytes"] = combined_m["compressed_bytes"]
+        rep["combined_huffman_table_bytes"] = combined_m["huffman_table_bytes"]
+        rep["combined_delta_compressed_bytes"] = (
+            combined_m["compressed_bytes"] - existing_m["compressed_bytes"]
+        )
+        rep["combined_delta_huffman_table_bytes"] = (
+            combined_m["huffman_table_bytes"] - existing_m["huffman_table_bytes"]
+        )
+        rep["combined_delta_bytes"] = max(0, comb_total - exist_total)
+    return rep
+
+
+def _measure_combined_catalog_delta(
+    entries: Sequence[bytes],
+    existing_entries: Sequence[bytes],
+    *,
+    existing_compressed_bytes: int | None = None,
+    existing_huffman_table_bytes: int | None = None,
+) -> dict[str, int]:
+    """Recompress the combined inherited/Grado/manuscript catalog in one Huffman tree and compute its delta (4964704930)."""
+    standalone = build_catalog(tuple(entries), suffix_share=True, bit_framed=True)
+    standalone_comp = len(standalone.compressed_blob)
+    standalone_tree = len(standalone.nodes) * 4
+
+    if existing_compressed_bytes is None or existing_huffman_table_bytes is None:
+        existing_huff = build_catalog(tuple(existing_entries), suffix_share=True, bit_framed=True)
+        exist_comp = len(existing_huff.compressed_blob)
+        exist_tree = len(existing_huff.nodes) * 4
+    else:
+        exist_comp = int(existing_compressed_bytes)
+        exist_tree = int(existing_huffman_table_bytes)
+
+    combined = build_catalog(
+        tuple(existing_entries) + tuple(entries),
+        suffix_share=True,
+        bit_framed=True,
+    )
+    comb_comp = len(combined.compressed_blob)
+    comb_tree = len(combined.nodes) * 4
+    return {
+        "compressed_bytes": standalone_comp,
+        "huffman_table_bytes": standalone_tree,
+        "existing_compressed_bytes": exist_comp,
+        "existing_huffman_table_bytes": exist_tree,
+        "combined_compressed_bytes": comb_comp,
+        "combined_huffman_table_bytes": comb_tree,
+        "combined_delta_compressed_bytes": comb_comp - exist_comp,
+        "combined_delta_huffman_table_bytes": comb_tree - exist_tree,
+        "combined_delta_bytes": max(0, (comb_comp + comb_tree) - (exist_comp + exist_tree)),
+    }
+
+
+def _load_existing_linked_catalog_baseline(repo_root: Path) -> dict[str, Any]:
+    """Load the exact inherited + Grado message corpus already linked into the M0B ROM (4964704930)."""
+    repo_root = repo_root.resolve()
+    tdir = repo_root / "examples/restoration-of-grado/text"
+    watched_paths = (
+        repo_root / "texts/texts.txt",
+        tdir / "release_texts.txt",
+        tdir / "textdefs.txt",
+        tdir / "release_mapping.json",
+        tdir / "release_authored_ja.json",
+        tdir / "release_authored_zh_hans.json",
+        repo_root / DEFAULT_MAPPING_PATH,
+        repo_root / DEFAULT_JA_INDEXED_PATH,
+        repo_root / DEFAULT_JA_RAW_PATH,
+        repo_root / DEFAULT_ZH_INDEXED_PATH,
+        repo_root / DEFAULT_ZH_RAW_PATH,
+        repo_root / DEFAULT_AUTHORED_PATHS["ja"],
+        repo_root / DEFAULT_AUTHORED_PATHS["zh-Hans"],
+    )
+    fingerprint_items: list[tuple[str, int, int]] = []
+    for p in watched_paths:
+        if not p.is_file():
+            raise M0bQualificationError(f"missing linked catalog baseline input: {p}")
+        st = p.stat()
+        fingerprint_items.append((str(p), st.st_size, st.st_mtime_ns))
+    cache_key = (str(repo_root), tuple(fingerprint_items))
+    cached = _LINKED_CATALOG_BASELINE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    control_chars = native_textprocess.load_control_chars(str(tdir / "textdefs.txt"))
+    release_texts = tdir / "release_texts.txt"
+    prev_all_data = list(native_textprocess.all_data)
+    try:
+        native_textprocess.all_data.clear()
+        raw_msgs = native_textprocess.process_file(
+            str(release_texts), control_chars, "utf8", grammar="native"
+        )
+        ordered_msgs = native_textprocess.order_messages(raw_msgs, str(release_texts))
+    finally:
+        native_textprocess.all_data[:] = prev_all_data
+
+    native_en_u16 = tuple(tuple(m.data) for m in ordered_msgs)
+    native_en_metrics = _measure_native_english_u16(native_en_u16)
+
+    with tempfile.TemporaryDirectory(prefix="grado-m0b-baseline-") as td:
+        hdr_path = Path(td) / "msg.h"
+        with hdr_path.open("w", encoding="utf-8") as fh:
+            native_textprocess.write_header(ordered_msgs, fh)
+        composed = compose_game_catalog(
+            english_texts_path=release_texts,
+            english_definitions_path=tdir / "textdefs.txt",
+            mapping_path=tdir / "release_mapping.json",
+            authored_paths={
+                "ja": tdir / "release_authored_ja.json",
+                "zh-Hans": tdir / "release_authored_zh_hans.json",
+            },
+            target_header_path=hdr_path,
+            enabled_locales=("ja", "zh-Hans"),
+            engine_root_path=repo_root,
+        )
+
+    catalogs: dict[str, dict[str, Any]] = {
+        "en": {
+            "entries": tuple(e.encoded_bytes for e in composed.english.entries),
+            "compressed_bytes": len(composed.english.catalog.compressed_blob),
+            "huffman_table_bytes": len(composed.english.catalog.nodes) * 4,
+        }
+    }
+    for lb in composed.locales:
+        catalogs[lb.locale] = {
+            "entries": tuple(e.encoded_bytes for e in lb.entries),
+            "compressed_bytes": len(lb.catalog.compressed_blob),
+            "huffman_table_bytes": len(lb.catalog.nodes) * 4,
+        }
+
+    baseline = {
+        "native_en_u16": native_en_u16,
+        "native_en_metrics": native_en_metrics,
+        "catalogs": catalogs,
+    }
+    _LINKED_CATALOG_BASELINE_CACHE[cache_key] = baseline
+    return baseline
 
 
 def _verify_design_repo_checkout(design_repo: Path, repo_root: Path) -> dict[str, Any]:
@@ -670,8 +839,9 @@ def measure_full_corpus_message_storage(
     *,
     repo_root: Path = REPO_ROOT,
     verify_git_revision: bool = True,
+    baseline: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate accepted Design revision, clean state, all manuscripts, and measure Huffman storage per locale."""
+    """Validate accepted Design revision, clean state, all manuscripts, and measure combined Huffman delta per locale."""
     repo_root = repo_root.resolve()
     design_identity: dict[str, Any] | None = None
     if verify_git_revision:
@@ -707,6 +877,9 @@ def measure_full_corpus_message_storage(
             f"design repository missing required UI manuscript: {REQUIRED_UI_SCRIPT_REL}"
         )
 
+    active_baseline = (
+        baseline if baseline is not None else _load_existing_linked_catalog_baseline(repo_root)
+    )
     measured: dict[str, dict[str, int]] = {}
     for loc in ("en", "ja", "zh-Hans"):
         chap_dir = scripts_root / ("chapters" if loc == "zh-Hans" else f"locales/{loc}/chapters")
@@ -741,10 +914,14 @@ def measure_full_corpus_message_storage(
             )
         entries.extend(ui_entries)
 
-        huff = build_catalog(tuple(entries), suffix_share=True, bit_framed=True)
+        base_cat = active_baseline["catalogs"][loc]
+        cat_delta = _measure_combined_catalog_delta(
+            entries,
+            base_cat["entries"],
+            existing_compressed_bytes=base_cat.get("compressed_bytes"),
+            existing_huffman_table_bytes=base_cat.get("huffman_table_bytes"),
+        )
         raw_bytes = sum(len(e) for e in entries)
-        compressed_bytes = len(huff.compressed_blob)
-        huffman_table_bytes = len(huff.nodes) * 4
         loc_rec: dict[str, int] = {
             "files": len(required_files) + 1,
             "chapters": len(REQUIRED_CHAPTER_SCRIPTS),
@@ -752,16 +929,33 @@ def measure_full_corpus_message_storage(
             "endings": len(REQUIRED_ENDING_SCRIPTS[loc]),
             "entries": len(entries),
             "raw_bytes": raw_bytes,
-            "compressed_bytes": compressed_bytes,
-            "huffman_table_bytes": huffman_table_bytes,
+            "compressed_bytes": cat_delta["compressed_bytes"],
+            "huffman_table_bytes": cat_delta["huffman_table_bytes"],
+            "existing_compressed_bytes": cat_delta["existing_compressed_bytes"],
+            "existing_huffman_table_bytes": cat_delta["existing_huffman_table_bytes"],
+            "combined_compressed_bytes": cat_delta["combined_compressed_bytes"],
+            "combined_huffman_table_bytes": cat_delta["combined_huffman_table_bytes"],
+            "combined_delta_compressed_bytes": cat_delta["combined_delta_compressed_bytes"],
+            "combined_delta_huffman_table_bytes": cat_delta["combined_delta_huffman_table_bytes"],
+            "combined_delta_bytes": cat_delta["combined_delta_bytes"],
             "legacy_pointer_table_bytes": len(entries) * LEGACY_MSG_POINTER_BYTES,
             "catalog_entry_table_bytes": len(entries) * GAME_LOCALIZATION_CATALOG_ENTRY_BYTES,
             "catalog_descriptor_bytes": GAME_LOCALIZATION_LOCALE_CATALOG_BYTES,
         }
         if loc == "en":
-            native_en = _measure_native_english_textprocess(entries, repo_root=repo_root)
+            native_en = _measure_native_english_textprocess(
+                entries,
+                repo_root=repo_root,
+                existing_u16_messages=active_baseline["native_en_u16"],
+                existing_native_metrics=active_baseline.get("native_en_metrics"),
+            )
             loc_rec["native_textprocess_compressed_bytes"] = native_en["compressed_bytes"]
             loc_rec["native_textprocess_huffman_table_bytes"] = native_en["huffman_table_bytes"]
+            loc_rec["native_textprocess_existing_compressed_bytes"] = native_en["existing_compressed_bytes"]
+            loc_rec["native_textprocess_existing_huffman_table_bytes"] = native_en["existing_huffman_table_bytes"]
+            loc_rec["native_textprocess_combined_compressed_bytes"] = native_en["combined_compressed_bytes"]
+            loc_rec["native_textprocess_combined_huffman_table_bytes"] = native_en["combined_huffman_table_bytes"]
+            loc_rec["native_textprocess_combined_delta_bytes"] = native_en["combined_delta_bytes"]
         measured[loc] = loc_rec
     if design_identity is not None:
         measured["_design_source"] = design_identity
@@ -772,26 +966,35 @@ def compute_profile_full_corpus_storage(
     profile: str,
     full_corpus_storage: Mapping[str, Mapping[str, int]],
 ) -> dict[str, Any]:
-    """Compute exact production message/catalog ROM storage split by destination region (4925817362, 4926311678, 4926311730).
+    """Compute exact production message/catalog ROM storage delta split by destination region (4925817362, 4926311678, 4926311730, 4964704930).
 
-    Splits storage into its exact linker destination regions:
-      - Lower floating ROM (<= 0x08C00000): legacy English gMsgTable/gMsgHuffmanTable/CompressedText_*
-        measured by the native textprocess.py producer (no suffix sharing).
+    Uses combined-corpus Huffman recompression deltas (inherited + Grado + full
+    manuscripts compressed under one shared Huffman tree, minus the already-linked
+    inherited + Grado text storage) so symbol-distribution shifts that enlarge
+    retained messages are fully charged against remaining ROM headroom:
+      - Lower floating ROM (<= 0x08C00000): native textprocess.py English delta + pointers.
       - Upper 32 MiB locale bank (0x09000000..0x0A000000, localized profiles only):
-        gGameLocalizationEnglishCatalog + enabled gGameLocalizationCatalog<Loc> + gGameLocalizationCatalogs.
+        gGameLocalizationEnglishCatalog + enabled gGameLocalizationCatalog<Loc> deltas + entry tables.
     """
     raw_enabled = EXPECTED_RELEASE_PROFILES[profile]["enabled_locales"]
     enabled = raw_enabled.split(",") if isinstance(raw_enabled, str) else list(raw_enabled)
     en_data = full_corpus_storage["en"]
-    native_en_comp = en_data.get("native_textprocess_compressed_bytes", en_data["compressed_bytes"])
-    native_en_tree = en_data.get("native_textprocess_huffman_table_bytes", en_data["huffman_table_bytes"])
+    if "native_textprocess_combined_delta_bytes" not in en_data:
+        raise M0bQualificationError(
+            "full_corpus_storage['en'] missing required combined-corpus native_textprocess_combined_delta_bytes"
+        )
+    for loc in enabled:
+        if "combined_delta_bytes" not in full_corpus_storage[loc]:
+            raise M0bQualificationError(
+                f"full_corpus_storage[{loc!r}] missing required combined-corpus combined_delta_bytes"
+            )
+    native_en_delta = int(en_data["native_textprocess_combined_delta_bytes"])
     translated = [loc for loc in enabled if loc != "en"]
 
     if not translated:
         en_slots = en_data["entries"]
         english_legacy = (
-            native_en_comp
-            + native_en_tree
+            native_en_delta
             + LEGACY_MSG_ROOT_BYTES
             + en_slots * LEGACY_MSG_POINTER_BYTES
         )
@@ -809,16 +1012,14 @@ def compute_profile_full_corpus_storage(
 
     shared_slots = max(full_corpus_storage[loc]["entries"] for loc in enabled)
     english_legacy = (
-        native_en_comp
-        + native_en_tree
+        native_en_delta
         + LEGACY_MSG_ROOT_BYTES
         + shared_slots * LEGACY_MSG_POINTER_BYTES
     )
     english_catalog = (
         GAME_LOCALIZATION_LOCALE_CATALOG_BYTES
         + shared_slots * GAME_LOCALIZATION_CATALOG_ENTRY_BYTES
-        + en_data["huffman_table_bytes"]
-        + en_data["compressed_bytes"]
+        + int(en_data["combined_delta_bytes"])
     )
     translated_catalog = 0
     for loc in translated:
@@ -826,8 +1027,7 @@ def compute_profile_full_corpus_storage(
         translated_catalog += (
             GAME_LOCALIZATION_LOCALE_CATALOG_BYTES
             + shared_slots * GAME_LOCALIZATION_CATALOG_ENTRY_BYTES
-            + ldata["huffman_table_bytes"]
-            + ldata["compressed_bytes"]
+            + int(ldata["combined_delta_bytes"])
         )
     upper_bank_bytes = (
         english_catalog
@@ -1639,6 +1839,71 @@ def _read_elf_symbols(
     return syms
 
 
+def verify_elf_rom_binding(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    objcopy: str | None = None,
+    rom_bytes: bytes | None = None,
+    label: str = "",
+    work_dir: Path | None = None,
+) -> bytes:
+    """Bytewise bind a built .gba ROM to its paired .elf via objcopy across all PT_LOAD segments."""
+    import tempfile
+
+    objcopy_bin = objcopy or shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    if not shutil.which(objcopy_bin) and not Path(objcopy_bin).is_file():
+        raise M0bQualificationError(f"arm-none-eabi-objcopy is required for ELF-to-ROM binding: {objcopy_bin}")
+
+    prefix = f"{label}: " if label else ""
+    actual_rom = rom_bytes if rom_bytes is not None else rom_path.read_bytes()
+    rom_size = len(actual_rom)
+    tmp_parent = work_dir if work_dir is not None else rom_path.parent
+    tmp_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grado-elfbind-", dir=tmp_parent) as td:
+        elf_bin_path = Path(td) / "from_elf.bin"
+        cp = subprocess.run(
+            [
+                objcopy_bin,
+                "--strip-debug",
+                "-O",
+                "binary",
+                "--gap-fill=0xff",
+                str(elf_path),
+                str(elf_bin_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp.returncode != 0:
+            raise M0bQualificationError(
+                f"{prefix}objcopy failed on {elf_path}: {cp.stderr}"
+            )
+        elf_bin = elf_bin_path.read_bytes()
+        if len(elf_bin) > rom_size:
+            raise M0bQualificationError(
+                f"{prefix}ELF binary image ({len(elf_bin)} B) exceeds ROM size ({rom_size} B)"
+            )
+        # modern_rom_header.py finalize stamps the GBA title/code/checksum
+        # at 0xA0..0xBD after objcopy; verify_rom_header checks that exact
+        # slice against the profile identity. Every other byte of the ROM
+        # image must match the ELF binary verbatim.
+        if (
+            actual_rom[:0xA0] != elf_bin[:0xA0]
+            or actual_rom[0xBE : len(elf_bin)] != elf_bin[0xBE:]
+        ):
+            raise M0bQualificationError(
+                f"{prefix}ROM bytes do not match ELF {elf_path} (stale or mismatched ROM/ELF pair)"
+            )
+        tail = actual_rom[len(elf_bin) :]
+        if tail and set(tail) - {0xFF, 0x00}:
+            raise M0bQualificationError(
+                f"{prefix}ROM padding past ELF end contains unexpected non-pad bytes"
+            )
+    return actual_rom
+
+
 def check_built_roms(
     build_root: Path,
     *,
@@ -1649,8 +1914,6 @@ def check_built_roms(
     render_probe_passed: bool = False,
 ) -> dict[str, Any]:
     """Verify ROM/ELF identity, metadata, save epoch, Grado text, budgets, and 4-profile parity."""
-    import tempfile
-
     readelf = shutil.which("arm-none-eabi-readelf") or "arm-none-eabi-readelf"
     nm = shutil.which("arm-none-eabi-nm") or "arm-none-eabi-nm"
     objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
@@ -1706,47 +1969,14 @@ def check_built_roms(
         rom_size = len(rom_bytes)
 
         # 2. Cryptographically/bytewise bind the .gba ROM to the exact inspected .elf via objcopy.
-        with tempfile.TemporaryDirectory(prefix=f"grado-m0b-elfbind-{prof}-") as td:
-            elf_bin_path = Path(td) / "from_elf.bin"
-            cp = subprocess.run(
-                [
-                    objcopy,
-                    "--strip-debug",
-                    "-O",
-                    "binary",
-                    "--gap-fill=0xff",
-                    str(elf_path),
-                    str(elf_bin_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if cp.returncode != 0:
-                raise M0bQualificationError(
-                    f"profile {prof}: objcopy failed on {elf_path}: {cp.stderr}"
-                )
-            elf_bin = elf_bin_path.read_bytes()
-            if len(elf_bin) > rom_size:
-                raise M0bQualificationError(
-                    f"profile {prof}: ELF binary image ({len(elf_bin)} B) exceeds ROM size ({rom_size} B)"
-                )
-            # modern_rom_header.py finalize stamps the GBA title/code/checksum
-            # at 0xA0..0xBD after objcopy; verify_rom_header above already checked
-            # that exact slice against the profile identity. Every other byte of
-            # the ROM image must match the ELF binary verbatim.
-            if (
-                rom_bytes[:0xA0] != elf_bin[:0xA0]
-                or rom_bytes[0xBE : len(elf_bin)] != elf_bin[0xBE:]
-            ):
-                raise M0bQualificationError(
-                    f"profile {prof}: ROM bytes do not match ELF {elf_path} (stale or mismatched ROM/ELF pair)"
-                )
-            tail = rom_bytes[len(elf_bin) :]
-            if tail and set(tail) - {0xFF, 0x00}:
-                raise M0bQualificationError(
-                    f"profile {prof}: ROM padding past ELF end contains unexpected non-pad bytes"
-                )
+        verify_elf_rom_binding(
+            rom_path,
+            elf_path,
+            objcopy=objcopy,
+            rom_bytes=rom_bytes,
+            label=f"profile {prof}",
+            work_dir=repo_root / "build",
+        )
 
         sections = _read_elf_sections(elf_path, readelf)
         syms = _read_elf_symbols(elf_path, nm)
