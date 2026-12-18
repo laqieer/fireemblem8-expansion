@@ -91,6 +91,21 @@ enum GradoCharacterId
     GRADO_CHAR_CH07_HARDLINE_WYVERN = 0x95,
     GRADO_CHAR_CH08_SALT_REBEL = 0x96,
     GRADO_CHAR_CH08_CONVOY_WAGON = 0x97,
+
+    /* M4 (CH09..CH12) bosses, antagonists, returning allies, & NPCs (Elna=CHARACTER_MOULDER declared above) */
+    GRADO_CHAR_BOSS_CH09_AGITATOR = CHARACTER_VALTER,
+    GRADO_CHAR_WEISS = CHARACTER_CAELLACH,
+    GRADO_CHAR_BOSS_NEWLYON = CHARACTER_RIEV,
+    GRADO_CHAR_ARTUR = CHARACTER_ARTUR,
+    GRADO_CHAR_SALEH = CHARACTER_SALEH,
+    GRADO_CHAR_EWAN = CHARACTER_EWAN,
+    GRADO_CHAR_CH09_DOCTOR = 0x98,
+    GRADO_CHAR_CH09_RIOTER = 0x99,
+    GRADO_CHAR_CH10_WITNESS = 0x9A,
+    GRADO_CHAR_CH10_ASSASSIN = 0x9B,
+    GRADO_CHAR_CH11_GRAIN_WAGON = 0x9C,
+    GRADO_CHAR_CH11_RAIDER = 0x9D,
+    GRADO_CHAR_CH12_SUMMON_SHADE = 0x9E,
 };
 
 /* Logical Grado chapter indices aligned 1:1 with grado_campaign_state.def.
@@ -103,6 +118,34 @@ enum GradoChapterId
     GRADO_CHAPTER_CH06  = 7,
     GRADO_CHAPTER_CH07  = 8,
     GRADO_CHAPTER_CH08  = 9,
+    GRADO_CHAPTER_CH09  = 10,
+    GRADO_CHAPTER_CH10  = 11,
+    GRADO_CHAPTER_CH11  = 12,
+    GRADO_CHAPTER_CH12  = 13,
+};
+
+enum GradoMedNetLevel
+{
+    GRADO_MEDNET_UNSET  = 0,
+    GRADO_MEDNET_STRONG = 1,
+    GRADO_MEDNET_BASE   = 2,
+    GRADO_MEDNET_WEAK   = 3,
+};
+
+enum GradoTruthChoice
+{
+    GRADO_TRUTH_UNSET   = 0,
+    GRADO_TRUTH_FULL    = 1,
+    GRADO_TRUTH_LIMITED = 2,
+    GRADO_TRUTH_SEALED  = 3,
+};
+
+enum GradoRationChoice
+{
+    GRADO_RATION_UNSET    = 0,
+    GRADO_RATION_CAPITAL  = 1,
+    GRADO_RATION_FRONTIER = 2,
+    GRADO_RATION_EVEN     = 3,
 };
 
 enum GradoRenaisChoice
@@ -139,6 +182,10 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh05xEvents;
 extern CONST_DATA struct ChapterEventGroup gGradoCh06Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh07Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh08Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh09Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh10Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh11Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh12Events;
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[];
@@ -155,6 +202,12 @@ extern CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[];
 extern CONST_DATA EventScr EventScr_GradoCh07_BaldricWithdraw[];
 extern CONST_DATA EventScr EventScr_GradoCh08_OpenChest[];
 extern CONST_DATA EventScr EventScr_GradoCh08_KrahlWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh10_ChestRing[];
+extern CONST_DATA EventScr EventScr_GradoCh10_ChestGold[];
+extern CONST_DATA EventScr EventScr_GradoCh10_WeissWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh12_ChestWhip[];
+extern CONST_DATA EventScr EventScr_GradoCh12_ChestSeal[];
+extern CONST_DATA EventScr EventScr_GradoCh12_ChestGold[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 int Grado_IsEasyMode(void);
@@ -163,6 +216,7 @@ struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def);
 int Grado_LoadEnemyUnits(const struct UnitDefinition * defs);
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
 void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex);
+void GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex);
 bool Grado_TryDispatchScriptedChest(s8 x, s8 y);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);
@@ -305,5 +359,54 @@ u16 GradoCh08_GetPendingSaltroad(void);
 int GradoCh08_ConfirmPendingSaltroad(int confirmed);
 void GradoCh08_ApplySaltroadChoice(u16 choice);
 void GradoCh08_RecordClear(void);
+
+/* M4 (CH09..CH12) typed C hooks. */
+void GradoCh09_InitOpeningState(void);
+void GradoCh09_RecruitElna(void);
+void GradoCh09_RecruitArtur(void);
+void GradoCh09_VisitVillage(void);
+void GradoCh09_VisitReliefStation(void);
+int GradoCh09_IsShopOpen(void);
+void GradoCh09_RetakeDepot(void);
+void GradoCh09_ResetDepotFlagIfUnretaken(void);
+void GradoCh09_RecordOmenFlag(void);
+u16 GradoCh09_ComputeMedicalNetwork(void);
+void GradoCh09_RecordClear(void);
+
+void GradoCh10_InitOpeningState(void);
+void GradoCh10_OpenChestRing(void);
+void GradoCh10_OpenChestGold(void);
+void GradoCh10_NamePhantom(void);
+void GradoCh10_MarkWeissWithdraw(void);
+void GradoCh10_WithdrawWeiss(void);
+void GradoCh10_SelectPendingTruth(u16 choice);
+int GradoCh10_ConfirmPendingTruth(int confirmed);
+void GradoCh11_SelectPendingRation(u16 choice);
+int GradoCh11_ConfirmPendingRation(int confirmed);
+int GradoCh10_CountAliveWitnesses(void);
+void GradoCh10_ApplyTruthChoice(u16 choice);
+void GradoCh10_RecordClear(void);
+
+void GradoCh11_InitOpeningState(void);
+void GradoCh11_PayPostPrepSubsidy(void);
+int GradoCh11_GetMedNetWagonHp(void);
+int GradoCh11_IsGrainDelivered(void);
+void GradoCh11_CheckGrainDelivered(void);
+int GradoCh11_IsConvoyLost(void);
+void GradoCh11_CheckConvoyLoss(void);
+void GradoCh11_ResetDeliveryAreaIfUndelivered(void);
+void GradoCh11_RelievePeninsula(void);
+void GradoCh11_RelieveSouth(void);
+void GradoCh11_RecordKrahlDead(void);
+void GradoCh11_ApplyRationChoice(u16 choice);
+void GradoCh11_RecordClear(void);
+
+void GradoCh12_InitOpeningState(void);
+void GradoCh12_SummonPhantomWave(int turnNumber);
+void GradoCh12_OpenChestWhip(void);
+void GradoCh12_OpenChestSeal(void);
+void GradoCh12_OpenChestGold(void);
+int GradoCh12_CountActiveCoreAxes(void);
+void GradoCh12_RecordClear(void);
 
 #endif /* GUARD_GRADO_ROSTER_H */

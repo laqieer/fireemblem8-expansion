@@ -130,6 +130,18 @@ CONST_DATA struct BattleTalkExtEnt gBattleTalkList[] = {
     { .pidA = GRADO_CHAR_AMELIA, .pidB = GRADO_CHAR_KRAHL, .chapter = GRADO_CHAPTER_CH08, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH08_BATTLE_KRAHL_AMELIA },
     { .pidA = GRADO_CHAR_KRAHL, .chapter = GRADO_CHAPTER_CH08, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH08_BATTLE_KRAHL_OTHER },
     { .pidB = GRADO_CHAR_KRAHL, .chapter = GRADO_CHAPTER_CH08, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH08_BATTLE_KRAHL_OTHER },
+    /* M4 (CH09..CH12) Boss & recurring antagonist battle quotes. */
+    { .pidA = GRADO_CHAR_AMELIA, .pidB = GRADO_CHAR_BOSS_CH09_AGITATOR, .chapter = GRADO_CHAPTER_CH09, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_AMELIA },
+    { .pidA = GRADO_CHAR_BOSS_CH09_AGITATOR, .chapter = GRADO_CHAPTER_CH09, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_OTHER },
+    { .pidB = GRADO_CHAR_BOSS_CH09_AGITATOR, .chapter = GRADO_CHAPTER_CH09, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_OTHER },
+    { .pidA = GRADO_CHAR_KNOLL, .pidB = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH10, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH10_BATTLE_WEISS_KNOLL },
+    { .pidA = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH10, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH10_BATTLE_WEISS_OTHER },
+    { .pidB = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH10, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH10_BATTLE_WEISS_OTHER },
+    { .pidA = GRADO_CHAR_KRAHL, .chapter = GRADO_CHAPTER_CH11, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH11_BATTLE_KRAHL_FINAL },
+    { .pidB = GRADO_CHAR_KRAHL, .chapter = GRADO_CHAPTER_CH11, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH11_BATTLE_KRAHL_FINAL },
+    { .pidA = GRADO_CHAR_KNOLL, .pidB = GRADO_CHAR_BOSS_NEWLYON, .chapter = GRADO_CHAPTER_CH12, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_KNOLL },
+    { .pidA = GRADO_CHAR_BOSS_NEWLYON, .chapter = GRADO_CHAPTER_CH12, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_OTHER },
+    { .pidB = GRADO_CHAR_BOSS_NEWLYON, .chapter = GRADO_CHAPTER_CH12, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_OTHER },
     {
         .pidA = 0xFFFF,
         .chapter = 0x00,
@@ -403,6 +415,12 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
     { .pid = GRADO_CHAR_BOSS_CH07_DELVIN, .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH07, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH07_BATTLE_DELVIN_DEFEAT },
     { .pid = GRADO_CHAR_BALDRIC,          .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH07, .flag = 0, .msg = 0, .event = EventScr_GradoCh07_BaldricWithdraw },
     { .pid = GRADO_CHAR_KRAHL,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH08, .flag = 0, .msg = 0, .event = EventScr_GradoCh08_KrahlWithdraw },
+    /* M4 ordinary ally, bosses, Weiss non-lethal withdrawal (CH10), Krahl final defeat (CH11). */
+    { .pid = GRADO_CHAR_ELNA,             .route = CHAPTER_MODE_ANY, .chapter = 0xFF, .flag = 0, .msg = GRADO_MSG_SCN_M4_DEATH_ELNA },
+    { .pid = GRADO_CHAR_BOSS_CH09_AGITATOR, .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH09, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_DEFEAT },
+    { .pid = GRADO_CHAR_WEISS,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH10, .flag = 0, .msg = 0, .event = EventScr_GradoCh10_WeissWithdraw },
+    { .pid = GRADO_CHAR_KRAHL,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH11, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH11_KRAHL_DEFEAT },
+    { .pid = GRADO_CHAR_BOSS_NEWLYON,     .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH12, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_DEFEAT },
     {
         .pid = 0xFFFF,
     },

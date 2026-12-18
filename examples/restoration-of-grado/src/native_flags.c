@@ -219,10 +219,10 @@ void StartAvailableTileEvent(s8 x, s8 y)
 
 void StartAvailableChestTileEvent(s8 x, s8 y)
 {
-    if (!IsThereClosedChestAt(x, y))
+    if (Grado_TryDispatchScriptedChest(x, y))
         return;
 
-    if (Grado_TryDispatchScriptedChest(x, y))
+    if (!IsThereClosedChestAt(x, y))
         return;
 
     if (GetBattleMapKind() != BATTLEMAP_KIND_SKIRMISH && gPlaySt.chapterIndex == CHAPTER_L_4)

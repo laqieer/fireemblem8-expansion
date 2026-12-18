@@ -1799,7 +1799,7 @@ static void RunTestRetreatAllFourAxes(void)
             /* Column 0 (tiles 0 & 32) MUST remain blank for BG0 fill! */
             EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
         }
-        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 10) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 14) == FALSE);
     }
 }
 

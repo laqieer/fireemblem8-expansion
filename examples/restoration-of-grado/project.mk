@@ -21,7 +21,8 @@ _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
 	src/cp_perform.c=examples/restoration-of-grado/providers/cp_perform.c \
 	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
 	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
-	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c
+	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c \
+	src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c
 
 _GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \
@@ -115,5 +116,10 @@ FE8_PROJECT_C_SOURCES := \
 	examples/restoration-of-grado/src/ch05x_events.c \
 	examples/restoration-of-grado/src/ch06_events.c \
 	examples/restoration-of-grado/src/ch07_events.c \
-	examples/restoration-of-grado/src/ch08_events.c
+	examples/restoration-of-grado/src/ch08_events.c \
+	examples/restoration-of-grado/src/grado_chest_dispatch.c \
+	examples/restoration-of-grado/src/ch09_events.c \
+	examples/restoration-of-grado/src/ch10_events.c \
+	examples/restoration-of-grado/src/ch11_events.c \
+	examples/restoration-of-grado/src/ch12_events.c
 endif

@@ -1319,6 +1319,318 @@
           "scripts.assets"
         ]
       }
+    },
+    {
+      "id": "GRADO_CH09_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH09.mar",
+        "graphics/map/layout/grado/CH09.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 10,
+        "mainLayerId": 43,
+        "symbol": "Ch9EirikaMap",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 16,
+        "mapHeight": 12,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M4 map CH09 (#332)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH10_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH10.mar",
+        "graphics/map/layout/grado/CH10.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 11,
+        "mainLayerId": 49,
+        "symbol": "Ch10EirikaMap",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 17,
+        "mapHeight": 12,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M4 map CH10 (#332)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH11_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH11.mar",
+        "graphics/map/layout/grado/CH11.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 12,
+        "mainLayerId": 53,
+        "symbol": "Ch12EirikaMap",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 20,
+        "mapHeight": 13,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M4 map CH11 (#332)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH12_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH12.mar",
+        "graphics/map/layout/grado/CH12.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 13,
+        "mainLayerId": 57,
+        "symbol": "Ch13EirikaMap",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 18,
+        "mapHeight": 13,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M4 map CH12 (#332)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_ELNA_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/elna/elna.png",
+        "graphics/portraits/grado/elna/metadata.json",
+        "graphics/portraits/grado/elna/elna.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 63,
+        "symbol": "GradoElna",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for elna (#534 / #332)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_AGITATOR_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/agitator/agitator.png",
+        "graphics/portraits/grado/agitator/metadata.json",
+        "graphics/portraits/grado/agitator/agitator.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 66,
+        "symbol": "GradoAgitator",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for agitator (#534 / #332)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_WEISS_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/weiss/weiss.png",
+        "graphics/portraits/grado/weiss/metadata.json",
+        "graphics/portraits/grado/weiss/weiss.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 67,
+        "symbol": "GradoWeiss",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for weiss (#534 / #332)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_NEWLYON_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/newlyon/newlyon.png",
+        "graphics/portraits/grado/newlyon/metadata.json",
+        "graphics/portraits/grado/newlyon/newlyon.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 72,
+        "symbol": "GradoNewlyon",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for newlyon (#534 / #332)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
     }
   ]
 }

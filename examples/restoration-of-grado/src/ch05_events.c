@@ -357,46 +357,6 @@ void GradoCh05_CheckProximityOmen(void)
     }
 }
 
-/* Gameplay-profile scripted-chest dispatcher overriding the weak default in native_flags.c. */
-bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
-{
-    const EventScr * scripted = NULL;
-    u16 flag = 0;
-
-    if (GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
-        return FALSE;
-
-    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
-    {
-        if (x == 8 && y == 2)       { scripted = EventScr_GradoCh05_OpenLyonBox;     flag = EVFLAG_TMP(24); }
-        else if (x == 13 && y == 1) { scripted = EventScr_GradoCh05_OpenChestElfire; flag = EVFLAG_TMP(25); }
-        else if (x == 13 && y == 10){ scripted = EventScr_GradoCh05_OpenChestGold;   flag = EVFLAG_TMP(26); }
-    }
-    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05X)
-    {
-        if (x == 3 && y == 2)       { scripted = EventScr_GradoCh05x_LetterA;        flag = EVFLAG_TMP(20); }
-        else if (x == 10 && y == 9) { scripted = EventScr_GradoCh05x_OpenChest;      flag = EVFLAG_TMP(23); }
-    }
-    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH08)
-    {
-        if (x == 16 && y == 3)      { scripted = EventScr_GradoCh08_OpenChest;       flag = EVFLAG_TMP(23); }
-    }
-
-    if (scripted == NULL)
-        return FALSE;
-
-    if (!CheckFlag(flag))
-    {
-        int changeId = GetMapChangeIdAt(x, y);
-
-        SetFlag(flag);
-        if (changeId >= 0)
-            CallTileChangeEvent((u16)changeId);
-        CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
-    }
-    return TRUE;
-}
-
 static void GradoCh05_SpawnT4(void) { GradoCh05_SpawnReinforceWave(4); }
 static void GradoCh05_SpawnT5(void) { GradoCh05_SpawnReinforceWave(5); }
 static void GradoCh05_SpawnT6(void) { GradoCh05_SpawnReinforceWave(6); }

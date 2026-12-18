@@ -1829,14 +1829,14 @@ static void RunTestCh08Main(void)
         }
     }
 
-    /* Localized titles cover all 10 chapters (titleId 0..9), and titleId 10 returns FALSE. */
-    for (tid = 0; tid <= 9; tid++)
+    /* Localized titles cover all 14 chapters (titleId 0..13), and titleId 14 returns FALSE. */
+    for (tid = 0; tid <= 13; tid++)
     {
         memset(titleBuf, 0xA5, sizeof(titleBuf));
         EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, (u32)tid) == TRUE);
         EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
     }
-    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 10) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 14) == FALSE);
 }
 
 static void RunTestReviewRegressions(void)
@@ -2324,7 +2324,7 @@ static void RunTestDebugToolsChapterAvailability(void)
     EXPECT(GetROMChapterStruct(CHAPTER_48)->internalName == NULL
         || GetROMChapterStruct(CHAPTER_48)->internalName[0] == '\0');
     EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_48) == 0);
-    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_E_9) == 0);
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_E_14) == 0);
 }
 
 /* PR #543 Review 6403486787:

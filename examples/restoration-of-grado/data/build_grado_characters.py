@@ -442,6 +442,75 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     krahl["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_B", "ITYPE_BOW": "WPN_EXP_D"}
     krahl["attributes"] = ["CA_BOSS"]
 
+    # 6. M4 (CH09..CH12) Elna, Agitator, Weiss, & NewLyon.
+    elna = by_id["CHARACTER_MOULDER"]
+    elna["nameTextId"] = msg_ids["UI-NAME-CHAR-ELNA"]
+    elna["descTextId"] = msg_ids["UI-DESC-CHAR-ELNA"]
+    elna["defaultClass"] = "CLASS_CLERIC"
+    elna["portrait"] = 63
+    elna["affinity"] = "UNIT_AFFIN_LIGHT"
+    elna["baseLevel"] = 6
+    elna["base"] = _personal_base(
+        {"hp": 22, "pow": 6, "skl": 6, "spd": 9, "lck": 8, "def": 4, "res": 10, "con": 5},
+        cls_bases["CLASS_CLERIC"],
+    )
+    elna["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_C"}
+    elna["growth"] = {"hp": 55, "pow": 45, "skl": 45, "spd": 45, "def": 20, "res": 55, "lck": 50}
+    elna["attributes"] = ["CA_FEMALE"]
+    elna.pop("supportData", None)
+
+    agitator = by_id["CHARACTER_VALTER"]
+    agitator["nameTextId"] = msg_ids["UI-NAME-BOSS-CH09-AGITATOR"]
+    agitator["descTextId"] = msg_ids["UI-DESC-BOSS-CH09-AGITATOR"]
+    agitator["defaultClass"] = "CLASS_MERCENARY"
+    agitator["portrait"] = 66
+    agitator["baseLevel"] = 12
+    agitator["base"] = _personal_base(
+        {"hp": 40, "pow": 15, "skl": 14, "spd": 13, "lck": 5, "def": 9, "res": 4, "con": 13},
+        cls_bases["CLASS_MERCENARY"],
+    )
+    agitator["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_B"}
+    agitator["attributes"] = ["CA_BOSS"]
+
+    weiss = by_id["CHARACTER_CAELLACH"]
+    weiss["nameTextId"] = msg_ids["UI-NAME-CHAR-WEISS"]
+    weiss["descTextId"] = msg_ids["UI-DESC-CHAR-WEISS"]
+    weiss["defaultClass"] = "CLASS_DRUID"
+    weiss["portrait"] = 67
+    weiss["baseLevel"] = 5
+    weiss["base"] = _personal_base(
+        {"hp": 36, "pow": 15, "skl": 12, "spd": 11, "lck": 4, "def": 8, "res": 16, "con": 8},
+        cls_bases["CLASS_DRUID"],
+    )
+    weiss["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}
+    weiss["attributes"] = ["CA_BOSS"]
+
+    newlyon = by_id["CHARACTER_RIEV"]
+    newlyon["nameTextId"] = msg_ids["UI-NAME-BOSS-NEWLYON"]
+    newlyon["descTextId"] = msg_ids["UI-DESC-BOSS-NEWLYON"]
+    newlyon["defaultClass"] = "CLASS_NECROMANCER"
+    newlyon["portrait"] = 72
+    newlyon["baseLevel"] = 8
+    newlyon["base"] = _personal_base(
+        {"hp": 46, "pow": 18, "skl": 13, "spd": 11, "lck": 0, "def": 11, "res": 17, "con": 9},
+        cls_bases["CLASS_NECROMANCER"],
+    )
+    newlyon["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
+    newlyon["attributes"] = ["CA_BOSS"]
+
+    # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
+    # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
+    for npc_cid, name_seg in (
+        (0x98, "UI-NAME-NPC-CH09-DOCTOR"),
+        (0x9A, "UI-NAME-NPC-CH10-WITNESS"),
+        (0x9C, "UI-NAME-NPC-CH11-WAGON"),
+    ):
+        npc_row = by_cid[npc_cid]
+        npc_row["nameTextId"] = msg_ids[name_seg]
+        npc_row["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+        npc_row["defaultClass"] = "CLASS_CIVILIAN_M1"
+        npc_row["miniPortrait"] = 5
+
     # CH-08 friendly supply convoy wagon (slot 0x97): replace stock "Enemy" nameTextId=615.
     convoy = by_cid[0x97]
     convoy["nameTextId"] = msg_ids["UI-NAME-NPC-CH08-CONVOY"]
