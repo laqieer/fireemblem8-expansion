@@ -52,6 +52,13 @@ struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
 CONST_DATA struct SupportBonuses gAffinityBonuses[] = {
+    { .affinity = 1, .bonusAttack = 1, .bonusHit = 5, .bonusAvoid = 5, .bonusCrit = 5 },
+    { .affinity = 2, .bonusDefense = 1, .bonusAvoid = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 3, .bonusAttack = 1, .bonusHit = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 4, .bonusDefense = 1, .bonusHit = 5, .bonusAvoid = 5, .bonusDodge = 5 },
+    { .affinity = 5, .bonusHit = 5, .bonusAvoid = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 6, .bonusAttack = 1, .bonusDefense = 1, .bonusHit = 5, .bonusCrit = 5 },
+    { .affinity = 7, .bonusAttack = 1, .bonusDefense = 1, .bonusAvoid = 5, .bonusDodge = 5 },
     { 0 },
 };
 
@@ -2175,17 +2182,17 @@ static void ExpectAllEnemiesAdjustedOnce(int expectedLevelCount)
 
 static void RunTestRound8Regressions(void)
 {
-    /* 1. Regression (4934275410 + M7 #335): authored Grado supports are strictly
-     *    reciprocal across the 26 playable owners (0 stale links on other 230 slots),
-     *    never trigger vanilla Ross-Amelia (0x0CBF), and never perform asymmetric
-     *    out-of-bounds supports[-1] writes overwriting adjacent unit fields! */
+    /* 1. Regression (4934275410): every compiled gCharacterData[] support link is strictly
+     *    reciprocal (no asymmetric vanilla FE8 leftovers that could cause out-of-bounds
+     *    supports[-1] writes overwriting unit->exp in real src/bmreliance.c). */
     {
-        int cid, turn, boundCount = 0;
+        int cid, turn, owners = 0;
         struct Unit * amelia;
         struct Unit * reva;
         struct Unit * duessel;
         struct Unit * odo;
         struct Unit * perrin;
+        struct SupportBonuses bonuses;
 
         for (cid = 1; cid <= 255; cid++)
         {
@@ -2193,20 +2200,27 @@ static void RunTestRound8Regressions(void)
             if (sd != NULL)
             {
                 int k;
-                boundCount++;
+                owners++;
+                EXPECT(sd->supportCount > 0 && sd->supportCount <= UNIT_SUPPORT_MAX_COUNT);
                 for (k = 0; k < sd->supportCount; k++)
                 {
-                    const struct SupportData * psd = GetCharacterData(sd->characters[k])->pSupportData;
-                    int m, reciprocal = 0;
-                    EXPECT(psd != NULL);
-                    for (m = 0; m < psd->supportCount; m++)
-                        if (psd->characters[m] == cid)
-                            reciprocal = 1;
-                    EXPECT(reciprocal == 1);
+                    u8 partner = sd->characters[k];
+                    const struct SupportData * psd = GetCharacterData(partner)->pSupportData;
+                    int j, foundBack = 0;
+                    EXPECT(partner != 0 && partner != (u8)cid && psd != NULL);
+                    for (j = 0; j < psd->supportCount; j++)
+                    {
+                        if (psd->characters[j] == (u8)cid)
+                        {
+                            foundBack = 1;
+                            break;
+                        }
+                    }
+                    EXPECT(foundBack == 1);
                 }
             }
         }
-        EXPECT(boundCount == 26);
+        EXPECT(owners == 26);
 
         ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         GradoCh02_InitOpeningState();
@@ -2228,25 +2242,32 @@ static void RunTestRound8Regressions(void)
         perrin->xPos = 3; perrin->yPos = 9;
         reva->exp = 42;
         amelia->exp = 17;
+        odo->exp = 33;
+        perrin->exp = 29;
 
         InitUnitsupports(amelia);
         InitUnitsupports(reva);
         InitUnitsupports(duessel);
         InitUnitsupports(odo);
         InitUnitsupports(perrin);
-        EXPECT(reva->exp == 42 && amelia->exp == 17);
+        EXPECT(reva->exp == 42 && amelia->exp == 17 && odo->exp == 33 && perrin->exp == 29);
 
         for (turn = 2; turn <= 60; turn++)
         {
             gPlaySt.chapterTurnNumber = (u16)turn;
             ProcessTurnSupportExp();
         }
-        /* Zero out-of-bounds supports[-1] corruption on unit->exp, and non-pair Odo/Perrin stays -1! */
-        EXPECT(reva->exp == 42 && amelia->exp == 17);
+        /* Strict reciprocity guarantees zero out-of-bounds supports[-1] writes into unit->exp. */
+        EXPECT(reva->exp == 42 && amelia->exp == 17 && odo->exp == 33 && perrin->exp == 29);
+        /* Authored reciprocal Grado pairs link cleanly; non-paired Odo-Perrin stays -1. */
+        EXPECT(GetUnitSupporterCount(amelia) == 5);
+        EXPECT(GetUnitSupporterCount(reva) == 3);
         EXPECT(GetUnitSupporterNum(amelia, GRADO_CHAR_REVA) >= 0);
         EXPECT(GetUnitSupporterNum(reva, GRADO_CHAR_AMELIA) >= 0);
         EXPECT(GetUnitSupporterNum(odo, GRADO_CHAR_PERRIN) == -1);
         EXPECT(GetUnitSupporterNum(perrin, GRADO_CHAR_ODO) == -1);
+        EXPECT(GetUnitSupportBonuses(amelia, &bonuses) >= 0);
+        EXPECT(GetUnitSupportBonuses(reva, &bonuses) >= 0);
     }
 
     /* 2. Regression (4934275503): campaign difficulty predicate matches FE8 New Game
@@ -2546,6 +2567,76 @@ static void RunTestRound9Regressions(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * PR #541 Review 6400325988 (4969258790): With Duessel retired on Normal and
+ * Council/Local legitimacy routes (Knoll not yet recruited), Odo brings a
+ * usable anti-armor Heavy Spear (WPN_EXP_D, also stocked at Capital Armory)
+ * so base-stat Odo/Perrin defeat throne Drus before Amelia seizes (14,1).
+ * ------------------------------------------------------------------------- */
+static void RunTestRound10RetiredDuesselDrusDefeat(void)
+{
+    static const int kRoutes[2] = { GRADO_LEGITIMACY_COUNCIL, GRADO_LEGITIMACY_LOCAL };
+    int r;
+
+    for (r = 0; r < 2; r++)
+    {
+        struct Unit * amelia;
+        struct Unit * odo;
+        struct Unit * perrin;
+        struct Unit * drus;
+        int armoryHasHeavySpear = 0;
+        int i;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        GradoCh00_InitOpeningState();
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        GradoCh00_RecordClear();
+
+        ResetChapterOnly(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        GradoCh02_ApplyLegitimacyChoice(kRoutes[r]);
+
+        EXPECT(GradoCh02_IsDuesselActive() == FALSE);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) == NULL);
+
+        /* Amelia recruits Odo and Perrin without Duessel. */
+        GradoCh02_RecruitOdo();
+        GradoCh02_RecruitPerrin();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        odo = GetUnitFromCharId(GRADO_CHAR_ODO);
+        perrin = GetUnitFromCharId(GRADO_CHAR_PERRIN);
+        drus = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+        EXPECT(amelia != NULL && odo != NULL && perrin != NULL && drus != NULL);
+
+        /* Odo carries Iron Lance (slot 0) + Heavy Spear (slot 1), and Armory stocks Heavy Spear. */
+        {
+            const u16 * armory = GradoCh02_GetArmoryItems();
+
+            EXPECT(odo->items[0] == ITEM_LANCE_IRON);
+            EXPECT(TestUnitHasItemId(odo, ITEM_LANCE_HEAVYSPEAR));
+            for (i = 0; armory[i] != ITEM_NONE; i++)
+            {
+                if (armory[i] == ITEM_LANCE_HEAVYSPEAR)
+                    armoryHasHeavySpear = 1;
+            }
+            EXPECT(armoryHasHeavySpear == 1);
+        }
+
+        /* Defeat Drus on Throne (14,1), verify throne clears and Amelia seizes to finish CH-02. */
+        drus->curHP = 0;
+        drus->state |= US_DEAD;
+        ClearUnit(drus);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS) == NULL);
+
+        amelia->xPos = 14;
+        amelia->yPos = 1;
+        EXPECT(CanUnitSeize(amelia) == TRUE);
+        GradoCh02_RecordClear();
+        GradoCh02_RecruitKnollAtEnd();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) != NULL);
+    }
+}
+
 int main(void)
 {
     static const enum GradoTestDifficulty kDiffs[3] = {
@@ -2567,6 +2658,7 @@ int main(void)
     RunTestRound7Regressions();
     RunTestRound8Regressions();
     RunTestRound9Regressions();
+    RunTestRound10RetiredDuesselDrusDefeat();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

@@ -56,7 +56,9 @@ static const struct MapChange sGradoCh05MapChanges[] = {
     { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 3, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    /* Steward village (3,2): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
+    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -66,58 +68,67 @@ static const struct MapChange sGradoCh05xMapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-06 north (5,2) and south (13,10) village pillage 1x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh06MapChanges[] = {
-    { .id = 0, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 1, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 5,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 2, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 3, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
 static const struct MapChange sGradoCh08MapChanges[] = {
     { .id = 0, .xOrigin = 16, .yOrigin = 3,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    /* Village (8,10): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
+    { .id = 1, .xOrigin = 8,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 2, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-09 (16x12) village (2,3) pillage 1x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh09MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 3,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
-
-/* TileConfiguration1 metatile 1 (TERRAIN_CHEST_EMPTY, base tile = 1 << 2 = 0x0004). */
-static const u16 sGradoOpenChestTile[] = { 0x0004 };
 
 static const struct MapChange sGradoCh10MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = -1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
 static const struct MapChange sGradoCh12MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = -1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-13 village (2,2) pillage 1x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh13MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 2, .yOrigin = 1, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-14 village (2,10) pillage 1x2 + visit-closure 1x1 and Ocean Seal chest (15,2). */
 static const struct MapChange sGradoCh14MapChanges[] = {
-    { .id = 0, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
     { .id = 1, .xOrigin = 2,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-15 Physic chest (14,2) open-chest map change. */
 static const struct MapChange sGradoCh15MapChanges[] = {
-    { .id = 0, .xOrigin = 14, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 14, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-16 Southern Fissure aftershock & vault chest map changes (TileConfiguration1):
- *   - IDs 0 & 1: twin fissures flanking the central road at (8..9,5) & (8..9,7) (tileIdx 20 << 2 = 0x0050, TERRAIN_CLIFF)
- *   - ID 2: vault chest at (16,10) (tileIdx 1 << 2 = 0x0004, TERRAIN_CHEST_EMPTY) */
+/* CH-16 Southern Fissure aftershock map changes (TileConfiguration1 tileIdx 20 << 2 = 0x0050, TERRAIN_CLIFF):
+ * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake,
+ * plus vault chest (16,10) open-chest tile change. */
 static const u16 sGradoCh16NorthFissureTiles[] = { 0x0050, 0x0050 };
 static const u16 sGradoCh16SouthFissureTiles[] = { 0x0050, 0x0050 };
 
@@ -156,21 +167,26 @@ static const struct MapChange sGradoCh16MapChanges[] = {
     },
 };
 
+/* CH-17 village (10,2) pillage 1x2 + visit-closure 1x1 and chests (3,2), (16,2), (16,11). */
 static const struct MapChange sGradoCh17MapChanges[] = {
-    { .id = 0, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 2, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 3, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 3, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 4, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-18 village (16,10) pillage 1x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh18MapChanges[] = {
-    { .id = 0, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-18X chest (9,10) open-chest map change. */
 static const struct MapChange sGradoCh18xMapChanges[] = {
-    { .id = 0, .xOrigin = 9,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 9, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 

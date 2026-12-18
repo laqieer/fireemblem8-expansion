@@ -344,6 +344,45 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         self.assertNotIn("ch00_events.c", modern_mk)
         self.assertNotIn("ch02_events.c", modern_mk)
 
+    def test_retired_duessel_ch02_drus_defeat_positive_and_negative_controls(self) -> None:
+        """PR #541 Review 6400325988 (4969258790): retired-Duessel CH-02 base-Strength party
+        defeats throne Drus with Odo's/Armory's Heavy Spear, and fails closed without it."""
+        mod = _load_m1()
+        rep = mod.check_retired_duessel_drus_defeat(ROOT)
+        self.assertEqual(rep["drus_hp"], 34)
+        self.assertEqual(rep["drus_effective_def"], 17)
+        self.assertEqual(rep["drus_throne_heal"], 3)
+        self.assertIn("ITEM_LANCE_HEAVYSPEAR", rep["odo_items"])
+        self.assertTrue(rep["armory_has_heavy_spear"])
+        opts = rep["retired_duessel_defeat_options"]
+        self.assertIn("Odo", opts)
+        self.assertIn("Perrin", opts)
+        self.assertEqual(opts["Odo"]["item"], "ITEM_LANCE_HEAVYSPEAR")
+        self.assertEqual(opts["Odo"]["damage_per_hit"], 18)
+        self.assertEqual(opts["Odo"]["hits_to_defeat"], 2)
+        self.assertEqual(opts["Perrin"]["item"], "ITEM_LANCE_HEAVYSPEAR")
+        self.assertEqual(opts["Perrin"]["damage_per_hit"], 17)
+        self.assertEqual(opts["Perrin"]["hits_to_defeat"], 2)
+
+        # Negative control: stripping Heavy Spear leaves only Iron/Steel weapons, which cannot
+        # overcome Drus's 17 effective defense + 3 HP/turn throne healing at base Strength.
+        with self.assertRaisesRegex(
+            mod.M1VerificationError,
+            "retired-Duessel CH-02 party at base Strength has no guaranteed way to overcome Drus",
+        ):
+            mod.check_retired_duessel_drus_defeat(
+                ROOT,
+                available_items_override=[
+                    "ITEM_SWORD_IRON",
+                    "ITEM_LANCE_IRON",
+                    "ITEM_AXE_IRON",
+                    "ITEM_BOW_IRON",
+                    "ITEM_SWORD_STEEL",
+                    "ITEM_LANCE_STEEL",
+                    "ITEM_AXE_STEEL",
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

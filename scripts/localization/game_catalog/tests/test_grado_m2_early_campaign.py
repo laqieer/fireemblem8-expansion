@@ -200,6 +200,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 "ROUND3-ROSTER-VISIT-ESCAPE",
                 "ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST",
                 "ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS",
+                "ROUND7-SPAWNED-ESCAPE-AI-AUDIT",
             ],
         )
 
