@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[4]
+_MAKE_JOBS = f"-j{max(1, os.cpu_count() or 1)}"
 TEST_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = ROOT / "build/test-game-localization-modern-identity"
 sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
@@ -36,6 +37,7 @@ class ModernGameLocalizationIntegrationTests(unittest.TestCase):
         command = [
             "make",
             "--no-print-directory",
+            _MAKE_JOBS,
             "expansion-modern-game-localization-config-check",
             "MODERN_ROM_SIZE=32M",
             f"MODERN_BUILD_ROOT={build_root}",
@@ -70,6 +72,7 @@ class ModernGameLocalizationIntegrationTests(unittest.TestCase):
             [
                 "make",
                 "--no-print-directory",
+                _MAKE_JOBS,
                 str(source_path),
                 "MODERN_ROM_SIZE=32M",
                 f"MODERN_BUILD_ROOT={build_root}",

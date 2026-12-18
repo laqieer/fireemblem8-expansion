@@ -962,8 +962,12 @@ static int RunMiscWaitEvents(u16 * msgsOut, int maxMsgs)
         if (cmd == EVT_LIST_CMD_FLAG)
         {
             u32 reqFlag = (u32)scr[2];
-            if ((flag == 0 || !CheckFlag(flag))
-                && (reqFlag == 0 || reqFlag == 100 || CheckFlag((int)reqFlag)))
+            int condMet;
+            if (reqFlag == EVFLAG_DEFEAT_ALL)
+                condMet = (CountFaction(FACTION_RED) == 0);
+            else
+                condMet = (reqFlag == 0 || reqFlag == 100 || CheckFlag((int)reqFlag));
+            if ((flag == 0 || !CheckFlag(flag)) && condMet)
             {
                 const EventScr * ev = (const EventScr *)(uintptr_t)scr[1];
                 SetFlag(flag);
@@ -1237,9 +1241,30 @@ static void RunTestCh05xMain(void)
     StartAvailableChestTileEvent(10, 9); /* already opened! */
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
 
-    /* Ending bytecode transitions to MNC2(GRADO_CHAPTER_CH06)! */
+    /* Production DefeatAll trigger (4971875764):
+     *   - Negative control: while any enemy remains alive, RunMiscWaitEvents must NOT fire
+     *     DefeatAll, advance the chapter, or record GRADO_FLAG_CH05X_CLEAR.
+     *   - Positive control: once all Red enemies are defeated, RunMiscWaitEvents fires
+     *     DefeatAll(EventScr_GradoCh05x_Ending), transitions to CH06, and sets CLEAR == 1. */
     sLastNextChapter = -1;
-    ExecuteTestEventScript(gGradoCh05xEvents.endingSceneEvents, msgs, 16);
+    EXPECT(CountFaction(FACTION_RED) > 0);
+    RunMiscWaitEvents(msgs, 16);
+    EXPECT(!CheckFlag(EVFLAG_WIN));
+    EXPECT(sLastNextChapter == -1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+    {
+        int ei;
+        for (ei = FACTION_RED + 1; ei < FACTION_RED + 0x40; ei++)
+        {
+            struct Unit * red = GetUnit(ei);
+            if (red != NULL && red->pCharacterData != NULL)
+                ClearUnit(red);
+        }
+    }
+    EXPECT(CountFaction(FACTION_RED) == 0);
+    RunMiscWaitEvents(msgs, 16);
+    EXPECT(CheckFlag(EVFLAG_WIN));
     EXPECT(sLastNextChapter == GRADO_CHAPTER_CH06);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
@@ -2302,6 +2327,110 @@ static void RunTestDebugToolsChapterAvailability(void)
     EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_49) == 0);
 }
 
+/* PR #543 Review 6403486787:
+ *  - 4942645100 / 4971875820: CH-05 (3,2), CH-06 (5,2)/(13,10), and CH-08 (8,10) villages
+ *    have both 1x2 pillage ruins and 1x1 visit-closure map changes (last-match lookup).
+ *  - 4942645164: CH-06 closing scene guards GRADO_MSG_SCN_CH06_END_01 when Cormag is retired,
+ *    showing retirement-appropriate narration without altering the committed Renais choice. */
+static void RunTestReview6403486787Regressions(void)
+{
+    static const struct {
+        u8 ch;
+        s8 x;
+        s8 y;
+        int expectPillageId;
+        int expectCloseId;
+    } kM3Villages[4] = {
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4 },
+        { GRADO_CHAPTER_CH06, 5,  2,  0, 2 },
+        { GRADO_CHAPTER_CH06, 13, 10, 1, 3 },
+        { GRADO_CHAPTER_CH08, 8,  10, 1, 2 },
+    };
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        const struct MapChange * mc;
+        int foundPillage = 0;
+        int foundClose = 0;
+
+        ResetTestWorld(kM3Villages[i].ch, 0, 1);
+        EXPECT(GetMapChangeIdAt(kM3Villages[i].x, kM3Villages[i].y) == kM3Villages[i].expectCloseId);
+        EXPECT(GetMapChangeIdAt(kM3Villages[i].x, (s8)(kM3Villages[i].y - 1)) == kM3Villages[i].expectPillageId);
+        mc = (const struct MapChange *)GetChapterMapChangesPointer(kM3Villages[i].ch);
+        EXPECT(mc != NULL);
+        while (mc->id >= 0)
+        {
+            if (mc->id == kM3Villages[i].expectPillageId)
+            {
+                const u16 * tiles = (const u16 *)mc->data;
+                EXPECT(mc->xOrigin == kM3Villages[i].x && mc->yOrigin == kM3Villages[i].y - 1);
+                EXPECT(mc->xSize == 1 && mc->ySize == 2);
+                EXPECT(tiles != NULL && tiles[0] == 0x0000 && tiles[1] == 0x0DAC);
+                foundPillage = 1;
+            }
+            else if (mc->id == kM3Villages[i].expectCloseId)
+            {
+                const u16 * tiles = (const u16 *)mc->data;
+                EXPECT(mc->xOrigin == kM3Villages[i].x && mc->yOrigin == kM3Villages[i].y);
+                EXPECT(mc->xSize == 1 && mc->ySize == 1);
+                EXPECT(tiles != NULL && tiles[0] == 0x0080);
+                foundClose = 1;
+            }
+            ++mc;
+        }
+        EXPECT(foundPillage == 1 && foundClose == 1);
+    }
+
+    /* CH-06 closing scene with Cormag retired vs active (4942645164). */
+    {
+        u16 msgs[24];
+        u16 val = 0;
+        int n;
+
+        /* Retired Cormag: skips GRADO_MSG_SCN_CH06_END_01, plays highland narration, preserves Renais choice! */
+        ResetTestWorld(GRADO_CHAPTER_CH06, 0, 1);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH06, 1);
+        GradoCh06_InitOpeningState();
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 2); /* DECLINE */
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_END_01));
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_NARRATION));
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_DECLINE));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val)
+               == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_DECLINE);
+        EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
+
+        /* Active Cormag: still plays GRADO_MSG_SCN_CH06_END_01 and preserves Renais choice! */
+        ResetTestWorld(GRADO_CHAPTER_CH06, 0, 1);
+        GradoCh06_InitOpeningState();
+        {
+            static const struct UnitDefinition kCormag = {
+                .charIndex = GRADO_CHAR_CORMAG,
+                .classIndex = CLASS_WYVERN_RIDER,
+                .allegiance = FACTION_ID_BLUE,
+                .level = 9,
+                .xPosition = 3,
+                .yPosition = 6,
+            };
+            LoadUnit(&kCormag);
+        }
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 0); /* FULL */
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_END_01));
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_NARRATION));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val)
+               == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_FULL);
+        EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
+    }
+}
+
 int main(void)
 {
     RunTestCh05AndGaidenGate();
@@ -2312,6 +2441,7 @@ int main(void)
     RunTestReviewRegressions();
     RunTestM3WorldMapTransitions();
     RunTestDebugToolsChapterAvailability();
+    RunTestReview6403486787Regressions();
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH05-MAIN\",\"TEST-CH05X-LOCKED/UNLOCKED\","

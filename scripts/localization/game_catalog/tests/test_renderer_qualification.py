@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -519,6 +520,24 @@ class RendererQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(GameCatalogError, digest_key):
                     validate_cjk_atlas_report_consistency(copy_root)
             final_path.write_bytes(original_final)
+
+            # Deleting any dependent report (fixed_width_label_metrics, ending_layout_metrics,
+            # or final_mapping_report) must fail loudly (Round-59 findings 4940282899 & 4940282958).
+            for rel_missing in (
+                "texts/locales/mapping/fixed_width_label_metrics.json",
+                "texts/locales/mapping/ending_layout_metrics.json",
+                "texts/locales/mapping/final_mapping_report.json",
+            ):
+                missing_p = copy_root / rel_missing
+                saved = missing_p.read_bytes()
+                missing_p.unlink()
+                try:
+                    with self.assertRaisesRegex(
+                        GameCatalogError, re.escape(Path(rel_missing).name)
+                    ):
+                        validate_cjk_atlas_report_consistency(copy_root)
+                finally:
+                    missing_p.write_bytes(saved)
 
             # Tamper on-disk atlas binary vs manifest.json
             widths_path = copy_root / "graphics/fonts/cjk/ja.system.widths.u8"
@@ -2418,21 +2437,34 @@ class RendererQualificationTests(unittest.TestCase):
             validate_payload_width,
         )
 
-        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x05 AND 3-byte LoadFace 0x10 0x01 0x01!
+        # 1. English TextRenderer.TEXT routes through raw-byte Text_DrawStringASCII:
+        #    non-newline/non-NUL 3-byte controls (0x80 0x03 0x05, 0x10 0x02 0x02) draw all 3 bytes
+        #    (38*6 + 3*6 = 246px > 240px), while 0x10 0x01 0x01 breaks on the first raw 0x01 (234px, 4938239808)!
         ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
         ascii_6[0x1F] = 0
-        en_sys = WidthMetrics(
-            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
-        )
-        for three_byte_tok in (b"\x80\x03\x05", b"\x10\x01\x01"):
-            with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+        for is_native_en in (True, False):
+            en_sys = WidthMetrics(
+                locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=is_native_en
+            )
+            for three_byte_tok in (b"\x80\x03\x05", b"\x10\x02\x02"):
+                with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+                    validate_payload_width(
+                        b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
+                        metrics=en_sys,
+                        max_pixels=240,
+                        source_name=f"en-text-3byte-native={is_native_en}",
+                        renderer=TextRenderer.TEXT,
+                    )
+            self.assertEqual(
                 validate_payload_width(
-                    b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
+                    b"A" * 38 + b"\x10\x01\x01\x00",
                     metrics=en_sys,
                     max_pixels=240,
-                    source_name="native-text-3byte",
+                    source_name=f"en-text-loadface-raw-01-native={is_native_en}",
                     renderer=TextRenderer.TEXT,
-                )
+                ),
+                {"line_count": 1, "max_line_width": 234},
+            )
 
         compiler = shutil.which("arm-none-eabi-gcc")
         if compiler is None:
@@ -2758,8 +2790,8 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
-            # 5. StartCgText(..., -1, 4, msg, ...) is recognized as automatic sizing (<= 224px),
-            #    accepting valid short messages and rejecting genuinely unknown dynamic widths!
+            # 5. StartCgText(..., -1, 4, msg, ...) is recognized as automatic sizing,
+            #    bounded by CgText_AdjustBoxPosition (x=3 -> adj_x=5 -> 40px origin -> 200px)!
             src_b.write_text('#include "global.h"\n', encoding="ascii")
             src_a.write_text(
                 '#include "global.h"\n'
@@ -2771,11 +2803,11 @@ class RendererQualificationTests(unittest.TestCase):
                 ctx, target_count=3, return_renderer_observations=True
             )
             self.assertIn(1, robs_cg["direct_cg"])
-            self.assertEqual(robs_cg["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_cg["direct_cg_widths"].get(1), 200)
             self.assertIn(1, robs_cg["direct_cg_auto_size"])
 
             # 6 (Round-18). StartCgText(..., 20, -1, msg, ...): all_auto_height ignores supplied width (20 -> 160px)
-            #    and uses automatic 224px bound + cg_auto_size height validation!
+            #    and uses automatic position-aware bound (x=3 -> 200px) + cg_auto_size height validation!
             src_a.write_text(
                 '#include "global.h"\n'
                 "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
@@ -2785,7 +2817,7 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_ah = validate_compiled_references(
                 ctx, target_count=3, return_renderer_observations=True
             )
-            self.assertEqual(robs_ah["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_ah["direct_cg_widths"].get(1), 200)
             self.assertIn(1, robs_ah["direct_cg_auto_size"])
 
             # 7 (Round-18). Auto-sized CG enforces 6-slot CgTextSt.texts height capacity (<= 5 lines/page),
@@ -4615,8 +4647,9 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r35["direct_cg_heights"].get(1), 4)
 
             # Verify width_contract enforces fixed CG boxHeight=4 [Yes]/[No] slot bounds:
-            # boxHeight=4 initializes pTexts[0..2]; 6 [NL]s scroll safely, [Yes][2NL][Yes] resets
-            # cleanly, while [NL][Yes][Yes] advances thIndex to 3 > 2 and must fail!
+            # boxHeight=4 displays rows 0..1 (`iy < boxHeight / 2`); 6 [NL]s scroll safely,
+            # [Yes][2NL][Yes] resets cleanly to displayed row 1, while [NL][Yes] advances
+            # thIndex to 2 > 1 (undisplayed slot) and must fail!
             validate_payload_width(
                 b"A\x01B\x01C\x01D\x01E\x01F\x01G\x00",
                 metrics=shared_en_5_8,
@@ -4633,7 +4666,7 @@ class RendererQualificationTests(unittest.TestCase):
                 renderer=TextRenderer.CG,
                 cg_box_height=4,
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 2"):
                 validate_payload_width(
                     b"L1\x01L2\x18\x18\x00",
                     metrics=shared_en_5_8,
@@ -4768,7 +4801,7 @@ class RendererQualificationTests(unittest.TestCase):
                 text_mode=EventTextMode.CG,
                 continuation_count=0,
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 2"):
                 apply_width_contract(
                     repo_root=ROOT,
                     locale="en",
@@ -5305,7 +5338,8 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_r45c = validate_compiled_references(
                 ctx, target_count=16, return_renderer_observations=True
             )
-            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 8)
+            # InitSpriteText allocates 32*8=256px, and native u8 Text.x caps at 255 -> 255 - 248 = 7px (4934111963).
+            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 7)
 
             # PR #531 Round-46 regressions (review 6350303451):
             # (a) Alternative sizing path replacing width with another string fails closed (4928851626):
@@ -5664,26 +5698,28 @@ class RendererQualificationTests(unittest.TestCase):
 
             # PR #531 Round-50 regressions (4932018013, 4932018109):
             # (m) Shared message ID used by BOTH Text_DrawStringASCII (32px) AND Text_DrawString (16px)
-            #     preserves each consumer's (mode, style, allocation) independently: a Japanese glyph
-            #     measuring 18px bytewise and 12px localized PASSES when both fit, and FAILS if either
-            #     allocation is narrowed (ASCII -> 16px or localized -> 8px), for both System and Talk fonts!
+            #     preserves each consumer's (mode, style, allocation) independently: a shared
+            #     payload `A[.]A` measuring 18px bytewise (`A`+`?`+`A`) and 12px localized (`A`+`A`)
+            #     PASSES when both fit, and FAILS if either allocation is narrowed (ASCII -> 16px
+            #     or localized -> 8px), for both System and Talk fonts; meanwhile visible multibyte
+            #     CJK (`日`/`古`) is rejected for any bytewise-ASCII consumer even at 32px (4940283006).
             ja_shared_font_metrics = _synthetic_font_metrics(
                 ascii_system={c: 6 for c in range(0x20, 0x80)},
                 ascii_talk={c: 6 for c in range(0x20, 0x80)},
-                ja_system={ord("古"): 12},
-                ja_talk={ord("古"): 12},
+                ja_system={ord("古"): 12, ord("日"): 12},
+                ja_talk={ord("古"): 12, ord("日"): 12},
             )
             ja_shared_payloads = (
                 b"\x00",
-                "古".encode("utf-8") + b"\x00",
-                "古".encode("utf-8") + b"\x00",
+                b"A\x1fA\x00",
+                b"A\x1fA\x00",
             )
 
-            def _apply_from_robs(robs_cur: dict) -> None:
+            def _apply_from_robs(robs_cur: dict, payloads=ja_shared_payloads) -> None:
                 apply_width_contract(
                     repo_root=ROOT,
                     locale="ja",
-                    target_payloads=ja_shared_payloads,
+                    target_payloads=payloads,
                     registry=registry,
                     fallback_payloads=(b"\x00", b"ok\x00", b"ok\x00"),
                     compiled_models={},
@@ -5742,6 +5778,19 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].style, "talk")
             self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].max_pixels, 32)
             _apply_from_robs(robs_r50_ok)
+            # Round-59 (4940283006): visible multibyte Japanese '日' MUST fail qualification
+            # for a bytewise-ASCII consumer even when ASCII=32px >= 18px!
+            with self.assertRaisesRegex(
+                TextWidthContractError, r"U\+65E5.*Text_DrawStringASCII"
+            ):
+                _apply_from_robs(
+                    robs_r50_ok,
+                    payloads=(
+                        b"\x00",
+                        "日".encode("utf-8") + b"\x00",
+                        b"A\x1fA\x00",
+                    ),
+                )
             # Also exercise full build_game_catalog -> compiled_inputs -> build -> width_contract wiring!
             shared_fix = _write_minimal_fixture(
                 work / "r50_shared_fix",
@@ -5750,7 +5799,7 @@ class RendererQualificationTests(unittest.TestCase):
                     ("MSG_001", "Ok[X]"),
                     ("MSG_002", "Ok[X]"),
                 ],
-                ja_texts=["あ", "古", "古"],
+                ja_texts=["あ", "A[CTRL:001F]A", "A[CTRL:001F]A"],
             )
             r50_build = build_game_catalog(
                 english_texts_path=shared_fix["texts"],
@@ -6337,9 +6386,9 @@ class RendererQualificationTests(unittest.TestCase):
                 cjk_widths={},
                 native_english=False,
             )
-            # Adversarial: "A[Yes][A]" * 6 passes height check (max_h=32px, boxHeight=4, slots 0..2),
-            # but [A] does NOT reset thIndex -> 3rd [Yes] reaches thIndex=3 (>2), 6th reaches pTexts[6]!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+            # Adversarial: "A[Yes][A]" * 6 passes height check (max_h=32px, boxHeight=4, displayed rows 0..1),
+            # but [A] does NOT reset thIndex -> 2nd [Yes] reaches undisplayed thIndex=2 (>1)!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=4"):
                 validate_payload_width(
                     b"A\x18\x03" * 6 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -6348,8 +6397,8 @@ class RendererQualificationTests(unittest.TestCase):
                     renderer=TextRenderer.CG,
                     cg_auto_size=True,
                 )
-            # Adversarial: stricter fixed cg_box_height=2 (slots 0..1) is preserved alongside auto height=4!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=2"):
+            # Adversarial: stricter fixed cg_box_height=2 (displayed row 0..0) is preserved alongside auto height=4!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*1.*0\.\.0.*boxHeight=2"):
                 validate_payload_width(
                     b"A\x18\x03" * 2 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -6359,8 +6408,8 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_auto_size=True,
                     cg_box_height=2,
                 )
-            # Adversarial: stricter auto height=4 (slots 0..2) is enforced even if fixed cg_box_height=6!
-            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+            # Adversarial: stricter auto height=4 (displayed rows 0..1) is enforced even if fixed cg_box_height=6!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=4"):
                 validate_payload_width(
                     b"A\x18\x03" * 3 + b"\x00",
                     metrics=utf8_cg_metrics,
@@ -6370,9 +6419,10 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_auto_size=True,
                     cg_box_height=6,
                 )
-            # Positive control: [2NL] DOES reset thIndex, so "A[Yes][2NL]" * 6 passes!
+            # Positive control: [2NL] DOES reset thIndex, and a 72px prompt sizes the
+            # auto-sized box wide enough (>= 56px minimum choice cursor) so 6 pages pass!
             validate_payload_width(
-                b"A\x18\x02" * 6 + b"\x00",
+                b"AAAAAAAAAAAA\x18\x02" * 6 + b"\x00",
                 metrics=utf8_cg_metrics,
                 max_pixels=224,
                 source_name="cg_auto_yes_2nl_ok",
@@ -6454,6 +6504,6522 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertNotIn(1, robs_r51_mix_bad["direct_system_strlen_ids"])
             with self.assertRaisesRegex(TextWidthContractError, r"9px.*8px"):
                 _apply_dyn(robs_r51_mix_bad, (b"\x00", b"A\x00"), mixed_metrics)
+
+    def test_round53_u8_text_cursor_wrap_elf_renderer_joins_and_helper_decoder_cache_overwrite(
+        self,
+    ) -> None:
+        """PR #531 Review 6356988041 regressions (4934111963, 4934112071, 4934112147)."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            DynamicTileAlloc,
+            RendererConstraint,
+            extract_renderer_observations,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(REGISTRY_PATH)
+
+        tmp_parent = ROOT / "build" / "test-tmp"
+        tmp_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r53-", dir=tmp_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r53_a.c"
+            src_b = work / "r53_b.c"
+            src_c = work / "r53_c.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r53_a.c",
+                source_path=src_a,
+                object_path=work / "r53_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r53_b.c",
+                source_path=src_b,
+                object_path=work / "r53_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_c = _unit_dict(
+                compiler,
+                logical_source="src/r53_c.c",
+                source_path=src_c,
+                object_path=work / "r53_c.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx1.json", [u_a])
+            ctx_ab = _write_context(work / "ctx_ab.json", [u_a, u_b])
+            ctx_ba = _write_context(work / "ctx_ba.json", [u_b, u_a])
+            ctx_abc = _write_context(work / "ctx_abc.json", [u_a, u_b, u_c])
+            ctx_bac = _write_context(work / "ctx_bac.json", [u_b, u_a, u_c])
+
+            def _apply_robs(
+                robs_cur: dict, payloads: Sequence[bytes], fmetrics: dict
+            ) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_cur["direct_system"],
+                    compiled_direct_system_widths=robs_cur["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs_cur["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs_cur["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs_cur["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs_cur["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_cur["direct_single_line_system"],
+                    compiled_direct_talk=robs_cur["direct_talk"],
+                    compiled_direct_talk_single_line=robs_cur["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs_cur["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=(),
+                    compiled_direct_box=robs_cur["direct_box"],
+                    compiled_direct_helpbox=robs_cur["direct_helpbox"],
+                    compiled_direct_cg=robs_cur["direct_cg"],
+                    compiled_direct_cg_widths=robs_cur["direct_cg_widths"],
+                    compiled_direct_subtitle=robs_cur["direct_subtitle"],
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fmetrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            m_5px = _synthetic_font_metrics(
+                ascii_system={c: 5 for c in range(0x20, 0x80)},
+                ascii_talk={c: 5 for c in range(0x20, 0x80)},
+            )
+            m_6px = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x80)},
+                ascii_talk={c: 6 for c in range(0x20, 0x80)},
+            )
+            m_8px = _synthetic_font_metrics(
+                ascii_system={c: 8 for c in range(0x20, 0x80)},
+                ascii_talk={c: 8 for c in range(0x20, 0x80)},
+            )
+
+            # === 1. Finding 4934111963: Native u8 Text.x cursor range (0..255) ===
+            # (1a) Static/explicit cursor paths on InitText(&th, 40) (320px alloc) with cursor=240
+            #      must bound by min(320 - 240, 255 - 240) = 15px, NOT 80px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void DrawCursorWrapPaths(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 40);\n"
+                "    Text_SetCursor(&th, 240);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    Text_InsertDrawString(&th, 240, 0, GetStringFromIndex(2));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 240, 40, GetStringFromIndex(3));\n"
+                "    PutDrawText(&th, tm, 0, 240, 10, GetStringFromIndex(4));\n"
+                "    PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(5), 40);\n"
+                "    {\n"
+                "        const char *s6 = GetStringFromIndex(6);\n"
+                "        Text_InsertDrawString(&th, 240 + GetStringTextCenteredPos(20, s6), 0, s6);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cur = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            for tid in (1, 2, 3, 4):
+                self.assertEqual(robs_cur["direct_system_widths"].get(tid), 15)
+            # PutDrawTextCentered(..., 40): end_x = (320 + len) // 2 <= 255 => len <= 191
+            self.assertEqual(robs_cur["direct_system_widths"].get(5), 191)
+            # 240 + GetStringTextCenteredPos(20, s6): end_x = 240 + (20 + len) // 2 <= 255 => len <= 11
+            self.assertEqual(robs_cur["direct_system_widths"].get(6), 11)
+
+            # Adversarial: four 6px glyphs (24px) at cursor=240 wraps u8 Text.x after 3rd glyph -> FAIL!
+            for tid in (1, 2, 3, 4):
+                payloads_bad = [b"\x00"] * 8
+                payloads_bad[tid] = b"AAAA\x00"
+                with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                    _apply_robs(robs_cur, payloads_bad, m_6px)
+            # Exact wrap boundary: two 8px glyphs (16px) at cursor=240 wraps u8 Text.x to 0 -> FAIL!
+            payloads_16 = [b"\x00", b"AA\x00"] + [b"\x00"] * 6
+            with self.assertRaisesRegex(TextWidthContractError, r"16px.*15px"):
+                _apply_robs(robs_cur, payloads_16, m_8px)
+            # Positive control: three 5px glyphs (15px -> x=255) on 1..4, 190px on 5, 10px on 6 -> PASS!
+            payloads_ok = [
+                b"\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"A" * 38 + b"\x00",
+                b"AA\x00",
+                b"\x00",
+            ]
+            _apply_robs(robs_cur, payloads_ok, m_5px)
+
+            # Out-of-range u8 cursors (>255) fail closed across implicit/explicit/centered paths!
+            for bad_cursor_src in (
+                "void BadSet256(void) { struct Text th; InitText(&th, 40); Text_SetCursor(&th, 256); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void BadIns256(void) { struct Text th; InitText(&th, 40); Text_InsertDrawString(&th, 256, 0, GetStringFromIndex(1)); }\n",
+                "void BadPut256(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, 256, 40, GetStringFromIndex(1)); }\n",
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void BadCen64(void) { struct Text th; InitText(&th, 64); PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(1), 64); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + bad_cursor_src,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
+                    validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+
+            # (1b) Dynamic auto_div8 allocation at high cursor (240):
+            #      InitText(&th, (n + 240 + 7) >> 3) allocates 33 tiles (264px >= 240 + 24),
+            #      yet four 6px glyphs (24px) wrap u8 Text.x and MUST fail in width_contract.py!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoHighCursor(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 240 + 7) >> 3);\n"
+                "    Text_SetCursor(&th, 240);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_hi = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_auto_hi, (b"\x00", b"AAAA\x00"), m_6px)
+            # Positive control: two 6px glyphs (12px <= 15px) PASS!
+            _apply_robs(robs_auto_hi, (b"\x00", b"AA\x00"), m_6px)
+
+            # (1c) Dynamic auto_div8 allocation with prior draw pushing cursor to 240px:
+            #      s1 (240px) + s2 (24px) fits 33 tiles (264px) but wraps u8 Text.x on s2 -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoPriorDrawWrap(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    s = GetStringFromIndex(2);\n"
+                "    n = n + GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    s = GetStringFromIndex(1);\n"
+                "    Text_DrawString(&th, s);\n"
+                "    s = GetStringFromIndex(2);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_prior = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_auto_prior, (b"\x00", b"A" * 40 + b"\x00", b"AAAA\x00"), m_6px)
+            _apply_robs(robs_auto_prior, (b"\x00", b"A" * 40 + b"\x00", b"AA\x00"), m_6px)
+
+            # (1d) Dynamic strlen allocation with high cursor_px=240 (extra_tiles=40 -> 320+px allocated):
+            #      four 6px glyphs (24px) MUST fail against 255 - 240 = 15px, and cursor_px=256 fails!
+            robs_strlen_hi = {
+                "direct_system": {1: ("strlen high cursor",)},
+                "direct_system_widths": {},
+                "direct_system_strlen_ids": (1,),
+                "direct_ascii_constraints": {},
+                "direct_text_constraints": {
+                    1: (
+                        RendererConstraint(
+                            style="system",
+                            max_pixels=None,
+                            max_lines=1,
+                            strlen_sized=True,
+                            bytewise_ascii=False,
+                            dynamic_allocs=(
+                                DynamicTileAlloc(kind="strlen", cursor_px=240, extra_tiles=40),
+                            ),
+                            sources=("strlen high cursor",),
+                        ),
+                    ),
+                },
+                "direct_system_max_lines": {},
+                "direct_single_line_system": {1: ("strlen high cursor",)},
+                "direct_talk": {},
+                "direct_talk_single_line": {},
+                "direct_talk_single_line_widths": {},
+                "direct_box": {},
+                "direct_helpbox": {},
+                "direct_cg": {},
+                "direct_cg_widths": {},
+                "direct_subtitle": {},
+            }
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_strlen_hi, (b"\x00", b"AAAA\x00"), m_6px)
+            _apply_robs(robs_strlen_hi, (b"\x00", b"AA\x00"), m_6px)
+            robs_strlen_256 = dict(robs_strlen_hi)
+            robs_strlen_256["direct_text_constraints"] = {
+                1: (
+                    RendererConstraint(
+                        style="system",
+                        max_pixels=None,
+                        max_lines=1,
+                        strlen_sized=True,
+                        bytewise_ascii=False,
+                        dynamic_allocs=(
+                            DynamicTileAlloc(kind="strlen", cursor_px=256, extra_tiles=40),
+                        ),
+                        sources=("strlen cursor 256",),
+                    ),
+                ),
+            }
+            with self.assertRaisesRegex(TextWidthContractError, r"256px.*0\.\.255"):
+                _apply_robs(robs_strlen_256, (b"\x00", b"A\x00"), m_6px)
+
+            # === 2. Finding 4934112071: ELF strong > weak ownership in renderer observations ===
+            # (2a) Strong gIds={1}, weak gIds={2}, separate caller passing gIds[i] to StartCgText(..., 12, ...):
+            #      BOTH observation orders MUST apply 96px CG requirement to message 1 (never 2)!
+            src_a.write_text('#include "global.h"\nconst u16 gIds[1] = { 1 };\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n__attribute__((weak)) const u16 gIds[1] = { 2 };\n',
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "extern const u16 gIds[1];\n"
+                "void DrawCgFromCaller(int i) {\n"
+                "    StartCgText(0, 0, 12, 4, gIds[i], (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cg-strong1-weak2-caller", order=label):
+                    _, _, robs_cg = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_cg["direct_cg"])
+                    self.assertEqual(robs_cg["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_cg["direct_cg"])
+                    # 120px fits default 240px context, but MUST fail 96px CG width on message 1!
+                    with self.assertRaisesRegex(TextWidthContractError, r"120px.*96px"):
+                        _apply_robs(robs_cg, (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+                    _apply_robs(robs_cg, (b"\x00", b"A" * 16 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+
+            # (2b) Array read INSIDE the weak definition's OWN source file MUST also resolve to strong gIds={1}!
+            src_b.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "__attribute__((weak)) const u16 gIds[1] = { 2 };\n"
+                "void DrawCgInsideWeakTu(int i) {\n"
+                "    StartCgText(0, 0, 12, 4, gIds[i], (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_ab), ("weak-then-strong", ctx_ba)):
+                with self.subTest(case="cg-strong1-weak2-in-weak-tu", order=label):
+                    _, _, robs_wself = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_wself["direct_cg"])
+                    self.assertEqual(robs_wself["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_wself["direct_cg"])
+                    with self.assertRaisesRegex(TextWidthContractError, r"120px.*96px"):
+                        _apply_robs(robs_wself, (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+
+            # (2c) External strong > weak getter (including call inside weak TU) resolves to strong in both orders!
+            src_a.write_text('#include "global.h"\nint PickCgId(void) { return 1; }\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "__attribute__((weak)) int PickCgId(void) { return 2; }\n"
+                "void CallGetterInWeakTu(void) {\n"
+                "    StartCgText(0, 0, 12, 4, PickCgId(), (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "extern int PickCgId(void);\n"
+                "void CallGetterExternal(void) {\n"
+                "    StartCgText(0, 0, 12, 4, PickCgId(), (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cg-getter-strong1-weak2", order=label):
+                    _, _, robs_gsw = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_gsw["direct_cg"])
+                    self.assertEqual(robs_gsw["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_gsw["direct_cg"])
+
+            # Direct extract_renderer_observations also fails closed on ambiguous two-weak array!
+            with self.assertRaisesRegex(CompiledInputError, r"ambiguous.*gIds"):
+                extract_renderer_observations(
+                    [
+                        {
+                            "selected_source": "src/w1.c",
+                            "integer_arrays": {"gIds": [1]},
+                            "global_integer_arrays": {"gIds": [1]},
+                            "global_symbol_bindings": {"gIds": "weak"},
+                            "local_integer_arrays": {},
+                            "retained_fields": [],
+                            "direct_calls": [],
+                            "array_call_refs": [
+                                {
+                                    "caller": "F",
+                                    "function": "StartCgText",
+                                    "arg_index": 4,
+                                    "symbol": "gIds",
+                                    "local_key": None,
+                                    "is_shop": False,
+                                    "offset_delta": 0,
+                                    "viewport_px": 96,
+                                }
+                            ],
+                            "shop_calls": [],
+                            "subtitle_help_targets": [],
+                            "event_messages": [],
+                            "event_slot_c_targets": [],
+                        },
+                        {
+                            "selected_source": "src/w2.c",
+                            "integer_arrays": {"gIds": [2]},
+                            "global_integer_arrays": {"gIds": [2]},
+                            "global_symbol_bindings": {"gIds": "weak"},
+                            "local_integer_arrays": {},
+                            "retained_fields": [],
+                            "direct_calls": [],
+                            "array_call_refs": [],
+                            "shop_calls": [],
+                            "subtitle_help_targets": [],
+                            "event_messages": [],
+                            "event_slot_c_targets": [],
+                        },
+                    ],
+                    target_count=4,
+                )
+
+            # === 3. Finding 4934112147: Cache-overwrite index includes ALL resolved decoder targets ===
+            # (3a) Helper calling GetStringFromIndex(ids[i]) for {2, 3} before a previously returned
+            #      string pointer is drawn into a 1-tile (8px) Text -> messages 2 & 3 MUST inherit 8px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sHelperIds[2] = { 2, 3 };\n"
+                "static void OverwriteViaArray(int i) { (void)GetStringFromIndex(sHelperIds[i]); }\n"
+                "void DrawAfterArrayOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OverwriteViaArray(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ov_arr = validate_compiled_references(
+                ctx_1, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(3), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"AA\x00", b"A\x00"), m_6px)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"A\x00", b"AA\x00"), m_6px)
+            _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"A\x00", b"A\x00"), m_6px)
+
+            # (3b) Helper calling GetStringFromIndex(GetMsgId()) (getter -> {2, 3}) AND
+            #      scalar global GetStringFromIndex(gScalarMid) ({4}) -> ALL inherit 8px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sGetterIds[2] = { 2, 3 };\n"
+                "static int GetMsgId(int i) { return sGetterIds[i]; }\n"
+                "static const u16 sScalarMid = 4;\n"
+                "static void OverwriteViaGetter(int i) { (void)GetStringFromIndex(GetMsgId(i)); }\n"
+                "static void OverwriteViaScalar(void) { (void)GetStringFromIndex(sScalarMid); }\n"
+                "void DrawAfterGetterAndScalarOverwrite(int i, int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    if (flag)\n"
+                "        OverwriteViaGetter(i);\n"
+                "    else\n"
+                "        OverwriteViaScalar();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ov_gs = validate_compiled_references(
+                ctx_1, target_count=6, return_renderer_observations=True
+            )
+            for tid in (1, 2, 3, 4):
+                self.assertEqual(robs_ov_gs["direct_system_widths"].get(tid), 8)
+            for bad_tid in (2, 3, 4):
+                payloads_gs = [b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00"]
+                payloads_gs[bad_tid] = b"AA\x00"
+                with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                    _apply_robs(robs_ov_gs, payloads_gs, m_6px)
+            _apply_robs(robs_ov_gs, (b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00"), m_6px)
+
+            # (3c) Cross-TU transitive helper reading strong>weak global array gOvIds ({2, 3} strong vs {4} weak):
+            #      BOTH observation orders propagate 8px to {2, 3} and NOT weak {4}!
+            src_a.write_text('#include "global.h"\nconst u16 gOvIds[2] = { 2, 3 };\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) const u16 gOvIds[1] = { 4 };\n"
+                "static void InnerDecode(int i) { (void)GetStringFromIndex(gOvIds[i]); }\n"
+                "void OuterOverwrite(int i) { InnerDecode(i); }\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern void OuterOverwrite(int i);\n"
+                "void DrawCrossTuOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OuterOverwrite(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cache-overwrite-cross-tu-strong-weak", order=label):
+                    _, _, robs_xt = validate_compiled_references(
+                        ctx_cur, target_count=6, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_xt["direct_system_widths"].get(1), 8)
+                    self.assertEqual(robs_xt["direct_system_widths"].get(2), 8)
+                    self.assertEqual(robs_xt["direct_system_widths"].get(3), 8)
+                    self.assertNotIn(4, robs_xt["direct_system_widths"])
+
+            # (3d) Fail-closed when cache-overwriting helper calls GetStringFromIndex with unresolved expr!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sBadIds[2] = { 2, 3 };\n"
+                "static void OverwriteBad(int i) { (void)GetStringFromIndex(sBadIds[i] * 2); }\n"
+                "void DrawAfterBadOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OverwriteBad(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unsupported expression"):
+                validate_compiled_references(
+                    ctx_1, target_count=6, return_renderer_observations=True
+                )
+
+    def test_pr531_review_6357936189_member_aliases_null_putdrawtext_and_compiled_surface_contract(self):
+        """PR #531 review 6357936189: member-expression Text* alias resolution (4934909855), PutDrawText(NULL, ...) unresolved tile_width fail-closed (4934909934), and compiler-selected surface admission without _source_contract raw-source anchors (4934910024)."""
+        from unittest.mock import patch
+
+        from scripts.localization.game_catalog.build import (
+            admit_english_catalog,
+            build_game_catalog,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.model import GameCatalogError
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+            _write_minimal_english_set,
+        )
+        from scripts.localization.game_locales import fixed_width_labels as _fwl
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        m_6px = WidthMetrics(
+            locale="en",
+            style="system",
+            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+            cjk_widths={},
+            native_english=True,
+        )
+
+        def _apply_robs(robs: dict, payloads: Sequence[bytes]) -> None:
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_6px,
+            ):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=True,
+                )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6357936189-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            en_files = _write_minimal_english_set(cat_dir, count=4)
+
+            # === 1. Finding 4934909855: Member-expression Text* pointer alias resolution ===
+            # (1a) Exact repro vs equivalent direct-spelling control: `&p->text` == `&h.text` (8px)!
+            for label, draw_expr in (
+                ("member-alias", "&p->text"),
+                ("direct-spelling", "&h.text"),
+                ("explicit-addr-arrow", "&(&h)->text"),
+                ("deref-dot", "&(*p).text"),
+                ("zero-sub-dot", "&p[0].text"),
+            ):
+                with self.subTest(case=f"member-alias-equiv-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "struct Holder { struct Text text; };\n"
+                        "void DrawViaAlias(void) {\n"
+                        "    struct Holder h;\n"
+                        "    struct Holder *p = &h;\n"
+                        "    InitText(&h.text, 1);\n"
+                        f"    Text_DrawString({draw_expr}, GetStringFromIndex(1));\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs["direct_system_widths"].get(1), 8)
+                    with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                        _apply_robs(robs, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+                    _apply_robs(robs, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (1b) Reverse direction: InitText(&p->text, 1); Text_DrawString(&h.text, ...); -> 8px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawReverse(void) {\n"
+                "    struct Holder h;\n"
+                "    struct Holder *p = &h;\n"
+                "    InitText(&p->text, 1);\n"
+                "    Text_DrawString(&h.text, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_rev = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_rev["direct_system_widths"].get(1), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_rev, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+            _apply_robs(robs_rev, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (1c) Member identity preserved: `&p->a` gets 8px while `&p->b` gets 40px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct PairHolder { struct Text a; struct Text b; };\n"
+                "void DrawDistinctMembers(void) {\n"
+                "    struct PairHolder h;\n"
+                "    struct PairHolder *p = &h;\n"
+                "    InitText(&h.a, 1);\n"
+                "    InitText(&h.b, 5);\n"
+                "    Text_DrawString(&p->a, GetStringFromIndex(1));\n"
+                "    Text_DrawString(&p->b, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mem = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_mem["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_mem["direct_system_widths"].get(2), 40)
+            _apply_robs(robs_mem, (b"\x00", b"A\x00", b"BBBBBB\x00", b"C\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mem, (b"\x00", b"AA\x00", b"BBBBBB\x00", b"C\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"42px.*40px"):
+                _apply_robs(robs_mem, (b"\x00", b"A\x00", b"BBBBBBB\x00", b"C\x00"))
+
+            # (1d) Reassigned pointer & conditional alias respect reaching definitions!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawReassigned(void) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = &h1;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&h2.text, 5);\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(1));\n"
+                "    p = &h2;\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawConditional(int cond) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = &h2;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&h2.text, 5);\n"
+                "    if (cond)\n"
+                "        p = &h1;\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_reas = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_reas["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_reas["direct_system_widths"].get(2), 40)
+            self.assertEqual(robs_reas["direct_system_widths"].get(3), 8)
+
+            # (1e) Nested member (`&ip->text`), saved pointer (`t = &p->text; p = &h2;`),
+            #      struct-array offset (`&p[1].text`), and cursor tracking across `&p->text` & `&h.text`!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Inner { struct Text text; };\n"
+                "struct Outer { struct Inner inner; struct Text t; };\n"
+                "void DrawNestedAndArray(void) {\n"
+                "    struct Outer arr[2];\n"
+                "    struct Outer *p = arr;\n"
+                "    struct Inner *ip = &p->inner;\n"
+                "    struct Text *saved = &p->t;\n"
+                "    InitText(&arr[0].inner.text, 1);\n"
+                "    InitText(&arr[0].t, 1);\n"
+                "    InitText(&arr[1].inner.text, 2);\n"
+                "    InitText(&arr[1].t, 3);\n"
+                "    Text_SetCursor(&p->t, 4);\n"
+                "    Text_DrawString(&p[1].inner.text, GetStringFromIndex(3));\n"
+                "    p = &arr[1];\n"
+                "    Text_DrawString(&ip->text, GetStringFromIndex(1));\n"
+                "    Text_DrawString(saved, GetStringFromIndex(2));\n"
+                "    Text_DrawString(&p->t, GetStringFromIndex(0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_nest = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_nest["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_nest["direct_system_widths"].get(2), 4)
+            self.assertEqual(robs_nest["direct_system_widths"].get(3), 16)
+            self.assertEqual(robs_nest["direct_system_widths"].get(0), 24)
+
+            # (1f) May-alias InitText on ternary pointer MUST NOT kill an earlier smaller allocation,
+            #      and adversarial unproven aliases (p++, &p, dynamic &p[idx].text) MUST fail closed!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawMayAliasInit(int cond) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = cond ? &h1 : &h2;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&p->text, 5);\n"
+                "    Text_DrawString(&h1.text, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_may = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_may["direct_system_widths"].get(1), 8)
+
+            for label, body in (
+                (
+                    "mutated-ptr",
+                    "    struct Holder arr[2];\n"
+                    "    struct Holder *p = arr;\n"
+                    "    InitText(&arr[0].text, 1);\n"
+                    "    p++;\n"
+                    "    Text_DrawString(&p->text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "addr-taken-ptr",
+                    "    struct Holder h;\n"
+                    "    struct Holder *p = &h;\n"
+                    "    InitText(&h.text, 1);\n"
+                    "    MutateHolderPtr(&p);\n"
+                    "    Text_DrawString(&p->text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "dynamic-offset-ptr",
+                    "    struct Holder arr[2];\n"
+                    "    struct Holder *p = arr;\n"
+                    "    InitText(&arr[0].text, 1);\n"
+                    "    Text_DrawString(&p[idx].text, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"unproven-alias-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "struct Holder { struct Text text; };\n"
+                        "void MutateHolderPtr(struct Holder **pp);\n"
+                        "void DrawUnproven(int idx) {\n"
+                        "    (void)idx;\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"unresolved Text allocation width"):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # === 2. Finding 4934909934: PutDrawText(NULL, ...) unresolved tile_width fails closed ===
+            # (2a) Unresolved parameter `tiles` in direct PutDrawText(NULL, ...), aliased `p = NULL`,
+            #      and inline ternary `cond ? &th : NULL` -> ALL FAIL CLOSED!
+            for label, call_block in (
+                (
+                    "direct-null",
+                    "    PutDrawText(NULL, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "aliased-null",
+                    "    struct Text *p = NULL;\n"
+                    "    PutDrawText(p, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "ternary-null-branch",
+                    "    struct Text th;\n"
+                    "    struct Text *p = tiles ? &th : NULL;\n"
+                    "    InitText(&th, 5);\n"
+                    "    PutDrawText(p, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "inline-ternary-null",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 5);\n"
+                    "    PutDrawText(tiles ? &th : NULL, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"putdrawtext-null-unresolved-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void DrawNullDyn(u16 *tm, int tiles) {\n"
+                        + call_block
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"unresolved Text allocation width"):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # (2b) Constant PutDrawText(NULL, ..., 1, ...) and aliased NULL enforce 8px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawNullConst(u16 *tm) {\n"
+                "    struct Text *p = NULL;\n"
+                "    PutDrawText(NULL, tm, 0, 0, 1, GetStringFromIndex(1));\n"
+                "    PutDrawText(p, tm, 0, 0, 1, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_null_c = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_null_c["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_null_c["direct_system_widths"].get(2), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_null_c, (b"\x00", b"AA\x00", b"A\x00", b"C\x00"))
+            _apply_robs(robs_null_c, (b"\x00", b"A\x00", b"A\x00", b"C\x00"))
+
+            # === 3. Finding 4934910024: Compiler-selected admission skips _source_contract() ===
+            # (3a) Formatting-only whitespace change `InitText( &gUnitlistscreen_2[i], 5 );` breaks raw
+            #      `_source_contract()`, yet MUST PASS compiler-selected EN/qps admission while STILL
+            #      failing when the allocation changes from `5` (40px) to `1` (8px)!
+            en_files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\nEirika[X]\n"
+                "## MSG_002\nTwo[X]\n"
+                "## MSG_003\nThree[X]\n",
+                encoding="utf-8",
+            )
+            # First prove raw `_source_contract` WOULD reject the formatting-only change on a copy of unitlistscreen.c.
+            reformatted_ul = (ROOT / "src/unitlistscreen.c").read_text(encoding="utf-8").replace(
+                "InitText(&gUnitlistscreen_2[i], 5);",
+                "InitText( &gUnitlistscreen_2[i], 5 );",
+                1,
+            )
+            self.assertIn("InitText( &gUnitlistscreen_2[i], 5 );", reformatted_ul)
+            fake_root = work / "fake_repo"
+            (fake_root / "src").mkdir(parents=True)
+            (fake_root / "src/unitlistscreen.c").write_text(reformatted_ul, encoding="utf-8")
+            with self.assertRaisesRegex(_fwl.FixedWidthLabelError, r"expected one character_name_40 allocation"):
+                _fwl._source_contract(fake_root)
+
+            # Now prove compiler-selected EN admission NEVER invokes `_source_contract()` and validates
+            # the real compiled allocations for BOTH `UnitList_SetupDisplay` and direct `InitText( &th, ... )`:
+            # - Formatting-only `InitText( &gUnitlistscreen_2[i], 5 );` + `InitText( &th, 5 );` -> PASSES!
+            # - Behavior-changing `InitText( &gUnitlistscreen_2[i], 1 );` with "Eirika" (>8px) -> FAILS!
+            # - Behavior-changing `InitText( &th, 1 );` with "Eirika" (>8px) -> FAILS!
+            surf_hdr = (
+                '#include "global.h"\n#include "fontgrp.h"\n#include "bmunit.h"\n'
+                "struct Text gUnitlistscreen_2[7];\n"
+                "const struct CharacterData gTestChars[1] = { { .nameTextId = 1 } };\n"
+            )
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 5 );\n"
+                + "}\n"
+                + "void DrawFormatted(void) {\n"
+                + "    struct Text th;\n"
+                + "    InitText( &th, 5 );\n"
+                + "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                en_report = admit_english_catalog(
+                    english_texts_path=en_files["texts"],
+                    english_definitions_path=en_files["defs"],
+                    target_header_path=en_files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            self.assertEqual(
+                en_report["fixed_width_labels"]["source_contract"]["character_name_40"]["allocation_pixels"],
+                40,
+            )
+
+            # Behavior-changing reduction of `UnitList_SetupDisplay` from 5 tiles (40px) to 1 tile (8px):
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 1 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"character_name_40/0x0001.*exceeds 8px"):
+                    admit_english_catalog(
+                        english_texts_path=en_files["texts"],
+                        english_definitions_path=en_files["defs"],
+                        target_header_path=en_files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+            # Behavior-changing reduction of direct `InitText( &th, 1 );` with >8px string "Eirika":
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawShrunk(void) {\n"
+                "    struct Text th;\n"
+                "    InitText( &th, 1 );\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"exceeding 8px"):
+                    admit_english_catalog(
+                        english_texts_path=en_files["texts"],
+                        english_definitions_path=en_files["defs"],
+                        target_header_path=en_files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+            # Unresolved allocation in `UnitList_SetupDisplay` AND CJK resolver maxPixels > compiled alloc fail closed!
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(int tiles) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], tiles );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved.*character_name_40"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            src.write_text(
+                surf_hdr
+                + "char *GetCharacterDisplayNameForWidth(const struct CharacterData *ch, int maxPixels);\n"
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    InitText(&gUnitlistscreen_2[0], 1);\n"
+                + "}\n"
+                + "void UnitList_PutRow(void) {\n"
+                + "    (void)GetCharacterDisplayNameForWidth(&gTestChars[0], 40);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"GetCharacterDisplayNameForWidth.*40.*exceeding compiled character_name_40 allocation \(8px\)"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # Also verify `build_game_catalog` (localized/qps profile) skips `_source_contract()`
+            # when `compile_context_path` is provided and enforces compiled surface allocations!
+            fix_dir = work / "fix_qps"
+            fix = _write_minimal_fixture(
+                fix_dir,
+                en_texts=[
+                    ("MSG_000", "Zero[X]"),
+                    ("MSG_001", "Eirika[X]"),
+                    ("MSG_002", "Two[X]"),
+                    ("MSG_003", "Three[X]"),
+                ],
+                ja_texts=["Zero", "Eirika", "Two", "Three"],
+            )
+            cat_font_metrics = {
+                "inputs": {"source": "test"},
+                "ascii": {
+                    "system": {c: 6 for c in range(0x20, 0x80)},
+                    "talk": {c: 6 for c in range(0x20, 0x80)},
+                },
+                "localized": {"ja": {"system": {}, "talk": {}}},
+            }
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 5 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                built = build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    ja_indexed_path=fix["ja_indexed"],
+                    ja_raw_path=fix["ja_raw"],
+                    zh_indexed_path=fix["zh_indexed"],
+                    zh_raw_path=fix["zh_raw"],
+                    mapping_path=fix["mapping"],
+                    target_header_path=fix["header"],
+                    fixed_width_aliases_path=fix["aliases"],
+                    compile_context_path=ctx,
+                    event_root_path=fix["events"],
+                    font_metrics=cat_font_metrics,
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+            self.assertEqual(
+                built.report["fixed_width_labels"]["source_contract"]["character_name_40"]["allocation_pixels"],
+                40,
+            )
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 1 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"character_name_40/0x0001.*exceeds 8px"):
+                    build_game_catalog(
+                        enabled_locales=("ja",),
+                        english_texts_path=fix["texts"],
+                        english_definitions_path=fix["defs"],
+                        ja_indexed_path=fix["ja_indexed"],
+                        ja_raw_path=fix["ja_raw"],
+                        zh_indexed_path=fix["zh_indexed"],
+                        zh_raw_path=fix["zh_raw"],
+                        mapping_path=fix["mapping"],
+                        target_header_path=fix["header"],
+                        fixed_width_aliases_path=fix["aliases"],
+                        compile_context_path=ctx,
+                        event_root_path=fix["events"],
+                        font_metrics=cat_font_metrics,
+                        ja_raw_expected_repository=None,
+                        ja_raw_expected_revision=None,
+                    )
+
+    def test_pr531_review_6358995476_direct_text_field_writes_and_shadowed_renderer_calls(self):
+        """PR #531 review 6358995476: direct/alias Text.x & Text.tile_width stores (4935805047), shadowed/member text-state helper calls (4935805116), and shadowed/member enclosing renderer callbacks (4935805192)."""
+        from unittest.mock import patch
+
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        m_6px = WidthMetrics(
+            locale="en",
+            style="system",
+            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+            cjk_widths={},
+            native_english=True,
+        )
+
+        def _apply_robs(robs: dict, payloads: Sequence[bytes]) -> None:
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_6px,
+            ):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=True,
+                )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6358995476-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+
+            # === 1. Finding 4935805047: Direct & alias-based Text.x and Text.tile_width stores ===
+            # (1a) Exact repro vs equivalent setter call: `th.x = 200` == `Text_SetCursor(&th, 200)` -> 40px!
+            #      Also verify alias forms (`p->x = 200`, `(&th)->x = 200`, `(*p).x = 200`, `hp->text.x = 200`,
+            #      `p[1].x = 200`, `th.x += 200` == `Text_Skip(&th, 200)`).
+            for label, body in (
+                (
+                    "setter-Text_SetCursor",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_SetCursor(&th, 200);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "direct-th-dot-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "alias-p-arrow-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    p->x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "addr-arrow-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    (&th)->x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "deref-dot-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    (*p).x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-holder-alias-x",
+                    "    struct Holder { struct Text text; } h;\n"
+                    "    struct Holder *hp = &h;\n"
+                    "    InitText(&h.text, 30);\n"
+                    "    hp->text.x = 200;\n"
+                    "    Text_DrawString(&h.text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "indexed-ptr-alias-x",
+                    "    struct Text arr[2];\n"
+                    "    struct Text *p = arr;\n"
+                    "    InitText(&arr[1], 30);\n"
+                    "    p[1].x = 200;\n"
+                    "    Text_DrawString(&arr[1], GetStringFromIndex(1));\n",
+                ),
+                (
+                    "compound-plus-eq-vs-Text_Skip",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x += 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "setter-Text_Skip",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_Skip(&th, 200);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"text-x-40px-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void Draw40(void) {\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs["direct_system_widths"].get(1), 40)
+                    # 60px (10 chars * 6px) MUST be rejected against 40px; 36px (6 chars) PASSES!
+                    with self.assertRaisesRegex(TextWidthContractError, r"60px.*40px"):
+                        _apply_robs(robs, (b"\x00", b"AAAAAAAAAA\x00", b"B\x00", b"C\x00"))
+                    _apply_robs(robs, (b"\x00", b"AAAAAA\x00", b"B\x00", b"C\x00"))
+
+            # (1b) Direct & alias `tile_width` stores vs `InitText(&th, 2)`:
+            #      - `InitText(&th, 30); th.tile_width = 2;` -> 16px (NOT 240px!)
+            #      - `InitText(&th, 30); p->tile_width = 2;` -> 16px!
+            #      - `InitText(&th, 30); th.x = 12; th.tile_width = 2;` -> 4px (tile_width does NOT reset x!)
+            #      - `struct Text th = { .tile_width = 2, .x = 4 };` -> 12px!
+            #      - `th.x = 300;` (u8 wraps to 44 on 30-tile=240px alloc) -> 196px!
+            #      - `++th.x; th.x++;` on 2-tile=16px alloc -> 14px!
+            #      - Unrelated `struct Vec2 v; v.x = dyn;` MUST NOT taint `th` (stays 240px)!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTileWidthAndU8(int dyn) {\n"
+                "    struct Text t0, t1, t2, t3;\n"
+                "    struct Text *p1 = &t1;\n"
+                "    struct Vec2 v;\n"
+                "    v.x = dyn;\n"
+                "    InitText(&t0, 30);\n"
+                "    t0.tile_width = 2;\n"
+                "    Text_DrawString(&t0, GetStringFromIndex(0));\n"
+                "    InitText(&t1, 30);\n"
+                "    t1.x = 12;\n"
+                "    p1->tile_width = 2;\n"
+                "    Text_DrawString(&t1, GetStringFromIndex(1));\n"
+                "    struct Text t_init = { .tile_width = 2, .x = 4 };\n"
+                "    Text_DrawString(&t_init, GetStringFromIndex(2));\n"
+                "    InitText(&t2, 30);\n"
+                "    t2.x = 300;\n"
+                "    Text_DrawString(&t2, GetStringFromIndex(3));\n"
+                "    (void)v.x;\n"
+                "    InitText(&t3, 2);\n"
+                "    ++t3.x;\n"
+                "    t3.x++;\n"
+                "    Text_DrawString(&t3, GetStringFromIndex(0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_tw = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            # msg 0 gets min(16 from t0, 14 from t3) = 14px
+            self.assertEqual(robs_tw["direct_system_widths"].get(0), 14)
+            # msg 1 gets 16 - 12 = 4px (tile_width write preserves prior Text.x!)
+            self.assertEqual(robs_tw["direct_system_widths"].get(1), 4)
+            # msg 2 gets 16 - 4 = 12px (struct Text aggregate initializer)
+            self.assertEqual(robs_tw["direct_system_widths"].get(2), 12)
+            # msg 3 gets 240 - (300 & 0xFF = 44) = 196px (u8 truncation)
+            self.assertEqual(robs_tw["direct_system_widths"].get(3), 196)
+
+            # (1c) Adversarial dynamic / non-constant / wrap / uninitialized / copy writes MUST FAIL CLOSED!
+            for label, body, err_re in (
+                (
+                    "dynamic-th-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-alias-p-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-compound-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x += dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "loop-unreset-inc-x",
+                    "    struct Text th;\n"
+                    "    int i;\n"
+                    "    InitText(&th, 30);\n"
+                    "    for (i = 0; i < dyn; i++) { th.x += 8; }\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "decrement-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 12;\n"
+                    "    th.x--;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-index-arr-x",
+                    "    struct Text arr[2];\n"
+                    "    InitText(&arr[0], 30);\n"
+                    "    arr[dyn].x = dyn;\n"
+                    "    Text_DrawString(&arr[0], GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-tile-width",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.tile_width = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unresolved Text allocation width",
+                ),
+                (
+                    "zero-tile-width",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.tile_width = 0;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"out-of-range Text allocation/cursor",
+                ),
+                (
+                    "tile-width-without-x-init",
+                    "    struct Text th;\n"
+                    "    th.tile_width = 2;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "whole-struct-copy-invalidates",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th = *other;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unresolved Text allocation width",
+                ),
+                (
+                    "comma-arg-side-effect-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_DrawString(&th, (th.x = dyn, GetStringFromIndex(1)));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "cumulative-u8-wrap-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 200;\n"
+                    "    th.x += 100;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"out-of-range Text allocation/cursor",
+                ),
+                (
+                    "param-ptr-dynamic-index-x",
+                    "    InitText(param_p, 30);\n"
+                    "    param_p[dyn].x = dyn;\n"
+                    "    Text_DrawString(param_p, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "addr-taken-text-ptr-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    TouchTextPtr(&p);\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "mutated-text-ptr-x",
+                    "    struct Text arr[2];\n"
+                    "    struct Text *p = arr;\n"
+                    "    InitText(&arr[0], 30);\n"
+                    "    p++;\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&arr[0], GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+            ):
+                with self.subTest(case=f"fail-closed-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void TouchTextPtr(struct Text **pp);\n"
+                        "void BadDirectWrite(int dyn, const struct Text *other, struct Text *param_p) {\n"
+                        "    (void)dyn; (void)other; (void)param_p;\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, err_re):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # (1d) Ternary RHS/LHS, chained stores, PutDrawText with overridden tile_width,
+            #      and unrelated struct `.x` (even via address-taken pointer) isolation!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Pos { int x; int y; };\n"
+                "void TouchPosPtr(struct Pos **pp);\n"
+                "void AdvancedDirectWrites(int cond, int dyn, u16 *tm) {\n"
+                "    struct Pos pos;\n"
+                "    struct Pos *pp = &pos;\n"
+                "    struct Text t0, t1, t2, t3;\n"
+                "    struct Text *p2 = &t2;\n"
+                "    InitText(&t0, 30);\n"
+                "    t0.x = cond ? 10 : 200;\n"
+                "    Text_DrawString(&t0, GetStringFromIndex(0));\n"
+                "    InitText(&t1, 30);\n"
+                "    InitText(&t2, 30);\n"
+                "    (cond ? &t1 : &t2)->x = 200;\n"
+                "    Text_DrawString(&t1, GetStringFromIndex(1));\n"
+                "    p2->x = t2.x = 220;\n"
+                "    Text_DrawString(&t2, GetStringFromIndex(2));\n"
+                "    InitText(&t3, 30);\n"
+                "    TouchPosPtr(&pp);\n"
+                "    pp->x = dyn;\n"
+                "    t3.tile_width = 2;\n"
+                "    PutDrawText(&t3, tm, 0, 0, 30, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_pos = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_pos["direct_system_widths"].get(0), 40)
+            self.assertEqual(robs_pos["direct_system_widths"].get(1), 40)
+            self.assertEqual(robs_pos["direct_system_widths"].get(2), 20)
+            self.assertEqual(robs_pos["direct_system_widths"].get(3), 16)
+
+            # === 2. Finding 4935805116: Shadowed / member ClearText and other text-state helpers ===
+            # (2a) Exact repro: fnptr param `ClearText`, typedef fnptr param, and member `ops->ClearText` /
+            #      `ops.ClearText` MUST NOT reset cursor from 12px to 0px (remaining stays 4px, NOT 16px)!
+            for label, decl, call_stmt in (
+                (
+                    "shadowed-param-ClearText",
+                    "void DrawShadowClear(void (*ClearText)(struct Text *))",
+                    "    ClearText(&th);\n",
+                ),
+                (
+                    "typedef-param-ClearText",
+                    "typedef void (*ClearCb)(struct Text *);\n"
+                    "void DrawTypedefClear(ClearCb ClearText)",
+                    "    ClearText(&th);\n",
+                ),
+                (
+                    "member-arrow-ClearText",
+                    "struct ClearOps { void (*ClearText)(struct Text *); };\n"
+                    "void DrawMemberArrowClear(struct ClearOps *ops)",
+                    "    ops->ClearText(&th);\n",
+                ),
+                (
+                    "member-dot-ClearText",
+                    "struct ClearOps { void (*ClearText)(struct Text *); };\n"
+                    "void DrawMemberDotClear(struct ClearOps ops)",
+                    "    ops.ClearText(&th);\n",
+                ),
+                (
+                    "member-arrow-Text_SetCursor",
+                    "struct CurOps { void (*Text_SetCursor)(struct Text *, int); };\n"
+                    "void DrawMemberSetCursor(struct CurOps *ops)",
+                    "    ops->Text_SetCursor(&th, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"shadow-state-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        + decl
+                        + " {\n"
+                        "    struct Text th;\n"
+                        "    InitText(&th, 2);\n"
+                        "    Text_SetCursor(&th, 12);\n"
+                        + call_stmt
+                        + "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_sc = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_sc["direct_system_widths"].get(1), 4)
+                    # A 6px label ("A") MUST be rejected against 4px (would slip through at 16px)!
+                    with self.assertRaisesRegex(TextWidthContractError, r"6px.*4px"):
+                        _apply_robs(robs_sc, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (2b) Shadowed/member InitText cannot fabricate a wider 240px allocation, shadowed/member
+            #      InitSystemTextFont / SetTextFontGlyphs cannot fabricate talk->system reset,
+            #      and inner-block shadowing preserves real engine ClearText after the block!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct FakeOps {\n"
+                "    void (*InitText)(struct Text *, int);\n"
+                "    void (*InitSystemTextFont)(void);\n"
+                "    void (*SetTextFontGlyphs)(int);\n"
+                "};\n"
+                "void ShadowAllocAndFont(struct FakeOps *ops, void (*cb_init)(struct Text *, int), void (*cb_clear)(struct Text *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    ops->InitText(&th, 30);\n"
+                "    {\n"
+                "        void (*InitText)(struct Text *, int) = cb_init;\n"
+                "        InitText(&th, 30);\n"
+                "    }\n"
+                "    Text_DrawString(&th, GetStringFromIndex(0));\n"
+                "    struct Text th2;\n"
+                "    InitText(&th2, 2);\n"
+                "    Text_SetCursor(&th2, 12);\n"
+                "    {\n"
+                "        void (*ClearText)(struct Text *) = cb_clear;\n"
+                "        ClearText(&th2);\n"
+                "        Text_DrawString(&th2, GetStringFromIndex(1));\n"
+                "    }\n"
+                "    ClearText(&th2);\n"
+                "    Text_DrawString(&th2, GetStringFromIndex(2));\n"
+                "    InitTalkTextFont();\n"
+                "    ops->InitSystemTextFont();\n"
+                "    ops->SetTextFontGlyphs(0);\n"
+                "    ClearText(&th2);\n"
+                "    Text_DrawString(&th2, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_af = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            # msg 0 stays 8px (member & inner-block shadowed InitText(&th, 30) ignored)
+            self.assertEqual(robs_af["direct_system_widths"].get(0), 8)
+            # msg 1 stays 4px (inner-block shadowed ClearText ignored)
+            self.assertEqual(robs_af["direct_system_widths"].get(1), 4)
+            # msg 2 gets 16px (real engine ClearText after inner block resets cursor!)
+            self.assertEqual(robs_af["direct_system_widths"].get(2), 16)
+            # msg 3 stays Talk font (member InitSystemTextFont / SetTextFontGlyphs(0) ignored!)
+            self.assertIn(3, robs_af["direct_talk_single_line"])
+            self.assertEqual(robs_af["direct_talk_single_line_widths"].get(3), 16)
+
+            # (2c) Inner `extern void ClearText(struct Text *);` un-shadows parameter `ClearText` -> 16px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void UnshadowClear(void (*ClearText)(struct Text *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_SetCursor(&th, 12);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    {\n"
+                "        extern void ClearText(struct Text *);\n"
+                "        ClearText(&th);\n"
+                "        Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_uc = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_uc["direct_system_widths"].get(1), 4)
+            self.assertEqual(robs_uc["direct_system_widths"].get(2), 16)
+
+            # === 3. Finding 4935805192: Shadowed / member Text_DrawString & sibling enclosing consumers ===
+            # (3a) Exact repro: shadowed fnptr param `Text_DrawString`, member `ops->Text_DrawString`,
+            #      `ops.Text_DrawString`, and shadowed/member `PutDrawText` / `StartSubtitleHelp` /
+            #      `StartTalkExt` MUST NOT attach 8px / subtitle / talk renderer constraints!
+            for label, decl, call_stmt in (
+                (
+                    "shadowed-param-Text_DrawString",
+                    "void DrawShadowCb(void (*Text_DrawString)(struct Text *, const char *))",
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "typedef-param-Text_DrawString",
+                    "typedef void (*DrawCb)(struct Text *, const char *);\n"
+                    "void DrawTypedefCb(DrawCb Text_DrawString)",
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-Text_DrawString",
+                    "struct DrawOps { void (*Text_DrawString)(struct Text *, const char *); };\n"
+                    "void DrawMemberArrowCb(struct DrawOps *ops)",
+                    "    ops->Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-dot-Text_DrawString",
+                    "struct DrawOps { void (*Text_DrawString)(struct Text *, const char *); };\n"
+                    "void DrawMemberDotCb(struct DrawOps ops)",
+                    "    ops.Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-PutDrawText",
+                    "struct PutOps { void (*PutDrawText)(struct Text *, u16 *, int, int, int, const char *); };\n"
+                    "void DrawMemberPut(struct PutOps *ops, u16 *tm)",
+                    "    ops->PutDrawText(&th, tm, 0, 0, 1, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-StartSubtitleHelp",
+                    "struct SubOps { void (*StartSubtitleHelp)(void *, const char *); };\n"
+                    "void DrawMemberSub(struct SubOps *ops)",
+                    "    ops->StartSubtitleHelp(0, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "shadowed-param-StartTalkExt",
+                    "void DrawShadowTalk(void (*StartTalkExt)(int, int, const char *, void *))",
+                    "    StartTalkExt(0, 0, GetStringFromIndex(1), 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"shadow-enclosing-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        + decl
+                        + " {\n"
+                        "    struct Text th;\n"
+                        "    InitText(&th, 1);\n"
+                        + call_stmt
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_enc = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertNotIn(1, robs_enc["direct_system_widths"])
+                    self.assertNotIn(1, robs_enc["direct_single_line_system"])
+                    self.assertNotIn(1, robs_enc["direct_subtitle"])
+                    self.assertNotIn(1, robs_enc["direct_talk"])
+                    # A 12px message ("AA" at 6px/char) MUST NOT be falsely rejected against 8px!
+                    _apply_robs(robs_enc, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+
+            # (3b) Inner-block shadowed `Text_DrawString` followed by real engine `Text_DrawString`,
+            #      plus inner `extern` un-shadowing AND TU-wide font-style shadowing isolation!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct FontOps { void (*InitTalkTextFont)(void); };\n"
+                "void FakeTalkFont(void (*InitTalkTextFont)(void), struct FontOps *ops) {\n"
+                "    InitTalkTextFont();\n"
+                "    ops->InitTalkTextFont();\n"
+                "}\n"
+                "void MixedShadowDraw(void (*cb)(struct Text *, const char *)) {\n"
+                "    struct Text th;\n"
+                "    InitTextFont(0, 0, 0, 0);\n"
+                "    InitText(&th, 1);\n"
+                "    {\n"
+                "        void (*Text_DrawString)(struct Text *, const char *) = cb;\n"
+                "        Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    }\n"
+                "    SetTextFont(0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void ExternUnshadowDraw(void (*Text_DrawString)(struct Text *, const char *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(0));\n"
+                "    {\n"
+                "        extern void Text_DrawString(struct Text *, const char *);\n"
+                "        Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mix = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertNotIn(0, robs_mix["direct_system_widths"])
+            self.assertNotIn(1, robs_mix["direct_system_widths"])
+            self.assertEqual(robs_mix["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_mix["direct_system_widths"].get(3), 8)
+            # Shadowed/member InitTalkTextFont in FakeTalkFont MUST NOT pollute SetTextFont(0) to talk!
+            self.assertNotIn(2, robs_mix["direct_talk_single_line"])
+            _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"A\x00", b"A\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"AA\x00", b"A\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"A\x00", b"AA\x00"))
+
+    def test_pr531_review_6359930384_cg_retained_geometry_weak_override_and_dyn_ext_ctrl(self):
+        """PR #531 Review 6359930384: CG retained geometry (4936580916), overridden weak renderer callers (4936581010), and localized dynamic extended controls (4936581135)."""
+        from unittest.mock import patch
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        ascii_6 = {code: 6 for code in range(0x20, 0x80)}
+        en_m = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        fr_m = WidthMetrics(
+            locale="fr", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=False
+        )
+
+        def _apply_robs(
+            robs: dict[str, Any],
+            payloads: Sequence[bytes],
+            *,
+            locale: str = "en",
+        ):
+            m_use = fr_m if locale == "fr" else en_m
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_use,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=(locale == "en"),
+                )
+
+        tmp_root = ROOT / "build"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6359930384-", dir=tmp_root) as tmp:
+            work = Path(tmp)
+            src_a = work / "r54_a.c"
+            src_b = work / "r54_b.c"
+            src_c = work / "r54_c.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r54_a.c",
+                source_path=src_a,
+                object_path=work / "r54_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r54_b.c",
+                source_path=src_b,
+                object_path=work / "r54_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_c = _unit_dict(
+                compiler,
+                logical_source="src/r54_c.c",
+                source_path=src_c,
+                object_path=work / "r54_c.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_ab = _write_context(work / "ctx_ab.json", [u_a, u_b])
+            ctx_ba = _write_context(work / "ctx_ba.json", [u_b, u_a])
+            ctx_abc = _write_context(work / "ctx_abc.json", [u_a, u_b, u_c])
+            ctx_bac = _write_context(work / "ctx_bac.json", [u_b, u_a, u_c])
+
+            cg_hdr = (
+                '#include "global.h"\n#include "proc.h"\n#include "cgtext.h"\n'
+                "extern struct ProcCmd gProcScr_CgTextMain[];\n"
+            )
+
+            # === 1. Finding 4936580916: Retained CG proc geometry & choice-row capacity ===
+            # (1a) Opening an 8x2 CG box then requesting message 2 with 20x4 WITHOUT ending
+            #      retains 64px width AND boxHeight=2 choice capacity (slots 0..1)!
+            src_a.write_text(
+                cg_hdr
+                + "void ShowTwoUnended(void) {\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cg_u = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_cg_u["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_cg_u["direct_cg_heights"].get(2), 2)
+            # 72px fits 160px (20 tiles) but overflows retained 64px (8 tiles)!
+            with self.assertRaisesRegex(TextWidthContractError, r"72px.*64px"):
+                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"A" * 12 + b"\x00", b"\x00"))
+            # Choice stream `Q[Yes]` fits boxHeight=4 (displayed rows 0..1), overflows retained boxHeight=2 (displayed row 0..0)!
+            with self.assertRaisesRegex(TextWidthContractError, r"boxHeight=2"):
+                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
+            _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Hi\x00", b"\x00"))
+
+            # (1b) Establishing previous proc ended (EndCgText, Proc_End(Proc_Find(gProcScr_CgTextMain)),
+            #      if (!CgTextExists()), or while (CgTextExists())) allows message 2 to use 160px & boxHeight=4!
+            for label, body in (
+                (
+                    "EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    EndCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "Proc_End_Proc_Find",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    Proc_End(Proc_Find(gProcScr_CgTextMain));\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "guard_not_exists",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    if (!CgTextExists()) {\n"
+                    "        StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                    "    }\n",
+                ),
+                (
+                    "while_exists",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    while (CgTextExists()) {}\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"cg-ended-{label}"):
+                    src_a.write_text(
+                        cg_hdr + f"void ShowEnded(void) {{\n    {body}}}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_e = validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_e["direct_cg_widths"].get(2), 160)
+                    self.assertEqual(robs_e["direct_cg_heights"].get(2), 4)
+                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"A" * 20 + b"\x00", b"\x00"))
+                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
+
+            # (1c) FadeOutCgText(), conditional EndCgText(), and shadowed EndCgText() do NOT establish end!
+            for label, body in (
+                (
+                    "FadeOutCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    FadeOutCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "conditional_EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    if (flag) EndCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "shadowed_EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    {\n"
+                    "        void (*EndCgText)(void) = DummyNoop;\n"
+                    "        EndCgText();\n"
+                    "    }\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"cg-not-ended-{label}"):
+                    src_a.write_text(
+                        cg_hdr
+                        + "static void DummyNoop(void) {}\n"
+                        + f"void ShowNotEnded(int flag) {{\n    (void)flag;\n    {body}}}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_ne = validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_ne["direct_cg_widths"].get(2), 64)
+                    self.assertEqual(robs_ne["direct_cg_heights"].get(2), 2)
+
+            # Early return before EndCgText() MUST still leak retained (64px, h=2) to other callers!
+            src_a.write_text(
+                cg_hdr
+                + "void OpenWithEarlyReturn(int flag) {\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    if (flag) return;\n"
+                "    EndCgText();\n"
+                "}\n"
+                "void ShowLater(void) {\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_eret = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_eret["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_eret["direct_cg_heights"].get(2), 2)
+
+            # (1d) ProcCmd scripts: PROC_WHILE(CgTextExists) proves previous proc ended (mirroring
+            #      src/classchg-event.c), whereas omitting it (or yielding with PROC_SLEEP) retains 64px & h=2!
+            src_a.write_text(
+                cg_hdr
+                + "static void StepSmall(ProcPtr p) { (void)p; StartCgText(0, 0, 8, 2, 1, 0, -1, 0); }\n"
+                "static void StepWide(ProcPtr p) { (void)p; StartCgText(0, 0, 20, 4, 2, 0, -1, 0); }\n"
+                "const struct ProcCmd gProcSynced[] = {\n"
+                "    PROC_CALL(StepSmall),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_CALL(StepWide),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ps_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ps_ok["direct_cg_widths"].get(2), 160)
+            self.assertEqual(robs_ps_ok["direct_cg_heights"].get(2), 4)
+
+            src_a.write_text(
+                cg_hdr
+                + "static void StepSmall(ProcPtr p) { (void)p; StartCgText(0, 0, 8, 2, 1, 0, -1, 0); }\n"
+                "static void StepWide(ProcPtr p) { (void)p; StartCgText(0, 0, 20, 4, 2, 0, -1, 0); }\n"
+                "const struct ProcCmd gProcUnsynced[] = {\n"
+                "    PROC_CALL(StepSmall),\n"
+                "    PROC_SLEEP(5),\n"
+                "    PROC_CALL(StepWide),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ps_bad = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ps_bad["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_ps_bad["direct_cg_heights"].get(2), 2)
+
+            # (1e) Unended auto-sized CG proc followed by another StartCgText fails closed;
+            #      ending the auto-sized proc first succeeds!
+            src_a.write_text(
+                cg_hdr
+                + "void AutoThenFixedBad(void) {\n"
+                "    StartCgText(0, 0, -1, 4, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"active auto-sized CG proc"):
+                validate_compiled_references(
+                    ctx_1, target_count=4, return_renderer_observations=True
+                )
+            src_a.write_text(
+                cg_hdr
+                + "void AutoThenFixedEnded(void) {\n"
+                "    StartCgText(0, 0, -1, 4, 1, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_auto_ok["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_auto_ok["direct_cg_widths"].get(2), 160)
+
+            # === 2. Finding 4936581010: Overridden weak caller excluded from renderer registration ===
+            # (2a) Weak Draw uses 1-tile Text (8px) & 8x2 CG & small buffer, strong Draw uses 30-tile Text (240px):
+            #      BOTH observation orders exclude the discarded weak body!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 30);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "cgtext.h"\n'
+                "extern void StartSubtitleHelp(void *p, const char *s);\n"
+                "static const u16 sWeakIds[1] = { 1 };\n"
+                "__attribute__((weak)) void Draw(int i) {\n"
+                "    struct Text th;\n"
+                "    char tiny[8];\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    Text_DrawString(&th, GetStringFromIndex(sWeakIds[i]));\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    StartSubtitleHelp(0, GetStringFromIndex(1));\n"
+                "    GetStringFromIndexInBuffer(1, tiny);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void CallStaticDraw(void) { Draw(); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="weak-override-renderer", order=label):
+                    _, ref_rep, robs_wo = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_wo["direct_system_widths"].get(1), 240)
+                    self.assertNotIn(1, robs_wo["direct_cg"])
+                    self.assertNotIn(1, robs_wo["direct_subtitle"])
+                    self.assertNotIn("0x0001", ref_rep["dest_buffer_limits"])
+                    # Static `Draw` in src_c MUST still be enforced (16px on message 2)!
+                    self.assertEqual(robs_wo["direct_system_widths"].get(2), 16)
+                    # 120px message 1 fits linked 30-tile (240px) strong Draw!
+                    _apply_robs(robs_wo, (b"\x00", b"A" * 20 + b"\x00", b"AA\x00", b"\x00"))
+                    # 18px message 2 still rejected by static Draw's 16px cap!
+                    with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                        _apply_robs(robs_wo, (b"\x00", b"A" * 20 + b"\x00", b"AAA\x00", b"\x00"))
+
+            # (2b) Reverse: strong Draw uses 1-tile Text (8px) overriding weak Draw (30-tile) -> 8px enforced!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 30);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_ab), ("weak-then-strong", ctx_ba)):
+                with self.subTest(case="strong-1tile-beats-weak-30tile", order=label):
+                    _, _, robs_s1 = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_s1["direct_system_widths"].get(1), 8)
+                    with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                        _apply_robs(robs_s1, (b"\x00", b"AA\x00", b"\x00", b"\x00"))
+
+            # (2c) Unoverridden weak Draw (no strong definition) still enforces its 8px constraint!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_wu = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_wu["direct_system_widths"].get(1), 8)
+
+            # === 3. Finding 4936581135: Compiled InitText(..., (GetStringTextLen(s)+7)/8) + localized 80 00 02 ===
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawDynLocalized(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) / 8);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_dyn = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            # Localized 80 00 02 'A' 00 and 80 01 02 'A' 00 measure visible 'A' (6px -> 1 tile) cleanly,
+            # while control-only 80 00 02 00 measures 0px -> 0 tiles and fails cleanly!
+            _apply_robs(robs_dyn, (b"\x00", b"\x80\x00\x02A\x00", b"\x00", b"\x00"), locale="fr")
+            _apply_robs(robs_dyn, (b"\x00", b"\x80\x01\x02A\x00", b"\x00", b"\x00"), locale="fr")
+            with self.assertRaisesRegex(TextWidthContractError, r"outside valid u8 Text\.tile_width"):
+                _apply_robs(
+                    robs_dyn,
+                    (b"\x00", b"\x80\x00\x02\x00", b"\x00", b"\x00"),
+                    locale="fr",
+                )
+
+    def test_pr531_review_6361052005_talk_to_system_helpers_auto_choices_and_subtitle_controls(self) -> None:
+        """PR #531 Review 6361052005: Talk->System helper propagation (4937538235), automatic ChoiceEntryInfo[2] pairing (4937538344), and English bytewise subtitle controls (4937538425)."""
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc not installed")
+        from unittest.mock import patch
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            validate_payload_width,
+        )
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        # Asymmetric System vs Talk metrics:
+        # - 'W' is 8px in System, 4px in Talk -> 3*'W' = 24px System (>16px) vs 12px Talk (<=16px)
+        # - 'é' (U+00E9) exists ONLY in localized French Talk font, NOT in French System font!
+        sys_widths = {c: 6 for c in range(0x20, 0x80)}
+        sys_widths[ord("W")] = 8
+        talk_widths = {c: 6 for c in range(0x20, 0x80)}
+        talk_widths[ord("W")] = 4
+        talk_widths[ord("A")] = 7  # 20 * 7 = 140px (2*140 + 8 = 288px > 240px!)
+        talk_widths[ord("B")] = 5  # 20 * 5 = 100px (2*100 + 8 = 208px <= 240px!)
+        en_metrics_by_style = {
+            "system": WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={},
+                native_english=True,
+            ),
+            "talk": WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={},
+                native_english=True,
+            ),
+        }
+        en_utf8_metrics_by_style = {
+            "system": WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={},
+                native_english=False,
+            ),
+            "talk": WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={},
+                native_english=False,
+            ),
+        }
+        fr_sys_only_missing_e = {
+            "system": WidthMetrics(
+                locale="fr",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={c: w for c, w in sys_widths.items()},
+                native_english=False,
+            ),
+            "talk": WidthMetrics(
+                locale="fr",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={**talk_widths, ord("é"): 6},
+                native_english=False,
+            ),
+        }
+
+        def _apply_robs(
+            robs: dict[str, Any],
+            payloads: Sequence[bytes],
+            *,
+            locale: str = "en",
+            metrics_override: dict[str, WidthMetrics] | None = None,
+            native_english: bool | None = None,
+        ):
+            eff_native = (locale == "en") if native_english is None else native_english
+            if metrics_override is not None:
+                m_map = metrics_override
+            elif locale == "fr":
+                m_map = fr_sys_only_missing_e
+            elif eff_native:
+                m_map = en_metrics_by_style
+            else:
+                m_map = en_utf8_metrics_by_style
+
+            def _fake_load_metrics(*_args: Any, style: str = "system", **_kw: Any) -> WidthMetrics:
+                return m_map[style]
+
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                side_effect=_fake_load_metrics,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=eff_native,
+                )
+
+        tmp_root = ROOT / "build"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6361052005-", dir=tmp_root) as tmp:
+            work = Path(tmp)
+            src_a = work / "r55_a.c"
+            src_b = work / "r55_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r55_a.c",
+                source_path=src_a,
+                object_path=work / "r55_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r55_b.c",
+                source_path=src_b,
+                object_path=work / "r55_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            # === 1. Finding 4937538235: Talk -> System helper propagation ===
+            # (1a) Same-TU static helper, cross-TU helper, transitive wrapper helper,
+            #      conditional restore helper, and early-return conditional helper:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern void CrossTuRestoreSys(void);\n"
+                "static void StaticRestoreSys(void) { SetTextFontGlyphs(0); }\n"
+                "static void WrapRestoreSys(void) { StaticRestoreSys(); }\n"
+                "static void MaybeRestoreSys(int c) { if (c) InitSystemTextFont(); }\n"
+                "static void EarlyReturnRestoreSys(int c) {\n"
+                "    if (c) return;\n"
+                "    ResetText();\n"
+                "}\n"
+                "static void DownstreamDraw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(6));\n"
+                "}\n"
+                "void DrawAfterUncondRestore(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    WrapRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n"
+                "void DrawAfterCrossTuRestore(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    InitTalkTextFont();\n"
+                "    CrossTuRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawAfterCondRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    if (c) StaticRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n"
+                "void DrawAfterHelperMaybeRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    MaybeRestoreSys(c);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(4));\n"
+                "}\n"
+                "void DrawAfterEarlyReturnRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    EarlyReturnRestoreSys(c);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(5));\n"
+                "}\n"
+                "void CallDownstreamAfterRestore(void) {\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    CrossTuRestoreSys();\n"
+                "    DownstreamDraw();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void CrossTuRestoreSys(void) { SetTextFontGlyphs(0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_f1 = validate_compiled_references(
+                ctx_2, target_count=8, return_renderer_observations=True
+            )
+            # Msg 1 & 2: unconditionally restored to System (16px System, NOT Talk).
+            self.assertEqual(robs_f1["direct_system_widths"].get(1), 16)
+            self.assertIn(1, robs_f1["direct_single_line_system"])
+            self.assertNotIn(1, robs_f1["direct_talk_single_line"])
+            self.assertEqual(robs_f1["direct_system_widths"].get(2), 16)
+            self.assertIn(2, robs_f1["direct_single_line_system"])
+            self.assertNotIn(2, robs_f1["direct_talk_single_line"])
+            # Msg 3, 4, 5: conditionally restored -> BOTH System AND Talk qualified at 16px!
+            for mid in (3, 4, 5):
+                self.assertEqual(robs_f1["direct_system_widths"].get(mid), 16)
+                self.assertIn(mid, robs_f1["direct_single_line_system"])
+                self.assertEqual(robs_f1["direct_talk_single_line_widths"].get(mid), 16)
+                self.assertIn(mid, robs_f1["direct_talk_single_line"])
+            # Msg 6: DownstreamDraw called only after unconditional System restore -> System only!
+            self.assertEqual(robs_f1["direct_system_widths"].get(6), 16)
+            self.assertNotIn(6, robs_f1["direct_talk_single_line"])
+
+            # End-to-end width + glyph enforcement on msg 1 (unconditional Talk->System restore):
+            # "WWW" = 24px in System (>16px!) vs 12px in Talk (<=16px) -> MUST FAIL!
+            base_ok = [b"\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"\x00"]
+            _apply_robs(robs_f1, base_ok, locale="en")
+            bad_sys_width = list(base_ok)
+            bad_sys_width[1] = b"WWW\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_robs(robs_f1, bad_sys_width, locale="en")
+            # Missing System glyph 'é' (present in Talk font only) -> MUST FAIL under French!
+            bad_sys_glyph = list(base_ok)
+            bad_sys_glyph[2] = "é".encode("utf-8") + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"missing glyph|U\+00E9"):
+                _apply_robs(robs_f1, bad_sys_glyph, locale="fr")
+
+            # === 2. Finding 4937538344: Automatic ChoiceEntryInfo[2] initializers & assignments ===
+            # (2a) Automatic brace initializer (two 140px labels: each fits 240px alone, combined 288px > 240px!)
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "extern void StartTalkChoice(const struct ChoiceEntryInfo *, struct Text *, u16 *, int, int, ProcPtr);\n"
+                "void AutoChoiceInit(struct Text *th, u16 *tm) {\n"
+                "    struct ChoiceEntryInfo choices[2] = { { 1, 0 }, { 2, 0 } };\n"
+                "    StartTalkChoice(choices, th, tm, 0, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ci = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_ci["choice_entry_pairs"])
+            # 20 * 'A' = 140px each -> 140 + 8 + 140 = 288px > 240px -> MUST FAIL!
+            payloads_140 = (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00", b"\x00", b"\x00", b"\x00", b"\x00", b"\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_robs(robs_ci, payloads_140, locale="en")
+            # Positive control: 20 * 'B' = 100px each -> 100 + 8 + 100 = 208px <= 240px -> PASSES!
+            payloads_100 = (b"\x00", b"B" * 20 + b"\x00", b"B" * 20 + b"\x00", b"\x00", b"\x00", b"\x00", b"\x00", b"\x00")
+            _apply_robs(robs_ci, payloads_100, locale="en")
+
+            # (2b) Automatic field assignments, identical labels ({1,0},{1,0}), nested struct members,
+            #      pointer arithmetic (p->msgid / p[1].msgid), hybrid init + table RHS, and dynamic index:
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "struct LocalTwoChoices { struct ChoiceEntryInfo a[2]; struct ChoiceEntryInfo b[2]; };\n"
+                "static const u16 sAltRight[2] = { 5, 6 };\n"
+                "void AutoChoiceAssign(void) {\n"
+                "    struct ChoiceEntryInfo choices[2];\n"
+                "    choices[0].msgid = 1;\n"
+                "    choices[1].msgid = 2;\n"
+                "}\n"
+                "void AutoChoiceIdentical(void) {\n"
+                "    struct ChoiceEntryInfo same[2] = { { 1, 0 }, { 1, 0 } };\n"
+                "    (void)same;\n"
+                "}\n"
+                "void AutoChoiceNestedAndHybrid(int idx) {\n"
+                "    struct LocalTwoChoices tc = {\n"
+                "        .a = { { 3, 0 }, { 4, 0 } },\n"
+                "        .b = { { 1, 0 } },\n"
+                "    };\n"
+                "    tc.b[1].msgid = sAltRight[idx];\n"
+                "}\n"
+                "void PtrChoiceAssign(struct ChoiceEntryInfo *p) {\n"
+                "    p->msgid = 2;\n"
+                "    p[1].msgid = 7;\n"
+                "}\n"
+                "void DynIdxChoiceAssign(int idx) {\n"
+                "    struct ChoiceEntryInfo dyn[2] = { { 1, 0 }, { 2, 0 } };\n"
+                "    dyn[idx].msgid = 4;\n"
+                "}\n"
+                "void AliasedPtrChoiceAssign(void) {\n"
+                "    struct ChoiceEntryInfo loc[2] = { { 5, 0 }, { 2, 0 } };\n"
+                "    struct ChoiceEntryInfo *ap = loc;\n"
+                "    ap[1].msgid = 7;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ca = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 1), robs_ca["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_ca["choice_entry_pairs"])
+            # Partial init of tc.b gives implied-zero (1, 0), and tc.b[1].msgid = sAltRight[idx] adds (1, 5), (1, 6).
+            self.assertIn((1, 0), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 5), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 6), robs_ca["choice_entry_pairs"])
+            # Pointer p->msgid = 2; p[1].msgid = 7 pairs (2, 7)!
+            self.assertIn((2, 7), robs_ca["choice_entry_pairs"])
+            # Dynamic index dyn[idx].msgid = 4 can hit either slot 0 or slot 1 -> (4, 2), (1, 4), (4, 4)!
+            self.assertIn((4, 2), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 4), robs_ca["choice_entry_pairs"])
+            self.assertIn((4, 4), robs_ca["choice_entry_pairs"])
+            # Local pointer alias ap = loc; ap[1].msgid = 7 pairs (5, 7)!
+            self.assertIn((5, 7), robs_ca["choice_entry_pairs"])
+            # Distinct nested arrays tc.a and tc.b MUST NOT cross-pair!
+            self.assertNotIn((3, 5), robs_ca["choice_entry_pairs"])
+            self.assertNotIn((3, 0), robs_ca["choice_entry_pairs"])
+            # Field-assignment pair (1, 2) rejects two 140px labels end-to-end!
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_robs(robs_ca, payloads_140, locale="en")
+
+            # === 3. Finding 4937538425: English bytewise subtitle controls (0x02 [2NL], etc.) ===
+            for is_native in (True, False):
+                en_sub_m = WidthMetrics(
+                    locale="en",
+                    style="talk",
+                    ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                    cjk_widths={},
+                    native_english=is_native,
+                )
+                # 66 * [2NL] (0x02) -> 66 fallback '?' glyphs = 396px (13 sprites, fits!)
+                st_ok = validate_payload_width(
+                    b"\x02" * 66 + b"\x00",
+                    metrics=en_sub_m,
+                    max_pixels=None,
+                    source_name=f"sub-2nl-66-native={is_native}",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+                self.assertEqual(st_ok["max_line_width"], 396)
+                # 67 * [2NL] -> 402px -> 14 sprites > 13-entry PutSubtitleHelpText lut -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"13-entry PutSubtitleHelpText lut"):
+                    validate_payload_width(
+                        b"\x02" * 67 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-2nl-67-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # 70 * [2NL] -> 420px -> overflows 2-entry SubtitleHelpProc.text capacity -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                    validate_payload_width(
+                        b"\x02" * 70 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-2nl-70-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # 35 * 2-byte extended control (0x80 0x04) = 70 raw bytes -> 420px -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                    validate_payload_width(
+                        b"\x80\x04" * 35 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-ext-70-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # Control byte after [NL] (0x01) is truncated by `while (*iter > 1)` -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"visible content after \[NL\]"):
+                    validate_payload_width(
+                        b"A\x01\x02\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-nl-2nl-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+            # End-to-end compiled StartSubtitleHelp admission rejects repeated [2NL] controls!
+            src_a.write_text(
+                '#include "global.h"\n#include "bb.h"\n'
+                "void ShowSub(void *proc) {\n"
+                "    StartSubtitleHelp(proc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_sub = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_sub["direct_subtitle"])
+            with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                _apply_robs(
+                    robs_sub,
+                    (b"\x00", b"\x02" * 70 + b"\x00", b"\x00", b"\x00"),
+                    locale="en",
+                )
+            # Multi-locale English (native_english=False, locale="en") ALSO draws bytewise via Text_DrawCharacterAscii!
+            with self.assertRaisesRegex(TextWidthContractError, r"13-entry PutSubtitleHelpText lut"):
+                _apply_robs(
+                    robs_sub,
+                    (b"\x00", b"\x02" * 67 + b"\x00", b"\x00", b"\x00"),
+                    locale="en",
+                    native_english=False,
+                )
+            # Localized non-English (e.g. French, Text_UsesLocalizedFont() == TRUE) skips controls via TextUtf8_Next!
+            _apply_robs(
+                robs_sub,
+                (b"\x00", b"\x02" * 70 + b"Bonjour\x00", b"\x00", b"\x00"),
+                locale="fr",
+                native_english=False,
+            )
+
+    def test_pr531_review_6361875154_round56_all_findings(self) -> None:
+        """PR #531 Review 6361875154: multiline Talk static width (4938239555), ItemData table ownership (4938239613), missing visible glyph rejection (4938239676), helper entry root seeding + Talk->System (4938239761/4937538235), English raw-byte TEXT (4938239808), and ChoiceEntryInfo compound/copy/alias pairing (4937538344)."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            _wrap_one_line,
+            validate_payload_width,
+        )
+
+        # === 1. Findings 4938239676 & 4938239808: missing visible glyph rejection & English raw-byte TEXT ===
+        for is_native in (True, False):
+            # (1a) Missing visible glyph 'A' (0x41) while '?' (0x3F) is present MUST FAIL across
+            #      ordinary English TEXT, direct bytewise_ascii, English SUBTITLE, and _wrap_one_line!
+            no_a_widths = {c: 6 for c in range(0x20, 0x7F) if c != 0x41}
+            en_no_a = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=no_a_widths,
+                cjk_widths={},
+                native_english=is_native,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-text-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-ascii-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                validate_payload_width(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=None,
+                    source_name=f"en-sub-missing-A-native={is_native}",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+0041.*absent"):
+                _wrap_one_line(
+                    b"A\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-wrap-missing-A-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                )
+            # Intentional raw-control fallback (0x10 absent, '?' present) still succeeds when visible glyphs exist!
+            self.assertEqual(
+                validate_payload_width(
+                    b"B\x10\x01\x01\x00",
+                    metrics=en_no_a,
+                    max_pixels=240,
+                    source_name=f"en-ctrl-fallback-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 12},
+            )
+            # Intentional spacing fallback (U+3000 in UTF-8, 0x81 0x40 in native English) still succeeds!
+            spacing_payload = b"B\x81\x40\x00" if is_native else ("B\u3000".encode("utf-8") + b"\x00")
+            sp_res = validate_payload_width(
+                spacing_payload,
+                metrics=en_no_a,
+                max_pixels=240,
+                source_name=f"en-spacing-fallback-native={is_native}",
+                renderer=TextRenderer.TEXT,
+            )
+            self.assertEqual(sp_res["max_line_width"], 18 if is_native else 22)
+
+            # (1b) Ordinary English TEXT routes through _validate_bytewise_ascii_bytes (including UTF-8 builds):
+            #      38 'A's + 10 01 01 00 stops line 1 at the first raw 0x01 -> 234px <= 240px!
+            full_6 = {c: 6 for c in range(0x20, 0x7F)}
+            en_full = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=full_6,
+                cjk_widths={},
+                native_english=is_native,
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 38 + b"\x10\x01\x01\x00",
+                    metrics=en_full,
+                    max_pixels=240,
+                    source_name=f"en-text-raw-01-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 234},
+            )
+            # Embedded 0x00 inside a control sequence terminates bytewise rendering cleanly (240px <= 240px)!
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x10\x00\x02" + b"B" * 20 + b"\x00",
+                    metrics=en_full,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name=f"en-text-raw-00-native={is_native}",
+                    renderer=TextRenderer.TEXT,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r56-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r56_a.c"
+            src_b = work / "r56_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r56_a.c",
+                source_path=src_a,
+                object_path=work / "r56_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r56_b.c",
+                source_path=src_b,
+                object_path=work / "r56_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            def _apply_with_metrics(
+                robs: dict,
+                payloads: Sequence[bytes],
+                *,
+                fm: dict,
+                locale: str = "en",
+                native_english: bool = True,
+            ) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm,
+                    rewrite=False,
+                    native_english=native_english,
+                )
+
+            # === 2. Finding 4938239555: Multiline Talk-font Text preserves static buffer width ===
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawMultilineTalkStatic(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    char *s;\n"
+                "    int i;\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th, 2);\n"
+                "    s = GetStringFromIndex(1);\n"
+                "    for (i = 0; i < 2; i++) {\n"
+                "        Text_InsertDrawString(&th, 0, 0, s);\n"
+                "        PutDrawText(0, tm, 0, 0, 2, s);\n"
+                "        s = GetStringLineEnd(s);\n"
+                "        if (*s == 0) break;\n"
+                "        s++;\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ml = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertNotIn(1, robs_ml["direct_talk"])
+            self.assertIn(1, robs_ml["direct_text_constraints"])
+            ml_cs = robs_ml["direct_text_constraints"][1]
+            self.assertEqual(len(ml_cs), 1)
+            self.assertEqual(ml_cs[0].style, "talk")
+            self.assertEqual(ml_cs[0].max_pixels, 16)
+            self.assertIsNone(ml_cs[0].max_lines)
+            fm_6 = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 6 for c in range(0x20, 0x7F)},
+            )
+            # 18px line ("AAA") in 16px Talk multiline allocation MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"18px, exceeding 16px"):
+                _apply_with_metrics(robs_ml, (b"\x00", b"AAA\x00", b"\x00", b"\x00"), fm=fm_6)
+            # 2 lines of 12px each ("AA\x01AA") PASSES (unrestricted row count max_lines=None)!
+            _apply_with_metrics(robs_ml, (b"\x00", b"AA\x01AA\x00", b"\x00", b"\x00"), fm=fm_6)
+
+            # === 3. Finding 4938239613: ItemData table ownership consumed by GetItemData ===
+            # (3a) Auxiliary global ItemData table in a later TU MUST NOT overwrite gItemData[1] IA_WEAPON!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "helpbox.h"\n'
+                "struct ItemData gItemData[2] = {\n"
+                "    { .number = 0, .nameTextId = 0, .descTextId = 0, .attributes = 0 },\n"
+                "    { .number = 1, .nameTextId = 1, .descTextId = 2, .attributes = IA_WEAPON },\n"
+                "};\n"
+                "const struct ItemData *GetItemData(int itemIndex) {\n"
+                "    return gItemData + itemIndex;\n"
+                "}\n"
+                "void ShowWeaponHelp(void) { StartHelpBoxTextInit(1, 3); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gAuxItems[2] = {\n"
+                "    { .number = 0, .nameTextId = 0, .descTextId = 0, .attributes = 0 },\n"
+                "    { .number = 1, .nameTextId = 1, .descTextId = 4, .attributes = 0 },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_item = validate_compiled_references(
+                ctx_2, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_item["helpbox_max_lines"].get(3), 1)
+            # 2-row description on msg 3 MUST FAIL against the 1-row weapon help box!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 1-row capacity"):
+                _apply_with_metrics(
+                    robs_item,
+                    (b"\x00", b"Ok\x00", b"One\x00", b"Row1\x01Row2\x00", b"One\x00", b"\x00"),
+                    fm=fm_6,
+                )
+            _apply_with_metrics(
+                robs_item,
+                (b"\x00", b"Ok\x00", b"One\x00", b"OneRow\x00", b"One\x00", b"\x00"),
+                fm=fm_6,
+            )
+
+            # (3b) Custom GetItemData consuming a unit-local static ItemData table ignores same-named
+            #      static table in another TU!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "helpbox.h"\n'
+                "static const struct ItemData sItems[2] = {\n"
+                "    { .number = 0, .attributes = 0 },\n"
+                "    { .number = 1, .descTextId = 2, .attributes = IA_WEAPON },\n"
+                "};\n"
+                "const struct ItemData *GetItemData(int itemIndex) {\n"
+                "    return &sItems[itemIndex];\n"
+                "}\n"
+                "void ShowStaticWeaponHelp(void) { StartHelpBoxTextInit(1, 3); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "static const struct ItemData sItems[2] = {\n"
+                "    { .number = 0, .attributes = 0 },\n"
+                "    { .number = 1, .descTextId = 4, .attributes = 0 },\n"
+                "};\n"
+                "u16 KeepStaticAux(void) { return sItems[1].descTextId; }\n",
+                encoding="ascii",
+            )
+            _, _, robs_sitem = validate_compiled_references(
+                ctx_2, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sitem["helpbox_max_lines"].get(3), 1)
+
+            # === 4. Findings 4938239761 & 4937538235: Root-only System seeding & Talk->System helpers ===
+            # Talk glyphs = 4px, System glyphs = 8px, allocation = 16px (2 tiles):
+            # 3 glyphs = 12px in Talk (FITS) vs 24px in System (EXCEEDS 16px)!
+            fm_4_vs_8 = _synthetic_font_metrics(
+                ascii_system={c: 8 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 4 for c in range(0x20, 0x7F)},
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void RestoreSys(void) { SetTextFontGlyphs(0); }\n"
+                "static void TalkInner(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "static void TalkOnlyHelper(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    TalkInner();\n"
+                "}\n"
+                "static void EscapingCallback(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n"
+                "const void * const gCbTable[1] = { (const void *)EscapingCallback };\n"
+                "void EntryTalkFlow(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    TalkOnlyHelper();\n"
+                "    EscapingCallback();\n"
+                "    RestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(4));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_seed = validate_compiled_references(
+                ctx_1, target_count=6, return_renderer_observations=True
+            )
+            # Non-escaping static helpers called ONLY after SetTextFontGlyphs(1): Talk-only (16px)!
+            self.assertNotIn(1, robs_seed["direct_system"])
+            self.assertNotIn(2, robs_seed["direct_system"])
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(1), 16)
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(2), 16)
+            # Address-taken callback retains System AND Talk!
+            self.assertEqual(robs_seed["direct_system_widths"].get(3), 16)
+            self.assertEqual(robs_seed["direct_talk_single_line_widths"].get(3), 16)
+            # Draw after RestoreSys() helper is restored to System!
+            self.assertEqual(robs_seed["direct_system_widths"].get(4), 16)
+            self.assertNotIn(4, robs_seed["direct_talk_single_line"])
+            # 3 glyphs (12px Talk, 24px System) PASS on msg 1 & 2, FAIL on msg 3 & 4!
+            _apply_with_metrics(
+                robs_seed,
+                (b"\x00", b"AAA\x00", b"AAAA\x00", b"AA\x00", b"AA\x00", b"\x00"),
+                fm=fm_4_vs_8,
+            )
+            # 5 glyphs (20px Talk > 16px) on msg 1 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAAAA\x00", b"AAA\x00", b"AA\x00", b"AA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+            # 3 glyphs (24px System > 16px) on EscapingCallback msg 3 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAA\x00", b"AAA\x00", b"AAA\x00", b"AA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+            # 3 glyphs (24px System > 16px) after RestoreSys() on msg 4 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_with_metrics(
+                    robs_seed,
+                    (b"\x00", b"AAA\x00", b"AAA\x00", b"AA\x00", b"AAA\x00", b"\x00"),
+                    fm=fm_4_vs_8,
+                )
+
+            # === 5. Finding 4937538344: ChoiceEntryInfo compound-literal, struct-copy, and multi-hop pointer pairs ===
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "extern void StartTalkChoice(const struct ChoiceEntryInfo *, struct Text *, u16 *, int, int, ProcPtr);\n"
+                "void CompoundAndCopyChoices(struct Text *th, u16 *tm) {\n"
+                "    struct ChoiceEntryInfo c1[2];\n"
+                "    struct ChoiceEntryInfo c2[2];\n"
+                "    struct ChoiceEntryInfo c3[2] = { { 5, 0 }, { 0, 0 } };\n"
+                "    struct ChoiceEntryInfo a = { 3, 0 };\n"
+                "    struct ChoiceEntryInfo b = { 4, 0 };\n"
+                "    struct ChoiceEntryInfo *p = c3;\n"
+                "    struct ChoiceEntryInfo *q = p;\n"
+                "    c1[0] = (struct ChoiceEntryInfo){ 1, 0 };\n"
+                "    c1[1] = (struct ChoiceEntryInfo){ 2, 0 };\n"
+                "    c2[0] = a;\n"
+                "    c2[1] = b;\n"
+                "    q[1].msgid = 6;\n"
+                "    StartTalkChoice(c1, th, tm, 0, 0, 0);\n"
+                "    StartTalkChoice(c2, th, tm, 0, 0, 0);\n"
+                "    StartTalkChoice(c3, th, tm, 0, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cc = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_cc["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_cc["choice_entry_pairs"])
+            self.assertIn((5, 6), robs_cc["choice_entry_pairs"])
+            # Combined 140 + 8 + 140 = 288px > 240px on compound-literal pair (1, 2) MUST FAIL!
+            fm_7 = _synthetic_font_metrics(
+                ascii_system={c: 7 for c in range(0x20, 0x7F)},
+                ascii_talk={c: 7 for c in range(0x20, 0x7F)},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_with_metrics(
+                    robs_cc,
+                    (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00", b"Ok\x00", b"Ok\x00", b"Ok\x00", b"Ok\x00", b"\x00"),
+                    fm=fm_7,
+                )
+
+    def test_pr531_review_round58_qualified_font_object_identity_regressions(self) -> None:
+        """PR #531 Review 6363679085 finding 4939788728: linkage/TU-qualified font-object identities."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        # Asymmetric metrics: System = 8px/glyph, Talk = 4px/glyph, 2-tile (16px) allocation.
+        # 3 glyphs = 24px in System (EXCEEDS 16px) vs 12px in Talk (FITS 16px).
+        fm_sys8_talk4 = _synthetic_font_metrics(
+            ascii_system={c: 8 for c in range(0x20, 0x7F)},
+            ascii_talk={c: 4 for c in range(0x20, 0x7F)},
+        )
+
+        with tempfile.TemporaryDirectory(prefix="pr531-r58-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r58_a.c"
+            src_b = work / "r58_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r58_a.c",
+                source_path=src_a,
+                object_path=work / "r58_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r58_b.c",
+                source_path=src_b,
+                object_path=work / "r58_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            def _apply_r58(robs: dict, payloads: Sequence[bytes]) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm_sys8_talk4,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (1) Distinct `static struct Font sFont` in two separate C files MUST NOT collide
+            #     during ProcCmd propagation (InitB=System -> InitA=Talk -> DrawB -> DrawA -> LaterTalkB).
+            #     LaterTalkB also forces b.c's TU-wide fallback to "both", proving ProcCmd lookup
+            #     actually resolves b.c's qualified key `static:src/r58_b.c:&sFont` to strict System!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "static struct Font sFont;\n"
+                "void InitA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void DrawA(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern void InitA(ProcPtr proc);\n"
+                "extern void DrawA(ProcPtr proc);\n"
+                "static struct Font sFont;\n"
+                "static void InitB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void DrawB(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void LaterTalkB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    SetTextFont(&sFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_R58Static[] = {\n"
+                "    PROC_CALL(InitB),\n"
+                "    PROC_CALL(InitA),\n"
+                "    PROC_CALL(DrawB),\n"
+                "    PROC_CALL(DrawA),\n"
+                "    PROC_CALL(LaterTalkB),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_static = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            # DrawB draws msg 1 strictly under System (16px), NOT Talk!
+            self.assertEqual(robs_static["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_static["direct_talk_single_line"])
+            # DrawA draws msg 2 strictly under Talk (16px), NOT System!
+            self.assertEqual(robs_static["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_static["direct_system"])
+            # Verify runtime width enforcement: 2 glyphs System (16px) + 4 glyphs Talk (16px) PASS.
+            _apply_r58(robs_static, (b"\x00", b"AA\x00", b"AAAA\x00", b"\x00"))
+            # 3 glyphs on msg 1 = 24px System > 16px MUST FAIL (would wrongly pass if classified Talk=12px!).
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_static, (b"\x00", b"AAA\x00", b"AAAA\x00", b"\x00"))
+            # 5 glyphs on msg 2 = 20px Talk > 16px MUST FAIL.
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_r58(robs_static, (b"\x00", b"AA\x00", b"AAAAA\x00", b"\x00"))
+
+            # (2) External `struct Font sFont` in a.c MUST NOT collide with `static struct Font sFont` in b.c!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "struct Font sFont;\n"
+                "void InitA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&sFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void DrawA(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mixed = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_mixed["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_mixed["direct_talk_single_line"])
+            self.assertEqual(robs_mixed["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_mixed["direct_system"])
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_mixed, (b"\x00", b"AAA\x00", b"AAAA\x00", b"\x00"))
+
+            # (3) Genuine cross-TU `extern struct Font gSharedFont` (including prior extern decl +
+            #     definition in the same TU, which produces a DWARF DW_AT_specification DIE!) DOES
+            #     still propagate Talk from a.c -> b.c, while function-local `struct Font localFont`
+            #     in separate functions stays isolated!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern struct Font gSharedFont;\n"
+                "struct Font gSharedFont = { 0 };\n"
+                "void InitSharedA(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&gSharedFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void LocalTalkFontA(void) {\n"
+                "    struct Font localFont;\n"
+                "    InitTextFont(&localFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "proc.h"\n'
+                "extern struct Font gSharedFont;\n"
+                "extern void InitSharedA(ProcPtr proc);\n"
+                "static void InitSharedB(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitTextFont(&gSharedFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void DrawSharedB(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&gSharedFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void LocalSysFontB(void) {\n"
+                "    struct Font localFont;\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    InitTextFont(&localFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFont(&localFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_R58Extern[] = {\n"
+                "    PROC_CALL(InitSharedB),\n"
+                "    PROC_CALL(InitSharedA),\n"
+                "    PROC_CALL(DrawSharedB),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ext = validate_compiled_references(
+                ctx_2, target_count=4, return_renderer_observations=True
+            )
+            # Shared extern font propagated Talk from InitSharedA -> DrawSharedB!
+            self.assertEqual(robs_ext["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_ext["direct_system"])
+            # Local `localFont` in LocalSysFontB was NOT polluted by LocalTalkFontA's `localFont`!
+            self.assertEqual(robs_ext["direct_system_widths"].get(2), 16)
+            self.assertNotIn(2, robs_ext["direct_talk_single_line"])
+            # 4 glyphs Talk (16px) on msg 1 + 2 glyphs System (16px) on msg 2 PASS!
+            _apply_r58(robs_ext, (b"\x00", b"AAAA\x00", b"AA\x00", b"\x00"))
+            # 3 glyphs System (24px > 16px) on msg 2 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_r58(robs_ext, (b"\x00", b"AAAA\x00", b"AAA\x00", b"\x00"))
+
+    def test_pr531_review_6366729561_init_sprite_text_font_glyph_preservation(self) -> None:
+        """PR #531 Review 6366729561 finding 4942330205: InitSpriteTextFont preserves font->glyphs in native-English/en+qps and resets to System under FE8_LOCALIZED_FONT_ENABLED."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+
+        registry = load_width_registry(REGISTRY_PATH)
+        scratch_parent = ROOT / "build/test-scratch"
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        # Asymmetric metrics where Talk is WIDER than System (System=4px, Talk=8px) AND
+        # glyph 'Z' exists ONLY in System (missing in Talk). Under a 2-tile (16px) Text:
+        # - "AAA" = 12px System (FITS) vs 24px Talk (OVERFLOWS 16px!)
+        # - "Z"   = 4px System (VALID) vs missing glyph in Talk (REJECTED!)
+        sys_widths = {c: 4 for c in range(0x20, 0x7F)}
+        talk_widths = {c: 8 for c in range(0x20, 0x7F)}
+        fm_sys4_talk8 = _synthetic_font_metrics(
+            ascii_system=sys_widths,
+            ascii_talk=talk_widths,
+        )
+        del fm_sys4_talk8["ascii"]["talk"][ord("Z")]
+
+        with tempfile.TemporaryDirectory(prefix="pr531-r6366729561-f2-", dir=scratch_parent) as tmp:
+            work = Path(tmp)
+            # Mirrors src/fontgrp.c:363-375 and 1279-1291 using the real include/fontgrp.h ->
+            # include/localized_font.h FE8_LOCALIZED_FONT_ENABLED profile condition.
+            fontgrp_src = work / "fontgrp_lane.c"
+            fontgrp_src.write_text(
+                '#include "global.h"\n'
+                '#include "fontgrp.h"\n'
+                "void InitTextFont(struct Font *font, void *vramDest, int chr, int palid) {\n"
+                "    (void)vramDest; (void)chr; (void)palid;\n"
+                "    SetTextFont(font);\n"
+                "    InitSystemTextFont();\n"
+                "}\n"
+                "void InitSpriteTextFont(struct Font *font, void *vramDest, int c) {\n"
+                "    font->vramDest = vramDest;\n"
+                "    font->palid = (c & 0xF) + 16;\n"
+                "    font->chr_counter = 0;\n"
+                "    font->lang = GetLang();\n"
+                "    SetTextFont(font);\n"
+                "#ifdef FE8_LOCALIZED_FONT_ENABLED\n"
+                "    SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM);\n"
+                "#endif\n"
+                "}\n",
+                encoding="ascii",
+            )
+            caller_src = work / "sprite_caller.c"
+            caller_src.write_text(
+                '#include "global.h"\n'
+                '#include "fontgrp.h"\n'
+                '#include "proc.h"\n'
+                "static struct Font sSpriteFont;\n"
+                "static struct Font sProcSpriteFont;\n"
+                "void UnrelatedSysWriter(void) {\n"
+                "    InitTextFont(&sSpriteFont, (void *)0x06001000, 0x80, 0);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void SameFnTalkThenSpriteReinit(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sSpriteFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitSpriteTextFont(&sSpriteFont, (void *)0x06010000, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void ProcSetupTalk(ProcPtr proc) {\n"
+                "    (void)proc;\n"
+                "    InitSpriteTextFont(&sProcSpriteFont, (void *)0x06010000, 0);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "static void ProcSpriteReinitAndDraw(ProcPtr proc) {\n"
+                "    struct Text th;\n"
+                "    (void)proc;\n"
+                "    InitText(&th, 2);\n"
+                "    InitSpriteTextFont(&sProcSpriteFont, (void *)0x06010000, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "void SiblingInitTextFontResetsToSystem(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFont(&sSpriteFont);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitTextFont(&sSpriteFont, (void *)0x06001000, 0x80, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    SetTextFont(0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScr_SpriteReinit[] = {\n"
+                "    PROC_CALL(ProcSetupTalk),\n"
+                "    PROC_CALL(ProcSpriteReinitAndDraw),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+
+            def _apply_f2(robs: dict, payloads: Sequence[bytes]) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    fallback_payloads=tuple(b"\x00" for _ in payloads),
+                    compiled_models={},
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fm_sys4_talk8,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (1) Native-English + en+qps lane (FE8_EXPANSION_ENABLED_LOCALE_MASK=0x81u ->
+            #     FE8_LOCALIZED_FONT_ENABLED is OFF): InitSpriteTextFont preserves Talk on msg 1
+            #     and msg 2, while sibling InitTextFont still resets msg 3 to System!
+            en_flags = ("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x81u")
+            ctx_en = _write_context(
+                work / "ctx_en.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/fontgrp.c",
+                        source_path=fontgrp_src,
+                        object_path=work / "fontgrp_en.o",
+                        extra_flags=en_flags,
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_en.o",
+                        extra_flags=en_flags,
+                    ),
+                ],
+            )
+            _, _, robs_en = validate_compiled_references(
+                ctx_en, target_count=4, return_renderer_observations=True
+            )
+            # msg 1 (same-fn) and msg 2 (ProcCmd) MUST stay Talk (16px) and NOT reset to System!
+            self.assertEqual(robs_en["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_en["direct_system"])
+            self.assertEqual(robs_en["direct_talk_single_line_widths"].get(2), 16)
+            self.assertNotIn(2, robs_en["direct_system"])
+            # msg 3 (sibling InitTextFont) MUST still reset to System (16px)!
+            self.assertEqual(robs_en["direct_system_widths"].get(3), 16)
+            self.assertNotIn(3, robs_en["direct_talk_single_line"])
+            # 2 Talk glyphs (16px) on msg 1 & 2 + 4 System glyphs / 'Z' (16px) on msg 3 PASS!
+            _apply_f2(robs_en, (b"\x00", b"AA\x00", b"AA\x00", b"AAAZ\x00"))
+            # 3 glyphs on msg 1 = 24px Talk > 16px MUST FAIL (12px System would have wrongly passed!).
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_f2(robs_en, (b"\x00", b"AAA\x00", b"AA\x00", b"AAAZ\x00"))
+            # 3 glyphs on msg 2 (ProcCmd) = 24px Talk > 16px MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_f2(robs_en, (b"\x00", b"AA\x00", b"AAA\x00", b"AAAZ\x00"))
+            # Missing Talk glyph 'Z' (U+005A) on msg 1 MUST FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"U\+005A.*absent"):
+                _apply_f2(robs_en, (b"\x00", b"Z\x00", b"AA\x00", b"AAAZ\x00"))
+
+            # (2) Localized lane (FE8_EXPANSION_ENABLED_LOCALE_MASK=0x02u ->
+            #     FE8_LOCALIZED_FONT_ENABLED=1): compiled InitSpriteTextFont calls
+            #     SetTextFontGlyphs(TEXT_GLYPHS_SYSTEM) and resets msg 1 & msg 2 to System!
+            loc_flags = ("-O0", "-g2", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x02u")
+            ctx_loc = _write_context(
+                work / "ctx_loc.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/fontgrp.c",
+                        source_path=fontgrp_src,
+                        object_path=work / "fontgrp_loc.o",
+                        extra_flags=loc_flags,
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_loc.o",
+                        extra_flags=loc_flags,
+                    ),
+                ],
+            )
+            _, _, robs_loc = validate_compiled_references(
+                ctx_loc, target_count=4, return_renderer_observations=True
+            )
+            for mid in (1, 2, 3):
+                self.assertEqual(robs_loc["direct_system_widths"].get(mid), 16)
+                self.assertNotIn(mid, robs_loc["direct_talk_single_line"])
+            # Under localized System reset, "AAAZ" (16px System, 'Z' present in System) PASSES on all 3!
+            _apply_f2(robs_loc, (b"\x00", b"AAAZ\x00", b"AAAZ\x00", b"AAAZ\x00"))
+            # 5 System glyphs = 20px > 16px STILL FAILS!
+            with self.assertRaisesRegex(TextWidthContractError, r"20px, exceeding 16px"):
+                _apply_f2(robs_loc, (b"\x00", b"AAAAA\x00", b"AAAZ\x00", b"AAAZ\x00"))
+
+            # (3) Single-file fallback (no src/fontgrp.c in context): respects compile profile flags!
+            ctx_single_en = _write_context(
+                work / "ctx_single_en.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_single_en.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            _, _, robs_single_en = validate_compiled_references(
+                ctx_single_en, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_single_en["direct_talk_single_line_widths"].get(1), 16)
+            self.assertNotIn(1, robs_single_en["direct_system"])
+            self.assertEqual(robs_single_en["direct_system_widths"].get(3), 16)
+
+            ctx_single_loc = _write_context(
+                work / "ctx_single_loc.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sprite_caller.c",
+                        source_path=caller_src,
+                        object_path=work / "caller_single_loc.o",
+                        extra_flags=("-O0", "-g2", "-DFE8_LOCALIZED_FONT_ENABLED=1"),
+                    ),
+                ],
+            )
+            _, _, robs_single_loc = validate_compiled_references(
+                ctx_single_loc, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_single_loc["direct_system_widths"].get(1), 16)
+            self.assertNotIn(1, robs_single_loc["direct_talk_single_line"])
+
+    def test_review_6367741677_compiled_box_config_row_capacity(self):
+        """PR #531 Review 6367741677 finding 4943151112: compiled BoxDialogue consumers carry
+        selected initialized-row capacities from StartBoxDialogue/SetDialogueBoxConfig/
+        EventText_StartBoxDialogueMsg and fail closed on invalid/unresolved configs.
+        """
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled BoxDialogue observation")
+
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_cfg.c"
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "extern void EventText_StartBoxDialogueMsg(void *proc, u16 stringIndex, u32 flags);\n"
+                "extern void StartBoxDialogueExt(int x, int y, int msgId, u16 *vram, int pal, ProcPtr p);\n"
+                "void Box3Rows(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "}\n"
+                "void Box5Rows(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void Box2Rows(void) {\n"
+                "    StartBoxDialogueExt(0, 0, 3, 0, 0, 0);\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void BoxEv5Rows(void *p) {\n"
+                "    EventText_StartBoxDialogueMsg(p, 4, 0x0010);\n"
+                "}\n"
+                "void BoxEv3Rows(void *p) {\n"
+                "    EventText_StartBoxDialogueMsg(p, 5, 0x0030);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cfg.c",
+                        source_path=src,
+                        object_path=work / "box_cfg.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 3, 2: 5, 3: 2, 4: 5, 5: 3},
+            )
+
+            def _apply_boxes(payloads, *, locale="en", rewrite=False):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=payloads,
+                    fallback_payloads=(b"\x00",) * 6,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=rewrite,
+                    native_english=(locale == "en"),
+                )
+
+            ok_payloads = (
+                b"\x00",
+                b"A\x01B\x01C\x00",           # msg 1: 3 rows <= 3
+                b"A\x01B\x01C\x01D\x01E\x00",  # msg 2: 5 rows <= 5
+                b"A\x01B\x00",                 # msg 3: 2 rows <= 2
+                b"A\x01B\x01C\x01D\x00",       # msg 4: 4 rows <= 5
+                b"A\x01B\x01C\x00",           # msg 5: 3 rows <= 3
+            )
+            _apply_boxes(ok_payloads)
+
+            # msg 1 (ordinary StartBoxDialogue, 3 rows) rejects 4-row payload.
+            bad_1 = list(ok_payloads)
+            bad_1[1] = b"A\x01A\x01A\x01A\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*exceeding 3-row initialized capacity"):
+                _apply_boxes(tuple(bad_1))
+
+            # msg 3 (SetDialogueBoxConfig(0x0201), 2 rows) rejects 3-row payload.
+            bad_3 = list(ok_payloads)
+            bad_3[3] = b"A\x01B\x01C\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*exceeding 2-row initialized capacity"):
+                _apply_boxes(tuple(bad_3))
+
+            # msg 5 (EventText_StartBoxDialogueMsg(..., 0x30), 3 rows) rejects 4-row payload.
+            bad_5 = list(ok_payloads)
+            bad_5[5] = b"A\x01B\x01C\x01D\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0005.*exceeding 3-row initialized capacity"):
+                _apply_boxes(tuple(bad_5))
+
+            # Negative controls: >5 rows (0x0601) and dynamic config fail closed!
+            for bad_name, bad_c in (
+                (
+                    "oob6",
+                    "void Bad6(void) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(0x0601); }\n",
+                ),
+                (
+                    "dyn",
+                    "void BadDyn(u16 c) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(c); }\n",
+                ),
+            ):
+                with self.subTest(bad_config=bad_name):
+                    bsrc = work / f"bad_{bad_name}.c"
+                    bsrc.write_text(
+                        '#include "global.h"\n#include "helpbox.h"\n' + bad_c,
+                        encoding="ascii",
+                    )
+                    bctx = _write_context(
+                        work / f"bad_{bad_name}.json",
+                        [
+                            _unit_dict(
+                                compiler,
+                                logical_source=f"src/bad_{bad_name}.c",
+                                source_path=bsrc,
+                                object_path=work / f"bad_{bad_name}.o",
+                                extra_flags=("-O0", "-g2"),
+                            )
+                        ],
+                    )
+                    with self.assertRaisesRegex(
+                        CompiledInputError, r"unresolved or invalid BoxDialogue config"
+                    ):
+                        validate_compiled_references(
+                            bctx, target_count=3, return_renderer_observations=True
+                        )
+
+    def test_review_6369111236_nested_box_setter_and_conditional_return(self):
+        """PR #531 Review 6369111236 (4944211088 & 4944211166): suffix-aware nested setters
+        and conditional early exits preserve the minimum reachable BoxDialogue row capacity."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "box_cfg_flow.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void NestedTwoRow(int flag) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "    }\n"
+                "}\n"
+                "void CondReturnBraced(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    if (stop) {\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void CondReturnUnbraced(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    if (stop) return;\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void CondReturnThenNarrow(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "    if (stop) {\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void CondGotoSkip(int skip) {\n"
+                "    StartBoxDialogue(0, 0, 5, 0);\n"
+                "    if (skip) goto done;\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n"
+                "void DrawTextPriorNested(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(6, 0, 0);\n"
+                "}\n"
+                "void UncondFiveRow(void) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cfg_flow.c",
+                        source_path=src,
+                        object_path=work / "box_cfg_flow.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            rows = robs["direct_box_max_rows"]
+            self.assertEqual(rows[1], 2)  # nested if { SetDialogueBoxConfig(0x0201) } -> min(3, 2)
+            self.assertEqual(rows[2], 3)  # braced if (stop) { return; } before 0x10 -> min(3, 5)
+            self.assertEqual(rows[3], 3)  # unbraced if (stop) return; before 0x10 -> min(3, 5)
+            self.assertEqual(rows[4], 2)  # conditional return before narrower 0x0201 -> min(3, 2)
+            self.assertEqual(rows[5], 3)  # conditional goto skipping 0x10 -> min(3, 5)
+            self.assertEqual(rows[6], 2)  # nested prior setter before DrawText -> min(3, 2)
+            self.assertEqual(rows[7], 5)  # unconditional 0x10 -> 5 rows
+
+    def test_review_6369484572_interprocedural_box_config_helper_effects(self):
+        """PR #531 Review 6369484572 finding 4944497368: propagate same-TU, cross-TU,
+        transitive, static-scoped, recursive, direct-field, and caller-continuation
+        BoxDialogue config effects before choosing row capacity, and fail closed on
+        unresolved/invalid helper effects."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            tu_b = work / "box_helpers_b.c"
+            tu_b.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void InnerTwo(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "void OuterTwo(void) { InnerTwo(); }\n"
+                "static void SameNameHelper(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "void BoxStaticB(void) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "    SameNameHelper();\n"
+                "}\n"
+                "void MaybeFiveHelper(int flag) {\n"
+                "    if (flag) { SetDialogueBoxConfig(0x0010); }\n"
+                "}\n"
+                "void AlwaysFiveHelper(void) {\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void RecTwoHelper(int n) {\n"
+                "    if (n <= 0) return;\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "    RecTwoHelper(n - 1);\n"
+                "}\n"
+                "void DirectFieldTwoHelper(void) {\n"
+                "    gBoxDialogueConf.unk_42 = 0x0201;\n"
+                "}\n"
+                "void NoopBoxHelper(void) {\n"
+                "    volatile int x = 1;\n"
+                "    (void)x;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            tu_a = work / "box_helpers_a.c"
+            tu_a.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "extern void OuterTwo(void);\n"
+                "extern void MaybeFiveHelper(int flag);\n"
+                "extern void AlwaysFiveHelper(void);\n"
+                "extern void RecTwoHelper(int n);\n"
+                "extern void DirectFieldTwoHelper(void);\n"
+                "extern void NoopBoxHelper(void);\n"
+                "static void LocalTwo(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "static void SameNameHelper(void) { SetDialogueBoxConfig(0x0010); }\n"
+                "void BoxSameTuTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    LocalTwo();\n"
+                "}\n"
+                "void BoxCrossTuTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    OuterTwo();\n"
+                "}\n"
+                "void BoxStaticA(void) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    SameNameHelper();\n"
+                "}\n"
+                "void BoxCondFive(int f) {\n"
+                "    StartBoxDialogue(0, 0, 5, 0);\n"
+                "    MaybeFiveHelper(f);\n"
+                "}\n"
+                "void BoxUncondFive(void) {\n"
+                "    StartBoxDialogue(0, 0, 6, 0);\n"
+                "    AlwaysFiveHelper();\n"
+                "}\n"
+                "void BoxRecTwo(int n) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    RecTwoHelper(n);\n"
+                "}\n"
+                "void BoxDirectFieldTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 8, 0);\n"
+                "    DirectFieldTwoHelper();\n"
+                "}\n"
+                "static void WrappedStartBox(void) {\n"
+                "    StartBoxDialogue(0, 0, 9, 0);\n"
+                "}\n"
+                "void BoxCallerPostConfig(void) {\n"
+                "    WrappedStartBox();\n"
+                "    OuterTwo();\n"
+                "}\n"
+                "void BoxDrawTextHelperBefore(void) {\n"
+                "    OuterTwo();\n"
+                "    StartBoxDialogueDrawText(10, 0, 0);\n"
+                "}\n"
+                "void BoxHarmlessHelper(void) {\n"
+                "    StartBoxDialogue(0, 0, 11, 0);\n"
+                "    NoopBoxHelper();\n"
+                "}\n"
+                "void BoxSwitchBreakIsolation(int k) {\n"
+                "    switch (k) {\n"
+                "    case 0:\n"
+                "        StartBoxDialogue(0, 0, 12, 0);\n"
+                "        break;\n"
+                "    case 1:\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "        break;\n"
+                "    }\n"
+                "}\n"
+                "void BoxCondGotoTargetBeforeSkip(int flag) {\n"
+                "    StartBoxDialogue(0, 0, 13, 0);\n"
+                "    if (flag) {\n"
+                "        goto narrow;\n"
+                "    }\n"
+                "    goto done;\n"
+                "narrow:\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_helpers_a.c",
+                        source_path=tu_a,
+                        object_path=work / "box_helpers_a.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_helpers_b.c",
+                        source_path=tu_b,
+                        object_path=work / "box_helpers_b.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=14, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {
+                    1: 2,   # same-TU helper -> 2 rows
+                    2: 2,   # cross-TU transitive helper -> 2 rows
+                    3: 5,   # TU-A static SameNameHelper -> 5 rows
+                    4: 2,   # TU-B static SameNameHelper -> 2 rows
+                    5: 3,   # conditional 5-row helper -> min(3, 5) = 3 rows
+                    6: 5,   # unconditional 5-row helper -> 5 rows
+                    7: 2,   # recursive 2-row helper -> 2 rows
+                    8: 2,   # direct gBoxDialogueConf.unk_42 = 0x0201 -> 2 rows
+                    9: 2,   # caller continuation after wrapper -> 2 rows
+                    10: 2,  # prior helper before StartBoxDialogueDrawText -> 2 rows
+                    11: 3,  # harmless helper -> 3 rows
+                    12: 3,  # switch case break isolates sibling case setter -> 3 rows
+                    13: 2,  # conditional goto reaches intervening narrow label -> 2 rows
+                },
+            )
+
+            # End-to-end width contract: 3-row payload rejected for both same-TU (msg 1)
+            # and cross-TU (msg 2) 2-row helpers, while 2-row payload passes.
+            base_payloads = [b"\x00"] + [b"A\x01B\x00"] * 13
+
+            def _run_contract(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 14,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            _run_contract(base_payloads)
+            for msg_id in (1, 2, 4, 7, 8, 9, 10):
+                with self.subTest(reject_3row_msg=msg_id):
+                    bad = list(base_payloads)
+                    bad[msg_id] = b"A\x01B\x01C\x00"
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{msg_id:04X}.*exceeding 2-row initialized capacity",
+                    ):
+                        _run_contract(bad)
+
+            # Negative controls: dynamic helper setter, >5-row helper setter, compound
+            # direct gBoxDialogueConf.unk_42 write, unproven indirect call, and unresolved
+            # external helper all fail closed rather than defaulting to 3 rows.
+            for bad_name, helper_c, caller_c in (
+                (
+                    "helper_dynamic_arg",
+                    "void DynCfg(u16 c) { SetDialogueBoxConfig(c); }\n",
+                    "extern void DynCfg(u16 c);\n"
+                    "void CallDyn(u16 c) { StartBoxDialogue(0, 0, 1, 0); DynCfg(c); }\n",
+                ),
+                (
+                    "helper_oob6",
+                    "void SixCfg(void) { SetDialogueBoxConfig(0x0601); }\n",
+                    "extern void SixCfg(void);\n"
+                    "void CallSix(void) { StartBoxDialogue(0, 0, 1, 0); SixCfg(); }\n",
+                ),
+                (
+                    "helper_direct_field_or",
+                    "void MutCfg(u16 c) { gBoxDialogueConf.unk_42 |= c; }\n",
+                    "extern void MutCfg(u16 c);\n"
+                    "void CallMut(u16 c) { StartBoxDialogue(0, 0, 1, 0); MutCfg(c); }\n",
+                ),
+                (
+                    "indirect_call_after_start",
+                    "",
+                    "void CallInd(void (*cb)(void)) { StartBoxDialogue(0, 0, 1, 0); cb(); }\n",
+                ),
+                (
+                    "unresolved_external_helper",
+                    "",
+                    "extern void UnknownBoxHelper(void);\n"
+                    "void CallExt(void) { StartBoxDialogue(0, 0, 1, 0); UnknownBoxHelper(); }\n",
+                ),
+            ):
+                with self.subTest(bad_helper=bad_name):
+                    units = []
+                    if helper_c:
+                        hsrc = work / f"bad_h_{bad_name}.c"
+                        hsrc.write_text(
+                            '#include "global.h"\n#include "helpbox.h"\n' + helper_c,
+                            encoding="ascii",
+                        )
+                        units.append(
+                            _unit_dict(
+                                compiler,
+                                logical_source=f"src/bad_h_{bad_name}.c",
+                                source_path=hsrc,
+                                object_path=work / f"bad_h_{bad_name}.o",
+                                extra_flags=("-O0", "-g2"),
+                            )
+                        )
+                    csrc = work / f"bad_c_{bad_name}.c"
+                    csrc.write_text(
+                        '#include "global.h"\n#include "helpbox.h"\n' + caller_c,
+                        encoding="ascii",
+                    )
+                    units.append(
+                        _unit_dict(
+                            compiler,
+                            logical_source=f"src/bad_c_{bad_name}.c",
+                            source_path=csrc,
+                            object_path=work / f"bad_c_{bad_name}.o",
+                            extra_flags=("-O0", "-g2"),
+                        )
+                    )
+                    bctx = _write_context(work / f"bad_{bad_name}.json", units)
+                    with self.assertRaisesRegex(
+                        CompiledInputError, r"unresolved or invalid BoxDialogue config"
+                    ):
+                        validate_compiled_references(
+                            bctx, target_count=3, return_renderer_observations=True
+                        )
+
+    def test_review_6370543403_local_shadow_exempt_and_definite_overwrite(self):
+        """PR #531 Review 6370543403 (4945359371 & 4945359500): TU-local definitions of
+        exempt-named helpers are resolved before primitive exemptions, and definite
+        BoxDialogue config overwrites clear prior unresolved state."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "box_shadow_overwrite.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void BoxDialogueShouldAnimateText(void) {\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "static void DefiniteTwoRowHelper(void) {\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void ShadowLocalExempt(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    BoxDialogueShouldAnimateText();\n"
+                "}\n"
+                "void OverwriteDirect(u16 dyn) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void OverwriteViaHelper(u16 dyn) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    DefiniteTwoRowHelper();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_shadow_overwrite.c",
+                        source_path=src,
+                        object_path=work / "box_shadow_overwrite.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs["direct_box_max_rows"], {1: 2, 2: 2, 3: 2})
+
+            # Conditional overwrite after dynamic config must STILL fail closed!
+            bad = work / "box_cond_after_dyn.c"
+            bad.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void CondAfterDyn(u16 dyn, int flag) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    SetDialogueBoxConfig(dyn);\n"
+                "    if (flag) { SetDialogueBoxConfig(0x0201); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            bctx = _write_context(
+                work / "bad_ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cond_after_dyn.c",
+                        source_path=bad,
+                        object_path=work / "box_cond_after_dyn.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError, r"unresolved or invalid BoxDialogue config"
+            ):
+                validate_compiled_references(
+                    bctx, target_count=2, return_renderer_observations=True
+                )
+
+    def test_review_6370852425_schema_ia_lock3_and_compiled_tactician_grids(self):
+        """PR #531 Review 6370852425 (4945599209 & 4945599297):
+        - Schema numeric IA_LOCK_3 (0x0401 -> 3 rows) vs IA_NEGATE_FLYING (0x4001 -> 1 row).
+        - Compiled ELF tactician grids handle escaped literals (\\u3042, \\xE3\\x81\\x82, octal,
+          adjacent concatenation), replacement providers, weak overrides, and source fallback.
+        """
+        from types import SimpleNamespace
+        from scripts.localization.game_catalog.build import (
+            _merge_schema_item_helpbox_max_lines,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            _tactician_ascii_scalars,
+            _tactician_cjk_grid_scalars,
+            compute_substitution_bounds,
+            validate_payload_width,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+
+            # --- Finding 1 (4945599209): Numeric IA_LOCK_3 (0x0401) vs IA_NEGATE_FLYING (0x4001) ---
+            fake_items_src = work / "items.json"
+            fake_items_src.write_text("{}", encoding="ascii")
+
+            class _FakeSchema:
+                def __init__(self, recs):
+                    self._recs = recs
+
+                def load_records(self, _path):
+                    return self._recs
+
+            class _FakeInputs:
+                def __init__(self, mapping):
+                    self.sources = mapping
+                    self.message_header = None
+
+                def resolve(self, table):
+                    return self.sources[table]
+
+                def source(self, _schema):
+                    return str(fake_items_src)
+
+            numeric_item_inputs = _FakeInputs({
+                "items": _FakeSchema([
+                    # 0x4001 = IA_WEAPON | IA_NEGATE_FLYING -> 1 HelpBox description row
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=1, use_desc_text_id=0, attributes=0x4001,
+                    ),
+                    # 0x0401 = IA_WEAPON | IA_LOCK_3 -> 3 HelpBox description rows
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=2, use_desc_text_id=0, attributes=0x0401,
+                    ),
+                    # 0x0004 = IA_STAFF -> 2 HelpBox description rows
+                    SimpleNamespace(
+                        name_text_id=0, name_text_loc=None,
+                        desc_text_id=3, use_desc_text_id=0, attributes=0x0004,
+                    ),
+                ]),
+            })
+            self.assertEqual(
+                _merge_schema_item_helpbox_max_lines(
+                    ROOT,
+                    target_count=4,
+                    schema_inputs=numeric_item_inputs,
+                    compiled_helpbox_max_lines=None,
+                ),
+                {1: 1, 2: 3, 3: 2},
+            )
+
+            ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+            ja_base = {ord("あ"): 8, ord("い"): 8, ord("う"): 8, ord("漢"): 16}
+            schema_fonts = {
+                "ascii": {"system": ascii_6, "talk": ascii_6},
+                "localized": {"ja": {"system": ja_base, "talk": ja_base}},
+                "inputs": {"source": "test"},
+            }
+
+            def _run_schema_builds(name: str, desc1: str, desc2: str, desc3: str):
+                def _to_ja(s: str) -> str:
+                    return s.replace("[NL]", "[CTRL:0001]").replace("[X]", "")
+
+                fix = _write_minimal_fixture(
+                    work / f"hb_{name}",
+                    en_texts=[
+                        ("MSG_000", "[X]"),
+                        ("MSG_001", desc1),
+                        ("MSG_002", desc2),
+                        ("MSG_003", desc3),
+                    ],
+                    ja_texts=["あ", _to_ja(desc1), _to_ja(desc2), _to_ja(desc3)],
+                )
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    ja_indexed_path=fix["ja_indexed"],
+                    ja_raw_path=fix["ja_raw"],
+                    zh_indexed_path=fix["zh_indexed"],
+                    zh_raw_path=fix["zh_raw"],
+                    mapping_path=fix["mapping"],
+                    eu_mapping_path=fix["eu_mapping"],
+                    target_header_path=fix["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix["aliases"],
+                    event_root_path=fix["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+                admit_english_catalog(
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    target_header_path=fix["header"],
+                    fixed_width_aliases_path=fix["aliases"],
+                    event_root_path=fix["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # Valid: 0x4001 gets 1 row, 0x0401 gets 3 rows, 0x0004 gets 2 rows.
+            _run_schema_builds(
+                "ok",
+                "W1[X]",
+                "M1[NL]M2[NL]M3[X]",
+                "S1[NL]S2[X]",
+            )
+
+            # 0x4001 (IA_WEAPON | IA_NEGATE_FLYING) MUST reject 2 rows in both paths!
+            fix_bad1 = _write_minimal_fixture(
+                work / "hb_bad1",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "W1[NL]W2[X]"),
+                    ("MSG_002", "M1[NL]M2[NL]M3[X]"),
+                    ("MSG_003", "S1[NL]S2[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "W1[CTRL:0001]W2",
+                    "M1[CTRL:0001]M2[CTRL:0001]M3",
+                    "S1[CTRL:0001]S2",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0001.*exceeding 1-row capacity"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad1["texts"],
+                    english_definitions_path=fix_bad1["defs"],
+                    ja_indexed_path=fix_bad1["ja_indexed"],
+                    ja_raw_path=fix_bad1["ja_raw"],
+                    zh_indexed_path=fix_bad1["zh_indexed"],
+                    zh_raw_path=fix_bad1["zh_raw"],
+                    mapping_path=fix_bad1["mapping"],
+                    eu_mapping_path=fix_bad1["eu_mapping"],
+                    target_header_path=fix_bad1["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad1["aliases"],
+                    event_root_path=fix_bad1["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0001.*exceeding 1-row capacity"
+            ):
+                admit_english_catalog(
+                    english_texts_path=fix_bad1["texts"],
+                    english_definitions_path=fix_bad1["defs"],
+                    target_header_path=fix_bad1["header"],
+                    fixed_width_aliases_path=fix_bad1["aliases"],
+                    event_root_path=fix_bad1["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # 0x0401 (IA_WEAPON | IA_LOCK_3) allows 3 rows and rejects 4 rows!
+            fix_bad2 = _write_minimal_fixture(
+                work / "hb_bad2",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "W1[X]"),
+                    ("MSG_002", "M1[NL]M2[NL]M3[NL]M4[X]"),
+                    ("MSG_003", "S1[NL]S2[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "W1",
+                    "M1[CTRL:0001]M2[CTRL:0001]M3[CTRL:0001]M4",
+                    "S1[CTRL:0001]S2",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError, r"0x0002.*exceeding 3-row capacity"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad2["texts"],
+                    english_definitions_path=fix_bad2["defs"],
+                    ja_indexed_path=fix_bad2["ja_indexed"],
+                    ja_raw_path=fix_bad2["ja_raw"],
+                    zh_indexed_path=fix_bad2["zh_indexed"],
+                    zh_raw_path=fix_bad2["zh_raw"],
+                    mapping_path=fix_bad2["mapping"],
+                    eu_mapping_path=fix_bad2["eu_mapping"],
+                    target_header_path=fix_bad2["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad2["aliases"],
+                    event_root_path=fix_bad2["events"],
+                    font_metrics=schema_fonts,
+                    schema_inputs=numeric_item_inputs,
+                )
+
+            # --- Finding 2 (4945599297): Compiled ELF tactician grids & escaped equivalence ---
+            raw_tact = work / "raw_tact.c"
+            raw_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaOne[] = "あいう";\n'
+                'static const char sTacticianGridZhHansOne[] = "的是";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "A", "B", "!", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            esc_tact = work / "esc_tact.c"
+            esc_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaOne[] = "\\u3042\\xE3\\x81\\x84" "\\343\\201\\206";\n'
+                'static const char sTacticianGridZhHansOne[] = "\\U00007684\\xE6\\x98\\xAF";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\102", "\\x21", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            raw_ctx = _write_context(
+                work / "raw_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=raw_tact,
+                        object_path=work / "raw_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            esc_ctx = _write_context(
+                work / "esc_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=esc_tact,
+                        object_path=work / "esc_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs_raw = validate_compiled_references(
+                raw_ctx, target_count=3, return_renderer_observations=True
+            )
+            _, _, robs_esc = validate_compiled_references(
+                esc_ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_esc["tactician_grids"], robs_raw["tactician_grids"])
+            self.assertEqual(
+                robs_esc["tactician_grids"]["ja"],
+                (("sTacticianGridJaOne", "あいう"),),
+            )
+            self.assertEqual(
+                robs_esc["tactician_grids"]["zh-Hans"],
+                (("sTacticianGridZhHansOne", "的是"),),
+            )
+            self.assertEqual(robs_esc["tactician_grids"]["ascii"], ("!", "A", "B"))
+
+            ja_metrics = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={ord("!"): 4, ord("A"): 6, ord("B"): 6},
+                cjk_widths={0x3042: 14, 0x3044: 10, 0x3046: 10},
+                native_english=False,
+            )
+            b_raw = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_metrics,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_raw["tactician_grids"],
+            )
+            b_esc = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_metrics,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_esc["tactician_grids"],
+            )
+            self.assertEqual(b_esc.tact_px, b_raw.tact_px)
+            # 10 bytes: 3x 3-byte U+3042 (14px) + 1x 1-byte 'A' (6px) = 48px vs 10x 6px = 60px!
+            self.assertEqual(b_esc.tact_px, 60)
+            self.assertEqual(b_esc.tact_scalars, b_raw.tact_scalars)
+            self.assertEqual(
+                b_esc.tact_scalars,
+                (0x21, 0x41, 0x42, 0x3042, 0x3044, 0x3046),
+            )
+            self.assertNotIn(ord("\\"), b_esc.tact_scalars)
+            self.assertNotIn(ord("u"), b_esc.tact_scalars)
+            # Missing U+3042 fails identically for raw and escaped compiled grids.
+            ja_missing_a = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={ord("!"): 4, ord("A"): 6, ord("B"): 6},
+                cjk_widths={0x3044: 10, 0x3046: 10},
+                native_english=False,
+            )
+            b_esc_miss = compute_substitution_bounds(
+                ROOT,
+                metrics=ja_missing_a,
+                enabled_locales=("ja",),
+                compiled_tactician_grids=robs_esc["tactician_grids"],
+            )
+            with self.assertRaisesRegex(
+                TextWidthContractError, r"\[Tact\] replacement.*U\+3042"
+            ):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=ja_missing_a,
+                    max_pixels=240,
+                    source_name="esc-tact-missing-u3042",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=b_esc_miss,
+                )
+
+            # (2b) Replacement provider for src/sio_tactician.c updates [Tact] width & glyphs!
+            repl_tact = work / "repl_sio_tactician.c"
+            repl_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                "void StartTalkMsg(int x, int y, int msg);\n"
+                'static const char sTacticianGridJaCustom[] = "\\u6F22";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\x7E", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "void CallReplTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="utf-8",
+            )
+            repl_ctx = _write_context(
+                work / "repl_tact.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/sio_tactician.c",
+                        source_path=repl_tact,
+                        object_path=work / "repl_tact.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            # In JA: 'A' = 4px, '~' = 4px, '漢' (U+6F22) = 16px -> 3*16 + 4 = 52px [Tact].
+            # A Talk line of 192px (48 * 4px 'A') + [Tact] (52px) = 244px > 240px MUST FAIL,
+            # while 188px (47 * 4px 'A') + [Tact] (52px) = 240px PASSES!
+            ja_ascii_4 = {c: 4 for c in range(0x20, 0x7F)}
+            ja_fonts_with_han = {
+                "ascii": {"system": ja_ascii_4, "talk": ja_ascii_4},
+                "localized": {
+                    "ja": {
+                        "system": {ord("あ"): 8, ord("漢"): 16},
+                        "talk": {ord("あ"): 8, ord("漢"): 16},
+                    }
+                },
+                "inputs": {"source": "test"},
+            }
+            ja_fonts_no_han = {
+                "ascii": {"system": ja_ascii_4, "talk": ja_ascii_4},
+                "localized": {
+                    "ja": {
+                        "system": {ord("あ"): 8},
+                        "talk": {ord("あ"): 8},
+                    }
+                },
+                "inputs": {"source": "test"},
+            }
+            fix_repl_ok = _write_minimal_fixture(
+                work / "repl_ok",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 47 + "[Tact][X]")],
+                ja_texts=["あ", "A" * 47 + "[CTRL:0080][CTRL:0020]"],
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_repl_ok["texts"],
+                english_definitions_path=fix_repl_ok["defs"],
+                ja_indexed_path=fix_repl_ok["ja_indexed"],
+                ja_raw_path=fix_repl_ok["ja_raw"],
+                zh_indexed_path=fix_repl_ok["zh_indexed"],
+                zh_raw_path=fix_repl_ok["zh_raw"],
+                mapping_path=fix_repl_ok["mapping"],
+                eu_mapping_path=fix_repl_ok["eu_mapping"],
+                target_header_path=fix_repl_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_repl_ok["aliases"],
+                event_root_path=fix_repl_ok["events"],
+                compile_context_path=repl_ctx,
+                observations_dir=work / "repl_obs",
+                font_metrics=ja_fonts_with_han,
+            )
+            # Same payload fails when replacement glyph U+6F22 is absent from JA font!
+            with self.assertRaisesRegex(
+                GameCatalogError, r"\[Tact\] replacement.*U\+6F22"
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_repl_ok["texts"],
+                    english_definitions_path=fix_repl_ok["defs"],
+                    ja_indexed_path=fix_repl_ok["ja_indexed"],
+                    ja_raw_path=fix_repl_ok["ja_raw"],
+                    zh_indexed_path=fix_repl_ok["zh_indexed"],
+                    zh_raw_path=fix_repl_ok["zh_raw"],
+                    mapping_path=fix_repl_ok["mapping"],
+                    eu_mapping_path=fix_repl_ok["eu_mapping"],
+                    target_header_path=fix_repl_ok["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_repl_ok["aliases"],
+                    event_root_path=fix_repl_ok["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics=ja_fonts_no_han,
+                )
+            # 192px + 52px = 244px > 240px overflows due to replacement wide glyph U+6F22!
+            fix_repl_ovf = _write_minimal_fixture(
+                work / "repl_ovf",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 48 + "[Tact][X]")],
+                ja_texts=["あ", "A" * 48 + "[CTRL:0080][CTRL:0020]"],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*244px.*240px"):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_repl_ovf["texts"],
+                    english_definitions_path=fix_repl_ovf["defs"],
+                    ja_indexed_path=fix_repl_ovf["ja_indexed"],
+                    ja_raw_path=fix_repl_ovf["ja_raw"],
+                    zh_indexed_path=fix_repl_ovf["zh_indexed"],
+                    zh_raw_path=fix_repl_ovf["zh_raw"],
+                    mapping_path=fix_repl_ovf["mapping"],
+                    eu_mapping_path=fix_repl_ovf["eu_mapping"],
+                    target_header_path=fix_repl_ovf["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_repl_ovf["aliases"],
+                    event_root_path=fix_repl_ovf["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics=ja_fonts_with_han,
+                )
+
+            # Native English admission also honors replacement gTacticianTextConf ('~' = 14px -> 140px).
+            en_wide_tilde = {c: (14 if c == 0x7E else 4) for c in range(0x20, 0x7F)}
+            en_no_tilde = {c: 4 for c in range(0x20, 0x7F) if c != 0x7E}
+            fix_en_ok = _write_minimal_fixture(
+                work / "repl_en_ok",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 25 + "[Tact][X]")],
+            )
+            admit_english_catalog(
+                english_texts_path=fix_en_ok["texts"],
+                english_definitions_path=fix_en_ok["defs"],
+                target_header_path=fix_en_ok["header"],
+                fixed_width_aliases_path=fix_en_ok["aliases"],
+                event_root_path=fix_en_ok["events"],
+                compile_context_path=repl_ctx,
+                observations_dir=work / "repl_obs",
+                font_metrics={
+                    "ascii": {"system": en_wide_tilde, "talk": en_wide_tilde},
+                    "localized": {},
+                    "inputs": {"source": "test"},
+                },
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"\[Tact\] replacement.*U\+007E"):
+                admit_english_catalog(
+                    english_texts_path=fix_en_ok["texts"],
+                    english_definitions_path=fix_en_ok["defs"],
+                    target_header_path=fix_en_ok["header"],
+                    fixed_width_aliases_path=fix_en_ok["aliases"],
+                    event_root_path=fix_en_ok["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics={
+                        "ascii": {"system": en_no_tilde, "talk": en_no_tilde},
+                        "localized": {},
+                        "inputs": {"source": "test"},
+                    },
+                )
+            fix_en_ovf = _write_minimal_fixture(
+                work / "repl_en_ovf",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 26 + "[Tact][X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*244px.*240px"):
+                admit_english_catalog(
+                    english_texts_path=fix_en_ovf["texts"],
+                    english_definitions_path=fix_en_ovf["defs"],
+                    target_header_path=fix_en_ovf["header"],
+                    fixed_width_aliases_path=fix_en_ovf["aliases"],
+                    event_root_path=fix_en_ovf["events"],
+                    compile_context_path=repl_ctx,
+                    observations_dir=work / "repl_obs",
+                    font_metrics={
+                        "ascii": {"system": en_wide_tilde, "talk": en_wide_tilde},
+                        "localized": {},
+                        "inputs": {"source": "test"},
+                    },
+                )
+
+            # (2c) Strong replacement overrides weak default tactician unit in either TU order.
+            weak_tact = work / "weak_tact.c"
+            weak_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaWeak[] = "あ";\n'
+                "__attribute__((weak)) const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "A", "", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "__attribute__((weak)) const struct TacticianTextConf *GetTacticianTextConf(s16 i) {\n"
+                "    return gTacticianTextConf + i;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            strong_tact = work / "strong_tact.c"
+            strong_tact.write_text(
+                '#include "global.h"\n'
+                '#include "sio.h"\n'
+                'static const char sTacticianGridJaStrong[] = "\\u6F22";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x5A", "", "", "", "", "", "", "", "", "", "", "" } },\n'
+                "};\n"
+                "const struct TacticianTextConf *GetTacticianTextConf(s16 i) {\n"
+                "    return gTacticianTextConf + i;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            u_weak = _unit_dict(
+                compiler,
+                logical_source="src/sio_tactician.c",
+                source_path=weak_tact,
+                object_path=work / "weak_tact.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_strong = _unit_dict(
+                compiler,
+                logical_source="src/override_tactician.c",
+                source_path=strong_tact,
+                object_path=work / "strong_tact.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            for label, pair in (("weak_first", [u_weak, u_strong]), ("strong_first", [u_strong, u_weak])):
+                with self.subTest(override_order=label):
+                    ov_ctx = _write_context(work / f"ov_{label}.json", pair)
+                    _, _, robs_ov = validate_compiled_references(
+                        ov_ctx, target_count=2, return_renderer_observations=True
+                    )
+                    self.assertEqual(
+                        robs_ov["tactician_grids"]["ja"],
+                        (("sTacticianGridJaStrong", "漢"),),
+                    )
+                    self.assertEqual(robs_ov["tactician_grids"]["ascii"], ("Z",))
+
+            # (2d) Standalone source fallback also unescapes UCN/hex/octal/adjacent literals!
+            fake_root = work / "fake_repo"
+            (fake_root / "src").mkdir(parents=True)
+            (fake_root / "src/sio_tactician.c").write_text(
+                'static const char sTacticianGridJaEsc[] =\n'
+                '    "\\u3042\\U00003044\\xE3\\x81\\x86\\343\\201\\210"\n'
+                '    "\\xE3\\x81" "\\x8A";\n'
+                "const struct TacticianTextConf gTacticianTextConf[] = {\n"
+                '    [0] = { .str = { "\\x41", "\\102", "\\"", "" } },\n'
+                "};\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                _tactician_cjk_grid_scalars(fake_root, ("ja",)),
+                (0x3042, 0x3044, 0x3046, 0x3048, 0x304A),
+            )
+            self.assertEqual(
+                _tactician_ascii_scalars(fake_root),
+                (0x22, 0x41, 0x42),
+            )
+
+    def test_review_6371671385_box_clear_rows_config_and_opcodes(self):
+        """PR #531 Review 6371671385 finding 4946242477: BoxDialogue_ClearTextLines clears 5
+        rows whenever (config & 0x10) && !(config & 0x20) regardless of (config & 1), and
+        [2NL] (0x02) calls BoxDialogue_ClearTextLines whenever (config & 0x10) != 0 and the
+        next byte is not [X]. Preserve config-dependent clear requirements and reject every
+        opcode that clears past initialized rows."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_clear_cfg.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void Box0311(void) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(0x0311); }\n"
+                "void Box0511(void) { StartBoxDialogue(0, 0, 2, 0); SetDialogueBoxConfig(0x0511); }\n"
+                "void Box0331(void) { StartBoxDialogue(0, 0, 3, 0); SetDialogueBoxConfig(0x0331); }\n"
+                "void Box0301(void) { StartBoxDialogue(0, 0, 4, 0); SetDialogueBoxConfig(0x0301); }\n"
+                "void Box0231(void) { StartBoxDialogue(0, 0, 5, 0); SetDialogueBoxConfig(0x0231); }\n"
+                "void Box0201(void) { StartBoxDialogue(0, 0, 6, 0); SetDialogueBoxConfig(0x0201); }\n"
+                "void BoxMulti(int yellow) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    if (yellow) { SetDialogueBoxConfig(0x0010); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_clear_cfg.c",
+                        source_path=src,
+                        object_path=work / "box_clear_cfg.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_configs"],
+                {
+                    1: ((3, 5, 5),),
+                    2: ((5, 5, 5),),
+                    3: ((3, 3, 3),),
+                    4: ((3, 3, 0),),
+                    5: ((2, 3, 3),),
+                    6: ((2, 3, 0),),
+                    7: ((3, 3, 0), (5, 5, 5)),
+                },
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 3, 2: 5, 3: 3, 4: 3, 5: 2, 6: 2, 7: 3},
+            )
+
+            def _apply_all(payloads, *, native_english=False):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 8,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=native_english,
+                )
+
+            # Baseline valid payloads:
+            # - msg 1 (0x0311: 3 init, 5 clear) allows 3-row plain text and trailing [2NL][X]
+            # - msgs 2 (0x0511), 3 (0x0331), 4 (0x0301), 7 ({0x0000, 0x0010}) admit [FastPrint] & [2NL]
+            # - msg 6 (0x0201: 2 init, no 0x10) admits [2NL] (scrolls)
+            base_fast = [
+                b"\x00",
+                b"A\x01B\x01C\x00",  # msg 1 (0x0311)
+                b"A\x13B\x00",        # msg 2 (0x0511)
+                b"A\x13B\x00",        # msg 3 (0x0331)
+                b"A\x13B\x00",        # msg 4 (0x0301)
+                b"A\x01B\x00",        # msg 5 (0x0231)
+                b"A\x02B\x00",        # msg 6 (0x0201: [2NL] scrolls, no ClearTextLines)
+                b"A\x13B\x00",        # msg 7 ({0x0000, 0x0010}: no phantom (3,5,5))
+            ]
+            _apply_all(base_fast)
+
+            base_2nl = list(base_fast)
+            base_2nl[1] = b"A\x02\x00"  # trailing [2NL][X] does not call ClearTextLines
+            base_2nl[2] = b"A\x02B\x00"
+            base_2nl[3] = b"A\x02B\x00"
+            base_2nl[4] = b"A\x02B\x00"
+            base_2nl[7] = b"A\x02B\x00"
+            _apply_all(base_2nl)
+
+            # 0x0311 (msg 1) MUST reject [NormalPrint] (0x12), [FastPrint] (0x13),
+            # [CloseSpeechFast] (0x14), and non-trailing [2NL] (0x02)!
+            for label, bad_payload in (
+                ("0311_NormalPrint", b"A\x12B\x00"),
+                ("0311_FastPrint", b"A\x13B\x00"),
+                ("0311_CloseSpeechFast", b"A\x14B\x00"),
+                ("0311_2NL", b"A\x02B\x00"),
+                ("0311_2NL_NL", b"A\x02\x01B\x00"),
+            ):
+                with self.subTest(reject=label):
+                    cand = list(base_fast)
+                    cand[1] = bad_payload
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+                    ):
+                        _apply_all(cand)
+
+            # 0x0231 (msg 5: 2 init, 3 clear, [2NL] clears) rejects BOTH [FastPrint] and [2NL]!
+            for label, bad_payload in (
+                ("0231_FastPrint", b"A\x13B\x00"),
+                ("0231_2NL", b"A\x02B\x00"),
+            ):
+                with self.subTest(reject=label):
+                    cand = list(base_fast)
+                    cand[5] = bad_payload
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        r"0x0005.*clears texts\[0\.\.2\], exceeding 2-row initialized capacity",
+                    ):
+                        _apply_all(cand)
+
+            # 0x0201 (msg 6: 2 init, 3 clear, [2NL] scrolls) rejects [FastPrint]!
+            cand_0201 = list(base_fast)
+            cand_0201[6] = b"A\x13B\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x0006.*clears texts\[0\.\.2\], exceeding 2-row initialized capacity",
+            ):
+                _apply_all(cand_0201)
+
+            # End-to-end build_game_catalog & admit_english_catalog propagate direct_box_configs!
+            fix_bad = _write_minimal_fixture(
+                work / "e2e_0311_bad",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[FastPrint]B[X]"),
+                    ("MSG_002", "A[FastPrint]B[X]"),
+                    ("MSG_003", "A[FastPrint]B[X]"),
+                    ("MSG_004", "A[FastPrint]B[X]"),
+                    ("MSG_005", "A[NL]B[X]"),
+                    ("MSG_006", "A[2NL]B[X]"),
+                    ("MSG_007", "A[2NL]B[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0001]B",
+                    "A[CTRL:0002]B",
+                    "A[CTRL:0002]B",
+                ],
+            )
+            fix_bad["defs"].write_text(
+                fix_bad["defs"].read_text(encoding="utf-8") + "[FastPrint] = 0x13\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    ja_indexed_path=fix_bad["ja_indexed"],
+                    ja_raw_path=fix_bad["ja_raw"],
+                    zh_indexed_path=fix_bad["zh_indexed"],
+                    zh_raw_path=fix_bad["zh_raw"],
+                    mapping_path=fix_bad["mapping"],
+                    eu_mapping_path=fix_bad["eu_mapping"],
+                    target_header_path=fix_bad["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_0311",
+                    font_metrics=synth_fonts,
+                )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+            ):
+                admit_english_catalog(
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    target_header_path=fix_bad["header"],
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_0311",
+                    font_metrics=synth_fonts,
+                )
+            # Positive e2e control: once MSG_001 avoids ClearTextLines, 0x0511/0x0331/0x0301
+            # admit [FastPrint] and [2NL] cleanly in both build_game_catalog and admit_english_catalog!
+            fix_ok = _write_minimal_fixture(
+                work / "e2e_0311_ok",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[X]"),
+                    ("MSG_002", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_003", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_004", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_005", "A[NL]B[X]"),
+                    ("MSG_006", "A[2NL]B[X]"),
+                    ("MSG_007", "A[FastPrint]B[2NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0001]B",
+                    "A[CTRL:0002]B",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                ],
+            )
+            fix_ok["defs"].write_text(
+                fix_ok["defs"].read_text(encoding="utf-8") + "[FastPrint] = 0x13\n",
+                encoding="utf-8",
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                ja_indexed_path=fix_ok["ja_indexed"],
+                ja_raw_path=fix_ok["ja_raw"],
+                zh_indexed_path=fix_ok["zh_indexed"],
+                zh_raw_path=fix_ok["zh_raw"],
+                mapping_path=fix_ok["mapping"],
+                eu_mapping_path=fix_ok["eu_mapping"],
+                target_header_path=fix_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_0311",
+                font_metrics=synth_fonts,
+            )
+            admit_english_catalog(
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                target_header_path=fix_ok["header"],
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_0311",
+                font_metrics=synth_fonts,
+            )
+
+    def test_review_6371671385_box_before_pass_excludes_terminated_paths(self):
+        """PR #531 Review 6371671385 finding 4946242609: reaching BoxDialogue config states
+        at StartBoxDialogueDrawText (and wrapper callers) exclude writes from paths that
+        return or jump past the draw, while retaining writes from paths that fall through
+        or escape back to the draw."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_term_paths.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void DrawEarlyReturn(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(1, 0, 0);\n"
+                "}\n"
+                "void DrawMovedAfterCond(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    StartBoxDialogueDrawText(2, 0, 0);\n"
+                "}\n"
+                "void DrawNoReturnNegCtrl(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(3, 0, 0);\n"
+                "}\n"
+                "void DrawGotoOut(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        goto done;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(4, 0, 0);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n"
+                "void DrawSwitchReturn(int k) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    switch (k) {\n"
+                "    case 0:\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    case 1:\n"
+                "        SetDialogueBoxConfig(0x0301);\n"
+                "        break;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(5, 0, 0);\n"
+                "}\n"
+                "void DrawGotoEscapeSound(int flag, int c) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        if (c) goto draw;\n"
+                "        return;\n"
+                "    }\n"
+                "draw:\n"
+                "    StartBoxDialogueDrawText(6, 0, 0);\n"
+                "}\n"
+                "static void DrawWrapper(void) {\n"
+                "    StartBoxDialogueDrawText(7, 0, 0);\n"
+                "}\n"
+                "void CallerEarlyReturnWrapper(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    DrawWrapper();\n"
+                "}\n"
+                "void DrawIfElseReturn(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    } else {\n"
+                "        SetDialogueBoxConfig(0x0301);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(8, 0, 0);\n"
+                "}\n"
+                "void DrawLoopReturnAfter(int n, int c) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    while (n-- > 0) {\n"
+                "        StartBoxDialogueDrawText(9, 0, 0);\n"
+                "        if (c) {\n"
+                "            SetDialogueBoxConfig(0x0101);\n"
+                "            return;\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+                "void DrawEarlyReturnDynUnreachable(int flag, u16 dyn) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(dyn);\n"
+                "        return;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(10, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_term_paths.c",
+                        source_path=src,
+                        object_path=work / "box_term_paths.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=11, return_renderer_observations=True
+            )
+            # Early return (msg 1) matches moved setter (msg 2) identically!
+            self.assertEqual(robs["direct_box_configs"][1], ((3, 3, 0),))
+            self.assertEqual(robs["direct_box_configs"][2], robs["direct_box_configs"][1])
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {
+                    1: 3,   # returning branch excluded -> only 0x0301
+                    2: 3,   # setter moved after conditional -> identical
+                    3: 1,   # negative control without return -> {0x0101, 0x0301}
+                    4: 3,   # goto past draw excluded -> only 0x0301
+                    5: 3,   # returning switch case excluded -> only 0x0301
+                    6: 1,   # goto escaping returning branch STILL reaches draw!
+                    7: 5,   # wrapper caller returning branch excluded -> only 0x0511
+                    8: 3,   # if returns, else sets 0x0301 -> only 0x0301
+                    9: 3,   # returning branch after draw in loop does not loop back
+                    10: 3,  # dynamic config only on returning path excluded
+                },
+            )
+            self.assertEqual(robs["direct_box_configs"][3], ((1, 3, 0), (3, 3, 0)))
+            self.assertEqual(robs["direct_box_configs"][7], ((5, 5, 5),))
+
+            def _apply_boxes(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 11,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_line = b"A\x01B\x01C\x00"
+            five_line = b"A\x01B\x01C\x01D\x01E\x00"
+            ok_payloads = [
+                b"\x00",
+                three_line,  # msg 1: early return -> 3 rows ADMITTED!
+                three_line,  # msg 2: moved setter -> 3 rows ADMITTED!
+                b"A\x00",    # msg 3: no return -> 1 row only
+                three_line,  # msg 4: goto out -> 3 rows ADMITTED!
+                three_line,  # msg 5: switch return -> 3 rows ADMITTED!
+                b"A\x00",    # msg 6: goto escape -> 1 row only
+                five_line,   # msg 7: wrapper caller early return -> 5 rows ADMITTED!
+                three_line,  # msg 8: if-return/else-0301 -> 3 rows ADMITTED!
+                three_line,  # msg 9: loop return after draw -> 3 rows ADMITTED!
+                three_line,  # msg 10: dyn only on return path -> 3 rows ADMITTED!
+            ]
+            _apply_boxes(ok_payloads)
+
+            # Negative controls: msg 3 (no return) and msg 6 (goto escape) MUST reject 3 lines!
+            for neg_id in (3, 6):
+                with self.subTest(reject_3line_msg=neg_id):
+                    bad = list(ok_payloads)
+                    bad[neg_id] = three_line
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{neg_id:04X}.*exceeding 1-row initialized capacity",
+                    ):
+                        _apply_boxes(bad)
+
+    def test_review_6372493249_box_unsequenced_sibling_orders(self):
+        """PR #531 Review 6372493249 finding 4946905999: model all permitted orderings
+        of unsequenced sibling arguments and binary operands while preserving strict
+        ordering for comma operators and nested calls."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_unseq_siblings.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static int Ignore(int a, int b) { return a + b; }\n"
+                "static int Ignore5(int a, int b, int c, int d, int e) { return a + b + c + d + e; }\n"
+                "static int NoopA(void) { return 1; }\n"
+                "static int NoopB(void) { return 2; }\n"
+                "static int NoopC(void) { return 3; }\n"
+                "static int StartMsg6(void) { StartBoxDialogue(0, 0, 6, 0); return 1; }\n"
+                "static int StartMsg7(void) { StartBoxDialogue(0, 0, 7, 0); return 1; }\n"
+                "static int StartMsg11(void) { StartBoxDialogue(0, 0, 11, 0); return 1; }\n"
+                "static int SetYellow5(void) { SetDialogueBoxConfig(0x10); return 2; }\n"
+                "void UnseqArgsStartFirst(void) {\n"
+                "    Ignore((StartBoxDialogue(0, 0, 1, 0), 0), (SetDialogueBoxConfig(0x10), 0));\n"
+                "}\n"
+                "void UnseqArgsSetFirst(void) {\n"
+                "    Ignore((SetDialogueBoxConfig(0x10), 0), (StartBoxDialogue(0, 0, 2, 0), 0));\n"
+                "}\n"
+                "void SeqComma(void) {\n"
+                "    (StartBoxDialogue(0, 0, 3, 0), SetDialogueBoxConfig(0x10));\n"
+                "}\n"
+                "void NestedCommaConst(void) {\n"
+                "    SetDialogueBoxConfig((StartBoxDialogue(0, 0, 4, 0), 1) ? 0x10 : 0x10);\n"
+                "}\n"
+                "void NestedCommaCond(int cond) {\n"
+                "    SetDialogueBoxConfig((StartBoxDialogue(0, 0, 5, 0), cond) ? 0x10 : 0x0511);\n"
+                "}\n"
+                "void NestedHelperCall(void) {\n"
+                "    SetDialogueBoxConfig(StartMsg6() ? 0x10 : 0x10);\n"
+                "}\n"
+                "int UnseqBinaryAdd(void) {\n"
+                "    return StartMsg7() + SetYellow5();\n"
+                "}\n"
+                "void UnseqFiveSiblings(void) {\n"
+                "    Ignore5(NoopA(), NoopB(), (StartBoxDialogue(0, 0, 8, 0), 0), NoopC(), (SetDialogueBoxConfig(0x10), 0));\n"
+                "}\n"
+                "void UnseqNoPhantomShortcut(void) {\n"
+                "    SetDialogueBoxConfig(0x0101);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0511), 0), NoopA());\n"
+                "    StartBoxDialogueDrawText(9, 64, 80);\n"
+                "}\n"
+                "void UnseqInterleaveDraw(void) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0101), SetDialogueBoxConfig(0x0511), 0), (StartBoxDialogueDrawText(10, 64, 80), 0));\n"
+                "}\n"
+                "int UnseqBinaryAddSetFirst(void) {\n"
+                "    return SetYellow5() + StartMsg11();\n"
+                "}\n"
+                "void DrawAfterNarrowSibling(void) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    Ignore((SetDialogueBoxConfig(0x0101), 0), (StartBoxDialogueDrawText(12, 64, 80), 0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_unseq_siblings.c",
+                        source_path=src,
+                        object_path=work / "box_unseq_siblings.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=13, return_renderer_observations=True
+            )
+            # Compiler-emitted GCC `-fdump-tree-cfg` lowers arguments/operands in GCC's concrete
+            # compiled GIMPLE execution order (matching the target ARM object instruction order).
+            self.assertEqual(robs["direct_box_configs"][1], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][2], ((3, 3, 0),))
+            self.assertEqual(robs["direct_box_configs"][3], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][4], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][5], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][6], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][7], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][8], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][9], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][10], ((5, 5, 5),))
+            self.assertEqual(robs["direct_box_configs"][11], ((3, 3, 0),))
+            self.assertEqual(robs["direct_box_configs"][12], ((1, 3, 0),))
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 5, 2: 3, 3: 5, 4: 5, 5: 5, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 3, 12: 1},
+            )
+
+            def _apply(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 13,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_row = b"A\x01B\x01C\x00"
+            four_row = b"A\x01B\x01C\x01D\x00"
+            five_row = b"A\x01B\x01C\x01D\x01E\x00"
+            ok_payloads = [
+                b"\x00",
+                five_row,   # msg 1: GCC lowers StartBoxDialogue then SetDialogueBoxConfig(0x10)
+                three_row,  # msg 2: GCC lowers SetDialogueBoxConfig(0x10) then StartBoxDialogue (resets to 3)
+                five_row,   # msg 3: sequenced comma -> 5 rows ADMITTED
+                five_row,   # msg 4: nested comma const -> 5 rows ADMITTED
+                five_row,   # msg 5: nested comma ternary -> 5 rows ADMITTED
+                five_row,   # msg 6: nested helper call -> 5 rows ADMITTED
+                five_row,   # msg 7: GCC lowers StartMsg7 then SetYellow5 -> 5 rows
+                five_row,   # msg 8: 5 siblings, GCC lowers Start then Set -> 5 rows
+                five_row,   # msg 9: Set(0x0511) before DrawText -> 5 rows ADMITTED
+                five_row,   # msg 10: Set(0x0101), Set(0x0511) before DrawText -> 5 rows
+                three_row,  # msg 11: GCC lowers SetYellow5 then StartMsg11 -> 3 rows only
+                b"A\x00",   # msg 12: GCC lowers Set(0x0101) before DrawText -> 1 row only
+            ]
+            _apply(ok_payloads)
+
+            # Set-before-Start sites MUST reject a 4-row payload (only 3 rows initialized)!
+            for narrow_id in (2, 11):
+                with self.subTest(reject_4row_msg=narrow_id):
+                    bad = list(ok_payloads)
+                    bad[narrow_id] = four_row
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{narrow_id:04X}.*exceeding 3-row initialized capacity",
+                    ):
+                        _apply(bad)
+
+            # Narrow setter before DrawText (msg 12) MUST reject a 2-row payload!
+            bad12 = list(ok_payloads)
+            bad12[12] = b"A\x01B\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x000C.*exceeding 1-row initialized capacity",
+            ):
+                _apply(bad12)
+
+    def test_review_6389165044_compiler_emitted_cfg_and_local_static_primitive_shadow(self):
+        """PR #531 Review 6389165044 (4960518850 & 4960518929):
+        1. File-local `static` definitions sharing native renderer primitive names are excluded
+           from native primitive matching and routed through their TU-local helper summaries:
+           - static no-op `SetDialogueBoxConfig(0x0511)` retains 3 rows and rejects 5-line text.
+           - static `SetDialogueBoxConfig` performing a direct `gBoxDialogueConf.unk_42` write
+             is NOT exempted by direct-write exclusions and propagates its 2-row write.
+           - static no-op `SetCgTextFlags` / `EndCgText` do not alter CG flags or end the active
+             CG proc, while static `BG_SetPosition` writing `gLCDControlBuffer.bgoffset[BG_1].x`
+             is NOT exempted and tightens the active CG viewport.
+        2. GCC compiler-emitted `-fdump-tree-cfg` dead-block pruning (`if (0)`) governs Box CFG."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            # (a) TU with static no-op SetDialogueBoxConfig(0x0511):
+            src_noop = work / "static_noop_box.c"
+            src_noop.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static void SetDialogueBoxConfig(u16 cfg) {\n"
+                "    (void)cfg;\n"
+                "}\n"
+                "void UseShadowNoop(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (b) TU with static SetDialogueBoxConfig that directly writes 2-row gBoxDialogueConf.unk_42:
+            src_dw = work / "static_dw_box.c"
+            src_dw.write_text(
+                '#include "global.h"\n'
+                "struct ShadowBoxConf { u8 pad[0x42]; u16 unk_42; };\n"
+                "extern struct ShadowBoxConf gBoxDialogueConf;\n"
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static void SetDialogueBoxConfig(u16 cfg) {\n"
+                "    (void)cfg;\n"
+                "    gBoxDialogueConf.unk_42 = 0x0201;\n"
+                "}\n"
+                "void UseShadowDirectWrite(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (c) TU with real native SetDialogueBoxConfig inside GCC-pruned `if (0)` dead branch:
+            src_dead = work / "dead_branch_box.c"
+            src_dead.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void DeadBranchConfig(void) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    if (0) {\n"
+                "        SetDialogueBoxConfig(0x0511);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            # (d) TU with static shadows of CG primitives (no-op SetCgTextFlags & direct-write BG_SetPosition):
+            src_cg = work / "static_shadow_cg.c"
+            src_cg.write_text(
+                '#include "global.h"\n'
+                '#include "proc.h"\n'
+                "struct ShadowBgOff { u16 x; u16 y; };\n"
+                "struct ShadowLcd { struct ShadowBgOff bgoffset[4]; };\n"
+                "extern struct ShadowLcd gLCDControlBuffer;\n"
+                "extern void StartCgText(int x, int y, int w, int h, int msgId, void *vram, int pal, void *parent);\n"
+                "extern s8 CgTextExists(void);\n"
+                "static void SetCgTextFlags(u32 flags) { (void)flags; }\n"
+                "static void BG_SetPosition(int bg, int x, int y) {\n"
+                "    (void)bg; (void)x; (void)y;\n"
+                "    gLCDControlBuffer.bgoffset[1].x = 0xFFF0;\n"
+                "}\n"
+                "static void OpenCgShadow(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 4, 0, -1, 0);\n"
+                "    SetCgTextFlags(1);\n"
+                "}\n"
+                "static void ScrollCgShadow(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(0, 0, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcShadowCg[] = {\n"
+                "    PROC_CALL(OpenCgShadow),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollCgShadow),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(compiler, logical_source="src/static_noop_box.c", source_path=src_noop, object_path=work / "static_noop_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/static_dw_box.c", source_path=src_dw, object_path=work / "static_dw_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/dead_branch_box.c", source_path=src_dead, object_path=work / "dead_branch_box.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(compiler, logical_source="src/static_shadow_cg.c", source_path=src_cg, object_path=work / "static_shadow_cg.o", extra_flags=("-O0", "-g2")),
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            # Msg 1: static no-op SetDialogueBoxConfig(0x0511) retains 3 rows (NOT 5!)
+            self.assertEqual(robs["direct_box_max_rows"].get(1), 3)
+            # Msg 2: static SetDialogueBoxConfig with direct write propagates 2 rows (NOT exempted!)
+            self.assertEqual(robs["direct_box_max_rows"].get(2), 2)
+            # Msg 3: GCC `-fdump-tree-cfg` prunes `if (0)` dead branch -> retains 3 rows (NOT 5!)
+            self.assertEqual(robs["direct_box_max_rows"].get(3), 3)
+            # Msg 4: static no-op SetCgTextFlags(CG_TEXT_FLAG_0) keeps bubble ON (adj_x=2 -> 224px),
+            #        and static BG_SetPosition directly writing BG_1.x=0xFFF0 tightens to 208px!
+            self.assertEqual(robs["direct_cg_widths"].get(4), 208)
+
+            def _apply_shadow(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=tuple(payloads),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_auto_right_anchors=robs.get("direct_cg_auto_right_anchors"),
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            ok = [
+                b"\x00",
+                b"A\x01B\x01C\x00",        # msg 1: 3 rows OK
+                b"A\x01B\x00",            # msg 2: 2 rows OK
+                b"A\x01B\x01C\x00",        # msg 3: 3 rows OK
+                b"A" * 26 + b"\x00",      # msg 4: 208px OK
+                b"\x00",
+            ]
+            _apply_shadow(ok)
+            # Msg 1 MUST reject a 5-line payload!
+            bad1 = list(ok)
+            bad1[1] = b"A\x01B\x01C\x01D\x01E\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*exceeding 3-row"):
+                _apply_shadow(bad1)
+            # Msg 2 MUST reject a 3-line payload!
+            bad2 = list(ok)
+            bad2[2] = b"A\x01B\x01C\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0002.*exceeding 2-row"):
+                _apply_shadow(bad2)
+            # Msg 4 MUST reject a 224px payload (tightened to 208px by static BG_SetPosition direct write)!
+            bad4 = list(ok)
+            bad4[4] = b"A" * 28 + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*224px.*208px"):
+                _apply_shadow(bad4)
+
+    def test_review_6372493249_box_direct_draw_initial_height(self):
+        """PR #531 Review 6372493249 finding 4946906069: direct StartBoxDialogueDrawText
+        uses caller's y / 16 (clamped to 0..5) as initial unk_55 scrolling height while
+        retaining payload-derived height for high-level box creation and resize controls."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_direct_height.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void DrawHeightWrap(int h) {\n"
+                "    StartBoxDialogueDrawText(5, 64, h);\n"
+                "}\n"
+                "void Direct16(void) { StartBoxDialogueDrawText(1, 64, 16); }\n"
+                "void Direct64(void) { StartBoxDialogueDrawText(2, 64, 64); }\n"
+                "void DirectZero(void) { StartBoxDialogueDrawText(3, 64, 0); }\n"
+                "void DirectDyn(int dyn_y) { StartBoxDialogueDrawText(4, 64, dyn_y); }\n"
+                "void CallWrap16(void) { DrawHeightWrap(16); }\n"
+                "void Direct16Resize(void) { StartBoxDialogueDrawText(6, 64, 16); }\n"
+                "void HighLevelBox(void) { StartBoxDialogue(0, 0, 7, 0); }\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_direct_height.c",
+                        source_path=src,
+                        object_path=work / "box_direct_height.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_profiles"],
+                {
+                    1: ((3, 3, 0, 1),),
+                    2: ((3, 3, 0, 4),),
+                    3: ((3, 3, 0, 0),),
+                    4: ((3, 3, 0, None),),
+                    5: ((3, 3, 0, 1),),
+                    6: ((3, 3, 0, 1),),
+                    7: ((3, 3, 0, None),),
+                },
+            )
+
+            def _apply(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 8,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_row = b"A\x01B\x01C\x00"
+            four_row = b"A\x01B\x01C\x01D\x00"
+            # Direct y=16 (msg 1) & wrapped y=16 (msg 5) safely scroll 4 rows through row 0!
+            ok_payloads = [
+                b"\x00",
+                four_row,                   # msg 1: StartBoxDialogueDrawText(1, 64, 16) -> ADMITS 4 rows
+                three_row,                  # msg 2: StartBoxDialogueDrawText(2, 64, 64) -> max 3 rows
+                three_row,                  # msg 3: StartBoxDialogueDrawText(3, 64, 0)  -> max 3 rows
+                three_row,                  # msg 4: dynamic y -> fallback payload-derived (3 rows)
+                four_row,                   # msg 5: static wrapper passing y=16 -> ADMITS 4 rows
+                b"A\x131\x012\x013\x00",    # msg 6: y=16 then [FastPrint] resize to 3 rows -> ADMITS
+                three_row,                  # msg 7: high-level StartBoxDialogue -> payload-derived (3 rows)
+            ]
+            _apply(ok_payloads)
+
+            # Direct y=64 (msg 2), y=0 (msg 3), dynamic y (msg 4), and high-level StartBoxDialogue (msg 7)
+            # MUST reject 4-row payloads with 3 initialized rows!
+            for rej_id in (2, 3, 4, 7):
+                with self.subTest(reject_4row_msg=rej_id):
+                    bad = list(ok_payloads)
+                    bad[rej_id] = four_row
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{rej_id:04X}.*exceeding 3-row initialized capacity",
+                    ):
+                        _apply(bad)
+
+            # Resize control ([FastPrint]) after direct StartBoxDialogueDrawText(6, 64, 16)
+            # MUST still validate resized page via payload-derived height!
+            bad_resize = list(ok_payloads)
+            bad_resize[6] = b"A\x131\x012\x013\x014\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x0006.*exceeding 3-row initialized capacity",
+            ):
+                _apply(bad_resize)
+
+            # End-to-end build_game_catalog & admit_english_catalog propagate direct_box_profiles!
+            fix_ok = _write_minimal_fixture(
+                work / "e2e_direct_h_ok",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_002", "A[NL]B[NL]C[X]"),
+                    ("MSG_003", "A[NL]B[NL]C[X]"),
+                    ("MSG_004", "A[NL]B[NL]C[X]"),
+                    ("MSG_005", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_006", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_007", "A[NL]B[NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                ],
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                ja_indexed_path=fix_ok["ja_indexed"],
+                ja_raw_path=fix_ok["ja_raw"],
+                zh_indexed_path=fix_ok["zh_indexed"],
+                zh_raw_path=fix_ok["zh_raw"],
+                mapping_path=fix_ok["mapping"],
+                eu_mapping_path=fix_ok["eu_mapping"],
+                target_header_path=fix_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_dh",
+                font_metrics=synth_fonts,
+            )
+            admit_english_catalog(
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                target_header_path=fix_ok["header"],
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_dh",
+                font_metrics=synth_fonts,
+            )
+
+            fix_bad = _write_minimal_fixture(
+                work / "e2e_direct_h_bad",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_002", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_003", "A[NL]B[NL]C[X]"),
+                    ("MSG_004", "A[NL]B[NL]C[X]"),
+                    ("MSG_005", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_006", "A[NL]B[NL]C[NL]D[X]"),
+                    ("MSG_007", "A[NL]B[NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C[CTRL:0001]D",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                ],
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0002.*exceeding 3-row initialized capacity",
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    ja_indexed_path=fix_bad["ja_indexed"],
+                    ja_raw_path=fix_bad["ja_raw"],
+                    zh_indexed_path=fix_bad["zh_indexed"],
+                    zh_raw_path=fix_bad["zh_raw"],
+                    mapping_path=fix_bad["mapping"],
+                    eu_mapping_path=fix_bad["eu_mapping"],
+                    target_header_path=fix_bad["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_dh",
+                    font_metrics=synth_fonts,
+                )
+
+    def test_review_6373607771_cg_and_box_choice_post_cursor_end_to_end(self):
+        """PR #531 Review 6373607771 finding 4947812995: compiled gTextIds_YesNo /
+        gTextIds_AskExit / gHelpbox_2 flow through validate_compiled_references ->
+        apply_width_contract / build_game_catalog to enforce exact post-choice cursor width."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+            yes_no_choice_post_cursor,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 6 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12, ord("い"): 12}, "talk": {ord("あ"): 12, ord("い"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "cg_choice_layout.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "cgtext.h"\n'
+                '#include "helpbox.h"\n'
+                "int CONST_DATA gTextIds_YesNo[] = { 1, 2 };\n"
+                "int CONST_DATA gTextIds_AskExit[] = { 1, 2 };\n"
+                "int CONST_DATA gHelpbox_2[] = { 1, 2 };\n"
+                "void ShowCg(void) {\n"
+                "    StartCgText(3, 0x12, 0x14, 4, 3, (void *)0x06011000, -1, 0);\n"
+                "}\n"
+                "void ShowBox(void) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/cg_choice_layout.c",
+                        source_path=src,
+                        object_path=work / "cg_choice_layout.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs["cg_yes_no_choice_pairs"], ((1, 2),))
+            self.assertEqual(robs["box_yes_no_choice_pairs"], ((1, 2),))
+
+            # Selected labels: label[0]="Yes" (18px), label[1]="Nope" (24px) ->
+            # GetYesNoChoiceLabelLayout: firstX=16, step=max(40, 26)=40, secondX=56, cursor=80px!
+            expected_cursor = yes_no_choice_post_cursor(18, 24)
+            self.assertEqual(expected_cursor, 80)
+
+            def _apply(cg_msg: bytes, box_msg: bytes, *, locale: str = "en"):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=(b"\x00", b"Yes\x00", b"Nope\x00", cg_msg, box_msg),
+                    fallback_payloads=(b"\x00", b"Yes\x00", b"Nope\x00", cg_msg, box_msg),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_cg_choice_pairs=robs["cg_yes_no_choice_pairs"],
+                    compiled_box_choice_pairs=robs["box_yes_no_choice_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_box_profiles=robs["direct_box_profiles"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # In 160px CG viewport: 80px cursor + 13*6px(78px) = 158px fits; 80 + 14*6(84) = 164px overflows!
+            _apply(b"Q\x18" + b"A" * 13 + b"\x00", b"Q\x01\x18" + b"A" * 18 + b"\x00")
+            # [Yes][NL] + 120px fits on next row!
+            _apply(b"Q\x18\x01" + b"A" * 20 + b"\x00", b"Q\x01\x18\x01" + b"A" * 25 + b"\x00")
+            # [Yes] + 84px (or 120px) suffix overflows 160px CG viewport!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*164px.*160px"):
+                _apply(b"Q\x18" + b"A" * 14 + b"\x00", b"Q\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*200px.*160px"):
+                _apply(b"Q\x18" + b"A" * 20 + b"\x00", b"Q\x00")
+            # In 192px BOX viewport: 80px cursor + 19*6px(114px) = 194px > 192px overflows!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*194px.*192px"):
+                _apply(b"Q\x00", b"Q\x01\x18" + b"A" * 19 + b"\x00")
+
+    def test_review_6385186415_cg_viewport_position_flags_bgoffset_and_reuse(self):
+        """PR #531 Review 6385186415 finding 4957310385: derive StartCgText /
+        EventText_StartCgTextMsg available horizontal viewport from selected x,
+        boxWidth, bubble/alignment flags (SetCgTextFlags/SetCgTextFlag/ClearCgTextFlag),
+        BG scroll offset (BG_SetPosition / bgoffset), and retained proc geometry on reuse."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        # 8px per ASCII glyph -> 28*'A'=224px, 30*'A'=240px, 26*'A'=208px, 23*'A'=184px, 21*'A'=168px.
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+        cg_hdr = (
+            '#include "global.h"\n'
+            '#include "hardware.h"\n'
+            '#include "proc.h"\n'
+            '#include "cgtext.h"\n'
+        )
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "cg_vp.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/cg_vp.c",
+                        source_path=src,
+                        object_path=work / "cg_vp.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+
+            def _apply_cg(robs: dict, payloads: tuple[bytes, ...]):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    fallback_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # 1. Exact finding case: StartCgText(0, 7, 30, 4, id, ...) with initial flags
+            #    (bubble ON, BG_1) and zero BG offset -> adj_x=2 (16px) -> 224px viewport.
+            #    240px line MUST be rejected; 224px line MUST be admitted!
+            src.write_text(
+                cg_hdr
+                + "void ShowFinding(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_f = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_f["direct_cg_widths"].get(1), 224)
+            _apply_cg(robs_f, (b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"240px.*224px"):
+                _apply_cg(robs_f, (b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            # 2. Bubble-off via SetCgTextFlags / SetCgTextFlag / helper -> screen_x == 0 -> 240px ADMITTED!
+            #    Clearing CG_TEXT_FLAG_0 back restores 224px. Same-frame BG_SetPosition on a fresh
+            #    StartCgText is overwritten to 0 by CgText_Init (src/cgtext.c:401) -> still 224px!
+            src.write_text(
+                cg_hdr
+                + "static void HelperNoBubble(void) { SetCgTextFlag(CG_TEXT_FLAG_0); }\n"
+                "void ShowVariants(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    HelperNoBubble();\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 3, 0, -1, 0);\n"
+                "    SetCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "    ClearCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 7, 30, 4, 4, 0, -1, 0);\n"
+                "    BG_SetPosition(BG_1, 16, 0);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_v = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_v["direct_cg_widths"].get(1), 240)
+            self.assertEqual(robs_v["direct_cg_widths"].get(2), 240)
+            self.assertEqual(robs_v["direct_cg_widths"].get(3), 224)
+            self.assertEqual(robs_v["direct_cg_widths"].get(4), 224)
+            _apply_cg(
+                robs_v,
+                (
+                    b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"A" * 28 + b"\x00",
+                    b"A" * 28 + b"\x00",
+                    b"\x00",
+                ),
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*240px.*224px"):
+                _apply_cg(
+                    robs_v,
+                    (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*240px.*224px"):
+                _apply_cg(
+                    robs_v,
+                    (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"A\x00", b"A" * 30 + b"\x00", b"\x00"),
+                )
+
+            # 3. Right-aligned (CG_TEXT_FLAG_1) and shifted x positions:
+            #    - msg 1: StartCgText(5, 7, 25, 4) left bubble -> adj_x=7 (56px), 240-56=184px
+            #    - msg 2: StartCgText(0x16, 0x12, 0x12, 4) right bubble (stock classchg) -> adj_x=3 (24px) -> 144px
+            #    - msg 3: StartCgText(35, 7, 25, 4) right bubble -> adj_x=9 (72px), 240-72=168px
+            #    - msg 4: StartCgText(25, 7, 25, 4) right bubble -> adj_x=255 (-8px left-clipped!) -> 0px
+            #    - msg 5: StartCgText(31, 7, 30, 4) right bubble -> adj_x=0 (0px) -> 240px
+            src.write_text(
+                cg_hdr
+                + "void ShowPositions(void) {\n"
+                "    StartCgText(5, 7, 25, 4, 1, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0x16, 0x12, 0x12, 4, 2, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1 | CG_TEXT_FLAG_3);\n"
+                "    EndCgText();\n"
+                "    StartCgText(35, 7, 25, 4, 3, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "    StartCgText(25, 7, 25, 4, 4, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "    StartCgText(31, 7, 30, 4, 5, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_p = validate_compiled_references(
+                ctx, target_count=7, return_renderer_observations=True
+            )
+            self.assertEqual(robs_p["direct_cg_widths"].get(1), 184)
+            self.assertEqual(robs_p["direct_cg_widths"].get(2), 144)
+            self.assertEqual(robs_p["direct_cg_widths"].get(3), 168)
+            self.assertEqual(robs_p["direct_cg_widths"].get(4), 0)
+            self.assertEqual(robs_p["direct_cg_widths"].get(5), 240)
+            _apply_cg(
+                robs_p,
+                (
+                    b"\x00",
+                    b"A" * 23 + b"\x00",
+                    b"A" * 18 + b"\x00",
+                    b"A" * 21 + b"\x00",
+                    b"\x00",
+                    b"A" * 30 + b"\x00",
+                    b"\x00",
+                ),
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*192px.*184px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A" * 24 + b"\x00", b"A\x00", b"A\x00", b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0003.*176px.*168px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A\x00", b"A\x00", b"A" * 22 + b"\x00", b"\x00", b"A\x00", b"\x00"),
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*8px.*0px"):
+                _apply_cg(
+                    robs_p,
+                    (b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00", b"\x00"),
+                )
+
+            # 4. Reused existing CgTextMainProc inherits tightened 224px viewport (even if
+            #    follow-up tries SetCgTextFlag(CG_TEXT_FLAG_0) without ending the prior proc)!
+            src.write_text(
+                cg_hdr
+                + "void ShowReused(void) {\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    SetCgTextFlag(CG_TEXT_FLAG_0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_r["direct_cg_widths"].get(2), 224)
+            _apply_cg(robs_r, (b"\x00", b"A" * 28 + b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0002.*240px.*224px"):
+                _apply_cg(robs_r, (b"\x00", b"A" * 28 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            # 5. Post-init BG scroll offset via ProcCmd script:
+            #    (a) Reuse-only under `if (CgTextExists())` after PROC_SLEEP(2) with
+            #        BG_SetPosition(BG_1, 16, 0) shifts screen_x from 16 -> 0 -> 240px ADMITTED for msg 2!
+            src.write_text(
+                cg_hdr
+                + "static void OpenFirst(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ReuseShiftedZero(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    if (CgTextExists()) {\n"
+                "        BG_SetPosition(BG_1, 16, 0);\n"
+                "        StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                "    }\n"
+                "}\n"
+                "const struct ProcCmd gProcReuseBg0[] = {\n"
+                "    PROC_CALL(OpenFirst),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ReuseShiftedZero),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_bg0 = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_bg0["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_bg0["direct_cg_widths"].get(2), 240)
+            _apply_cg(robs_bg0, (b"\x00", b"A" * 28 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*240px.*224px"):
+                _apply_cg(robs_bg0, (b"\x00", b"A" * 30 + b"\x00", b"A" * 30 + b"\x00", b"\x00"))
+
+            #    (b) Post-init BG scroll right (`-16` -> screen_x=32 -> 208px) tightens active msg 1,
+            #        and scrolling past left edge (`24` -> screen_x=-8 -> 0px) rejects visible text!
+            src.write_text(
+                cg_hdr
+                + "static void OpenActive(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ScrollRight(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 0xFFF0, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScrollRight[] = {\n"
+                "    PROC_CALL(OpenActive),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollRight),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_sr = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sr["direct_cg_widths"].get(1), 208)
+            _apply_cg(robs_sr, (b"\x00", b"A" * 26 + b"\x00", b"\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*224px.*208px"):
+                _apply_cg(robs_sr, (b"\x00", b"A" * 28 + b"\x00", b"\x00"))
+
+            src.write_text(
+                cg_hdr
+                + "static void OpenActiveL(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                "}\n"
+                "static void ScrollLeftClip(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 24, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcScrollLeft[] = {\n"
+                "    PROC_CALL(OpenActiveL),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ScrollLeftClip),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_sl = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sl["direct_cg_widths"].get(1), 0)
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*8px.*0px"):
+                _apply_cg(robs_sl, (b"\x00", b"A\x00", b"\x00"))
+
+            #    (c) Finding 4960207706: right-aligned auto-sized CG box at x=31 with post-init
+            #        BG_1.x=0xFFFC (-4 -> right_x=244): 220px line renders at [20, 240) (ADMITTED),
+            #        while 224px line renders at [20, 244) (REJECTED) and 216px line renders at
+            #        [28, 244) (REJECTED).
+            src.write_text(
+                cg_hdr
+                + "static void OpenRightAuto(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    StartCgText(31, 7, -1, 4, 1, 0, -1, 0);\n"
+                "    SetCgTextFlags(CG_TEXT_FLAG_1 | (BG_1 << 14));\n"
+                "}\n"
+                "static void ShiftRightAutoBg(ProcPtr p) {\n"
+                "    (void)p;\n"
+                "    BG_SetPosition(BG_1, 0xFFFC, 0);\n"
+                "}\n"
+                "const struct ProcCmd gProcRightAutoShift[] = {\n"
+                "    PROC_CALL(OpenRightAuto),\n"
+                "    PROC_SLEEP(2),\n"
+                "    PROC_CALL(ShiftRightAutoBg),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ra = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ra["direct_cg_widths"].get(1), 220)
+            self.assertIn((31, 0xFFFC & 0x1FF), robs_ra["direct_cg_auto_right_anchors"].get(1, ()))
+            ascii_4px = {c: 4 for c in range(0x20, 0x7F)}
+            synth_4px = {
+                "ascii": {"system": ascii_4px, "talk": ascii_4px},
+                "localized": {},
+                "inputs": {"source": "test"},
+            }
+            def _apply_cg_4px(robs: dict, payloads: tuple[bytes, ...]):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    fallback_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_auto_right_anchors=robs.get(
+                        "direct_cg_auto_right_anchors"
+                    ),
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_4px,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # 220px = 55 * 4px -> ADMITTED ([20, 240))
+            _apply_cg_4px(robs_ra, (b"\x00", b"A" * 55 + b"\x00", b"\x00"))
+            # 224px = 56 * 4px -> REJECTED ([20, 244))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*224px.*220px"):
+                _apply_cg_4px(robs_ra, (b"\x00", b"A" * 56 + b"\x00", b"\x00"))
+            # 216px = 54 * 4px -> REJECTED ([28, 244))
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0001.*216px.*212px"):
+                _apply_cg_4px(robs_ra, (b"\x00", b"A" * 54 + b"\x00", b"\x00"))
+
+            # 6. Negative controls fail closed (dynamic x, dynamic flags, dynamic EventText flags,
+            #    dynamic BG scroll while active, and switching BG on reuse without BG_SetPosition).
+            for bad_label, bad_code in (
+                (
+                    "dynamic_x",
+                    "void BadDynX(int dx) { StartCgText(dx, 7, 30, 4, 1, 0, -1, 0); }\n",
+                ),
+                (
+                    "dynamic_flags",
+                    "void BadDynFlags(int df) {\n"
+                    "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                    "    SetCgTextFlags(df);\n"
+                    "}\n",
+                ),
+                (
+                    "dynamic_event_cg_flags",
+                    "extern void EventText_StartCgTextMsg(void *proc, u16 id, u32 flags);\n"
+                    "void BadEvFlags(void *p, u32 df) { EventText_StartCgTextMsg(p, 1, df); }\n",
+                ),
+                (
+                    "dynamic_bg_offset_active",
+                    "extern int gDynScroll;\n"
+                    "static void OpenDyn(ProcPtr p) { (void)p; StartCgText(0, 7, 30, 4, 1, 0, -1, 0); }\n"
+                    "static void ShiftDyn(ProcPtr p) { (void)p; BG_SetPosition(BG_1, gDynScroll, 0); }\n"
+                    "const struct ProcCmd gProcDynBg[] = {\n"
+                    "    PROC_CALL(OpenDyn),\n"
+                    "    PROC_SLEEP(2),\n"
+                    "    PROC_CALL(ShiftDyn),\n"
+                    "    PROC_WHILE(CgTextExists),\n"
+                    "    PROC_END,\n"
+                    "};\n",
+                ),
+                (
+                    "reuse_switch_bg_unproven",
+                    "void BadBgSwitch(void) {\n"
+                    "    StartCgText(0, 7, 30, 4, 1, 0, -1, 0);\n"
+                    "    StartCgText(0, 7, 30, 4, 2, 0, -1, 0);\n"
+                    "    SetCgTextFlags(CG_TEXT_FLAG_0);\n"
+                    "}\n",
+                ),
+            ):
+                with self.subTest(bad=bad_label):
+                    src.write_text(cg_hdr + bad_code, encoding="ascii")
+                    with self.assertRaises(CompiledInputError):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
 
 
 if __name__ == "__main__":

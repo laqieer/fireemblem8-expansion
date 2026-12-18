@@ -45,7 +45,7 @@ static const struct UnitDefinition sGradoCh16FallbackPlayer[] = {
 static const struct UnitDefinition sGradoCh16Evacuees[] = {
     { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 4, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_F1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 6, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M2, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 8, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 8, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
