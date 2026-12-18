@@ -842,7 +842,12 @@ void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
 void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
 void EventEngine_CreateBattle(const u16 * ev) { sLastBattleEvent = ev; }
-u32 GetBattleMapKind(void) { return 0; }
+const struct GMapNodeData gWMNodeData[NODE_MAX] = {
+    [0] = { .encounters = GMAP_ENCOUNTERS_MONSTERS },
+};
+const u8 gWMMonsterSpawnLocations[1] = { 0 };
+const u8 gWMMonsterSpawnsSize = 1;
+int WMLoc_GetChapterId(int node) { return (node == 0) ? (int)gPlaySt.chapterIndex : -1; }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
 void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
@@ -1907,14 +1912,68 @@ static void RunTestCh16SouthernFissure(void)
     }
 }
 
-/* Chapter titles 0..17 (negative control 18 == FALSE) */
+/* Chapter titles 0..17 (negative control 18 == FALSE), GetBattleMapKind story-mode boundary
+ * through CH-16, GetChapterTitleWM world-map title routing, and chapter-selector metadata. */
+extern int GradoNative_GetChapterTitleWM(struct PlaySt * chapterData);
+extern u32 GradoNative_GetBattleMapKind(void);
+
 static void RunTestChapterTitles(void)
 {
     u32 buf[64 * 8];
     u32 id;
+    unsigned ch;
+
     for (id = 0; id <= 17; id++)
         EXPECT(GradoChapterTitle_RenderToBuffer(buf, id) == TRUE);
     EXPECT(GradoChapterTitle_RenderToBuffer(buf, 18) == FALSE);
+
+    /* Findings 4973185754 / 4973185799 / 4973185843: real provider coverage across CH-00..CH-16
+     * (including direct CH-12 -> CH-13..CH-16 handoff without stock world-map clears). */
+    for (ch = CHAPTER_L_PROLOGUE; ch <= GRADO_CHAPTER_CH16; ch++)
+    {
+        const struct ROMChapterData * rom = GetROMChapterStruct(ch);
+        const struct ChapterEventGroup * ev = GetChapterEventDataPointer(ch);
+        int wmTitle;
+
+        ResetTestWorld((u8)ch, 0, 1);
+        /* Leave gGMData in unvisited/skirmish-default state as after MNC2 direct progression. */
+        gGMData.state.raw = GMAP_STATE_BIT0;
+        EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+
+        wmTitle = GetChapterTitleWM(&gPlaySt);
+        EXPECT(wmTitle == (int)rom->chapTitleId);
+        EXPECT(GradoChapterTitle_RenderToBuffer(buf, (u32)wmTitle) == TRUE);
+
+        /* DebugToolsSelector_IsChapterAvailable() contract for all authored chapters. */
+        EXPECT(rom != NULL && rom->internalName != NULL && rom->internalName[0] != '\0');
+        EXPECT(rom->mapEventDataId != 0 && rom->chapTitleTextId != 0);
+        EXPECT(ev != NULL && ev->playerUnitsInNormal != NULL && ev->beginningSceneEvents != NULL);
+    }
+
+    /* Explicit CH-13..CH-16 non-trivial proof: stock FE8 returns SKIRMISH / monster title 0x46
+     * when world-map nodes are unvisited (as on direct MNC2 progression from CH-12 -> CH-13..16),
+     * while Grado providers return STORY and the authored chapter title IDs (14..17). */
+    for (ch = GRADO_CHAPTER_CH13; ch <= GRADO_CHAPTER_CH16; ch++)
+    {
+        ResetTestWorld((u8)ch, 0, 1);
+        gGMData.state.raw = GMAP_STATE_BIT0;
+        EXPECT(GradoNative_GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH);
+        EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+        EXPECT(GradoNative_GetChapterTitleWM(&gPlaySt) == 0x46);
+        EXPECT(GetChapterTitleWM(&gPlaySt) == (int)GetROMChapterStruct(ch)->chapTitleId);
+    }
+
+    /* Explicit CH-16 check: GetChapterTitleWM returns titleId 17 ("The Southern Fissure"),
+     * never stock Narube River monster title 0x46, while POSTGAME falls through to native 0x46. */
+    ResetTestWorld(GRADO_CHAPTER_CH16, 0, 1);
+    EXPECT(GetChapterTitleWM(&gPlaySt) == 17);
+    gPlaySt.chapterStateBits |= PLAY_FLAG_POSTGAME;
+    EXPECT(GetChapterTitleWM(&gPlaySt) == 0x46);
+
+    /* Negative control: chapter index beyond GRADO_CHAPTER_CH16 falls through to native SKIRMISH. */
+    ResetTestWorld(GRADO_CHAPTER_CH16 + 1, 0, 1);
+    gGMData.state.raw = GMAP_STATE_BIT0;
+    EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH);
 }
 
 /* Emit a genuine native FE8 GameSave SRAM image (epoch 256, valid checksums & prior Grado

@@ -561,44 +561,52 @@ static const struct ROMChapterData sGradoCh12ChapterData = {
 };
 
 static const struct ROMChapterData sGradoCh13ChapterData = {
+    .internalName = "GRADO_CH13",
     .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 63, .objAnimId = 5, .changeLayerId = 64 },
     .hasPrepScreen = TRUE, .chapTitleId = 14, .chapTitleIdInHectorStory = 14,
     .initialPosX = 3, .initialPosY = 9, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
     .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_13, .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_13,
+    .mapEventDataId = 65, .gmapEventId = 15,
     .prepScreenNumber = 14, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_13, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_13,
     .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
 };
 
 static const struct ROMChapterData sGradoCh14ChapterData = {
+    .internalName = "GRADO_CH14",
     .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 69, .objAnimId = 5, .changeLayerId = 70 },
     .hasPrepScreen = TRUE, .chapTitleId = 15, .chapTitleIdInHectorStory = 15,
     .initialPosX = 2, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
     .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_14, .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_14,
+    .mapEventDataId = 71, .gmapEventId = 16,
     .prepScreenNumber = 15, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_14, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_14,
     .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 16, .destPosY = 2,
 };
 
 static const struct ROMChapterData sGradoCh15ChapterData = {
+    .internalName = "GRADO_CH15",
     .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 73, .objAnimId = 5, .changeLayerId = 74 },
     .hasPrepScreen = TRUE, .chapTitleId = 16, .chapTitleIdInHectorStory = 16,
     .initialPosX = 2, .initialPosY = 5, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
     .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_15, .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_15,
+    .mapEventDataId = 75, .gmapEventId = 17,
     .prepScreenNumber = 16, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_15, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_15,
     .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9,
 };
 
 static const struct ROMChapterData sGradoCh16ChapterData = {
+    .internalName = "GRADO_CH16",
     .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 77, .objAnimId = 5, .changeLayerId = 78 },
     .hasPrepScreen = TRUE, .chapTitleId = 17, .chapTitleIdInHectorStory = 17,
     .initialPosX = 12, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
     .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_16, .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_16,
+    .mapEventDataId = 79, .gmapEventId = 18,
     .prepScreenNumber = 17, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_16, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_16,
     .goalWindowDataType = GOAL_TYPE_SPECIAL, .destPosX = 1, .destPosY = 6,

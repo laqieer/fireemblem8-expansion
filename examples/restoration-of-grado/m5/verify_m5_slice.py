@@ -462,6 +462,7 @@ def _build_native_m5_binary(repo_root: Path, td: Path) -> Path:
         repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
         repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
         repo_root / "examples/restoration-of-grado/providers/chapter_title.c",
+        repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
         repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
         repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
     ]
