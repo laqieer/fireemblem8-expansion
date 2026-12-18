@@ -365,6 +365,151 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "inherited_supports_cleared": True,
         "original_portraits_verified": expected_portraits,
         "remapped_descriptions_verified": verified_descs,
+        "retired_duessel_drus_combat": check_retired_duessel_drus_defeat(repo_root),
+    }
+
+
+_WEXP_ORDER: dict[str, int] = {
+    "WPN_EXP_0": 0,
+    "WPN_EXP_E": 1,
+    "WPN_EXP_D": 31,
+    "WPN_EXP_C": 71,
+    "WPN_EXP_B": 121,
+    "WPN_EXP_A": 181,
+    "WPN_EXP_S": 251,
+}
+
+_ARMOR_CLASSES: frozenset[str] = frozenset((
+    "CLASS_ARMOR_KNIGHT",
+    "CLASS_ARMOR_KNIGHT_F",
+    "CLASS_GENERAL",
+    "CLASS_GENERAL_F",
+    "CLASS_GREAT_KNIGHT",
+    "CLASS_GREAT_KNIGHT_F",
+))
+
+
+def _parse_ch02_available_items(ch02_events_src: str) -> tuple[list[str], list[str]]:
+    """Extract Odo's starting items from sGradoCh02NpcUnits and sGradoCh02ArmoryItems."""
+    npc_m = re.search(
+        r"sGradoCh02NpcUnits\[\]\s*=\s*\{(.*?)\n\};",
+        ch02_events_src,
+        re.S,
+    )
+    if npc_m is None:
+        raise M1VerificationError("ch02_events.c: missing sGradoCh02NpcUnits")
+    odo_m = re.search(
+        r"\.charIndex\s*=\s*GRADO_CHAR_ODO\b[^}]*?\.items\s*=\s*\{([^}]+)\}",
+        npc_m.group(1),
+        re.S,
+    )
+    if odo_m is None:
+        raise M1VerificationError("ch02_events.c: missing GRADO_CHAR_ODO UnitDefinition items in sGradoCh02NpcUnits")
+    odo_items = re.findall(r"\bITEM_[A-Z0-9_]+\b", odo_m.group(1))
+
+    arm_m = re.search(
+        r"sGradoCh02ArmoryItems\[\]\s*=\s*\{([^}]+)\}",
+        ch02_events_src,
+        re.S,
+    )
+    if arm_m is None:
+        raise M1VerificationError("ch02_events.c: missing sGradoCh02ArmoryItems inventory")
+    armory_items = [
+        tok for tok in re.findall(r"\bITEM_[A-Z0-9_]+\b", arm_m.group(1)) if tok != "ITEM_NONE"
+    ]
+    return odo_items, armory_items
+
+
+def check_retired_duessel_drus_defeat(
+    repo_root: Path = REPO_ROOT,
+    *,
+    available_items_override: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Verify a retired-Duessel CH-02 Council/Local party at base Strength can overcome
+    Drus's Throne defense and regeneration using real FE8 combat math (4969258790)."""
+    repo_root = repo_root.resolve()
+    chars_doc = json.loads(
+        (repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8")
+    )
+    classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+    items_doc = json.loads((repo_root / "src/data/items.json").read_text(encoding="utf-8"))
+    ch02_src = (repo_root / "examples/restoration-of-grado/src/ch02_events.c").read_text(encoding="utf-8")
+
+    by_char = {r["character"]: r for r in chars_doc["characters"] if "character" in r}
+    by_class = {r["class"]: r for r in classes_doc["classes"] if "class" in r}
+    by_item = {r["item"]: r for r in items_doc["items"] if "item" in r}
+
+    def _effective_stats(char_key: str) -> dict[str, int]:
+        crow = by_char[char_key]
+        cls = by_class[crow["defaultClass"]]
+        cb = cls.get("base", {})
+        pb = crow.get("base", {})
+        return {k: int(cb.get(k, 0)) + int(pb.get(k, 0)) for k in ("hp", "pow", "skl", "spd", "def", "res")}
+
+    drus_row = by_char["CHARACTER_BREGUET"]
+    drus_class = drus_row["defaultClass"]
+    drus_stats = _effective_stats("CHARACTER_BREGUET")
+    throne_def_bonus = 3
+    drus_eff_def = drus_stats["def"] + throne_def_bonus
+    drus_throne_heal = drus_stats["hp"] // 10
+
+    odo_items, armory_items = _parse_ch02_available_items(ch02_src)
+    if available_items_override is not None:
+        item_pool = list(available_items_override)
+    else:
+        item_pool = sorted(set(odo_items) | set(armory_items) | {"ITEM_LANCE_IRON", "ITEM_SWORD_IRON", "ITEM_BOW_IRON"})
+
+    # Non-Duessel, non-Knoll CH-02 combat allies at base stats (zero Strength gains).
+    allies = (
+        ("Amelia", "CHARACTER_AMELIA"),
+        ("Odo", "CHARACTER_GILLIAM"),
+        ("Perrin", "CHARACTER_FORDE"),
+        ("Reva", "CHARACTER_ROSS"),
+    )
+    defeat_options: dict[str, dict[str, Any]] = {}
+    for label, char_key in allies:
+        crow = by_char[char_key]
+        stats = _effective_stats(char_key)
+        ranks = {k: _WEXP_ORDER[v] for k, v in crow.get("baseRanks", {}).items()}
+        best: dict[str, Any] | None = None
+        for item_key in item_pool:
+            irow = by_item.get(item_key)
+            if irow is None or "IA_WEAPON" not in irow.get("attributes", []):
+                continue
+            wtype = irow.get("weaponType")
+            req = _WEXP_ORDER.get(irow.get("requiredWexp", "WPN_EXP_0"), 0)
+            if ranks.get(wtype, 0) < req:
+                continue
+            mt = int(irow["might"])
+            # FE8 src/bmbattle.c:569-586: non-sacred effective weapons multiply might by 3.
+            if irow.get("effectiveness") == "ItemEffectiveness_Armor" and drus_class in _ARMOR_CLASSES:
+                mt *= 3
+            dmg = max(0, stats["pow"] + mt - drus_eff_def)
+            if best is None or dmg > best["damage_per_hit"]:
+                best = {
+                    "item": item_key,
+                    "damage_per_hit": dmg,
+                    "hits_to_defeat": (
+                        (drus_stats["hp"] + dmg - 1) // dmg if dmg > drus_throne_heal else None
+                    ),
+                }
+        if best is not None and best["damage_per_hit"] > drus_throne_heal:
+            defeat_options[label] = best
+
+    if not defeat_options:
+        raise M1VerificationError(
+            f"retired-Duessel CH-02 party at base Strength has no guaranteed way to overcome "
+            f"Drus (HP={drus_stats['hp']}, Def={drus_eff_def}, throne_heal={drus_throne_heal}/turn) "
+            f"with available weapons {item_pool}"
+        )
+
+    return {
+        "drus_hp": drus_stats["hp"],
+        "drus_effective_def": drus_eff_def,
+        "drus_throne_heal": drus_throne_heal,
+        "odo_items": odo_items,
+        "armory_has_heavy_spear": "ITEM_LANCE_HEAVYSPEAR" in armory_items,
+        "retired_duessel_defeat_options": defeat_options,
     }
 
 

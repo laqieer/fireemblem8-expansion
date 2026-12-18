@@ -197,7 +197,7 @@ void DrawChapterTitleStrEx(u16 * tm, int pal, int c)
 int GetChapterTitleWM(struct PlaySt * chapterData)
 {
     if (chapterData != NULL
-        && chapterData->chapterIndex <= GRADO_CHAPTER_CH12
+        && chapterData->chapterIndex <= GRADO_CHAPTER_CHFINAL
         && !(chapterData->chapterStateBits & (PLAY_FLAG_POSTGAME | PLAY_FLAG_COMPLETE)))
     {
         return GetROMChapterStruct(chapterData->chapterIndex)->chapTitleId;

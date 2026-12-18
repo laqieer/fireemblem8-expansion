@@ -123,6 +123,8 @@ archival builds.
 - **Known limitations:** Live `libmGBA` verifies boot, organic early-campaign
   progression, and both CH-06 `CHOICE-RENAIS` & CH-08 `CHOICE-SALTROAD`
   ending-menu interaction paths on the exact 32 MiB `primary` release ROM;
-  full multi-turn combat playthrough across CH-05..CH-08 is covered via
-  strict-linked native C execution against real `ch05..ch08_events.c`,
-  `native_flags.c`, `chapter_title.c`, and `bmsave.c`.
+  the host native C suite provides event/state coverage using stubbed unit
+  services and a test event interpreter against real `ch05..ch08_events.c`,
+  `native_flags.c`, `chapter_title.c`, and `bmsave.c`, while full multi-turn
+  target-ROM combat playthroughs across CH-05..CH-08 remain outside these host
+  checks.

@@ -401,6 +401,7 @@ def _records(
         baseline_locale = "en" if target_id in fallback_ids else locale
         canonical_vanilla_baseline = (
             surface == "character_name_40"
+            and allocation_pixels >= SURFACES[surface]["allocation_pixels"]
             and raw_bytes is not None
             and target_id in raw_bytes
             and CANONICAL_VANILLA_NARROW_LABEL_OVERFLOW_SHA256.get(
@@ -470,6 +471,48 @@ def _records(
     return tuple(records)
 
 
+def _compiled_surface_contract(
+    *,
+    compiled_surface_targets: Mapping[str, frozenset[int]],
+    compiled_surface_allocations: Mapping[str, int] | None = None,
+) -> Dict[str, Any]:
+    """Build fixed-width surface contract from compiler-selected AST/ELF observations."""
+    inputs: Dict[str, Any] = {}
+    for surface, specification in SURFACES.items():
+        alloc_px = specification["allocation_pixels"]
+        if (
+            compiled_surface_allocations is not None
+            and surface in compiled_surface_allocations
+        ):
+            alloc_px = int(compiled_surface_allocations[surface])
+            if alloc_px <= 0:
+                raise FixedWidthLabelError(
+                    f"{surface}: compiled allocation {alloc_px}px is invalid"
+                )
+        targets = compiled_surface_targets.get(surface) or frozenset()
+        inputs[surface] = {
+            "allocation_pixels": alloc_px,
+            "call_sites": [
+                {
+                    "allocation_function": call_site["allocation_function"],
+                    "path": call_site["path"].as_posix(),
+                    "resolver_function": call_site["resolver_function"],
+                    "source": "compiled_observations",
+                }
+                for call_site in specification["call_sites"]
+            ],
+            "category": specification["category"],
+            "data_source": {
+                "path": specification["data_path"].as_posix(),
+                "source": "compiled_observations",
+            },
+            "target_ids": [
+                f"0x{target:04X}" for target in sorted(targets)
+            ],
+        }
+    return inputs
+
+
 def build_fixed_width_label_metrics(
     repo_root: Path,
     *,
@@ -478,6 +521,7 @@ def build_fixed_width_label_metrics(
     fallback_payloads: Mapping[int, bytes] | None = None,
     schema_inputs: SchemaInputs | None = None,
     compiled_surface_targets: Mapping[str, frozenset[int]] | None = None,
+    compiled_surface_allocations: Mapping[str, int] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
     native_english: bool = True,
 ) -> Dict[str, Any]:
@@ -489,14 +533,13 @@ def build_fixed_width_label_metrics(
     parsed_aliases = load_fixed_width_aliases(aliases_path)
     if not _SHA256_RE.fullmatch(_sha256(alias_raw)):
         raise FixedWidthLabelError("alias registry SHA-256 generation failed")
-    source_contract = _source_contract(repo_root)
     if compiled_surface_targets is not None:
-        for surface in SURFACES:
-            targets = compiled_surface_targets.get(surface)
-            if targets is not None:
-                source_contract[surface]["target_ids"] = [
-                    f"0x{target:04X}" for target in sorted(targets)
-                ]
+        source_contract = _compiled_surface_contract(
+            compiled_surface_targets=compiled_surface_targets,
+            compiled_surface_allocations=compiled_surface_allocations,
+        )
+    else:
+        source_contract = _source_contract(repo_root)
     if schema_inputs is not None:
         # Always resolve every table (overridden or inherited) so inherited
         # tables are never silently dropped when SchemaInputs is supplied.
@@ -768,13 +811,14 @@ def build_fixed_width_label_metrics(
                 for target, value in locale_aliases.get(surface, {}).items()
                 if fallback_payloads is None or target in fallback_payloads
             }
+            effective_allocation_pixels = int(contract["allocation_pixels"])
             records = _records(
                 locale=locale,
                 surface=surface,
                 payloads=effective_payloads,
                 aliases=active_aliases,
                 target_ids=tuple(effective_target_ids),
-                allocation_pixels=specification["allocation_pixels"],
+                allocation_pixels=effective_allocation_pixels,
                 ascii_widths=ascii_widths,
                 cjk_widths=cjk_widths,
                 payload_widths=payload_widths or None,
@@ -785,7 +829,7 @@ def build_fixed_width_label_metrics(
             total_aliases += alias_count
             total_labels += len(records)
             surfaces[surface] = {
-                "allocation_pixels": specification["allocation_pixels"],
+                "allocation_pixels": effective_allocation_pixels,
                 "alias_count": alias_count,
                 "label_count": len(records),
                 "overflow_count": 0,
