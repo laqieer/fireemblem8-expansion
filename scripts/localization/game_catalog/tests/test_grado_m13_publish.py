@@ -2661,11 +2661,13 @@ class GradoM13PublishTests(unittest.TestCase):
                             res_no_pub["completion_evidence"]["published_release"]["framework_ci_publisher_scope"],
                         )
 
-                    # 10j. Finding 6b: draft release OR wrong target_commitish stays pending_release_publication!
+                    # 10j. Finding 6b & 4981656478: draft release OR conflicting 40-hex
+                    # target_commitish stays pending_release_publication, while an existing-tag
+                    # release with branch-valued target_commitish="master" and matching
+                    # resolved_tag_commit == master_sha is accepted!
                     for bad_rel, label in (
                         (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, draft=True), "draft"),
                         (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish=other_sha), "wrong_sha"),
-                        (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish="master"), "branch_name"),
                     ):
                         res_bad_rel = self.verifier.check_m13_all(
                             REPO_ROOT,
@@ -2688,6 +2690,31 @@ class GradoM13PublishTests(unittest.TestCase):
                         self.assertEqual(res_bad_rel["status"], "pending_release_publication", label)
                         self.assertFalse(res_bad_rel["published_artifact_verified"], label)
                         self.assertFalse(res_bad_rel["publish_ready_for_closure"], label)
+
+                    branch_tag_rel = self._passing_published_release(
+                        master_sha, package_dir=prod_pkg_ok, target_commitish="master"
+                    )
+                    res_branch_tag = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=self._passing_delivery_observer(
+                            {
+                                "published_release_observation": {
+                                    "releases": [branch_tag_rel],
+                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                    "error": None,
+                                }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
+                        ),
+                    )
+                    self.assertEqual(res_branch_tag["status"], "complete")
+                    self.assertTrue(res_branch_tag["published_artifact_verified"])
+                    self.assertTrue(res_branch_tag["publish_ready_for_closure"])
 
                     # 10k. Finding 6c: published release whose .bps patch SHA-256 or manifest.json SHA-256
                     # differs from the verified package (or includes a forbidden .gba asset) stays held!
@@ -11417,6 +11444,33 @@ class GradoM13PublishTests(unittest.TestCase):
                 REPO_ROOT, notices_path=plain_path
             )
             self.assertEqual(docs_res["status"], "ok")
+
+        # Finding 4981656408: a fenced JSON block with `"mention": "@laqieer"` inside the code
+        # fence and NO non-code owner ping outside the fence MUST NOT set `_mention_present=True`.
+        fenced_payload = json.dumps(
+            {
+                "mention": "@laqieer",
+                "case_id": "TC-GRADO-M13-001",
+                "commit": self.commit,
+                "merge_hold": True,
+                "closure_hold": True,
+            }
+        )
+        fenced_only_body = f"```json\n{fenced_payload}\n```\n"
+        fenced_only_parsed, _ = self.verifier._parse_handoff_comment_body(
+            fenced_only_body,
+            body_html=_render_fixture_html(fenced_only_body),
+            mention="@laqieer",
+        )
+        self.assertFalse(fenced_only_parsed["_mention_present"])
+
+        fenced_with_ping_body = f"@laqieer Manual handoff activated.\n\n```json\n{fenced_payload}\n```\n"
+        fenced_with_ping_parsed, _ = self.verifier._parse_handoff_comment_body(
+            fenced_with_ping_body,
+            body_html=_render_fixture_html(fenced_with_ping_body),
+            mention="@laqieer",
+        )
+        self.assertTrue(fenced_with_ping_parsed["_mention_present"])
 
 
 if __name__ == "__main__":

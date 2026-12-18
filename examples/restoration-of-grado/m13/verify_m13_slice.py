@@ -2313,10 +2313,9 @@ def _parse_handoff_comment_body(
     _flush_steps()
 
     mention_pat = re.compile(rf"(?:^|[^A-Za-z0-9_-]){re.escape(mention)}(?=$|[^A-Za-z0-9_-])")
-    parsed["_mention_present"] = (
-        parsed.get("mention") == mention
-        or mention_pat.search("\n".join(mention_lines)) is not None
-    )
+    # Finding 4981656408: GitHub does not notify users mentioned inside fenced code blocks,
+    # so require a non-code owner mention line outside code fences (mention_lines).
+    parsed["_mention_present"] = mention_pat.search("\n".join(mention_lines)) is not None
     parsed["_all_case_ids"] = frozenset(all_identities["case_id"])
     parsed["_all_commits"] = frozenset(all_identities["commit"])
     return parsed, errors
@@ -4071,8 +4070,12 @@ def _evaluate_published_grado_release(
             probs.append(f"release {tag!r} missing valid resolved_tag_commit (got {resolved_commit!r})")
         elif resolved_commit != master_commit:
             probs.append(f"release {tag!r} resolved_tag_commit={resolved_commit!r} != master_commit={master_commit!r}")
-        if rel.get("target_commitish") != master_commit:
-            probs.append(f"release {tag!r} target_commitish={rel.get('target_commitish')!r} != master_commit={master_commit!r}")
+        # Finding 4981656478: GitHub ignores target_commitish for existing-tag releases (often
+        # reporting a branch name like "master"), so resolved_tag_commit is the commit authority;
+        # reject target_commitish only when it explicitly names a different 40-hex commit SHA.
+        target_commitish = rel.get("target_commitish")
+        if _is_valid_commit_str(target_commitish) and target_commitish != master_commit:
+            probs.append(f"release {tag!r} target_commitish={target_commitish!r} != master_commit={master_commit!r}")
 
         by_name: dict[str, Mapping[str, Any]] = {}
         for asset in rel["assets"]:
