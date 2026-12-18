@@ -57,6 +57,8 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertEqual(len(acc["reviewed_corpus_sha256"]), 64)
         self.assertEqual(acc["open_s1_defects"], 0)
         self.assertEqual(acc["open_s2_defects"], 0)
+        self.assertEqual(acc["defects_fixed_in_m11"], 12)
+        self.assertEqual(len(self.verifier.LQA_DEFECTS_FIXED), 12)
 
         neg = self.verifier.check_m11_i18n_lqa_negative_controls(REPO_ROOT)
         for key in (
@@ -88,6 +90,11 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
             "bool_s1_blocker_rejected",
         ):
             self.assertIn("open S1/S2 defects must both be 0", neg[bkey])
+        for pkey in (
+            "human_native_claim_rejected",
+            "missing_locale_rejected",
+        ):
+            self.assertIn("stale/review-required", neg[pkey])
 
         # CLI entry point (check-lqa) negative control: current digest + ai-lqa-accepted with open S1/S2=1 MUST exit non-zero!
         src_rec = json.loads((REPO_ROOT / "examples/restoration-of-grado/m11/lqa_review_record.json").read_text(encoding="utf-8"))
