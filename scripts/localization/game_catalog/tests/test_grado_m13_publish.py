@@ -2465,486 +2465,539 @@ class GradoM13PublishTests(unittest.TestCase):
                         m12_qualification=self._passing_m12_qualification(prod_target_sha, other_sha),
                     )
 
-                standalone_manifest_prod = self.verifier.check_m13_release_manifest(
+                # Finding 4981486332: an imported caller-supplied --m12-qualification JSON report
+                # (even with forged/matching ROM digests) is schema-only and MUST NEVER grant
+                # m12_target_qualified=True, package_audit_eligible=True, or release_qualified=True!
+                imported_manifest_only = self.verifier.check_m13_release_manifest(
                     REPO_ROOT,
                     package_dir=prod_pkg_ok,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
                     m12_qualification_path=m12_qual_file,
                 )
-                self.assertEqual(standalone_manifest_prod["package_qualification_mode"], "production_package")
-                self.assertTrue(standalone_manifest_prod["expected_target_bound"])
-                self.assertTrue(standalone_manifest_prod["m12_target_qualified"])
-                self.assertTrue(standalone_manifest_prod["package_audit_eligible"])
+                self.assertEqual(imported_manifest_only["package_qualification_mode"], "production_package")
+                self.assertTrue(imported_manifest_only["expected_target_bound"])
+                self.assertFalse(imported_manifest_only["m12_target_qualified"])
+                self.assertFalse(imported_manifest_only["package_audit_eligible"])
+                self.assertFalse(imported_manifest_only["m12_qualification"]["executed_live"])
                 self.assertEqual(
-                    standalone_manifest_prod["qualification_status"],
-                    "package_audit_passed_pending_release_gates",
+                    imported_manifest_only["qualification_status"],
+                    "pending_m12_target_qualification",
                 )
-                self.assertFalse(standalone_manifest_prod["release_qualified"])
+                self.assertFalse(imported_manifest_only["release_qualified"])
 
-                cli_manifest_buf = io.StringIO()
-                with contextlib.redirect_stdout(cli_manifest_buf):
-                    cli_rc = self.verifier.main(
-                        [
-                            "check-manifest",
-                            "--package-dir",
-                            str(prod_pkg_ok),
-                            "--base-rom",
-                            str(prod_base_file),
-                            "--expected-target-rom",
-                            str(prod_target_file),
-                            "--m12-qualification",
-                            str(m12_qual_file),
-                        ]
-                    )
-                self.assertEqual(cli_rc, 0)
-                cli_manifest_out = json.loads(cli_manifest_buf.getvalue())
-                self.assertTrue(cli_manifest_out["m12_target_qualified"])
-                self.assertTrue(cli_manifest_out["package_audit_eligible"])
-                self.assertEqual(
-                    cli_manifest_out["qualification_status"],
-                    "package_audit_passed_pending_release_gates",
+                forged_invalid_qual = self._passing_m12_qualification(
+                    patch_release.sha256(invalid_target), master_sha
                 )
-                self.assertFalse(cli_manifest_out["release_qualified"])
-
-                standalone_manifest_unbound = self.verifier.check_m13_release_manifest(
+                forged_qual_file = td / "forged_m12_qual.json"
+                forged_qual_file.write_text(json.dumps(forged_invalid_qual), encoding="utf-8")
+                res_forged_imported = self.verifier.check_m13_all(
                     REPO_ROOT,
-                    package_dir=prod_pkg_ok,
+                    package_dir=prod_pkg_invalid_target,
                     base_rom_path=prod_base_file,
-                )
-                self.assertFalse(standalone_manifest_unbound["package_audit_eligible"])
-                self.assertEqual(
-                    standalone_manifest_unbound["qualification_status"],
-                    "pending_qualified_target_binding",
-                )
-                self.assertFalse(standalone_manifest_unbound["release_qualified"])
-
-                standalone_manifest_meta = self.verifier.check_m13_release_manifest(
-                    REPO_ROOT,
-                    manifest_path=prod_pkg_ok / "manifest.json",
-                )
-                self.assertFalse(standalone_manifest_meta["package_audit_eligible"])
-                self.assertEqual(standalone_manifest_meta["qualification_status"], "non_release_fixture")
-                self.assertFalse(standalone_manifest_meta["release_qualified"])
-
-                # Pre-merge check_m13_all with the same audited production package + M12-qualified
-                # target ROM MUST admit package_audit_eligible=True while keeping release_qualified=False!
-                res_pre_merge_prod = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg_ok,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification_path=m12_qual_file,
-                )
-                self.assertEqual(res_pre_merge_prod["status"], "pending_master_merge")
-                self.assertTrue(res_pre_merge_prod["package_audit_eligible"])
-                self.assertFalse(res_pre_merge_prod["release_qualified"])
-                self.assertFalse(res_pre_merge_prod["publish_ready_for_closure"])
-
-                # 10h. Positive control: production package bound byte-for-byte to M12-qualified
-                # exact-master --expected-target-rom + matching non-draft published Grado GitHub
-                # Release + matching activation positive_artifact_sha256 reaches status='complete'
-                # AND sets release_qualified=True ONLY on check_m13_all!
-                matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg_ok)
-                obs_with_pub = self._passing_delivery_observer(
-                    {
-                        "published_release_observation": {
-                            "releases": [matching_rel],
-                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                            "error": None,
-                        }
-                    },
-                    positive_artifact_sha256=prod_target_sha,
-                )
-                res_prod_ok = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg_ok,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification_path=m12_qual_file,
-                    evidence_path=ev_path,
-                    delivery_observer=obs_with_pub,
-                )
-                self.assertEqual(res_prod_ok["package_qualification_mode"], "production_package")
-                self.assertTrue(res_prod_ok["expected_target_bound"])
-                self.assertTrue(res_prod_ok["m12_target_qualified"])
-                self.assertTrue(res_prod_ok["package_audit_eligible"])
-                self.assertTrue(res_prod_ok["release_manifest"]["package_audit_eligible"])
-                self.assertFalse(res_prod_ok["release_manifest"]["release_qualified"])
-                self.assertTrue(res_prod_ok["published_artifact_verified"])
-                self.assertTrue(res_prod_ok["release_qualified"])
-                self.assertTrue(res_prod_ok["authoritatively_verified"])
-                self.assertTrue(res_prod_ok["publish_ready_for_closure"])
-                self.assertEqual(res_prod_ok["status"], "complete")
-
-                # 10i. Finding 6a: local staged target-bound production package with NO observed
-                # published Grado GitHub Release stays held at pending_release_publication!
-                for no_rel_obs in (
-                    {
-                        "releases": [],
-                        "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                        "error": None,
-                    },
-                    None,
-                ):
-                    res_no_pub = self.verifier.check_m13_all(
-                        REPO_ROOT,
-                        package_dir=prod_pkg_ok,
-                        base_rom_path=prod_base_file,
-                        expected_target_rom_path=prod_target_file,
-                        m12_qualification_path=m12_qual_file,
-                        evidence_path=ev_path,
-                        delivery_observer=self._passing_delivery_observer(
-                            {"published_release_observation": no_rel_obs},
-                            positive_artifact_sha256=prod_target_sha,
-                        ),
-                    )
-                    self.assertEqual(res_no_pub["status"], "pending_release_publication")
-                    self.assertFalse(res_no_pub["published_artifact_verified"])
-                    self.assertFalse(res_no_pub["release_qualified"])
-                    self.assertFalse(res_no_pub["publish_ready_for_closure"])
-                    self.assertIn(
-                        "package_ci_patch.sh",
-                        res_no_pub["completion_evidence"]["published_release"]["framework_ci_publisher_scope"],
-                    )
-
-                # 10j. Finding 6b: draft release OR wrong target_commitish stays pending_release_publication!
-                for bad_rel, label in (
-                    (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, draft=True), "draft"),
-                    (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish=other_sha), "wrong_sha"),
-                    (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish="master"), "branch_name"),
-                ):
-                    res_bad_rel = self.verifier.check_m13_all(
-                        REPO_ROOT,
-                        package_dir=prod_pkg_ok,
-                        base_rom_path=prod_base_file,
-                        expected_target_rom_path=prod_target_file,
-                        m12_qualification_path=m12_qual_file,
-                        evidence_path=ev_path,
-                        delivery_observer=self._passing_delivery_observer(
-                            {
-                                "published_release_observation": {
-                                    "releases": [bad_rel],
-                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                                    "error": None,
-                                }
-                            },
-                            positive_artifact_sha256=prod_target_sha,
-                        ),
-                    )
-                    self.assertEqual(res_bad_rel["status"], "pending_release_publication", label)
-                    self.assertFalse(res_bad_rel["published_artifact_verified"], label)
-                    self.assertFalse(res_bad_rel["publish_ready_for_closure"], label)
-
-                # 10k. Finding 6c: published release whose .bps patch SHA-256 or manifest.json SHA-256
-                # differs from the verified package (or includes a forbidden .gba asset) stays held!
-                bad_patch_rel = copy.deepcopy(matching_rel)
-                for a in bad_patch_rel["assets"]:
-                    if a["name"].endswith(".bps"):
-                        a["digest"] = "sha256:" + ("9a8b7c6d" * 8)
-                bad_manifest_rel = copy.deepcopy(matching_rel)
-                for a in bad_manifest_rel["assets"]:
-                    if a["name"] == "manifest.json":
-                        a["digest"] = "sha256:" + ("7e6d5c4b" * 8)
-                bad_gba_rel = copy.deepcopy(matching_rel)
-                bad_gba_rel["assets"].append(
-                    {"id": 8999, "name": "leaked.gba", "size": 1024, "state": "uploaded", "digest": "sha256:" + ("12345678" * 8)}
-                )
-                for bad_rel, label in (
-                    (bad_patch_rel, "patch_sha_mismatch"),
-                    (bad_manifest_rel, "manifest_sha_mismatch"),
-                    (bad_gba_rel, "forbidden_gba_asset"),
-                ):
-                    res_mismatch = self.verifier.check_m13_all(
-                        REPO_ROOT,
-                        package_dir=prod_pkg_ok,
-                        base_rom_path=prod_base_file,
-                        expected_target_rom_path=prod_target_file,
-                        m12_qualification_path=m12_qual_file,
-                        evidence_path=ev_path,
-                        delivery_observer=self._passing_delivery_observer(
-                            {
-                                "published_release_observation": {
-                                    "releases": [bad_rel],
-                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                                    "error": None,
-                                }
-                            },
-                            positive_artifact_sha256=prod_target_sha,
-                        ),
-                    )
-                    self.assertEqual(res_mismatch["status"], "pending_release_publication", label)
-                    self.assertFalse(res_mismatch["published_artifact_verified"], label)
-                    self.assertFalse(res_mismatch["publish_ready_for_closure"], label)
-
-                # 10l. Finding 4948129170 negative controls: target_commitish == master_sha
-                # MUST NOT suffice when resolved_tag_commit != master_sha (or is missing / errored)!
-                for bad_tag_rel, label in (
-                    (
-                        self._passing_published_release(
-                            master_sha,
-                            package_dir=prod_pkg_ok,
-                            target_commitish=master_sha,
-                            resolved_tag_commit=other_sha,
-                        ),
-                        "target_commitish_matches_but_resolved_tag_commit_mismatches",
-                    ),
-                    (
-                        self._passing_published_release(
-                            master_sha,
-                            package_dir=prod_pkg_ok,
-                            target_commitish=master_sha,
-                            omit_resolved_tag_commit=True,
-                        ),
-                        "missing_resolved_tag_commit",
-                    ),
-                    (
-                        self._passing_published_release(
-                            master_sha,
-                            package_dir=prod_pkg_ok,
-                            target_commitish=master_sha,
-                            omit_resolved_tag_commit=True,
-                            tag_resolution_error="tag ref missing",
-                        ),
-                        "tag_resolution_error",
-                    ),
-                ):
-                    res_bad_tag = self.verifier.check_m13_all(
-                        REPO_ROOT,
-                        package_dir=prod_pkg_ok,
-                        base_rom_path=prod_base_file,
-                        expected_target_rom_path=prod_target_file,
-                        m12_qualification_path=m12_qual_file,
-                        evidence_path=ev_path,
-                        delivery_observer=self._passing_delivery_observer(
-                            {
-                                "published_release_observation": {
-                                    "releases": [bad_tag_rel],
-                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                                    "error": None,
-                                }
-                            },
-                            positive_artifact_sha256=prod_target_sha,
-                        ),
-                    )
-                    self.assertEqual(res_bad_tag["status"], "pending_release_publication", label)
-                    self.assertFalse(res_bad_tag["published_artifact_verified"], label)
-                    self.assertFalse(res_bad_tag["release_qualified"], label)
-                    self.assertFalse(res_bad_tag["publish_ready_for_closure"], label)
-
-                # 10m. Finding 4948129170 live annotated-tag peeling tests (single-hop, multi-hop
-                # nested annotated tags, lightweight tag, wrong peeled commit, cycle, non-commit, 404).
-                tag_sha_1 = "aa11bb22cc33dd44ee55ff660011223344556677"
-                tag_sha_2 = "bb22cc33dd44ee55ff6600112233445566778899"
-                tag_sha_bad = "cc33dd44ee55ff660011223344556677889900aa"
-                tag_sha_cyc = "dd44ee55ff660011223344556677889900aabbcc"
-
-                class _TagResolutionGitHub(_HtmlFixtureGitHub):
-                    def __init__(self, responses: dict[str, object]):
-                        super().__init__(REPO_ROOT)
-                        self._responses = responses
-
-                    def request(self, endpoint: str):
-                        path, _, _ = endpoint.partition("?")
-                        if path not in self._responses:
-                            raise wc.Retain(f"HTTP 404 Not Found: {path}")
-                        return copy.deepcopy(self._responses[path])
-
-                prefix = "repos/laqieer/fireemblem8-expansion"
-                tag_api = _TagResolutionGitHub(
-                    {
-                        f"{prefix}/git/ref/tags/v1.0.0-light": {
-                            "ref": "refs/tags/v1.0.0-light",
-                            "object": {"type": "commit", "sha": master_sha},
-                        },
-                        f"{prefix}/git/ref/tags/v1.0.0-annot": {
-                            "ref": "refs/tags/v1.0.0-annot",
-                            "object": {"type": "tag", "sha": tag_sha_1},
-                        },
-                        f"{prefix}/git/tags/{tag_sha_1}": {
-                            "sha": tag_sha_1,
-                            "tag": "v1.0.0-annot",
-                            "object": {"type": "commit", "sha": master_sha},
-                        },
-                        f"{prefix}/git/ref/tags/v1.0.0-nested": {
-                            "ref": "refs/tags/v1.0.0-nested",
-                            "object": {"type": "tag", "sha": tag_sha_2},
-                        },
-                        f"{prefix}/git/tags/{tag_sha_2}": {
-                            "sha": tag_sha_2,
-                            "tag": "v1.0.0-nested",
-                            "object": {"type": "tag", "sha": tag_sha_1},
-                        },
-                        f"{prefix}/git/ref/tags/v1.0.0-spoof": {
-                            "ref": "refs/tags/v1.0.0-spoof",
-                            "object": {"type": "tag", "sha": tag_sha_bad},
-                        },
-                        f"{prefix}/git/tags/{tag_sha_bad}": {
-                            "sha": tag_sha_bad,
-                            "tag": "v1.0.0-spoof",
-                            "object": {"type": "commit", "sha": other_sha},
-                        },
-                        f"{prefix}/git/ref/tags/v1.0.0-cycle": {
-                            "ref": "refs/tags/v1.0.0-cycle",
-                            "object": {"type": "tag", "sha": tag_sha_cyc},
-                        },
-                        f"{prefix}/git/tags/{tag_sha_cyc}": {
-                            "sha": tag_sha_cyc,
-                            "tag": "v1.0.0-cycle",
-                            "object": {"type": "tag", "sha": tag_sha_cyc},
-                        },
-                        f"{prefix}/git/ref/tags/v1.0.0-tree": {
-                            "ref": "refs/tags/v1.0.0-tree",
-                            "object": {"type": "tree", "sha": master_sha},
-                        },
-                    }
-                )
-                self.assertEqual(
-                    self.verifier._resolve_release_tag_commit(tag_api, prefix, "v1.0.0-light"),
-                    (master_sha, None),
-                )
-                peeled_sha, peeled_err = self.verifier._resolve_release_tag_commit(
-                    tag_api, prefix, "v1.0.0-annot"
-                )
-                self.assertEqual((peeled_sha, peeled_err), (master_sha, None))
-                nested_sha, nested_err = self.verifier._resolve_release_tag_commit(
-                    tag_api, prefix, "v1.0.0-nested"
-                )
-                self.assertEqual((nested_sha, nested_err), (master_sha, None))
-                spoof_sha, spoof_err = self.verifier._resolve_release_tag_commit(
-                    tag_api, prefix, "v1.0.0-spoof"
-                )
-                self.assertEqual((spoof_sha, spoof_err), (other_sha, None))
-                for bad_tname, err_sub in (
-                    ("v1.0.0-cycle", "cycle"),
-                    ("v1.0.0-tree", "non-commit"),
-                    ("v1.0.0-missing", "404"),
-                ):
-                    r_sha, r_err = self.verifier._resolve_release_tag_commit(tag_api, prefix, bad_tname)
-                    self.assertIsNone(r_sha, bad_tname)
-                    self.assertIn(err_sub, (r_err or "").lower(), bad_tname)
-
-                # Feed the peeled annotated tag result into check_m13_all: matching peeled commit
-                # passes, whereas spoofed annotated tag (target_commitish==master_sha, peeled==other_sha)
-                # fails closed in pending_release_publication!
-                annot_ok_rel = self._passing_published_release(
-                    master_sha,
-                    package_dir=prod_pkg_ok,
-                    tag_name="v1.0.0-annot",
-                    target_commitish=master_sha,
-                    resolved_tag_commit=peeled_sha,
-                )
-                res_annot_ok = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg_ok,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification_path=m12_qual_file,
+                    expected_target_rom_path=invalid_target_file,
+                    m12_qualification_path=forged_qual_file,
                     evidence_path=ev_path,
                     delivery_observer=self._passing_delivery_observer(
                         {
                             "published_release_observation": {
-                                "releases": [annot_ok_rel],
+                                "releases": [self._passing_published_release(master_sha, package_dir=prod_pkg_invalid_target)],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            }
+                        },
+                        positive_artifact_sha256=patch_release.sha256(invalid_target),
+                    ),
+                )
+                self.assertEqual(res_forged_imported["status"], "pending_m12_target_qualification")
+                self.assertFalse(res_forged_imported["m12_target_qualified"])
+                self.assertFalse(res_forged_imported["package_audit_eligible"])
+                self.assertFalse(res_forged_imported["release_qualified"])
+                self.assertFalse(res_forged_imported["publish_ready_for_closure"])
+
+                with patch.object(self.verifier, "_load_m12_verifier", return_value=self.m12), patch.object(
+                    self.m12, "check_m12_all", return_value=m12_qual_ok
+                ):
+                    standalone_manifest_prod = self.verifier.check_m13_release_manifest(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                    )
+                    self.assertEqual(standalone_manifest_prod["package_qualification_mode"], "production_package")
+                    self.assertTrue(standalone_manifest_prod["expected_target_bound"])
+                    self.assertTrue(standalone_manifest_prod["m12_target_qualified"])
+                    self.assertTrue(standalone_manifest_prod["m12_qualification"]["executed_live"])
+                    self.assertTrue(standalone_manifest_prod["package_audit_eligible"])
+                    self.assertEqual(
+                        standalone_manifest_prod["qualification_status"],
+                        "package_audit_passed_pending_release_gates",
+                    )
+                    self.assertFalse(standalone_manifest_prod["release_qualified"])
+
+                    cli_manifest_buf = io.StringIO()
+                    with contextlib.redirect_stdout(cli_manifest_buf):
+                        cli_rc = self.verifier.main(
+                            [
+                                "check-manifest",
+                                "--package-dir",
+                                str(prod_pkg_ok),
+                                "--base-rom",
+                                str(prod_base_file),
+                                "--expected-target-rom",
+                                str(prod_target_file),
+                                "--run-m12-qualification",
+                            ]
+                        )
+                    self.assertEqual(cli_rc, 0)
+                    cli_manifest_out = json.loads(cli_manifest_buf.getvalue())
+                    self.assertTrue(cli_manifest_out["m12_target_qualified"])
+                    self.assertTrue(cli_manifest_out["package_audit_eligible"])
+                    self.assertEqual(
+                        cli_manifest_out["qualification_status"],
+                        "package_audit_passed_pending_release_gates",
+                    )
+                    self.assertFalse(cli_manifest_out["release_qualified"])
+
+                    standalone_manifest_unbound = self.verifier.check_m13_release_manifest(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                    )
+                    self.assertFalse(standalone_manifest_unbound["package_audit_eligible"])
+                    self.assertEqual(
+                        standalone_manifest_unbound["qualification_status"],
+                        "pending_qualified_target_binding",
+                    )
+                    self.assertFalse(standalone_manifest_unbound["release_qualified"])
+
+                    standalone_manifest_meta = self.verifier.check_m13_release_manifest(
+                        REPO_ROOT,
+                        manifest_path=prod_pkg_ok / "manifest.json",
+                    )
+                    self.assertFalse(standalone_manifest_meta["package_audit_eligible"])
+                    self.assertEqual(standalone_manifest_meta["qualification_status"], "non_release_fixture")
+                    self.assertFalse(standalone_manifest_meta["release_qualified"])
+
+                    # Pre-merge check_m13_all with the same audited production package + M12-qualified
+                    # target ROM MUST admit package_audit_eligible=True while keeping release_qualified=False!
+                    res_pre_merge_prod = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                    )
+                    self.assertEqual(res_pre_merge_prod["status"], "pending_master_merge")
+                    self.assertTrue(res_pre_merge_prod["package_audit_eligible"])
+                    self.assertFalse(res_pre_merge_prod["release_qualified"])
+                    self.assertFalse(res_pre_merge_prod["publish_ready_for_closure"])
+
+                    # 10h. Positive control: production package bound byte-for-byte to M12-qualified
+                    # exact-master --expected-target-rom + matching non-draft published Grado GitHub
+                    # Release + matching activation positive_artifact_sha256 reaches status='complete'
+                    # AND sets release_qualified=True ONLY on check_m13_all!
+                    matching_rel = self._passing_published_release(master_sha, package_dir=prod_pkg_ok)
+                    obs_with_pub = self._passing_delivery_observer(
+                        {
+                            "published_release_observation": {
+                                "releases": [matching_rel],
                                 "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                                 "error": None,
                             }
                         },
                         positive_artifact_sha256=prod_target_sha,
-                    ),
-                )
-                self.assertEqual(res_annot_ok["status"], "complete")
-                self.assertTrue(res_annot_ok["publish_ready_for_closure"])
-                self.assertEqual(
-                    res_annot_ok["completion_evidence"]["published_release"]["matched_release"]["resolved_tag_commit"],
-                    master_sha,
-                )
+                    )
+                    res_prod_ok = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=obs_with_pub,
+                    )
+                    self.assertEqual(res_prod_ok["package_qualification_mode"], "production_package")
+                    self.assertTrue(res_prod_ok["expected_target_bound"])
+                    self.assertTrue(res_prod_ok["m12_target_qualified"])
+                    self.assertTrue(res_prod_ok["package_audit_eligible"])
+                    self.assertTrue(res_prod_ok["release_manifest"]["package_audit_eligible"])
+                    self.assertFalse(res_prod_ok["release_manifest"]["release_qualified"])
+                    self.assertTrue(res_prod_ok["published_artifact_verified"])
+                    self.assertTrue(res_prod_ok["release_qualified"])
+                    self.assertTrue(res_prod_ok["authoritatively_verified"])
+                    self.assertTrue(res_prod_ok["publish_ready_for_closure"])
+                    self.assertEqual(res_prod_ok["status"], "complete")
 
-                annot_spoof_rel = self._passing_published_release(
-                    master_sha,
-                    package_dir=prod_pkg_ok,
-                    tag_name="v1.0.0-spoof",
-                    target_commitish=master_sha,
-                    resolved_tag_commit=spoof_sha,
-                )
-                res_annot_spoof = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg_ok,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification_path=m12_qual_file,
-                    evidence_path=ev_path,
-                    delivery_observer=self._passing_delivery_observer(
+                    # 10i. Finding 6a: local staged target-bound production package with NO observed
+                    # published Grado GitHub Release stays held at pending_release_publication!
+                    for no_rel_obs in (
                         {
-                            "published_release_observation": {
-                                "releases": [annot_spoof_rel],
-                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                                "error": None,
-                            }
-                        },
-                        positive_artifact_sha256=prod_target_sha,
-                    ),
-                )
-                self.assertEqual(res_annot_spoof["status"], "pending_release_publication")
-                self.assertFalse(res_annot_spoof["published_artifact_verified"])
-                self.assertFalse(res_annot_spoof["publish_ready_for_closure"])
-
-                # 10n. Finding 4948129321 negative control: standalone
-                # `check-completion --verify-authoritative` (no audited production package +
-                # qualified target ROM) MUST NEVER return status=='complete' or
-                # publish_ready_for_closure==True, even when every delivery/manual/worktree gate
-                # passes and 5 valid-looking uploaded release assets exist!
-                standalone_ev = self._valid_post_merge_evidence(master_commit=master_sha)
-                standalone_ev["worktree_cleanup"] = {
-                    "mode": "dry-run",
-                    "repository": "laqieer/fireemblem8-expansion",
-                    "results": [
-                        {
-                            "path": str(REPO_ROOT.resolve()),
-                            "decision": "retained",
-                            "reasons": ["current, source, repository, home, or ancestor path is protected"],
-                            "allocated_bytes": None,
-                        }
-                    ],
-                }
-                standalone_ev_path = td / "standalone_post_merge_evidence.json"
-                standalone_ev_path.write_text(json.dumps(standalone_ev), encoding="utf-8")
-                standalone_wt_obs = self._passing_worktree_observation(standalone_ev["worktree_cleanup"]["results"])
-                standalone_obs = self._passing_delivery_observer(
-                    {
-                        "worktree_cleanup_observation": standalone_wt_obs,
-                        "published_release_observation": {
-                            "releases": [matching_rel],
+                            "releases": [],
                             "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
                             "error": None,
                         },
-                    }
-                )
-                cli_buf = io.StringIO()
-                with patch.object(
-                    self.verifier,
-                    "observe_m13_authoritative_delivery",
-                    side_effect=lambda rr, sha, rid, **_kw: standalone_obs(rr, sha, rid),
-                ), contextlib.redirect_stdout(cli_buf):
-                    rc = self.verifier.main(
-                        [
-                            "check-completion",
-                            "--evidence",
-                            str(standalone_ev_path),
-                            "--verify-authoritative",
-                        ]
+                        None,
+                    ):
+                        res_no_pub = self.verifier.check_m13_all(
+                            REPO_ROOT,
+                            package_dir=prod_pkg_ok,
+                            base_rom_path=prod_base_file,
+                            expected_target_rom_path=prod_target_file,
+                            run_m12_qualification=True,
+                            evidence_path=ev_path,
+                            delivery_observer=self._passing_delivery_observer(
+                                {"published_release_observation": no_rel_obs},
+                                positive_artifact_sha256=prod_target_sha,
+                            ),
+                        )
+                        self.assertEqual(res_no_pub["status"], "pending_release_publication")
+                        self.assertFalse(res_no_pub["published_artifact_verified"])
+                        self.assertFalse(res_no_pub["release_qualified"])
+                        self.assertFalse(res_no_pub["publish_ready_for_closure"])
+                        self.assertIn(
+                            "package_ci_patch.sh",
+                            res_no_pub["completion_evidence"]["published_release"]["framework_ci_publisher_scope"],
+                        )
+
+                    # 10j. Finding 6b: draft release OR wrong target_commitish stays pending_release_publication!
+                    for bad_rel, label in (
+                        (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, draft=True), "draft"),
+                        (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish=other_sha), "wrong_sha"),
+                        (self._passing_published_release(master_sha, package_dir=prod_pkg_ok, target_commitish="master"), "branch_name"),
+                    ):
+                        res_bad_rel = self.verifier.check_m13_all(
+                            REPO_ROOT,
+                            package_dir=prod_pkg_ok,
+                            base_rom_path=prod_base_file,
+                            expected_target_rom_path=prod_target_file,
+                            run_m12_qualification=True,
+                            evidence_path=ev_path,
+                            delivery_observer=self._passing_delivery_observer(
+                                {
+                                    "published_release_observation": {
+                                        "releases": [bad_rel],
+                                        "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                        "error": None,
+                                    }
+                                },
+                                positive_artifact_sha256=prod_target_sha,
+                            ),
+                        )
+                        self.assertEqual(res_bad_rel["status"], "pending_release_publication", label)
+                        self.assertFalse(res_bad_rel["published_artifact_verified"], label)
+                        self.assertFalse(res_bad_rel["publish_ready_for_closure"], label)
+
+                    # 10k. Finding 6c: published release whose .bps patch SHA-256 or manifest.json SHA-256
+                    # differs from the verified package (or includes a forbidden .gba asset) stays held!
+                    bad_patch_rel = copy.deepcopy(matching_rel)
+                    for a in bad_patch_rel["assets"]:
+                        if a["name"].endswith(".bps"):
+                            a["digest"] = "sha256:" + ("9a8b7c6d" * 8)
+                    bad_manifest_rel = copy.deepcopy(matching_rel)
+                    for a in bad_manifest_rel["assets"]:
+                        if a["name"] == "manifest.json":
+                            a["digest"] = "sha256:" + ("7e6d5c4b" * 8)
+                    bad_gba_rel = copy.deepcopy(matching_rel)
+                    bad_gba_rel["assets"].append(
+                        {"id": 8999, "name": "leaked.gba", "size": 1024, "state": "uploaded", "digest": "sha256:" + ("12345678" * 8)}
                     )
-                self.assertEqual(rc, 0)
-                cli_out = json.loads(cli_buf.getvalue())
-                self.assertEqual(cli_out["status"], "authoritative_evidence_only", cli_out)
-                self.assertNotEqual(cli_out["status"], "complete")
-                self.assertFalse(cli_out["publish_ready_for_closure"])
-                self.assertFalse(cli_out["release_qualified"])
-                self.assertFalse(cli_out["published_artifact_verified"])
-                self.assertTrue(cli_out["authoritative_delivery"]["verified"])
-                self.assertFalse(cli_out["manual_handoff_verified"])
-                self.assertTrue(cli_out["manual_handoff"]["timeline_verified"])
-                self.assertFalse(cli_out["manual_handoff"]["target_artifact_bound"])
-                self.assertTrue(cli_out["worktree_cleanup_complete"])
+                    for bad_rel, label in (
+                        (bad_patch_rel, "patch_sha_mismatch"),
+                        (bad_manifest_rel, "manifest_sha_mismatch"),
+                        (bad_gba_rel, "forbidden_gba_asset"),
+                    ):
+                        res_mismatch = self.verifier.check_m13_all(
+                            REPO_ROOT,
+                            package_dir=prod_pkg_ok,
+                            base_rom_path=prod_base_file,
+                            expected_target_rom_path=prod_target_file,
+                            run_m12_qualification=True,
+                            evidence_path=ev_path,
+                            delivery_observer=self._passing_delivery_observer(
+                                {
+                                    "published_release_observation": {
+                                        "releases": [bad_rel],
+                                        "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                        "error": None,
+                                    }
+                                },
+                                positive_artifact_sha256=prod_target_sha,
+                            ),
+                        )
+                        self.assertEqual(res_mismatch["status"], "pending_release_publication", label)
+                        self.assertFalse(res_mismatch["published_artifact_verified"], label)
+                        self.assertFalse(res_mismatch["publish_ready_for_closure"], label)
+
+                    # 10l. Finding 4948129170 negative controls: target_commitish == master_sha
+                    # MUST NOT suffice when resolved_tag_commit != master_sha (or is missing / errored)!
+                    for bad_tag_rel, label in (
+                        (
+                            self._passing_published_release(
+                                master_sha,
+                                package_dir=prod_pkg_ok,
+                                target_commitish=master_sha,
+                                resolved_tag_commit=other_sha,
+                            ),
+                            "target_commitish_matches_but_resolved_tag_commit_mismatches",
+                        ),
+                        (
+                            self._passing_published_release(
+                                master_sha,
+                                package_dir=prod_pkg_ok,
+                                target_commitish=master_sha,
+                                omit_resolved_tag_commit=True,
+                            ),
+                            "missing_resolved_tag_commit",
+                        ),
+                        (
+                            self._passing_published_release(
+                                master_sha,
+                                package_dir=prod_pkg_ok,
+                                target_commitish=master_sha,
+                                omit_resolved_tag_commit=True,
+                                tag_resolution_error="tag ref missing",
+                            ),
+                            "tag_resolution_error",
+                        ),
+                    ):
+                        res_bad_tag = self.verifier.check_m13_all(
+                            REPO_ROOT,
+                            package_dir=prod_pkg_ok,
+                            base_rom_path=prod_base_file,
+                            expected_target_rom_path=prod_target_file,
+                            run_m12_qualification=True,
+                            evidence_path=ev_path,
+                            delivery_observer=self._passing_delivery_observer(
+                                {
+                                    "published_release_observation": {
+                                        "releases": [bad_tag_rel],
+                                        "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                        "error": None,
+                                    }
+                                },
+                                positive_artifact_sha256=prod_target_sha,
+                            ),
+                        )
+                        self.assertEqual(res_bad_tag["status"], "pending_release_publication", label)
+                        self.assertFalse(res_bad_tag["published_artifact_verified"], label)
+                        self.assertFalse(res_bad_tag["release_qualified"], label)
+                        self.assertFalse(res_bad_tag["publish_ready_for_closure"], label)
+
+                    # 10m. Finding 4948129170 live annotated-tag peeling tests (single-hop, multi-hop
+                    # nested annotated tags, lightweight tag, wrong peeled commit, cycle, non-commit, 404).
+                    tag_sha_1 = "aa11bb22cc33dd44ee55ff660011223344556677"
+                    tag_sha_2 = "bb22cc33dd44ee55ff6600112233445566778899"
+                    tag_sha_bad = "cc33dd44ee55ff660011223344556677889900aa"
+                    tag_sha_cyc = "dd44ee55ff660011223344556677889900aabbcc"
+
+                    class _TagResolutionGitHub(_HtmlFixtureGitHub):
+                        def __init__(self, responses: dict[str, object]):
+                            super().__init__(REPO_ROOT)
+                            self._responses = responses
+
+                        def request(self, endpoint: str):
+                            path, _, _ = endpoint.partition("?")
+                            if path not in self._responses:
+                                raise wc.Retain(f"HTTP 404 Not Found: {path}")
+                            return copy.deepcopy(self._responses[path])
+
+                    prefix = "repos/laqieer/fireemblem8-expansion"
+                    tag_api = _TagResolutionGitHub(
+                        {
+                            f"{prefix}/git/ref/tags/v1.0.0-light": {
+                                "ref": "refs/tags/v1.0.0-light",
+                                "object": {"type": "commit", "sha": master_sha},
+                            },
+                            f"{prefix}/git/ref/tags/v1.0.0-annot": {
+                                "ref": "refs/tags/v1.0.0-annot",
+                                "object": {"type": "tag", "sha": tag_sha_1},
+                            },
+                            f"{prefix}/git/tags/{tag_sha_1}": {
+                                "sha": tag_sha_1,
+                                "tag": "v1.0.0-annot",
+                                "object": {"type": "commit", "sha": master_sha},
+                            },
+                            f"{prefix}/git/ref/tags/v1.0.0-nested": {
+                                "ref": "refs/tags/v1.0.0-nested",
+                                "object": {"type": "tag", "sha": tag_sha_2},
+                            },
+                            f"{prefix}/git/tags/{tag_sha_2}": {
+                                "sha": tag_sha_2,
+                                "tag": "v1.0.0-nested",
+                                "object": {"type": "tag", "sha": tag_sha_1},
+                            },
+                            f"{prefix}/git/ref/tags/v1.0.0-spoof": {
+                                "ref": "refs/tags/v1.0.0-spoof",
+                                "object": {"type": "tag", "sha": tag_sha_bad},
+                            },
+                            f"{prefix}/git/tags/{tag_sha_bad}": {
+                                "sha": tag_sha_bad,
+                                "tag": "v1.0.0-spoof",
+                                "object": {"type": "commit", "sha": other_sha},
+                            },
+                            f"{prefix}/git/ref/tags/v1.0.0-cycle": {
+                                "ref": "refs/tags/v1.0.0-cycle",
+                                "object": {"type": "tag", "sha": tag_sha_cyc},
+                            },
+                            f"{prefix}/git/tags/{tag_sha_cyc}": {
+                                "sha": tag_sha_cyc,
+                                "tag": "v1.0.0-cycle",
+                                "object": {"type": "tag", "sha": tag_sha_cyc},
+                            },
+                            f"{prefix}/git/ref/tags/v1.0.0-tree": {
+                                "ref": "refs/tags/v1.0.0-tree",
+                                "object": {"type": "tree", "sha": master_sha},
+                            },
+                        }
+                    )
+                    self.assertEqual(
+                        self.verifier._resolve_release_tag_commit(tag_api, prefix, "v1.0.0-light"),
+                        (master_sha, None),
+                    )
+                    peeled_sha, peeled_err = self.verifier._resolve_release_tag_commit(
+                        tag_api, prefix, "v1.0.0-annot"
+                    )
+                    self.assertEqual((peeled_sha, peeled_err), (master_sha, None))
+                    nested_sha, nested_err = self.verifier._resolve_release_tag_commit(
+                        tag_api, prefix, "v1.0.0-nested"
+                    )
+                    self.assertEqual((nested_sha, nested_err), (master_sha, None))
+                    spoof_sha, spoof_err = self.verifier._resolve_release_tag_commit(
+                        tag_api, prefix, "v1.0.0-spoof"
+                    )
+                    self.assertEqual((spoof_sha, spoof_err), (other_sha, None))
+                    for bad_tname, err_sub in (
+                        ("v1.0.0-cycle", "cycle"),
+                        ("v1.0.0-tree", "non-commit"),
+                        ("v1.0.0-missing", "404"),
+                    ):
+                        r_sha, r_err = self.verifier._resolve_release_tag_commit(tag_api, prefix, bad_tname)
+                        self.assertIsNone(r_sha, bad_tname)
+                        self.assertIn(err_sub, (r_err or "").lower(), bad_tname)
+
+                    # Feed the peeled annotated tag result into check_m13_all: matching peeled commit
+                    # passes, whereas spoofed annotated tag (target_commitish==master_sha, peeled==other_sha)
+                    # fails closed in pending_release_publication!
+                    annot_ok_rel = self._passing_published_release(
+                        master_sha,
+                        package_dir=prod_pkg_ok,
+                        tag_name="v1.0.0-annot",
+                        target_commitish=master_sha,
+                        resolved_tag_commit=peeled_sha,
+                    )
+                    res_annot_ok = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=self._passing_delivery_observer(
+                            {
+                                "published_release_observation": {
+                                    "releases": [annot_ok_rel],
+                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                    "error": None,
+                                }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
+                        ),
+                    )
+                    self.assertEqual(res_annot_ok["status"], "complete")
+                    self.assertTrue(res_annot_ok["publish_ready_for_closure"])
+                    self.assertEqual(
+                        res_annot_ok["completion_evidence"]["published_release"]["matched_release"]["resolved_tag_commit"],
+                        master_sha,
+                    )
+
+                    annot_spoof_rel = self._passing_published_release(
+                        master_sha,
+                        package_dir=prod_pkg_ok,
+                        tag_name="v1.0.0-spoof",
+                        target_commitish=master_sha,
+                        resolved_tag_commit=spoof_sha,
+                    )
+                    res_annot_spoof = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg_ok,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=self._passing_delivery_observer(
+                            {
+                                "published_release_observation": {
+                                    "releases": [annot_spoof_rel],
+                                    "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                    "error": None,
+                                }
+                            },
+                            positive_artifact_sha256=prod_target_sha,
+                        ),
+                    )
+                    self.assertEqual(res_annot_spoof["status"], "pending_release_publication")
+                    self.assertFalse(res_annot_spoof["published_artifact_verified"])
+                    self.assertFalse(res_annot_spoof["publish_ready_for_closure"])
+
+                    # 10n. Finding 4948129321 negative control: standalone
+                    # `check-completion --verify-authoritative` (no audited production package +
+                    # qualified target ROM) MUST NEVER return status=='complete' or
+                    # publish_ready_for_closure==True, even when every delivery/manual/worktree gate
+                    # passes and 5 valid-looking uploaded release assets exist!
+                    standalone_ev = self._valid_post_merge_evidence(master_commit=master_sha)
+                    standalone_ev["worktree_cleanup"] = {
+                        "mode": "dry-run",
+                        "repository": "laqieer/fireemblem8-expansion",
+                        "results": [
+                            {
+                                "path": str(REPO_ROOT.resolve()),
+                                "decision": "retained",
+                                "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                                "allocated_bytes": None,
+                            }
+                        ],
+                    }
+                    standalone_ev_path = td / "standalone_post_merge_evidence.json"
+                    standalone_ev_path.write_text(json.dumps(standalone_ev), encoding="utf-8")
+                    standalone_wt_obs = self._passing_worktree_observation(standalone_ev["worktree_cleanup"]["results"])
+                    standalone_obs = self._passing_delivery_observer(
+                        {
+                            "worktree_cleanup_observation": standalone_wt_obs,
+                            "published_release_observation": {
+                                "releases": [matching_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            },
+                        }
+                    )
+                    cli_buf = io.StringIO()
+                    with patch.object(
+                        self.verifier,
+                        "observe_m13_authoritative_delivery",
+                        side_effect=lambda rr, sha, rid, **_kw: standalone_obs(rr, sha, rid),
+                    ), contextlib.redirect_stdout(cli_buf):
+                        rc = self.verifier.main(
+                            [
+                                "check-completion",
+                                "--evidence",
+                                str(standalone_ev_path),
+                                "--verify-authoritative",
+                            ]
+                        )
+                    self.assertEqual(rc, 0)
+                    cli_out = json.loads(cli_buf.getvalue())
+                    self.assertEqual(cli_out["status"], "authoritative_evidence_only", cli_out)
+                    self.assertNotEqual(cli_out["status"], "complete")
+                    self.assertFalse(cli_out["publish_ready_for_closure"])
+                    self.assertFalse(cli_out["release_qualified"])
+                    self.assertFalse(cli_out["published_artifact_verified"])
+                    self.assertTrue(cli_out["authoritative_delivery"]["verified"])
+                    self.assertFalse(cli_out["manual_handoff_verified"])
+                    self.assertTrue(cli_out["manual_handoff"]["timeline_verified"])
+                    self.assertFalse(cli_out["manual_handoff"]["target_artifact_bound"])
+                    self.assertTrue(cli_out["worktree_cleanup_complete"])
 
     def test_negative_control_11_authoritative_manual_handoff_comment_observation(self) -> None:
         post = self._valid_post_merge_evidence()
@@ -5005,12 +5058,10 @@ class GradoM13PublishTests(unittest.TestCase):
                     github_adapter=api,
                 )
 
-            m12_qual_wt_file = prod_pkg.parent / "m12_qual_wt.json"
-            m12_qual_wt_file.write_text(
-                json.dumps(self._passing_m12_qualification(patch_release.sha256(prod_target), merge_sha)),
-                encoding="utf-8",
-            )
+            m12_qual_wt = self._passing_m12_qualification(patch_release.sha256(prod_target), merge_sha)
             with patch.object(patch_release, "FE8U_REV0", prod_contract), patch.object(
+                self.verifier, "_load_m12_verifier", return_value=self.m12
+            ), patch.object(self.m12, "check_m12_all", return_value=m12_qual_wt), patch.object(
                 pathlib.Path, "iterdir", _owned_procs
             ), patch.object(self.verifier.subprocess, "run", side_effect=_fake_run):
                 res_ro = self.verifier.check_m13_all(
@@ -5018,7 +5069,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     package_dir=prod_pkg,
                     base_rom_path=prod_base_file,
                     expected_target_rom_path=prod_target_file,
-                    m12_qualification_path=m12_qual_wt_file,
+                    run_m12_qualification=True,
                     evidence_path=ev_truthful_path,
                     preserve_worktree_paths=[root, wt_active],
                     verify_authoritative=True,
@@ -5032,6 +5083,8 @@ class GradoM13PublishTests(unittest.TestCase):
             # allocated_bytes + post-removal git worktree list, and reaches status=='complete'!
             cli_buf = io.StringIO()
             with patch.object(patch_release, "FE8U_REV0", prod_contract), patch.object(
+                self.verifier, "_load_m12_verifier", return_value=self.m12
+            ), patch.object(self.m12, "check_m12_all", return_value=m12_qual_wt), patch.object(
                 pathlib.Path, "iterdir", _owned_procs
             ), patch.object(self.verifier.subprocess, "run", side_effect=_fake_run), patch.object(
                 self.verifier,
@@ -5047,8 +5100,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         str(prod_base_file),
                         "--expected-target-rom",
                         str(prod_target_file),
-                        "--m12-qualification",
-                        str(m12_qual_wt_file),
+                        "--run-m12-qualification",
                         "--evidence",
                         str(ev_truthful_path),
                         "--preserve",
@@ -5285,95 +5337,98 @@ class GradoM13PublishTests(unittest.TestCase):
                     positive_artifact_sha256=other_profile_sha,
                 )
                 m12_qual_nc13 = self._passing_m12_qualification(prod_target_sha, master_sha)
-                res_wrong_profile = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification=m12_qual_nc13,
-                    evidence_path=ev_path,
-                    delivery_observer=obs_wrong_profile,
-                )
-                self.assertEqual(res_wrong_profile["status"], "pending_manual_handoff", res_wrong_profile)
-                self.assertFalse(res_wrong_profile["publish_ready_for_closure"])
-                self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff_verified"])
-                self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_bound"])
-                self.assertTrue(
-                    any(
-                        "positive_artifact_sha256_mismatch" in b
-                        for b in res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_blockers"]
+                with patch.object(self.verifier, "_load_m12_verifier", return_value=self.m12), patch.object(
+                    self.m12, "check_m12_all", return_value=m12_qual_nc13
+                ):
+                    res_wrong_profile = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=obs_wrong_profile,
                     )
-                )
-
-                # Negative control: ONLY ONE criterion mismatches (hardware matches, AV/UX has en-backup hash)
-                def _one_mismatched(manual_obs: dict, sha: str) -> dict:
-                    mut = copy.deepcopy(manual_obs)
-                    mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
-                        case_id="TC-GRADO-M13-001",
-                        commit=sha,
-                        manual_criterion="human_visual_audio_ux",
-                        positive_artifact_sha256=other_profile_sha,
+                    self.assertEqual(res_wrong_profile["status"], "pending_manual_handoff", res_wrong_profile)
+                    self.assertFalse(res_wrong_profile["publish_ready_for_closure"])
+                    self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff_verified"])
+                    self.assertFalse(res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_bound"])
+                    self.assertTrue(
+                        any(
+                            "positive_artifact_sha256_mismatch" in b
+                            for b in res_wrong_profile["completion_evidence"]["manual_handoff"]["target_artifact_blockers"]
+                        )
                     )
-                    return mut
 
-                obs_one_mismatch = self._passing_delivery_observer(
-                    {
-                        "manual_handoff_observations": _one_mismatched,
-                        "published_release_observation": {
-                            "releases": [matching_rel],
-                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                            "error": None,
+                    # Negative control: ONLY ONE criterion mismatches (hardware matches, AV/UX has en-backup hash)
+                    def _one_mismatched(manual_obs: dict, sha: str) -> dict:
+                        mut = copy.deepcopy(manual_obs)
+                        mut["human_visual_audio_ux"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=sha,
+                            manual_criterion="human_visual_audio_ux",
+                            positive_artifact_sha256=other_profile_sha,
+                        )
+                        return mut
+
+                    obs_one_mismatch = self._passing_delivery_observer(
+                        {
+                            "manual_handoff_observations": _one_mismatched,
+                            "published_release_observation": {
+                                "releases": [matching_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            },
                         },
-                    },
-                    positive_artifact_sha256=prod_target_sha,
-                )
-                res_one_mismatch = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification=m12_qual_nc13,
-                    evidence_path=ev_path,
-                    delivery_observer=obs_one_mismatch,
-                )
-                self.assertEqual(res_one_mismatch["status"], "pending_manual_handoff")
-                self.assertFalse(res_one_mismatch["publish_ready_for_closure"])
-                self.assertFalse(res_one_mismatch["completion_evidence"]["manual_handoff_verified"])
-
-                # Negative control: control_artifact_sha256 == audited target_rom_sha256 rejected!
-                def _control_eq_target(manual_obs: dict, sha: str) -> dict:
-                    mut = copy.deepcopy(manual_obs)
-                    mut["physical_gba_hardware"]["issue_comments"][0]["body"] = self._format_activation_comment(
-                        case_id="TC-GRADO-M13-001",
-                        commit=sha,
-                        manual_criterion="physical_gba_hardware",
-                        positive_artifact_sha256=other_profile_sha,
-                        control_artifact_sha256=prod_target_sha,
+                        positive_artifact_sha256=prod_target_sha,
                     )
-                    return mut
+                    res_one_mismatch = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=obs_one_mismatch,
+                    )
+                    self.assertEqual(res_one_mismatch["status"], "pending_manual_handoff")
+                    self.assertFalse(res_one_mismatch["publish_ready_for_closure"])
+                    self.assertFalse(res_one_mismatch["completion_evidence"]["manual_handoff_verified"])
 
-                obs_ctrl_target = self._passing_delivery_observer(
-                    {
-                        "manual_handoff_observations": _control_eq_target,
-                        "published_release_observation": {
-                            "releases": [matching_rel],
-                            "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
-                            "error": None,
+                    # Negative control: control_artifact_sha256 == audited target_rom_sha256 rejected!
+                    def _control_eq_target(manual_obs: dict, sha: str) -> dict:
+                        mut = copy.deepcopy(manual_obs)
+                        mut["physical_gba_hardware"]["issue_comments"][0]["body"] = self._format_activation_comment(
+                            case_id="TC-GRADO-M13-001",
+                            commit=sha,
+                            manual_criterion="physical_gba_hardware",
+                            positive_artifact_sha256=other_profile_sha,
+                            control_artifact_sha256=prod_target_sha,
+                        )
+                        return mut
+
+                    obs_ctrl_target = self._passing_delivery_observer(
+                        {
+                            "manual_handoff_observations": _control_eq_target,
+                            "published_release_observation": {
+                                "releases": [matching_rel],
+                                "framework_ci_publisher_scope": self.verifier.FRAMEWORK_CI_PUBLISHER_NOTE,
+                                "error": None,
+                            },
                         },
-                    },
-                    positive_artifact_sha256=prod_target_sha,
-                )
-                res_ctrl_target = self.verifier.check_m13_all(
-                    REPO_ROOT,
-                    package_dir=prod_pkg,
-                    base_rom_path=prod_base_file,
-                    expected_target_rom_path=prod_target_file,
-                    m12_qualification=m12_qual_nc13,
-                    evidence_path=ev_path,
-                    delivery_observer=obs_ctrl_target,
-                )
-                self.assertEqual(res_ctrl_target["status"], "pending_manual_handoff")
-                self.assertFalse(res_ctrl_target["publish_ready_for_closure"])
+                        positive_artifact_sha256=prod_target_sha,
+                    )
+                    res_ctrl_target = self.verifier.check_m13_all(
+                        REPO_ROOT,
+                        package_dir=prod_pkg,
+                        base_rom_path=prod_base_file,
+                        expected_target_rom_path=prod_target_file,
+                        run_m12_qualification=True,
+                        evidence_path=ev_path,
+                        delivery_observer=obs_ctrl_target,
+                    )
+                    self.assertEqual(res_ctrl_target["status"], "pending_manual_handoff")
+                    self.assertFalse(res_ctrl_target["publish_ready_for_closure"])
 
                 # Negative control: omitting expected_positive_artifact_sha256 in direct validator
                 # NEVER reports manual_handoff_verified=True or complete even with package identities!

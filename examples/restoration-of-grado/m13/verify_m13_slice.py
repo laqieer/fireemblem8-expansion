@@ -677,6 +677,7 @@ def check_m13_release_manifest(
             except m12.M12VerificationError as err:
                 raise M13VerificationError(str(err)) from err
 
+        m12_qual_executed = bool(run_m12_qualification)
         m12_qual_summary: dict[str, Any] | None = None
         m12_target_qualified = False
         m12_qual_commit: str | None = None
@@ -691,8 +692,12 @@ def check_m13_release_manifest(
                 expected_target_sha256=target_sha,
                 expected_commit=reconstructed_meta["build_commit"],
             )
-            m12_target_qualified = True
+            m12_qual_summary["executed_live"] = m12_qual_executed
             m12_qual_commit = m12_qual_summary["git_commit"]
+            # Finding 4981486332: imported caller-supplied --m12-qualification JSON reports
+            # are schema-validated only and NEVER grant authoritative target qualification;
+            # only live --run-m12-qualification execution grants m12_target_qualified=True.
+            m12_target_qualified = m12_qual_executed
 
         pkg_audit_eligible = is_prod_pkg and target_bound and m12_target_qualified
         if pkg_audit_eligible:
@@ -6171,7 +6176,7 @@ def check_m13_all(
     elif not m12_target_qualified:
         pkg_reasons.append(
             "expected target ROM SHA-256 not bound to exact-master M12 reproducibility/regression qualification "
-            "(--m12-qualification <report.json> or --run-m12-qualification required)"
+            "(--run-m12-qualification required; imported --m12-qualification JSON is schema-only)"
         )
     if not pkg_audit_eligible and not pkg_reasons:
         pkg_reasons.append("package_audit_eligible is false")
