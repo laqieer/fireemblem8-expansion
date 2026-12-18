@@ -7443,8 +7443,7 @@
       "continuations": 0,
       "condition": null,
       "speakers": [
-        "CHAR-ELNA",
-        "CHAR-NATASHA"
+        "CHAR-ELNA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH09.md#SCN-CH09-TALK-ELNA",
       "lqa_status": "ai-lqa-accepted"
@@ -7459,8 +7458,7 @@
       "continuations": 0,
       "condition": null,
       "speakers": [
-        "CHAR-ARTUR",
-        "CHAR-AMELIA"
+        "CHAR-ARTUR"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH09.md#SCN-CH09-TALK-ARTUR",
       "lqa_status": "ai-lqa-accepted"

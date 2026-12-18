@@ -6416,7 +6416,7 @@
       "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; builds on #330/#329/#328/#316/#325/#326/#327/#374/#375 with zero impact on default or archival builds.",
       "save_compatibility": "Persists CH-05/CH-05X/CH-06/CH-07/CH-08 state symbols, archive count, Renais choice, and Saltroad choice inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256.",
       "cleanup": "Host and emulator test suites operate in temporary directories and leave the repository clean.",
-      "limitations": "Live libmGBA verifies boot, organic early-campaign progression, and both CH-06 Renais and CH-08 Saltroad choice-menu flows on the exact 32 MiB primary ROM; full multi-turn CH-05..CH-08 gameplay rules, scripted chests, casualty/retirement branches, and SRAM persistence are proven via strict-linked native C execution against real ch05..ch08_events.c, native_flags.c, chapter_title.c, and bmsave.c.",
+      "limitations": "Live libmGBA verifies boot, organic early-campaign progression, and both CH-06 Renais and CH-08 Saltroad choice-menu flows on the exact 32 MiB primary ROM; the host native C suite provides event/state coverage using stubbed unit services and a test event interpreter against real ch05..ch08_events.c, native_flags.c, chapter_title.c, and bmsave.c, while full multi-turn target-ROM combat playthroughs across CH-05..CH-08 remain outside these host checks.",
       "automation": [
         {
           "command": "python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-all",

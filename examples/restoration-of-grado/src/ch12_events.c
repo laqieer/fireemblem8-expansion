@@ -63,10 +63,9 @@ void GradoCh12_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh12FallbackPlayer);
     if (GetUnitFromCharId(GRADO_CHAR_SALEH) == NULL)
-    {
         Grado_LoadUnitsSafe(sGradoCh12SalehEwanJoin);
+    if (GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL)
         GradoState_WriteSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, 1);
-    }
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_NEWLYON) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh12Enemies, GRADO_CHAPTER_CH12);
     gPlaySt.xCursor = 8;
