@@ -2,14 +2,16 @@
 """Authoritative M9 (#337 / TC-GRADO-M9-001) Economy, Difficulty & No-Grind verifier:
   - check_m9_economy_and_anchors: data-driven audit of all 22 chapters' deployment
     slots & map walkability, chapterdata.c Easy/Normal/Hard level deltas, all 7
-    authored shops & item prices, all 9 free + purchasable promotion items, all 26
-    playable character join paths, finite reinforcement bounds, and 9-choice
-    resource tradeoff non-dominance against PROGRESSION_ECONOMY_AND_DIFFICULTY.md.
+    authored shops & item prices, exact obtainable free + purchasable promotion-item
+    quantities, all 26 playable character join paths, finite reinforcement bounds,
+    and 9-choice tradeoff documentation reference index against
+    PROGRESSION_ECONOMY_AND_DIFFICULTY.md.
   - check_native: compiles & links test_m9_economy_difficulty.c against ALL real
-    production Grado C sources + real src/bmitem.c + real src/bmitemuse.c + real
-    src/classchg-data.c + real data_items/classes/characters tables and executes
-    TEST-DIFFICULTY-ANCHORS, TEST-DIFF-CLEARABLE, TEST-DIFF-NOGRIND, TEST-ECONOMY,
-    TEST-SHOP, and TEST-PROMOTION.
+    production Grado C sources + real src/bmunit.c + real src/bmbattle.c + real
+    src/bmitem.c + real src/bmitemuse.c + real src/classchg-data.c + real
+    grado_ending_rules.h + real data_items/classes/characters/weapontriangle tables
+    and executes TEST-DIFFICULTY-ANCHORS, TEST-DIFF-CLEARABLE, TEST-DIFF-NOGRIND,
+    TEST-ECONOMY, TEST-SHOP, and TEST-PROMOTION.
   - check_m9_emulator: live ARM7TDMI libmGBA target-ROM verification on the real
     built 32 MiB primary release ROM exercising:
       1. Live Easy vs Normal vs Hard enemy stat scaling on CH-00 & CH-13
@@ -20,8 +22,8 @@
          accumulation (CH-07 clear +2,000G -> CH-08, BATTLEMAP_KIND_STORY)
       4. Live promotion item usability on booted ROM (Amelia Lv10 Recruit +
          Master Seal -> Use ENABLED & ProcScr_PromoMain opens; Amelia Lv10
-         Cavalier F + Knight Crest -> Use ENABLED; negative control Lv9 Recruit +
-         Master Seal -> Use NOT ENABLED!)
+         Cavalier F + Knight Crest -> Use ENABLED; negative controls Lv9 Recruit
+         and Lv20 Dancer + Master Seal -> exact Use MENU_DISABLED (2)!)
 """
 
 from __future__ import annotations
@@ -100,6 +102,20 @@ _PLAYABLE_26: tuple[tuple[str, str], ...] = (
     ("Dozla",     "GRADO_CHAR_DOZLA"),
 )
 
+_EXPECTED_FREE_PROMO_MIN_QUANTITIES: dict[str, int] = {
+    "ITEM_HEROCREST": 1,
+    "ITEM_KNIGHTCREST": 1,
+    "ITEM_ORIONSBOLT": 1,
+    "ITEM_ELYSIANWHIP": 1,
+    "ITEM_GUIDINGRING": 1,
+    "ITEM_OCEANSEAL": 1,
+    "ITEM_MASTERSEAL": 3,
+}
+
+# Documentation reference table for the 9 major choice families.
+# Nonempty text here NEVER proves production non-dominance by itself;
+# check_native() exercises every family's real C benefit + cost consumers
+# and cross-checks its observed results against these 9 family keys.
 _NINE_CHOICE_TRADEOFFS: dict[str, dict[str, tuple[str, str]]] = {
     "CH-02:STATE-LEGITIMACY": {
         "CENTRAL": ("early T1/T2 Armory + wavering allies", "reduced local rewards"),
@@ -180,8 +196,17 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     # 2. Verify all 22 chapters' deploy slot counts, unique coordinates, map bounds & walkability
     deploy_summary: dict[str, int] = {}
     all_shop_items: dict[str, list[str]] = {}
-    all_promo_occurrences: list[tuple[str, str]] = []
+    free_promo_occurrences: list[tuple[str, str, str]] = []
+    free_promo_quantities: dict[str, int] = {k: 0 for k in _EXPECTED_FREE_PROMO_MIN_QUANTITIES}
+    shop_promo_quantities: dict[str, int] = {}
     playable_found: dict[str, list[str]] = {name: [] for name, _ in _PLAYABLE_26}
+
+    promo_id_re = r"ITEM_(?:HEROCREST|KNIGHTCREST|ORIONSBOLT|ELYSIANWHIP|GUIDINGRING|OCEANSEAL|MASTERSEAL)"
+    items_field_re = re.compile(r"\.items\s*=\s*\{([^}]*)\}", re.S)
+    give_promo_re = re.compile(
+        rf"SVAL\s*\(\s*EVT_SLOT_3\s*,\s*({promo_id_re})\s*\)\s*GIVEITEMTO\s*\(",
+        re.S,
+    )
 
     for suffix, map_name, _ch_idx, min_deploy, _spec_gold, _is_opt in _CHAPTER_SPEC:
         p = src_dir / f"ch{suffix}_events.c"
@@ -227,11 +252,32 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 row = items_by_id[it]
                 if int(row.get("maxUses", 0)) <= 0 or int(row.get("costPerUse", 0)) <= 0:
                     raise M9VerificationError(f"{sname}: zero uses or cost for {it}")
+                if it in _EXPECTED_FREE_PROMO_MIN_QUANTITIES:
+                    shop_promo_quantities[it] = shop_promo_quantities.get(it, 0) + 1
             all_shop_items[sname] = sitems
 
-        # Audit promotion item occurrences (drops + chests)
-        for pm in re.finditer(r"\b(ITEM_(?:HEROCREST|KNIGHTCREST|ORIONSBOLT|ELYSIANWHIP|GUIDINGRING|OCEANSEAL|MASTERSEAL))\b", txt):
-            all_promo_occurrences.append((f"CH-{suffix.upper()}", pm.group(1)))
+        # Audit obtainable free promotion-item quantities separately from shop stock:
+        # (a) Enemy-held drops (.itemDrop = TRUE drops the last item slot via GetUnitLastItem;
+        #     parse each UnitDefinition block regardless of field order).
+        # Note: nested brace inside `.items = { ... }` means we match outer `{ ... }` allowing
+        # one level of braced initializer lists.
+        for um in re.finditer(r"\{((?:[^{}]|\{[^{}]*\})*)\}", txt, re.S):
+            ubody = um.group(1)
+            if not re.search(r"\.itemDrop\s*=\s*TRUE\b", ubody):
+                continue
+            im = items_field_re.search(ubody)
+            if not im:
+                continue
+            ditems = [tok.strip() for tok in im.group(1).split(",") if tok.strip() and tok.strip() not in ("0", "ITEM_NONE")]
+            if ditems and ditems[-1] in free_promo_quantities:
+                free_promo_quantities[ditems[-1]] += 1
+                free_promo_occurrences.append((f"CH-{suffix.upper()}", "enemy_drop", ditems[-1]))
+
+        # (b) Scripted chest/event rewards (SVAL(EVT_SLOT_3, ITEM_*) + GIVEITEMTO(...))
+        for gm in give_promo_re.finditer(txt):
+            item_id = gm.group(1)
+            free_promo_quantities[item_id] += 1
+            free_promo_occurrences.append((f"CH-{suffix.upper()}", "event_giveitem", item_id))
 
         # Audit playable character appearances
         for name, macro in _PLAYABLE_26:
@@ -246,13 +292,21 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if req_it not in flat_shop_items:
             raise M9VerificationError(f"required campaign shop item missing from all shops: {req_it}")
 
-    promo_types = {it for _, it in all_promo_occurrences}
-    expected_promo_types = {
-        "ITEM_HEROCREST", "ITEM_KNIGHTCREST", "ITEM_ORIONSBOLT",
-        "ITEM_ELYSIANWHIP", "ITEM_GUIDINGRING", "ITEM_OCEANSEAL", "ITEM_MASTERSEAL",
-    }
-    if promo_types != expected_promo_types:
-        raise M9VerificationError(f"missing promotion item types: {expected_promo_types - promo_types}")
+    for item_id, min_qty in _EXPECTED_FREE_PROMO_MIN_QUANTITIES.items():
+        obs_qty = free_promo_quantities.get(item_id, 0)
+        if obs_qty < min_qty:
+            raise M9VerificationError(
+                f"insufficient free promotion item supply for {item_id}: observed {obs_qty} < required {min_qty}"
+            )
+    free_promo_total = sum(free_promo_quantities.values())
+    if free_promo_total < sum(_EXPECTED_FREE_PROMO_MIN_QUANTITIES.values()):
+        raise M9VerificationError(
+            f"insufficient total free promotion items: observed {free_promo_total} < {sum(_EXPECTED_FREE_PROMO_MIN_QUANTITIES.values())}"
+        )
+    if shop_promo_quantities.get("ITEM_MASTERSEAL", 0) < 1:
+        raise M9VerificationError("missing purchasable ITEM_MASTERSEAL in campaign shop inventory")
+
+    promo_types = {k for k, v in free_promo_quantities.items() if v > 0}
 
     missing_playable = [name for name, chs in playable_found.items() if not chs]
     if missing_playable:
@@ -263,13 +317,10 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if "BATTLEMAP_KIND_STORY" not in wm_txt or "GRADO_CHAPTER_CHFINAL" not in wm_txt:
         raise M9VerificationError("worldmap_path.c missing BATTLEMAP_KIND_STORY cover across all 22 chapters")
 
-    # 4. Audit 9-choice tradeoff table completeness (every option has explicit gain AND explicit cost)
+    # 4. Keep 9-choice tradeoff table as documented reference index only;
+    # production benefit/cost non-dominance is proven by check_native().
     if len(_NINE_CHOICE_TRADEOFFS) != 9:
-        raise M9VerificationError("expected 9 choice tradeoff families")
-    for fam, opts in _NINE_CHOICE_TRADEOFFS.items():
-        for opt, (gain, cost) in opts.items():
-            if not gain.strip() or not cost.strip():
-                raise M9VerificationError(f"dominant/unbalanced option in {fam}:{opt}")
+        raise M9VerificationError("expected 9 documented choice tradeoff families")
 
     return {
         "status": "ok",
@@ -280,8 +331,13 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "shops_audited": len(all_shop_items),
         "shop_items_total": sum(len(v) for v in all_shop_items.values()),
         "promotion_item_types_present": sorted(promo_types),
+        "free_promotion_item_quantities": free_promo_quantities,
+        "free_promotion_items_total": free_promo_total,
+        "shop_promotion_item_quantities": shop_promo_quantities,
         "playable_roster_joined": len(_PLAYABLE_26),
+        "tradeoff_families_documented": len(_NINE_CHOICE_TRADEOFFS),
         "tradeoff_families_audited": len(_NINE_CHOICE_TRADEOFFS),
+        "tradeoff_non_dominance_authority": "check_native",
         "subjective_playtest_boundary": (
             "Automated M9 checks establish deterministic economy totals, anchor combat math "
             "(Hit >= 75%, positive damage, doubling, non-legendary BOSS-DREAM clearability), "
@@ -291,6 +347,123 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "not claimed by automated checks."
         ),
     }
+
+
+def _load_terrain_constants(repo_root: Path) -> dict[str, int]:
+    """Parse graphics/map/terrains.inc into TERRAIN_* -> integer ID."""
+    terrains: dict[str, int] = {}
+    inc_txt = (repo_root / "graphics/map/terrains.inc").read_text(encoding="utf-8")
+    for m in re.finditer(r"\.equ\s+(\w+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)", inc_txt):
+        terrains[m.group(1)] = int(m.group(2), 0)
+    if terrains.get("TERRAIN_GATE_CASTLE") != 0x0B or terrains.get("TERRAIN_PLAINS") != 0x01:
+        raise M9VerificationError("unexpected terrain constants in graphics/map/terrains.inc")
+    return terrains
+
+
+def _parse_tile_config_terrain_lut(repo_root: Path, tc_num: int, terrains: dict[str, int]) -> list[int]:
+    """Parse a committed TileConfiguration<N>.S into its 1024-entry terrain LUT."""
+    path = repo_root / f"graphics/map/TileConfiguration{tc_num}.S"
+    lut: list[int] = []
+    for m in re.finditer(r"^\s*\.byte\s+(.+)$", path.read_text(encoding="utf-8"), re.M):
+        for tok in m.group(1).split(","):
+            tok = tok.strip()
+            if tok not in terrains:
+                raise M9VerificationError(f"{path.name}: unknown terrain token {tok!r}")
+            lut.append(terrains[tok])
+    if len(lut) != 1024:
+        raise M9VerificationError(f"{path.name}: expected 1024 terrain LUT entries, got {len(lut)}")
+    return lut
+
+
+def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
+    """Decode real .mar/.tmx map terrain for all 22 Grado chapters into a C header."""
+    from scripts.assets import tmx as tmx_mod
+
+    terrains = _load_terrain_constants(repo_root)
+    lut_by_tile_config_id: dict[int, list[int]] = {
+        3: _parse_tile_config_terrain_lut(repo_root, 1, terrains),
+        62: _parse_tile_config_terrain_lut(repo_root, 5, terrains),
+    }
+
+    chdata_txt = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
+    tile_cfg_by_suffix: dict[str, int] = {}
+    for m in re.finditer(
+        r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh(\w+)ChapterData\s*=\s*\{(.*?)^\};",
+        chdata_txt,
+        re.S | re.M,
+    ):
+        suf = m.group(1).lower()
+        tcm = re.search(r"\.tileConfigId\s*=\s*(\d+)", m.group(2))
+        if not tcm:
+            raise M9VerificationError(f"missing .tileConfigId in sGradoCh{m.group(1)}ChapterData")
+        tile_cfg_by_suffix[suf] = int(tcm.group(1))
+
+    layout_dir = repo_root / "graphics/map/layout/grado"
+    entries_c: list[str] = []
+    for suffix, map_name, ch_idx, _min_deploy, _spec_gold, _is_opt in _CHAPTER_SPEC:
+        tc_id = tile_cfg_by_suffix.get(suffix)
+        if tc_id not in lut_by_tile_config_id:
+            raise M9VerificationError(f"CH-{suffix.upper()}: unsupported tileConfigId {tc_id}")
+        lut = lut_by_tile_config_id[tc_id]
+
+        if suffix == "02":
+            w, h, vals = tmx_mod.parse_tmx(repo_root / "examples/restoration-of-grado/assets/maps/CH02.tmx")
+            grid = [[lut[vals[y * w + x] >> 2] for x in range(w)] for y in range(h)]
+        else:
+            mj = json.loads((layout_dir / f"{map_name}.json").read_text(encoding="utf-8"))
+            w, h = int(mj["width"]), int(mj["height"])
+            raw = (layout_dir / f"{map_name}.mar").read_bytes()
+            if len(raw) != w * h * 2:
+                raise M9VerificationError(f"{map_name}.mar length {len(raw)} != {w * h * 2}")
+            mar = struct.unpack(f"<{w * h}H", raw)
+            # Matches scripts/mar_to_map.py (>> 3) + src/bmmap.c::RefreshTerrainBmMap (>> 2).
+            grid = [[lut[mar[y * w + x] >> 5] for x in range(w)] for y in range(h)]
+
+        if not (1 <= w <= 20 and 1 <= h <= 20):
+            raise M9VerificationError(f"CH-{suffix.upper()}: map size {w}x{h} exceeds host buffer 20x20")
+        rows_c = []
+        for y in range(20):
+            if y < h:
+                row_vals = grid[y] + [0] * (20 - w)
+            else:
+                row_vals = [0] * 20
+            rows_c.append("            { " + ", ".join(str(v) for v in row_vals) + " }")
+        entries_c.append(
+            f"    [{ch_idx}] = {{\n"
+            f"        .width = {w},\n"
+            f"        .height = {h},\n"
+            f"        .tileConfigId = {tc_id},\n"
+            f"        .tiles = {{\n"
+            + ",\n".join(rows_c)
+            + "\n        },\n"
+            f"    }},"
+        )
+
+    def _fmt_lut(name: str, vals: list[int]) -> str:
+        lines = []
+        for off in range(0, len(vals), 32):
+            lines.append("    " + ", ".join(str(v) for v in vals[off : off + 32]) + ",")
+        return f"static const u8 {name}[{len(vals)}] = {{\n" + "\n".join(lines) + "\n};\n"
+
+    out_header.write_text(
+        "#ifndef GUARD_GRADO_M9_MAP_TERRAIN_H\n"
+        "#define GUARD_GRADO_M9_MAP_TERRAIN_H\n\n"
+        "struct GradoM9ChapterTerrain {\n"
+        "    u8 width;\n"
+        "    u8 height;\n"
+        "    u8 tileConfigId;\n"
+        "    u8 tiles[20][20];\n"
+        "};\n\n"
+        + _fmt_lut("gGradoM9TileConfig1TerrainLut", lut_by_tile_config_id[3])
+        + "\n"
+        + _fmt_lut("gGradoM9TileConfig5TerrainLut", lut_by_tile_config_id[62])
+        + "\n"
+        "static const struct GradoM9ChapterTerrain gGradoM9ChapterTerrains[22] = {\n"
+        + "\n".join(entries_c)
+        + "\n};\n\n"
+        "#endif\n",
+        encoding="ascii",
+    )
 
 
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -330,7 +503,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if cp_txt.returncode != 0:
             raise M9VerificationError(f"textprocess failed:\n{cp_txt.stderr}")
 
-        for tbl in ("supports", "characters", "movecost", "terrainstats"):
+        for tbl in ("supports", "characters", "movecost", "terrainstats", "weapontriangle"):
             cp_gen = subprocess.run(
                 [
                     sys.executable,
@@ -368,6 +541,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             '#include "data_supports.c"\n#include "data_characters.c"\n',
             encoding="ascii",
         )
+        _generate_chapter_terrain_header(repo_root, inc_dir / "grado_m9_map_terrain.h")
         host_prelude = inc_dir / "grado_m9_host_prelude.h"
         host_prelude.write_text(
             '#include "global.h"\n#undef CONST_DATA\n#define CONST_DATA\n',
@@ -426,6 +600,53 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "-include", str(inc_dir / "constants/msg.h"),
         ]
 
+        # On 64-bit host, EventListScr is 64-bit while upstream eventinfo.c EvCheck05 uses 32-bit
+        # struct fields; rename GetAvailableTileEventCommand and StartAvailableTileEvent definitions
+        # inside eventinfo_host.c (and the weak Grado_TryDispatchScriptedChest stub inside
+        # native_flags_host.c) so production native_flags.c::StartAvailableChestTileEvent routes
+        # intra-TU IsThereClosedChestAt, Grado_TryDispatchScriptedChest, and vanilla chest fallback
+        # cleanly through our 64-bit-safe host wrappers without touching production C sources.
+        eventinfo_host = td / "eventinfo_host.c"
+        eventinfo_src = (repo_root / "src/eventinfo.c").read_text(encoding="utf-8")
+        eventinfo_patched, n_rep_get = re.subn(
+            r"\bint\s+GetAvailableTileEventCommand\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)\s*\{",
+            "int GradoHostUnused_GetAvailableTileEventCommand(s8 x, s8 y) {",
+            eventinfo_src,
+            count=1,
+        )
+        eventinfo_patched, n_rep_start = re.subn(
+            r"\bvoid\s+StartAvailableTileEvent\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)\s*\{",
+            "void GradoHostUnused_StartAvailableTileEvent(s8 x, s8 y) {",
+            eventinfo_patched,
+            count=1,
+        )
+        if n_rep_get != 1 or n_rep_start != 1:
+            raise M9VerificationError(
+                f"failed to patch host eventinfo wrapper (get={n_rep_get}, start={n_rep_start})"
+            )
+        eventinfo_host.write_text(eventinfo_patched, encoding="utf-8")
+
+        native_flags_host = td / "native_flags_host.c"
+        native_flags_src = (repo_root / "examples/restoration-of-grado/src/native_flags.c").read_text(
+            encoding="utf-8"
+        )
+        native_flags_patched = native_flags_src.replace(
+            '#include "../../../src/eventinfo.c"',
+            f'#include "{eventinfo_host}"',
+        ).replace(
+            '#include "../include/',
+            f'#include "{repo_root / "examples/restoration-of-grado/include"}/',
+        )
+        native_flags_patched, n_rep_weak = re.subn(
+            r"\bbool\s+Grado_TryDispatchScriptedChest\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)",
+            "bool GradoHostUnused_WeakTryDispatchScriptedChest(s8 x, s8 y)",
+            native_flags_patched,
+            count=1,
+        )
+        if n_rep_weak != 1:
+            raise M9VerificationError("failed to patch host native_flags weak chest dispatch stub")
+        native_flags_host.write_text(native_flags_patched, encoding="utf-8")
+
         sources = [
             repo_root / "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c",
             *[
@@ -439,12 +660,17 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/values.c",
             repo_root / "examples/restoration-of-grado/src/campaign_state.c",
             repo_root / "examples/restoration-of-grado/src/lifecycle.c",
-            repo_root / "examples/restoration-of-grado/src/native_flags.c",
+            native_flags_host,
             repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
             repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
             repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
             repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
+            repo_root / "src/bmunit.c",
+            repo_root / "src/bmphase.c",
+            repo_root / "src/bmbattle.c",
+            repo_root / "src/rng.c",
+            gen_dir / "data_weapontriangle.c",
             repo_root / "src/bmitem.c",
             repo_root / "src/bmitemuse.c",
             repo_root / "src/data_items.c",
@@ -476,7 +702,17 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         bin_path = td / "test_m9_economy_difficulty"
         cp_l = subprocess.run(
-            common + objs + ["-Wl,--gc-sections", "-Wl,--wrap=GetAvailableTileEventCommand", "-o", str(bin_path)],
+            common + objs + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=Grado_TryDispatchScriptedChest",
+                "-Wl,--wrap=UnitApplyBonusLevels",
+                "-Wl,--wrap=NextRN_100",
+                "-Wl,--wrap=NextRN_N",
+                "-Wl,--wrap=Roll1RN",
+                "-Wl,--wrap=Roll2RN",
+                "-o", str(bin_path),
+            ],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -491,17 +727,84 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"M9 native C suite failed (exit {cp_r.returncode}):\n{cp_r.stderr or cp_r.stdout}"
             )
         res = json.loads(cp_r.stdout.strip())
+        tf = res.get("tradeoff_families", {})
+        missing_tf = [
+            fam for fam in _NINE_CHOICE_TRADEOFFS
+            if not isinstance(tf.get(fam), dict) or tf[fam].get("verified") is not True
+        ]
         if (
             res.get("status") != "ok"
             or res.get("anchors_verified") != 8
+            or res.get("boss_dream_terrain_id") != 0x0B
+            or res.get("boss_dream_terrain_avoid") != 20
+            or res.get("boss_dream_terrain_def") != 3
+            or res.get("ch08_krahl_fought_before_clear") is not True
+            or res.get("ch08_postclear_rewards_deferred") is not True
             or res.get("difficulty_chapter_runs") != 66
+            or res.get("easy_boss_bug_neg_controls_verified", 0) < 3
             or res.get("story_map_chapters_verified") != 22
             or res.get("linear_transitions_verified") != 22
+            or res.get("optional_branches_verified") != 4
+            or res.get("mnc2_neg_controls_verified", 0) < 3
+            or res.get("resource_budget_sim_passed") is not True
+            or res.get("legal_turn_clearability_passed") is not True
+            or res.get("legal_turn_chapters_cleared") != 20
+            or res.get("legal_turn_total_turns", 0) <= 0
+            or res.get("legal_turn_player_actions", 0) <= 0
+            or res.get("legal_turn_enemy_phase_actions", 0) <= 0
+            or res.get("legal_turn_enemy_phase_combats", 0) <= 0
+            or res.get("legal_turn_enemy_staff_casts", 0) <= 0
+            or res.get("legal_turn_turn_events_fired", 0) <= 0
+            or res.get("legal_turn_ch16_fissures_opened") is not True
+            or res.get("legal_turn_heals_executed", 0) <= 0
+            or res.get("legal_turn_restores_executed", 0) <= 0
+            or res.get("legal_turn_terrain_heals_applied", 0) <= 0
+            or res.get("legal_turn_terrain_hp_restored", 0) <= 0
+            or res.get("legal_turn_chests_opened", 0) <= 0
+            or res.get("legal_turn_teleport_violations", -1) != 0
+            or res.get("legal_turn_double_action_violations", -1) != 0
+            or res.get("legal_turn_range_violations", -1) != 0
+            or res.get("legal_turn_secondary_weapon_control_verified") is not True
+            or res.get("legal_turn_exposed_escort_rejected") is not True
+            or res.get("legal_turn_regen_neg_control_verified") is not True
+            or res.get("legal_turn_sleep_control_verified") is not True
+            or res.get("legal_turn_restore_control_verified") is not True
+            or res.get("legal_turn_blocked_route_rejected") is not True
+            or res.get("legal_turn_blocked_route_controls_verified", 0) < 2
+            or res.get("legal_turn_ballista_control_verified") is not True
+            or res.get("no_grind_sim_passed") is not True
+            or res.get("no_grind_anchor_bands_reached") != 8
+            or res.get("no_grind_deploy_cap_chapters_enforced") != 20
+            or res.get("no_grind_ch09_prebattle_deployed") != 9
+            or res.get("no_grind_bench_exclusion_neg_verified") is not True
+            or res.get("no_grind_miss_control_verified") is not True
+            or res.get("no_grind_nosferatu_drain_control_verified") is not True
+            or res.get("no_grind_hp_lost_total", 0) <= 0
+            or res.get("no_grind_hp_healed_total", 0) <= 0
+            or res.get("no_grind_strip_healing_neg_control_failed") is not True
+            or res.get("no_grind_strip_gold_neg_control_failed") is not True
+            or res.get("no_grind_unkillable_neg_control_failed") is not True
+            or res.get("no_grind_strip_weapons_neg_control_failed") is not True
+            or res.get("no_grind_chests_opened") != 15
+            or res.get("no_grind_lockpick_uses_consumed") != 14
+            or res.get("no_grind_chest_key_uses_consumed") != 1
+            or res.get("no_grind_chest_key_gold_spent") != 300
+            or res.get("no_grind_ch04_separate_route_verified") is not True
+            or res.get("chest_missing_registration_neg_controls_verified") is not True
+            or res.get("no_grind_no_key_opener_neg_controls_verified") is not True
+            or res.get("no_grind_strip_keys_neg_control_failed") is not True
+            or res.get("no_grind_strip_keys_chests_opened") != 0
+            or res.get("no_grind_strip_keys_gold_lost") != 12000
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
-            or res.get("tradeoff_choices_verified") != 9
+            or res.get("free_promotion_items") != 9
+            or res.get("missing_promo_reward_neg_control_failed") is not True
+            or res.get("tradeoff_choices_verified") != len(_NINE_CHOICE_TRADEOFFS)
+            or bool(missing_tf)
         ):
-            raise M9VerificationError(f"M9 native C results failed contract assertions: {res}")
+            raise M9VerificationError(
+                f"M9 native C results failed contract assertions (missing_tradeoffs={missing_tf}): {res}"
+            )
         return res
 
 
@@ -679,6 +982,125 @@ def _emu_boot_frames(*, resume_suspend: bool = True, skip_opening_and_prep: bool
     return frames
 
 
+def _validate_promo_use_availability(pname: str, use_avail: int | None, expect_usable: bool) -> None:
+    """Fail-closed validation for live Item SubMenu Use availability.
+
+    Positive promotion cases require exact MENU_ENABLED (1).
+    Negative promotion controls require exact MENU_DISABLED (2); missing proc
+    captures (None) or any other availability code fail closed.
+    """
+    if expect_usable:
+        if use_avail != 1:
+            raise M9VerificationError(f"live promo {pname}: expected Use MENU_ENABLED (1), got {use_avail}")
+    else:
+        if use_avail != 2:
+            raise M9VerificationError(
+                f"live promo negative control {pname}: expected Use MENU_DISABLED (2), got {use_avail}"
+            )
+
+
+MAX_PROC_COUNT = 64  # matches src/proc.c::MAX_PROC_COUNT
+
+
+def _build_menu_proc_probes(slots: int = MAX_PROC_COUNT) -> list[dict[str, Any]]:
+    """Build gba_playtest probes covering chapter/gold state and all Proc slots in sProcArray."""
+    probes: list[dict[str, Any]] = [
+        {"address": "gPlaySt+0x08", "size": 4},
+        {"address": "gPlaySt+0x0E", "size": 1},
+        {"address": "gPlaySt+0x14", "size": 1},
+    ]
+    for i in range(slots):
+        probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
+        probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
+        probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
+    return probes
+
+
+def _probe_menu_def_avail(
+    cp_map: dict[str, int],
+    menu_item_proc_addr: int,
+    target_def: int,
+    slots: int = MAX_PROC_COUNT,
+) -> int | None:
+    for i in range(slots):
+        if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_item_proc_addr:
+            if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == target_def:
+                return cp_map.get(f"sprocarray+0x{i * 0x6c + 0x3d:x}")
+    return None
+
+
+def _has_open_unit_action_menu(
+    cp_map: dict[str, int],
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    slots: int = MAX_PROC_COUNT,
+) -> bool:
+    for i in range(slots):
+        if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_proc_addr:
+            if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == unit_action_menu_def_addr:
+                return True
+    return False
+
+
+def _assert_open_unit_action_menu(
+    capture: dict[str, int],
+    *,
+    expected_chapter: int,
+    shop_cmd: str,
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    menu_item_proc_addr: int,
+    wait_def_addr: int,
+    slots: int = MAX_PROC_COUNT,
+) -> None:
+    """Confirm capture is on expected_chapter with an open Unit Action Menu containing Wait (MENU_ENABLED=1)."""
+    obs_ch = capture.get("gplayst+0x0e")
+    if obs_ch != expected_chapter:
+        raise M9VerificationError(
+            f"{shop_cmd}: unexpected chapter {obs_ch} (expected {expected_chapter}) in unit-action menu capture"
+        )
+    if not _has_open_unit_action_menu(capture, menu_proc_addr, unit_action_menu_def_addr, slots=slots):
+        raise M9VerificationError(
+            f"{shop_cmd}: unit-action MenuProc (sProc_Menu / gUnitActionMenuDef) not captured"
+        )
+    wait_avail = _probe_menu_def_avail(capture, menu_item_proc_addr, wait_def_addr, slots=slots)
+    if wait_avail != 1:
+        raise M9VerificationError(
+            f"{shop_cmd}: Wait entry expected MENU_ENABLED (1) in open unit-action menu, got {wait_avail}"
+        )
+
+
+def _assert_shop_absent_in_open_action_menu(
+    capture: dict[str, int],
+    *,
+    expected_chapter: int,
+    shop_cmd: str,
+    menu_proc_addr: int,
+    unit_action_menu_def_addr: int,
+    menu_item_proc_addr: int,
+    wait_def_addr: int,
+    shop_def_addr: int,
+    slots: int = MAX_PROC_COUNT,
+) -> int | None:
+    """Confirm the unit-action menu actually opened on expected_chapter before accepting shop absence."""
+    _assert_open_unit_action_menu(
+        capture,
+        expected_chapter=expected_chapter,
+        shop_cmd=shop_cmd,
+        menu_proc_addr=menu_proc_addr,
+        unit_action_menu_def_addr=unit_action_menu_def_addr,
+        menu_item_proc_addr=menu_item_proc_addr,
+        wait_def_addr=wait_def_addr,
+        slots=slots,
+    )
+    shop_avail = _probe_menu_def_avail(capture, menu_item_proc_addr, shop_def_addr, slots=slots)
+    if shop_avail not in (None, 3):
+        raise M9VerificationError(
+            f"{shop_cmd}: expected absent (None) or MENU_NOTSHOWN (3), got {shop_avail}"
+        )
+    return shop_avail
+
+
 def check_m9_emulator(
     rom_path: Path | None = None,
     elf_path: Path | None = None,
@@ -699,15 +1121,20 @@ def check_m9_emulator(
     import probe_bindings  # type: ignore[import-not-found]
 
     resolver = probe_bindings.ElfSymbolResolver(elf_p)
+    menu_proc_addr = resolver("sProc_Menu")[0]
     menu_item_proc_addr = resolver("sProc_MenuItem")[0]
+    unit_action_menu_def_addr = resolver("gUnitActionMenuDef")[0]
     unit_action_items_addr = resolver("gUnitActionMenuItems")[0]
     item_submenu_items_addr = resolver("gItemSubMenuItems")[0]
     promo_main_proc_addr = resolver("ProcScr_PromoMain")[0]
+    char_data_addr = resolver("gCharacterData")[0]
+    class_data_addr = resolver("gClassData")[0]
 
     # Exact MenuItemDef addresses inside gUnitActionMenuItems (sizeof == 0x24):
     visit_def_addr  = unit_action_items_addr + 14 * 0x24
     armory_def_addr = unit_action_items_addr + 17 * 0x24
     vendor_def_addr = unit_action_items_addr + 18 * 0x24
+    wait_def_addr   = unit_action_items_addr + 28 * 0x24
     use_def_addr    = item_submenu_items_addr + 0 * 0x24
 
     def _run_scen(
@@ -729,25 +1156,13 @@ def check_m9_emulator(
             for c in cap["checkpoints"]
         }
 
-    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = 24) -> int | None:
-        for i in range(slots):
-            if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_item_proc_addr:
-                if cp_map.get(f"sprocarray+0x{i * 0x6c + 0x30:x}") == target_def:
-                    return cp_map.get(f"sprocarray+0x{i * 0x6c + 0x3d:x}")
-        return None
+    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = MAX_PROC_COUNT) -> int | None:
+        return _probe_menu_def_avail(cp_map, menu_item_proc_addr, target_def, slots=slots)
 
-    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = 24) -> bool:
+    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = MAX_PROC_COUNT) -> bool:
         return any(cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == proc_addr for i in range(slots))
 
-    menu_probes = [
-        {"address": "gPlaySt+0x08", "size": 4},
-        {"address": "gPlaySt+0x0E", "size": 1},
-        {"address": "gPlaySt+0x14", "size": 1},
-    ]
-    for i in range(24):
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
+    menu_probes = _build_menu_proc_probes(MAX_PROC_COUNT)
 
     red_probes = [
         {"address": "gPlaySt+0x0E", "size": 1},
@@ -843,11 +1258,30 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch02-armory-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
-            if expect_open and avail != 1:
-                raise M9VerificationError(f"CH-02 Armory expected ENABLED (1), got {avail}")
-            if not expect_open and avail is not None:
-                raise M9VerificationError(f"CH-02 Armory expected NOTSHOWN (None), got {avail}")
+            if expect_open:
+                _assert_open_unit_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=2,
+                    shop_cmd=f"CH-02 Armory ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                )
+                avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
+                if avail != 1:
+                    raise M9VerificationError(f"CH-02 Armory expected ENABLED (1), got {avail}")
+            else:
+                avail = _assert_shop_absent_in_open_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=2,
+                    shop_cmd=f"CH-02 Armory ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                    shop_def_addr=armory_def_addr,
+                )
             shop_results[f"ch02_armory_{label}"] = {"armory_availability": avail}
 
         # 2b. CH-09 Relief Station Vendor (13, 3): locked before Visit -> Visit (+500G) -> Vendor unlocked!
@@ -878,10 +1312,18 @@ def check_m9_emulator(
             {"name": "pre_visit_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             {"name": "post_visit", "frame": 2150, "framebuffer": False, "probes": menu_probes + [{"address": "0x03005271", "size": 1}]},
         ], sram_p)
+        pre_visit_vendor_avail = _assert_shop_absent_in_open_action_menu(
+            cps_v["pre_visit_menu"],
+            expected_chapter=10,
+            shop_cmd="CH-09 pre-Visit Vendor",
+            menu_proc_addr=menu_proc_addr,
+            unit_action_menu_def_addr=unit_action_menu_def_addr,
+            menu_item_proc_addr=menu_item_proc_addr,
+            wait_def_addr=wait_def_addr,
+            shop_def_addr=vendor_def_addr,
+        )
         if _menu_def_avail(cps_v["pre_visit_menu"], visit_def_addr) != 1:
             raise M9VerificationError("CH-09 pre-Visit: Visit command not ENABLED on (13,3)")
-        if _menu_def_avail(cps_v["pre_visit_menu"], vendor_def_addr) is not None:
-            raise M9VerificationError("CH-09 pre-Visit: Vendor must be NOTSHOWN before Visit!")
         if cps_v["post_visit"]["gplayst+0x08"] != 2500:
             raise M9VerificationError(f"CH-09 post-Visit: expected gold 2500, got {cps_v['post_visit']['gplayst+0x08']}")
         if (cps_v["post_visit"]["0x03005271"] & 0x02) == 0:  # chapter flag 10 -> bit 9 -> byte 1 bit 1
@@ -905,12 +1347,22 @@ def check_m9_emulator(
         cps_v2 = _run_scen(td, "m9-ch09-post-visit-vendor", frames_post, [
             {"name": "post_visit_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
         ], sram_p2)
-        if _menu_def_avail(cps_v2["post_visit_menu"], vendor_def_addr) != 1:
+        _assert_open_unit_action_menu(
+            cps_v2["post_visit_menu"],
+            expected_chapter=10,
+            shop_cmd="CH-09 post-Visit Vendor",
+            menu_proc_addr=menu_proc_addr,
+            unit_action_menu_def_addr=unit_action_menu_def_addr,
+            menu_item_proc_addr=menu_item_proc_addr,
+            wait_def_addr=wait_def_addr,
+        )
+        post_visit_vendor_avail = _menu_def_avail(cps_v2["post_visit_menu"], vendor_def_addr)
+        if post_visit_vendor_avail != 1:
             raise M9VerificationError("CH-09 post-Visit: Vendor expected ENABLED (1) on (13,3)")
         shop_results["ch09_vendor_unlock"] = {
-            "pre_visit_vendor": None,
-            "post_visit_gold": 2500,
-            "post_visit_vendor": 1,
+            "pre_visit_vendor": pre_visit_vendor_avail,
+            "post_visit_gold": cps_v["post_visit"]["gplayst+0x08"],
+            "post_visit_vendor": post_visit_vendor_avail,
         }
 
         # 2c. CH-15 Temple Vendor (4, 2): open on MED=FULL (chflag 8 set) vs closed on MED=REFUSE (chflag 8 unset)
@@ -934,11 +1386,30 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch15-vendor-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
-            if expect_open and avail != 1:
-                raise M9VerificationError(f"CH-15 Vendor {label}: expected ENABLED (1), got {avail}")
-            if not expect_open and avail is not None:
-                raise M9VerificationError(f"CH-15 Vendor {label}: expected NOTSHOWN (None), got {avail}")
+            if expect_open:
+                _assert_open_unit_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=16,
+                    shop_cmd=f"CH-15 Vendor ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                )
+                avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
+                if avail != 1:
+                    raise M9VerificationError(f"CH-15 Vendor {label}: expected ENABLED (1), got {avail}")
+            else:
+                avail = _assert_shop_absent_in_open_action_menu(
+                    cps["action_menu"],
+                    expected_chapter=16,
+                    shop_cmd=f"CH-15 Vendor ({label})",
+                    menu_proc_addr=menu_proc_addr,
+                    unit_action_menu_def_addr=unit_action_menu_def_addr,
+                    menu_item_proc_addr=menu_item_proc_addr,
+                    wait_def_addr=wait_def_addr,
+                    shop_def_addr=vendor_def_addr,
+                )
             shop_results[f"ch15_vendor_{label}"] = {"vendor_availability": avail}
 
         # ------------------------------------------------------------------
@@ -997,11 +1468,16 @@ def check_m9_emulator(
         #    (d) Negative control 2: Tethys Lv20 CLASS_DANCER (0x4D) + ITEM_MASTERSEAL -> Use DISABLED (2)!
         # ------------------------------------------------------------------
         promo_results: dict[str, Any] = {}
+        promo_probes = menu_probes + [
+            {"address": "gUnitArrayBlue+0x00", "size": 4},  # pCharacterData
+            {"address": "gUnitArrayBlue+0x04", "size": 4},  # pClassData
+            {"address": "gUnitArrayBlue+0x08", "size": 1},  # level
+        ]
         promo_cases = (
             ("amelia_lv10_recruit_master_seal", 0x12, 0x47, 10, master_seal, True),
             ("amelia_lv10_cav_f_knight_crest",  0x12, 0x06, 10, knight_crest, True),
             ("amelia_lv9_recruit_neg_control",  0x12, 0x47,  9, master_seal, False),
-            ("tethys_lv20_dancer_neg_control",  0x19, 0x4D, 20, master_seal, False),
+            ("tethys_lv20_dancer_neg_control",  0x15, 0x4D, 20, master_seal, False),
         )
         for pname, pid, jid, lvl, pitem, expect_usable in promo_cases:
             sram_p = td / f"promo_{pname}.sav"
@@ -1018,28 +1494,49 @@ def check_m9_emulator(
             # select slot 0 (promotion item) -> press A -> inspect gItemSubMenuItems[0] (Use) availability!
             # If expect_usable, press A on Use and confirm ProcScr_PromoMain starts!
             frames_pr = _emu_boot_frames(resume_suspend=True) + [
-                {"start": 1400, "end": 1405, "keys": ["A"]},  # select Amelia
+                {"start": 1400, "end": 1405, "keys": ["A"]},  # select unit
                 {"start": 1460, "end": 1465, "keys": ["A"]},  # open Unit Action Menu (Item is top command)
                 {"start": 1520, "end": 1525, "keys": ["A"]},  # enter Item Menu
                 {"start": 1580, "end": 1585, "keys": ["A"]},  # select promotion item (slot 0) -> Item SubMenu!
             ]
-            cps_list = [{"name": "item_submenu", "frame": 1660, "framebuffer": False, "probes": menu_probes}]
+            cps_list = [{"name": "item_submenu", "frame": 1660, "framebuffer": False, "probes": promo_probes}]
             if expect_usable:
                 frames_pr.append({"start": 1700, "end": 1705, "keys": ["A"]})  # press Use!
-                cps_list.append({"name": "promo_screen", "frame": 1860, "framebuffer": False, "probes": menu_probes})
+                cps_list.append({"name": "promo_screen", "frame": 1860, "framebuffer": False, "probes": promo_probes})
             cps_pr = _run_scen(td, f"m9-promo-{pname}", frames_pr, cps_list, sram_p)
+            exp_pchar = char_data_addr + (pid - 1) * 0x34
+            exp_pclass = class_data_addr + (jid - 1) * 0x54
+            obs_pchar = cps_pr["item_submenu"]["gunitarrayblue+0x00"]
+            obs_pclass = cps_pr["item_submenu"]["gunitarrayblue+0x04"]
+            obs_level = cps_pr["item_submenu"]["gunitarrayblue+0x08"]
+            if obs_pchar != exp_pchar or obs_pclass != exp_pclass or obs_level != lvl:
+                raise M9VerificationError(
+                    f"live promo {pname}: loaded unit mismatch "
+                    f"(pChar=0x{obs_pchar:08X} exp 0x{exp_pchar:08X} pid=0x{pid:02X}, "
+                    f"pClass=0x{obs_pclass:08X} exp 0x{exp_pclass:08X} jid=0x{jid:02X}, "
+                    f"lvl={obs_level} exp {lvl})"
+                )
             use_avail = _menu_def_avail(cps_pr["item_submenu"], use_def_addr)
+            _validate_promo_use_availability(pname, use_avail, expect_usable)
             if expect_usable:
-                if use_avail != 1:
-                    raise M9VerificationError(f"live promo {pname}: expected Use ENABLED (1), got {use_avail}")
                 promo_active = _has_proc(cps_pr["promo_screen"], promo_main_proc_addr)
                 if not promo_active:
                     raise M9VerificationError(f"live promo {pname}: ProcScr_PromoMain did not activate after Use!")
-                promo_results[pname] = {"use_availability": use_avail, "promo_proc_active": True}
+                promo_results[pname] = {
+                    "char_id": pid,
+                    "class_id": jid,
+                    "level": lvl,
+                    "use_availability": use_avail,
+                    "promo_proc_active": True,
+                }
             else:
-                if use_avail == 1:
-                    raise M9VerificationError(f"live promo negative control {pname}: Use must NOT be ENABLED (1)!")
-                promo_results[pname] = {"use_availability": use_avail, "rejected": True}
+                promo_results[pname] = {
+                    "char_id": pid,
+                    "class_id": jid,
+                    "level": lvl,
+                    "use_availability": use_avail,
+                    "rejected": True,
+                }
 
     return {
         "status": "ok",

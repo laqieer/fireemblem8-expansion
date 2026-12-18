@@ -23,7 +23,7 @@ def _load_verifier():
 
 def _eval_project_c_sources(project: str, profile: str = "") -> list[str]:
     cmd = [
-        "make", "--no-print-directory", "-s", "NODEP=1",
+        "make", "--no-print-directory", "-s", "NODEP=1", "MODERN_DRY_RUN=1",
         f"FE8_PROJECT={project}",
         "--eval", "print-grado-m5-sources:; @echo $(FE8_PROJECT_C_SOURCES)",
         "print-grado-m5-sources",

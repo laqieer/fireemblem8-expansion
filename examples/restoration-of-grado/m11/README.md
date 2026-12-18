@@ -30,7 +30,7 @@ artifacts.
 ## Beta Defect Ledger (`S1 = 0, S2 = 0`)
 
 Auditing all `1,003 × 3 = 3,009` localized strings and exercising all four
-built release profiles + native C / live `libmGBA` Beta suites uncovered **11
+built release profiles + native C / live `libmGBA` Beta suites uncovered **12
 real S2 trilingual linguistic/terminology/rendering defects** (all fixed
 directly in `examples/restoration-of-grado/text/catalog.{en,ja,zh-Hans}.json`,
 regenerated via `examples/restoration-of-grado/text/adapter.py emit-release`,
@@ -49,6 +49,7 @@ and rebuilt into all 4 release ROMs; `0` open S1/S2 defects remain):
 | `M11-LQA-009` | S2 | `ja`, `zh-Hans` | 2 segs | Redundant gaiden stutter in `UI-NOTICE-CH05X-UNLOCKED` (`外伝・第5章外伝` → `第5章外伝`; `解锁外传第5章外传` → `已解锁第5章外传`). Fixed. |
 | `M11-LQA-010` | S2 | `en` | 26 segs | Zero-width `[....]` mid-line pause lacked trailing word space across 28 support lines (rendering jammed on GBA as e.g. `No.If`), plus 3 trailing spaces before `[NL]`. Fixed and re-verified under 240px width cap. |
 | `M11-LQA-011` | S2 | `ja`, `zh-Hans` | 21 segs | Normalized 10 single-char `…` → `……` and fullwidth `第３章` → `第3章` in `ja`; unified 8 Japanese corner brackets `「」`/`『』` → `“”` and CH-00 `护旗首领` → `护旗队长` (matching `UI-NAME-BOSS-CH00-RAIDER`) in `zh-Hans`. |
+| `M11-LQA-012` | S2 | `en`, `ja`, `zh-Hans` | 2 segs | Independent post-M4 delta AI LQA review (`#534`): replaced Japanese directional mistranslation `突破口を教えてください。` with `魔物が迫る場所を教えてください。` in `SCN-CH09-TALK-ARTUR`, and fixed same-speaker 2-page talk-bubble breaks `[A][NL]` → `[A][NL2]` in `SCN-CH09-TALK-ELNA` and `SCN-CH09-TALK-ARTUR` across `en`/`ja`/`zh-Hans`. |
 
 ## `#534`-Authorized `TEST-I18N-LQA` & `TEST-TEXT-CJK-GLYPHS` Measurements
 
