@@ -64,7 +64,44 @@ static void Grado_ApplyChapterDifficultyBonus(struct Unit * unit, const struct U
     if (Grado_IsHardMode())
         UnitApplyBonusLevels(unit, chapterData->difficultModeLevelBonus);
     else if (Grado_IsEasyMode())
-        UnitApplyBonusLevels(unit, -chapterData->easyModeLevelMalus);
+    {
+        if (!def->autolevel)
+        {
+            /* Non-autoleveled bosses (especially recurring promoted villains whose
+             * chapter level exceeds baseLevel, e.g. CH-13 Baldric / CH-16 Weiss /
+             * CH-18 Roderich) carry authored fixed stats. Vanilla UnitAutolevelPenalty
+             * would invoke UnitAutolevel() when level > baseLevel and BUFF them on
+             * Easy! Clamp level across UnitApplyBonusLevels so autoleveling never
+             * runs, then apply a direct bounded Easy stat malus when unchanged. */
+            s8 savedLevel = unit->level;
+            s8 beforePow = unit->pow;
+            int malus = chapterData->easyModeLevelMalus;
+            int statDrop = (malus >= 2) ? (malus / 2) : 1;
+
+            if (unit->level > unit->pCharacterData->baseLevel)
+                unit->level = unit->pCharacterData->baseLevel;
+            UnitApplyBonusLevels(unit, -malus);
+            unit->level = savedLevel;
+
+            if (malus > 0 && unit->pow == beforePow)
+            {
+                if (unit->maxHP > malus + 8)
+                {
+                    unit->maxHP = (s8)(unit->maxHP - malus);
+                    unit->curHP = unit->maxHP;
+                }
+                if (unit->pow > statDrop + 1) unit->pow = (s8)(unit->pow - statDrop);
+                if (unit->skl > statDrop + 1) unit->skl = (s8)(unit->skl - statDrop);
+                if (unit->spd > statDrop + 1) unit->spd = (s8)(unit->spd - statDrop);
+                if (unit->def > statDrop)     unit->def = (s8)(unit->def - statDrop);
+                if (unit->res > statDrop)     unit->res = (s8)(unit->res - statDrop);
+            }
+        }
+        else
+        {
+            UnitApplyBonusLevels(unit, -chapterData->easyModeLevelMalus);
+        }
+    }
     else
         UnitApplyBonusLevels(unit, -chapterData->normalModeLevelMalus);
 }

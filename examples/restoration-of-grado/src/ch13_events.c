@@ -34,6 +34,8 @@ static const struct UnitDefinition sGradoCh13DeploySlots[] = {
     { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 4, .yPosition = 10 },
     { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 5, .yPosition = 10 },
     { .charIndex = GRADO_CHAR_SALEH,   .classIndex = CLASS_SAGE,         .allegiance = FACTION_ID_BLUE, .level = 4,  .xPosition = 6, .yPosition = 10 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 14, .xPosition = 4, .yPosition = 8 },
+    { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 2, .yPosition = 9 },
     { 0 },
 };
 
@@ -264,7 +266,10 @@ void GradoCh13_RecordClear(void)
         GradoCh13_ApplyWyvernChoice(GRADO_WYVERN_DISBAND);
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH13_CLEAR, GRADO_CHAPTER_CH13, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 1000;
         GradoState_WriteSymbol(GRADO_FLAG_CH13_CLEAR, GRADO_CHAPTER_CH13, 1);
+    }
 }
 
 static u8 GradoCh13_SelShield(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh13_SelectPendingWyvern(GRADO_WYVERN_SHIELD);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }

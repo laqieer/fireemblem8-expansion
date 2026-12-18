@@ -157,7 +157,7 @@ static const struct UnitDefinition sGradoCh06Reinforce[] = {
 };
 
 static const u16 sGradoCh06VendorItems[] = {
-    ITEM_ANIMA_FIRE, ITEM_LIGHT_LIGHTNING, ITEM_DARK_FLUX, ITEM_STAFF_HEAL, ITEM_VULNERARY, 0
+    ITEM_ANIMA_FIRE, ITEM_LIGHT_LIGHTNING, ITEM_DARK_FLUX, ITEM_STAFF_HEAL, ITEM_VULNERARY, ITEM_DOORKEY, 0
 };
 
 void GradoCh06_InitOpeningState(void)

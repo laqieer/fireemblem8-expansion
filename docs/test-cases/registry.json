@@ -71,7 +71,8 @@
       "grado-m5-late-campaign",
       "grado-m6-final-campaign",
       "grado-m7-supports-endings",
-      "grado-m8-endings-statespace"
+      "grado-m8-endings-statespace",
+      "grado-m9-economy-difficulty"
     ],
     "deferred_issues": []
   },
@@ -235,6 +236,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M8-001"
+      ]
+    },
+    {
+      "id": "grado-m9-economy-difficulty",
+      "title": "Restoration of Grado M9 economy, 8 progress anchors, three-difficulty monotonicity, no-grind progression, shop gating, and promotion qualification",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/337"
+      ],
+      "reference": "examples/restoration-of-grado/m9/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M9-001"
       ]
     },
     {
@@ -6616,6 +6629,44 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m8_endings_statespace -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m8_endings_statespace.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M9-001",
+      "title": "Verify Restoration of Grado M9 economy schedule, 8 progress anchors, three-difficulty monotonicity, no-grind progression, shop gating, promotion branches, and live ARM7TDMI execution",
+      "feature_id": "grado-m9-economy-difficulty",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/337",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m9/README.md",
+      "anchor": "tester-facing-case-tc-grado-m9-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference (16M)"
+      ],
+      "purpose": "Qualify all 22 Restoration of Grado chapters against PROGRESSION_ECONOMY_AND_DIFFICULTY.md across TEST-DIFFICULTY-ANCHORS (8 progress anchors A..H, real FE8 combat hit >= 75%, positive damage, doubling, non-legendary BOSS-DREAM clearability), TEST-DIFF-CLEARABLE (Easy/Normal/Hard monotone enemy/boss scaling across all 22 chapters without Easy-mode non-autolevel boss buffing, identical objectives/titles, finite reinforcements), TEST-DIFF-NOGRIND (BATTLEMAP_KIND_STORY on all 22 chapters, linear MNC2/MNC4 progression, mandatory EXP budget), TEST-ECONOMY (monotonic idempotent chapter gold hitting ~40,000G at CH-18 and ~41,500G at CH-FINAL, bounded choice deltas, 9-choice tradeoff non-dominance), TEST-SHOP (7 authored shops and 52 items via real Armory/Vendor usability and GetItemCost), and TEST-PROMOTION (all 20 promotable characters including Amelia Recruit branches via real CanUnitUsePromotionItem and gPromoJidLut), plus live ARM7TDMI libmGBA target-ROM verification.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host gcc, and headless libmGBA; no persistent SRAM required.",
+      "actions": "Run python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all, build primary (32 MiB) and reference (16 MiB) release ROMs, run python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-m9-emulator, and run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m9_economy_difficulty -v.",
+      "expected_result": "Static audit validates all 22 chapters, deploy slot growth up to 12, difficulty deltas (-2 / 0 / +2..+3), 7 shops (52 items), all 7 promotion item types, all 26 playable join paths, and 9 choice tradeoff families; native C suite passes all 6 M9 tests (8 anchors with min hit >= 75% and positive damage, 66 monotone difficulty runs, 11 finite reinforcement spawners, 22 story chapters and linear transitions, neutral CH-18 40,800G / CH-FINAL 42,300G / mandatory-only 39,800G, 7 shops, 20 promotable allies + 46 negative controls); live ARM7TDMI libmGBA verifies Easy < Normal < Hard scaling on CH-00 and CH-13, live CH-02/CH-09/CH-15 shop gating, live CH-07 clear +2,000G -> CH-08 MNC2 transition, and live ProcScr_PromoMain activation for Lv10 Amelia.",
+      "negative_control": "CH-02 Armory before open turn, CH-09 Vendor before Visit, and CH-15 Vendor on MED=REFUSE return MENU_NOTSHOWN; CanUnitUsePromotionItem rejects Lv9 unpromoted units, already-promoted allies, Tethys Dancer Lv20, and mismatched crests (verified natively and live on ARM7TDMI); missing ROM/ELF fails closed; default and reference profiles exclude Grado gameplay/economy providers.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado using existing FE8 chapterdata, bmmenu, worldmap_path, bmitem, and bmitemuse mechanics without redesigning base FE8 formulas or adding new core compile flags.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout or migration changes.",
+      "cleanup": "Host and emulator verification run in build-local temporary directories and leave the repository clean.",
+      "limitations": "Deterministic balance, economy, scaling, shop, promotion, and live ROM checks are automated; subjective human playtest-feel judgment (pacing, tension, perceived fairness) is explicitly distinct and not claimed by automation. Live check_m9_emulator requires the built primary release ROM and ELF under build/projects/restoration-of-grado/primary/release/aapcs/.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-m9-emulator",
+          "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m9_economy_difficulty -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m9_economy_difficulty.py"
         }
       ]
     }

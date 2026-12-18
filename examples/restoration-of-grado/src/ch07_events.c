@@ -283,6 +283,7 @@ void GradoCh07_SpawnReinforceWave(int turnNumber)
 void GradoCh07_RecordClear(void)
 {
     u16 kept = 0;
+    u16 cleared = 0;
 
     if (!CheckFlag(EVFLAG_TMP(19)))
         GradoCh07_WithdrawBaldric();
@@ -294,7 +295,12 @@ void GradoCh07_RecordClear(void)
         GradoState_WriteSymbol(GRADO_FLAG_CH07_GUARD_KEPT, GRADO_CHAPTER_CH07, kept);
     }
 
-    GradoState_WriteSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, 1);
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, &cleared)
+        != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 2000;
+        GradoState_WriteSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, 1);
+    }
     /* Advance active world-map story node from NODE_RENVALL_07 to NODE_RENVALL_08 (GRADO_CHAPTER_CH08). */
     gGMData.nodes[NODE_RENVALL_07].state = GM_NODE_STATE_VALID;
     gGMData.nodes[NODE_RENVALL_08].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
