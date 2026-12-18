@@ -21,6 +21,7 @@
 #include "constants/items.h"
 #include "constants/msg.h"
 #include "constants/songs.h"
+#include "constants/terrains.h"
 #include "constants/worldmap.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
@@ -599,6 +600,14 @@ static int Grado_IsTileOccupied(int x, int y)
 {
     int i;
 
+    /* Reserve the active visiting/acting unit's tile even while US_HIDDEN
+     * (e.g., during ActionVisitAndSeize while the movement sprite hides the
+     * visitor) so recruits never overlap the active unit on its village tile. */
+    if (UNIT_IS_VALID(gActiveUnit)
+        && (gActiveUnit->state & (US_DEAD | US_NOT_DEPLOYED | US_RESCUED | US_BIT16)) == 0
+        && gActiveUnit->xPos == x && gActiveUnit->yPos == y)
+        return TRUE;
+
     for (i = 1; i < FACTION_PURPLE; i++)
     {
         struct Unit * unit = GetUnit(i);
@@ -612,27 +621,63 @@ static int Grado_IsTileOccupied(int x, int y)
     return FALSE;
 }
 
-static int Grado_IsTileWalkableForSpawn(int x, int y)
+static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
 {
     u8 tid;
+    const struct ClassData * cls;
+    const s8 * movCost = NULL;
 
     if (x < 0 || y < 0 || x >= gBmMapSize.x || y >= gBmMapSize.y)
         return FALSE;
     if (gBmMapTerrain == NULL || gBmMapTerrain[y] == NULL)
         return TRUE;
     tid = gBmMapTerrain[y][x];
+    if (tid >= TERRAIN_COUNT)
+        return FALSE;
+
+    if (classId != 0)
+    {
+        cls = GetClassData(classId);
+        if (cls != NULL)
+        {
+            int weatherIdx = 0;
+            if (gPlaySt.chapterWeatherId == WEATHER_RAIN)
+                weatherIdx = 1;
+            else if (gPlaySt.chapterWeatherId == WEATHER_SNOW
+                || gPlaySt.chapterWeatherId == WEATHER_SNOWSTORM)
+                weatherIdx = 2;
+            movCost = cls->pMovCostTable[weatherIdx];
+            if (movCost == NULL)
+                movCost = cls->pMovCostTable[0];
+        }
+    }
+
+    if (movCost != NULL)
+        return movCost[tid] > 0;
+
     switch (tid)
     {
-        case 0x00: /* TERRAIN_NONE */
-        case 0x19: /* TERRAIN_FENCE_REGULAR */
-        case 0x1A: /* TERRAIN_WALL_REGULAR */
-        case 0x1B: /* TERRAIN_WALL_DAMAGED */
-        case 0x1E: /* TERRAIN_DOOR */
-        case 0x22: /* TERRAIN_ROOF */
-        case 0x26: /* TERRAIN_CLIFF */
-        case 0x32: /* TERRAIN_FENCE_32 */
-        case 0x3F: /* TERRAIN_BRACE */
-        case 0x40: /* TERRAIN_MAST */
+        case TERRAIN_NONE:
+        case TERRAIN_VILLAGE_CLOSED:
+        case TERRAIN_THICKET:
+        case TERRAIN_RIVER:
+        case TERRAIN_PEAK:
+        case TERRAIN_SEA:
+        case TERRAIN_LAKE:
+        case TERRAIN_FENCE_REGULAR:
+        case TERRAIN_WALL_REGULAR:
+        case TERRAIN_WALL_DAMAGED:
+        case TERRAIN_DOOR:
+        case TERRAIN_ROOF:
+        case TERRAIN_CLIFF:
+        case TERRAIN_VALLEY:
+        case TERRAIN_FENCE_32:
+        case TERRAIN_SNAG:
+        case TERRAIN_SKY:
+        case TERRAIN_DEEPS:
+        case TERRAIN_WATER:
+        case TERRAIN_BRACE:
+        case TERRAIN_MAST:
             return FALSE;
         default:
             return TRUE;
@@ -641,7 +686,8 @@ static int Grado_IsTileWalkableForSpawn(int x, int y)
 
 /* Occupancy-aware reinforcement loader (4929602076): places each unit on its
  * target tile if free, otherwise searches nearest walkable unoccupied tile
- * within Manhattan radius 1..4 so reinforcements never overwrite occupying units. */
+ * within Manhattan radius 1..4 using the spawning class's movement-cost table
+ * so reinforcements never overwrite occupying units or land on impassable tiles. */
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
 {
     const struct UnitDefinition * d;
@@ -655,8 +701,16 @@ void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
         int tx = d->xPosition;
         int ty = d->yPosition;
         int found = FALSE;
+        u8 classId = d->classIndex;
 
-        if (!Grado_IsTileOccupied(tx, ty) && Grado_IsTileWalkableForSpawn(tx, ty))
+        if (classId == 0)
+        {
+            const struct CharacterData * cdata = GetCharacterData(d->charIndex);
+            if (cdata != NULL)
+                classId = cdata->defaultClass;
+        }
+
+        if (!Grado_IsTileOccupied(tx, ty) && Grado_IsTileWalkableForSpawn(tx, ty, classId))
         {
             found = TRUE;
         }
@@ -674,7 +728,7 @@ void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
                     {
                         int nx = tx + dx;
                         int ny = ty + s * rem;
-                        if (Grado_IsTileWalkableForSpawn(nx, ny) && !Grado_IsTileOccupied(nx, ny))
+                        if (Grado_IsTileWalkableForSpawn(nx, ny, classId) && !Grado_IsTileOccupied(nx, ny))
                         {
                             tx = nx;
                             ty = ny;
@@ -736,13 +790,10 @@ void GradoCh00_RecordClear(void)
 {
     GradoState_WriteSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, 1);
     GradoCh00_RecordOmenFlag();
-    /* Mark NODE_IDE (CHAPTER_L_2) as the active uncleared story node so
-     * MNC2(CHAPTER_L_2) enters EventScr_GradoCh02_Opening as BATTLEMAP_KIND_STORY
-     * rather than misclassifying Chapter 2 as a skirmish. */
+    /* Advance active world-map story node from CH-00 to CH-01 (NODE_CASTLE_FRELIA). */
     gGMData.nodes[NODE_BORDER_MULAN].state = GM_NODE_STATE_VALID;
-    gGMData.nodes[NODE_CASTLE_FRELIA].state = GM_NODE_STATE_VALID;
-    gGMData.nodes[NODE_IDE].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
-    gGMData.units[0].location = NODE_IDE;
+    gGMData.nodes[NODE_CASTLE_FRELIA].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_CASTLE_FRELIA;
 }
 
 static void GradoCh00_SlotCDuesselActive(void)
@@ -903,7 +954,7 @@ LABEL(0x5)
     TEXTSHOW(GRADO_MSG_SCN_WM_CH00_PART4)
     TEXTEND
     REMA
-    MNC2(CHAPTER_L_2)
+    MNC2(CHAPTER_L_1)
     ENDA
 };
 

@@ -595,10 +595,15 @@ void GradoCh02_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh02InitialPlayerUnits);
 
-    /* Always instantiate Reva at CH-02 opening (including on CH-00 -> CH-02 carryover
-     * where Amelia already exists), without reinitializing returning CH-00 units. */
-    if (GetUnitFromCharId(GRADO_CHAR_REVA) == NULL)
-        LoadUnits(sGradoCh02RevaJoin);
+    /* In standalone CH-02 (before CH-01 clear), instantiate Reva for M1 compatibility;
+     * when carrying over from CH-01, respect CH-01's unique Village 2 recruitment! */
+    {
+        u16 ch01Cleared = 0;
+        if (GetUnitFromCharId(GRADO_CHAR_REVA) == NULL
+            && (GradoState_ReadSymbol(GRADO_FLAG_CH01_CLEAR, CHAPTER_L_2, &ch01Cleared)
+                != GRADO_STATE_VALUE_VALID || ch01Cleared == 0))
+            LoadUnits(sGradoCh02RevaJoin);
+    }
 
     GradoCh02_EnforcePreRetreat();
 

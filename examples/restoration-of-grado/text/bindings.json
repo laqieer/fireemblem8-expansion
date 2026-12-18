@@ -90,9 +90,9 @@
       "slot": "OpenFarRight"
     },
     "CHAR-REVA": {
-      "fid_token": "FID_Vanessa",
-      "portrait_id": 8,
-      "portrait_status": "provisional-standin",
+      "fid_token": "FID_GradoReva",
+      "portrait_id": 9,
+      "portrait_status": "authored-original",
       "slot": "OpenLeft"
     },
     "NPC-CH02-INGRID": {
@@ -154,6 +154,54 @@
       "portrait_id": null,
       "portrait_status": "system-notice",
       "slot": null
+    },
+    "CHAR-CORMAG": {
+      "fid_token": "FID_Cormag",
+      "portrait_id": 19,
+      "portrait_status": "shipped-alias",
+      "slot": "OpenFarLeft"
+    },
+    "CHAR-REIN": {
+      "fid_token": "FID_GradoRein",
+      "portrait_id": 15,
+      "portrait_status": "authored-original",
+      "slot": "OpenRight"
+    },
+    "CHAR-BALDRIC": {
+      "fid_token": "FID_GradoBaldric",
+      "portrait_id": 56,
+      "portrait_status": "authored-original",
+      "slot": "OpenFarRight"
+    },
+    "BOSS-CH01-GARR": {
+      "fid_token": "FID_GradoGarr",
+      "portrait_id": 50,
+      "portrait_status": "authored-original",
+      "slot": "OpenMidRight"
+    },
+    "NPC-CH03-KAHN": {
+      "fid_token": "FID_GradoKahn",
+      "portrait_id": 52,
+      "portrait_status": "authored-original",
+      "slot": "OpenMidRight"
+    },
+    "BOSS-CH04-HAGEN": {
+      "fid_token": "FID_GradoHagen",
+      "portrait_id": 51,
+      "portrait_status": "authored-original",
+      "slot": "OpenMidRight"
+    },
+    "NPC-CH01-RESIDUE": {
+      "fid_token": "FID_Soldier1",
+      "portrait_id": 106,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenRight"
+    },
+    "NPC-CH04-CIVILIAN": {
+      "fid_token": "FID_VillagerWoman",
+      "portrait_id": 96,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidRight"
     }
   },
   "short_ui_resources": [
@@ -352,9 +400,156 @@
       "surface": "character_desc_192",
       "graphic_carrier": false,
       "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-REIN",
+      "owner": "CHAR-REIN",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH01-GARR",
+      "owner": "BOSS-CH01-GARR",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH04-HAGEN",
+      "owner": "BOSS-CH04-HAGEN",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH03-KAHN",
+      "owner": "NPC-CH03-KAHN",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-BALDRIC",
+      "owner": "CHAR-BALDRIC",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH04-CIV",
+      "owner": "NPC-CH04-CIVILIAN",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Status-screen character help-box description bound via CharacterData.descTextId."
+    },
+    {
+      "segment_id": "UI-TITLE-CH-01",
+      "owner": "CH-01",
+      "surface": "chapter_title_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-01 short UI resource."
+    },
+    {
+      "segment_id": "UI-TITLE-CH-03",
+      "owner": "CH-03",
+      "surface": "chapter_title_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-03 short UI resource."
+    },
+    {
+      "segment_id": "UI-TITLE-CH-04",
+      "owner": "CH-04",
+      "surface": "chapter_title_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-CORMAG",
+      "owner": "CHAR-CORMAG",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-03 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-REIN",
+      "owner": "CHAR-REIN",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-BALDRIC",
+      "owner": "CHAR-BALDRIC",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-03 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-BOSS-CH01-GARR",
+      "owner": "BOSS-CH01-GARR",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-01 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH03-KAHN",
+      "owner": "NPC-CH03-KAHN",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-03 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-BOSS-CH04-HAGEN",
+      "owner": "BOSS-CH04-HAGEN",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH04-CIVILIAN",
+      "owner": "NPC-CH04-CIVILIAN",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
+    },
+    {
+      "segment_id": "UI-OBJ-CH-01",
+      "owner": "CH-01",
+      "surface": "chapter_objective_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-01 short UI resource."
+    },
+    {
+      "segment_id": "UI-OBJ-CH-03",
+      "owner": "CH-03",
+      "surface": "chapter_objective_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-03 short UI resource."
+    },
+    {
+      "segment_id": "UI-OBJ-CH-04",
+      "owner": "CH-04",
+      "surface": "chapter_objective_text",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH01-TALK-REVA",
+      "owner": "UI-NOTICE-SCN-CH01-TALK-REVA",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "M2 CH-01 short UI resource."
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH04-TALK-REIN",
+      "owner": "UI-NOTICE-SCN-CH04-TALK-REIN",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "M2 CH-04 short UI resource."
     }
   ],
-  "target_count": 132,
+  "target_count": 215,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -2713,6 +2908,1349 @@
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
       "lqa_status": "draft-unreviewed",
       "short_ui_surface": null
+    },
+    {
+      "segment_id": "UI-TITLE-CH-01",
+      "kind": "ui_title",
+      "chapter": "CH-01",
+      "msg_id": "0x0084",
+      "macro": "GRADO_MSG_UI_TITLE_CH_01",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH01.md#A",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_title_text"
+    },
+    {
+      "segment_id": "UI-TITLE-CH-03",
+      "kind": "ui_title",
+      "chapter": "CH-03",
+      "msg_id": "0x0085",
+      "macro": "GRADO_MSG_UI_TITLE_CH_03",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03.md#A",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_title_text"
+    },
+    {
+      "segment_id": "UI-TITLE-CH-04",
+      "kind": "ui_title",
+      "chapter": "CH-04",
+      "msg_id": "0x0086",
+      "macro": "GRADO_MSG_UI_TITLE_CH_04",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04.md#A",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_title_text"
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-CORMAG",
+      "kind": "ui_name",
+      "chapter": "CH-03",
+      "msg_id": "0x0087",
+      "macro": "GRADO_MSG_UI_NAME_CHAR_CORMAG",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-REIN",
+      "kind": "ui_name",
+      "chapter": "CH-04",
+      "msg_id": "0x0088",
+      "macro": "GRADO_MSG_UI_NAME_CHAR_REIN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-CHAR-BALDRIC",
+      "kind": "ui_name",
+      "chapter": "CH-03",
+      "msg_id": "0x0089",
+      "macro": "GRADO_MSG_UI_NAME_CHAR_BALDRIC",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-BOSS-CH01-GARR",
+      "kind": "ui_name",
+      "chapter": "CH-01",
+      "msg_id": "0x008A",
+      "macro": "GRADO_MSG_UI_NAME_BOSS_CH01_GARR",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH01.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH03-KAHN",
+      "kind": "ui_name",
+      "chapter": "CH-03",
+      "msg_id": "0x008B",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH03_KAHN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-BOSS-CH04-HAGEN",
+      "kind": "ui_name",
+      "chapter": "CH-04",
+      "msg_id": "0x008C",
+      "macro": "GRADO_MSG_UI_NAME_BOSS_CH04_HAGEN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH04-CIVILIAN",
+      "kind": "ui_name",
+      "chapter": "CH-04",
+      "msg_id": "0x008D",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH04_CIVILIAN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04.md#D",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-OBJ-CH-01",
+      "kind": "ui_objective",
+      "chapter": "CH-01",
+      "msg_id": "0x008E",
+      "macro": "GRADO_MSG_UI_OBJ_CH_01",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH01.md#E",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_objective_text"
+    },
+    {
+      "segment_id": "UI-OBJ-CH-03",
+      "kind": "ui_objective",
+      "chapter": "CH-03",
+      "msg_id": "0x008F",
+      "macro": "GRADO_MSG_UI_OBJ_CH_03",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03.md#E",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_objective_text"
+    },
+    {
+      "segment_id": "UI-OBJ-CH-04",
+      "kind": "ui_objective",
+      "chapter": "CH-04",
+      "msg_id": "0x0090",
+      "macro": "GRADO_MSG_UI_OBJ_CH_04",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04.md#E",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "chapter_objective_text"
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH01-TALK-REVA",
+      "kind": "ui_notice",
+      "chapter": "CH-01",
+      "msg_id": "0x0091",
+      "macro": "GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-TALK-REVA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH04-TALK-REIN",
+      "kind": "ui_notice",
+      "chapter": "CH-04",
+      "msg_id": "0x0092",
+      "macro": "GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN",
+      "renderer": "system_default_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-TALK-REIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH01-OPEN-01.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x0093",
+      "macro": "GRADO_MSG_SCN_CH01_OPEN_01_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-OPEN-01.TALK",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x0094",
+      "macro": "GRADO_MSG_SCN_CH01_OPEN_01_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "NPC-CITIZEN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-OPEN-01.DUESSEL_ACTIVE",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x0095",
+      "macro": "GRADO_MSG_SCN_CH01_OPEN_01_DUESSEL_ACTIVE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-OPEN-01.NATASHA_ACTIVE",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x0096",
+      "macro": "GRADO_MSG_SCN_CH01_OPEN_01_NATASHA_ACTIVE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-VISIT-V1",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x0097",
+      "macro": "GRADO_MSG_SCN_CH01_VISIT_V1",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CITIZEN",
+        "NPC-VISITOR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-VISIT-V1",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-TALK-REVA",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x0098",
+      "macro": "GRADO_MSG_SCN_CH01_TALK_REVA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REVA",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-TALK-REVA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-VISIT-V2-OTHER",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x0099",
+      "macro": "GRADO_MSG_SCN_CH01_VISIT_V2_OTHER",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CITIZEN",
+        "NPC-VISITOR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-TALK-REVA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-OMEN-WISPER",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x009A",
+      "macro": "GRADO_MSG_SCN_CH01_OMEN_WISPER",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH01-RESIDUE",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-OMEN-WISPER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-REINFORCE-WARN",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x009B",
+      "macro": "GRADO_MSG_SCN_CH01_REINFORCE_WARN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-REINFORCE-WARN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-BOSS-AGGRO",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x009C",
+      "macro": "GRADO_MSG_SCN_CH01_BOSS_AGGRO",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH01-GARR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-BOSS-AGGRO",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-BATTLE-GARR.AMELIA",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x009D",
+      "macro": "GRADO_MSG_SCN_CH01_BATTLE_GARR_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH01-GARR",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-BATTLE-GARR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-BATTLE-GARR.OTHER",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x009E",
+      "macro": "GRADO_MSG_SCN_CH01_BATTLE_GARR_OTHER",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH01-GARR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-BATTLE-GARR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-BATTLE-GARR.DEFEAT",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x009F",
+      "macro": "GRADO_MSG_SCN_CH01_BATTLE_GARR_DEFEAT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH01-GARR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-BATTLE-GARR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-RETREAT-DUESSEL",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x00A0",
+      "macro": "GRADO_MSG_SCN_CH01_RETREAT_DUESSEL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-RETREAT-DUESSEL",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-RETREAT-NATASHA",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x00A1",
+      "macro": "GRADO_MSG_SCN_CH01_RETREAT_NATASHA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-RETREAT-NATASHA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-DEATH-REVA",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x00A2",
+      "macro": "GRADO_MSG_SCN_CH01_DEATH_REVA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-DEATH-REVA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-GAMEOVER-AMELIA",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x00A3",
+      "macro": "GRADO_MSG_SCN_CH01_GAMEOVER_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-GAMEOVER-AMELIA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-END-01.PART1",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x00A4",
+      "macro": "GRADO_MSG_SCN_CH01_END_01_PART1",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CITIZEN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-END-01.DUESSEL_ACTIVE",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x00A5",
+      "macro": "GRADO_MSG_SCN_CH01_END_01_DUESSEL_ACTIVE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-END-01.DUESSEL_RETIRED",
+      "kind": "branch",
+      "chapter": "CH-01",
+      "msg_id": "0x00A6",
+      "macro": "GRADO_MSG_SCN_CH01_END_01_DUESSEL_RETIRED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH01_SCRIPT.md#SCN-CH01-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-OPEN-01.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00A7",
+      "macro": "GRADO_MSG_SCN_CH03_OPEN_01_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-OPEN-01.TALK",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00A8",
+      "macro": "GRADO_MSG_SCN_CH03_OPEN_01_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-OPEN-01.LOCAL",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00A9",
+      "macro": "GRADO_MSG_SCN_CH03_OPEN_01_LOCAL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-REINFORCE-WARN",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00AA",
+      "macro": "GRADO_MSG_SCN_CH03_REINFORCE_WARN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-BALDRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-REINFORCE-WARN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-OMEN-BANNER",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00AB",
+      "macro": "GRADO_MSG_SCN_CH03_OMEN_BANNER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-OMEN-BANNER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-TALK-KAHN",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00AC",
+      "macro": "GRADO_MSG_SCN_CH03_TALK_KAHN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH03-KAHN",
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-TALK-KAHN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-FACTION-SWITCH.ALIVE",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00AD",
+      "macro": "GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-FACTION-SWITCH",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-FACTION-SWITCH.KAHN_FALLEN",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00AE",
+      "macro": "GRADO_MSG_SCN_CH03_FACTION_SWITCH_KAHN_FALLEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-FACTION-SWITCH",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-BATTLE-BALDRIC.CORMAG",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00AF",
+      "macro": "GRADO_MSG_SCN_CH03_BATTLE_BALDRIC_CORMAG",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-BALDRIC",
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-BATTLE-BALDRIC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-BATTLE-BALDRIC.OTHER",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00B0",
+      "macro": "GRADO_MSG_SCN_CH03_BATTLE_BALDRIC_OTHER",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-BALDRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-BATTLE-BALDRIC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-BALDRIC-WITHDRAW",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B1",
+      "macro": "GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-BALDRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-BALDRIC-WITHDRAW",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-RETREAT-CORMAG",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B2",
+      "macro": "GRADO_MSG_SCN_CH03_RETREAT_CORMAG",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-RETREAT-CORMAG",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-RETREAT-DUESSEL",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B3",
+      "macro": "GRADO_MSG_SCN_CH03_RETREAT_DUESSEL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-RETREAT-DUESSEL",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-RETREAT-KNOLL",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B4",
+      "macro": "GRADO_MSG_SCN_CH03_RETREAT_KNOLL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-RETREAT-KNOLL",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-RETREAT-NATASHA",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B5",
+      "macro": "GRADO_MSG_SCN_CH03_RETREAT_NATASHA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-RETREAT-NATASHA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-GAMEOVER-AMELIA",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B6",
+      "macro": "GRADO_MSG_SCN_CH03_GAMEOVER_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-GAMEOVER-AMELIA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-END-01.HIGH",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00B7",
+      "macro": "GRADO_MSG_SCN_CH03_END_01_HIGH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-END-01.LOW",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x00B8",
+      "macro": "GRADO_MSG_SCN_CH03_END_01_LOW",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH03-END-01.CLOSE",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x00B9",
+      "macro": "GRADO_MSG_SCN_CH03_END_01_CLOSE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-OPEN-01.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BA",
+      "macro": "GRADO_MSG_SCN_CH04_OPEN_01_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-OPEN-01.TALK",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BB",
+      "macro": "GRADO_MSG_SCN_CH04_OPEN_01_TALK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH04-CIVILIAN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-OPEN-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-TALK-REIN",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BC",
+      "macro": "GRADO_MSG_SCN_CH04_TALK_REIN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REIN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-TALK-REIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-VISIT-VILLAGE",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BD",
+      "macro": "GRADO_MSG_SCN_CH04_VISIT_VILLAGE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH04-CIVILIAN",
+        "NPC-VISITOR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-VISIT-VILLAGE",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-VISIT-HOUSE",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BE",
+      "macro": "GRADO_MSG_SCN_CH04_VISIT_HOUSE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CITIZEN",
+        "NPC-VISITOR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-VISIT-HOUSE",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-CHEST",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00BF",
+      "macro": "GRADO_MSG_SCN_CH04_CHEST",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-CHEST",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-OMEN-CELLAR",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C0",
+      "macro": "GRADO_MSG_SCN_CH04_OMEN_CELLAR",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-OMEN-CELLAR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-REINFORCE-WARN",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C1",
+      "macro": "GRADO_MSG_SCN_CH04_REINFORCE_WARN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-REINFORCE-WARN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-EVAC.SAFE",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C2",
+      "macro": "GRADO_MSG_SCN_CH04_EVAC_SAFE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-EVAC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-BOSS-AGGRO",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C3",
+      "macro": "GRADO_MSG_SCN_CH04_BOSS_AGGRO",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH04-HAGEN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-BOSS-AGGRO",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-BATTLE-HAGEN.AMELIA",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x00C4",
+      "macro": "GRADO_MSG_SCN_CH04_BATTLE_HAGEN_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH04-HAGEN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-BATTLE-HAGEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-BATTLE-HAGEN.OTHER",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x00C5",
+      "macro": "GRADO_MSG_SCN_CH04_BATTLE_HAGEN_OTHER",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH04-HAGEN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-BATTLE-HAGEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-BATTLE-HAGEN.DEFEAT",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C6",
+      "macro": "GRADO_MSG_SCN_CH04_BATTLE_HAGEN_DEFEAT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "BOSS-CH04-HAGEN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-BATTLE-HAGEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-RETREAT-DUESSEL",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C7",
+      "macro": "GRADO_MSG_SCN_CH04_RETREAT_DUESSEL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-RETREAT-DUESSEL",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-RETREAT-KNOLL",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C8",
+      "macro": "GRADO_MSG_SCN_CH04_RETREAT_KNOLL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-RETREAT-KNOLL",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-RETREAT-CORMAG",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00C9",
+      "macro": "GRADO_MSG_SCN_CH04_RETREAT_CORMAG",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-RETREAT-CORMAG",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-RETREAT-NATASHA",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00CA",
+      "macro": "GRADO_MSG_SCN_CH04_RETREAT_NATASHA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-RETREAT-NATASHA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-DEATH-REIN",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00CB",
+      "macro": "GRADO_MSG_SCN_CH04_DEATH_REIN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-GAMEOVER-AMELIA",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00CC",
+      "macro": "GRADO_MSG_SCN_CH04_GAMEOVER_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-GAMEOVER-AMELIA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.HIGH",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x00CD",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_HIGH",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.MID",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x00CE",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_MID",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.ZERO",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x00CF",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_ZERO",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-CH04-END-01",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.CLOSE",
+      "kind": "scene",
+      "chapter": "CH-04",
+      "msg_id": "0x00D0",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_CLOSE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH04_SCRIPT.md#SCN-WM-CH04",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-REIN",
+      "kind": "ui_desc",
+      "chapter": "CH-04",
+      "msg_id": "0x00D1",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_REIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04_SERAFEW_EVACUATION.md#CHAR-REIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH01-GARR",
+      "kind": "ui_desc",
+      "chapter": "CH-01",
+      "msg_id": "0x00D2",
+      "macro": "GRADO_MSG_UI_DESC_BOSS_CH01_GARR",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH01_VALLEY_DEFENSE.md#BOSS-CH01-GARR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-BOSS-CH04-HAGEN",
+      "kind": "ui_desc",
+      "chapter": "CH-04",
+      "msg_id": "0x00D3",
+      "macro": "GRADO_MSG_UI_DESC_BOSS_CH04_HAGEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04_SERAFEW_EVACUATION.md#BOSS-CH04-HAGEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH03-KAHN",
+      "kind": "ui_desc",
+      "chapter": "CH-03",
+      "msg_id": "0x00D4",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH03_KAHN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03_WYVERN_CORPS.md#NPC-CH03-KAHN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CHAR-BALDRIC",
+      "kind": "ui_desc",
+      "chapter": "CH-03",
+      "msg_id": "0x00D5",
+      "macro": "GRADO_MSG_UI_DESC_CHAR_BALDRIC",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH03_WYVERN_CORPS.md#CHAR-BALDRIC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH04-CIV",
+      "kind": "ui_desc",
+      "chapter": "CH-04",
+      "msg_id": "0x00D6",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH04_CIV",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH04_SERAFEW_EVACUATION.md#NPC-CH04-CIV",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

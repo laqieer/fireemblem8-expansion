@@ -798,6 +798,11 @@ void EventEngine_CreateBattle(const u16 * events)
     sLastBattleEvent = events;
 }
 
+int BattleEventEngineExists(void)
+{
+    return 0;
+}
+
 int GetUnitItemSlot(struct Unit * unit, int itemIndex)
 {
     (void)unit;
@@ -1474,6 +1479,9 @@ void CopyToPaletteBuffer(const void * src, int b, int size)
     }
 }
 void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
+void CpuSet(const void * src, void * dst, u32 mode) { (void)src; (void)dst; (void)mode; }
+int MakeNewItem(int item) { return item & 0xFF; }
+bool UnitAddItem(struct Unit * unit, int item) { (void)unit; (void)item; return TRUE; }
 void CallARM_FillTileRect(u16 * tilemap, const void * tsa, int tileref)
 {
     (void)tilemap; (void)tsa; (void)tileref;
@@ -1741,7 +1749,7 @@ static void RunTestRound5Regressions(void)
         EXPECT(gActiveFont == &sTestSavedFont);
 
         /* Non-Grado chapter title ID falls back to native stock path. */
-        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 1) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 5) == FALSE);
 
         /* Tile 0 (col 0 top) and Tile 32 (col 0 bottom) must remain strictly blank for BG_Fill. */
         for (i = 0; i < 8; i++)

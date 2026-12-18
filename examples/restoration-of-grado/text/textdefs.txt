@@ -184,8 +184,14 @@
 [FID_RaustenSoldier] = 0x6F, 0x01
 [FID_PurpleSoldier] = 0x70, 0x01
 [FID_AnotherSoldier] = 0x71, 0x01
-# Restoration of Grado authored-original portrait aliases (#325 / #328)
+# Restoration of Grado authored-original portrait aliases (#325 / #328 / #330)
 [FID_GradoIngrid] = 0x6C, 0x01
 [FID_GradoOdo] = 0x6E, 0x01
 [FID_GradoPerrin] = 0x70, 0x01
 [FID_GradoRoderich] = 0x71, 0x01
+[FID_GradoReva] = 0x09, 0x01
+[FID_GradoRein] = 0x0F, 0x01
+[FID_GradoGarr] = 0x32, 0x01
+[FID_GradoHagen] = 0x33, 0x01
+[FID_GradoKahn] = 0x34, 0x01
+[FID_GradoBaldric] = 0x38, 0x01

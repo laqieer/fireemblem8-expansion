@@ -64,7 +64,8 @@
       "codeql-alert-remediation",
       "debugtools-visual-status-diagnostics",
       "grado-cjk-fonts",
-      "grado-m1-vertical-slice"
+      "grado-m1-vertical-slice",
+      "grado-m2-early-campaign"
     ],
     "deferred_issues": []
   },
@@ -144,6 +145,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M1-001"
+      ]
+    },
+    {
+      "id": "grado-m2-early-campaign",
+      "title": "Restoration of Grado M2 early campaign (CH-01 / CH-03 / CH-04, 4-axis retirement, and soft-lock safety)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/330"
+      ],
+      "reference": "examples/restoration-of-grado/m2/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M2-001"
       ]
     },
     {
@@ -6279,6 +6292,40 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m1_vertical_slice -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m1_vertical_slice.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M2-001",
+      "title": "Verify Restoration of Grado M2 early campaign (CH-01, CH-03, CH-04), 4-axis retirement, and soft-lock safety across en, ja, and zh-Hans",
+      "feature_id": "grado-m2-early-campaign",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/330",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m2/README.md",
+      "anchor": "tc-grado-m2-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Backup profiles en-backup, ja-backup, zh-Hans-backup; negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Prove Restoration of Grado M2 extends the playable early campaign through CH-01, CH-03, and CH-04 with 3 validated maps, 6 authored original GBA portrait packages, project-authored trilingual character descriptions, complete 4-axis core retirement (Duessel, Natasha, Knoll, Cormag) persisted across real SRAM save/load, zero soft-locks across CH-00..CH-05, 32 MiB trilingual ROM compilation/admission, and live zero-SRAM-patch ARM7TDMI libmGBA CH-00 -> CH-01 progression.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA from ./scripts/quickstart.sh; start from blank 0xFF-filled 32 KiB SRAM.",
+      "actions": "Run python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m2_early_campaign -v, build the M2 primary 32 MiB release ROM, and run python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-m2-emulator against the built ROM and ELF.",
+      "expected_result": "CH01 (17x12), CH03 (17x13), and CH04 (18x13) maps validate with walkable spawns/villages/banner/escape tiles and zero tracked .bin files; all 6 new portrait packages pass 4-bit indexed PNG/tRNS/PLTE==.pal/manifest checks; all 9 remapped M2 character slots use project-authored descTextId >= 3414; the strict-linked native C suite passes TEST-CH01-MAIN, TEST-CH03-MAIN, TEST-CH04-MAIN, TEST-RETREAT-ALL, and TEST-SOFTLOCK; the primary 32 MiB ROM admits all 3,627 trilingual targets (0 fallback, 0 unresolved); and live headless libmGBA organically clears CH-00 into CHAPTER_L_1 with localized Grado CH-01 title VRAM pixels and 17x12 live map.",
+      "negative_control": "Stripping the tRNS chunk from a portrait PNG fails check_portraits(); off-escape-tile CH-04 civilians do not evacuate; unauthored titleId 5 returns FALSE; default FE8_PROJECT=default builds exclude all Grado M2 sources.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; builds on #329/#328/#316/#325/#326/#327/#374/#375 with zero impact on default or archival builds.",
+      "save_compatibility": "Persists all CH-01, CH-03, CH-04, rescue-count, and 4-axis retirement symbols inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256; no stock save layout or epoch change.",
+      "cleanup": "Host and emulator test suites operate in temporary directories and leave the repository clean.",
+      "limitations": "Live libmGBA proves zero-SRAM-patch CH-00 -> CH-01 organic transition, CH-01 localized title VRAM, and CH-01 17x12 map/spawns; CH-03/CH-04 gameplay rules and SRAM persistence are verified via strict-linked native C execution against real ch03_events.c, ch04_events.c, native_flags.c, and bmsave.c.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m2/verify_m2_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m2_early_campaign -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m2_early_campaign.py"
         }
       ]
     }
