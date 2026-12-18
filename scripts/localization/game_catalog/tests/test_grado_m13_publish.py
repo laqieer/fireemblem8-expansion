@@ -11281,6 +11281,61 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertTrue(res_ok["manual_handoff_verified"])
 
+        # (f) Finding 4981371567: production worktree_cleanup.GitHub adapter (which has no
+        # .graphql method) MUST use `gh api --hostname github.com graphql` so an earlier
+        # unedited review rejection superseded by a later accepted retest clears the hold.
+        prod_api = wc.GitHub(REPO_ROOT)
+        seen_cmds: list[list[str]] = []
+
+        def _fake_execute(cmd, cwd):
+            seen_cmds.append(list(cmd))
+            if "graphql" in cmd:
+                if "reviews(" in " ".join(cmd):
+                    return json.dumps(
+                        {
+                            "data": {
+                                "repository": {
+                                    "pullRequest": {
+                                        "reviews": {
+                                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                            "nodes": [
+                                                {
+                                                    "databaseId": 555000999,
+                                                    "submittedAt": "2026-06-01T00:03:00Z",
+                                                    "updatedAt": "2026-06-01T00:03:00Z",
+                                                    "lastEditedAt": None,
+                                                    "state": "CHANGES_REQUESTED",
+                                                }
+                                            ],
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    )
+                return json.dumps(
+                    {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                )
+            endpoint = cmd[-1]
+            return json.dumps(_attach_fixture_html(earlier_unedited_api.request(endpoint)))
+
+        with patch.object(wc, "execute", side_effect=_fake_execute):
+            obs_prod = self.verifier._observe_manual_criteria(
+                prod_api,
+                repo_name,
+                post["manual_testing_boundary"],
+                linked_open_pr_discoverer=lambda *a, **kw: [],
+                labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+            )
+        self.assertTrue(any("graphql" in c and "reviews(" in " ".join(c) for c in seen_cmds), seen_cmds)
+        res_prod = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_prod}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertTrue(res_prod["manual_handoff_verified"], res_prod["manual_handoff"]["blockers"])
+
     def test_control_42_metadata_only_manifest_rejects_duplicate_and_arbitrary_allowed_files(self) -> None:
         """PR #555 Review 6415103137 (4980965561) & Review 6415486527 (4981230145):
         1. verify_m13_release_manifest MUST require exact GRADO_RELEASE_REQUIRED_FILES membership.

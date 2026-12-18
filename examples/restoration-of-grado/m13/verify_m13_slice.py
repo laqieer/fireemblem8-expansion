@@ -4192,7 +4192,8 @@ def _fetch_pr_review_edit_timestamps(
     Returns {databaseId: iso_timestamp}; omits entries when GraphQL is unavailable so callers
     fail closed whenever edit chronology is needed."""
     graphql_fn = getattr(api, "graphql", None)
-    if not callable(graphql_fn) or "/" not in repo_name:
+    use_cli = not callable(graphql_fn) and type(api) is worktree_cleanup.GitHub
+    if (not callable(graphql_fn) and not use_cli) or "/" not in repo_name:
         return {}
     owner, name = repo_name.split("/", 1)
     query = (
@@ -4211,10 +4212,20 @@ def _fetch_pr_review_edit_timestamps(
     cursor: str | None = None
     for _ in range(50):
         try:
-            payload = graphql_fn(query, {"owner": owner, "name": name, "number": pr_number, "cursor": cursor})
+            if callable(graphql_fn):
+                payload = graphql_fn(query, {"owner": owner, "name": name, "number": pr_number, "cursor": cursor})
+            else:
+                cmd = [
+                    "gh", "api", "--hostname", "github.com", "graphql",
+                    "-f", f"query={query}",
+                    "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
+                ]
+                if cursor is not None:
+                    cmd.extend(["-f", f"cursor={cursor}"])
+                payload = json.loads(worktree_cleanup.execute(cmd, api.root))
         except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError):
             return {}
-        if not isinstance(payload, Mapping):
+        if not isinstance(payload, Mapping) or payload.get("errors"):
             return {}
         pr_node = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest")
         reviews_conn = pr_node.get("reviews") if isinstance(pr_node, Mapping) else None
