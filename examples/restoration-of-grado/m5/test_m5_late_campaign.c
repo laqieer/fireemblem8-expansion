@@ -1654,15 +1654,26 @@ static void RunTestCh16SouthernFissure(void)
     EXPECT(found == 3 && evac[0]->maxHP == 26); /* STATE-RAUSTEN-MED == FULL */
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH16_FISSURE_FOE) == 3); /* DATA == RETAIN spawns extra Gorgon! */
 
-    /* Verify REAL struct MapChange fissure entries for GRADO_CHAPTER_CH16! */
+    /* Verify REAL struct MapChange fissure + chest + CH-13..15 village/chest entries! */
     {
         const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH16);
+        const struct MapChange * mc13 = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH13);
+        const struct MapChange * mc14 = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH14);
+        const struct MapChange * mc15 = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH15);
         EXPECT(mc != NULL);
         EXPECT(mc[0].id == 0 && mc[0].xOrigin == 8 && mc[0].yOrigin == 5 && mc[0].xSize == 2 && mc[0].ySize == 1);
         EXPECT(((const u16 *)mc[0].data)[0] == 0x0050u && ((const u16 *)mc[0].data)[1] == 0x0050u);
         EXPECT(mc[1].id == 1 && mc[1].xOrigin == 8 && mc[1].yOrigin == 7 && mc[1].xSize == 2 && mc[1].ySize == 1);
         EXPECT(((const u16 *)mc[1].data)[0] == 0x0050u && ((const u16 *)mc[1].data)[1] == 0x0050u);
-        EXPECT(mc[2].id == -1);
+        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 16 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1);
+        EXPECT(((const u16 *)mc[2].data)[0] == 0x0004u);
+        EXPECT(mc[3].id == -1);
+        EXPECT(mc13 != NULL && mc13[0].id == 0 && mc13[0].xOrigin == 2 && mc13[0].yOrigin == 1 && mc13[0].ySize == 2);
+        EXPECT(mc13[1].id == 1 && mc13[1].xOrigin == 2 && mc13[1].yOrigin == 2 && mc13[1].ySize == 1 && mc13[2].id == -1);
+        EXPECT(mc14 != NULL && mc14[0].id == 0 && mc14[0].xOrigin == 2 && mc14[0].yOrigin == 9 && mc14[0].ySize == 2);
+        EXPECT(mc14[1].id == 1 && mc14[1].xOrigin == 2 && mc14[1].yOrigin == 10 && mc14[1].ySize == 1);
+        EXPECT(mc14[2].id == 2 && mc14[2].xOrigin == 15 && mc14[2].yOrigin == 2 && ((const u16 *)mc14[2].data)[0] == 0x0004u && mc14[3].id == -1);
+        EXPECT(mc15 != NULL && mc15[0].id == 0 && mc15[0].xOrigin == 14 && mc15[0].yOrigin == 2 && ((const u16 *)mc15[0].data)[0] == 0x0004u && mc15[1].id == -1);
     }
 
     /* Execute REAL Turn 4 Quake & Phantom City Reveal EventScr bytecode! */

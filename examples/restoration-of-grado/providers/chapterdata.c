@@ -105,8 +105,30 @@ static const struct MapChange sGradoCh12MapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-13 village (2,2) pillage 1x2 + visit-closure 1x1 map changes. */
+static const struct MapChange sGradoCh13MapChanges[] = {
+    { .id = 0, .xOrigin = 2, .yOrigin = 1, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
+
+/* CH-14 village (2,10) pillage 1x2 + visit-closure 1x1 and Ocean Seal chest (15,2). */
+static const struct MapChange sGradoCh14MapChanges[] = {
+    { .id = 0, .xOrigin = 2,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 2,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
+
+/* CH-15 Physic chest (14,2) open-chest map change. */
+static const struct MapChange sGradoCh15MapChanges[] = {
+    { .id = 0, .xOrigin = 14, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
+
 /* CH-16 Southern Fissure aftershock map changes (TileConfiguration1 tileIdx 20 << 2 = 0x0050, TERRAIN_CLIFF):
- * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake. */
+ * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake,
+ * plus vault chest (16,10) open-chest tile change. */
 static const u16 sGradoCh16NorthFissureTiles[] = { 0x0050, 0x0050 };
 static const u16 sGradoCh16SouthFissureTiles[] = { 0x0050, 0x0050 };
 
@@ -126,6 +148,14 @@ static const struct MapChange sGradoCh16MapChanges[] = {
         .xSize = 2,
         .ySize = 1,
         .data = sGradoCh16SouthFissureTiles,
+    },
+    {
+        .id = 2,
+        .xOrigin = 16,
+        .yOrigin = 10,
+        .xSize = 1,
+        .ySize = 1,
+        .data = sGradoChestEmpty1x1,
     },
     {
         .id = -1,
@@ -617,6 +647,12 @@ const void * GetChapterMapChangesPointer(unsigned chIndex)
         return sGradoCh10MapChanges;
     if (chIndex == GRADO_CHAPTER_CH12)
         return sGradoCh12MapChanges;
+    if (chIndex == GRADO_CHAPTER_CH13)
+        return sGradoCh13MapChanges;
+    if (chIndex == GRADO_CHAPTER_CH14)
+        return sGradoCh14MapChanges;
+    if (chIndex == GRADO_CHAPTER_CH15)
+        return sGradoCh15MapChanges;
     if (chIndex == GRADO_CHAPTER_CH16)
         return sGradoCh16MapChanges;
     if (chIndex <= GRADO_CHAPTER_CH16)
