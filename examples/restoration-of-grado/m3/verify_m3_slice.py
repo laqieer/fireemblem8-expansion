@@ -89,14 +89,59 @@ def _decode_mar(mar_path: Path, json_path: Path, w: int, h: int) -> list[list[in
 
 
 def _parse_unit_spawns(c_path: Path) -> list[tuple[int, int]]:
-    src = c_path.read_text(encoding="utf-8")
+    """Parse every non-terminator struct UnitDefinition initializer regardless of
+    designator order, failing closed if any entry has missing or unparsed coordinates."""
+    raw_src = c_path.read_text(encoding="utf-8")
+    src = re.sub(r"/\*.*?\*/", " ", raw_src, flags=re.S)
+    src = re.sub(r"//[^\n]*", " ", src)
+
+    arr_re = re.compile(r"struct\s+UnitDefinition\s+(\w+)\s*\[\s*\]\s*=\s*\{")
+    x_re = re.compile(r"\.xPosition\s*=\s*([^,\}\n]+)")
+    y_re = re.compile(r"\.yPosition\s*=\s*([^,\}\n]+)")
+    int_re = re.compile(r"^[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$")
+
     spawns: list[tuple[int, int]] = []
-    for m in re.finditer(
-        r"\.xPosition\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*\.yPosition\s*=\s*(0x[0-9a-fA-F]+|\d+)",
-        src,
-        re.S,
-    ):
-        spawns.append((int(m.group(1), 0), int(m.group(2), 0)))
+    found_array = False
+    for m_arr in arr_re.finditer(src):
+        found_array = True
+        arr_name = m_arr.group(1)
+        idx = m_arr.end()
+        depth = 1
+        entry_start: int | None = None
+        while idx < len(src) and depth > 0:
+            ch = src[idx]
+            if ch == "{":
+                if depth == 1:
+                    entry_start = idx + 1
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 1 and entry_start is not None:
+                    entry = src[entry_start:idx].strip()
+                    entry_start = None
+                    if not entry or entry == "0":
+                        pass
+                    else:
+                        xm = x_re.search(entry)
+                        ym = y_re.search(entry)
+                        if xm is None or ym is None:
+                            raise M3VerificationError(
+                                f"{c_path.name}: unparsed UnitDefinition in {arr_name} "
+                                f"(missing .xPosition or .yPosition): {entry[:100]!r}"
+                            )
+                        xs = xm.group(1).strip()
+                        ys = ym.group(1).strip()
+                        if not int_re.fullmatch(xs) or not int_re.fullmatch(ys):
+                            raise M3VerificationError(
+                                f"{c_path.name}: unparsed UnitDefinition coordinate in {arr_name}: "
+                                f"x={xs!r}, y={ys!r}"
+                            )
+                        spawns.append((int(xs, 0), int(ys, 0)))
+            idx += 1
+        if depth != 0:
+            raise M3VerificationError(f"{c_path.name}: unterminated UnitDefinition array {arr_name}")
+    if not found_array:
+        raise M3VerificationError(f"{c_path.name}: no struct UnitDefinition arrays found")
     return spawns
 
 

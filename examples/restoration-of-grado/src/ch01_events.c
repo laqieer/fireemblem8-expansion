@@ -202,7 +202,7 @@ static const struct UnitDefinition sGradoCh01EnemiesNormal[] = {
         .yPosition = 3,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON },
-        .ai = { AI_A_00, AI_B_0C, 0, 0 },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     /* X4: Deserter Myrmidon Lv4 */
     {
@@ -313,7 +313,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .yPosition = 3,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON },
-        .ai = { AI_A_00, AI_B_0C, 0, 0 },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_CH01_BRIGAND,

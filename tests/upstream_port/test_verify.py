@@ -63,7 +63,7 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
             for step_name, argv in _parse_workflow_gate_commands()
             if step_name != _DOCS_GOVERNANCE_STEP_NAME
         ]
-        gate_commands = [g.command for g in verify_mod.gates(jobs=2)]
+        gate_commands = [g.command for g in verify_mod.gates(jobs=4)]
 
         self.assertEqual(
             len(gate_commands),
@@ -89,7 +89,7 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
             for _, name, fields in steps
             for command in verify_mod._semantic_run_commands(fields)
         ]
-        gates = verify_mod.gates(jobs=2)
+        gates = verify_mod.gates(jobs=4)
         reporter = next(gate for gate in gates if gate.name == "workflow-pilot-reporter-tests")
         reporter_owners = [job for job, _, argv in contract if list(argv) == reporter.command]
         self.assertEqual(reporter_owners, ["workflow-pilot-tests"])
@@ -553,7 +553,7 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
             self.assertNotIn("expansion-modern-linker-check", g.command)
 
     def test_target_gate_equivalence_rejects_representative_gate_drift(self):
-        gates = verify_mod.gates(jobs=2)
+        gates = verify_mod.gates(jobs=4)
         verify_mod._require_target_gate_equivalence(REPO_ROOT)
         for name in ("portrait-generated-mouth-runtime", "codeql-make-sequencing-test"):
             index = next(
@@ -2558,8 +2558,8 @@ class VerifyCliCwdTests(unittest.TestCase):
                 self.assertEqual(
                     run_gates.call_args_list,
                     [
-                        mock.call(expected_root, jobs=2, dry_run=False),
-                        mock.call(expected_root, jobs=2, dry_run=True),
+                        mock.call(expected_root, jobs=4, dry_run=False),
+                        mock.call(expected_root, jobs=4, dry_run=True),
                     ],
                 )
 
