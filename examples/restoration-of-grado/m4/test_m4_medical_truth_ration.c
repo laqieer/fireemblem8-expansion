@@ -1008,7 +1008,20 @@ static void RunTestCh09MedicalNetwork(void)
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_ELNA)) == FACTION_BLUE);
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_ARTUR)) == FACTION_BLUE);
 
-    /* Village (2,3) real location event bytecode (+1000G once) */
+    /* Village (2,3) real location event bytecode (+1000G once) and village map changes */
+    {
+        const struct MapChange * mc = GetChapterMapChangesPointer(GRADO_CHAPTER_CH09);
+        const u16 * ruins;
+        const u16 * closed;
+        EXPECT(mc != NULL);
+        ruins = (const u16 *)mc[0].data;
+        closed = (const u16 *)mc[1].data;
+        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2 && mc[0].yOrigin == 2 && mc[0].xSize == 1 && mc[0].ySize == 2
+            && ruins != NULL && ruins[0] == 0x0000 && ruins[1] == 0x0DAC);
+        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 2 && mc[1].yOrigin == 3 && mc[1].xSize == 1 && mc[1].ySize == 1
+            && closed != NULL && closed[0] == 0x0080);
+        EXPECT(mc[2].id == -1);
+    }
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     EXPECT(amelia != NULL);
     gActiveUnit = amelia;

@@ -85,20 +85,24 @@ static const struct MapChange sGradoCh08MapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* TileConfiguration1 metatile 1 (TERRAIN_CHEST_EMPTY, base tile = 1 << 2 = 0x0004). */
-static const u16 sGradoOpenChestTile[] = { 0x0004 };
+/* CH-09 (16x12) village (2,3) pillage 1x2 + visit-closure 1x1 map changes. */
+static const struct MapChange sGradoCh09MapChanges[] = {
+    { .id = 0, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
 
 static const struct MapChange sGradoCh10MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = -1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
 static const struct MapChange sGradoCh12MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoOpenChestTile },
-    { .id = -1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
 static const struct ROMChapterData sGradoCh00ChapterData = {
@@ -527,6 +531,8 @@ const void * GetChapterMapChangesPointer(unsigned chIndex)
         return sGradoCh06MapChanges;
     if (chIndex == GRADO_CHAPTER_CH08)
         return sGradoCh08MapChanges;
+    if (chIndex == GRADO_CHAPTER_CH09)
+        return sGradoCh09MapChanges;
     if (chIndex == GRADO_CHAPTER_CH10)
         return sGradoCh10MapChanges;
     if (chIndex == GRADO_CHAPTER_CH12)
