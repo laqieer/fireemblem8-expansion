@@ -219,6 +219,7 @@ class GradoM3MidCampaignTests(unittest.TestCase):
                     "--no-print-directory",
                     "-s",
                     "NODEP=1",
+                    "MODERN_DRY_RUN=1",
                     f"--eval={probe_eval}",
                     "grado-m3-probe",
                     *make_args,
