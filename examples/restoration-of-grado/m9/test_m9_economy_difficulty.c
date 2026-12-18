@@ -4883,9 +4883,10 @@ static void SimulateMandatoryNoGrindPath(int simFlags, struct NoGrindSimReport *
     memset(out, 0, sizeof(*out));
     memset(visitedMask, 0, sizeof(visitedMask));
 
-    /* Use REAL linked src/rng.c with a fixed deterministic seed for authentic 2RN/1RN combat & growths! */
+    /* Use REAL linked src/rng.c with the same canonical deterministic seed (0x2468) as
+     * RunTestLegalTurnClearability for authentic 2RN/1RN combat & growths across CH-00..CH-FINAL. */
     sUseControlledRn = 0;
-    InitRN(0x1357);
+    InitRN(0x2468);
 
     while (visitedCount < 22)
     {
