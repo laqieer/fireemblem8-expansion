@@ -11102,12 +11102,28 @@ class GradoM13PublishTests(unittest.TestCase):
         }
 
         class _ReviewRejectGitHub(_HtmlFixtureGitHub):
-            def __init__(self, reviews_list):
+            def __init__(self, reviews_list, graphql_review_nodes=None):
                 super().__init__(REPO_ROOT)
                 self.reviews_list = reviews_list
+                self.graphql_review_nodes = graphql_review_nodes
                 self.seen: list[str] = []
 
-            def graphql(self, _query: str, _variables: dict | None = None):
+            def graphql(self, query: str, _variables: dict | None = None):
+                if "reviews(" in query:
+                    if self.graphql_review_nodes is None:
+                        return {"data": {"repository": {"pullRequest": None}}}
+                    return {
+                        "data": {
+                            "repository": {
+                                "pullRequest": {
+                                    "reviews": {
+                                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                        "nodes": copy.deepcopy(self.graphql_review_nodes),
+                                    }
+                                }
+                            }
+                        }
+                    }
                 return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
 
             def request(self, endpoint: str):
@@ -11144,7 +11160,19 @@ class GradoM13PublishTests(unittest.TestCase):
                     return []
                 raise AssertionError(f"unexpected endpoint: {endpoint}")
 
-        rej_api = _ReviewRejectGitHub([pr_review_reject])
+        # (a) Submitted review rejection with submitted_at after acceptance blocks
+        rej_api = _ReviewRejectGitHub(
+            [pr_review_reject],
+            graphql_review_nodes=[
+                {
+                    "databaseId": 555000999,
+                    "submittedAt": "2026-06-01T00:10:00Z",
+                    "updatedAt": "2026-06-01T00:10:00Z",
+                    "lastEditedAt": None,
+                    "state": "CHANGES_REQUESTED",
+                }
+            ],
+        )
         obs_rej = self.verifier._observe_manual_criteria(
             rej_api, repo_name, post["manual_testing_boundary"],
             linked_open_pr_discoverer=lambda *a, **kw: [],
@@ -11164,7 +11192,80 @@ class GradoM13PublishTests(unittest.TestCase):
             res_rej["manual_handoff"]["blockers"],
         )
 
-        # Negative control: ignoring PENDING draft reviews (not submitted) still passes cleanly
+        # (b) Finding 4981230050: older review (submitted_at BEFORE acceptance) edited AFTER
+        # acceptance (GraphQL lastEditedAt > acceptance) MUST block completion!
+        older_edited_rev = dict(pr_review_reject, submitted_at="2026-06-01T00:03:00Z")
+        edited_api = _ReviewRejectGitHub(
+            [older_edited_rev],
+            graphql_review_nodes=[
+                {
+                    "databaseId": 555000999,
+                    "submittedAt": "2026-06-01T00:03:00Z",
+                    "updatedAt": "2026-06-01T00:12:00Z",
+                    "lastEditedAt": "2026-06-01T00:12:00Z",
+                    "state": "CHANGES_REQUESTED",
+                }
+            ],
+        )
+        obs_edited = self.verifier._observe_manual_criteria(
+            edited_api, repo_name, post["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda *a, **kw: [],
+            labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+        )
+        res_edited = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_edited}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertFalse(res_edited["manual_handoff_verified"])
+        self.assertEqual(res_edited["status"], "pending_manual_handoff")
+
+        # (c) Finding 4981230050 fail-closed: older review rejection WITHOUT GraphQL edit
+        # timestamp cannot prove chronology and MUST retain the manual-testing hold!
+        no_gql_api = _ReviewRejectGitHub([older_edited_rev], graphql_review_nodes=None)
+        obs_no_gql = self.verifier._observe_manual_criteria(
+            no_gql_api, repo_name, post["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda *a, **kw: [],
+            labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+        )
+        res_no_gql = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_no_gql}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertFalse(res_no_gql["manual_handoff_verified"])
+        self.assertEqual(res_no_gql["status"], "pending_manual_handoff")
+
+        # (d) Positive control: unedited earlier review rejection (GraphQL updatedAt == submittedAt
+        # < acceptance) superseded by later accepted retest passes cleanly.
+        earlier_unedited_api = _ReviewRejectGitHub(
+            [older_edited_rev],
+            graphql_review_nodes=[
+                {
+                    "databaseId": 555000999,
+                    "submittedAt": "2026-06-01T00:03:00Z",
+                    "updatedAt": "2026-06-01T00:03:00Z",
+                    "lastEditedAt": None,
+                    "state": "CHANGES_REQUESTED",
+                }
+            ],
+        )
+        obs_earlier = self.verifier._observe_manual_criteria(
+            earlier_unedited_api, repo_name, post["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda *a, **kw: [],
+            labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+        )
+        res_earlier = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_earlier}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertTrue(res_earlier["manual_handoff_verified"])
+
+        # (e) Negative control: ignoring PENDING draft reviews (not submitted) still passes cleanly
         pending_rev = dict(pr_review_reject, state="PENDING")
         ok_api = _ReviewRejectGitHub([pending_rev])
         obs_ok = self.verifier._observe_manual_criteria(
@@ -11181,8 +11282,9 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertTrue(res_ok["manual_handoff_verified"])
 
     def test_control_42_metadata_only_manifest_rejects_duplicate_and_arbitrary_allowed_files(self) -> None:
-        """PR #555 Review 6415103137 (4980965561): verify_m13_release_manifest MUST require the
-        exact GRADO_RELEASE_REQUIRED_FILES membership without duplicates even in metadata-only mode."""
+        """PR #555 Review 6415103137 (4980965561) & Review 6415486527 (4981230145):
+        1. verify_m13_release_manifest MUST require exact GRADO_RELEASE_REQUIRED_FILES membership.
+        2. Provenance attribution validation normalizes inline Markdown emphasis/code syntax."""
         patch_name = self.verifier.GRADO_PATCH_FILENAME
         dup_manifest = copy.deepcopy(self.sample_manifest)
         dup_manifest["allowed_files"] = [patch_name] * 5
@@ -11193,6 +11295,18 @@ class GradoM13PublishTests(unittest.TestCase):
         arb_manifest["allowed_files"] = [patch_name, "a.txt", "b.txt", "c.txt", "d.txt"]
         with self.assertRaisesRegex(self.verifier.M13VerificationError, r"manifest\.allowed_files invalid"):
             self.verifier.verify_m13_release_manifest(arb_manifest)
+
+        # Finding 4981230145: stripping bold/code Markdown formatting from NOTICES.md without
+        # altering portrait IDs, symbols, or counts MUST still pass provenance validation.
+        notices_src = (REPO_ROOT / self.verifier.NOTICES_REL).read_text(encoding="utf-8")
+        plain_notices = notices_src.replace("**`CHAR-ODO`**", "CHAR-ODO").replace("**", "").replace("`", "")
+        with tempfile.TemporaryDirectory(prefix="grado-m13-mdnorm-", dir=self.build_dir) as td_s:
+            plain_path = pathlib.Path(td_s) / "NOTICES.md"
+            plain_path.write_text(plain_notices, encoding="utf-8")
+            docs_res = self.verifier.check_m13_release_docs_and_registry(
+                REPO_ROOT, notices_path=plain_path
+            )
+            self.assertEqual(docs_res["status"], "ok")
 
 
 if __name__ == "__main__":

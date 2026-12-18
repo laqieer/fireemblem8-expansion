@@ -793,6 +793,17 @@ def _parse_doc_count_token(token: str) -> int | None:
     return int(cleaned) if cleaned.isdigit() else None
 
 
+def _normalize_markdown_text(raw_text: str) -> str:
+    """Strip inline Markdown emphasis/code wrappers (**, __, `, *, _) while preserving
+    underscores inside identifiers (e.g. GRADO_ODO_PORTRAIT) and numeric punctuation."""
+    s = raw_text.replace("`", "")
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"(?<!\w)\*([^*\n]+?)\*(?!\w)", r"\1", s)
+    s = re.sub(r"(?<!\w)_([^_\n]+?)_(?!\w)", r"\1", s)
+    return s
+
+
 def _verify_documented_provenance_counts(
     doc_label: str,
     raw_text: str,
@@ -811,10 +822,12 @@ def _verify_documented_provenance_counts(
 ) -> None:
     """Cross-check every manifest-computed font and portrait provenance breakdown documented in
     NOTICES.md and m13/README.md, failing closed on any drift or missing attribution."""
+    norm_text = _normalize_markdown_text(raw_text)
+
     def _check_int_pattern(
         label: str, pattern: str, expected: int, *, required: bool = True
     ) -> None:
-        matches = re.findall(pattern, raw_text)
+        matches = re.findall(pattern, norm_text)
         if required and not matches:
             raise M13VerificationError(f"{doc_label} missing documented {label} (expected {expected:,})")
         for tok in matches:
@@ -824,25 +837,25 @@ def _verify_documented_provenance_counts(
                     f"{doc_label} {label} drifted from manifests: documented {tok!r} (parsed {got!r}), expected {expected:,}"
                 )
 
-    _check_int_pattern("total aligned glyph count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:total\s+)?aligned\s+glyphs\b", total_glyphs)
-    _check_int_pattern("aligned font byte count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+aligned\s+bytes\b", aligned_font_bytes)
+    _check_int_pattern("total aligned glyph count", r"(?<![#\d,])(?<!#)(\d+(?:,\d{3})*)\s+(?:total\s+)?aligned\s+glyphs\b", total_glyphs)
+    _check_int_pattern("aligned font byte count", r"(?<![#\d,])(?<!#)(\d+(?:,\d{3})*)\s+aligned\s+bytes\b", aligned_font_bytes)
 
     for slot, exp_count in slot_glyph_counts.items():
-        _check_int_pattern(f"font slot {slot} glyph count", rf"`{re.escape(slot)}`\s+`?(?<!#)(\d[\d,]*)`?(?![\d,])", exp_count)
+        _check_int_pattern(f"font slot {slot} glyph count", rf"\b{re.escape(slot)}\s+(?<!#)(\d+(?:,\d{{3}})*)(?![\d])", exp_count)
     for slot, exp_fb in slot_fallback_counts.items():
         _check_int_pattern(
-            f"font slot {slot} FEBuilderGBA fallback count", rf"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+`{re.escape(slot)}`", exp_fb
+            f"font slot {slot} FEBuilderGBA fallback count", rf"(?<![#\d,])(?<!#)(\d+(?:,\d{{3}})*)\s+{re.escape(slot)}\b", exp_fb
         )
 
     expected_fehrr_pct = f"{(total_fehrr * 100.0) / total_glyphs:.2f}"
     fehrr_ratio_matches = (
         re.findall(
-            r"`laqieer/FEHRR`\s*\(\s*`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s+aligned\s+slots,\s*`?(\d+(?:\.\d+)?)%`?\s*\)",
-            raw_text,
+            r"\blaqieer/FEHRR\s*\(\s*(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)\s+aligned\s+slots,\s*(\d+(?:\.\d+)?)%\s*\)",
+            norm_text,
         )
         + re.findall(
-            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s*\)\**\s+from\s+`laqieer/FEHRR`",
-            raw_text,
+            r"(?<![#\d,])(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)\s*\(\s*(\d+(?:\.\d+)?)%\s*\)\s+from\s+laqieer/FEHRR\b",
+            norm_text,
         )
     )
     if not fehrr_ratio_matches:
@@ -862,11 +875,11 @@ def _verify_documented_provenance_counts(
             )
     _check_int_pattern(
         "FEHRR glyph count",
-        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:`?laqieer/)?FEHRR(?:\s+glyphs?)?\b",
+        r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+(?:laqieer/)?FEHRR(?:\s+glyphs?)?\b",
         total_fehrr,
         required=False,
     )
-    for pct_s in re.findall(r"FEHRR-first\s+CJK\s+fonts\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s+reuse", raw_text):
+    for pct_s in re.findall(r"FEHRR-first\s+CJK\s+fonts\s*\(\s*(\d+(?:\.\d+)?)%\s+reuse", norm_text):
         if pct_s != expected_fehrr_pct:
             raise M13VerificationError(
                 f"{doc_label} FEHRR reuse percentage drifted from {FONT_MANIFEST_REL}: "
@@ -876,12 +889,12 @@ def _verify_documented_provenance_counts(
     expected_fb_pct = f"{(total_fallback * 100.0) / total_glyphs:.2f}"
     fb_ratio_matches = (
         re.findall(
-            r"`laqieer/FEBuilderGBA`\s*\([^)]*?,\s*`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s+aligned\s+slots,\s*`?(\d+(?:\.\d+)?)%`?\s*\)",
-            raw_text,
+            r"\blaqieer/FEBuilderGBA\s*\([^)]*?,\s*(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)\s+aligned\s+slots,\s*(\d+(?:\.\d+)?)%\s*\)",
+            norm_text,
         )
         + re.findall(
-            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)`?\s*\(\s*`?(\d+(?:\.\d+)?)%`?\s*\)\**\s+fallback\s+glyphs\b",
-            raw_text,
+            r"(?<![#\d,])(?<!#)(\d[\d,]*)\s*/\s*(\d[\d,]*)\s*\(\s*(\d+(?:\.\d+)?)%\s*\)\s+fallback\s+glyphs\b",
+            norm_text,
         )
     )
     if not fb_ratio_matches:
@@ -901,13 +914,13 @@ def _verify_documented_provenance_counts(
             )
     _check_int_pattern(
         "FEBuilderGBA fallback glyph count",
-        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+FEBuilderGBA\s+fallback\b",
+        r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+FEBuilderGBA\s+fallback\b",
         total_fallback,
         required=False,
     )
     for tot_s, fehrr_s, fb_s in re.findall(
-        r"font\s*\(\s*`?(?<!#)(\d[\d,]*)`?\s+glyphs:\s*`?(?<!#)(\d[\d,]*)`?\s+FEHRR\s*\+\s*`?(?<!#)(\d[\d,]*)`?\s+FEBuilderGBA\s+fallback\s*\)",
-        raw_text,
+        r"font\s*\(\s*(?<!#)(\d[\d,]*)\s+glyphs:\s*(?<!#)(\d[\d,]*)\s+FEHRR\s*\+\s*(?<!#)(\d[\d,]*)\s+FEBuilderGBA\s+fallback\s*\)",
+        norm_text,
     ):
         if (
             _parse_doc_count_token(tot_s) != total_glyphs
@@ -921,24 +934,24 @@ def _verify_documented_provenance_counts(
 
     _check_int_pattern(
         "total portrait package count",
-        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+(?:total\s+packages|portrait\s+packages)\s+in\s+`examples/restoration-of-grado/assets/manifest\.json`",
+        r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+(?:total\s+packages|portrait\s+packages)\s+in\s+examples/restoration-of-grado/assets/manifest\.json\b",
         total_portraits,
     )
-    _check_int_pattern("generated original portrait count", r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+newly\s+created\b", generated_portraits)
+    _check_int_pattern("generated original portrait count", r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+newly\s+created\b", generated_portraits)
     _check_int_pattern(
         "generated portrait count phrase",
-        r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+generated\s+portraits?\b",
+        r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+generated\s+portraits?\b",
         generated_portraits,
         required=False,
     )
     alias_matches = (
         re.findall(
-            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+returning\s+FE8\s+characters\s*\(([^)]+)\)\s+use\s+`existing-components`\s+aliases",
-            raw_text,
+            r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+returning\s+FE8\s+characters\s*\(([^)]+)\)\s+use\s+existing-components\s+aliases",
+            norm_text,
         )
         + re.findall(
-            r"(?<![#\d,])`?(?<!#)(\d[\d,]*)`?\s+`existing-components`\s+FE8\s+aliases\s*\(([^)]+)\)",
-            raw_text,
+            r"(?<![#\d,])(?<!#)(\d[\d,]*)\s+existing-components\s+FE8\s+aliases\s*\(([^)]+)\)",
+            norm_text,
         )
     )
     if not alias_matches:
@@ -947,7 +960,11 @@ def _verify_documented_provenance_counts(
             f"(expected {aliased_portraits}: {sorted(alias_symbols)})"
         )
     for cnt_s, names_s in alias_matches:
-        doc_syms = frozenset(re.findall(r"`([^`]+)`", names_s))
+        doc_syms = frozenset(
+            tok.strip()
+            for tok in re.split(r"\s*,\s*|\s+and\s+", names_s.strip())
+            if tok.strip()
+        )
         if _parse_doc_count_token(cnt_s) != aliased_portraits or doc_syms != alias_symbols:
             raise M13VerificationError(
                 f"{doc_label} existing-components portrait alias breakdown drifted from {ASSET_MANIFEST_REL}: "
@@ -955,8 +972,8 @@ def _verify_documented_provenance_counts(
                 f"expected count={aliased_portraits} symbols={sorted(alias_symbols)}"
             )
     for tot_s, alias_s, gen_s in re.findall(
-        r"portrait\s*\(\s*`?(\d[\d,]*)`?\s+packages:\s*`?(\d[\d,]*)`?\s+aliases\s*\+\s*`?(\d[\d,]*)`?\s+generated\b",
-        raw_text,
+        r"portrait\s*\(\s*(\d[\d,]*)\s+packages:\s*(\d[\d,]*)\s+aliases\s*\+\s*(\d[\d,]*)\s+generated\b",
+        norm_text,
     ):
         if (
             _parse_doc_count_token(tot_s) != total_portraits
@@ -970,22 +987,22 @@ def _verify_documented_provenance_counts(
 
     _check_int_pattern(
         "#325 early original portrait count",
-        r"\bthe\s+(one|two|three|four|five|six|seven|eight|nine|ten|`?\d[\d,]*`?)\s+`#325`\s+early\s+CH00/CH02\s+portrait",
+        r"\bthe\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d[\d,]*)\s+#325\s+early\s+CH00/CH02\s+portrait",
         len(early_325_portraits),
     )
     for _pid, char_code, portrait_id, symbol in early_325_portraits:
         entry_pat = (
-            rf"\*\*`{re.escape(char_code)}`\*\*\s*\(\s*`0x{portrait_id:X}`\s*/\s*`{portrait_id}`,\s*"
-            rf"`{re.escape(symbol)}`\s*\)"
+            rf"\b{re.escape(char_code)}\s*\(\s*0x{portrait_id:X}\s*/\s*{portrait_id},\s*"
+            rf"{re.escape(symbol)}\s*\)"
         )
-        if not re.search(entry_pat, raw_text):
+        if not re.search(entry_pat, norm_text):
             raise M13VerificationError(
                 f"{doc_label} missing or mismatched #325 portrait entry for {char_code} "
                 f"(expected 0x{portrait_id:X}/{portrait_id}, {symbol})"
             )
     _check_int_pattern(
         "remaining original Grado cast portrait count",
-        r"\bremaining\s+`?(\d[\d,]*)`?\s+original\s+Grado\s+cast\s+portraits\b",
+        r"\bremaining\s+(\d[\d,]*)\s+original\s+Grado\s+cast\s+portraits\b",
         generated_portraits - len(early_325_portraits),
         required=False,
     )
@@ -2388,6 +2405,8 @@ def _comment_sort_key(
     if ts_pair is None or not _is_strict_int(cid) or cid <= 0:
         return None
     created_ts, updated_ts = ts_pair
+    if use_updated_at and _comment_kind(comment) == "pull_review" and updated_ts is None:
+        return None
     if use_updated_at and updated_ts is not None and updated_ts > created_ts:
         return updated_ts, cid, True
     return created_ts, cid, False
@@ -4152,7 +4171,7 @@ def _normalize_timeline_comment(
 ) -> dict[str, Any]:
     if kind == "pull_review":
         created_at = item.get("submitted_at")
-        updated_at = item.get("updated_at") if "updated_at" in item else created_at
+        updated_at = item.get("last_edited_at") if "last_edited_at" in item and item.get("last_edited_at") is not None else item.get("updated_at")
     else:
         created_at = item.get("created_at")
         updated_at = item.get("updated_at")
@@ -4163,6 +4182,59 @@ def _normalize_timeline_comment(
         "body": item.get("body"), "body_html": item.get("body_html"),
         "created_at": created_at, "updated_at": updated_at,
     }
+
+
+def _fetch_pr_review_edit_timestamps(
+    api: worktree_cleanup.GitHub, repo_name: str, pr_number: int
+) -> dict[int, str]:
+    """Fetch authoritative PR review edit timestamps (lastEditedAt / updatedAt) via GraphQL,
+    since GitHub's REST /pulls/{num}/reviews endpoint exposes submitted_at without edit time.
+    Returns {databaseId: iso_timestamp}; omits entries when GraphQL is unavailable so callers
+    fail closed whenever edit chronology is needed."""
+    graphql_fn = getattr(api, "graphql", None)
+    if not callable(graphql_fn) or "/" not in repo_name:
+        return {}
+    owner, name = repo_name.split("/", 1)
+    query = (
+        "query($owner: String!, $name: String!, $number: Int!, $cursor: String) {"
+        "  repository(owner: $owner, name: $name) {"
+        "    pullRequest(number: $number) {"
+        "      reviews(first: 100, after: $cursor) {"
+        "        pageInfo { hasNextPage endCursor }"
+        "        nodes { databaseId submittedAt updatedAt lastEditedAt state }"
+        "      }"
+        "    }"
+        "  }"
+        "}"
+    )
+    out: dict[int, str] = {}
+    cursor: str | None = None
+    for _ in range(50):
+        try:
+            payload = graphql_fn(query, {"owner": owner, "name": name, "number": pr_number, "cursor": cursor})
+        except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError):
+            return {}
+        if not isinstance(payload, Mapping):
+            return {}
+        pr_node = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest")
+        reviews_conn = pr_node.get("reviews") if isinstance(pr_node, Mapping) else None
+        if not isinstance(reviews_conn, Mapping):
+            return {}
+        for node in reviews_conn.get("nodes") or ():
+            if not isinstance(node, Mapping):
+                continue
+            rid = node.get("databaseId")
+            if not _is_strict_int(rid) or rid <= 0:
+                continue
+            eff = node.get("lastEditedAt") or node.get("updatedAt")
+            if isinstance(eff, str) and eff.strip():
+                out[rid] = eff
+        page_info = reviews_conn.get("pageInfo")
+        if isinstance(page_info, Mapping) and page_info.get("hasNextPage") and page_info.get("endCursor"):
+            cursor = str(page_info["endCursor"])
+        else:
+            break
+    return out
 
 
 def _timeline_had_label_event(events: Sequence[Mapping[str, Any]], label_name: str) -> bool:
@@ -4331,11 +4403,22 @@ def _observe_manual_criteria(
                     for it in _github_pages_with_html(api, f"repos/{repo_name}/pulls/{t_num}/comments")
                     if isinstance(it, Mapping)
                 )
-                merged.extend(
-                    _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review")
+                raw_reviews = [
+                    it
                     for it in _github_pages_with_html(api, f"repos/{repo_name}/pulls/{t_num}/reviews")
                     if isinstance(it, Mapping) and str(it.get("state") or "").strip().upper() != "PENDING"
-                )
+                ]
+                if raw_reviews:
+                    review_edit_ts = _fetch_pr_review_edit_timestamps(api, repo_name, t_num)
+                    for rev in raw_reviews:
+                        rid = rev.get("id")
+                        if _is_strict_int(rid) and rid in review_edit_ts and not rev.get("last_edited_at") and not rev.get("updated_at"):
+                            enriched = dict(rev)
+                            enriched["updated_at"] = review_edit_ts[rid]
+                            rev = enriched
+                        merged.append(
+                            _normalize_timeline_comment(rev, repo_name=repo_name, target_number=t_num, kind="pull_review")
+                        )
             merged.sort(key=_timeline_sort_key)
             comments_cache[key] = merged
         return list(comments_cache[key])
