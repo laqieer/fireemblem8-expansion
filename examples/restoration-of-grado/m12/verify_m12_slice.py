@@ -1204,6 +1204,7 @@ def stage_m12_rc_package(
         repo_root=repo_root,
         contract=contract,
         expected_target_bytes=target_bytes,
+        expected_commit=commit,
     )
     return manifest
 
@@ -1251,6 +1252,7 @@ def verify_m12_rc_package(
     repo_root: Path = REPO_ROOT,
     contract: patch_release.BaseContract = patch_release.FE8U_REV0,
     expected_target_bytes: bytes | None = None,
+    expected_commit: str | None = None,
 ) -> tuple[dict[str, Any], bytes]:
     """Fail-closed TEST-COPYRIGHT-PACKAGING audit + BPS roundtrip reconstruction of an RC package.
     Returns (manifest, reconstructed_target_rom_bytes)."""
@@ -1442,6 +1444,21 @@ def verify_m12_rc_package(
         raise M12VerificationError(
             f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM embedded build_commit="
             f"{reconstructed_metadata.get('build_commit')!r} does not match manifest.git_commit={commit_val!r}"
+        )
+
+    bound_commit = expected_commit if expected_commit is not None else _git_head_sha(repo_root)
+    if (
+        not isinstance(bound_commit, str)
+        or len(bound_commit) != 40
+        or any(c not in "0123456789abcdef" for c in bound_commit)
+    ):
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: invalid expected_commit={bound_commit!r}"
+        )
+    if commit_val != bound_commit:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: package git_commit={commit_val!r} does not match "
+            f"expected candidate HEAD={bound_commit!r}"
         )
 
     # Verify packaged README.md byte-for-byte against the deterministic renderer using verified identities!
