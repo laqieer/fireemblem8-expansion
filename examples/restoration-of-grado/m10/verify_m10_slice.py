@@ -258,7 +258,7 @@ def _load_py(name: str, rel_path: str, repo_root: Path):
 def _eval_make_vars(repo_root: Path, vars_: Sequence[str], project: str, profile: str = "") -> dict[str, str]:
     body = "@true" + "".join(f"; printf '%s=%s\\n' '{v}' '$({v})'" for v in vars_)
     cmd = [
-        "make", "--no-print-directory", "-s", "NODEP=1",
+        "make", "--no-print-directory", "-s", "NODEP=1", "MODERN_DRY_RUN=1",
         f"FE8_PROJECT={project}",
         "--eval", f"print-grado-m10-vars:; {body}",
         "print-grado-m10-vars",
