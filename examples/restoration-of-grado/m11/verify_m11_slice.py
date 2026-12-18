@@ -301,6 +301,8 @@ LQA_DEFECTS_FIXED: list[dict[str, Any]] = [
      "summary": "Zero-width [....] pause lacked trailing word space across 28 support lines (rendering jammed e.g. 'No.If'), plus 3 trailing spaces before [NL]."},
     {"id": "M11-LQA-011", "severity": "S2", "locale": "ja/zh-Hans", "segments": 21,
      "summary": "Punctuation & CH-00 terminology normalization: 10 single-char …->…… and fullwidth 第３章->第3章 in ja; 8 Japanese corner brackets 「」/『』->“” and CH-00 护旗首领->护旗队长 in zh-Hans."},
+    {"id": "M11-LQA-012", "severity": "S2", "locale": "en/ja/zh-Hans", "segments": 2,
+     "summary": "Post-M4 delta independent AI LQA review: replaced JA directional mistranslation 突破口 with 魔物が迫る場所を教えてください。 in SCN-CH09-TALK-ARTUR, and fixed same-speaker 2-page talk bubble break [A][NL]->[A][NL2] in SCN-CH09-TALK-ELNA and SCN-CH09-TALK-ARTUR across en/ja/zh-Hans."},
 ]
 
 _CTRL_RE = re.compile(r"\[([^\[\]]+)\]")
@@ -1112,6 +1114,9 @@ def check_m11_i18n_lqa(
         isinstance(review_rec, dict)
         and review_rec.get("schema") == "fe8.grado.m11.ai-lqa-review-record.v1"
         and review_rec.get("authorization_issue") == "#534"
+        and review_rec.get("review_kind") == "autonomous-ai-semantic-and-gameplay-fidelity-review"
+        and review_rec.get("human_native_review_claimed") is False
+        and review_rec.get("locales_reviewed") == ["en", "ja", "zh-Hans"]
         and review_rec.get("acceptance_status") == "ai-lqa-accepted"
         and review_rec.get("reviewed_corpus_sha256") == actual_corpus_sha256
         and review_rec.get("segments_reviewed") == len(segs)
@@ -1458,6 +1463,50 @@ def check_m11_i18n_lqa_negative_controls(
                 results[bname] = msg[:200]
             else:
                 raise M11VerificationError(f"blocker negative control {bname} unexpectedly passed!")
+
+    # Provenance mutation negative controls (#534 AI-vs-human boundary & full-locale coverage):
+    # Even with an exact matching corpus digest and S1/S2 == 0, claiming human native review
+    # or omitting a reviewed locale MUST invalidate acceptance to stale-review-required and fail closed!
+    provenance_cases = (
+        ("human_native_claim_rejected", {"human_native_review_claimed": True}),
+        ("missing_locale_rejected", {"locales_reviewed": ["en", "ja"]}),
+    )
+    with tempfile.TemporaryDirectory(prefix="grado_m11_lqaneg_prov_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        for pname, overrides in provenance_cases:
+            rec_copy = dict(base_rec)
+            rec_copy.update(overrides)
+            rec_p = td / f"{pname}.json"
+            rec_p.write_text(json.dumps(rec_copy, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            non_strict = check_m11_i18n_lqa(
+                repo_root,
+                text_dir=src_tdir,
+                review_record_path=rec_p,
+                verify_release_providers=False,
+                require_current_review=False,
+            )
+            if (
+                non_strict["status"] != "review-required"
+                or non_strict["ai_lqa_acceptance"]["status"] != "stale-review-required"
+                or non_strict["ai_lqa_acceptance"]["is_current"] is not False
+            ):
+                raise M11VerificationError(
+                    f"provenance negative control {pname} did not report stale-review-required: {non_strict}"
+                )
+
+            try:
+                check_m11_i18n_lqa(
+                    repo_root,
+                    text_dir=src_tdir,
+                    review_record_path=rec_p,
+                    verify_release_providers=False,
+                    require_current_review=True,
+                )
+            except M11VerificationError as err:
+                results[pname] = str(err)[:200]
+            else:
+                raise M11VerificationError(f"provenance negative control {pname} unexpectedly passed!")
 
     return results
 
