@@ -3823,7 +3823,7 @@ def check_m12_regression_suite(
                 },
             }
 
-        def _exec_m10_optional_gaitens_and_profiles() -> dict[str, Any]:
+        def _exec_m10_optional_gaidens_and_profiles() -> dict[str, Any]:
             t0 = time.monotonic()
             with tempfile.TemporaryDirectory(prefix="grado_m12_ret_m10_", dir=build_dir) as m10_td_str:
                 m10_td = Path(m10_td_str)
@@ -3986,7 +3986,7 @@ def check_m12_regression_suite(
             fut_m7 = pool.submit(_exec_m7_rom_symbols)
             fut_m8 = pool.submit(_exec_m8_emulator)
             fut_m9 = pool.submit(_exec_m9_emulator)
-            fut_m10 = pool.submit(_exec_m10_optional_gaitens_and_profiles)
+            fut_m10 = pool.submit(_exec_m10_optional_gaidens_and_profiles)
             fut_m11 = pool.submit(_exec_m11_perf_and_skip_safe)
 
             test_perf, m11_retained = fut_m11.result()
@@ -4377,8 +4377,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 explicit_base_rom=args.base_rom,
                 jobs=args.jobs,
             )
-            if not out.get("rc_qualified") and not args.allow_pending_holds:
-                exit_code = 2
+            if not out.get("rc_qualified"):
+                manual_only_hold = (
+                    args.allow_pending_holds
+                    and out.get("automated_rc_checks_passed") is True
+                    and out.get("status") == "pending_manual_hardware_av_ux"
+                )
+                if not manual_only_hold:
+                    exit_code = 2
     except M12VerificationError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
