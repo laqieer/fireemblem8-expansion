@@ -207,6 +207,24 @@ enum GradoStateValueResult GradoState_RecordResolution(
     return GradoState_WriteValue(field, GRADO_GUIDE_STATIC, chapter, 1);
 }
 
+enum GradoStateValueResult GradoState_RecordTransition(
+    enum GradoStateSymbol symbol, unsigned int chapter)
+{
+    const struct GradoStateBinding * binding;
+
+    if ((unsigned int)symbol >= GRADO_STATE_SYMBOL_COUNT)
+        return GRADO_STATE_VALUE_INPUT;
+    binding = sCampaignBindings + symbol;
+    if (binding->kind != BINDING_ALIAS || binding->field != FIELD_GRADO_INTERNAL_TRANSITION)
+        return GRADO_STATE_VALUE_INPUT;
+    if (chapter != 19)
+        return GRADO_STATE_VALUE_CHAPTER;
+
+    return GradoState_WriteValue(
+        sCampaignFields + FIELD_GRADO_INTERNAL_TRANSITION,
+        GRADO_GUIDE_STATIC, chapter, binding->value);
+}
+
 enum GradoStateValueResult GradoState_ReadSymbol(
     enum GradoStateSymbol symbol, unsigned int chapter, u16 * value)
 {

@@ -32,7 +32,7 @@ extern struct Font * gActiveFont;
 
 static int GradoChapterTitle_IsProjectTitle(u32 titleId)
 {
-    return (titleId <= 17u);
+    return (titleId <= 21u);
 }
 
 static u32 GradoChapterTitle_RemapRow(u32 srcRow)
@@ -122,6 +122,14 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId)
         str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_15);
     else if (titleId == 17)
         str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_16);
+    else if (titleId == 18)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_17);
+    else if (titleId == 19)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_18);
+    else if (titleId == 20)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_18X);
+    else if (titleId == 21)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_FINAL);
     else
         return FALSE;
 
@@ -189,7 +197,7 @@ void DrawChapterTitleStrEx(u16 * tm, int pal, int c)
 int GetChapterTitleWM(struct PlaySt * chapterData)
 {
     if (chapterData != NULL
-        && chapterData->chapterIndex <= GRADO_CHAPTER_CH16
+        && chapterData->chapterIndex <= GRADO_CHAPTER_CHFINAL
         && !(chapterData->chapterStateBits & (PLAY_FLAG_POSTGAME | PLAY_FLAG_COMPLETE)))
     {
         return GetROMChapterStruct(chapterData->chapterIndex)->chapTitleId;

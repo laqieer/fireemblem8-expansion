@@ -52,6 +52,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - examples/restoration-of-grado/m3/README.md | laqieer | current | Restoration of Grado M3 mid-campaign (CH-05 / CH-05X / CH-06 / CH-07 / CH-08, Renais & Saltroad choices) and TC-GRADO-M3-001
 - examples/restoration-of-grado/m4/README.md | laqieer | current | Restoration of Grado M4 crisis arc (CH-09 / CH-10 / CH-11 / CH-12, medical network, truth & ration choices, false Lyon) and TC-GRADO-M4-001
 - examples/restoration-of-grado/m5/README.md | laqieer | current | Restoration of Grado M5 late campaign (CH-13 / CH-14 / CH-15 / CH-16, Wyvern/Village/dual Rausten choices, aftershock evacuation) and TC-GRADO-M5-001
+- examples/restoration-of-grado/m6/README.md | laqieer | current | Restoration of Grado M6 final campaign (CH-17 / CH-18 / CH-18X / CH-FINAL, 4 parallel endings, BOSS-DREAM seal) and TC-GRADO-M6-001
 - examples/restoration-of-grado/text/README.md | laqieer | current | Optional Grado typed narrative bindings, CH00/CH02 trilingual catalogs, FE8 text adapter, and TC-GRADO-NARRATIVE-001
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001

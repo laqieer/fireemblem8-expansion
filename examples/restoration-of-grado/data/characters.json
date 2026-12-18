@@ -1797,20 +1797,20 @@
     },
     {
       "character": "CHARACTER_MORVA",
-      "nameTextId": 565,
-      "descTextId": 656,
-      "defaultClass": "CLASS_MANAKETE_2",
-      "miniPortrait": 1,
-      "affinity": "UNIT_AFFIN_WIND",
-      "baseLevel": 18,
+      "nameTextId": 3986,
+      "descTextId": 3991,
+      "defaultClass": "CLASS_BISHOP",
+      "miniPortrait": 4,
+      "affinity": "UNIT_AFFIN_DARK",
+      "baseLevel": 13,
       "base": {
-        "hp": 42,
-        "pow": 16,
-        "skl": 10,
-        "spd": 11,
-        "def": 3,
-        "res": 7,
-        "lck": 7
+        "hp": 28,
+        "pow": 10,
+        "skl": 17,
+        "spd": 15,
+        "def": 13,
+        "res": 10,
+        "lck": 9
       },
       "growth": {
         "hp": 150,
@@ -1823,28 +1823,32 @@
       },
       "attributes": [
         "CA_BOSS"
-      ]
+      ],
+      "portrait": 123,
+      "baseRanks": {
+        "ITYPE_LIGHT": "WPN_EXP_A",
+        "ITYPE_STAFF": "WPN_EXP_A"
+      }
     },
     {
       "character": "CHARACTER_ORSON_CH5X",
-      "nameTextId": 566,
-      "descTextId": 657,
-      "defaultClass": "CLASS_PALADIN",
-      "portrait": 69,
-      "affinity": "UNIT_AFFIN_DARK",
-      "baseLevel": 3,
+      "nameTextId": 3983,
+      "descTextId": 3988,
+      "defaultClass": "CLASS_WYVERN_KNIGHT",
+      "portrait": 147,
+      "affinity": "UNIT_AFFIN_ICE",
+      "baseLevel": 13,
       "base": {
-        "hp": 11,
-        "pow": 8,
-        "skl": 9,
-        "spd": 4,
-        "def": 5,
-        "res": 4,
-        "lck": 4,
-        "con": 1
+        "hp": 25,
+        "pow": 12,
+        "skl": 10,
+        "spd": 9,
+        "def": 6,
+        "res": 11,
+        "con": 1,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_A",
         "ITYPE_LANCE": "WPN_EXP_A"
       },
       "growth": {
@@ -1858,7 +1862,8 @@
       },
       "attributes": [
         "CA_BOSS"
-      ]
+      ],
+      "miniPortrait": 4
     },
     {
       "character": "CHARACTER_VALTER",
@@ -1896,15 +1901,15 @@
     },
     {
       "character": "CHARACTER_SELENA",
-      "nameTextId": 568,
-      "descTextId": 659,
+      "nameTextId": 3984,
+      "descTextId": 3989,
       "defaultClass": "CLASS_MAGE_KNIGHT_F",
-      "portrait": 63,
+      "portrait": 149,
       "affinity": "UNIT_AFFIN_THUNDER",
-      "baseLevel": 11,
+      "baseLevel": 13,
       "base": {
         "hp": 19,
-        "pow": 10,
+        "pow": 11,
         "skl": 8,
         "spd": 10,
         "def": 8,
@@ -1912,8 +1917,8 @@
         "lck": 10
       },
       "baseRanks": {
-        "ITYPE_STAFF": "WPN_EXP_B",
-        "ITYPE_ANIMA": "WPN_EXP_A"
+        "ITYPE_ANIMA": "WPN_EXP_A",
+        "ITYPE_STAFF": "WPN_EXP_B"
       },
       "growth": {
         "hp": 85,
@@ -1927,7 +1932,8 @@
       "attributes": [
         "CA_FEMALE",
         "CA_BOSS"
-      ]
+      ],
+      "miniPortrait": 4
     },
     {
       "character": "CHARACTER_VALTER_PROLOGUE",
@@ -2957,12 +2963,12 @@
     },
     {
       "character": "CHARACTER_GLEN",
-      "nameTextId": 586,
-      "descTextId": 676,
+      "nameTextId": 3987,
+      "descTextId": 3992,
       "defaultClass": "CLASS_WYVERN_LORD",
-      "portrait": 75,
+      "portrait": 137,
       "affinity": "UNIT_AFFIN_WIND",
-      "baseLevel": 12,
+      "baseLevel": 14,
       "base": {
         "hp": 21,
         "pow": 11,
@@ -2970,12 +2976,12 @@
         "spd": 6,
         "def": 8,
         "res": 4,
-        "lck": 7,
-        "con": 1
+        "con": 1,
+        "lck": 7
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_B",
-        "ITYPE_LANCE": "WPN_EXP_A"
+        "ITYPE_LANCE": "WPN_EXP_A",
+        "ITYPE_SWORD": "WPN_EXP_A"
       },
       "growth": {
         "hp": 85,
@@ -2988,7 +2994,8 @@
       },
       "attributes": [
         "CA_BOSS"
-      ]
+      ],
+      "miniPortrait": 4
     },
     {
       "character": "CHARACTER_ZONTA",
@@ -3063,24 +3070,24 @@
     },
     {
       "character": "CHARACTER_LYON_FINAL",
-      "nameTextId": 564,
-      "descTextId": 679,
+      "nameTextId": 3929,
+      "descTextId": 3930,
       "defaultClass": "CLASS_NECROMANCER",
-      "portrait": 74,
+      "portrait": 76,
       "affinity": "UNIT_AFFIN_ICE",
-      "baseLevel": 18,
+      "baseLevel": 20,
       "base": {
-        "hp": 55,
-        "pow": 20,
-        "skl": 15,
-        "spd": 10,
-        "def": 23,
-        "res": 21,
-        "lck": 9
+        "hp": 54,
+        "pow": 15,
+        "skl": 16,
+        "spd": 13,
+        "def": 19,
+        "res": 14,
+        "con": 13
       },
       "baseRanks": {
-        "ITYPE_STAFF": "WPN_EXP_A",
-        "ITYPE_DARK": "WPN_EXP_S"
+        "ITYPE_DARK": "WPN_EXP_S",
+        "ITYPE_STAFF": "WPN_EXP_S"
       },
       "growth": {
         "hp": 60,
@@ -3097,25 +3104,25 @@
     },
     {
       "character": "CHARACTER_ORSON",
-      "nameTextId": 566,
-      "descTextId": 680,
-      "defaultClass": "CLASS_PALADIN",
-      "portrait": 68,
-      "affinity": "UNIT_AFFIN_DARK",
+      "nameTextId": 3985,
+      "descTextId": 3990,
+      "defaultClass": "CLASS_HERO",
+      "portrait": 145,
+      "affinity": "UNIT_AFFIN_THUNDER",
       "baseLevel": 13,
       "base": {
         "hp": 25,
-        "pow": 11,
-        "skl": 11,
-        "spd": 7,
-        "def": 6,
-        "res": 8,
-        "lck": 6,
-        "con": 1
+        "pow": 13,
+        "skl": 5,
+        "spd": 3,
+        "def": 7,
+        "res": 11,
+        "con": 2,
+        "lck": 14
       },
       "baseRanks": {
         "ITYPE_SWORD": "WPN_EXP_A",
-        "ITYPE_LANCE": "WPN_EXP_A"
+        "ITYPE_AXE": "WPN_EXP_A"
       },
       "growth": {
         "hp": 60,
@@ -3128,7 +3135,8 @@
       },
       "attributes": [
         "CA_BOSS"
-      ]
+      ],
+      "miniPortrait": 4
     },
     {
       "characterId": 110,
@@ -4078,10 +4086,10 @@
     },
     {
       "characterId": 169,
-      "nameTextId": 594,
-      "descTextId": 688,
+      "nameTextId": 3554,
+      "descTextId": 3627,
       "defaultClass": "CLASS_MERCENARY",
-      "miniPortrait": 6,
+      "miniPortrait": 5,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -4131,10 +4139,10 @@
     },
     {
       "characterId": 172,
-      "nameTextId": 597,
-      "descTextId": 689,
-      "defaultClass": "CLASS_BONEWALKER",
-      "miniPortrait": 4,
+      "nameTextId": 3554,
+      "descTextId": 3627,
+      "defaultClass": "CLASS_BISHOP",
+      "miniPortrait": 2,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
       "growth": {
@@ -4145,6 +4153,9 @@
         "def": 15,
         "res": 15,
         "lck": 25
+      },
+      "baseRanks": {
+        "ITYPE_STAFF": "WPN_EXP_B"
       }
     },
     {

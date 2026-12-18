@@ -1925,7 +1925,7 @@ static void RunTestChapterTitles(void)
 
     for (id = 0; id <= 17; id++)
         EXPECT(GradoChapterTitle_RenderToBuffer(buf, id) == TRUE);
-    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 18) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 22) == FALSE);
 
     /* Findings 4973185754 / 4973185799 / 4973185843: real provider coverage across CH-00..CH-16
      * (including direct CH-12 -> CH-13..CH-16 handoff without stock world-map clears). */
@@ -1970,8 +1970,8 @@ static void RunTestChapterTitles(void)
     gPlaySt.chapterStateBits |= PLAY_FLAG_POSTGAME;
     EXPECT(GetChapterTitleWM(&gPlaySt) == 0x46);
 
-    /* Negative control: chapter index beyond GRADO_CHAPTER_CH16 falls through to native SKIRMISH. */
-    ResetTestWorld(GRADO_CHAPTER_CH16 + 1, 0, 1);
+    /* Negative control: skirmish-capable chapter beyond GRADO_CHAPTER_CHFINAL falls through to native SKIRMISH. */
+    ResetTestWorld(CHAPTER_I_9, 0, 1);
     gGMData.state.raw = GMAP_STATE_BIT0;
     EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH);
 }
