@@ -980,7 +980,9 @@ static void RunTestCh18FourWayAndAntagonists(void)
         {
             struct ExecTrace evTr;
 
-            /* Free Elwin through real Village(16,10) location event */
+            /* Surviving-Elwin history from CH-14: reopen holding-cell visit and free Elwin through real Village(16,10) */
+            GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
+            ClearFlag(EVFLAG_TMP(20));
             sLastCalledEvent = NULL;
             EXPECT(HostRunLocationEvent(16, 10) == 1);
             EXPECT(sLastCalledEvent != NULL);
@@ -1090,6 +1092,7 @@ static void RunTestCh18FourWayAndAntagonists(void)
             struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
             struct Unit * lund = GetUnitFromCharId(GRADO_CHAR_LUND);
 
+            GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
             GradoCh18_FreeElwin();
             /* Non-Lund unit entering escape corridor (17,11) must NOT trigger Lund escape/abandon! */
             amelia->xPos = 17; amelia->yPos = 11;
@@ -1177,14 +1180,38 @@ static void RunTestCh18FourWayAndAntagonists(void)
         }
     }
 
-    /* Extra Lund unsealed AREA escape check: Elwin NOT freed + Lund enters (18,12) -> GRADO_LUND_ESCAPED! */
+    /* Killed-Elwin history (Finding 4974704249): when GRADO_FLAG_CH14_ELWIN_SAVED == 0,
+     * CH-18 closes the holding-cell visit, refuses to resurrect Elwin or show his rescue text even
+     * if EventScr_GradoCh18_FreeElwin executes directly, and leaves Lund's exits unsealed (ESCAPED). */
     {
         struct ExecTrace evTr;
         struct Unit * lund;
-        u16 lundOut = 0;
+        u16 lundOut = 0, elwinFreed = 0;
 
         ResetTestWorld(GRADO_CHAPTER_CH18, 0, 1);
         GradoCh18_InitOpeningState();
+        /* InitOpeningState closes Village(16,10) when Elwin died in CH-14. */
+        EXPECT(CheckFlag(EVFLAG_TMP(20)));
+        sLastCalledEvent = NULL;
+        EXPECT(HostRunLocationEvent(16, 10) == 0);
+        /* Even if EventScr_GradoCh18_FreeElwin runs directly, it skips ELWIN_FREED dialogue & flag! */
+        ClearFlag(EVFLAG_TMP(20));
+        sLastCalledEvent = NULL;
+        EXPECT(HostRunLocationEvent(16, 10) == 1);
+        EXPECT(sLastCalledEvent != NULL);
+        memset(&evTr, 0, sizeof(evTr));
+        RunEventScr((const EventScr *)sLastCalledEvent, &evTr);
+        EXPECT(CountTextShown(&evTr, GRADO_MSG_SCN_CH18_ELWIN_FREED) == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwinFreed) == GRADO_STATE_VALUE_VALID
+            && elwinFreed == 0);
+
+        /* Turn 5 Red Phase does NOT abandon Lund when Elwin died in CH-14. */
+        gPlaySt.chapterTurnNumber = 5;
+        gPlaySt.faction = FACTION_RED;
+        EXPECT(GradoCh18_TryLundFailedEscape() == 0);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_LUND) != NULL);
+
+        /* Lund entering escape corridor (18,12) escapes cleanly instead of ABANDONED. */
         lund = GetUnitFromCharId(GRADO_CHAR_LUND);
         EXPECT(lund != NULL);
         lund->xPos = 18; lund->yPos = 12;
