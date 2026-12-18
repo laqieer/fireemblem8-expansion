@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "portraitId": 75,
+  "symbol": "GradoHolk",
+  "blinkKind": "FACE_BLINK_NORMAL",
+  "anchors": {
+    "eyes": [
+      3,
+      2
+    ],
+    "mouth": [
+      3,
+      4
+    ]
+  },
+  "frames": {
+    "main": [
+      0,
+      0,
+      80,
+      72
+    ],
+    "minimug": [
+      80,
+      0,
+      32,
+      32
+    ],
+    "eyeOpen": [
+      0,
+      72,
+      32,
+      16
+    ],
+    "eyeClosed": [
+      32,
+      72,
+      32,
+      16
+    ],
+    "mouthClosed": [
+      64,
+      72,
+      32,
+      16
+    ],
+    "mouthOpen": [
+      96,
+      72,
+      32,
+      16
+    ]
+  },
+  "alias": {
+    "mode": "generated",
+    "components": {}
+  }
+}

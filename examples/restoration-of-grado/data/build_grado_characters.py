@@ -498,6 +498,80 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     newlyon["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
     newlyon["attributes"] = ["CA_BOSS"]
 
+    # 7. M5 (CH13..CH16) Vosk, Lund, & Holk.
+    vosk = by_id["CHARACTER_BERAN"]
+    vosk["nameTextId"] = msg_ids["UI-NAME-BOSS-CH14-VOSK"]
+    vosk["descTextId"] = msg_ids["UI-DESC-BOSS-CH14-VOSK"]
+    vosk["defaultClass"] = "CLASS_PALADIN"
+    vosk["portrait"] = 73
+    vosk["baseLevel"] = 8
+    vosk["base"] = _personal_base(
+        {"hp": 46, "pow": 18, "skl": 16, "spd": 15, "lck": 6, "def": 15, "res": 9, "con": 13},
+        cls_bases["CLASS_PALADIN"],
+    )
+    vosk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A", "ITYPE_SWORD": "WPN_EXP_B"}
+    vosk["attributes"] = ["CA_BOSS"]
+
+    lund = by_id["CHARACTER_PABLO"]
+    lund["nameTextId"] = msg_ids["UI-NAME-CHAR-LUND"]
+    lund["descTextId"] = msg_ids["UI-DESC-CHAR-LUND"]
+    lund["defaultClass"] = "CLASS_SAGE"
+    lund["portrait"] = 74
+    lund["baseLevel"] = 8
+    lund["base"] = _personal_base(
+        {"hp": 38, "pow": 16, "skl": 14, "spd": 12, "lck": 7, "def": 9, "res": 16, "con": 8},
+        cls_bases["CLASS_SAGE"],
+    )
+    lund["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}
+    lund["attributes"] = ["CA_BOSS"]
+
+    holk = by_id["CHARACTER_ZONTA"]
+    holk["nameTextId"] = msg_ids["UI-NAME-BOSS-CH15-HOLK"]
+    holk["descTextId"] = msg_ids["UI-DESC-BOSS-CH15-HOLK"]
+    holk["defaultClass"] = "CLASS_WARRIOR"
+    holk["portrait"] = 75
+    holk["baseLevel"] = 7
+    holk["base"] = _personal_base(
+        {"hp": 50, "pow": 20, "skl": 14, "spd": 12, "lck": 5, "def": 12, "res": 6, "con": 15},
+        cls_bases["CLASS_WARRIOR"],
+    )
+    holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
+    holk["attributes"] = ["CA_BOSS"]
+
+    # M5 project-owned NPC identities (0xA0 Refugee, 0xA3 Elwin, 0xA4 Village Rep,
+    # 0xA5 Rausten Envoy, 0xA7 Evacuee) — replaces untouched stock "Enemy" (615) rows.
+    ch13_refugee = by_cid[0xA0]
+    ch13_refugee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch13_refugee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch13_refugee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch13_refugee["baseLevel"] = 1
+
+    elwin = by_cid[0xA3]
+    elwin["nameTextId"] = msg_ids["UI-NAME-NPC-ELWIN"]
+    elwin["descTextId"] = msg_ids["UI-DESC-NPC-ELWIN"]
+    elwin["defaultClass"] = "CLASS_CIVILIAN_M1"
+    elwin["baseLevel"] = 1
+
+    village_rep = by_cid[0xA4]
+    village_rep["nameTextId"] = msg_ids["UI-NAME-NPC-VILLAGE-REP"]
+    village_rep["descTextId"] = msg_ids["UI-DESC-NPC-VILLAGE-REP"]
+    village_rep["defaultClass"] = "CLASS_CIVILIAN_F1"
+    village_rep["baseLevel"] = 1
+    village_rep["attributes"] = ["CA_FEMALE"]
+
+    envoy = by_cid[0xA5]
+    envoy["nameTextId"] = msg_ids["UI-NAME-NPC-ENVOY"]
+    envoy["descTextId"] = msg_ids["UI-DESC-NPC-ENVOY"]
+    envoy["defaultClass"] = "CLASS_BISHOP"
+    envoy["baseLevel"] = 6
+    envoy["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B", "ITYPE_LIGHT": "WPN_EXP_C"}
+
+    ch16_evacuee = by_cid[0xA7]
+    ch16_evacuee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch16_evacuee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch16_evacuee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch16_evacuee["baseLevel"] = 1
+
     # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
     # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
     for npc_cid, name_seg in (

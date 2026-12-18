@@ -1,0 +1,62 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1900,
+      "name": "ch13_opening_loaded",
+      "probes": [
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000d0012"
+        },
+        {
+          "address": "gCharacterData+0x0F85",
+          "size": 1,
+          "value": "0x47"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000003e8"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x0e"
+        },
+        {
+          "address": "gUnitArrayBlue+0x186",
+          "size": 2,
+          "value": "0x1417"
+        },
+        {
+          "address": "gUnitArrayBlue+0x191",
+          "size": 1,
+          "value": "0xb5"
+        },
+        {
+          "address": "gUnitArrayGreen+0x12",
+          "size": 1,
+          "value": "0x18"
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1,
+          "value": "0x0d"
+        },
+        {
+          "address": "gUnitArrayRed+0xF6",
+          "size": 2,
+          "value": "0x0f1d"
+        },
+        {
+          "address": "gUnitArrayRed+0x101",
+          "size": 1,
+          "value": "0x79"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m5-ch13-baldric-equipable-live"
+}

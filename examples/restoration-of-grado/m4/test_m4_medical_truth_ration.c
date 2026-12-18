@@ -1879,7 +1879,7 @@ static void RunTestChapterTitles(void)
     int i;
     for (id = 0; id <= 13; id++)
         EXPECT(GradoChapterTitle_RenderToBuffer(buf, id) == TRUE);
-    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 14) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 18) == FALSE);
 
     for (i = 0; i < 4; i++)
     {

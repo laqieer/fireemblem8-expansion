@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "name": "grado-m5-ch15-dual-choice-live",
+  "frames": [
+    { "start": 90, "end": 95, "keys": ["A"] },
+    { "start": 155, "end": 160, "keys": ["START"] },
+    { "start": 220, "end": 225, "keys": ["A"] },
+    { "start": 285, "end": 290, "keys": ["START"] },
+    { "start": 700, "end": 705, "keys": ["A"] },
+    { "start": 950, "end": 955, "keys": ["START"] },
+    { "start": 1160, "end": 1165, "keys": ["A"] },
+    { "start": 1260, "end": 1265, "keys": ["A"] },
+    { "start": 2050, "end": 2055, "keys": ["START"] },
+    { "start": 2250, "end": 2255, "keys": ["START"] },
+    { "start": 2520, "end": 2525, "keys": ["LEFT"] },
+    { "start": 2560, "end": 2565, "keys": ["A"] },
+    { "start": 2600, "end": 2605, "keys": ["UP"] },
+    { "start": 2640, "end": 2645, "keys": ["A"] },
+    { "start": 3340, "end": 3359, "keys": ["A"] },
+    { "start": 3360, "end": 3365, "keys": ["A", "START"] },
+    { "start": 3366, "end": 3560, "keys": ["A"] },
+    { "start": 3610, "end": 3615, "keys": ["B"] },
+    { "start": 3690, "end": 3695, "keys": ["A"] },
+    { "start": 3820, "end": 3825, "keys": ["A"] },
+    { "start": 3940, "end": 3945, "keys": ["B"] },
+    { "start": 4060, "end": 4065, "keys": ["A"] },
+    { "start": 4190, "end": 4195, "keys": ["A"] },
+    { "start": 4310, "end": 4315, "keys": ["A"] },
+    { "start": 4480, "end": 4485, "keys": ["A"] },
+    { "start": 4620, "end": 4639, "keys": ["A"] },
+    { "start": 4640, "end": 4645, "keys": ["A", "START"] },
+    { "start": 4646, "end": 4840, "keys": ["A"] },
+    { "start": 4890, "end": 4895, "keys": ["B"] },
+    { "start": 4970, "end": 4975, "keys": ["A"] },
+    { "start": 5100, "end": 5105, "keys": ["A"] },
+    { "start": 5220, "end": 5225, "keys": ["B"] },
+    { "start": 5340, "end": 5345, "keys": ["DOWN"] },
+    { "start": 5380, "end": 5385, "keys": ["DOWN"] },
+    { "start": 5420, "end": 5425, "keys": ["A"] },
+    { "start": 5550, "end": 5555, "keys": ["A"] },
+    { "start": 5670, "end": 5675, "keys": ["A"] },
+    { "start": 5840, "end": 5845, "keys": ["A"] }
+  ],
+  "checkpoints": [
+    {
+      "name": "ch15_turn1_ready",
+      "frame": 2500,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x0E", "size": 1 },
+        { "address": "gPlaySt+0x10", "size": 2 },
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "gBmMapSize", "size": 4 },
+        { "address": "gUnitArrayBlue+0x188", "size": 2 },
+        { "address": "gUnitArrayBlue+0x18A", "size": 2 },
+        { "address": "gUnitArrayBlue+0x194", "size": 1 },
+        { "address": "gUnitArrayBlue+0x196", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_med_held_a_no_commit",
+      "frame": 3550,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x0E", "size": 1 },
+        { "address": "gPlaySt+0x10", "size": 2 },
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_med_b_blocked",
+      "frame": 3660,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_med_pending_before_cancel",
+      "frame": 3780,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_med_after_cancel_back",
+      "frame": 4020,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_med_confirmed_full",
+      "frame": 4440,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_data_held_a_no_commit",
+      "frame": 4830,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_data_pending_before_cancel",
+      "frame": 5060,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_data_after_cancel_back",
+      "frame": 5300,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_data_confirmed_retain",
+      "frame": 5950,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x0E", "size": 1 },
+        { "address": "gPlaySt+0x10", "size": 2 },
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    }
+  ]
+}

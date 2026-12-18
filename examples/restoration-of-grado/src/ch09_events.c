@@ -57,36 +57,20 @@ static const struct UnitDefinition sGradoCh09Enemies[] = {
 
 static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_RESTORE, ITEM_VULNERARY, ITEM_ELIXIR, 0 };
 
+/* Shared difficulty-aware enemy loader for M4+ initial squads and reinforcements:
+ * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
+ * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
 void GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
-    int i, delta = 0;
-    u8 occupied[FACTION_PURPLE];
+    u8 savedChapter;
 
-    for (i = 0; i < FACTION_PURPLE; i++)
-        occupied[i] = 0;
-    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
-    {
-        struct Unit * u = GetUnit(i);
-        if (UNIT_IS_VALID(u))
-            occupied[i] = 1;
-    }
-
-    LoadUnits(defs);
-
-    if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
-        delta = -(int)GetROMChapterStruct(chapterIndex)->easyModeLevelMalus;
-    else if (gPlaySt.chapterStateBits & PLAY_FLAG_HARD)
-        delta = (int)GetROMChapterStruct(chapterIndex)->difficultModeLevelBonus;
-
-    if (delta == 0)
+    if (defs == NULL)
         return;
 
-    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
-    {
-        struct Unit * u = GetUnit(i);
-        if (!occupied[i] && UNIT_IS_VALID(u) && !(u->state & US_DEAD))
-            UnitApplyBonusLevels(u, delta);
-    }
+    savedChapter = gPlaySt.chapterIndex;
+    gPlaySt.chapterIndex = chapterIndex;
+    Grado_LoadUnitsSafe(defs);
+    gPlaySt.chapterIndex = savedChapter;
 }
 
 void GradoCh09_InitOpeningState(void)

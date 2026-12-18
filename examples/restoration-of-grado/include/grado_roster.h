@@ -106,6 +106,24 @@ enum GradoCharacterId
     GRADO_CHAR_CH11_GRAIN_WAGON = 0x9C,
     GRADO_CHAR_CH11_RAIDER = 0x9D,
     GRADO_CHAR_CH12_SUMMON_SHADE = 0x9E,
+
+    /* M5 (CH13..CH16) returning allies, bosses, Count Lund, & dedicated squad PIDs */
+    GRADO_CHAR_TANA = CHARACTER_TANA,
+    GRADO_CHAR_LARACHEL = CHARACTER_LARACHEL,
+    GRADO_CHAR_DOZLA = CHARACTER_DOZLA,
+    GRADO_CHAR_BOSS_CH14_VOSK = CHARACTER_BERAN,
+    GRADO_CHAR_LUND = CHARACTER_PABLO,
+    GRADO_CHAR_BOSS_CH15_HOLK = CHARACTER_ZONTA,
+    GRADO_CHAR_CH13_WYVERN_OLD = 0x9F,
+    GRADO_CHAR_CH13_REFUGEE = 0xA0,
+    GRADO_CHAR_CH13_MONSTER = 0xA1,
+    GRADO_CHAR_CH14_RESTORATIONIST = 0xA2,
+    GRADO_CHAR_CH14_ELWIN = 0xA3,
+    GRADO_CHAR_CH14_VILLAGE_REP = 0xA4,
+    GRADO_CHAR_CH15_ENVOY = 0xA5,
+    GRADO_CHAR_CH15_MILITIA = 0xA6,
+    GRADO_CHAR_CH16_EVACUEE = 0xA7,
+    GRADO_CHAR_CH16_FISSURE_FOE = 0xA8,
 };
 
 /* Logical Grado chapter indices aligned 1:1 with grado_campaign_state.def.
@@ -122,6 +140,42 @@ enum GradoChapterId
     GRADO_CHAPTER_CH10  = 11,
     GRADO_CHAPTER_CH11  = 12,
     GRADO_CHAPTER_CH12  = 13,
+    GRADO_CHAPTER_CH13  = 14,
+    GRADO_CHAPTER_CH14  = 15,
+    GRADO_CHAPTER_CH15  = 16,
+    GRADO_CHAPTER_CH16  = 17,
+};
+
+enum GradoWyvernChoice
+{
+    GRADO_WYVERN_UNSET   = 0,
+    GRADO_WYVERN_SHIELD  = 1,
+    GRADO_WYVERN_ARMY    = 2,
+    GRADO_WYVERN_DISBAND = 3,
+};
+
+enum GradoVillageChoice
+{
+    GRADO_VILLAGE_UNSET    = 0,
+    GRADO_VILLAGE_SELF     = 1,
+    GRADO_VILLAGE_GARRISON = 2,
+    GRADO_VILLAGE_MEDIATE  = 3,
+};
+
+enum GradoRaustenMedChoice
+{
+    GRADO_RAUSTEN_MED_UNSET   = 0,
+    GRADO_RAUSTEN_MED_FULL    = 1,
+    GRADO_RAUSTEN_MED_LIMITED = 2,
+    GRADO_RAUSTEN_MED_REFUSE  = 3,
+};
+
+enum GradoRaustenDataChoice
+{
+    GRADO_RAUSTEN_DATA_UNSET     = 0,
+    GRADO_RAUSTEN_DATA_SURRENDER = 1,
+    GRADO_RAUSTEN_DATA_JOINT     = 2,
+    GRADO_RAUSTEN_DATA_RETAIN    = 3,
 };
 
 enum GradoMedNetLevel
@@ -186,6 +240,21 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh09Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh10Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh11Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh12Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh13Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh14Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh15Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh16Events;
+extern CONST_DATA EventScr EventScr_GradoCh14_ChestOceanSeal[];
+extern CONST_DATA EventScr EventScr_GradoCh15_ChestPhysic[];
+extern CONST_DATA EventScr EventScr_GradoCh15_GameOverEnvoy[];
+extern CONST_DATA EventScr EventScr_GradoCh15_DualChoice[];
+extern CONST_DATA EventScr EventScr_GradoCh15_MidNegotiation[];
+extern CONST_DATA EventScr EventScr_GradoCh15_TempleArrival[];
+extern CONST_DATA EventScr EventScr_GradoCh15_DefeatAll[];
+extern CONST_DATA EventScr EventScr_GradoCh15_PostAction[];
+extern CONST_DATA EventScr EventScr_GradoCh16_ChestVault[];
+extern CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[];
+extern CONST_DATA EventScr EventScr_GradoCh16_WestEscape[];
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[];
@@ -408,5 +477,60 @@ void GradoCh12_OpenChestSeal(void);
 void GradoCh12_OpenChestGold(void);
 int GradoCh12_CountActiveCoreAxes(void);
 void GradoCh12_RecordClear(void);
+
+/* M5 (CH13..CH16) typed C hooks. */
+void GradoCh13_InitOpeningState(void);
+void GradoCh13_PersuadeOldGuard(void);
+void GradoCh13_CheckSealRuin(void);
+void GradoCh13_ResetRuinFlagIfUnsealed(void);
+void GradoCh13_SpawnFiniteSurge(int turnNumber);
+void GradoCh13_VisitVillage(void);
+void GradoCh13_RecordOmen(void);
+int GradoCh13_CountAliveRefugees(void);
+void GradoCh13_ApplyWyvernChoice(u16 choice);
+void GradoCh13_SelectPendingWyvern(u16 choice);
+int GradoCh13_ConfirmPendingWyvern(int confirmed);
+void GradoCh13_RecordClear(void);
+
+void GradoCh14_InitOpeningState(void);
+void GradoCh14_VisitVillage(void);
+void GradoCh14_OpenChestOceanSeal(void);
+void GradoCh14_ApplyVillageChoice(u16 choice);
+void GradoCh14_SelectPendingVillage(u16 choice);
+int GradoCh14_ConfirmPendingVillage(int confirmed);
+void GradoCh14_RecordClear(void);
+
+void GradoCh15_InitOpeningState(void);
+int GradoCh15_IsShopOpen(void);
+int GradoCh15_IsEnvoyAlive(void);
+int GradoCh15_IsEnvoyAtTemple(void);
+int GradoCh15_HasEnvoyArrivedAtTemple(void);
+void GradoCh15_CheckEscortOutcome(void);
+void GradoCh15_CheckEndingEscortArrived(void);
+void GradoCh15_CheckDefeatAllEscort(void);
+void GradoCh15_CheckPostAction(void);
+void GradoCh15_CheckTempleArrival(void);
+void GradoCh15_OpenChestPhysic(void);
+void GradoCh15_RecordOmen(void);
+void GradoCh15_ApplyRaustenMedChoice(u16 choice);
+void GradoCh15_ApplyRaustenDataChoice(u16 choice);
+void GradoCh15_SelectPendingMed(u16 choice);
+int GradoCh15_ConfirmPendingMed(int confirmed);
+void GradoCh15_SelectPendingData(u16 choice);
+int GradoCh15_ConfirmPendingData(int confirmed);
+void GradoCh15_RecordClear(void);
+
+int GradoCh16_ComputeEvacueeHp(void);
+void GradoCh16_InitOpeningState(void);
+void GradoCh16_ForecastQuake(void);
+void GradoCh16_TriggerAftershock(void);
+void GradoCh16_ClaimArmory(void);
+void GradoCh16_ResetArmoryFlagIfUnclaimed(void);
+void GradoCh16_OpenChestVault(void);
+int GradoCh16_CountEvacuated(void);
+void GradoCh16_EvacuateOneSquad(struct Unit * evac);
+void GradoCh16_CheckWestEscape(void);
+void GradoCh16_ResetEscapeFlag(void);
+void GradoCh16_RecordClear(void);
 
 #endif /* GUARD_GRADO_ROSTER_H */

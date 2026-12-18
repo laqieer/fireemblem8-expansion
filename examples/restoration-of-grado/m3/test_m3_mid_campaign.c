@@ -1836,7 +1836,7 @@ static void RunTestCh08Main(void)
         EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, (u32)tid) == TRUE);
         EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
     }
-    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 14) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 18) == FALSE);
 }
 
 static void RunTestReviewRegressions(void)
@@ -2324,7 +2324,7 @@ static void RunTestDebugToolsChapterAvailability(void)
     EXPECT(GetROMChapterStruct(CHAPTER_48)->internalName == NULL
         || GetROMChapterStruct(CHAPTER_48)->internalName[0] == '\0');
     EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_48) == 0);
-    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_E_14) == 0);
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_E_18) == 0);
 }
 
 /* PR #543 Review 6403486787:

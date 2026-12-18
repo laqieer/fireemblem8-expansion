@@ -1228,3 +1228,297 @@ Witness[X]
 
 ## GRADO_MSG_UI_NAME_NPC_CH11_WAGON
 Wagon[X]
+
+## GRADO_MSG_UI_TITLE_CH_13
+Wyverns No Longer Invade[X]
+
+## GRADO_MSG_UI_OBJ_CH_13
+Defeat all foes[X]
+
+## GRADO_MSG_UI_TITLE_CH_14
+Amelia's Village[X]
+
+## GRADO_MSG_UI_OBJ_CH_14
+Seize the manor gate[X]
+
+## GRADO_MSG_UI_TITLE_CH_15
+Rausten's Terms[X]
+
+## GRADO_MSG_UI_OBJ_CH_15
+Escort envoy (8 turns)[X]
+
+## GRADO_MSG_UI_TITLE_CH_16
+The Southern Fissure[X]
+
+## GRADO_MSG_UI_OBJ_CH_16
+Escape the fissure[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH14_VOSK
+Vosk[X]
+
+## GRADO_MSG_UI_NAME_CHAR_LUND
+Lund[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH15_HOLK
+Holk[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH14_VOSK
+A restorationist paladin holding[NL]Amelia's home village for Lund.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_LUND
+A Grado count backing restorationists[NL]with forged decrees and gold.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH15_HOLK
+A hardline warrior inciting militia[NL]against the Rausten envoys.[X]
+
+## GRADO_MSG_CHOICE_CH13_WYVERN_SHIELD_LABEL
+People's Shield[X]
+
+## GRADO_MSG_CHOICE_CH13_WYVERN_ARMY_LABEL
+Standing Army[X]
+
+## GRADO_MSG_CHOICE_CH13_WYVERN_DISBAND_LABEL
+Minimal Guard[X]
+
+## GRADO_MSG_CHOICE_CH14_VILLAGE_SELF_LABEL
+Local Self-Rule[X]
+
+## GRADO_MSG_CHOICE_CH14_VILLAGE_GARRISON_LABEL
+Direct Garrison[X]
+
+## GRADO_MSG_CHOICE_CH14_VILLAGE_MEDIATE_LABEL
+Mediated Charter[X]
+
+## GRADO_MSG_CHOICE_CH15_MED_FULL_LABEL
+Full Medical Aid[X]
+
+## GRADO_MSG_CHOICE_CH15_MED_LIMITED_LABEL
+Bounded Medical Aid[X]
+
+## GRADO_MSG_CHOICE_CH15_MED_REFUSE_LABEL
+Refuse Oversight[X]
+
+## GRADO_MSG_CHOICE_CH15_DATA_SURRENDER_LABEL
+Surrender Research[X]
+
+## GRADO_MSG_CHOICE_CH15_DATA_JOINT_LABEL
+Joint Custody[X]
+
+## GRADO_MSG_CHOICE_CH15_DATA_RETAIN_LABEL
+Retain in Grado[X]
+
+## GRADO_MSG_SCN_CH13_OPEN_01_NARRATION
+Quakes split the mountain pass.[NL]Wyverns circle trapped refugees.[A][X]
+
+## GRADO_MSG_SCN_CH13_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Tana][OpenMidLeft]Cormag: These wings flew for conquest[NL]too long. Today we lift the living.[A][NL][OpenMidRight]Tana: Frelia's skies lend you aid.[NL]Lead the way, Cormag![A][X]
+
+## GRADO_MSG_SCN_CH13_TANA_JOIN
+Tana swoops in from Frelia's ridge[NL]to aid the mountain rescue![A][X]
+
+## GRADO_MSG_SCN_CH13_TALK_OLDGUARD
+[OpenMidLeft][LoadFace][FID_Cormag]Cormag: Look below! Those are Grado's[NL]own people! Lower your lances![A][X]
+
+## GRADO_MSG_SCN_CH13_SEAL_RUIN
+The quake-cracked shrine is sealed,[NL]halting further monster surges.[A][X]
+
+## GRADO_MSG_SCN_CH13_VILLAGE
+Grateful mountain villagers pool[NL]1,000 gold for the rescue corps.[A][X]
+
+## GRADO_MSG_SCN_CH13_OMEN
+Dark resonance hums beneath the peak - [NL]a deeper quake is still coming.[A][X]
+
+## GRADO_MSG_SCN_CH13_BATTLE_BALDRIC_CORMAG
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_GradoBaldric]Baldric: You turned wyverns into[NL]pack mules, Cormag![A][NL][OpenMidLeft]Cormag: Better a shield for farmers[NL]than a blade for dead dreams.[A][X]
+
+## GRADO_MSG_SCN_CH13_BATTLE_BALDRIC_OTHER
+[OpenMidRight][LoadFace][FID_GradoBaldric]Baldric: No surrender! The Imperial[NL]wings die in the sky![A][X]
+
+## GRADO_MSG_SCN_CH13_BATTLE_BALDRIC_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoBaldric]Baldric: So the empire really is...[NL]finished... Fly on, Cormag...[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_PROMPT
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Cormag: The riders look to us now.[NL]What purpose shall Grado's army serve?[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_SHIELD
+Grado's wyverns swear an oath as a[NL]civic shield for rescue and relief.[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_ARMY
+Grado's wyverns remain a standing[NL]national force defending the borders.[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_DISBAND
+The wyvern corps is pared down to a[NL]small frontier patrol and demobilized.[A][X]
+
+## GRADO_MSG_SCN_CH13_END_01
+With the pass cleared, news arrives[NL]of unrest inside Amelia's home village.[A][X]
+
+## GRADO_MSG_SCN_CH14_OPEN_01_NARRATION
+Count Lund's restorationists occupy[NL]Amelia's childhood village.[A][X]
+
+## GRADO_MSG_SCN_CH14_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_GradoLund]Lund: Old order brings peace, child.[NL]Your neighbors asked for our banner.[A][NL][OpenMidLeft]Amelia: Not under forged writs![NL]This village chooses its own future![A][X]
+
+## GRADO_MSG_SCN_CH14_VILLAGE
+Villagers hand over Count Lund's[NL]forged tax seal and 800 gold.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHEST
+Recovered an Ocean Seal from the[NL]restorationist strongbox.[A][X]
+
+## GRADO_MSG_SCN_CH14_EXPOSURE
+Lund's forged writs are exposed to[NL]the whole square; his guards waver.[A][X]
+
+## GRADO_MSG_SCN_CH14_BATTLE_VOSK_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_GradoVosk]Vosk: A village girl playing stateswoman![NL]Step aside for real authority![A][NL][OpenMidLeft]Amelia: I know every roof here.[NL]I won't let you rule them by fear![A][X]
+
+## GRADO_MSG_SCN_CH14_BATTLE_VOSK_OTHER
+[OpenMidRight][LoadFace][FID_GradoVosk]Vosk: Hold the manor gate! Count Lund's[NL]order must endure![A][X]
+
+## GRADO_MSG_SCN_CH14_BATTLE_VOSK_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoVosk]Vosk: Even her own neighbors... turned[NL]away from the old banner...[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_PROMPT
+[OpenMidLeft][LoadFace][FID_Amelia]Amelia: The square is quiet again.[NL]How should my home village be governed?[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_SELF
+Amelia backs full village self-rule,[NL]entrusting recovery to elected elders.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_GARRISON
+Amelia stations a direct garrison to[NL]guard roads and deter Lund's agents.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_MEDIATE
+Amelia brokers a shared charter[NL]between elders and the capital.[A][X]
+
+## GRADO_MSG_SCN_CH14_END_01
+From the east come Rausten's envoys,[NL]bearing medicine - and strict conditions.[A][X]
+
+## GRADO_MSG_SCN_CH15_OPEN_01_NARRATION
+Rausten's envoys face hostile militia.[NL]Escort them safely to the temple hall.[A][X]
+
+## GRADO_MSG_SCN_CH15_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_LArachel][OpenMidRight][LoadFace][FID_Dozla][OpenMidLeft]L'Arachel: Fear not, good people of[NL]Grado! Aid arrives in radiant style![A][NL][OpenMidRight]Dozla: Gwahaha! Lead the way,[NL]Princess L'Arachel![A][X]
+
+## GRADO_MSG_SCN_CH15_CHEST
+Secured a Physic staff and 1,200 gold[NL]from the temple supply chest.[A][X]
+
+## GRADO_MSG_SCN_CH15_OMEN
+Even sacred wards tremble - the southern[NL]faultline groans under dark pressure.[A][X]
+
+## GRADO_MSG_SCN_CH15_BATTLE_HOLK_OTHER
+[OpenMidRight][LoadFace][FID_GradoHolk]Holk: Better to starve free than kneel[NL]to foreign temples![A][X]
+
+## GRADO_MSG_SCN_CH15_BATTLE_HOLK_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoHolk]Holk: Mark my words... aid always[NL]comes with chains...[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_PROMPT
+[OpenMidLeft][LoadFace][FID_Natasha][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Natasha: First, we must set the terms[NL]for Rausten's clerics and medicine.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_FULL
+Grado accepts full Rausten medical aid[NL]and open temple supervision (+1,500G).[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_LIMITED
+Grado sets bounded medical terms,[NL]sharing supplies under local clinics.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_REFUSE
+Grado refuses foreign temple oversight;[NL]the temple depot closes its doors.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_PROMPT
+[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Knoll: Now the harder covenant - what[NL]becomes of Grado's dark-stone research?[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_SURRENDER
+Grado surrenders the sealed research[NL]archives to Rausten's vaults.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_JOINT
+Grado and Rausten place the archives[NL]under dual-key joint custody.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN
+Grado retains sole custody of the[NL]archives, bearing every risk itself.[A][X]
+
+## GRADO_MSG_SCN_CH15_END_01
+Before the ink dries, violent tremors[NL]rip open the southern borderlands.[A][X]
+
+## GRADO_MSG_SCN_CH16_OPEN_01_NARRATION
+A massive aftershock tears three rifts[NL]in the south! Escort all evacuees west![A][X]
+
+## GRADO_MSG_SCN_CH16_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Natasha][OpenMidLeft]Cormag: Hold the western exits![NL]Get every family clear of the rockfall![A][NL][OpenMidRight]Natasha: Keep the injured moving![NL]No one gets left behind![A][X]
+
+## GRADO_MSG_SCN_CH16_QUAKE_WARN
+Warning! The central fault is shifting - [NL]rockfall and fissures strike next turn![A][X]
+
+## GRADO_MSG_SCN_CH16_CITY_REVEALED
+Beyond the dust rises a phantom[NL]of the old Imperial Capital![A][X]
+
+## GRADO_MSG_SCN_CH16_ARMORY
+Reclaimed the cracked imperial armory[NL]before Oathsworn looters stripped it.[A][X]
+
+## GRADO_MSG_SCN_CH16_CHEST
+Salvaged a Bright Lance and 1,500 gold[NL]from the vault chest.[A][X]
+
+## GRADO_MSG_SCN_CH16_EVAC_DONE
+An evacuee squad reaches the western[NL]ridge safely![A][X]
+
+## GRADO_MSG_SCN_CH16_BATTLE_WEISS_KNOLL
+[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_GradoWeiss]Weiss: Behold the vault the quake opened,[NL]Knoll! The empire rises again![A][NL][OpenMidLeft]Knoll: Only echoes rise from graves,[NL]Weiss. Your ritual ends here.[A][X]
+
+## GRADO_MSG_SCN_CH16_BATTLE_WEISS_OTHER
+[OpenMidRight][LoadFace][FID_GradoWeiss]Weiss: Let the fissure swallow this[NL]weak new regime![A][X]
+
+## GRADO_MSG_SCN_CH16_BATTLE_WEISS_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoWeiss]Weiss: Too late... the imperial vault is[NL]already awake... The generals return...[A][X]
+
+## GRADO_MSG_SCN_CH16_END_01
+The evacuees are safe, yet the[NL]phantom city looms over the tomb.[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_SHIELD_CONFIRM
+Confirm People's Shield?[NL]Wyverns focus on rescue and relief.[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_ARMY_CONFIRM
+Confirm Standing Army?[NL]Wyverns guard Grado's national borders.[A][X]
+
+## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_DISBAND_CONFIRM
+Confirm Minimal Guard?[NL]Most riders demobilize to frontier duty.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_SELF_CONFIRM
+Confirm Local Self-Rule?[NL]Elected elders govern the home village.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_GARRISON_CONFIRM
+Confirm Direct Garrison?[NL]Central troops hold the village roads.[A][X]
+
+## GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_MEDIATE_CONFIRM
+Confirm Mediated Charter?[NL]Elders and capital share local authority.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_FULL_CONFIRM
+Confirm Full Medical Aid?[NL]Rausten sends clerics and monitors.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_LIMITED_CONFIRM
+Confirm Bounded Medical Aid?[NL]Local clinics keep autonomy.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_MED_REFUSE_CONFIRM
+Confirm Refuse Oversight?[NL]Temple aid ends and its depot closes.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_SURRENDER_CONFIRM
+Confirm Surrender Research?[NL]All dark-stone files move to Rausten.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_JOINT_CONFIRM
+Confirm Joint Custody?[NL]Both nations share sealed archive keys.[A][X]
+
+## GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN_CONFIRM
+Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_ELWIN
+Elwin[X]
+
+## GRADO_MSG_UI_NAME_NPC_VILLAGE_REP
+Elder[X]
+
+## GRADO_MSG_UI_NAME_NPC_ENVOY
+Envoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_ELWIN
+A youth from Amelia's home village[NL]caught in the restorationist raid.[X]
+
+## GRADO_MSG_UI_DESC_NPC_VILLAGE_REP
+A respected village elder speaking[NL]for Amelia's hometown council.[X]
+
+## GRADO_MSG_UI_DESC_NPC_ENVOY
+A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]
