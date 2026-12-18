@@ -166,11 +166,13 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         if not (p_rom.is_file() and p_elf.is_file()):
             self._require_or_skip_artifact("primary ROM/ELF not built")
 
-        res = self.verifier.check_m12_reproducible_build(REPO_ROOT, rebuild_second_root=True)
+        res = self.verifier.check_m12_reproducible_build(REPO_ROOT, rebuild_two_fresh_roots=True)
         self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["mode"], "two-independent-fresh-build-roots")
         self.assertTrue(res["byte_identical"])
         self.assertEqual(res["rom_size_bytes"], 32 * 1024 * 1024)
         self.assertEqual(res["rom_a_sha256"], res["rom_b_sha256"])
+        self.assertEqual(res["rom_a_sha256"], patch_release.sha256(p_rom.read_bytes()))
         self.assertEqual(res["save_compat_epoch"], 256)
         self.assertGreaterEqual(res["pt_load_binding_a"]["pt_load_segments_verified"], 1)
         self.assertEqual(
@@ -557,6 +559,36 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 self.verifier.verify_m12_rc_package(
                     syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
                 )
+
+            # (d) Finding 4980911174: a completely self-consistent RC package staged from an older
+            # commit (ROM embedded build_commit == manifest.git_commit == README commit != HEAD)
+            # MUST fail verify_m12_rc_package unless that exact expected_commit is explicitly bound.
+            older_target = self.verifier._with_embedded_build_commit(target_bytes, other_commit)
+            older_pkg_dir = pathlib.Path(tmp) / "rc-pkg-older-commit"
+            self.verifier.stage_m12_rc_package(
+                syn_base,
+                older_target,
+                older_pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=other_commit,
+            )
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError,
+                r"package git_commit=.*does not match expected candidate HEAD=",
+            ):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, older_pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+            explicit_manifest, _ = self.verifier.verify_m12_rc_package(
+                syn_base,
+                older_pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                expected_commit=other_commit,
+            )
+            self.assertEqual(explicit_manifest["git_commit"], other_commit)
 
     def test_m12_packaging_rejects_missing_elf_when_live_boot_requested(self) -> None:
         head_commit = self.verifier._git_head_sha(REPO_ROOT)

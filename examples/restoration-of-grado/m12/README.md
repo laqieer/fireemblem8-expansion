@@ -147,8 +147,10 @@ artifact.
 ### Byte-Exact Reproducibility (`check-repro --two-fresh-roots`)
 
 Building `primary` cleanly into two independent fresh `MODERN_BUILD_ROOT`
-directories produced byte-identical 32 MiB ROMs and byte-identical ELFs with
-verified `PT_LOAD` `PROGBITS` section binding:
+directories produced byte-identical 32 MiB ROMs with independently verified
+ELF `PT_LOAD` `PROGBITS` section binding (each paired ELF's loadable bytes
+match its ROM verbatim; full ELF files are not compared byte-for-byte because
+non-loadable debug/path metadata encodes each independent `MODERN_BUILD_ROOT`):
 
 - **ROM A == ROM B (`33,554,432` B):** byte-identical (`byte_identical: true`,
   both matching the default `primary` build)

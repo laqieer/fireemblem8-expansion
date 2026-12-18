@@ -6812,7 +6812,7 @@
       "limitations": "Automated M12 qualification does not bypass unresolved Beta manual criteria: physical GBA hardware / flashcart boot & SRAM battery persistence and subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment remain explicitly open under .github/manual-testing-handoff.json (waiting-for-manual-testing) unless recorded by @laqieer. #534-authorized AI linguistic acceptance remains explicitly distinct from human native-speaker review. Real FE8U rev-0 base-ROM patch sizing requires an independently obtained local legal base image; CI exercises the exact same BPS producer/applier deterministically against a synthetic 16 MiB base image.",
       "automation": [
         {
-          "command": "python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all",
+          "command": "python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots",
           "evidence": "examples/restoration-of-grado/m12/verify_m12_slice.py"
         },
         {
