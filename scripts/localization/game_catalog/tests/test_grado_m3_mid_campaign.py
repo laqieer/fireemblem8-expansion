@@ -49,6 +49,22 @@ class GradoM3MidCampaignTests(unittest.TestCase):
             with self.assertRaisesRegex(mod.M3VerificationError, "impassable"):
                 mod.check_maps(td)
 
+            # Reordered-designator negative control (4972009013): .yPosition before .xPosition
+            # must still be parsed and caught on impassable (0,0).
+            reordered = src.replace(".xPosition = 2,\n        .yPosition = 5,", ".yPosition = 0,\n        .xPosition = 0,", 1)
+            self.assertNotEqual(reordered, src)
+            ch05.write_text(reordered, encoding="utf-8")
+            with self.assertRaisesRegex(mod.M3VerificationError, "impassable"):
+                mod.check_maps(td)
+
+            # Unparsed-unit negative control (4972009013): a UnitDefinition missing or using
+            # a non-integer coordinate must fail closed rather than being silently dropped.
+            unparsed = src.replace(".xPosition = 2,\n        .yPosition = 5,", ".xPosition = UNDEFINED_X,\n        .yPosition = 5,", 1)
+            self.assertNotEqual(unparsed, src)
+            ch05.write_text(unparsed, encoding="utf-8")
+            with self.assertRaisesRegex(mod.M3VerificationError, "unparsed UnitDefinition"):
+                mod.check_maps(td)
+
     def test_m3_nine_authored_portraits_and_manifest(self) -> None:
         mod = _load_verify_m3()
         rep = mod.check_portraits(ROOT)
