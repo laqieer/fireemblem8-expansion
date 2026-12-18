@@ -1092,10 +1092,10 @@ Riots erupt outside the white[NL]medical tents as looters eye[A][NL2]the medicin
 [OpenMidLeft][LoadFace][FID_Natasha]The doctors cannot fight back.[NL]Please hold the tents and depot![A][OpenMidRight][LoadFace][FID_Amelia]We will guard every healer and[NL]retake the medicine storehouse![A][X]
 
 ## GRADO_MSG_SCN_CH09_TALK_ELNA
-[OpenLeft][LoadFace][FID_GradoElna]Are you with the relief line?[NL]My staff is ready for the front.[A][NL]Let me come with you; together we[NL]can keep this camp standing.[A][X]
+[OpenLeft][LoadFace][FID_GradoElna]Are you with the relief line?[NL]My staff is ready for the front.[A][NL2]Let me come with you; together we[NL]can keep this camp standing.[A][X]
 
 ## GRADO_MSG_SCN_CH09_TALK_ARTUR
-[OpenRight][LoadFace][FID_Artur]Monsters are drawn to the panic![NL]Let my light magic shield the camp.[A][NL]Point me toward the breach, and[NL]I will keep the healers standing.[A][X]
+[OpenRight][LoadFace][FID_Artur]Monsters are drawn to the panic![NL]Let my light magic shield the camp.[A][NL2]Point me toward the breach, and[NL]I will keep the healers standing.[A][X]
 
 ## GRADO_MSG_SCN_CH09_VILLAGE
 Refugee elders pooled 1,000 gold[NL]to purchase winter medicine.[A][X]
