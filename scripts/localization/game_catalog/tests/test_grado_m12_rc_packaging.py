@@ -1015,6 +1015,18 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.assertFalse(cli_pending["automated_rc_checks_passed"])
             self.assertEqual(cli_pending["status"], "pending_real_fe8u_base")
 
+            # --allow-pending-holds MUST still exit 2 when automated_rc_checks_passed is False
+            # (missing required real FE8U rev-0 base ROM is not a manual-only hold)!
+            buf_allow_missing = io.StringIO()
+            with contextlib.redirect_stdout(buf_allow_missing):
+                rc_allow_missing = self.verifier.main(
+                    ["check-all", "--two-fresh-roots", "--allow-pending-holds"]
+                )
+            self.assertEqual(rc_allow_missing, 2)
+            cli_allow_missing = json.loads(buf_allow_missing.getvalue())
+            self.assertFalse(cli_allow_missing["automated_rc_checks_passed"])
+            self.assertEqual(cli_allow_missing["status"], "pending_real_fe8u_base")
+
         # Real FE8U tested=True with non-ok status MUST still block RC qualification!
         packaging_real_not_ok = {
             "status": "ok",
