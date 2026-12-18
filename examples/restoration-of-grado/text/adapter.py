@@ -1179,6 +1179,7 @@ def emit_grado_build_inputs(
     c_lines = [
         '#include "global.h"',
         '#include "bmunit.h"',
+        '#include "ending_details.h"',
         '#include "event.h"',
         '#include "EAstdlib.h"',
         '#include "helpbox.h"',
@@ -1194,6 +1195,14 @@ def emit_grado_build_inputs(
             c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro} }},")
     c_lines.append("};")
     c_lines.append("")
+    ending_segs = [seg for seg in segments if seg["kind"] == "ending"]
+    if ending_segs:
+        c_lines.append(f"const struct CharacterEndingEnt gGradoTestEndings[{len(ending_segs) + 1}] = {{")
+        for seg in ending_segs:
+            c_lines.append(f"    {{ .type = CHARACTER_ENDING_SOLO, .textId = {seg['macro']} }},")
+        c_lines.append("    { .type = CHARACTER_ENDING_NONE },")
+        c_lines.append("};")
+        c_lines.append("")
     for seg in segments:
         if seg["renderer"] == "talk_dialogue_240":
             c_lines.append(f"CONST_DATA EventScr EventScr_{seg['macro']}[] = {{")
@@ -1215,7 +1224,7 @@ def emit_grado_build_inputs(
     c_lines.append("")
     c_lines.append("void GradoTestBoxTextConsumers(void) {")
     for seg in segments:
-        if seg["renderer"] == "box_dialogue_192" and seg["kind"] != "ui_desc":
+        if seg["renderer"] == "box_dialogue_192" and seg["kind"] not in ("ui_desc", "ending"):
             c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
     c_lines.append("}")
     c_lines.append("")
@@ -1349,6 +1358,7 @@ def render_grado_release_providers(
         "/* Do not hand-edit; binds all Restoration of Grado narrative segments to real FE8 consumers. */",
         '#include "global.h"',
         '#include "bmunit.h"',
+        '#include "ending_details.h"',
         '#include "event.h"',
         '#include "EAstdlib.h"',
         '#include "helpbox.h"',
@@ -1363,6 +1373,14 @@ def render_grado_release_providers(
             c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro} }},")
     c_lines.append("};")
     c_lines.append("")
+    ending_segs = [seg for seg in segments if seg["kind"] == "ending"]
+    if ending_segs:
+        c_lines.append(f"const struct CharacterEndingEnt gGradoNarrativeEndingConsumers[{len(ending_segs) + 1}] = {{")
+        for seg in ending_segs:
+            c_lines.append(f"    {{ .type = CHARACTER_ENDING_SOLO, .textId = {seg['macro']} }},")
+        c_lines.append("    { .type = CHARACTER_ENDING_NONE },")
+        c_lines.append("};")
+        c_lines.append("")
     for seg in segments:
         if seg["renderer"] == "talk_dialogue_240":
             c_lines.append(f"CONST_DATA EventScr EventScr_{seg['macro']}[] = {{")
@@ -1379,7 +1397,7 @@ def render_grado_release_providers(
     c_lines.append("void GradoNarrative_ReferenceConsumers(void)")
     c_lines.append("{")
     for seg in segments:
-        if seg["renderer"] == "box_dialogue_192" and seg["kind"] != "ui_desc":
+        if seg["renderer"] == "box_dialogue_192" and seg["kind"] not in ("ui_desc", "ending"):
             c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
         elif seg["renderer"] == "system_default_240":
             c_lines.append(f"    (void)GetStringFromIndex({seg['macro']});")

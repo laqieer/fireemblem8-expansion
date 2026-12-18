@@ -31,7 +31,7 @@ def _load_m7_verifier():
 def _eval_make_profile_vars(project: str, profile: str = "") -> dict[str, str]:
     marker = "M7_PROF_JSON="
     cmd = [
-        "make", "--no-print-directory", "-s", "NODEP=1",
+        "make", "--no-print-directory", "-s", "NODEP=1", "MODERN_DRY_RUN=1",
         f"FE8_PROJECT={project}",
         "--eval",
         (

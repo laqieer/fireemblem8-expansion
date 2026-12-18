@@ -2,6 +2,7 @@
 /* Do not hand-edit; binds all Restoration of Grado narrative segments to real FE8 consumers. */
 #include "global.h"
 #include "bmunit.h"
+#include "ending_details.h"
 #include "event.h"
 #include "EAstdlib.h"
 #include "helpbox.h"
@@ -58,6 +59,132 @@ const struct CharacterData gGradoNarrativeCharacters[50] = {
     [47] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_GLEN, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_GLEN },
     [48] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
     [49] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
+};
+
+const struct CharacterEndingEnt gGradoNarrativeEndingConsumers[123] = {
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_001 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_002 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_003 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_006 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_007 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_008 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_009 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_010 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_011 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_012 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_013 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_014 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_015 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_016 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_017 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_019 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_020 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_023 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_024 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_025 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_026 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_027 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_028 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_029 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_030 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_031 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_032 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_033 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_034 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_036 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_037 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_038 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_039 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_040 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_041 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_042 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_043 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_044 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_046 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_047 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_048 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_049 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_050 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_051 },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_AMELIA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_DUESSEL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_KNOLL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_CORMAG },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_NATASHA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ODO },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REVA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REIN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ELNA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FALK },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_PERRIN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VERA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_HALRIC },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_GERIK },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_TETHYS },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_MARISA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VANESSA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FRANZ },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_NEIMI },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_COLM },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_SALEH },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_EWAN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ARTUR },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_LARACHEL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_DOZLA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_TANA },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_010_SELF },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_016_MED_REFUSE },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_017_WYVERN_SHIELD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_019_FOREIGN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_033_AUTONOMY },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_038_MED_FULL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_PAIR_SUP_046_AUTONOMY },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_AMELIA_CH18X },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_DUESSEL_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_KNOLL_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_CORMAG_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_NATASHA_FOREIGN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_NATASHA_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ODO_CENTRAL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ODO_RECKONING },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REVA_SELF },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REVA_GARRISON },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REIN_AUTONOMY },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ELNA_NATASHA_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FALK_SHIELD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FALK_DISBAND },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_PERRIN_CENTRAL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_PERRIN_AUTONOMY },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VERA_TRUTH },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VERA_KNOLL_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VERA_TRUTH_KNOLL_RETIRED },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_HALRIC_SUPPRESS },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VANESSA_FOREIGN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_LARACHEL_MED_FULL },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_LARACHEL_MED_REFUSE },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_TANA_FOREIGN },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ODO_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REVA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_REIN_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ELNA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FALK_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_PERRIN_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VERA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_HALRIC_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_GERIK_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_TETHYS_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_MARISA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_VANESSA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_FRANZ_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_NEIMI_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_COLM_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_SALEH_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_EWAN_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_ARTUR_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_LARACHEL_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_DOZLA_DEAD },
+    { .type = CHARACTER_ENDING_SOLO, .textId = GRADO_MSG_END_SOLO_TANA_DEAD },
+    { .type = CHARACTER_ENDING_NONE },
 };
 
 CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH00_OPEN_01[] = {
@@ -2784,126 +2911,4 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_KNOLL_ABSENT, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_CORMAG_ABSENT, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_NATASHA_ABSENT, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_001, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_002, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_003, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_006, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_007, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_008, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_009, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_010, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_011, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_012, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_013, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_014, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_015, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_016, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_017, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_019, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_020, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_023, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_024, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_025, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_026, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_027, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_028, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_029, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_030, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_031, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_032, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_033, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_034, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_036, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_037, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_038, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_039, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_040, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_041, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_042, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_043, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_044, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_046, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_047, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_048, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_049, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_050, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_051, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_AMELIA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_DUESSEL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_KNOLL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_CORMAG, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_NATASHA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ODO, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REVA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REIN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ELNA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FALK, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_PERRIN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VERA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_HALRIC, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_GERIK, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_TETHYS, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_MARISA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VANESSA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FRANZ, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_NEIMI, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_COLM, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_SALEH, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_EWAN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ARTUR, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_LARACHEL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_DOZLA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_TANA, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_010_SELF, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_016_MED_REFUSE, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_017_WYVERN_SHIELD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_019_FOREIGN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_033_AUTONOMY, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_038_MED_FULL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_PAIR_SUP_046_AUTONOMY, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_AMELIA_CH18X, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_DUESSEL_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_KNOLL_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_CORMAG_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_NATASHA_FOREIGN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_NATASHA_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ODO_CENTRAL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ODO_RECKONING, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REVA_SELF, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REVA_GARRISON, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REIN_AUTONOMY, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ELNA_NATASHA_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FALK_SHIELD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FALK_DISBAND, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_PERRIN_CENTRAL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_PERRIN_AUTONOMY, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VERA_TRUTH, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VERA_KNOLL_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VERA_TRUTH_KNOLL_RETIRED, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_HALRIC_SUPPRESS, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VANESSA_FOREIGN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_LARACHEL_MED_FULL, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_LARACHEL_MED_REFUSE, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_TANA_FOREIGN, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ODO_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REVA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_REIN_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ELNA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FALK_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_PERRIN_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VERA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_HALRIC_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_GERIK_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_TETHYS_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_MARISA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_VANESSA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_FRANZ_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_NEIMI_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_COLM_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_SALEH_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_EWAN_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_ARTUR_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_LARACHEL_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_DOZLA_DEAD, 0);
-    StartBoxDialogue(0, 0, GRADO_MSG_END_SOLO_TANA_DEAD, 0);
 }
