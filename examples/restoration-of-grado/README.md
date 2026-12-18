@@ -947,3 +947,15 @@ reinforcements), no-grind `BATTLEMAP_KIND_STORY` / `MNC2` progression, all 7
 authored shops, 26-character promotion branches, and live ARM7TDMI verification
 (`TC-GRADO-M9-001`), see [`m9/README.md`](m9/README.md).
 
+## Milestone M10 Complete Playable Alpha Qualification (`#338`)
+
+For full integrated 22-chapter playable Alpha qualification (continuous Path A
+full 22-chapter run with real SRAM roundtrips, Path B 20-chapter
+optional-skipped + 4-axis core retreat & ordinary permadeath matrix, Path C all
+4 parallel directions, integrated 22 maps / 27 portraits / 1,003 trilingual
+segments / 44 supports / 74 endings / 3,009 render probes, measured 32 MiB
+`primary` & 16 MiB `reference` ELF/ROM budgets, 14 live ARM7TDMI `libmGBA`
+scenarios, cross-chapter integration defect fixes, and explicit
+`alpha-only-not-distributable` Beta/RC/Release boundaries in
+`TC-GRADO-M10-001`), see [`m10/README.md`](m10/README.md).
+

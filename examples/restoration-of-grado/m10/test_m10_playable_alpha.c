@@ -1,0 +1,3139 @@
+#include "global.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "agb_sram.h"
+#include "bm.h"
+#include "bmbattle.h"
+#include "bmdifficulty.h"
+#include "bmitem.h"
+#include "bmmenu.h"
+#include "bmmind.h"
+#include "bmreliance.h"
+#include "bmsave.h"
+#include "bmtrick.h"
+#include "bmunit.h"
+#include "chap_title.h"
+#include "chapterdata.h"
+#include "cp_common.h"
+#include "ending_details.h"
+#include "event.h"
+#include "eventinfo.h"
+#include "eventscript.h"
+#include "expansion_config.h"
+#include "fontgrp.h"
+#include "hardware.h"
+#include "proc.h"
+#include "scene.h"
+#include "uimenu.h"
+#include "worldmap.h"
+#include "constants/chapters.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "constants/event-flags.h"
+#include "constants/items.h"
+#include "constants/msg.h"
+#include "constants/terrains.h"
+#include "constants/worldmap.h"
+#include "EAstdlib.h"
+
+#include "../include/grado_campaign_state.h"
+#include "../include/grado_ending_rules.h"
+#include "../include/grado_roster.h"
+#include "../include/grado_state_internal.h"
+
+/* Real generated Grado support & character tables (26 playable owners, 44 pairs). */
+#include "grado_m10_generated_tables.inc"
+/* Real TileConfiguration1 terrain table + decoded .mar open-village base tiles. */
+#include "grado_m10_tileconfig1.inc"
+
+/* Production symbols from linked Grado providers and FE8 core sources */
+extern struct CharacterEndingEnt CONST_DATA gCharacterEndings_Eirika[];
+extern struct CharacterEndingEnt CONST_DATA gCharacterEndings_Ephraim[];
+extern struct CharacterEndingEnt * CONST_DATA gCharacterEndingsByRoute[];
+extern struct EndingTitleEnt CONST_DATA gCharacterEndingTitleLut[];
+extern struct EndingDefeatEnt CONST_DATA gCharacterEndingDefeatLut[];
+extern struct SupportTalkEnt CONST_DATA gSupportTalkList[];
+extern struct Text * CONST_DATA gpCharacterEndingTexts;
+extern int GetPidTitleTextId(int pid);
+extern int GetPidDefeatType(int pid);
+extern char * GetPidDefeatedEndingString(int pid);
+extern void EndingBattleInitText(struct EndingBattleTextProc * proc);
+extern bool DoesUnitHavePairedEnding(struct CharacterEndingEnt * pairingEnt, struct Unit * unit);
+extern void LoadNextCharacterEnding(struct CharacterEndingProc * proc);
+extern int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
+extern int GetChapterTitleWM(struct PlaySt * chapterData);
+extern u32 GetBattleMapKind(void);
+extern s8 CanUnitSeize(struct Unit * unit);
+extern bool IsCharacterForceDeployed_(u16 pid);
+extern void DisplayDefeatTalkForPid(u8 pid);
+extern void StartAvailableChestTileEvent(s8 x, s8 y);
+
+/* Real Huffman-encoded English message table from generated msg_data.c */
+extern const u8 * const gMsgTable[];
+extern const u32 gMsgHuffmanTable[];
+extern const u32 * const gMsgHuffmanTableRoot;
+
+/* Real generated class & item tables */
+extern CONST_DATA struct ClassData gClassData[];
+extern CONST_DATA struct ItemData gItemData[];
+
+/* Global engine RAM surfaces */
+struct PlaySt gPlaySt;
+struct Unit gUnitArrayBlue[62];
+struct Unit gUnitArrayRed[50];
+struct Unit gUnitArrayGreen[20];
+struct Unit gUnitArrayPurple[5];
+struct Unit * gActiveUnit = NULL;
+u32 gEventSlots[EVENT_SLOT_COUNT];
+u8 gPermanentFlagBits[0x20];
+u8 gChapterFlagBits[0x10];
+struct ActionData gActionData;
+struct BmSt gBmSt;
+struct BattleUnit gBattleActor;
+struct BattleUnit gBattleTarget;
+CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
+struct LCDControlBuffer gLCDControlBuffer;
+u8 gGenericBuffer[0x2000];
+u16 gBG0TilemapBuffer[32 * 32];
+u16 gBG1TilemapBuffer[32 * 32];
+u16 gBG2TilemapBuffer[32 * 32];
+struct GMapData gGMData;
+struct Struct030017A0 gDungeonState;
+struct ExtraMapInfo * gExtraMapInfo = NULL;
+const void * gChapterDataAssetTable[0x100] = { 0 };
+struct Font * gActiveFont = NULL;
+struct Font gDefaultFont;
+ChapTitle chap_title_data[0x50];
+u16 gPaletteBuffer[0x200];
+s8 sModifiedPalette;
+struct ActiveEventRegistry gActiveEventRegistry;
+struct KeyStatusBuffer sKeyStatusBuffer;
+struct KeyStatusBuffer * gKeyStatusPtr = &sKeyStatusBuffer;
+u16 gUnknown_0202BCB0[0x100];
+
+/* Real monster spawn locations matching src/worldmap_timemons.c so reverting
+ * providers/chapter_title.c's GetChapterTitleWM bound breaks CH-16/CH-17! */
+const u8 gWMMonsterSpawnLocations[WM_MON_LOC_MAX] = {
+    [WM_MON_LOC_0] = WM_NODE_ZahaWoods,
+    [WM_MON_LOC_1] = WM_NODE_AdlasPlains,
+    [WM_MON_LOC_2] = WM_NODE_TerazPlateau,
+    [WM_MON_LOC_3] = WM_NODE_HamillCanyon,
+    [WM_MON_LOC_4] = WM_NODE_Bethroen,
+    [WM_MON_LOC_5] = WM_NODE_ZaalbulMarsh,
+    [WM_MON_LOC_6] = WM_NODE_NarubeRiver,
+    [WM_MON_LOC_7] = WM_NODE_NelerasPeak,
+    [WM_MON_LOC_8] = WM_NODE_MelkaenCoast,
+};
+const u8 gWMMonsterSpawnsSize = WM_MON_LOC_MAX;
+const struct GMapNodeData gWMNodeData[0x40] = { { 0 } };
+
+static u8 sTestBmMapUnitRows[20][20];
+static u8 * sTestBmMapUnitPtrs[20];
+u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
+static u8 sTestBmMapTerrainRows[20][20];
+static u8 * sTestBmMapTerrainPtrs[20];
+u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
+static u16 sTestBmMapBaseTileRows[20][20];
+static u16 * sTestBmMapBaseTilePtrs[20];
+u16 ** gBmMapBaseTiles = sTestBmMapBaseTilePtrs;
+struct Vec2 gBmMapSize = { 20, 15 };
+
+static u8 sTestSram[CART_SRAM_SIZE];
+static const struct ClassData sEmptyClass = { 0 };
+static u16 sTestConvoyItems[200];
+static struct Trap sTestTraps[64];
+static int sTestGameClock = 20260;
+static u32 sTestEventSlotCounter = 0u;
+static char sHostMsgBuf[2048];
+static int sLastProcGotoLabel = -1;
+static int sTileChangeCallCount = 0;
+static int sLastTileChangeId = -1;
+static int sAutoExecCalledEvent = 0;
+static int sGameOverEventCalled = 0;
+static int sMnc2Fired = 0;
+static int sLastMnc2Chapter = -1;
+static int sMnc4Reached = 0;
+static int sProductionTriggerClears = 0;
+static int sTriggerNegControlsPassed = 0;
+static int sPathAVillagesClosedViaEvent = 0;
+static int sVillageClosureNegControlsPassed = 0;
+static int sBwlSramRoundtripVerified = 0;
+static int sBwlSramZeroNegControl = 0;
+static int sDefeatTalkNonLordNegControl = 0;
+static u32 sEvBits = 0u;
+static int sForcedTileCmd = 0;
+
+static int sMenuQueue[32];
+static int sMenuQueueLen = 0;
+static int sMenuQueuePos = 0;
+
+static void FailTest(const char * msg, int line)
+{
+    fprintf(stderr, "M10 FAIL (line %d): %s\n", line, msg);
+    exit(1);
+}
+
+#define EXPECT(cond) \
+    do { \
+        if (!(cond)) \
+            FailTest(#cond, __LINE__); \
+    } while (0)
+
+static void QueueMenus(const int * actions, int n)
+{
+    int i;
+    EXPECT(n >= 0 && n <= 32);
+    sMenuQueueLen = n;
+    sMenuQueuePos = 0;
+    for (i = 0; i < n; i++)
+        sMenuQueue[i] = actions[i];
+}
+
+/* Exact vanilla worldmap node->chapter mapping for CH-00..CH-FINAL so
+ * GradoNative_GetChapterTitleWM genuinely maps CH-16->NarubeRiver & CH-17->NelerasPeak! */
+int WMLoc_GetChapterId(int nodeId)
+{
+    switch (nodeId)
+    {
+        case WM_NODE_ZahaWoods:    return CHAPTER_L_4;
+        case WM_NODE_AdlasPlains:  return CHAPTER_L_6;
+        case WM_NODE_TerazPlateau: return CHAPTER_E_10;
+        case WM_NODE_HamillCanyon: return CHAPTER_E_13;
+        case WM_NODE_Bethroen:     return CHAPTER_E_12;
+        case WM_NODE_NarubeRiver:  return CHAPTER_E_17; /* GRADO_CHAPTER_CH16 (17) */
+        case WM_NODE_NelerasPeak:  return CHAPTER_E_18; /* GRADO_CHAPTER_CH17 (18) */
+        default:                   return -1;
+    }
+}
+
+/* Real FE8 Huffman decoder against generated msg_data.c */
+static void DecodeMsgDataHuffmanInto(int index, char * outBuf, size_t outCap)
+{
+    const u8 * input;
+    const u32 * current;
+    u32 rootIndex;
+    u32 nodeCount;
+    u32 inputByteIndex = 0;
+    u32 bitIndex = 8;
+    u8 inputByte = 0;
+    size_t outLen = 0;
+
+    EXPECT(index >= 0);
+    EXPECT(gMsgHuffmanTableRoot >= gMsgHuffmanTable);
+    input = gMsgTable[index];
+    EXPECT(input != NULL);
+
+    rootIndex = (u32)(gMsgHuffmanTableRoot - gMsgHuffmanTable);
+    nodeCount = rootIndex + 1u;
+
+    for (;;)
+    {
+        u32 node;
+        u32 steps = 0;
+        u32 symbol;
+        u8 low, high;
+
+        current = gMsgHuffmanTableRoot;
+        for (;;)
+        {
+            u32 bit, childIndex;
+            EXPECT(steps++ < nodeCount);
+            node = *current;
+            EXPECT((node & 0x80000000u) == 0u);
+            if (bitIndex == 8u)
+            {
+                inputByte = input[inputByteIndex++];
+                bitIndex = 0u;
+            }
+            bit = (inputByte >> bitIndex) & 1u;
+            bitIndex++;
+            childIndex = bit ? ((node >> 16) & 0xFFFFu) : (node & 0xFFFFu);
+            EXPECT(childIndex < nodeCount);
+            current = &gMsgHuffmanTable[childIndex];
+            node = *current;
+            if ((node & 0x80000000u) != 0u)
+                break;
+        }
+
+        symbol = node & 0xFFFFu;
+        low = (u8)(symbol & 0xFFu);
+        high = (u8)((symbol >> 8) & 0xFFu);
+
+        EXPECT(outLen + 1 < outCap);
+        outBuf[outLen++] = (char)low;
+        if (low == 0)
+            return;
+        if (high != 0)
+        {
+            EXPECT(outLen + 1 < outCap);
+            outBuf[outLen++] = (char)high;
+        }
+    }
+}
+
+char * GetStringFromIndex(int index)
+{
+    DecodeMsgDataHuffmanInto(index, sHostMsgBuf, sizeof(sHostMsgBuf));
+    return sHostMsgBuf;
+}
+
+const struct CharacterData * GetCharacterData(int id)
+{
+    return (id > 0 && id < 0x100) ? &gCharacterData[id - 1] : NULL;
+}
+
+const struct ClassData * GetClassData(int id)
+{
+    if (id == 0)
+        return &sEmptyClass;
+    return (id > 0 && id <= 0x7F) ? &gClassData[id - 1] : NULL;
+}
+
+struct Unit * GetUnit(int id)
+{
+    if (id <= 0 || id >= 0x100) return NULL;
+    if (id < FACTION_GREEN) { int idx = id - 1; return (idx >= 0 && idx < 62) ? &gUnitArrayBlue[idx] : NULL; }
+    if (id < FACTION_RED) { int idx = id - FACTION_GREEN - 1; return (idx >= 0 && idx < 20) ? &gUnitArrayGreen[idx] : NULL; }
+    if (id < FACTION_PURPLE) { int idx = id - FACTION_RED - 1; return (idx >= 0 && idx < 50) ? &gUnitArrayRed[idx] : NULL; }
+    return NULL;
+}
+
+struct Unit * GetUnitFromCharId(int charId)
+{
+    int i;
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u != NULL && u->pCharacterData != NULL && u->pCharacterData->number == charId)
+            return u;
+    }
+    return NULL;
+}
+
+struct Unit * GetUnitFromCharIdAndFaction(int charId, int faction)
+{
+    int i;
+    int start = faction + 1;
+    int end = (faction == FACTION_BLUE) ? FACTION_GREEN : (faction == FACTION_GREEN) ? FACTION_RED : FACTION_PURPLE;
+    for (i = start; i < end; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u != NULL && u->pCharacterData != NULL && u->pCharacterData->number == charId)
+            return u;
+    }
+    return NULL;
+}
+
+void InitUnits(void)
+{
+    int i;
+    memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+    memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
+    memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
+    memset(gUnitArrayPurple, 0, sizeof(gUnitArrayPurple));
+    for (i = 0; i < 62; i++) { gUnitArrayBlue[i].index = (u8)(i + 1); gUnitArrayBlue[i].pClassData = &sEmptyClass; }
+    for (i = 0; i < 50; i++) { gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1); gUnitArrayRed[i].pClassData = &sEmptyClass; }
+    for (i = 0; i < 20; i++) { gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1); gUnitArrayGreen[i].pClassData = &sEmptyClass; }
+    for (i = 0; i < 5; i++) { gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1); gUnitArrayPurple[i].pClassData = &sEmptyClass; }
+}
+
+static void ClearNonBlueUnits(void)
+{
+    int i;
+    memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
+    memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
+    memset(gUnitArrayPurple, 0, sizeof(gUnitArrayPurple));
+    for (i = 0; i < 50; i++) { gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1); gUnitArrayRed[i].pClassData = &sEmptyClass; }
+    for (i = 0; i < 20; i++) { gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1); gUnitArrayGreen[i].pClassData = &sEmptyClass; }
+    for (i = 0; i < 5; i++) { gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1); gUnitArrayPurple[i].pClassData = &sEmptyClass; }
+}
+
+static struct Unit * AllocUnitForFaction(int faction)
+{
+    int start = faction + 1;
+    int end = (faction == FACTION_BLUE) ? FACTION_GREEN : (faction == FACTION_GREEN) ? FACTION_RED : FACTION_PURPLE;
+    int i;
+    for (i = start; i < end; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u != NULL && u->pCharacterData == NULL)
+        {
+            memset(u, 0, sizeof(*u));
+            u->index = (u8)i;
+            u->pClassData = &sEmptyClass;
+            return u;
+        }
+    }
+    return NULL;
+}
+
+void ClearUnit(struct Unit * unit)
+{
+    if (unit != NULL)
+    {
+        u8 idx = unit->index;
+        memset(unit, 0, sizeof(*unit));
+        unit->index = idx;
+        unit->pClassData = &sEmptyClass;
+    }
+}
+
+void UnitChangeFaction(struct Unit * unit, int faction)
+{
+    struct Unit copy;
+    struct Unit * dst;
+    if (unit == NULL || unit->pCharacterData == NULL || UNIT_FACTION(unit) == faction)
+        return;
+    copy = *unit;
+    ClearUnit(unit);
+    dst = AllocUnitForFaction(faction);
+    EXPECT(dst != NULL);
+    copy.index = dst->index;
+    *dst = copy;
+}
+
+struct Unit * LoadUnit(const struct UnitDefinition * d)
+{
+    int faction, k;
+    struct Unit * u;
+    const struct CharacterData * cd;
+    const struct ClassData * cl;
+
+    if (d == NULL || d->charIndex == 0)
+        return NULL;
+    cd = GetCharacterData(d->charIndex);
+    EXPECT(cd != NULL);
+    cl = GetClassData(d->classIndex != 0 ? d->classIndex : cd->defaultClass);
+    EXPECT(cl != NULL);
+
+    faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE
+            : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN : FACTION_RED;
+    u = (faction == FACTION_BLUE) ? GetUnitFromCharId(d->charIndex) : NULL;
+    if (u == NULL)
+        u = AllocUnitForFaction(faction);
+    EXPECT(u != NULL);
+
+    u->pCharacterData = cd;
+    u->pClassData = cl;
+    u->level = d->level > 0 ? d->level : 1;
+    u->maxHP = (s8)(cl->baseHP + cd->baseHP > 10 ? cl->baseHP + cd->baseHP : 24);
+    u->curHP = u->maxHP;
+    u->pow = (s8)(cl->basePow + cd->basePow > 1 ? cl->basePow + cd->basePow : 8);
+    u->skl = (s8)(cl->baseSkl + cd->baseSkl > 1 ? cl->baseSkl + cd->baseSkl : 8);
+    u->spd = (s8)(cl->baseSpd + cd->baseSpd > 1 ? cl->baseSpd + cd->baseSpd : 8);
+    u->def = (s8)(cl->baseDef + cd->baseDef);
+    u->res = (s8)(cl->baseRes + cd->baseRes);
+    u->lck = (s8)cd->baseLck;
+    u->xPos = d->xPosition;
+    u->yPos = d->yPosition;
+    u->ai1 = d->ai[0];
+    u->ai2 = d->ai[1];
+    for (k = 0; k < 8; k++)
+    {
+        u->ranks[k] = cl->baseRanks[k];
+        if (cd->baseRanks[k] > u->ranks[k])
+            u->ranks[k] = cd->baseRanks[k];
+    }
+    for (k = 0; k < 4; k++)
+        u->items[k] = d->items[k] ? (u16)MakeNewItem(d->items[k]) : 0;
+    u->items[4] = 0;
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    return u;
+}
+
+int LoadUnits(const struct UnitDefinition * defs)
+{
+    int idx = 0;
+    if (defs == NULL) return 0;
+    while (defs[idx].charIndex != 0)
+    {
+        LoadUnit(&defs[idx]);
+        idx++;
+    }
+    return idx;
+}
+
+void UnitApplyBonusLevels(struct Unit * unit, int levelCount)
+{
+    if (unit != NULL && levelCount != 0)
+        unit->pow = (s8)(unit->pow + levelCount);
+}
+
+bool UnitAddItem(struct Unit * u, int item)
+{
+    int i;
+    if (u == NULL) return FALSE;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+        if (u->items[i] == 0) { u->items[i] = (u16)item; return TRUE; }
+    return FALSE;
+}
+
+int GetUnitMaxHp(struct Unit * u) { return (u != NULL && u->maxHP > 0) ? u->maxHP : 20; }
+int GetUnitCurrentHp(struct Unit * u) { return (u != NULL) ? u->curHP : 0; }
+void SetUnitHp(struct Unit * u, int v) { if (u != NULL) u->curHP = (s8)v; }
+int GetUnitItemCount(struct Unit * u)
+{
+    int i, c = 0;
+    if (u == NULL) return 0;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++) if (u->items[i] != 0) c++;
+    return c;
+}
+void UnitRemoveInvalidItems(struct Unit * u) { (void)u; }
+void UnitRemoveItem(struct Unit * u, int slot) { if (u != NULL && slot >= 0 && slot < UNIT_ITEM_COUNT) u->items[slot] = 0; }
+int GetConvoyItemSlot(int item) { (void)item; return -1; }
+u16 * GetConvoyItemArray(void) { return sTestConvoyItems; }
+bool8 HasConvoyAccess(void) { return TRUE; }
+const char * GetWorldMapNodeName(u32 nodeId) { (void)nodeId; return GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00); }
+void Text_SetCursor(struct Text * text, int x) { (void)text; (void)x; }
+void Text_SetColor(struct Text * text, int c) { (void)text; (void)c; }
+void ClearText(struct Text * text) { (void)text; }
+void PutText(struct Text * th, u16 * dst) { (void)th; (void)dst; }
+void Text_DrawString(struct Text * th, const char * s) { (void)th; (void)s; }
+void Text_Skip(struct Text * th, int x) { (void)th; (void)x; }
+void InitText(struct Text * th, int w) { memset(th, 0, sizeof(*th)); th->tile_width = (u8)w; }
+int GetStringTextLen(const char * s) { return (int)strlen(s) * 6; }
+int GetStringTextCenteredPos(int x, const char * s) { (void)x; (void)s; return 8; }
+void Text_InsertDrawString(struct Text * th, int x, int c, const char * s)
+{
+    /* Write non-zero 4bpp foreground nibbles into scratch so GradoChapterTitle_RenderToBuffer
+     * visibly produces non-zero remapped title pixels for every valid title string! */
+    (void)th; (void)x; (void)c;
+    if (s != NULL && s[0] != '\0' && gActiveFont != NULL && gActiveFont->vramDest != NULL)
+    {
+        u32 * scratch = (u32 *)gActiveFont->vramDest;
+        scratch[0] = 0x22222222u;
+        scratch[8] = 0x33333333u;
+    }
+}
+void InitTextFont(struct Font * f, void * d, int c, int t)
+{
+    memset(f, 0, sizeof(*f));
+    f->vramDest = d;
+    f->chr_counter = (u16)c;
+    f->tileref = (u16)t;
+    gActiveFont = f;
+}
+void SetTextFont(struct Font * f) { gActiveFont = f; }
+void DrawIcon(u16 * dst, int iconId, int pal) { (void)dst; (void)iconId; (void)pal; }
+void PutNumberOrBlank(u16 * dst, int color, int num) { (void)dst; (void)color; (void)num; }
+void PutSpecialChar(u16 * dst, int color, int id) { (void)dst; (void)color; (void)id; }
+void BG_Fill(void * bg, int val) { (void)bg; (void)val; }
+void BG_EnableSyncByMask(int bg) { (void)bg; }
+void Proc_Goto(ProcPtr proc, int label) { (void)proc; sLastProcGotoLabel = label; }
+void Proc_Break(ProcPtr p) { (void)p; }
+ProcPtr Proc_Start(const struct ProcCmd * s, ProcPtr p) { (void)s; (void)p; return NULL; }
+ProcPtr Proc_StartBlocking(const struct ProcCmd * s, ProcPtr p) { (void)s; (void)p; return NULL; }
+ProcPtr Proc_Find(const struct ProcCmd * s) { (void)s; return NULL; }
+void Proc_End(ProcPtr p) { (void)p; }
+void CallMapSupportEvent(u16 m, u16 t) { (void)m; (void)t; }
+void InitTargets(int x, int y) { (void)x; (void)y; }
+void AddTarget(int x, int y, int u, int t) { (void)x; (void)y; (void)u; (void)t; }
+u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
+
+struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
+{
+    (void)p;
+    if (d != NULL && sMenuQueuePos < sMenuQueueLen)
+    {
+        int act = sMenuQueue[sMenuQueuePos++];
+        if (act < 0)
+        {
+            if (d->onBPress != NULL) d->onBPress(NULL, NULL);
+        }
+        else if (d->menuItems[act].onSelected != NULL)
+        {
+            d->menuItems[act].onSelected(NULL, NULL);
+        }
+    }
+    return NULL;
+}
+
+void StartArmoryScreen(struct Unit * u, u16 * l, ProcPtr p) { (void)u; (void)l; (void)p; }
+void StartArmoryScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
+void StartVendorScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
+void StartSecretShopScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
+void SetEventId_08083D80(int eid) { SetFlag(eid); }
+void StartBattleTalk(u16 m) { (void)m; }
+static void RecordBattleQuoteText(u16 m);
+void CallBattleQuoteEventInBattle(u16 m) { RecordBattleQuoteText(m); }
+void EventEngine_CreateBattle(const u16 * ev)
+{
+    if (sAutoExecCalledEvent && ev != NULL)
+        CallEvent(ev, EV_EXEC_CUTSCENE);
+}
+void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
+void PlaySoundEffect(int id) { (void)id; }
+void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
+bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
+s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
+void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
+int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
+void CpuSet(const void * s, void * d, u32 m)
+{
+    u32 count = m & 0x1FFFFFu;
+    u32 i;
+    if (s == NULL || d == NULL || count == 0)
+        return;
+    if (m & CPU_SET_32BIT)
+    {
+        const u32 * src = (const u32 *)s;
+        u32 * dst = (u32 *)d;
+        if (m & CPU_SET_SRC_FIXED)
+            for (i = 0; i < count; i++) dst[i] = *src;
+        else
+            for (i = 0; i < count; i++) dst[i] = src[i];
+    }
+    else
+    {
+        const u16 * src = (const u16 *)s;
+        u16 * dst = (u16 *)d;
+        if (m & CPU_SET_SRC_FIXED)
+            for (i = 0; i < count; i++) dst[i] = *src;
+        else
+            for (i = 0; i < count; i++) dst[i] = src[i];
+    }
+}
+void CpuFastSet(const void * s, void * d, u32 m) { CpuSet(s, d, m | CPU_SET_32BIT); }
+void Decompress(void const * s, void * d) { (void)s; (void)d; }
+int BattleEventEngineExists(void) { return 0; }
+void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
+void RefreshAllies(void) {}
+void RefreshTerrainBmMap(void) {}
+int NextRN_100(void) { return 50; }
+void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
+void CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
+CONST_DATA EventScr EventScr_GameOver[] = { ENDA };
+CONST_DATA EventListScr EventScr_CommonPrep[] = { 0 };
+CONST_DATA EventListScr EventScr_SkirmishCommonEnd[] = { 0 };
+
+/* Wrapper for GetAvailableTileEventCommand so shop-usability probes work cleanly */
+int __real_GetAvailableTileEventCommand(s8 x, s8 y);
+int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
+{
+    if (sForcedTileCmd != 0)
+        return sForcedTileCmd;
+    return __real_GetAvailableTileEventCommand(x, y);
+}
+
+static u8 ResolveTileConfig1Terrain(u16 baseTile)
+{
+    u32 idx = (u32)(baseTile >> 2);
+    EXPECT(idx < 1024u);
+    return kGradoTileConfig1Terrains[idx];
+}
+
+static u16 LookupChapterMarVillageBaseTile(u8 ch, s8 x, s8 y)
+{
+    int i;
+    for (i = 0; i < kGradoVillageMarTileCount; i++)
+    {
+        if (kGradoVillageMarTiles[i].chapterIndex == ch
+            && kGradoVillageMarTiles[i].x == x
+            && kGradoVillageMarTiles[i].y == y)
+            return kGradoVillageMarTiles[i].baseTile;
+    }
+    FailTest("missing .mar base tile entry for village coordinate", __LINE__);
+    return 0;
+}
+
+static int ApplyMapChangeEntryToGrid(const struct MapChange * mc)
+{
+    const u16 * tileIt;
+    int dy, dx;
+
+    if (mc == NULL || mc->data == NULL || mc->xSize == 0 || mc->ySize == 0)
+        return 0;
+
+    tileIt = (const u16 *)mc->data;
+    for (dy = 0; dy < mc->ySize; dy++)
+    {
+        for (dx = 0; dx < mc->xSize; dx++)
+        {
+            u16 tv = *tileIt++;
+            int tx = mc->xOrigin + dx;
+            int ty = mc->yOrigin + dy;
+            if (tv != 0 && tx >= 0 && ty >= 0 && tx < 20 && ty < 20)
+            {
+                sTestBmMapBaseTileRows[ty][tx] = tv;
+                sTestBmMapTerrainRows[ty][tx] = ResolveTileConfig1Terrain(tv);
+            }
+        }
+    }
+    return 1;
+}
+
+static int ApplyAndValidateTileMapChange(const struct MapChange * mc, u16 initialTile, s8 x, s8 y, u8 expectTerrain)
+{
+    if (mc == NULL || mc->data == NULL)
+        return 0;
+    if (x < mc->xOrigin || y < mc->yOrigin
+        || x >= mc->xOrigin + mc->xSize || y >= mc->yOrigin + mc->ySize)
+        return 0;
+
+    sTestBmMapBaseTileRows[y][x] = initialTile;
+    sTestBmMapTerrainRows[y][x] = ResolveTileConfig1Terrain(initialTile);
+    if (!ApplyMapChangeEntryToGrid(mc))
+        return 0;
+    if (sTestBmMapBaseTileRows[y][x] == 0 || sTestBmMapBaseTileRows[y][x] == initialTile)
+        return 0;
+    if (sTestBmMapTerrainRows[y][x] != expectTerrain)
+        return 0;
+    return 1;
+}
+
+void CallTileChangeEvent(u16 id)
+{
+    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+    sTileChangeCallCount++;
+    sLastTileChangeId = (int)id;
+    EXPECT(mc != NULL);
+    while (mc->id >= 0)
+    {
+        if ((u16)mc->id == id)
+        {
+            EXPECT(ApplyMapChangeEntryToGrid(mc) == 1);
+            return;
+        }
+        mc++;
+    }
+    FailTest("CallTileChangeEvent received invalid map change id", __LINE__);
+}
+
+int AreAnyEnemyUnitDead(void)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
+            return 1;
+    }
+    return 0;
+}
+
+u16 CountAvailableBlueUnits(void)
+{
+    int i;
+    u16 c = 0;
+    for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & (US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE)))
+            c++;
+    }
+    return c;
+}
+
+int StringCompare(const char * a, const char * b) { return strcmp(a, b) == 0; }
+u32 GetPartyGoldAmount(void) { return gPlaySt.partyGoldAmount; }
+void SetPartyGoldAmount(s32 amt) { gPlaySt.partyGoldAmount = (u32)amt; }
+u32 GetGameClock(void) { return (u32)sTestGameClock; }
+void SetGameTime(int v) { sTestGameClock = v; }
+void WriteWorldMapStuff(void * d, void * s) { (void)d; (void)s; }
+void ReadWorldMapStuff(const void * s, void * d) { (void)s; (void)d; }
+void StoreGMMonsterRnState(void * d) { (void)d; }
+void LoadGMMonsterRnState(void * s) { (void)s; }
+void StoreRNStateToActionStruct(void) {}
+void LoadRNStateFromActionStruct(void) {}
+void GetForceDisabledMenuItems(u8 l[MENU_OVERRIDE_MAX]) { memset(l, 0, MENU_OVERRIDE_MAX); }
+void SetForceDisabledMenuItems(u8 l[MENU_OVERRIDE_MAX]) { (void)l; }
+u32 GetEventSlotCounter(void) { return sTestEventSlotCounter; }
+void SetEventSlotCounter(u32 v) { sTestEventSlotCounter = v; }
+void ExpansionUiPrefs_ApplySaved(void) {}
+
+static void Host_ReadSramFast(void const * s, void * d, u32 sz) { memcpy(d, s, sz); }
+static u32 Host_VerifySramFast(void const * s, void * d, u32 sz) { return memcmp(s, d, sz) == 0 ? 0u : 1u; }
+static u32 Host_VerifySramValueFast(void const * s, u8 v, u32 sz)
+{
+    const u8 * p = (const u8 *)s;
+    u32 i;
+    for (i = 0; i < sz; i++)
+        if (p[i] != v) return 1u;
+    return 0u;
+}
+void (*ReadSramFast)(void const *, void *, u32) = Host_ReadSramFast;
+u32 (*VerifySramFast)(void const *, void *, u32) = Host_VerifySramFast;
+u32 (*VerifySramValueFast)(void const *, u8, u32) = Host_VerifySramValueFast;
+void SetSramFastFunc(void)
+{
+    ReadSramFast = Host_ReadSramFast;
+    VerifySramFast = Host_VerifySramFast;
+    VerifySramValueFast = Host_VerifySramValueFast;
+}
+void WriteSramFast(const u8 * s, u8 * d, u32 sz) { memcpy(d, s, sz); }
+u32 WriteAndVerifySramFast(void const * s, void * d, u32 sz) { memcpy(d, s, sz); return 0u; }
+u32 ComputeChecksum32(const u32 * b, int sz)
+{
+    const u16 * p = (const u16 *)b;
+    u16 a = 0, x = 0;
+    int i;
+    for (i = 0; i + 1 < sz; i += 2) { a = (u16)(a + p[i / 2]); x = (u16)(x ^ p[i / 2]); }
+    return (u32)a | ((u32)x << 16);
+}
+void * __wrap_SramOffsetToAddr(u16 o) { return (void *)(sTestSram + o); }
+u16 __wrap_SramAddrToOffset(void * a) { return (u16)((u8 *)a - sTestSram); }
+
+/* =========================================================================
+ * Real EventScr Bytecode Interpreter
+ * ========================================================================= */
+struct ExecTrace
+{
+    u16 textShown[96];
+    int textCount;
+    int mnc2Target;
+    int hitCredits;
+    int gameOverHit;
+    int itemsGiven;
+};
+
+static struct ExecTrace * sActiveTrace = NULL;
+
+static void RecordBattleQuoteText(u16 m)
+{
+    if (sActiveTrace != NULL && sActiveTrace->textCount < 96)
+        sActiveTrace->textShown[sActiveTrace->textCount++] = m;
+}
+
+static void RunEventScr(const EventScr * scr, struct ExecTrace * tr);
+
+void CallEvent(const u16 * ev, u8 t)
+{
+    (void)t;
+    if (sAutoExecCalledEvent && ev != NULL)
+    {
+        if (sActiveTrace != NULL)
+        {
+            RunEventScr((const EventScr *)ev, sActiveTrace);
+        }
+        else
+        {
+            struct ExecTrace subTr;
+            memset(&subTr, 0, sizeof(subTr));
+            subTr.mnc2Target = -1;
+            RunEventScr((const EventScr *)ev, &subTr);
+        }
+    }
+}
+
+static int CountTextShown(const struct ExecTrace * tr, u16 msgId)
+{
+    int i, c = 0;
+    for (i = 0; i < tr->textCount; i++)
+        if (tr->textShown[i] == msgId) c++;
+    return c;
+}
+
+static const EventScr * FindLabel(const EventScr * base, u16 labelId)
+{
+    const EventScr * p = base;
+    int guard = 0;
+    while (guard++ < 2048)
+    {
+        u16 w0 = (u16)(p[0] & 0xFFFFu);
+        u16 arg0 = (u16)((p[0] >> 16) & 0xFFFFu);
+        u8 op = (u8)(w0 >> 8);
+        u8 sz = (u8)((w0 >> 4) & 0xF);
+        u8 sub = (u8)(w0 & 0xF);
+        int words = (sz >= 2) ? (sz / 2) : 1;
+        if (sz == 0) break;
+        if (op == EV_CMD_LABEL && arg0 == labelId) return p + words;
+        if (op == EV_CMD_END && sub == EVSUBCMD_ENDA) break;
+        p += words;
+    }
+    return NULL;
+}
+
+static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
+{
+    const EventScr * base = scr;
+    const EventScr * p = base;
+    int steps = 0;
+
+    EXPECT(scr != NULL);
+    while (steps++ < 2048)
+    {
+        u16 w0 = (u16)(p[0] & 0xFFFFu);
+        u16 arg0 = (u16)((p[0] >> 16) & 0xFFFFu);
+        u8 op = (u8)(w0 >> 8);
+        u8 sz = (u8)((w0 >> 4) & 0xF);
+        u8 sub = (u8)(w0 & 0xF);
+        int words = (sz >= 2) ? (sz / 2) : 1;
+        EXPECT(sz != 0);
+
+        if (op == EV_CMD_END && sub == EVSUBCMD_ENDA)
+            break;
+        else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
+                 || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_BGMCHANGE_13
+                 || op == EV_CMD_BGMOVERWRITE || op == EV_CMD_BGMVOLUMECHANGE
+                 || op == EV_CMD_FADE || op == EV_CMD_COLORFADE
+                 || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_STALL
+                 || op == EV_CMD_CLEARSCREEN || op == EV_CMD_PLAYSE
+                 || op == EV_CMD_EARTHQUAKE || op == EV_CMD_CAMERACONTROL
+                 || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARTEXTBOX
+                 || op == EV_CMD_DISPLAYCURSOR || op == EV_CMD_MOVE_CURSOR)
+        {
+            p += words;
+        }
+        else if (op == EV_CMD_EVSET)
+        {
+            if (sub == EVSUBCMD_ENUT)
+                SetFlag(arg0);
+            else if (sub == EVSUBCMD_ENUF)
+                ClearFlag(arg0);
+            else if (sub == EVSUBCMD_EVBIT_T && arg0 < 32)
+                sEvBits |= (1u << arg0);
+            else if (sub == EVSUBCMD_EVBIT_F && arg0 < 32)
+                sEvBits &= ~(1u << arg0);
+            p += words;
+        }
+        else if (op == EV_CMD_EVCHECK)
+        {
+            if (sub == EVSUBCMD_CHECK_EVENTID)
+                gEventSlots[EVT_SLOT_C] = CheckFlag(arg0) ? 1u : 0u;
+            else if (sub == EVSUBCMD_CHECK_EVBIT)
+                gEventSlots[EVT_SLOT_C] = (arg0 < 32 && (sEvBits & (1u << arg0))) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_SVAL)
+        {
+            if (arg0 < EVENT_SLOT_COUNT)
+                gEventSlots[arg0] = (u32)p[1];
+            p += words;
+        }
+        else if (op == EV_CMD_CALL)
+        {
+            const EventScr * target = (const EventScr *)(uintptr_t)p[1];
+            EXPECT(target != NULL);
+            if (target == EventScr_GameOver)
+            {
+                tr->gameOverHit = 1;
+                SetFlag(EVFLAG_GAMEOVER);
+            }
+            else
+            {
+                RunEventScr(target, tr);
+            }
+            p += words;
+        }
+        else if (op == EV_CMD_GOTO)
+        {
+            const EventScr * dst = FindLabel(base, arg0);
+            EXPECT(dst != NULL);
+            p = dst;
+        }
+        else if (op == EV_CMD_BRANCH && (sub == EVSUBCMD_BEQ || sub == EVSUBCMD_BNE))
+        {
+            u16 sA = (u16)(p[1] & 0xFFFFu);
+            u16 sB = (u16)((p[1] >> 16) & 0xFFFFu);
+            u32 vA = (sA < EVENT_SLOT_COUNT) ? gEventSlots[sA] : 0;
+            u32 vB = (sB < EVENT_SLOT_COUNT) ? gEventSlots[sB] : 0;
+            int take = (sub == EVSUBCMD_BEQ) ? (vA == vB) : (vA != vB);
+            if (take)
+            {
+                const EventScr * dst = FindLabel(base, arg0);
+                EXPECT(dst != NULL);
+                p = dst;
+            }
+            else
+            {
+                p += words;
+            }
+        }
+        else if (op == EV_CMD_ASMC)
+        {
+            void (*fn)(ProcPtr) = (void (*)(ProcPtr))(uintptr_t)p[1];
+            EXPECT(fn != NULL);
+            fn(NULL);
+            p += words;
+        }
+        else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
+        {
+            if (tr->textCount < 96)
+                tr->textShown[tr->textCount++] = arg0;
+            p += words;
+        }
+        else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_REMA)
+        {
+            p += words;
+        }
+        else if (op == EV_CMD_ENDTEXT)
+        {
+            gEventSlots[EVT_SLOT_C] = 0;
+            p += words;
+        }
+        else if (op == EV_CMD_TILE_CHANGE)
+        {
+            if (sub == EVSUBCMD_TILECHANGE)
+                CallTileChangeEvent(arg0);
+            p += words;
+        }
+        else if (op == EV_CMD_GIVEITEM)
+        {
+            struct Unit * recipient = (arg0 == (u16)CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(arg0);
+            if (recipient != NULL && gEventSlots[EVT_SLOT_3] != 0)
+                UnitAddItem(recipient, (int)MakeNewItem((int)gEventSlots[EVT_SLOT_3]));
+            tr->itemsGiven++;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
+        {
+            tr->mnc2Target = (int)arg0;
+            sMnc2Fired = 1;
+            sLastMnc2Chapter = (int)arg0;
+            gPlaySt.chapterIndex = (u8)arg0;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC4)
+        {
+            tr->hitCredits = 1;
+            sMnc4Reached = 1;
+            p += words;
+        }
+        else
+        {
+            fprintf(stderr, "M10 unsupported EventScr opcode 0x%02X sub 0x%X\n", op, sub);
+            FailTest("unsupported EventScr opcode", __LINE__);
+        }
+    }
+    EXPECT(steps < 2048);
+}
+
+/* =========================================================================
+ * World & SRAM helpers
+ * ========================================================================= */
+static void ResetTestSram(void)
+{
+    struct GlobalSaveInfo info;
+    struct ExpansionSaveMeta meta;
+    gSram = (struct SaveBlocks *)sTestSram;
+    SetSramFastFunc();
+    memset(sTestSram, 0, sizeof(sTestSram));
+    gBoolSramWorking = true;
+    memset(&info, 0, sizeof(info));
+    memcpy(info.name, "AGB-FE9", 8);
+    info.magic32 = SAVEMAGIC32;
+    info.magic16 = SAVEMAGIC16;
+    info.last_game_save_id = SAVE_ID_GAME0;
+    WriteGlobalSaveInfo(&info);
+    BuildCurrentExpansionSaveMeta(&meta);
+    WriteAndVerifySramFast(&meta, &gSram->expansionSaveMeta, sizeof(meta));
+}
+
+static void ResetCampaignStart(void)
+{
+    int y;
+    ResetTestSram();
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(&gBmSt, 0, sizeof(gBmSt));
+    memset(gEventSlots, 0, sizeof(gEventSlots));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&gGMData, 0, sizeof(gGMData));
+    ClearPidStats();
+    memset(gChapterStats, 0, sizeof(gChapterStats));
+    memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+    gActiveUnit = NULL;
+    sMenuQueueLen = 0;
+    sMenuQueuePos = 0;
+    sLastProcGotoLabel = -1;
+    sTileChangeCallCount = 0;
+    sLastTileChangeId = -1;
+    sAutoExecCalledEvent = 0;
+    sGameOverEventCalled = 0;
+    sMnc2Fired = 0;
+    sLastMnc2Chapter = -1;
+    sMnc4Reached = 0;
+    sActiveTrace = NULL;
+    sEvBits = 0u;
+    sForcedTileCmd = 0;
+
+    for (y = 0; y < 20; y++)
+    {
+        sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
+        sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
+        sTestBmMapBaseTilePtrs[y] = sTestBmMapBaseTileRows[y];
+        memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
+        memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
+        memset(sTestBmMapBaseTileRows[y], 0, sizeof(sTestBmMapBaseTileRows[y]));
+    }
+
+    InitUnits();
+    gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+    gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
+    gPlaySt.config.controller = 1; /* Normal difficulty */
+    gPlaySt.partyGoldAmount = 0;
+    ResetPermanentFlags();
+    EXPECT(CheckFlag(GRADO_INTERNAL_GUIDE_TRUTH) == 1);
+    EXPECT(GradoState_ValidateCampaign() == GRADO_ALLOCATION_VALID);
+}
+
+static int CountBlueUnitsAll(void)
+{
+    int i, c = 0;
+    for (i = 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u))
+            c++;
+    }
+    return c;
+}
+
+static int CountBlueUnitsAlive(void)
+{
+    int i, c = 0;
+    for (i = 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
+            c++;
+    }
+    return c;
+}
+
+/* Real SRAM Save -> RAM Wipe -> GradoState_LoadNativeSave(GRADO_LOAD_NORMAL) -> ReadGameSave
+ * roundtrip proving engine-driven MNC2 transitions and complete state, gold, unit roster,
+ * and support carryover across chapters — NEVER overwrites gPlaySt.chapterIndex! */
+static int SaveAndReloadBetweenChapters(u8 expectedNextChapter)
+{
+    u32 savedGold = gPlaySt.partyGoldAmount;
+    int savedBlueCount = CountBlueUnitsAll();
+    u8 savedPerm[GRADO_STATE_PERMANENT_BYTES];
+    struct GradoStateLoadDiagnostic diag;
+    enum GradoStateLoadResult loadRes;
+    u8 engineNextChapter;
+
+    EXPECT(sMnc2Fired == 1);
+    EXPECT(sLastMnc2Chapter == (int)expectedNextChapter);
+    engineNextChapter = gPlaySt.chapterIndex;
+    EXPECT(engineNextChapter == expectedNextChapter);
+
+    memcpy(savedPerm, gPermanentFlagBits, sizeof(savedPerm));
+    WriteGameSave(SAVE_ID_GAME0);
+
+    /* Wipe live RAM (including production BWL gPidStatsData & gChapterStats!)
+     * to prove everything — including death locations — truly reloads from SRAM */
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gPidStatsData, 0, sizeof(gPidStatsData));
+    memset(gChapterStats, 0, sizeof(gChapterStats));
+    InitUnits();
+
+    memset(&diag, 0, sizeof(diag));
+    loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+    EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+    EXPECT(diag.result == GRADO_STATE_LOAD_VALID);
+
+    EXPECT(gPlaySt.chapterIndex == engineNextChapter);
+    EXPECT(gPlaySt.chapterIndex == expectedNextChapter);
+    EXPECT(gPlaySt.partyGoldAmount == savedGold);
+    EXPECT(CountBlueUnitsAll() == savedBlueCount);
+    EXPECT(memcmp(gPermanentFlagBits, savedPerm, sizeof(savedPerm)) == 0);
+    ClearNonBlueUnits();
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    sMnc2Fired = 0;
+    sLastMnc2Chapter = -1;
+    return 1;
+}
+
+static int SaveAndReloadAfterMnc4(u8 expectedFinalChapter)
+{
+    u32 savedGold = gPlaySt.partyGoldAmount;
+    int savedBlueCount = CountBlueUnitsAll();
+    u8 savedPerm[GRADO_STATE_PERMANENT_BYTES];
+    struct GradoStateLoadDiagnostic diag;
+    enum GradoStateLoadResult loadRes;
+
+    EXPECT(sMnc4Reached == 1);
+    EXPECT(gPlaySt.chapterIndex == expectedFinalChapter);
+
+    memcpy(savedPerm, gPermanentFlagBits, sizeof(savedPerm));
+    WriteGameSave(SAVE_ID_GAME0);
+
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gPidStatsData, 0, sizeof(gPidStatsData));
+    memset(gChapterStats, 0, sizeof(gChapterStats));
+    InitUnits();
+
+    memset(&diag, 0, sizeof(diag));
+    loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+    EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+    EXPECT(diag.result == GRADO_STATE_LOAD_VALID);
+
+    EXPECT(gPlaySt.chapterIndex == expectedFinalChapter);
+    EXPECT(gPlaySt.partyGoldAmount == savedGold);
+    EXPECT(CountBlueUnitsAll() == savedBlueCount);
+    EXPECT(memcmp(gPermanentFlagBits, savedPerm, sizeof(savedPerm)) == 0);
+    ClearNonBlueUnits();
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    return 1;
+}
+
+/* =========================================================================
+ * 64-bit-safe EventListScr Trigger Dispatchers
+ * (Mirrors src/eventinfo.c & native_flags.c on real compiled EventListScr[]
+ *  tables where sizeof(EventListScr) == sizeof(uintptr_t) == 8 on x86_64.)
+ * ========================================================================= */
+extern int GradoCh04_IsEvacuationComplete(void);
+
+static int EventListCmdWordLen(u16 cmdId)
+{
+    switch (cmdId)
+    {
+        case EVT_LIST_CMD_END:
+            return 1;
+        case EVT_LIST_CMD_CHAR:
+        case EVT_LIST_CMD_CHARASM:
+        case EVT_LIST_CMD_F:
+        case EVT_LIST_CMD_10:
+            return 4;
+        default:
+            return 3;
+    }
+}
+
+static int HostDispatchEventList(const EventListScr * list, s8 tileX, s8 tileY, int tileMode)
+{
+    const EventListScr * p = list;
+    int fired = 0;
+    int guard = 0;
+
+    while (p != NULL && guard++ < 256)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        u16 entFlag = (u16)((p[0] >> 16) & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+
+        if (!CheckFlag(entFlag))
+        {
+            int matched = 0;
+            u32 arg = (u32)p[2];
+
+            if (!tileMode)
+            {
+                if (cmdId == EVT_LIST_CMD_FLAG)
+                {
+                    if (arg == 0 || arg == 100 || CheckFlag((int)arg) == 1)
+                        matched = 1;
+                }
+                else if (cmdId == EVT_LIST_CMD_TURN)
+                {
+                    int turn = (int)(arg & 0xFFu);
+                    int maxTurn = (int)((arg >> 8) & 0xFFu);
+                    int faction = (int)((arg >> 16) & 0xFFFFu);
+                    if (maxTurn == 0)
+                        maxTurn = turn;
+                    else if (maxTurn == 0xFF)
+                        maxTurn = 0x7FFFFFFF;
+                    if (turn <= gPlaySt.chapterTurnNumber
+                        && gPlaySt.chapterTurnNumber <= maxTurn
+                        && gPlaySt.faction == faction)
+                        matched = 1;
+                }
+                else if (cmdId == EVT_LIST_CMD_AREA)
+                {
+                    s8 x = gActiveUnit->xPos;
+                    s8 y = gActiveUnit->yPos;
+                    s8 x1 = (s8)(arg & 0xFFu);
+                    s8 y1 = (s8)((arg >> 8) & 0xFFu);
+                    s8 x2 = (s8)((arg >> 16) & 0xFFu);
+                    s8 y2 = (s8)((arg >> 24) & 0xFFu);
+                    if (((x1 <= x && x <= x2) || (x2 <= x && x <= x1))
+                        && ((y1 <= y && y <= y2) || (y2 <= y && y <= y1)))
+                        matched = 1;
+                }
+                else if (cmdId == EVT_LIST_CMD_E)
+                {
+                    s8 (*condFn)(struct EventInfo *) = (s8 (*)(struct EventInfo *))(uintptr_t)p[2];
+                    if (condFn != NULL && condFn(NULL) != 0)
+                        matched = 1;
+                }
+                else
+                {
+                    fprintf(stderr, "M10 unsupported EventListScr cmd 0x%04X\n", cmdId);
+                    FailTest("unsupported EventListScr cmd", __LINE__);
+                }
+
+                if (matched && p[1] != 0)
+                {
+                    SetFlag(entFlag);
+                    if ((intptr_t)p[1] != EVENT_NOSCRIPT)
+                        CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                    fired++;
+                    if (sMnc2Fired || sMnc4Reached)
+                        break;
+                }
+            }
+            else if (cmdId == EVT_LIST_CMD_LOCA || cmdId == EVT_LIST_CMD_VILL)
+            {
+                s8 x = (s8)(arg & 0xFFu);
+                s8 y = (s8)((arg >> 8) & 0xFFu);
+                u16 tileCmd = (u16)((arg >> 16) & 0xFFFFu);
+
+                if (x == tileX && y == tileY)
+                {
+                    if (tileMode == 2)
+                        return (int)tileCmd;
+                    if (tileMode == 1 && tileCmd == TILE_COMMAND_SEIZE)
+                    {
+                        SetFlag(entFlag);
+                        if (p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT)
+                            CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                        return 1;
+                    }
+                    if (tileMode == 3 && cmdId == EVT_LIST_CMD_VILL && tileCmd == TILE_COMMAND_VISIT)
+                    {
+                        int mcId;
+                        EXPECT(gActiveUnit != NULL && gActiveUnit->pCharacterData != NULL);
+                        gBmMapUnit[y][x] = gActiveUnit->pCharacterData->number;
+                        ClearActiveEventRegistry();
+                        SetFlag(entFlag);
+                        RegisterEventActivation((u32)(uintptr_t)p[1], entFlag);
+                        EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                        CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                        /* Mirrors src/eventinfo.c:EvCheck06_VILL (givenMoney = 3) ->
+                         * StartAvailableTileEvent's CallTileChangeEvent(GetMapChangeIdAt(x, y)) */
+                        mcId = GetMapChangeIdAt(x, y);
+                        EXPECT(mcId >= 0);
+                        CallTileChangeEvent((u16)mcId);
+                        return 1;
+                    }
+                    return 0;
+                }
+            }
+        }
+        p += wlen;
+    }
+    return tileMode == 2 ? 0 : fired;
+}
+
+static int HostGetAvailableTileEventCommand(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    EXPECT(grp != NULL);
+    return HostDispatchEventList(grp->locationBasedEvents, x, y, 2);
+}
+
+static void HostStartAvailableSeizeEvent(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    EXPECT(grp != NULL);
+    HostDispatchEventList(grp->locationBasedEvents, x, y, 1);
+}
+
+static int HostStartAvailableVillageEvent(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    EXPECT(grp != NULL);
+    return HostDispatchEventList(grp->locationBasedEvents, x, y, 3);
+}
+
+static void HostRunWaitEvents(void)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    EXPECT(grp != NULL);
+
+    if (GradoCh04_IsEvacuationComplete())
+    {
+        SetFlag(EVFLAG_WIN);
+        CallEndEvent();
+        return;
+    }
+
+    if (AreAnyEnemyUnitDead() == 0)
+        SetFlag(EVFLAG_DEFEAT_ALL);
+    else
+        ClearFlag(EVFLAG_DEFEAT_ALL);
+
+    if (CheckFlag(EVFLAG_GAMEOVER) || CountAvailableBlueUnits() == 0)
+    {
+        ForceGameOver();
+        return;
+    }
+
+    HostDispatchEventList(grp->miscBasedEvents, 0, 0, 0);
+}
+
+static void HostRunPhaseSwitchEvents(void)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    u8 ch = gPlaySt.chapterIndex;
+    EXPECT(grp != NULL);
+
+    if (ch != 0)
+    {
+        int type = GetROMChapterStruct(ch)->goalWindowDataType;
+        if ((type == GOAL_TYPE_DEFEAT_ALL || type == GOAL_TYPE_DEFEAT_BOSS) && AreAnyEnemyUnitDead() == 0)
+        {
+            SetFlag(EVFLAG_WIN);
+            CallEndEvent();
+            return;
+        }
+    }
+
+    HostDispatchEventList(grp->turnBasedEvents, 0, 0, 0);
+}
+
+/* =========================================================================
+ * Production Event-Trigger Dispatchers & Unmet-Condition Negative Controls
+ * ========================================================================= */
+static void BeginTrace(struct ExecTrace * tr)
+{
+    memset(tr, 0, sizeof(*tr));
+    tr->mnc2Target = -1;
+    sMnc2Fired = 0;
+    sLastMnc2Chapter = -1;
+    sMnc4Reached = 0;
+    sActiveTrace = tr;
+    sAutoExecCalledEvent = 1;
+}
+
+static void EndTrace(void)
+{
+    sAutoExecCalledEvent = 0;
+    sActiveTrace = NULL;
+}
+
+static void DefeatEnemyByPid(u8 pid)
+{
+    int i;
+    int found = 0;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == pid)
+        {
+            u->curHP = 0;
+            u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+            DisplayDefeatTalkForPid(pid);
+            found++;
+        }
+    }
+    EXPECT(found > 0);
+}
+
+static void DefeatAllEnemies(void)
+{
+    int i;
+    int defeated = 0;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
+        {
+            u8 pid = u->pCharacterData->number;
+            u->curHP = 0;
+            u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+            DisplayDefeatTalkForPid(pid);
+            defeated++;
+        }
+    }
+    EXPECT(defeated > 0);
+}
+
+static void VerifyWaitDoesNotClear(u8 currentCh)
+{
+    struct ExecTrace negTr;
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    if (gActiveUnit == NULL)
+        gActiveUnit = amelia;
+    BeginTrace(&negTr);
+    HostRunWaitEvents();
+    EndTrace();
+    EXPECT(sMnc2Fired == 0);
+    EXPECT(sMnc4Reached == 0);
+    EXPECT(gPlaySt.chapterIndex == currentCh);
+    sTriggerNegControlsPassed++;
+}
+
+static void VerifyPhaseSwitchDoesNotClear(u8 currentCh, u16 turnNumber, u8 faction)
+{
+    struct ExecTrace negTr;
+
+    gPlaySt.chapterTurnNumber = turnNumber;
+    gPlaySt.faction = faction;
+    BeginTrace(&negTr);
+    HostRunPhaseSwitchEvents();
+    EndTrace();
+    EXPECT(sMnc2Fired == 0);
+    EXPECT(sMnc4Reached == 0);
+    EXPECT(gPlaySt.chapterIndex == currentCh);
+    sTriggerNegControlsPassed++;
+}
+
+static void VerifySeizeTileDoesNotClear(u8 currentCh, s8 x, s8 y)
+{
+    struct ExecTrace negTr;
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    amelia->xPos = x;
+    amelia->yPos = y;
+    gActiveUnit = amelia;
+    BeginTrace(&negTr);
+    HostStartAvailableSeizeEvent(x, y);
+    MaybeCallEndEvent();
+    EndTrace();
+    EXPECT(sMnc2Fired == 0);
+    EXPECT(sMnc4Reached == 0);
+    EXPECT(gPlaySt.chapterIndex == currentCh);
+    sTriggerNegControlsPassed++;
+}
+
+static void TriggerDefeatBossClear(u8 bossPid, struct ExecTrace * tr)
+{
+    u8 curCh = gPlaySt.chapterIndex;
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
+    VerifyWaitDoesNotClear(curCh);
+    DefeatEnemyByPid(bossPid);
+    EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 1);
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerDefeatAllClear(struct ExecTrace * tr)
+{
+    u8 curCh = gPlaySt.chapterIndex;
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
+    VerifyWaitDoesNotClear(curCh);
+    DefeatAllEnemies();
+    EXPECT(AreAnyEnemyUnitDead() == 0);
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerSeizeClear(s8 seizeX, s8 seizeY, struct ExecTrace * tr)
+{
+    u8 curCh = gPlaySt.chapterIndex;
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    EXPECT(HostGetAvailableTileEventCommand(0, 0) != TILE_COMMAND_SEIZE);
+    VerifySeizeTileDoesNotClear(curCh, 0, 0);
+
+    amelia->xPos = seizeX;
+    amelia->yPos = seizeY;
+    gActiveUnit = amelia;
+    EXPECT(CanUnitSeize(amelia) == TRUE);
+    EXPECT(HostGetAvailableTileEventCommand(seizeX, seizeY) == TILE_COMMAND_SEIZE);
+    BeginTrace(tr);
+    HostStartAvailableSeizeEvent(seizeX, seizeY);
+    EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+    MaybeCallEndEvent();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerTurnSurvivalClear(u16 clearTurn, struct ExecTrace * tr)
+{
+    u8 curCh = gPlaySt.chapterIndex;
+
+    EXPECT(AreAnyEnemyUnitDead() != 0);
+    VerifyPhaseSwitchDoesNotClear(curCh, (u16)(clearTurn - 1), FACTION_BLUE);
+
+    gPlaySt.chapterTurnNumber = clearTurn;
+    gPlaySt.faction = FACTION_BLUE;
+    BeginTrace(tr);
+    HostRunPhaseSwitchEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void EvacuateCh04CivilianViaArea(u8 civPid)
+{
+    struct Unit * civ = GetUnitFromCharIdAndFaction(civPid, FACTION_GREEN);
+    struct ExecTrace sub;
+
+    EXPECT(civ != NULL);
+    civ->xPos = 0;
+    civ->yPos = 4;
+    gActiveUnit = civ;
+    BeginTrace(&sub);
+    HostRunWaitEvents();
+    EndTrace();
+    EXPECT(sMnc2Fired == 0);
+    EXPECT(gPlaySt.chapterIndex == CHAPTER_L_4);
+}
+
+static void TriggerCh04EscapeClear(struct ExecTrace * tr)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    int i;
+
+    EXPECT(amelia != NULL);
+    amelia->xPos = 2;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    VerifyWaitDoesNotClear(CHAPTER_L_4);
+
+    for (i = 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & (US_DEAD | US_NOT_DEPLOYED | US_BIT16)) != 0)
+            continue;
+        if (u->pCharacterData->number == GRADO_CHAR_AMELIA)
+            continue;
+        u->xPos = 0;
+        u->yPos = 4;
+        gActiveUnit = u;
+        {
+            struct ExecTrace sub;
+            BeginTrace(&sub);
+            HostRunWaitEvents();
+            EndTrace();
+        }
+        EXPECT(sMnc2Fired == 0);
+        EXPECT(gPlaySt.chapterIndex == CHAPTER_L_4);
+    }
+
+    amelia->xPos = 0;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerCh16WestEscapeClear(struct ExecTrace * tr)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    amelia->xPos = 10;
+    amelia->yPos = 6;
+    gActiveUnit = amelia;
+    VerifyWaitDoesNotClear(GRADO_CHAPTER_CH16);
+
+    amelia->xPos = 1;
+    amelia->yPos = 6;
+    gActiveUnit = amelia;
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerCh17PhantomsClear(struct ExecTrace * tr)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
+    DefeatEnemyByPid(GRADO_CHAR_PHANTOM_VALTER);
+    DefeatEnemyByPid(GRADO_CHAR_PHANTOM_SELENA);
+    DefeatEnemyByPid(GRADO_CHAR_PHANTOM_CAELLACH);
+    DefeatEnemyByPid(GRADO_CHAR_PHANTOM_RIEV);
+    /* Negative control: 4 of 5 phantoms defeated must NOT fire ending or MNC2! */
+    VerifyWaitDoesNotClear(GRADO_CHAPTER_CH17);
+
+    DefeatEnemyByPid(GRADO_CHAR_PHANTOM_GLEN);
+    EXPECT(AreAnyEnemyUnitDead() != 0); /* Non-phantom foe still alive -> phantom AFEV, not rout */
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+static void TriggerCh18xMemoriesClear(struct ExecTrace * tr)
+{
+    static const s8 kMemCoords[5][2] = {
+        { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 },
+    };
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    int i;
+
+    EXPECT(amelia != NULL);
+    amelia->xPos = 9;
+    amelia->yPos = 6;
+    gActiveUnit = amelia;
+    VerifyWaitDoesNotClear(GRADO_CHAPTER_CH18X);
+
+    for (i = 0; i < 4; i++)
+    {
+        struct ExecTrace sub;
+        amelia->xPos = kMemCoords[i][0];
+        amelia->yPos = kMemCoords[i][1];
+        gActiveUnit = amelia;
+        BeginTrace(&sub);
+        HostRunWaitEvents();
+        EndTrace();
+        EXPECT(sMnc2Fired == 0);
+        EXPECT(gPlaySt.chapterIndex == GRADO_CHAPTER_CH18X);
+        sTriggerNegControlsPassed++;
+    }
+
+    amelia->xPos = kMemCoords[4][0];
+    amelia->yPos = kMemCoords[4][1];
+    gActiveUnit = amelia;
+    BeginTrace(tr);
+    HostRunWaitEvents();
+    EndTrace();
+    sProductionTriggerClears++;
+}
+
+/* Verify chapter metadata, GetChapterTitleWM (Defect #1), GradoChapterTitle_RenderToBuffer,
+ * GetBattleMapKind, and every scripted chest/village MapChange (Defect #2) for `ch`. */
+static int VerifyChapterSurface(u8 ch, const char * expectInternalName,
+                                const int chests[][2], int chestCount,
+                                const int villages[][2], int villageCount,
+                                int * outTitleWmId)
+{
+    const struct ROMChapterData * cd = GetROMChapterStruct(ch);
+    u32 titleBuf[32 * 2 * 8];
+    int i, nonzero = 0, wmId;
+
+    EXPECT(cd != NULL);
+    EXPECT(cd->internalName != NULL);
+    EXPECT(strcmp(cd->internalName, expectInternalName) == 0);
+    EXPECT(cd->mapEventDataId != 0);
+    EXPECT(cd->chapTitleId == ch);
+    EXPECT(GetChapterEventDataPointer(ch) != NULL);
+    EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+
+    wmId = GetChapterTitleWM(&gPlaySt);
+    EXPECT(wmId == (int)ch);
+    if (outTitleWmId != NULL)
+        *outTitleWmId = wmId;
+
+    memset(titleBuf, 0, sizeof(titleBuf));
+    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, ch) == TRUE);
+    for (i = 0; i < 32 * 2 * 8; i++)
+        if (titleBuf[i] != 0) nonzero++;
+    EXPECT(nonzero > 0);
+
+    for (i = 0; i < chestCount; i++)
+    {
+        int cid = GetMapChangeIdAt(chests[i][0], chests[i][1]);
+        const struct MapChange * mc = GetMapChange(cid);
+        EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
+        EXPECT(ApplyAndValidateTileMapChange(mc, 0x0084u, (s8)chests[i][0], (s8)chests[i][1], TERRAIN_CHEST_EMPTY) == 1);
+    }
+    for (i = 0; i < villageCount; i++)
+    {
+        int cid = GetMapChangeIdAt(villages[i][0], villages[i][1]);
+        const struct MapChange * mc = GetMapChange(cid);
+        u16 openTile = LookupChapterMarVillageBaseTile(ch, (s8)villages[i][0], (s8)villages[i][1]);
+        EXPECT(ResolveTileConfig1Terrain(openTile) == TERRAIN_VILLAGE_REGULAR);
+        EXPECT(HostGetAvailableTileEventCommand((s8)villages[i][0], (s8)villages[i][1]) == TILE_COMMAND_VISIT);
+        EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
+        EXPECT(ApplyAndValidateTileMapChange(mc, openTile, (s8)villages[i][0], (s8)villages[i][1], TERRAIN_VILLAGE_CLOSED) == 1);
+    }
+    return 1;
+}
+
+/* Negative controls proving ApplyAndValidateTileMapChange rejects broken village MapChanges:
+ * NULL data pointer, unchanged/open-village tile (0x0DA0), no-op zero tile (0x0000), and
+ * wrong terrain tiles (empty chest 0x0004, cliff 0x0050) — while accepting valid 0x0080. */
+static void VerifyVillageClosureNegativeControls(void)
+{
+    static const u16 kOpenVillageTile[1] = { 0x0DA0u };
+    static const u16 kZeroTile[1]        = { 0x0000u };
+    static const u16 kWrongChestTile[1]  = { 0x0004u };
+    static const u16 kWrongCliffTile[1]  = { 0x0050u };
+    static const u16 kValidClosedTile[1] = { 0x0080u };
+
+    const struct MapChange mcNull      = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = NULL };
+    const struct MapChange mcUnchanged = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kOpenVillageTile };
+    const struct MapChange mcZero      = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kZeroTile };
+    const struct MapChange mcChest     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongChestTile };
+    const struct MapChange mcCliff     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongCliffTile };
+    const struct MapChange mcValid     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kValidClosedTile };
+
+    EXPECT(ApplyAndValidateTileMapChange(&mcNull,      0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcUnchanged, 0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcZero,      0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcChest,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcCliff,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcValid,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 1);
+}
+
+/* Dispatch a real registered village event and assert the base tile changes from the chapter's
+ * decoded .mar open-village tile to a closed-village tile (TERRAIN_VILLAGE_CLOSED in TileConfiguration1). */
+static void VisitRegisteredVillageReal(s8 x, s8 y)
+{
+    u8 ch = gPlaySt.chapterIndex;
+    u16 openTile = LookupChapterMarVillageBaseTile(ch, x, y);
+    int beforeChanges = sTileChangeCallCount;
+
+    EXPECT(gActiveUnit != NULL && gActiveUnit->pCharacterData != NULL);
+    EXPECT(HostGetAvailableTileEventCommand(x, y) == TILE_COMMAND_VISIT);
+    sTestBmMapBaseTileRows[y][x] = openTile;
+    sTestBmMapTerrainRows[y][x] = ResolveTileConfig1Terrain(openTile);
+    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_REGULAR);
+
+    sAutoExecCalledEvent = 1;
+    if (ch == CHAPTER_L_1 || ch == CHAPTER_L_4)
+        StartAvailableTileEvent(x, y);
+    else
+        EXPECT(HostStartAvailableVillageEvent(x, y) == 1);
+    sAutoExecCalledEvent = 0;
+
+    EXPECT(sTileChangeCallCount == beforeChanges + 1);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != 0);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != openTile);
+    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_CLOSED);
+    sPathAVillagesClosedViaEvent++;
+}
+
+/* Dispatch a real scripted chest via StartAvailableChestTileEvent -> grado_chest_dispatch.c ->
+ * bmtrick.c:GetMapChangeIdAt -> CallTileChangeEvent -> CallEvent -> EventScr! */
+static void OpenScriptedChestReal(s8 x, s8 y)
+{
+    int beforeChanges = sTileChangeCallCount;
+    sTestBmMapTerrainRows[y][x] = TERRAIN_CHEST_FULL;
+    sTestBmMapBaseTileRows[y][x] = 0x0084;
+    sAutoExecCalledEvent = 1;
+    if (gPlaySt.chapterIndex == CHAPTER_L_4)
+        StartAvailableTileEvent(x, y);
+    else
+        StartAvailableChestTileEvent(x, y);
+    sAutoExecCalledEvent = 0;
+    EXPECT(sTileChangeCallCount == beforeChanges + 1);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != 0x0084u);
+    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_CHEST_EMPTY);
+}
+
+static void RaiseSupportToA(u8 pidA, u8 pidB)
+{
+    struct Unit * a = GetUnitFromCharId(pidA);
+    struct Unit * b = GetUnitFromCharId(pidB);
+    int idxA, idxB, r;
+    EXPECT(a != NULL && b != NULL);
+    idxA = GetUnitSupporterNum(a, pidB);
+    idxB = GetUnitSupporterNum(b, pidA);
+    EXPECT(idxA >= 0 && idxB >= 0);
+    for (r = 0; r < 3; r++)
+    {
+        a->supports[idxA] = (u8)(r == 0 ? SUPPORT_EXP_C : (r == 1 ? SUPPORT_EXP_B : SUPPORT_EXP_A));
+        b->supports[idxB] = a->supports[idxA];
+        UnitGainSupportLevel(a, idxA);
+        UnitGainSupportLevel(b, idxB);
+    }
+    EXPECT(GetUnitSupportLevel(a, idxA) == SUPPORT_LEVEL_A);
+    EXPECT(GetUnitSupportLevel(b, idxB) == SUPPORT_LEVEL_A);
+}
+
+static void SimulateCoreRetreat(u8 pid)
+{
+    struct ExecTrace defeatTr;
+    struct Unit * u = GetUnitFromCharId(pid);
+    EXPECT(u != NULL);
+    BeginTrace(&defeatTr);
+    DisplayDefeatTalkForPid(pid);
+    EndTrace();
+    u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    EXPECT(defeatTr.gameOverHit == 0);
+    EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+    EXPECT(sGameOverEventCalled == 0);
+}
+
+static void SimulateOrdinaryPermadeath(u8 pid, u8 deathCh)
+{
+    struct ExecTrace defeatTr;
+    struct Unit * u = GetUnitFromCharId(pid);
+    struct UnitUsageStats * bwl;
+    EXPECT(u != NULL);
+    EXPECT(gPlaySt.chapterIndex == deathCh);
+    EXPECT(GetPidDefeatType(pid) == DEFEAT_DIED);
+    BeginTrace(&defeatTr);
+    DisplayDefeatTalkForPid(pid);
+    EndTrace();
+    u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    PidStatsRecordDefeatInfo(pid, 0, DEFEAT_CAUSE_COMBAT);
+    bwl = GetPidStats(pid);
+    EXPECT(bwl != NULL);
+    EXPECT(bwl->deathLoc == deathCh);
+    EXPECT(bwl->deathSkirm == 0);
+    EXPECT(defeatTr.gameOverHit == 0);
+    EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+    EXPECT(sGameOverEventCalled == 0);
+}
+
+/* =========================================================================
+ * Per-Chapter Alpha Result Matrix (22 rows)
+ * ========================================================================= */
+struct ChapterAlphaReport
+{
+    const char * name;
+    int chapterIndex;
+    const char * internalName;
+    int mainPass;
+    int retreatPass;
+    int statePass;
+    int mnc2Next;
+    u32 goldAfter;
+    int blueRosterCount;
+    int saveLoadValid;
+    int titleWmId;
+    int mapChangesValid;
+};
+
+static struct ChapterAlphaReport sChReports[22];
+
+static const u8 kPlayable26[26] = {
+    GRADO_CHAR_AMELIA, GRADO_CHAR_DUESSEL, GRADO_CHAR_NATASHA, GRADO_CHAR_KNOLL, GRADO_CHAR_CORMAG,
+    GRADO_CHAR_ODO, GRADO_CHAR_PERRIN, GRADO_CHAR_REVA, GRADO_CHAR_REIN, GRADO_CHAR_ELNA,
+    GRADO_CHAR_FALK, GRADO_CHAR_VERA, GRADO_CHAR_HALRIC,
+    GRADO_CHAR_VANESSA, GRADO_CHAR_FRANZ, GRADO_CHAR_NEIMI, GRADO_CHAR_COLM,
+    GRADO_CHAR_GERIK, GRADO_CHAR_TETHYS, GRADO_CHAR_MARISA, GRADO_CHAR_ARTUR,
+    GRADO_CHAR_SALEH, GRADO_CHAR_EWAN, GRADO_CHAR_TANA, GRADO_CHAR_LARACHEL, GRADO_CHAR_DOZLA,
+};
+
+static int RunCharacterEndingsAudit(int * outPairedCount, int * outSoloCount, int * outDeadEpitaphCount)
+{
+    struct CharacterEndingProc proc;
+    struct EndingBattleTextProc textProc;
+    int paired = 0, solo = 0, deadEp = 0;
+    u8 seen[256];
+    int safety = 0;
+
+    memset(&proc, 0, sizeof(proc));
+    memset(seen, 0, sizeof(seen));
+    proc.pCharacterEnding = gCharacterEndingsByRoute[0];
+    proc.pCharacterEndingBkp = gCharacterEndingsByRoute[0];
+
+    for (;;)
+    {
+        EXPECT(safety++ < 128);
+        sLastProcGotoLabel = -1;
+        LoadNextCharacterEnding(&proc);
+        if (sLastProcGotoLabel == 100)
+            break;
+        EXPECT(proc.pCharacterEnding != NULL);
+        memset(&textProc, 0, sizeof(textProc));
+        textProc.pCharacterEnding = proc.pCharacterEnding;
+        textProc.unitA = proc.unitA;
+        textProc.unitB = proc.unitB;
+        EndingBattleInitText(&textProc);
+        EXPECT(textProc.str != NULL && textProc.str[0] != '\0');
+
+        if (proc.pCharacterEnding->type == CHARACTER_ENDING_PAIRED)
+        {
+            EXPECT(proc.unitA != NULL && proc.unitB != NULL);
+            EXPECT(seen[proc.pCharacterEnding->pidA] == 0);
+            EXPECT(seen[proc.pCharacterEnding->pidB] == 0);
+            seen[proc.pCharacterEnding->pidA] = 1;
+            seen[proc.pCharacterEnding->pidB] = 1;
+            paired++;
+        }
+        else if (proc.pCharacterEnding->type == CHARACTER_ENDING_SOLO)
+        {
+            int pid = proc.pCharacterEnding->pidA;
+            EXPECT(proc.unitA != NULL);
+            EXPECT(seen[pid] == 0);
+            seen[pid] = 1;
+            solo++;
+            if ((proc.unitA->state & US_DEAD) != 0 && GetPidDefeatType(pid) == DEFEAT_DIED)
+            {
+                int epId = GradoEnding_GetPermadeathEpitaphTextId(pid);
+                if (epId != 0)
+                {
+                    char expectedEp[512];
+                    DecodeMsgDataHuffmanInto(epId, expectedEp, sizeof(expectedEp));
+                    if (strstr(textProc.str, expectedEp) != NULL)
+                        deadEp++;
+                }
+            }
+        }
+    }
+
+    if (outPairedCount) *outPairedCount = paired;
+    if (outSoloCount) *outSoloCount = solo;
+    if (outDeadEpitaphCount) *outDeadEpitaphCount = deadEp;
+    return paired * 2 + solo;
+}
+
+/* =========================================================================
+ * PATH A: Single Continuous 22-Chapter Main + Optional (CH-05X + CH-18X)
+ *         Playthrough with Real Unit Carryover, Real SRAM Save/Reload,
+ *         All 26 Playable Recruits, All 9 Choices, All 7 Shops, All 17
+ *         Scripted Chests, Support C->B->A, MNC4, and CharacterEndings!
+ * ========================================================================= */
+static u32 sPathACh18Gold = 0;
+static u32 sPathAFinalGold = 0;
+static int sPathARosterRecruited = 0;
+static int sPathAPairedCards = 0;
+static int sPathASoloCards = 0;
+static int sPathAShopsVerified = 0;
+static int sPathAChestsVerified = 0;
+static int sPathAEndingOverlays = 0;
+
+static void RunPathA_Full22Chapters(void)
+{
+    struct ExecTrace tr;
+    struct Unit * amelia;
+    u16 val = 0;
+    int i;
+
+    ResetCampaignStart();
+    VerifyVillageClosureNegativeControls();
+
+    /* --- CH-00 (idx 0) --- */
+    {
+        int wmId = 0;
+        gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+        VerifyChapterSurface(CHAPTER_L_PROLOGUE, "GRADO_CH00", NULL, 0, NULL, 0, &wmId);
+        GradoCh00_InitOpeningState();
+        EXPECT(gPlaySt.partyGoldAmount == 0);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_DUESSEL) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_NATASHA) != NULL);
+        EXPECT(IsCharacterForceDeployed_(GRADO_CHAR_AMELIA));
+        EXPECT(IsCharacterForceDeployed_(GRADO_CHAR_DUESSEL));
+        EXPECT(IsCharacterForceDeployed_(GRADO_CHAR_NATASHA));
+        TriggerDefeatBossClear(GRADO_CHAR_BOSS_CH00_RAIDER, &tr);
+        EXPECT(tr.mnc2Target == CHAPTER_L_1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_1));
+        sChReports[0] = (struct ChapterAlphaReport){ "CH-00", 0, "GRADO_CH00", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-01 (idx 1) --- */
+    {
+        const int v1[2][2] = { {5,4}, {11,7} };
+        int wmId = 0;
+        VerifyChapterSurface(CHAPTER_L_1, "GRADO_CH01", NULL, 0, v1, 2, &wmId);
+        GradoCh01_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        gActiveUnit = amelia;
+        VisitRegisteredVillageReal(5, 4);
+        VisitRegisteredVillageReal(11, 7); /* Recruits Reva & closes village via StartAvailableTileEvent! */
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) != NULL);
+        TriggerDefeatAllClear(&tr);
+        EXPECT(tr.mnc2Target == CHAPTER_L_2);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_CLEAR, CHAPTER_L_1, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_2));
+        sChReports[1] = (struct ChapterAlphaReport){ "CH-01", 1, "GRADO_CH01", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-02 (idx 2): Choice 1 Legitimacy + Armory #1 + Odo/Perrin/Knoll --- */
+    {
+        int wmId = 0;
+        VerifyChapterSurface(CHAPTER_L_2, "GRADO_CH02", NULL, 0, NULL, 0, &wmId);
+        GradoCh02_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        gActiveUnit = amelia;
+        /* Shop #1 negative control before unlock -> then unlock via COUNCIL T4 */
+        sForcedTileCmd = TILE_COMMAND_ARMORY;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+        GradoCh02_TryOpenShopForTurn(4);
+        EXPECT(GradoCh02_IsShopOpen() == TRUE);
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        GradoCh02_GrantCivicFunds();
+        GradoCh02_RecruitOdo();
+        GradoCh02_RecruitPerrin();
+        EXPECT(CanUnitSeize(amelia) == TRUE);
+        EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_DUESSEL)) == TRUE);
+        TriggerSeizeClear(14, 1, &tr);
+        EXPECT(tr.mnc2Target == CHAPTER_L_3);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) != NULL);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_LEGITIMACY_COUNCIL);
+        EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_3));
+        sChReports[2] = (struct ChapterAlphaReport){ "CH-02", 2, "GRADO_CH02", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-03 (idx 3): Cormag auto-join --- */
+    {
+        int wmId = 0;
+        VerifyChapterSurface(CHAPTER_L_3, "GRADO_CH03", NULL, 0, NULL, 0, &wmId);
+        GradoCh03_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_CORMAG) != NULL);
+        EXPECT(IsCharacterForceDeployed_(GRADO_CHAR_CORMAG));
+        GradoCh03_WithdrawBaldric();
+        TriggerDefeatAllClear(&tr);
+        EXPECT(tr.mnc2Target == CHAPTER_L_4);
+        EXPECT(gPlaySt.partyGoldAmount == 5000u);
+        EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_4));
+        sChReports[3] = (struct ChapterAlphaReport){ "CH-03", 3, "GRADO_CH03", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-04 (idx 4): Rein recruit + Chest + Village + AREA Evacuation --- */
+    {
+        const int c4[1][2] = { {14,3} };
+        const int v4[1][2] = { {9,5} };
+        int wmId = 0;
+        VerifyChapterSurface(CHAPTER_L_4, "GRADO_CH04", c4, 1, v4, 1, &wmId);
+        GradoCh04_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        gActiveUnit = amelia;
+        GradoCh04_RecruitRein();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_REIN) != NULL);
+        VisitRegisteredVillageReal(9, 5);
+        GradoCh04_VisitHouse();
+        OpenScriptedChestReal(14, 3);
+        sPathAChestsVerified++;
+        EvacuateCh04CivilianViaArea(GRADO_CHAR_CH04_CIV_01);
+        EvacuateCh04CivilianViaArea(GRADO_CHAR_CH04_CIV_02);
+        EvacuateCh04CivilianViaArea(GRADO_CHAR_CH04_CIV_03);
+        TriggerCh04EscapeClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH05));
+        sChReports[4] = (struct ChapterAlphaReport){ "CH-04", 4, "GRADO_CH04", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-05 (idx 5): Vera recruit + 3 Chests (Lyon's Box unlocks CH-05X!) --- */
+    {
+        const int c5[3][2] = { {8,2}, {13,1}, {13,10} };
+        const int v5[1][2] = { {3,2} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH05, "GRADO_CH05", c5, 3, v5, 1, &wmId);
+        GradoCh05_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        gActiveUnit = amelia;
+        GradoCh05_RecruitVera();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_VERA) != NULL);
+        VisitRegisteredVillageReal(3, 2);
+        OpenScriptedChestReal(8, 2);   /* Lyon Box -> unlocks CH-05X! */
+        OpenScriptedChestReal(13, 1);  /* Elfire */
+        OpenScriptedChestReal(13, 10); /* +1,500G */
+        sPathAChestsVerified += 3;
+        EXPECT(GradoCh05_IsCh05xUnlocked() == 1);
+        TriggerSeizeClear(15, 5, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05X);
+        EXPECT(gPlaySt.partyGoldAmount == 9500u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH05X));
+        sChReports[5] = (struct ChapterAlphaReport){ "CH-05", 5, "GRADO_CH05", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-05X (idx 6): Optional Gaiden --- */
+    {
+        const int c5x[2][2] = { {3,2}, {10,9} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH05X, "GRADO_CH05X", c5x, 2, NULL, 0, &wmId);
+        GradoCh05x_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(3, 2);
+        GradoCh05x_ReadLetterB();
+        GradoCh05x_ReadFinalLetter();
+        OpenScriptedChestReal(10, 9);
+        sPathAChestsVerified += 2;
+        TriggerDefeatAllClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH06);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH06));
+        sChReports[6] = (struct ChapterAlphaReport){ "CH-05X", 6, "GRADO_CH05X", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-06 (idx 7): Franz/Vanessa/Neimi/Colm join + Shop #2 + Choice 2 Renais --- */
+    {
+        const int v6[2][2] = { {5,2}, {13,10} };
+        const int menuRenais[2] = { 1, 0 }; /* LIMITED, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH06, "GRADO_CH06", NULL, 0, v6, 2, &wmId);
+        GradoCh06_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_FRANZ) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_VANESSA) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_NEIMI) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_COLM) != NULL);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_VENDOR;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        VisitRegisteredVillageReal(5, 2);
+        VisitRegisteredVillageReal(13, 10);
+        QueueMenus(menuRenais, 2);
+        TriggerSeizeClear(17, 6, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_LIMITED);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH07));
+        sChReports[7] = (struct ChapterAlphaReport){ "CH-06", 7, "GRADO_CH06", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-07 (idx 8): Conditional Falk recruitment by ACTIVE Cormag! --- */
+    {
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH07, "GRADO_CH07", NULL, 0, NULL, 0, &wmId);
+        GradoCh07_InitOpeningState();
+        /* Non-Cormag cannot recruit Falk (negative control), then active Cormag DOES! */
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(GradoCh07_TryRecruitFalk() == 0);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        EXPECT(GradoCh07_TalkOranByCormag() >= 2);
+        EXPECT(GradoCh07_TryRecruitFalk() == 1);
+        EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_FALK, FACTION_BLUE) != NULL);
+        TriggerDefeatBossClear(GRADO_CHAR_BOSS_CH07_DELVIN, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH08);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH08));
+        sChReports[8] = (struct ChapterAlphaReport){ "CH-07", 8, "GRADO_CH07", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-08 (idx 9): Gerik/Marisa/Tethys/Halric + Shop #3 + Chest + Choice 3 Saltroad --- */
+    {
+        const int c8[1][2] = { {16,3} };
+        const int v8[1][2] = { {8,10} };
+        const int menuSalt[2] = { 1, 0 }; /* CONCEDE, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH08, "GRADO_CH08", c8, 1, v8, 1, &wmId);
+        GradoCh08_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_GERIK) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_MARISA) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_TETHYS) != NULL);
+        GradoCh08_RecruitHalric();
+        EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_HALRIC, FACTION_BLUE) != NULL);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_VENDOR;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        VisitRegisteredVillageReal(8, 10);
+        OpenScriptedChestReal(16, 3);
+        sPathAChestsVerified++;
+        QueueMenus(menuSalt, 2);
+        TriggerSeizeClear(13, 4, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
+        EXPECT(gPlaySt.partyGoldAmount == 18300u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
+        sChReports[9] = (struct ChapterAlphaReport){ "CH-08", 9, "GRADO_CH08", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-09 (idx 10): Elna + Artur + Shop #4 (Relief Station Visit unlock) + TURN(8) survival --- */
+    {
+        const int v9[1][2] = { {2,3} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH09, "GRADO_CH09", NULL, 0, v9, 1, &wmId);
+        GradoCh09_InitOpeningState();
+        GradoCh09_RecruitElna();
+        GradoCh09_RecruitArtur();
+        EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_ELNA, FACTION_BLUE) != NULL);
+        EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_ARTUR, FACTION_BLUE) != NULL);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_VENDOR;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        GradoCh09_VisitReliefStation();
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        VisitRegisteredVillageReal(2, 3);
+        GradoCh09_RetakeDepot();
+        TriggerTurnSurvivalClear(8, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH10);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val != 0);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH10));
+        sChReports[10] = (struct ChapterAlphaReport){ "CH-09", 10, "GRADO_CH09", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-10 (idx 11): 2 Chests + Choice 4 Truth + TURN(10) survival --- */
+    {
+        const int c10[2][2] = { {2,1}, {14,1} };
+        const int menuTruth[2] = { 1, 0 }; /* LIMITED, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH10, "GRADO_CH10", c10, 2, NULL, 0, &wmId);
+        GradoCh10_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(2, 1);
+        OpenScriptedChestReal(14, 1);
+        sPathAChestsVerified += 2;
+        QueueMenus(menuTruth, 2);
+        TriggerTurnSurvivalClear(10, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH11);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH10, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_TRUTH_LIMITED);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH11));
+        sChReports[11] = (struct ChapterAlphaReport){ "CH-10", 11, "GRADO_CH10", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-11 (idx 12): Grain delivery AREA + Seize_(18,6) + Choice 5 Ration --- */
+    {
+        const int menuRation[2] = { 2, 0 }; /* EVEN, Confirm Yes */
+        struct Unit * wagon;
+        struct ExecTrace sub;
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH11, "GRADO_CH11", NULL, 0, NULL, 0, &wmId);
+        GradoCh11_InitOpeningState();
+        GradoCh11_PayPostPrepSubsidy();
+        /* Negative control: seizing (18,6) BEFORE grain wagon arrives must NOT clear! */
+        VerifySeizeTileDoesNotClear(GRADO_CHAPTER_CH11, 18, 6);
+        wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
+        EXPECT(wagon != NULL);
+        wagon->xPos = 18;
+        wagon->yPos = 6;
+        gActiveUnit = wagon;
+        BeginTrace(&sub);
+        HostRunWaitEvents();
+        EndTrace();
+        EXPECT(GradoCh11_IsGrainDelivered() == 1);
+        QueueMenus(menuRation, 2);
+        TriggerSeizeClear(18, 6, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
+        EXPECT(gPlaySt.partyGoldAmount == 23800u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
+        sChReports[12] = (struct ChapterAlphaReport){ "CH-11", 12, "GRADO_CH11", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-12 (idx 13): Saleh & Ewan join + 3 Chests + DefeatBoss(NEWLYON) --- */
+    {
+        const int c12[3][2] = { {2,2}, {15,2}, {15,10} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH12, "GRADO_CH12", c12, 3, NULL, 0, &wmId);
+        GradoCh12_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_SALEH) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(2, 2);
+        OpenScriptedChestReal(15, 2);
+        OpenScriptedChestReal(15, 10);
+        sPathAChestsVerified += 3;
+        EXPECT(GradoCh12_CountActiveCoreAxes() == 4);
+        /* Build A-rank support Amelia x Duessel + Rein x Reva mid-campaign so they
+         * ride through 9 real inter-chapter SRAM save/reload roundtrips into CH-FINAL! */
+        RaiseSupportToA(GRADO_CHAR_AMELIA, GRADO_CHAR_DUESSEL);
+        RaiseSupportToA(GRADO_CHAR_REIN, GRADO_CHAR_REVA);
+        TriggerDefeatBossClear(GRADO_CHAR_BOSS_NEWLYON, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH13);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH13));
+        sChReports[13] = (struct ChapterAlphaReport){ "CH-12", 13, "GRADO_CH12", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-13 (idx 14): Tana joins + Village + Choice 6 Wyvern + DefeatAll --- */
+    {
+        const int v13[1][2] = { {2,2} };
+        const int menuWyv[2] = { 1, 0 }; /* STATE_ARMY, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH13, "GRADO_CH13", NULL, 0, v13, 1, &wmId);
+        GradoCh13_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_TANA) != NULL);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VisitRegisteredVillageReal(2, 2);
+        QueueMenus(menuWyv, 2);
+        TriggerDefeatAllClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH14);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_WYVERN_ARMY);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH14));
+        sChReports[14] = (struct ChapterAlphaReport){ "CH-13", 14, "GRADO_CH13", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-14 (idx 15): Shop #5 + Chest (Defect #2 fix!) + Village + Choice 7 Village + Seize(16,2) --- */
+    {
+        const int c14[1][2] = { {15,2} };
+        const int v14[1][2] = { {2,10} };
+        const int menuVil[2] = { 2, 0 }; /* MEDIATE, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH14, "GRADO_CH14", c14, 1, v14, 1, &wmId);
+        GradoCh14_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_ARMORY;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        VisitRegisteredVillageReal(2, 10);
+        OpenScriptedChestReal(15, 2);
+        sPathAChestsVerified++;
+        QueueMenus(menuVil, 2);
+        TriggerSeizeClear(16, 2, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
+        EXPECT(gPlaySt.partyGoldAmount == 30800u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
+        sChReports[15] = (struct ChapterAlphaReport){ "CH-14", 15, "GRADO_CH14", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-15 (idx 16): L'Arachel & Dozla join (26/26!) + Shop #6 + Chest + TempleArrival AREA + Seize(15,5) --- */
+    {
+        const int c15[1][2] = { {14,2} };
+        const int menuDual[4] = { 1, 0, 1, 0 }; /* MED=LIMITED (Yes), DATA=JOINT (Yes) */
+        struct Unit * envoy;
+        struct ExecTrace sub;
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH15, "GRADO_CH15", c15, 1, NULL, 0, &wmId);
+        GradoCh15_InitOpeningState();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_LARACHEL) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_DOZLA) != NULL);
+        /* Confirm ALL 26 playable characters are present and alive in gUnitArrayBlue! */
+        for (i = 0; i < 26; i++)
+        {
+            struct Unit * u = GetUnitFromCharIdAndFaction(kPlayable26[i], FACTION_BLUE);
+            EXPECT(u != NULL && !(u->state & US_DEAD));
+        }
+        sPathARosterRecruited = 26;
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_VENDOR;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        OpenScriptedChestReal(14, 2);
+        sPathAChestsVerified++;
+        QueueMenus(menuDual, 4);
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL);
+        envoy->xPos = 15; envoy->yPos = 5;
+        gActiveUnit = envoy;
+        BeginTrace(&sub);
+        HostRunWaitEvents();
+        EndTrace();
+        TriggerSeizeClear(15, 5, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH16);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_MED_LIMITED);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_JOINT);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH16));
+        sChReports[16] = (struct ChapterAlphaReport){ "CH-15", 16, "GRADO_CH15", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-16 (idx 17): Defect #1 title fix + Shop #7 + Vault Chest + WestEscape AREA --- */
+    {
+        const int c16[1][2] = { {16,10} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH16, "GRADO_CH16", c16, 1, NULL, 0, &wmId);
+        EXPECT(wmId == GRADO_CHAPTER_CH16); /* Regression check: NOT vanilla 0x4C Narube River! */
+        GradoCh16_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        sForcedTileCmd = TILE_COMMAND_ARMORY;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        OpenScriptedChestReal(16, 10);
+        sPathAChestsVerified++;
+        TriggerCh16WestEscapeClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
+        EXPECT(gPlaySt.partyGoldAmount == 35800u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH17));
+        sChReports[17] = (struct ChapterAlphaReport){ "CH-16", 17, "GRADO_CH16", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-17 (idx 18): Defect #1 title fix + 3 Chests + Prayer Stele + 5-Phantom AFEV --- */
+    {
+        const int c17[3][2] = { {3,2}, {16,2}, {16,11} };
+        const int v17[1][2] = { {10,2} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH17, "GRADO_CH17", c17, 3, v17, 1, &wmId);
+        EXPECT(wmId == GRADO_CHAPTER_CH17); /* Regression check: NOT vanilla 0x4D Neleras Peak! */
+        GradoCh17_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VisitRegisteredVillageReal(10, 2);
+        OpenScriptedChestReal(3, 2);
+        OpenScriptedChestReal(16, 2);
+        OpenScriptedChestReal(16, 11);
+        sPathAChestsVerified += 3;
+        TriggerCh17PhantomsClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18));
+        sChReports[18] = (struct ChapterAlphaReport){ "CH-17", 18, "GRADO_CH17", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-18 (idx 19): Choice 9 FourWayPrompt (CENTRAL) + TURN(10) survival + unlocks CH-18X! --- */
+    {
+        const int v18[1][2] = { {16,10} };
+        const int menuDir[2] = { 0, 0 }; /* CENTRAL, Confirm Yes */
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH18, "GRADO_CH18", NULL, 0, v18, 1, &wmId);
+        GradoCh18_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VisitRegisteredVillageReal(16, 10);
+        EXPECT(GradoCh18_CaptureRoderich() == 1);
+        EXPECT(GradoCh18_TryLundFailedEscape() == 1);
+        QueueMenus(menuDir, 2);
+        TriggerTurnSurvivalClear(10, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18X);
+        EXPECT(gPlaySt.partyGoldAmount == 40800u);
+        sPathACh18Gold = gPlaySt.partyGoldAmount;
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_DIR_CENTRAL);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18X));
+        sChReports[19] = (struct ChapterAlphaReport){ "CH-18", 19, "GRADO_CH18", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-18X (idx 20): Optional Shrine Gaiden + Chest + 5 Memory AREA triggers --- */
+    {
+        const int c18x[1][2] = { {9,10} };
+        int wmId = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CH18X, "GRADO_CH18X", c18x, 1, NULL, 0, &wmId);
+        GradoCh18x_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(9, 10);
+        sPathAChestsVerified++;
+        TriggerCh18xMemoriesClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
+        EXPECT(gPlaySt.partyGoldAmount == 42300u);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CHFINAL));
+        sChReports[20] = (struct ChapterAlphaReport){ "CH-18X", 20, "GRADO_CH18X", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+
+    /* --- CH-FINAL (idx 21): DefeatBoss(BOSS-DREAM) -> MNC4 -> National Overlays -> CharacterEndings --- */
+    {
+        int wmId = 0, totalCards = 0, deadEp = 0;
+        u16 finEnd = 0;
+        VerifyChapterSurface(GRADO_CHAPTER_CHFINAL, "GRADO_CHFINAL", NULL, 0, NULL, 0, &wmId);
+        GradoChFinal_InitOpeningState();
+        TriggerDefeatBossClear(GRADO_CHAR_BOSS_DREAM, &tr);
+        EXPECT(tr.hitCredits == 1);
+        EXPECT(sMnc4Reached == 1);
+        EXPECT(tr.gameOverHit == 0);
+        EXPECT(GradoState_ResolveEnding(GRADO_CHAPTER_CHFINAL, &finEnd) == GRADO_STATE_LOAD_VALID);
+        EXPECT(finEnd == GRADO_DIR_CENTRAL);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_SEALED, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        /* Verify national CENTRAL bookends + overlays emitted by real bytecode */
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_OPEN) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_CLOSE) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_TRANSITION_SMOOTH) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_LEGITIMACY_COUNCIL) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_RENAIS_LIMITED) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_WYVERN_STATE_ARMY) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_SALTROAD_CONCEDE) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_TRUTH_LIMITED) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_RATION_EVEN) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_MEDIATE) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_MED_LIMITED) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_RAUSTEN_DATA_JOINT) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CENTRAL_RODERICH_CAPTURED) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_LUND_ABANDONED) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CH18X_OPEN) == 1);
+        sPathAEndingOverlays = 13; /* 13 active non-retreat overlay domains (+ 14th retreat domain proven in Path B!) */
+
+        /* Verify CharacterEndings: AmeliaxDuessel + ReinxReva paired cards + 22 solo cards = 26! */
+        totalCards = RunCharacterEndingsAudit(&sPathAPairedCards, &sPathASoloCards, &deadEp);
+        EXPECT(sPathAPairedCards == 2);
+        EXPECT(sPathASoloCards == 22);
+        EXPECT(totalCards == 26);
+        EXPECT(deadEp == 0);
+        sPathAFinalGold = gPlaySt.partyGoldAmount;
+        EXPECT(sPathAFinalGold == 42300u);
+        EXPECT(sPathAShopsVerified == 7);
+        EXPECT(sPathAChestsVerified == 19); /* CH-04 (1) + 18 in grado_chest_dispatch.c = 19 total scripted chests */
+        EXPECT(sPathAVillagesClosedViaEvent == 12); /* All 12 villages closed through registered village event + TileConfiguration1 */
+        EXPECT(sVillageClosureNegControlsPassed >= 5);
+        EXPECT(SaveAndReloadAfterMnc4(GRADO_CHAPTER_CHFINAL));
+        sChReports[21] = (struct ChapterAlphaReport){ "CH-FINAL", 21, "GRADO_CHFINAL", 1, 0, 1, -1, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
+    }
+}
+
+/* =========================================================================
+ * PATH B: Continuous 20-Chapter Optional-Skipped Playthrough + All 4 Core
+ *         Axis Retreats (Duessel/Natasha/Knoll/Cormag) + Ordinary Permadeath
+ *         (Odo/Rein/L'Arachel) + Zero Softlock + 39,800G + Retreat Overlays!
+ * ========================================================================= */
+static u32 sPathBFinalGold = 0;
+static int sPathBChaptersCleared = 0;
+static int sPathBFalkSkipped = 0;
+static int sPathBCh15BothAbsent = 0;
+static int sPathBRetreatOverlays = 0;
+static int sPathBDeadEpitaphs = 0;
+static int sPathBPairedDisqualified = 0;
+static int sPathBAmeliaGameOverNegControl = 0;
+
+static void RunPathB_20ChaptersRetreatMatrix(void)
+{
+    struct ExecTrace tr;
+    u16 val = 0;
+    int paired = 0, solo = 0, deadEp = 0;
+
+    ResetCampaignStart();
+
+    /* CH-00: Retire DUESSEL -> zero Game Over -> DefeatBoss(RAIDER) -> MNC2(CH-01)! */
+    gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+    GradoCh00_InitOpeningState();
+    SimulateCoreRetreat(GRADO_CHAR_DUESSEL);
+    TriggerDefeatBossClear(GRADO_CHAR_BOSS_CH00_RAIDER, &tr);
+    EXPECT(tr.mnc2Target == CHAPTER_L_1);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_END_01_DUESSEL_ABSENT) == 1);
+    EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_1));
+    sChReports[0].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-01: Retire NATASHA -> zero Game Over -> DefeatAll -> MNC2(CH-02)! */
+    GradoCh01_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    GradoCh01_VisitVillage1();
+    GradoCh01_VisitVillage2();
+    SimulateCoreRetreat(GRADO_CHAR_NATASHA);
+    TriggerDefeatAllClear(&tr);
+    EXPECT(tr.mnc2Target == CHAPTER_L_2);
+    EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_2));
+    sChReports[1].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-02: Retired Duessel cannot seize & not force-deployed; Amelia seizes (14,1) cleanly! */
+    GradoCh02_InitOpeningState();
+    EXPECT(!IsCharacterForceDeployed_(GRADO_CHAR_DUESSEL));
+    EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_DUESSEL)) == FALSE);
+    EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_AMELIA)) == TRUE);
+    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+    GradoCh02_GrantCivicFunds();
+    GradoCh02_RecruitOdo();
+    GradoCh02_RecruitPerrin();
+    TriggerSeizeClear(14, 1, &tr);
+    EXPECT(tr.mnc2Target == CHAPTER_L_3);
+    EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_3));
+    sChReports[2].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-03: Cormag joins, then retire KNOLL -> DefeatAll -> MNC2(CH-04)! */
+    GradoCh03_InitOpeningState();
+    SimulateCoreRetreat(GRADO_CHAR_KNOLL);
+    TriggerDefeatAllClear(&tr);
+    EXPECT(tr.mnc2Target == CHAPTER_L_4);
+    EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_4));
+    sChReports[3].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-04: Recruit Rein, raise ReinxReva A-rank (Rein dies in CH-06),
+     * retire CORMAG (all 4 core axes now retired!) + permadeath ODO -> AREA Escape! */
+    GradoCh04_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    GradoCh04_RecruitRein();
+    RaiseSupportToA(GRADO_CHAR_REIN, GRADO_CHAR_REVA);
+    GradoCh04_VisitVillage();
+    GradoCh04_VisitHouse();
+    OpenScriptedChestReal(14, 3);
+    SimulateCoreRetreat(GRADO_CHAR_CORMAG);
+    SimulateOrdinaryPermadeath(GRADO_CHAR_ODO, CHAPTER_L_4);
+    TriggerCh04EscapeClear(&tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH05));
+    sChReports[4].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-05: Skip Lyon's Box -> Seize(15,5) -> MNC2 skips CH-05X directly to CH-06! */
+    GradoCh05_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    GradoCh05_VisitSteward();
+    OpenScriptedChestReal(13, 10); /* +1,500G; do NOT open (8,2) Lyon Box! */
+    EXPECT(GradoCh05_IsCh05xUnlocked() == 0);
+    TriggerSeizeClear(15, 5, &tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH06);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH06));
+    sChReports[5].retreatPass = 1;
+    sChReports[6].retreatPass = 1; /* CH-05X safely bypassed */
+    sPathBChaptersCleared++;
+
+    /* CH-06: Permadeath REIN (explicitly DEFEAT_DIED, NOT vanilla Innes retreater!) -> Seize(17,6) */
+    {
+        const int mRen[2] = { 1, 0 };
+        GradoCh06_InitOpeningState();
+        GradoCh06_VisitNorthVillage();
+        SimulateOrdinaryPermadeath(GRADO_CHAR_REIN, GRADO_CHAPTER_CH06);
+        QueueMenus(mRen, 2);
+        TriggerSeizeClear(17, 6, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH07));
+        sChReports[7].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-07: Cormag retired -> Falk NOT recruited, zero softlock -> DefeatBoss(DELVIN) */
+    GradoCh07_InitOpeningState();
+    EXPECT(GradoCh07_IsCormagActive() == 0);
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(GradoCh07_TryRecruitFalk() == 0);
+    EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_FALK, FACTION_BLUE) == NULL);
+    sPathBFalkSkipped = 1;
+    TriggerDefeatBossClear(GRADO_CHAR_BOSS_CH07_DELVIN, &tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH08);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH08));
+    sChReports[8].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-08: Seize(13,4) */
+    {
+        const int mSalt[2] = { 1, 0 };
+        GradoCh08_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        GradoCh08_VisitVillage();
+        OpenScriptedChestReal(16, 3);
+        QueueMenus(mSalt, 2);
+        TriggerSeizeClear(13, 4, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
+        sChReports[9].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-09: Natasha retired -> Medical Network degrades cleanly to WEAK -> TURN(8) survival */
+    GradoCh09_InitOpeningState();
+    GradoCh09_VisitVillage();
+    GradoCh09_VisitReliefStation();
+    TriggerTurnSurvivalClear(8, &tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH10);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_MEDNET_WEAK);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH10));
+    sChReports[10].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-10: TURN(10) survival */
+    {
+        const int mTr[2] = { 1, 0 };
+        GradoCh10_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(14, 1);
+        QueueMenus(mTr, 2);
+        TriggerTurnSurvivalClear(10, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH11);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH11));
+        sChReports[11].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-11: Delivery AREA + Seize_(18,6) */
+    {
+        const int mRat[2] = { 2, 0 };
+        struct Unit * wagon;
+        struct ExecTrace sub;
+        GradoCh11_InitOpeningState();
+        wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
+        wagon->xPos = 18; wagon->yPos = 6; gActiveUnit = wagon;
+        BeginTrace(&sub);
+        HostRunWaitEvents();
+        EndTrace();
+        EXPECT(GradoCh11_IsGrainDelivered() == 1);
+        QueueMenus(mRat, 2);
+        TriggerSeizeClear(18, 6, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
+        sChReports[12].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-12: 0 active core axes -> DefeatBoss(NEWLYON) */
+    GradoCh12_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    OpenScriptedChestReal(15, 10);
+    EXPECT(GradoCh12_CountActiveCoreAxes() == 0);
+    TriggerDefeatBossClear(GRADO_CHAR_BOSS_NEWLYON, &tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH13);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH13));
+    sChReports[13].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-13: Cormag retired -> still clearable with Wyvern choice -> DefeatAll */
+    {
+        const int mWyv[2] = { 1, 0 };
+        GradoCh13_InitOpeningState();
+        GradoCh13_VisitVillage();
+        QueueMenus(mWyv, 2);
+        TriggerDefeatAllClear(&tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH14);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH14));
+        sChReports[14].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-14: Seize(16,2) */
+    {
+        const int mVil[2] = { 2, 0 };
+        GradoCh14_InitOpeningState();
+        GradoCh14_VisitVillage();
+        QueueMenus(mVil, 2);
+        TriggerSeizeClear(16, 2, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
+        sChReports[15].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-15: BOTH Natasha & Knoll retired -> absent flags set, LIMITED + JOINT substituted, zero menu hang -> AREA + Seize(15,5) */
+    {
+        struct Unit * envoy;
+        struct ExecTrace sub;
+        GradoCh15_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        OpenScriptedChestReal(14, 2);
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        envoy->xPos = 15; envoy->yPos = 5; gActiveUnit = envoy;
+        BeginTrace(&sub);
+        HostRunWaitEvents();
+        EndTrace();
+        TriggerSeizeClear(15, 5, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH16);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_MED_NATASHA_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_MED_LIMITED);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_JOINT);
+        sPathBCh15BothAbsent = 1;
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH16));
+        sChReports[16].retreatPass = 1; sPathBChaptersCleared++;
+    }
+
+    /* CH-16: Permadeath L'ARACHEL -> WestEscape AREA */
+    GradoCh16_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    OpenScriptedChestReal(16, 10);
+    SimulateOrdinaryPermadeath(GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16);
+    TriggerCh16WestEscapeClear(&tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH17));
+    sChReports[17].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-17: Skip Prayer Stele -> CH-18X stays locked -> 5-Phantom AFEV */
+    GradoCh17_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    OpenScriptedChestReal(16, 11); /* +3,000G */
+    TriggerCh17PhantomsClear(&tr);
+    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18);
+    EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18));
+    sChReports[18].retreatPass = 1; sPathBChaptersCleared++;
+
+    /* CH-18: Duessel retired -> FORCED_TRANSITION + TURN(10) survival skips CH-18X directly to CH-FINAL! */
+    {
+        const int mDir[2] = { 3, 0 }; /* RECKONING, Confirm Yes */
+        GradoCh18_InitOpeningState();
+        QueueMenus(mDir, 2);
+        TriggerTurnSurvivalClear(10, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH18_FORCED_TRANSITION, GRADO_CHAPTER_CH18, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CHFINAL));
+        sChReports[19].retreatPass = 1;
+        sChReports[20].retreatPass = 1; /* CH-18X safely bypassed */
+        sPathBChaptersCleared++;
+    }
+
+    /* CH-FINAL: DefeatBoss(BOSS-DREAM) -> MNC4 at 39,800G with CH18X_ABSENT + all 4 retreat overlays! */
+    GradoChFinal_InitOpeningState();
+    TriggerDefeatBossClear(GRADO_CHAR_BOSS_DREAM, &tr);
+    EXPECT(tr.hitCredits == 1);
+    EXPECT(sMnc4Reached == 1);
+    EXPECT(tr.gameOverHit == 0);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_CH18X_ABSENT) == 1);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_DUESSEL) == 1);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RETREAT_KNOLL) == 1);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RETREAT_CORMAG) == 1);
+    EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_NATASHA) == 1);
+    sPathBRetreatOverlays = 4;
+    sPathBFinalGold = gPlaySt.partyGoldAmount;
+    EXPECT(sPathBFinalGold == 39800u);
+
+    /* Verify production BWL SRAM serialization & RAM-wipe reload preserved every
+     * ordinary-permadeath death location across 20 chapters of inter-chapter saves! */
+    EXPECT(SaveAndReloadAfterMnc4(GRADO_CHAPTER_CHFINAL));
+    {
+        static const struct { u8 pid; u8 expectDeathCh; } kDead3[3] = {
+            { GRADO_CHAR_ODO,      CHAPTER_L_4        },
+            { GRADO_CHAR_REIN,     GRADO_CHAPTER_CH06 },
+            { GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16 },
+        };
+        int k;
+        for (k = 0; k < 3; k++)
+        {
+            struct UnitUsageStats * bwl = GetPidStats(kDead3[k].pid);
+            char expectedChTitle[256];
+            char expectedEp[512];
+            const char * endingStr;
+            EXPECT(bwl != NULL);
+            EXPECT(bwl->deathLoc == kDead3[k].expectDeathCh);
+            EXPECT(bwl->deathSkirm == 0);
+            DecodeMsgDataHuffmanInto(
+                GetROMChapterStruct(kDead3[k].expectDeathCh)->chapTitleTextId,
+                expectedChTitle, sizeof(expectedChTitle));
+            DecodeMsgDataHuffmanInto(
+                GradoEnding_GetPermadeathEpitaphTextId(kDead3[k].pid),
+                expectedEp, sizeof(expectedEp));
+            endingStr = GetPidDefeatedEndingString(kDead3[k].pid);
+            EXPECT(endingStr != NULL);
+            EXPECT(strstr(endingStr, expectedChTitle) != NULL);
+            EXPECT(strstr(endingStr, expectedEp) != NULL);
+        }
+        sBwlSramRoundtripVerified = 1;
+    }
+
+    /* Rein died -> ReinxReva A-rank paired ending MUST be disqualified (paired == 0), and
+     * Odo, Rein, L'Arachel MUST all emit their permadeath epitaphs & death locations! */
+    RunCharacterEndingsAudit(&paired, &solo, &deadEp);
+    EXPECT(paired == 0);
+    EXPECT(deadEp == 3);
+    sPathBPairedDisqualified = 1;
+    sPathBDeadEpitaphs = deadEp;
+    sChReports[21].retreatPass = 1;
+    sPathBChaptersCleared++;
+    EXPECT(sPathBChaptersCleared == 20);
+
+    /* Negative control (Finding 2): zeroing the serialized BWL region in SRAM and
+     * wiping RAM before ReadPidStats MUST lose all recorded death locations & chapter titles! */
+    {
+        static const struct { u8 pid; u8 expectDeathCh; } kDead3[3] = {
+            { GRADO_CHAR_ODO,      CHAPTER_L_4        },
+            { GRADO_CHAR_REIN,     GRADO_CHAPTER_CH06 },
+            { GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16 },
+        };
+        int k;
+        memset(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats, 0,
+               sizeof(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats));
+        memset(gPidStatsData, 0, sizeof(gPidStatsData));
+        ReadPidStats(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats);
+        for (k = 0; k < 3; k++)
+        {
+            struct UnitUsageStats * bwl = GetPidStats(kDead3[k].pid);
+            char expectedChTitle[256];
+            const char * endingStr;
+            EXPECT(bwl != NULL);
+            EXPECT(bwl->deathLoc == 0);
+            EXPECT(bwl->deathLoc != kDead3[k].expectDeathCh);
+            DecodeMsgDataHuffmanInto(
+                GetROMChapterStruct(kDead3[k].expectDeathCh)->chapTitleTextId,
+                expectedChTitle, sizeof(expectedChTitle));
+            endingStr = GetPidDefeatedEndingString(kDead3[k].pid);
+            EXPECT(endingStr != NULL);
+            EXPECT(strstr(endingStr, expectedChTitle) == NULL);
+        }
+        sBwlSramZeroNegControl = 1;
+    }
+
+    /* Negative control (Finding 4): Defeat Amelia through production DisplayDefeatTalkForPid
+     * with event execution enabled (matching retreat controls), verifying gDefeatTalkList
+     * lookup, event execution, EVFLAG_GAMEOVER, and Wait-event ForceGameOver routing — plus
+     * verifying non-lord and unlisted PIDs do NOT trigger Game Over! */
+    {
+        /* (a) Wildcard chapter=0xFF entry on CH-FINAL (.event = EventScr_GradoCh00_GameOverAmelia) */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CHFINAL;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+        BeginTrace(&tr);
+        HostRunWaitEvents();
+        EndTrace();
+        EXPECT(sGameOverEventCalled == 1);
+
+        /* (b) Chapter-specific .event entry on CH-00 */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+
+        /* (c) Chapter-specific .msg entry on CH-01 (flag = EVFLAG_GAMEOVER via SetPidDefeatedFlag) */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = CHAPTER_L_1;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH01_GAMEOVER_AMELIA) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+        sPathBAmeliaGameOverNegControl = 1;
+
+        /* (d) Negative controls: non-lord unit (Odo) and missing PID (0xFE) must NOT trigger Game Over */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CHFINAL;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_ODO);
+        EndTrace();
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        EXPECT(sGameOverEventCalled == 0);
+
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(0xFE);
+        EndTrace();
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        EXPECT(sGameOverEventCalled == 0);
+        sDefeatTalkNonLordNegControl = 1;
+    }
+}
+
+/* =========================================================================
+ * PATH C: All 4 Parallel National Directions End-to-End (CH-18 -> CH-FINAL
+ *         -> MNC4 -> CharacterEndings), No 5th Ending, + 44 Support Chains
+ *         (132 C/B/A Huffman-decoded) & 74 Ending Scenes Inventory Audit!
+ * ========================================================================= */
+static int sPathCDirectionsVerified = 0;
+static int sPathCNoFifthEnding = 0;
+static int sSupportChainsVerified = 0;
+static int sSupportConversationsVerified = 0;
+static int sEndingScenesTotal = 0;
+
+static void RunPathC_FourDirectionsAndFullTables(void)
+{
+    static const struct {
+        u16 dir;
+        int menuIdx;
+        u16 openMsg;
+        u16 talkMsg;
+        u16 closeMsg;
+        u16 odoSoloMsg;
+        u16 natashaSoloMsg;
+        u16 cormagTanaPairMsg;
+    } kDirs[4] = {
+        { GRADO_DIR_CENTRAL,   0, GRADO_MSG_SCN_ENDING_CENTRAL_OPEN,   GRADO_MSG_SCN_ENDING_CENTRAL_TALK,   GRADO_MSG_SCN_ENDING_CENTRAL_CLOSE,   GRADO_MSG_END_SOLO_ODO_CENTRAL,   GRADO_MSG_END_SOLO_NATASHA,         GRADO_MSG_END_PAIR_SUP_019 },
+        { GRADO_DIR_AUTONOMY,  1, GRADO_MSG_SCN_ENDING_AUTONOMY_OPEN,  GRADO_MSG_SCN_ENDING_AUTONOMY_TALK,  GRADO_MSG_SCN_ENDING_AUTONOMY_CLOSE,  GRADO_MSG_END_SOLO_ODO,           GRADO_MSG_END_SOLO_NATASHA,         GRADO_MSG_END_PAIR_SUP_019 },
+        { GRADO_DIR_FOREIGN,   2, GRADO_MSG_SCN_ENDING_FOREIGN_OPEN,   GRADO_MSG_SCN_ENDING_FOREIGN_TALK,   GRADO_MSG_SCN_ENDING_FOREIGN_CLOSE,   GRADO_MSG_END_SOLO_ODO,           GRADO_MSG_END_SOLO_NATASHA_FOREIGN, GRADO_MSG_END_PAIR_SUP_019_FOREIGN },
+        { GRADO_DIR_RECKONING, 3, GRADO_MSG_SCN_ENDING_RECKONING_OPEN, GRADO_MSG_SCN_ENDING_RECKONING_TALK, GRADO_MSG_SCN_ENDING_RECKONING_CLOSE, GRADO_MSG_END_SOLO_ODO_RECKONING, GRADO_MSG_END_SOLO_NATASHA,         GRADO_MSG_END_PAIR_SUP_019 },
+    };
+    int d, i;
+    u16 seenOpen[4] = { 0 };
+
+    /* Negative control: invalid 5th direction MUST be rejected */
+    ResetCampaignStart();
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH18;
+    GradoCh18_ApplyDirectionChoice(5);
+    EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+    {
+        u16 v = 0;
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &v) == GRADO_STATE_VALUE_UNSET);
+    }
+    sPathCNoFifthEnding = 1;
+
+    for (d = 0; d < 4; d++)
+    {
+        struct ExecTrace tr;
+        const int mDir[2] = { kDirs[d].menuIdx, 0 };
+        u16 resolved = 0;
+        const struct CharacterEndingEnt * odoEnt = NULL;
+        const struct CharacterEndingEnt * natEnt = NULL;
+        const struct CharacterEndingEnt * ctEnt = NULL;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH18;
+        GradoCh18_InitOpeningState();
+        QueueMenus(mDir, 2);
+        TriggerTurnSurvivalClear(10, &tr);
+        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
+        EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CHFINAL));
+
+        GradoChFinal_InitOpeningState();
+        TriggerDefeatBossClear(GRADO_CHAR_BOSS_DREAM, &tr);
+        EXPECT(tr.hitCredits == 1);
+        EXPECT(sMnc4Reached == 1);
+        EXPECT(GradoState_ResolveEnding(GRADO_CHAPTER_CHFINAL, &resolved) == GRADO_STATE_LOAD_VALID);
+        EXPECT(resolved == kDirs[d].dir);
+        EXPECT(CountTextShown(&tr, kDirs[d].openMsg) == 1);
+        EXPECT(CountTextShown(&tr, kDirs[d].talkMsg) == 1);
+        EXPECT(CountTextShown(&tr, kDirs[d].closeMsg) == 1);
+
+        seenOpen[d] = kDirs[d].openMsg;
+        for (i = 0; i < d; i++)
+            EXPECT(seenOpen[i] != seenOpen[d]);
+
+        /* Verify direction-sensitive solo & paired epilogue dispatch via real EndingRules! */
+        for (i = 0; gCharacterEndings_Eirika[i].type != CHARACTER_ENDING_NONE; i++)
+        {
+            const struct CharacterEndingEnt * e = &gCharacterEndings_Eirika[i];
+            if (e->type == CHARACTER_ENDING_SOLO && e->pidA == GRADO_CHAR_ODO) odoEnt = e;
+            if (e->type == CHARACTER_ENDING_SOLO && e->pidA == GRADO_CHAR_NATASHA) natEnt = e;
+            if (e->type == CHARACTER_ENDING_PAIRED && GradoEnding_IsPair(e, GRADO_CHAR_CORMAG, CHARACTER_TANA)) ctEnt = e;
+        }
+        EXPECT(odoEnt != NULL && natEnt != NULL && ctEnt != NULL);
+        EXPECT(GradoEnding_ResolveEndingTextId(odoEnt, NULL, NULL) == (int)kDirs[d].odoSoloMsg);
+        EXPECT(GradoEnding_ResolveEndingTextId(natEnt, NULL, NULL) == (int)kDirs[d].natashaSoloMsg);
+        EXPECT(GradoEnding_ResolveEndingTextId(ctEnt, NULL, NULL) == (int)kDirs[d].cormagTanaPairMsg);
+        sPathCDirectionsVerified++;
+    }
+    EXPECT(sPathCDirectionsVerified == 4);
+
+    /* Verify all 44 support chains (132 C/B/A Huffman-decoded strings) in real gSupportTalkList */
+    for (i = 0; gSupportTalkList[i].unitA != 0xFFFF; i++)
+    {
+        int r;
+        EXPECT(gSupportTalkList[i].unitA != gSupportTalkList[i].unitB);
+        for (r = 0; r < 3; r++)
+        {
+            char buf[2048];
+            EXPECT(gSupportTalkList[i].msgSupports[r] != 0);
+            DecodeMsgDataHuffmanInto(gSupportTalkList[i].msgSupports[r], buf, sizeof(buf));
+            EXPECT(buf[0] != '\0');
+            sSupportConversationsVerified++;
+        }
+        sSupportChainsVerified++;
+    }
+    EXPECT(sSupportChainsVerified == 44);
+    EXPECT(sSupportConversationsVerified == 132);
+
+    /* Verify all 44 paired + 26 solo + 4 national = 74 ending scenes in real gCharacterEndings_Eirika */
+    {
+        int nPaired = 0, nSolo = 0;
+        for (i = 0; gCharacterEndings_Eirika[i].type != CHARACTER_ENDING_NONE; i++)
+        {
+            char buf[2048];
+            DecodeMsgDataHuffmanInto(gCharacterEndings_Eirika[i].textId, buf, sizeof(buf));
+            EXPECT(buf[0] != '\0');
+            if (gCharacterEndings_Eirika[i].type == CHARACTER_ENDING_PAIRED) nPaired++;
+            else if (gCharacterEndings_Eirika[i].type == CHARACTER_ENDING_SOLO) nSolo++;
+        }
+        EXPECT(nPaired == 44 && nSolo == 26);
+        sEndingScenesTotal = 4 + nSolo + nPaired;
+        EXPECT(sEndingScenesTotal == 74);
+    }
+}
+
+int main(void)
+{
+    int i;
+
+    RunPathA_Full22Chapters();
+    RunPathB_20ChaptersRetreatMatrix();
+    RunPathC_FourDirectionsAndFullTables();
+
+    printf("{\n");
+    printf("  \"status\": \"ok\",\n");
+    printf("  \"release_qualification_status\": \"alpha-only-not-distributable\",\n");
+    printf("  \"path_a_full_22_chapters\": {\n");
+    printf("    \"chapters_cleared\": 22,\n");
+    printf("    \"optional_chapters_cleared\": [\"CH-05X\", \"CH-18X\"],\n");
+    printf("    \"playable_roster_recruited\": %d,\n", sPathARosterRecruited);
+    printf("    \"ch18_gold\": %u,\n", (unsigned)sPathACh18Gold);
+    printf("    \"final_gold\": %u,\n", (unsigned)sPathAFinalGold);
+    printf("    \"shops_verified\": %d,\n", sPathAShopsVerified);
+    printf("    \"scripted_chests_verified\": %d,\n", sPathAChestsVerified);
+    printf("    \"villages_closed_via_event\": %d,\n", sPathAVillagesClosedViaEvent);
+    printf("    \"village_closure_neg_controls_passed\": %d,\n", sVillageClosureNegControlsPassed);
+    printf("    \"ending_overlays_verified\": %d,\n", sPathAEndingOverlays);
+    printf("    \"paired_ending_cards\": %d,\n", sPathAPairedCards);
+    printf("    \"solo_ending_cards\": %d\n", sPathASoloCards);
+    printf("  },\n");
+    printf("  \"path_b_20_chapters_retreat_matrix\": {\n");
+    printf("    \"chapters_cleared\": %d,\n", sPathBChaptersCleared);
+    printf("    \"optional_chapters_skipped\": [\"CH-05X\", \"CH-18X\"],\n");
+    printf("    \"final_gold\": %u,\n", (unsigned)sPathBFinalGold);
+    printf("    \"core_axes_retired\": 4,\n");
+    printf("    \"falk_cleanly_skipped_without_cormag\": %s,\n", sPathBFalkSkipped ? "true" : "false");
+    printf("    \"ch15_natasha_knoll_absent_verified\": %s,\n", sPathBCh15BothAbsent ? "true" : "false");
+    printf("    \"retreat_overlays_emitted\": %d,\n", sPathBRetreatOverlays);
+    printf("    \"paired_card_disqualified_on_death\": %s,\n", sPathBPairedDisqualified ? "true" : "false");
+    printf("    \"ordinary_permadeath_epitaphs_verified\": %d,\n", sPathBDeadEpitaphs);
+    printf("    \"bwl_sram_roundtrip_verified\": %s,\n", sBwlSramRoundtripVerified ? "true" : "false");
+    printf("    \"bwl_sram_zero_neg_control\": %s,\n", sBwlSramZeroNegControl ? "true" : "false");
+    printf("    \"amelia_gameover_neg_control\": %s,\n", sPathBAmeliaGameOverNegControl ? "true" : "false");
+    printf("    \"amelia_gameover_via_defeat_talk\": %s,\n", sPathBAmeliaGameOverNegControl ? "true" : "false");
+    printf("    \"defeat_talk_non_lord_neg_control\": %s\n", sDefeatTalkNonLordNegControl ? "true" : "false");
+    printf("  },\n");
+    printf("  \"path_c_four_directions\": {\n");
+    printf("    \"directions_verified\": %d,\n", sPathCDirectionsVerified);
+    printf("    \"no_fifth_ending_verified\": %s\n", sPathCNoFifthEnding ? "true" : "false");
+    printf("  },\n");
+    printf("  \"production_trigger_clears\": %d,\n", sProductionTriggerClears);
+    printf("  \"trigger_negative_controls_passed\": %d,\n", sTriggerNegControlsPassed);
+    printf("  \"support_chains_verified\": %d,\n", sSupportChainsVerified);
+    printf("  \"support_conversations_verified\": %d,\n", sSupportConversationsVerified);
+    printf("  \"ending_scenes_total\": %d,\n", sEndingScenesTotal);
+    printf("  \"chapters\": [\n");
+    for (i = 0; i < 22; i++)
+    {
+        printf("    {\"chapter\": \"%s\", \"chapter_index\": %d, \"internal_name\": \"%s\", "
+               "\"main\": %s, \"retreat\": %s, \"state\": %s, \"mnc2_next\": %d, "
+               "\"gold_after\": %u, \"blue_roster\": %d, \"save_load_valid\": %s, "
+               "\"title_wm_id\": %d, \"map_changes_valid\": %s}%s\n",
+               sChReports[i].name, sChReports[i].chapterIndex, sChReports[i].internalName,
+               sChReports[i].mainPass ? "true" : "false",
+               sChReports[i].retreatPass ? "true" : "false",
+               sChReports[i].statePass ? "true" : "false",
+               sChReports[i].mnc2Next, (unsigned)sChReports[i].goldAfter,
+               sChReports[i].blueRosterCount,
+               sChReports[i].saveLoadValid ? "true" : "false",
+               sChReports[i].titleWmId,
+               sChReports[i].mapChangesValid ? "true" : "false",
+               (i + 1 < 22) ? "," : "");
+    }
+    printf("  ],\n");
+    printf("  \"tests\": [\"TEST-CH00-MAIN\", \"TEST-CHFINAL-MAIN\", \"TEST-SUPPORT-ALL\", \"TEST-END-ALL\", \"TEST-ECONOMY\"]\n");
+    printf("}\n");
+    return 0;
+}

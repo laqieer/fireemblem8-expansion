@@ -72,7 +72,8 @@
       "grado-m6-final-campaign",
       "grado-m7-supports-endings",
       "grado-m8-endings-statespace",
-      "grado-m9-economy-difficulty"
+      "grado-m9-economy-difficulty",
+      "grado-m10-playable-alpha"
     ],
     "deferred_issues": []
   },
@@ -248,6 +249,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M9-001"
+      ]
+    },
+    {
+      "id": "grado-m10-playable-alpha",
+      "title": "Restoration of Grado M10 complete 22-chapter playable Alpha qualification",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/338"
+      ],
+      "reference": "examples/restoration-of-grado/m10/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M10-001"
       ]
     },
     {
@@ -6667,6 +6680,45 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m9_economy_difficulty -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m9_economy_difficulty.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M10-001",
+      "title": "Verify Restoration of Grado M10 complete 22-chapter playable Alpha end-to-end campaign paths, trilingual catalog/assets, resource budgets, and live ARM7TDMI execution",
+      "feature_id": "grado-m10-playable-alpha",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/338",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m10/README.md",
+      "anchor": "tester-facing-case-tc-grado-m10-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Make-evaluated backup release profiles en-backup, ja-backup, zh-Hans-backup (32M; epoch 256)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference (16M)"
+      ],
+      "purpose": "Qualify the complete 22-chapter Restoration of Grado playable Alpha across TEST-CH00-MAIN, TEST-CHFINAL-MAIN, TEST-SUPPORT-ALL, TEST-END-ALL, and TEST-ECONOMY via integrated assets/catalog/render-probe verification (22 maps, 27 portraits, 1,003 trilingual segments, 44 support pairs, 74 ending scenes, 3,009 render probes), a single continuous 22-chapter native C state-machine run (Path A full 22-chapter + SRAM roundtrip, Path B 20-chapter optional-skipped + 4-axis core retreat + ordinary permadeath, Path C all 4 parallel directions), real linked primary (32 MiB) & reference (16 MiB) ELF/ROM resource budget measurement, and 14 live ARM7TDMI libmGBA Alpha scenarios, while keeping Beta (#339), RC (#340), and Release (#341) exclusions explicit.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools (make -f make_tools.mk), host gcc, and headless libmGBA; no persistent SRAM required.",
+      "actions": "Build primary (32 MiB) and reference (16 MiB) release ROMs, run python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-all, run python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator, and run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v.",
+      "expected_result": "All 22 chapter maps, 27 portraits, 1,003 trilingual segments (0 leakage, 0 missing CJK glyphs), 44 reciprocal supports (132 scenes), 74 ending scenes, and 3,009 render probes pass; continuous native C Path A clears all 22 chapters with 26/26 recruits, 7 shops, 19 chests, 40,800G at CH-18 / 42,300G at CH-FINAL, valid inter-chapter SRAM save/reload, GetChapterTitleWM == chapterIndex, and valid MapChanges; Path B clears 20 mandatory chapters with all 4 core axes retired and 3 ordinary permadeaths at 39,800G with zero softlock; Path C proves all 4 distinct directions; built primary/reference ROMs pass exact ROM/EWRAM/IWRAM/stack budgets at epoch 256; all 14 live ARM7TDMI scenarios pass; output explicitly declares alpha-only-not-distributable.",
+      "negative_control": "Invalid 5th national direction is rejected; Amelia defeat triggers Game Over while 4-axis core retreats and ordinary permadeaths do not; retired Cormag skips Falk in CH-07; dead Rein / retired Duessel disqualify paired ending cards; missing built ROM/ELF fails closed; default and reference profiles exclude all Grado gameplay chapters and providers.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado; resolves three cross-chapter integration defects in Grado providers (GetChapterTitleWM CH-13..CH-FINAL bound, M5/M6 chest and M3-M6 village MapChanges, and CH-13..CH-FINAL ROMChapterData internalName/event IDs) without altering default framework behavior.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 and verifies real WriteGameSave/GradoState_LoadNativeSave roundtrips across all 22 chapter transitions.",
+      "cleanup": "Host and emulator verification run in build-local temporary directories and leave tracked repository files clean.",
+      "limitations": "Alpha qualification is explicitly NOT a distributable qualified release: full Beta QA regression, human native-speaker LQA (TEST-I18N-LQA), subjective visual/audio/UX playtesting (#339), multi-profile RC freeze and real GBA hardware/flashcart checks (#340), and clean-room UPS/BPS release patch packaging (#341) remain explicitly open. Live budget and emulator checks require built primary and reference release ROMs/ELFs.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m10/verify_m10_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator",
+          "evidence": "examples/restoration-of-grado/m10/verify_m10_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
         }
       ]
     }
