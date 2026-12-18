@@ -664,6 +664,9 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
         sTestClassData[i].number = (u8)i;
     }
     sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
+    sTestClassData[CLASS_RECRUIT].baseCon = 6;
+    sTestClassData[CLASS_CIVILIAN_M1].baseCon = 4;
+    sTestClassData[CLASS_CIVILIAN_M2].baseCon = 6;
     InitUnits();
 
     gPlaySt.chapterIndex = chapterIndex;
@@ -1142,6 +1145,7 @@ static void RunTestCh09MedicalNetwork(void)
     ResetScriptTrace(0);
     RunEventScript(gGradoCh09Events.endingSceneEvents);
     EXPECT(gEventSlots[EVT_SLOT_C] == GRADO_MEDNET_STRONG);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH09_END_01, NULL) >= 0);
     EXPECT(sNextChapter == GRADO_CHAPTER_CH10);
 
@@ -1156,19 +1160,32 @@ static void RunTestCh09MedicalNetwork(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_ARTUR, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     }
 
-    /* 2. BASE: depot retaken + 1 doctor dies (1 alive), agitator alive -> BASE */
+    /* 2. BASE (Finding 4942735832): depot retaken + 1 of 2 doctors dies -> BASE and DOCTORS_SAFE cleared to 0! */
     ResetTestWorld(GRADO_CHAPTER_CH09, 0, 1);
     GradoCh09_InitOpeningState();
     GradoCh09_RetakeDepot();
+    /* First compute with both doctors alive so DOCTORS_SAFE starts at 1, then verify partial loss clears it. */
+    EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_BASE);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     doc = GetUnitFromCharId(GRADO_CHAR_CH09_DOCTOR);
     EXPECT(doc != NULL);
     doc->state |= US_DEAD;
     EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_BASE);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
-    /* 3. WEAK (a): depot NOT retaken -> WEAK */
+    /* 3. WEAK (a): depot NOT retaken -> WEAK; killing all doctors also keeps DOCTORS_SAFE cleared */
     ResetTestWorld(GRADO_CHAPTER_CH09, 0, 1);
     GradoCh09_InitOpeningState();
     EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_WEAK);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && u->pCharacterData->number == GRADO_CHAR_CH09_DOCTOR)
+            u->state |= US_DEAD;
+    }
+    EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_WEAK);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
     /* 4. WEAK (b): Natasha retired via native CheckBattleDefeatTalk + DisplayDefeatTalkForPid
      * even with depot+doctors+agitator -> WEAK without Game Over! */
@@ -1648,6 +1665,58 @@ static void RunTestCh11FamineRationing(void)
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     EXPECT(HostCheckForWaitEvents() == FALSE);
     EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+    /* Case (d) (Finding 4972598855): first wagon dies & Amelia (Recruit, Con 6 -> Aid 5) is the ONLY
+     * remaining Blue carrier. The second wagon MUST be rescuable by Amelia (Con <= 5) so CH-11 cannot softlock! */
+    ResetTestWorld(GRADO_CHAPTER_CH11, 0, 1);
+    ResetScriptTrace(0);
+    GradoCh11_InitOpeningState();
+    {
+        struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        struct Unit * wagons[2] = { NULL, NULL };
+        int wCount = 0;
+        int i;
+        int ameliaAid;
+        EXPECT(amelia != NULL);
+        /* Remove all other Blue units so Amelia is the sole remaining carrier. */
+        for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && u != amelia)
+                u->state |= US_DEAD;
+        }
+        for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && u->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON)
+            {
+                EXPECT(wCount < 2);
+                wagons[wCount++] = u;
+            }
+        }
+        EXPECT(wCount == 2);
+        ameliaAid = (amelia->pClassData->baseCon + amelia->pCharacterData->baseCon + amelia->conBonus) - 1;
+        EXPECT(ameliaAid == 5);
+        /* Negative reference: CLASS_CIVILIAN_M2 (baseCon 6) would exceed Amelia's 5 Aid. */
+        EXPECT(sTestClassData[CLASS_CIVILIAN_M2].baseCon > ameliaAid);
+        /* Both actual CH-11 wagons must have Con <= Amelia's Aid. */
+        EXPECT((wagons[0]->pClassData->baseCon + wagons[0]->pCharacterData->baseCon + wagons[0]->conBonus) <= ameliaAid);
+        EXPECT((wagons[1]->pClassData->baseCon + wagons[1]->pCharacterData->baseCon + wagons[1]->conBonus) <= ameliaAid);
+        /* Kill the first wagon; second wagon survives and does NOT trigger convoy-loss Game Over. */
+        wagons[0]->state |= US_DEAD;
+        EXPECT(GradoCh11_IsConvoyLost() == FALSE);
+        /* Amelia rescues the second wagon, carries it onto the seize throne (18,6), and clears CH-11! */
+        wagons[1]->state |= US_RESCUED | US_HIDDEN;
+        wagons[1]->rescue = amelia->index;
+        amelia->state |= US_RESCUING;
+        amelia->rescue = wagons[1]->index;
+        amelia->xPos = 18;
+        amelia->yPos = 6;
+        EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
+        gActiveUnit = amelia;
+        EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+        EXPECT(CheckFlag(EVFLAG_WIN));
+    }
 }
 
 /* TEST-CH12-MAIN: Saleh+Ewan join, BOSS-NEWLYON finite phantom summons via real Turn bytecode
@@ -1667,7 +1736,24 @@ static void RunTestCh12FalseLyon(void)
     GradoCh12_InitOpeningState();
     EXPECT(GetUnitFromCharId(GRADO_CHAR_SALEH) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_SALEH)) == FACTION_BLUE);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_EWAN)) == FACTION_BLUE);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 2);
+
+    /* Finding 4942735962: Prep normal save preserves Saleh/Ewan but clears chapter flags;
+     * post-Prep GradoCh12_InitOpeningState must restore GRADO_FLAG_CH12_EWAN without duplicating units! */
+    {
+        struct GradoStateLoadDiagnostic diag;
+        WriteGameSave(SAVE_ID_GAME0);
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_SALEH) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        GradoCh12_InitOpeningState();
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(CountCharInFaction(FACTION_BLUE, GRADO_CHAR_SALEH) == 1);
+        EXPECT(CountCharInFaction(FACTION_BLUE, GRADO_CHAR_EWAN) == 1);
+    }
 
     gPlaySt.faction = FACTION_RED;
     gPlaySt.chapterTurnNumber = 3;

@@ -198,8 +198,7 @@ u16 GradoCh09_ComputeMedicalNetwork(void)
         if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH09_DOCTOR)
             doctorsAlive++;
     }
-    if (doctorsAlive > 0)
-        GradoState_WriteSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH09_DOCTORS_SAFE, GRADO_CHAPTER_CH09, doctorsAlive >= 2 ? 1 : 0);
 
     if (natRet != 0 || doctorsAlive == 0 || depot == 0)
         return GRADO_MEDNET_WEAK;
