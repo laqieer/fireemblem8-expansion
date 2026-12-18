@@ -3524,6 +3524,101 @@ static void RunTestRound6ReviewRegressions(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * PR #542 Review 6402353068 / 6402474630 (4970916441 / 4971022759):
+ * Audit actual spawned unit AI values (numeric ai2 == 12 == AI_B_0C) against
+ * gRedAiEscapePoints / gGreenAiEscapePoints across initial formations and
+ * all reinforcement waves for CH-01, CH-03, and CH-04 (Easy/Normal/Hard),
+ * plus a red escape-only negative control independent of macro spelling.
+ * ------------------------------------------------------------------------- */
+static int HasNonEmptyEscapePoints(const struct AiEscapePt * pts)
+{
+    return (pts != NULL && pts[0].x != 0xFF) ? 1 : 0;
+}
+
+static int CheckSpawnedEscapeAiValid(u8 chapterIndex)
+{
+    int i;
+
+    for (i = FACTION_RED + 1; i < FACTION_RED + 0x40; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD) != 0)
+            continue;
+        if (u->ai2 == 12 && !HasNonEmptyEscapePoints(gRedAiEscapePoints[chapterIndex]))
+            return 0;
+    }
+    for (i = FACTION_GREEN + 1; i < FACTION_GREEN + 0x40; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD) != 0)
+            continue;
+        if (u->ai2 == 12 && !HasNonEmptyEscapePoints(gGreenAiEscapePoints[chapterIndex]))
+            return 0;
+    }
+    return 1;
+}
+
+static void RunTestRound7EscapeAiAudit(void)
+{
+    static const u8 kDiffFlags[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
+    static const u8 kCh04Civs[4] = {
+        GRADO_CHAR_CH04_CIV_01,
+        GRADO_CHAR_CH04_CIV_02,
+        GRADO_CHAR_CH04_CIV_03,
+        GRADO_CHAR_CH04_CIV_04,
+    };
+    int d;
+
+    for (d = 0; d < 3; d++)
+    {
+        int c;
+        struct Unit * red;
+
+        /* CH-01 initial + R1 + R2 */
+        ResetTestWorld(CHAPTER_L_1, kDiffFlags[d]);
+        GradoCh01_InitOpeningState();
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_1) == 1);
+        GradoCh01_SpawnReinforceWave1();
+        GradoCh01_SpawnReinforceWave2();
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_1) == 1);
+        red = GetUnitFromCharId(GRADO_CHAR_CH01_DESERTER);
+        EXPECT(red != NULL);
+        red->ai2 = 12;
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_1) == 0);
+
+        /* CH-03 initial + R1 turns 3..4 */
+        ResetTestWorld(CHAPTER_L_3, kDiffFlags[d]);
+        GradoCh03_InitOpeningState();
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_3) == 1);
+        GradoCh03_SpawnReinforceWave(3);
+        GradoCh03_SpawnReinforceWave(4);
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_3) == 1);
+        red = GetUnitFromCharId(GRADO_CHAR_CH03_HOLDOUT_WYVERN);
+        EXPECT(red != NULL);
+        red->ai2 = 12;
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_3) == 0);
+
+        /* CH-04 initial + R1 turns 3..5 + R2, preserving all 4 green escape civilians */
+        ResetTestWorld(CHAPTER_L_4, kDiffFlags[d]);
+        GradoCh04_InitOpeningState();
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_4) == 1);
+        for (c = 0; c < 4; c++)
+        {
+            struct Unit * civ = GetUnitFromCharId(kCh04Civs[c]);
+            EXPECT(civ != NULL && UNIT_FACTION(civ) == FACTION_GREEN && civ->ai2 == 12);
+        }
+        GradoCh04_SpawnReinforceWave1(3);
+        GradoCh04_SpawnReinforceWave1(5);
+        GradoCh04_SpawnReinforceWave2();
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_4) == 1);
+        red = GetUnitFromCharId(GRADO_CHAR_CH04_CHASM_MONSTER);
+        EXPECT(red != NULL);
+        red->ai2 = 12;
+        EXPECT(CheckSpawnedEscapeAiValid(CHAPTER_L_4) == 0);
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -3537,6 +3632,7 @@ int main(void)
     RunTestRound3ReviewRegressions();
     RunTestRound4ReviewRegressions();
     RunTestRound6ReviewRegressions();
+    RunTestRound7EscapeAiAudit();
 
     printf(
         "{\"status\":\"ok\","
@@ -3545,7 +3641,8 @@ int main(void)
         "\"regressions\":[\"CH04-EVAC-DEFEAT-ORDER\",\"VILLAGE-MAPCHANGES-PILLAGE\","
         "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\","
         "\"ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST\","
-        "\"ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS\"]}\n"
+        "\"ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS\","
+        "\"ROUND7-SPAWNED-ESCAPE-AI-AUDIT\"]}\n"
     );
     return 0;
 }

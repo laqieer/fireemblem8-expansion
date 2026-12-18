@@ -293,7 +293,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsNormal[] = {
         .xPosition = 14,
         .yPosition = 2,
         .items = { ITEM_LANCE_STEEL },
-        .ai = { AI_A_00, AI_B_0C, 0, 0 },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     /* B: CHAR-BALDRIC (Lv8 Wyvern Rider, withdraws unkillable) */
     {
