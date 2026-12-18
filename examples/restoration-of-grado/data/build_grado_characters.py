@@ -63,6 +63,12 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     msg_ids = _load_grado_msg_ids(repo_root)
     cls_bases = _load_class_bases(repo_root)
 
+    # Strip inherited stock FE8 supportData across all 256 rows until M7 (#335)
+    # authors complete reciprocal Grado support tables, preventing asymmetric
+    # UnitKill -> InitUnitsupports writes to other->supports[-1] (src/bmreliance.c).
+    for row in stock["characters"]:
+        row.pop("supportData", None)
+
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
     by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
 
@@ -314,6 +320,134 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
             {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
             cls_bases[civ_class],
         )
+
+    # 5. M3 (CH05 / CH05X / CH06 / CH07 / CH08) Recruits, Bosses, NPCs, & Krahl.
+    vera = by_id["CHARACTER_SYRENE"]
+    vera["nameTextId"] = msg_ids["UI-NAME-CHAR-VERA"]
+    vera["descTextId"] = msg_ids["UI-DESC-CHAR-VERA"]
+    vera["defaultClass"] = "CLASS_MAGE_F"
+    vera["portrait"] = 53
+    vera["affinity"] = "UNIT_AFFIN_LIGHT"
+    vera["baseLevel"] = 3
+    vera["base"] = _personal_base(
+        {"hp": 18, "pow": 3, "skl": 4, "spd": 5, "lck": 3, "def": 3, "res": 5, "con": 6},
+        cls_bases["CLASS_MAGE_F"],
+    )
+    vera["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_D"}
+    vera["growth"] = {"hp": 55, "pow": 50, "skl": 45, "spd": 45, "def": 20, "res": 45, "lck": 35}
+    vera["attributes"] = ["CA_FEMALE"]
+
+    corbin = by_id["CHARACTER_NOVALA"]
+    corbin["nameTextId"] = msg_ids["UI-NAME-BOSS-CH05-CORBIN"]
+    corbin["descTextId"] = msg_ids["UI-DESC-BOSS-CH05-CORBIN"]
+    corbin["defaultClass"] = "CLASS_MERCENARY"
+    corbin["portrait"] = 54
+    corbin["baseLevel"] = 10
+    corbin["base"] = _personal_base(
+        {"hp": 36, "pow": 13, "skl": 14, "spd": 13, "lck": 5, "def": 9, "res": 4, "con": 13},
+        cls_bases["CLASS_MERCENARY"],
+    )
+    corbin["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_C"}
+    corbin["attributes"] = ["CA_BOSS"]
+
+    echo = by_id["CHARACTER_MURRAY"]
+    echo["nameTextId"] = msg_ids["UI-NAME-BOSS-CH05X-ECHO"]
+    echo["descTextId"] = msg_ids["UI-DESC-BOSS-CH05X-ECHO"]
+    echo["defaultClass"] = "CLASS_SHAMAN"
+    echo["portrait"] = 55
+    echo["baseLevel"] = 9
+    echo["base"] = _personal_base(
+        {"hp": 34, "pow": 12, "skl": 9, "spd": 8, "lck": 0, "def": 6, "res": 10, "con": 8},
+        cls_bases["CLASS_SHAMAN"],
+    )
+    echo["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_C", "ITYPE_LIGHT": "WPN_EXP_D"}
+    echo["attributes"] = ["CA_BOSS"]
+
+    selas = by_id["CHARACTER_BINKS"]
+    selas["nameTextId"] = msg_ids["UI-NAME-BOSS-CH06-SELAS"]
+    selas["descTextId"] = msg_ids["UI-DESC-BOSS-CH06-SELAS"]
+    selas["defaultClass"] = "CLASS_ARCHER"
+    selas["portrait"] = 57
+    selas["baseLevel"] = 11
+    selas["base"] = _personal_base(
+        {"hp": 34, "pow": 13, "skl": 13, "spd": 11, "lck": 4, "def": 7, "res": 3, "con": 10},
+        cls_bases["CLASS_ARCHER"],
+    )
+    selas["baseRanks"] = {"ITYPE_BOW": "WPN_EXP_C"}
+    selas["attributes"] = ["CA_BOSS"]
+
+    falk = by_id["CHARACTER_KYLE"]
+    falk["nameTextId"] = msg_ids["UI-NAME-CHAR-FALK"]
+    falk["descTextId"] = msg_ids["UI-DESC-CHAR-FALK"]
+    falk["defaultClass"] = "CLASS_WYVERN_RIDER"
+    falk["portrait"] = 58
+    falk["affinity"] = "UNIT_AFFIN_WIND"
+    falk["baseLevel"] = 7
+    falk["base"] = _personal_base(
+        {"hp": 28, "pow": 13, "skl": 7, "spd": 8, "lck": 3, "def": 13, "res": 1, "con": 12},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    falk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+    falk["growth"] = {"hp": 80, "pow": 50, "skl": 40, "spd": 40, "def": 40, "res": 15, "lck": 25}
+
+    oran = by_id["CHARACTER_AIAS"]
+    oran["nameTextId"] = msg_ids["UI-NAME-NPC-CH07-ORAN"]
+    oran["descTextId"] = msg_ids["UI-DESC-NPC-CH07-ORAN"]
+    oran["defaultClass"] = "CLASS_WYVERN_RIDER"
+    oran["portrait"] = 59
+    oran["baseLevel"] = 8
+    oran["base"] = _personal_base(
+        {"hp": 30, "pow": 13, "skl": 9, "spd": 10, "lck": 3, "def": 12, "res": 1, "con": 11},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    oran["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+
+    delvin = by_id["CHARACTER_CARLYLE"]
+    delvin["nameTextId"] = msg_ids["UI-NAME-BOSS-CH07-DELVIN"]
+    delvin["descTextId"] = msg_ids["UI-DESC-BOSS-CH07-DELVIN"]
+    delvin["defaultClass"] = "CLASS_WYVERN_RIDER"
+    delvin["portrait"] = 60
+    delvin["baseLevel"] = 11
+    delvin["base"] = _personal_base(
+        {"hp": 38, "pow": 16, "skl": 12, "spd": 12, "lck": 4, "def": 15, "res": 3, "con": 13},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    delvin["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_B"}
+    delvin["attributes"] = ["CA_BOSS"]
+
+    halric = by_id["CHARACTER_GARCIA"]
+    halric["nameTextId"] = msg_ids["UI-NAME-CHAR-HALRIC"]
+    halric["descTextId"] = msg_ids["UI-DESC-CHAR-HALRIC"]
+    halric["defaultClass"] = "CLASS_FIGHTER"
+    halric["portrait"] = 61
+    halric["affinity"] = "UNIT_AFFIN_ANIMA"
+    halric["baseLevel"] = 5
+    halric["base"] = _personal_base(
+        {"hp": 26, "pow": 9, "skl": 4, "spd": 6, "lck": 2, "def": 3, "res": 0, "con": 14},
+        cls_bases["CLASS_FIGHTER"],
+    )
+    halric["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_D"}
+    halric["growth"] = {"hp": 85, "pow": 55, "skl": 35, "spd": 35, "def": 25, "res": 15, "lck": 25}
+
+    krahl = by_id["CHARACTER_GHEB"]
+    krahl["nameTextId"] = msg_ids["UI-NAME-CHAR-KRAHL"]
+    krahl["descTextId"] = msg_ids["UI-DESC-CHAR-KRAHL"]
+    krahl["defaultClass"] = "CLASS_WARRIOR"
+    krahl["portrait"] = 62
+    krahl["baseLevel"] = 8
+    krahl["base"] = _personal_base(
+        {"hp": 44, "pow": 18, "skl": 12, "spd": 10, "lck": 5, "def": 11, "res": 4, "con": 15},
+        cls_bases["CLASS_WARRIOR"],
+    )
+    krahl["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_B", "ITYPE_BOW": "WPN_EXP_D"}
+    krahl["attributes"] = ["CA_BOSS"]
+
+    # CH-08 friendly supply convoy wagon (slot 0x97): replace stock "Enemy" nameTextId=615.
+    convoy = by_cid[0x97]
+    convoy["nameTextId"] = msg_ids["UI-NAME-NPC-CH08-CONVOY"]
+    convoy["descTextId"] = msg_ids["UI-DESC-NPC-CH08-CONVOY"]
+    convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
+    convoy["miniPortrait"] = 5
 
     return stock
 

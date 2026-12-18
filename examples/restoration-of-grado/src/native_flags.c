@@ -15,6 +15,7 @@ extern CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] __attribute__((weak
 extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] __attribute__((weak));
 extern int GradoCh04_IsEvacuationComplete(void) __attribute__((weak));
 void GradoNative_StartAvailableTileEvent(s8 x, s8 y);
+void GradoNative_StartAvailableChestTileEvent(s8 x, s8 y);
 
 #define ResetPermanentFlags GradoNative_ResetPermanentFlags
 #define IsCharacterForceDeployed_ GradoNative_IsCharacterForceDeployed_
@@ -131,12 +132,25 @@ static void Grado_RunVillagePillage(s8 x, s8 y, u16 flag)
     Grado_TriggerTileChangeAt(x, y);
 }
 
+/* Weak no-op default keeps FE8_PROJECT_PROFILE=reference free of gameplay EventScr symbols;
+ * gameplay profiles link ch05_events.c, which supplies the strong scripted-chest dispatcher. */
+__attribute__((weak, noinline))
+bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
+{
+    (void)x;
+    (void)y;
+    return FALSE;
+}
+
 void StartAvailableTileEvent(s8 x, s8 y)
 {
     const EventScr * ch01V1Scr = EventScr_GradoCh01_VisitV1;
     const EventScr * ch01V2Scr = EventScr_GradoCh01_VisitV2;
     const EventScr * ch04VillageScr = EventScr_GradoCh04_VisitVillage;
     const EventScr * ch04ChestScr = EventScr_GradoCh04_OpenChest;
+
+    if (Grado_TryDispatchScriptedChest(x, y))
+        return;
 
     if (GetBattleMapKind() != BATTLEMAP_KIND_SKIRMISH)
     {
@@ -205,8 +219,19 @@ void StartAvailableTileEvent(s8 x, s8 y)
 
 void StartAvailableChestTileEvent(s8 x, s8 y)
 {
-    if (IsThereClosedChestAt(x, y))
+    if (!IsThereClosedChestAt(x, y))
+        return;
+
+    if (Grado_TryDispatchScriptedChest(x, y))
+        return;
+
+    if (GetBattleMapKind() != BATTLEMAP_KIND_SKIRMISH && gPlaySt.chapterIndex == CHAPTER_L_4)
+    {
         StartAvailableTileEvent(x, y);
+        return;
+    }
+
+    GradoNative_StartAvailableChestTileEvent(x, y);
 }
 
 void RunWaitEvents(void)

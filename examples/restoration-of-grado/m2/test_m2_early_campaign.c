@@ -1799,7 +1799,7 @@ static void RunTestRetreatAllFourAxes(void)
             /* Column 0 (tiles 0 & 32) MUST remain blank for BG0 fill! */
             EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
         }
-        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 5) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 10) == FALSE);
     }
 }
 
@@ -1957,7 +1957,7 @@ static void RunTestSoftlockAndCarryover(void)
     RunChapterWaitEvents();
     EXPECT(GradoCh04_CountRemainingBlueUnits() == 1); /* GradoCh04_RecordClear restores escaped Amelia for CH-05! */
     EXPECT((amelia->state & (US_DEAD | US_BIT16)) == 0);
-    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(sLastMnc2Chapter == GRADO_CHAPTER_CH05);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(gGMData.nodes[NODE_SERAFEW].state == (GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED));
 }
@@ -2023,7 +2023,7 @@ static void RunTestCh04AmeliaEscapedThenLastAllyDefeated(void)
     EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
     EXPECT(CheckFlag(EVFLAG_WIN));
     EXPECT(sLastCalledEvent == (const u16 *)gGradoCh04Events.endingSceneEvents);
-    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(sLastMnc2Chapter == GRADO_CHAPTER_CH05);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT((amelia->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_BIT16)) == 0);
@@ -2065,7 +2065,7 @@ static void RunTestCh04AmeliaEscapedThenLastAllyDefeated(void)
     EXPECT(sGameOverEventCalled == 0);
     EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
     EXPECT(CheckFlag(EVFLAG_WIN));
-    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(sLastMnc2Chapter == GRADO_CHAPTER_CH05);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT((amelia->state & US_UNAVAILABLE) == 0);
     EXPECT((rein->state & US_DEAD) != 0);
@@ -2122,7 +2122,7 @@ static void RunTestCh04AmeliaEscapedThenLastAllyDefeated(void)
     sAutoRunCalledEvents = 0;
     EXPECT(sGameOverEventCalled == 0);
     EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
-    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(sLastMnc2Chapter == GRADO_CHAPTER_CH05);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT((amelia->state & US_UNAVAILABLE) == 0);
     EXPECT((cormag->state & US_UNAVAILABLE) == 0);
@@ -2850,7 +2850,7 @@ static void RunTestRound3ReviewRegressions(void)
         RunChapterWaitEvents();
         EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
         EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_MID));
-        EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+        EXPECT(sLastMnc2Chapter == GRADO_CHAPTER_CH05);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &cleared) == GRADO_STATE_VALUE_VALID && cleared == 1);
     }
 }
