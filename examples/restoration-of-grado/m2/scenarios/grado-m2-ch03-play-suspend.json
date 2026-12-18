@@ -458,239 +458,239 @@
       ]
     },
     {
-      "start": 3883,
-      "end": 3887,
+      "start": 4003,
+      "end": 4007,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 3908,
-      "end": 3912,
+      "start": 4028,
+      "end": 4032,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 4023,
-      "end": 4026,
+      "start": 4143,
+      "end": 4146,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 4035,
-      "end": 4038,
+      "start": 4155,
+      "end": 4158,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 4047,
-      "end": 4050,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4059,
-      "end": 4062,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4071,
-      "end": 4074,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4083,
-      "end": 4086,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4095,
-      "end": 4098,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4107,
-      "end": 4111,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 4130,
-      "end": 4133,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4142,
-      "end": 4145,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4154,
-      "end": 4157,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4166,
+      "start": 4167,
       "end": 4170,
       "keys": [
-        "A"
+        "UP"
       ]
     },
     {
-      "start": 4223,
-      "end": 4227,
+      "start": 4179,
+      "end": 4182,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 4242,
-      "end": 4246,
+      "start": 4191,
+      "end": 4194,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4203,
+      "end": 4206,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4215,
+      "end": 4218,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4227,
+      "end": 4231,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 4267,
-      "end": 4271,
+      "start": 4250,
+      "end": 4253,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4262,
+      "end": 4265,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4274,
+      "end": 4277,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4286,
+      "end": 4290,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4343,
+      "end": 4347,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4362,
+      "end": 4366,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4387,
+      "end": 4391,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 4292,
-      "end": 4296,
+      "start": 4412,
+      "end": 4416,
       "keys": [
         "START"
-      ]
-    },
-    {
-      "start": 4347,
-      "end": 4350,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4359,
-      "end": 4362,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4371,
-      "end": 4374,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4383,
-      "end": 4386,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4395,
-      "end": 4398,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4407,
-      "end": 4410,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4419,
-      "end": 4422,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4431,
-      "end": 4434,
-      "keys": [
-        "LEFT"
-      ]
-    },
-    {
-      "start": 4443,
-      "end": 4446,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4455,
-      "end": 4458,
-      "keys": [
-        "UP"
       ]
     },
     {
       "start": 4467,
-      "end": 4471,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 4497,
-      "end": 4501,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4514,
-      "end": 4518,
-      "keys": [
-        "UP"
-      ]
-    },
-    {
-      "start": 4531,
-      "end": 4535,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 4576,
-      "end": 4580,
+      "end": 4470,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 4599,
-      "end": 4603,
+      "start": 4479,
+      "end": 4482,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4491,
+      "end": 4494,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4503,
+      "end": 4506,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4515,
+      "end": 4518,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4527,
+      "end": 4530,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4539,
+      "end": 4542,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4551,
+      "end": 4554,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4563,
+      "end": 4566,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4575,
+      "end": 4578,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4587,
+      "end": 4591,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4617,
+      "end": 4621,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4634,
+      "end": 4638,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4651,
+      "end": 4655,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4696,
+      "end": 4700,
+      "keys": [
+        "LEFT"
+      ]
+    },
+    {
+      "start": 4719,
+      "end": 4723,
       "keys": [
         "A"
       ]
@@ -726,7 +726,7 @@
     },
     {
       "name": "ch03_banner_faction_baldric_withdrawn",
-      "frame": 4347,
+      "frame": 4467,
       "framebuffer": false,
       "probes": [
         {
@@ -757,7 +757,7 @@
     },
     {
       "name": "ch03_suspended",
-      "frame": 4724,
+      "frame": 4844,
       "framebuffer": false,
       "probes": [
         {
