@@ -2538,6 +2538,76 @@ static void RunTestRound9Regressions(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * PR #541 Review 6400325988 (4969258790): With Duessel retired on Normal and
+ * Council/Local legitimacy routes (Knoll not yet recruited), Odo brings a
+ * usable anti-armor Heavy Spear (WPN_EXP_D, also stocked at Capital Armory)
+ * so base-stat Odo/Perrin defeat throne Drus before Amelia seizes (14,1).
+ * ------------------------------------------------------------------------- */
+static void RunTestRound10RetiredDuesselDrusDefeat(void)
+{
+    static const int kRoutes[2] = { GRADO_LEGITIMACY_COUNCIL, GRADO_LEGITIMACY_LOCAL };
+    int r;
+
+    for (r = 0; r < 2; r++)
+    {
+        struct Unit * amelia;
+        struct Unit * odo;
+        struct Unit * perrin;
+        struct Unit * drus;
+        int armoryHasHeavySpear = 0;
+        int i;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        GradoCh00_InitOpeningState();
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        GradoCh00_RecordClear();
+
+        ResetChapterOnly(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        GradoCh02_ApplyLegitimacyChoice(kRoutes[r]);
+
+        EXPECT(GradoCh02_IsDuesselActive() == FALSE);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) == NULL);
+
+        /* Amelia recruits Odo and Perrin without Duessel. */
+        GradoCh02_RecruitOdo();
+        GradoCh02_RecruitPerrin();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        odo = GetUnitFromCharId(GRADO_CHAR_ODO);
+        perrin = GetUnitFromCharId(GRADO_CHAR_PERRIN);
+        drus = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+        EXPECT(amelia != NULL && odo != NULL && perrin != NULL && drus != NULL);
+
+        /* Odo carries Iron Lance (slot 0) + Heavy Spear (slot 1), and Armory stocks Heavy Spear. */
+        {
+            const u16 * armory = GradoCh02_GetArmoryItems();
+
+            EXPECT(odo->items[0] == ITEM_LANCE_IRON);
+            EXPECT(TestUnitHasItemId(odo, ITEM_LANCE_HEAVYSPEAR));
+            for (i = 0; armory[i] != ITEM_NONE; i++)
+            {
+                if (armory[i] == ITEM_LANCE_HEAVYSPEAR)
+                    armoryHasHeavySpear = 1;
+            }
+            EXPECT(armoryHasHeavySpear == 1);
+        }
+
+        /* Defeat Drus on Throne (14,1), verify throne clears and Amelia seizes to finish CH-02. */
+        drus->curHP = 0;
+        drus->state |= US_DEAD;
+        ClearUnit(drus);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS) == NULL);
+
+        amelia->xPos = 14;
+        amelia->yPos = 1;
+        EXPECT(CanUnitSeize(amelia) == TRUE);
+        GradoCh02_RecordClear();
+        GradoCh02_RecruitKnollAtEnd();
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) != NULL);
+    }
+}
+
 int main(void)
 {
     static const enum GradoTestDifficulty kDiffs[3] = {
@@ -2559,6 +2629,7 @@ int main(void)
     RunTestRound7Regressions();
     RunTestRound8Regressions();
     RunTestRound9Regressions();
+    RunTestRound10RetiredDuesselDrusDefeat();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

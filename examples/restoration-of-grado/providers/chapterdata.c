@@ -56,6 +56,9 @@ static const struct MapChange sGradoCh05MapChanges[] = {
     { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
     { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    /* Steward village (3,2): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
+    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -65,8 +68,20 @@ static const struct MapChange sGradoCh05xMapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-06 north (5,2) and south (13,10) village pillage 1x2 + visit-closure 1x1 map changes. */
+static const struct MapChange sGradoCh06MapChanges[] = {
+    { .id = 0, .xOrigin = 5,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 2, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 3, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
+
 static const struct MapChange sGradoCh08MapChanges[] = {
     { .id = 0, .xOrigin = 16, .yOrigin = 3,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    /* Village (8,10): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
+    { .id = 1, .xOrigin = 8,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
+    { .id = 2, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -508,6 +523,8 @@ const void * GetChapterMapChangesPointer(unsigned chIndex)
         return sGradoCh05MapChanges;
     if (chIndex == GRADO_CHAPTER_CH05X)
         return sGradoCh05xMapChanges;
+    if (chIndex == GRADO_CHAPTER_CH06)
+        return sGradoCh06MapChanges;
     if (chIndex == GRADO_CHAPTER_CH08)
         return sGradoCh08MapChanges;
     if (chIndex == GRADO_CHAPTER_CH10)

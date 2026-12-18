@@ -240,6 +240,7 @@ void GradoCh02_WithdrawRoderichAndGuards(void);
 void GradoCh02_TryOpenShopForTurn(int turnNumber);
 void GradoCh02_GrantCivicFunds(void);
 void GradoCh02_RecruitOdo(void);
+const u16 * GradoCh02_GetArmoryItems(void);
 void GradoCh02_RecruitPerrin(void);
 void GradoCh02_RecruitKnollAtEnd(void);
 void GradoCh02_RecordClear(void);

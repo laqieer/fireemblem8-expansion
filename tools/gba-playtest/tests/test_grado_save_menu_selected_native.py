@@ -53,7 +53,7 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
                 ):
                     del environment[name]
             command = [
-                "make", "--no-print-directory", "-f", "Makefile", "-j2",
+                "make", "--no-print-directory", "-f", "Makefile", f"-j{max(1, os.cpu_count() or 1)}",
                 f"AUTOTOOLS_CONFIG_MK={config}", "FE8_PROJECT=restoration-of-grado",
                 "FE8_PROJECT_PROFILE=reference", "MODERN_CONFIG=debug",
                 "MODERN_ABI=aapcs", "MODERN_ROM_SIZE=16M", f"MODERN_BUILD_ROOT={build_root}",

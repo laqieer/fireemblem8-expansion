@@ -125,7 +125,7 @@ class GradoSelectedGuideNativeTests(unittest.TestCase):
             ):
                 del environment[variable]
         self.run_command([
-            "make", "--no-print-directory", "-f", "Makefile", "-j2",
+            "make", "--no-print-directory", "-f", "Makefile", f"-j{max(1, os.cpu_count() or 1)}",
             "AUTOTOOLS_CONFIG_MK=/dev/null",
             "FE8_PROJECT=" + (project.name if selected else "default"),
             "FE8_PROJECT_PROFILE=" + ("probe" if selected else "default"),

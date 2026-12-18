@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -287,20 +288,100 @@ def _parse_png_chunks(data: bytes) -> dict[bytes, bytes]:
         raise M2VerificationError("invalid PNG signature")
     pos = 8
     chunks: dict[bytes, bytes] = {}
-    while pos < len(data):
+    idat_parts: list[bytes] = []
+    while pos + 12 <= len(data):
         length = struct.unpack_from(">I", data, pos)[0]
+        if pos + 12 + length > len(data):
+            raise M2VerificationError("truncated PNG chunk")
         ctype = data[pos + 4 : pos + 8]
         cdata = data[pos + 8 : pos + 8 + length]
-        chunks[ctype] = cdata
+        if ctype == b"IDAT":
+            idat_parts.append(cdata)
+        else:
+            chunks[ctype] = cdata
         pos += 12 + length
+    if idat_parts:
+        chunks[b"IDAT"] = b"".join(idat_parts)
     return chunks
+
+
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _decode_4bit_indexed_png(chunks: Mapping[bytes, bytes], width: int, height: int) -> bytes:
+    """Decode a non-interlaced 4-bit indexed PNG into 1-byte-per-pixel palette indices (stdlib only)."""
+    ihdr = chunks.get(b"IHDR", b"")
+    if len(ihdr) != 13:
+        raise M2VerificationError("malformed IHDR")
+    w, h, bit_depth, color_type, compression, filter_method, interlace = struct.unpack_from(
+        ">IIBBBBB", ihdr, 0
+    )
+    if (w, h, bit_depth, color_type, compression, filter_method, interlace) != (
+        width, height, 4, 3, 0, 0, 0
+    ):
+        raise M2VerificationError(
+            f"expected non-interlaced {width}x{height} 4-bit indexed PNG, got "
+            f"{w}x{h} bd={bit_depth} ct={color_type} comp={compression} filt={filter_method} ilace={interlace}"
+        )
+    idat = chunks.get(b"IDAT", b"")
+    if not idat:
+        raise M2VerificationError("missing PNG IDAT payload")
+    raw = zlib.decompress(idat)
+    row_bytes = (width + 1) // 2
+    stride = 1 + row_bytes
+    if len(raw) != height * stride:
+        raise M2VerificationError(
+            f"decompressed PNG size {len(raw)} != expected {height * stride}"
+        )
+    prev = bytearray(row_bytes)
+    pixels = bytearray(width * height)
+    for y in range(height):
+        row_off = y * stride
+        ftype = raw[row_off]
+        cur = bytearray(row_bytes)
+        for i in range(row_bytes):
+            val = raw[row_off + 1 + i]
+            left = cur[i - 1] if i > 0 else 0
+            up = prev[i]
+            up_left = prev[i - 1] if i > 0 else 0
+            if ftype == 0:
+                cur[i] = val
+            elif ftype == 1:
+                cur[i] = (val + left) & 0xFF
+            elif ftype == 2:
+                cur[i] = (val + up) & 0xFF
+            elif ftype == 3:
+                cur[i] = (val + ((left + up) >> 1)) & 0xFF
+            elif ftype == 4:
+                cur[i] = (val + _paeth_predictor(left, up, up_left)) & 0xFF
+            else:
+                raise M2VerificationError(f"unsupported PNG scanline filter type {ftype}")
+        out_off = y * width
+        for i, packed in enumerate(cur):
+            x = i * 2
+            pixels[out_off + x] = (packed >> 4) & 0x0F
+            if x + 1 < width:
+                pixels[out_off + x + 1] = packed & 0x0F
+        prev = cur
+    return bytes(pixels)
+
+
+def _crop_indexed_bytes(pixels: bytes, width: int, x0: int, y0: int, x1: int, y1: int) -> bytes:
+    return b"".join(pixels[y * width + x0 : y * width + x1] for y in range(y0, y1))
 
 
 def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Verify all 6 new M2 authored portrait PNGs (4-bit indexed, tRNS, PLTE==.pal,
     1-based FE8 anchor/frame alignment, and unstored outer-column bounds) & manifest entries."""
-    from PIL import Image
-
     manifest = json.loads(
         (repo_root / "examples/restoration-of-grado/assets/manifest.json").read_text(encoding="utf-8")
     )
@@ -356,43 +437,37 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"{meta_path}: blink and mouth 32x16 frames overlap (eyes={[ex, ey]}, mouth={[mx, my]})"
             )
 
-        with Image.open(png_path) as sheet:
-            if sheet.mode != "P" or sheet.size != (128, 112):
-                raise M2VerificationError(f"{png_path}: expected mode P 128x112, got {sheet.mode} {sheet.size}")
-            if sheet.info.get("transparency") != 0:
-                raise M2VerificationError(
-                    f"{png_path}: expected tRNS index-0 transparency == 0, got {sheet.info.get('transparency')!r}"
-                )
-            main_eye = sheet.crop(((ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)).tobytes()
-            main_mouth = sheet.crop(((mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)).tobytes()
-            eye_open = sheet.crop((0, 72, 32, 88)).tobytes()
-            eye_closed = sheet.crop((32, 72, 64, 88)).tobytes()
-            mouth_closed = sheet.crop((64, 72, 96, 88)).tobytes()
-            mouth_open = sheet.crop((96, 72, 128, 88)).tobytes()
-            minimug = sheet.crop((80, 0, 112, 32)).tobytes()
+        pixels = _decode_4bit_indexed_png(chunks, 128, 112)
+        main_eye = _crop_indexed_bytes(pixels, 128, (ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)
+        main_mouth = _crop_indexed_bytes(pixels, 128, (mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)
+        eye_open = _crop_indexed_bytes(pixels, 128, 0, 72, 32, 88)
+        eye_closed = _crop_indexed_bytes(pixels, 128, 32, 72, 64, 88)
+        mouth_closed = _crop_indexed_bytes(pixels, 128, 64, 72, 96, 88)
+        mouth_open = _crop_indexed_bytes(pixels, 128, 96, 72, 128, 88)
+        minimug = _crop_indexed_bytes(pixels, 128, 80, 0, 112, 32)
 
-            if mouth_closed != main_mouth:
-                raise M2VerificationError(
-                    f"{png_path}: mouthClosed patch differs from main-face crop at 1-based anchor "
-                    f"({(mx - 1) * 8}, {my * 8}) for mouth={[mx, my]}"
-                )
-            if mouth_open == mouth_closed:
-                raise M2VerificationError(f"{png_path}: mouthOpen patch must differ from mouthClosed")
-            if eye_open == main_eye:
-                raise M2VerificationError(f"{png_path}: eyeOpen (half-blink) patch must differ from main eye crop")
-            if eye_closed == main_eye:
-                raise M2VerificationError(f"{png_path}: eyeClosed (full-blink) patch must differ from main eye crop")
-            if eye_open == eye_closed:
-                raise M2VerificationError(f"{png_path}: eyeOpen and eyeClosed patches must be distinct")
-            if not any(px != 0 for px in minimug):
-                raise M2VerificationError(f"{png_path}: minimug frame is empty")
-            for y in range(48):
-                if any(sheet.crop((0, y, 8, y + 1)).tobytes()):
-                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..7, y={y}")
-                if any(sheet.crop((72, y, 80, y + 1)).tobytes()):
-                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=72..79, y={y}")
-            if any(sheet.crop((64, 0, 72, 8)).tobytes()):
-                raise M2VerificationError(f"{png_path}: tile (8,0) must be blank for shared TSA 0x07")
+        if mouth_closed != main_mouth:
+            raise M2VerificationError(
+                f"{png_path}: mouthClosed patch differs from main-face crop at 1-based anchor "
+                f"({(mx - 1) * 8}, {my * 8}) for mouth={[mx, my]}"
+            )
+        if mouth_open == mouth_closed:
+            raise M2VerificationError(f"{png_path}: mouthOpen patch must differ from mouthClosed")
+        if eye_open == main_eye:
+            raise M2VerificationError(f"{png_path}: eyeOpen (half-blink) patch must differ from main eye crop")
+        if eye_closed == main_eye:
+            raise M2VerificationError(f"{png_path}: eyeClosed (full-blink) patch must differ from main eye crop")
+        if eye_open == eye_closed:
+            raise M2VerificationError(f"{png_path}: eyeOpen and eyeClosed patches must be distinct")
+        if not any(px != 0 for px in minimug):
+            raise M2VerificationError(f"{png_path}: minimug frame is empty")
+        for y in range(48):
+            if any(_crop_indexed_bytes(pixels, 128, 0, y, 8, y + 1)):
+                raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..7, y={y}")
+            if any(_crop_indexed_bytes(pixels, 128, 72, y, 80, y + 1)):
+                raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=72..79, y={y}")
+        if any(_crop_indexed_bytes(pixels, 128, 64, 0, 72, 8)):
+            raise M2VerificationError(f"{png_path}: tile (8,0) must be blank for shared TSA 0x07")
 
         rec_id = f"GRADO_{slug.upper()}_PORTRAIT"
         if rec_id not in manifest_ids:

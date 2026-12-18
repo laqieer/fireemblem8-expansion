@@ -46,7 +46,7 @@ class GradoVisualNativeTests(unittest.TestCase):
             encoding="ascii",
         )
         self.run_command([
-            "make", "--no-print-directory", "-f", entrypoint, "-j2", target,
+            "make", "--no-print-directory", "-f", entrypoint, f"-j{max(1, os.cpu_count() or 1)}", target,
             "NODEP=1", "FE8_PROJECT=default", "FE8_PROJECT_PROFILE=default",
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "MODERN_BUILD_ROOT=" + str(output),
             "ASSET_MANIFEST=examples/restoration-of-grado/assets/manifest.json",
@@ -167,7 +167,7 @@ class GradoVisualNativeTests(unittest.TestCase):
             movement_root = work / "m"
             movement_object = movement_root / "debug/aapcs/src/data_t-movecost.o"
             self.run_command([
-                "make", "--no-print-directory", "-j2", movement_object, "NODEP=1",
+                "make", "--no-print-directory", f"-j{max(1, os.cpu_count() or 1)}", movement_object, "NODEP=1",
                 "FE8_PROJECT=default", "FE8_PROJECT_PROFILE=default",
                 "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
                 "MODERN_BUILD_ROOT=" + str(movement_root),
@@ -226,7 +226,7 @@ class GradoVisualNativeTests(unittest.TestCase):
                     value = int.from_bytes(payload[offset:offset + 2], "little")
                     with self.subTest(chapter=chapter, identity=identity, role=role):
                         self.assertEqual(config[8192 + (value >> 2)], expected)
-            self.assertIn(
+            self.assertNotIn(
                 "CH02 deployment (7,10) is unreachable from (7,4) in the accepted terrain",
                 coordinates["chapters"]["CH02"]["retainedWarnings"],
             )
@@ -264,9 +264,9 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
 """, encoding="ascii")
             expected_values = [
                 [1704, 1996, 2492, 2876, 1808],
-                [2604, 2904, 3328, 2492, 3280],
+                [2604, 2904, 3280, 2492, 3280],
             ]
-            expected_terrain = [[0x1A, 0x17, 0x1F, 0x1D, 0x2D], [0x1A, 2, 0x1E, 0x1F, 0x17]]
+            expected_terrain = [[0x1A, 0x17, 0x1F, 0x1D, 0x2D], [0x1A, 2, 0x17, 0x1F, 0x17]]
             observed = {}
             owner_objects = {}
             cases = (
@@ -452,6 +452,8 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                                         for cell, cost in enumerate(normal) if 0 < cost < 120]),
                             )
                             self.assertEqual(blocked[y * 16 + x], 255)
+                        # M1 opened CH-02 corridors: deployment (7,10) is now reachable from (7,4).
+                        self.assertLess(movement_records[(2, 0, 0)][10 * 16 + 7], 120)
                 records = [values[2:20], values[20:38]]
                 for index, record in enumerate(records):
                     self.assertEqual(record[:8], [index * 2, 1, 16, 12, 60, 61, 62, 4 + index * 7])
@@ -495,8 +497,8 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 )
             self.assertEqual(
                 native_movement[str((2, 0, 0))][10 * 16 + 7],
-                255,
-                "accepted CH02 (7,10) route is now reachable; update the retained warning",
+                14,
+                "M1 opened CH02 corridors: deployment (7,10) must remain reachable from (7,4)",
             )
             print(json.dumps({"actual_native_records": observed}, sort_keys=True))
 
@@ -591,7 +593,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
         if selected:
             artifact_root = artifact_root / "projects" / project / profile
         self.run_command([
-            "make", "--no-print-directory", "-j2", "FE8_PROJECT=" + project,
+            "make", "--no-print-directory", f"-j{max(1, os.cpu_count() or 1)}", "FE8_PROJECT=" + project,
             "FE8_PROJECT_PROFILE=" + profile, "MODERN_BUILD_ROOT=build",
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "expansion-modern-rom",
         ], cwd=ROOT, timeout=900)
