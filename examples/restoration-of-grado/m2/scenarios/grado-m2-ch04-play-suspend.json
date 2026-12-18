@@ -402,225 +402,225 @@
       ]
     },
     {
-      "start": 2640,
-      "end": 2644,
+      "start": 2655,
+      "end": 2659,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 2659,
-      "end": 2663,
+      "start": 2674,
+      "end": 2678,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2684,
-      "end": 2688,
+      "start": 2699,
+      "end": 2703,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 2709,
-      "end": 2713,
+      "start": 2724,
+      "end": 2728,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 2744,
-      "end": 2747,
+      "start": 2759,
+      "end": 2762,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 2756,
-      "end": 2759,
+      "start": 2771,
+      "end": 2774,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 2768,
-      "end": 2771,
+      "start": 2783,
+      "end": 2786,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 2780,
-      "end": 2784,
+      "start": 2795,
+      "end": 2799,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2803,
-      "end": 2806,
+      "start": 2818,
+      "end": 2821,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 2815,
-      "end": 2818,
+      "start": 2830,
+      "end": 2833,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 2827,
-      "end": 2831,
+      "start": 2842,
+      "end": 2846,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2859,
-      "end": 2863,
+      "start": 2874,
+      "end": 2878,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 2878,
-      "end": 2882,
+      "start": 2893,
+      "end": 2897,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3343,
-      "end": 3347,
+      "start": 3358,
+      "end": 3362,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 5368,
-      "end": 5372,
+      "start": 5383,
+      "end": 5387,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 5393,
-      "end": 5397,
+      "start": 5408,
+      "end": 5412,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 5518,
-      "end": 5522,
+      "start": 5533,
+      "end": 5537,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 5541,
-      "end": 5545,
+      "start": 5556,
+      "end": 5560,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 5573,
-      "end": 5577,
+      "start": 5588,
+      "end": 5592,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 5592,
-      "end": 5596,
+      "start": 5607,
+      "end": 5611,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 6497,
-      "end": 6501,
+      "start": 6512,
+      "end": 6516,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 10150,
-      "end": 10154,
+      "start": 10165,
+      "end": 10169,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 10402,
-      "end": 10405,
+      "start": 10417,
+      "end": 10420,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 10414,
-      "end": 10417,
+      "start": 10429,
+      "end": 10432,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10426,
-      "end": 10429,
+      "start": 10441,
+      "end": 10444,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10438,
-      "end": 10441,
+      "start": 10453,
+      "end": 10456,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10450,
-      "end": 10454,
+      "start": 10465,
+      "end": 10469,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 10480,
-      "end": 10484,
+      "start": 10495,
+      "end": 10499,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10497,
-      "end": 10501,
+      "start": 10512,
+      "end": 10516,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10514,
-      "end": 10518,
+      "start": 10529,
+      "end": 10533,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 10559,
-      "end": 10563,
+      "start": 10574,
+      "end": 10578,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 10582,
-      "end": 10586,
+      "start": 10597,
+      "end": 10601,
       "keys": [
         "A"
       ]
@@ -656,7 +656,7 @@
     },
     {
       "name": "ch04_after_green_ai_escape",
-      "frame": 10402,
+      "frame": 10417,
       "framebuffer": false,
       "probes": [
         {
@@ -683,7 +683,7 @@
     },
     {
       "name": "ch04_suspended",
-      "frame": 10707,
+      "frame": 10722,
       "framebuffer": false,
       "probes": [
         {

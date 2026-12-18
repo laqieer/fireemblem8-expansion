@@ -57,7 +57,7 @@
       ]
     },
     {
-      "frame": 21403,
+      "frame": 24239,
       "name": "t8_duessel_on_dais_before_seize",
       "probes": [
         {
@@ -78,7 +78,7 @@
         {
           "address": "gUnitArrayBlue+0x58",
           "size": 4,
-          "value": "0x252a010e"
+          "value": "0x2a2a010e"
         },
         {
           "address": "gUnitArrayRed+0x178",
@@ -113,7 +113,7 @@
       ]
     },
     {
-      "frame": 21740,
+      "frame": 26700,
       "name": "ch03_intro_grado_title",
       "probes": [
         {
@@ -149,7 +149,7 @@
       ]
     },
     {
-      "frame": 22363,
+      "frame": 27820,
       "name": "ch02_ending_cleared_to_ch03",
       "probes": [
         {

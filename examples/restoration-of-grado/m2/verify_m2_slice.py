@@ -1324,7 +1324,7 @@ def check_m2_emulator(
          CH-04 Intro localized title VRAM + 18x13 map -> CH-04 Prep Save;
       4. CH-04 non-Amelia blue escapes + autonomous Green AI_B_0C civilian western escape via
          gGreenAiEscapePoints[CHAPTER_L_4] & AiEscapeAction (GRADO_FACT_CIV_01=1) ->
-         Target Suspend -> Cold-boot Resume -> Amelia Escape -> CH-05 (CHAPTER_L_5 == 6, CH00..CH04 cleared!).
+         Target Suspend -> Cold-boot Resume -> Amelia Escape -> CH-05 (GRADO_CHAPTER_CH05 == 5, CH00..CH04 cleared!).
     """
     playtest_dir = repo_root / "tools/gba-playtest"
     if str(playtest_dir) not in sys.path:
@@ -1455,7 +1455,7 @@ def check_m2_emulator(
         if (
             c4_res["gplayst+0x0e"] != 4
             or (c4_res["0x0300525a"] & 0x08) != 0x08
-            or c4_clr["gplayst+0x0e"] != 6             # CHAPTER_L_5 == 6!
+            or c4_clr["gplayst+0x0e"] != 5             # GRADO_CHAPTER_CH05 == 5!
             or (c4_clr["0x0300525c"] & 0x01F0) != 0x01F0  # CH-00..CH-04 ALL CLEARED!
             or (c4_clr["0x03005267"] & 0x40) != 0x40
         ):
