@@ -62,6 +62,13 @@ static const struct UnitDefinition sGradoCh18Enemies[] = {
     { 0 },
 };
 
+static int GradoCh18_IsElwinAliveFromCh14(void)
+{
+    u16 saved = 0;
+    return (GradoState_ReadSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, &saved)
+        == GRADO_STATE_VALUE_VALID && saved != 0);
+}
+
 void GradoCh18_InitOpeningState(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
@@ -70,6 +77,9 @@ void GradoCh18_InitOpeningState(void)
         Grado_LoadUnitsSafe(sGradoCh18Delegates);
     if (GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh18Enemies, GRADO_CHAPTER_CH18);
+    /* If Elwin died in CH-14, close the holding-cell rescue trigger so he cannot be resurrected. */
+    if (!GradoCh18_IsElwinAliveFromCh14())
+        SetFlag(EVFLAG_TMP(20));
 
     gPlaySt.xCursor = 9;
     gPlaySt.yCursor = 4;
@@ -78,7 +88,16 @@ void GradoCh18_InitOpeningState(void)
 
 void GradoCh18_FreeElwin(void)
 {
-    GradoState_WriteSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, 1);
+    if (GradoCh18_IsElwinAliveFromCh14())
+    {
+        GradoState_WriteSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, 1);
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        GradoState_WriteSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, 0);
+        gEventSlots[EVT_SLOT_C] = 0;
+    }
 }
 
 int GradoCh18_CountAliveDelegates(void)
@@ -158,7 +177,8 @@ int GradoCh18_TryLundFailedEscape(void)
     lund = GetUnitFromCharId(GRADO_CHAR_LUND);
     if (lund == NULL || (lund->state & US_DEAD))
         return 0;
-    if (GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin) != GRADO_STATE_VALUE_VALID
+    if (!GradoCh18_IsElwinAliveFromCh14()
+        || GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin) != GRADO_STATE_VALUE_VALID
         || elwin == 0)
         return 0;
 
@@ -186,7 +206,7 @@ int GradoCh18_CheckLundEscapeArea(void)
         return 0;
 
     GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin);
-    if (elwin != 0)
+    if (GradoCh18_IsElwinAliveFromCh14() && elwin != 0)
     {
         SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
         GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
@@ -360,7 +380,9 @@ static CONST_DATA EventScr EventScr_GradoCh18_Opening[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh18_FreeElwin[] = {
     ASMC(GradoCh18_FreeElwin)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_ELWIN_FREED) TEXTEND REMA
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 

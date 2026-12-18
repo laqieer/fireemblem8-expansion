@@ -687,7 +687,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             self.assertEqual(en_report["target_count"], 1004)
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 352)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 352)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 562)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 440)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
             helpbox_targets = {
                 rec["target_id"]

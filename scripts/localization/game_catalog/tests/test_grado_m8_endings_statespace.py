@@ -23,7 +23,7 @@ def _load_module(name: str, rel_path: str):
 
 def _eval_project_make_var(var_name: str, project: str, profile: str = "") -> list[str]:
     cmd = [
-        "make", "--no-print-directory", "-s", "NODEP=1",
+        "make", "--no-print-directory", "-s", "NODEP=1", "MODERN_DRY_RUN=1",
         f"FE8_PROJECT={project}",
         "--eval", f"print-grado-m8-var:; @echo $({var_name})",
         "print-grado-m8-var",
