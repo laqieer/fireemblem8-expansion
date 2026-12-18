@@ -494,6 +494,28 @@ static CONST_DATA EventScr EventScr_GradoCh06_Turn3[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh06_Turn4[] = { ASMC(GradoCh06_SpawnT4) EVBIT_T(7) ENDA };
 
+static void GradoCh06_SlotCCormagActive(void)
+{
+    u16 retired = 0;
+    struct Unit * cormag;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH06, &retired)
+        == GRADO_STATE_VALUE_VALID && retired != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    if (cormag != NULL && (cormag->state & US_DEAD) != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
 static CONST_DATA EventScr EventScr_GradoCh06_Ending[] = {
     MUSC(SONG_VICTORY)
     ASMC(GradoCh06_SlotCFranzAlive)
@@ -569,10 +591,19 @@ LABEL(0x2)
     REMA
 LABEL(0x3)
     ASMC(GradoCh06_RecordClear)
+    ASMC(GradoCh06_SlotCCormagActive)
+    BEQ(0x4, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_END_01)
     TEXTEND
     REMA
+    GOTO(0x5)
+LABEL(0x4)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH07_OPEN_01_NARRATION)
+    TEXTEND
+    REMA
+LABEL(0x5)
     MNC2(GRADO_CHAPTER_CH07)
     ENDA
 };
