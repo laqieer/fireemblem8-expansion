@@ -394,10 +394,17 @@ def verify_m13_release_manifest(
     _validate_commit_sha(base_rec.get("sha1"), field="manifest.base.sha1")
 
     allowed_files = manifest.get("allowed_files")
-    if not isinstance(allowed_files, list) or len(allowed_files) != 5 or patch_filename not in allowed_files:
+    if (
+        not isinstance(allowed_files, list)
+        or len(allowed_files) != len(GRADO_RELEASE_REQUIRED_FILES)
+        or any(not isinstance(fname, str) for fname in allowed_files)
+        or len(set(allowed_files)) != len(GRADO_RELEASE_REQUIRED_FILES)
+        or set(allowed_files) != set(GRADO_RELEASE_REQUIRED_FILES)
+        or patch_filename not in allowed_files
+    ):
         raise M13VerificationError(f"manifest.allowed_files invalid: {allowed_files!r}")
     for fname in allowed_files:
-        if not isinstance(fname, str) or Path(fname).suffix.lower() in FORBIDDEN_RELEASE_ASSET_EXTENSIONS:
+        if Path(fname).suffix.lower() in FORBIDDEN_RELEASE_ASSET_EXTENSIONS:
             raise M13VerificationError(f"manifest.allowed_files contains forbidden entry: {fname!r}")
 
     _validate_manual_testing_boundary(manifest.get("beta_manual_criteria_status"), label="manifest.beta_manual_criteria_status")
@@ -574,6 +581,8 @@ def check_m13_release_manifest(
     run_m12_qualification: bool = False,
     revision: str = "HEAD",
     allow_synthetic_if_unbuilt: bool = True,
+    expected_commit: str | None = None,
+    allow_non_head_commit: bool = False,
 ) -> dict[str, Any]:
     """Verify release manifest, M12 package audit + BPS roundtrip, expected-target-ROM binding
     (requiring M12 reproducibility/regression qualification binding before granting
@@ -604,9 +613,22 @@ def check_m13_release_manifest(
         m12 = _load_m12_verifier(repo_root)
         contract, is_prod_base = _resolve_package_base_contract(base_bytes, m12, explicit_contract=base_contract)
         pkg_path = Path(package_dir)
+        pkg_expected_commit = expected_commit
+        if pkg_expected_commit is None and allow_non_head_commit:
+            try:
+                raw_mf = json.loads((pkg_path / "manifest.json").read_text(encoding="utf-8"))
+                if isinstance(raw_mf, Mapping) and isinstance(raw_mf.get("git_commit"), str):
+                    pkg_expected_commit = raw_mf["git_commit"]
+            except (OSError, ValueError):
+                pkg_expected_commit = None
         try:
             manifest, reconstructed = m12.verify_m12_rc_package(
-                base_bytes, pkg_path, repo_root=repo_root, contract=contract, expected_target_bytes=resolved_target
+                base_bytes,
+                pkg_path,
+                repo_root=repo_root,
+                contract=contract,
+                expected_target_bytes=resolved_target,
+                expected_commit=pkg_expected_commit,
             )
         except m12.M12VerificationError as err:
             raise M13VerificationError(str(err)) from err
@@ -2488,9 +2510,11 @@ def _validate_completion_fields(
 
 def _comment_kind(comment: Mapping[str, Any]) -> str:
     kind = comment.get("kind")
-    if kind in ("issue_comment", "pull_review_comment"):
+    if kind in ("issue_comment", "pull_review_comment", "pull_review"):
         return kind
     url_s = str(comment.get("html_url") or comment.get("url") or "")
+    if "#pullrequestreview-" in url_s:
+        return "pull_review"
     return "pull_review_comment" if "#discussion_r" in url_s else "issue_comment"
 
 
@@ -4126,12 +4150,18 @@ def _fetch_github_comment(
 def _normalize_timeline_comment(
     item: Mapping[str, Any], *, repo_name: str, target_number: int, kind: str
 ) -> dict[str, Any]:
+    if kind == "pull_review":
+        created_at = item.get("submitted_at")
+        updated_at = item.get("updated_at") if "updated_at" in item else created_at
+    else:
+        created_at = item.get("created_at")
+        updated_at = item.get("updated_at")
     return {
         "id": item.get("id"), "kind": kind, "html_url": item.get("html_url"), "repo": repo_name,
         "target_number": target_number,
         "author": item["user"].get("login") if isinstance(item.get("user"), Mapping) else None,
         "body": item.get("body"), "body_html": item.get("body_html"),
-        "created_at": item.get("created_at"), "updated_at": item.get("updated_at"),
+        "created_at": created_at, "updated_at": updated_at,
     }
 
 
@@ -4300,6 +4330,11 @@ def _observe_manual_criteria(
                     _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review_comment")
                     for it in _github_pages_with_html(api, f"repos/{repo_name}/pulls/{t_num}/comments")
                     if isinstance(it, Mapping)
+                )
+                merged.extend(
+                    _normalize_timeline_comment(it, repo_name=repo_name, target_number=t_num, kind="pull_review")
+                    for it in _github_pages_with_html(api, f"repos/{repo_name}/pulls/{t_num}/reviews")
+                    if isinstance(it, Mapping) and str(it.get("state") or "").strip().upper() != "PENDING"
                 )
             merged.sort(key=_timeline_sort_key)
             comments_cache[key] = merged
@@ -5971,6 +6006,7 @@ def check_m13_all(
         m12_qualification_path=m12_qualification_path,
         m12_qualification=m12_qualification,
         run_m12_qualification=run_m12_qualification,
+        allow_non_head_commit=True,
     )
     docs_res = check_m13_release_docs_and_registry(repo_root)
     preserved = list(dict.fromkeys([repo_root, Path.cwd().resolve(), *(Path(p).resolve() for p in preserve_worktree_paths)]))

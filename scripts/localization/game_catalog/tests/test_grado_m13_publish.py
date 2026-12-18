@@ -1416,6 +1416,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(ux_act), copy.deepcopy(ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
                         return []
+                    if path == f"repos/{repo_name}/pulls/555/reviews":
+                        return []
                     if path == f"repos/{repo_name}/pulls/555":
                         return {
                             "number": 555,
@@ -1440,7 +1442,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             "merged_at": "2026-06-01T00:00:00Z",
                         }
                     impl_pr_prefix = f"repos/{repo_name}/pulls/"
-                    if path.startswith(impl_pr_prefix) and path.endswith("/comments"):
+                    if path.startswith(impl_pr_prefix) and (path.endswith("/comments") or path.endswith("/reviews")):
                         return []
                     if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
                         pr_num = int(path.removeprefix(impl_pr_prefix))
@@ -3345,6 +3347,8 @@ class GradoM13PublishTests(unittest.TestCase):
                     ]
                 if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
                     return []
+                if path == "repos/laqieer/fireemblem8-expansion/pulls/555/reviews":
+                    return []
                 if path == "repos/laqieer/fireemblem8-expansion/pulls/555":
                     return {
                         "number": 555,
@@ -3556,6 +3560,8 @@ class GradoM13PublishTests(unittest.TestCase):
                             "head": {"sha": master_sha},
                             "merge_commit_sha": master_sha,
                         }
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555/reviews":
+                        return []
                     if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
                         return [
                             {
@@ -4001,6 +4007,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         ]
                     if path == "repos/laqieer/fireemblem8-expansion/pulls/555/comments":
                         return []
+                    if path == "repos/laqieer/fireemblem8-expansion/pulls/555/reviews":
+                        return []
                     raise AssertionError(f"unexpected endpoint: {endpoint}")
 
             pr_head_api = _OpenPRHeadGitHub(ux_html_url, pr_state, pr_head_sha, pr_merged)
@@ -4374,6 +4382,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
                         return []
+                    if path == f"repos/{repo_name}/pulls/555/reviews":
+                        return []
                     if path == f"repos/{repo_name}/pulls/555":
                         return {
                             "number": 555,
@@ -4403,7 +4413,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             "merged_at": "2026-06-01T00:00:00Z",
                         }
                     impl_pr_prefix = f"repos/{repo_name}/pulls/"
-                    if path.startswith(impl_pr_prefix) and path.endswith("/comments"):
+                    if path.startswith(impl_pr_prefix) and (path.endswith("/comments") or path.endswith("/reviews")):
                         return []
                     if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
                         pr_num = int(path.removeprefix(impl_pr_prefix))
@@ -4802,6 +4812,8 @@ class GradoM13PublishTests(unittest.TestCase):
                         return [copy.deepcopy(self._ux_act), copy.deepcopy(self._ux_comp)]
                     if path == f"repos/{repo_name}/pulls/555/comments":
                         return []
+                    if path == f"repos/{repo_name}/pulls/555/reviews":
+                        return []
                     if path == f"repos/{repo_name}/pulls/555":
                         return {
                             "number": 555,
@@ -4831,7 +4843,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             "merged_at": "2026-06-01T00:00:00Z",
                         }
                     impl_pr_prefix = f"repos/{repo_name}/pulls/"
-                    if path.startswith(impl_pr_prefix) and path.endswith("/comments"):
+                    if path.startswith(impl_pr_prefix) and (path.endswith("/comments") or path.endswith("/reviews")):
                         return []
                     if path.startswith(impl_pr_prefix) and path.removeprefix(impl_pr_prefix).isdigit():
                         pr_num = int(path.removeprefix(impl_pr_prefix))
@@ -6570,6 +6582,8 @@ class GradoM13PublishTests(unittest.TestCase):
                     if rest.endswith("/comments"):
                         pnum = int(rest.removesuffix("/comments"))
                         return copy.deepcopy(self._pr_rc.get(pnum, []))
+                    if rest.endswith("/reviews"):
+                        return []
                     if rest.isdigit():
                         pnum = int(rest)
                         return copy.deepcopy(self._prs[pnum])
@@ -8787,7 +8801,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 p_pref = f"repos/{repo_name}/pulls/"
                 if path.startswith(p_pref):
                     rest = path.removeprefix(p_pref)
-                    if rest.endswith("/comments"):
+                    if rest.endswith("/comments") or rest.endswith("/reviews"):
                         return []
                     if rest.isdigit():
                         return copy.deepcopy(self._prs[int(rest)])
@@ -9528,6 +9542,8 @@ class GradoM13PublishTests(unittest.TestCase):
                     return []
                 if path == f"repos/{repo_name}/pulls/555/comments":
                     return [copy.deepcopy(pr555_act_review), copy.deepcopy(pr555_comp_review)]
+                if path == f"repos/{repo_name}/pulls/555/reviews":
+                    return []
                 if path == f"repos/{repo_name}/pulls/comments/987654100":
                     return copy.deepcopy(pr555_act_review)
                 if path == f"repos/{repo_name}/pulls/comments/987654200":
@@ -9725,6 +9741,11 @@ class GradoM13PublishTests(unittest.TestCase):
                         if pnum in self._fail_cm:
                             raise wc.Retain(f"HTTP 502 error fetching pulls/{pnum}/comments")
                         return copy.deepcopy(self._pr_rc.get(pnum, []))
+                    if rest.endswith("/reviews"):
+                        pnum = int(rest.removesuffix("/reviews"))
+                        if pnum in self._fail_cm:
+                            raise wc.Retain(f"HTTP 502 error fetching pulls/{pnum}/reviews")
+                        return []
                     if rest.isdigit():
                         return copy.deepcopy(self._prs[int(rest)])
                 i_pref = f"repos/{repo_name}/issues/"
@@ -10971,6 +10992,207 @@ class GradoM13PublishTests(unittest.TestCase):
                     REPO_ROOT, rom_a=rom_a, elf_a=elf_a, rom_b=rom_b, elf_b=elf_b, rebuild_second_root=False
                 )
             self.assertEqual(repro_out.get("git_commit"), self.commit)
+
+    def test_control_41_pr_review_body_rejection_blocks_manual_handoff(self) -> None:
+        """PR #555 Review 6415103137 (4980965484): a typed outcome=rejected posted in a
+        submitted PR review summary body (/pulls/{num}/reviews) after an earlier accepted
+        issue comment MUST be reconciled with submitted_at and block manual_handoff_verified."""
+        repo_name = "laqieer/fireemblem8-expansion"
+        master_sha = self.commit
+        post = self._valid_post_merge_evidence(master_commit=master_sha)
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["completion_comment_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+        post["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/issues/341#issuecomment-123456789"
+        )
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["completion_comment_url"] = (
+            f"https://github.com/{repo_name}/pull/555#issuecomment-987654321"
+        )
+        post["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["evidence_url"] = (
+            f"https://github.com/{repo_name}/pull/555#issuecomment-987654321"
+        )
+
+        hw_act = {
+            "id": 123456700,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456700",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "user": {"login": "laqieer"},
+            "body": self._format_activation_comment(
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+            ),
+            "created_at": "2026-06-01T00:01:00Z",
+        }
+        hw_comp = {
+            "id": 123456789,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-123456789",
+                outcome="accepted",
+            ),
+            "created_at": "2026-06-01T00:05:00Z",
+        }
+        ux_orig_comp = {
+            "id": 123456790,
+            "html_url": f"https://github.com/{repo_name}/issues/341#issuecomment-123456790",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/341",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                evidence_url=f"https://github.com/{repo_name}/issues/341#issuecomment-123456790",
+                outcome="accepted",
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+        pr_act = {
+            "id": 987654300,
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654300",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "user": {"login": "laqieer"},
+            "body": self._format_activation_comment(
+                commit=master_sha,
+                manual_criteria=["physical_gba_hardware", "human_visual_audio_ux"],
+            ),
+            "created_at": "2026-06-01T00:02:00Z",
+        }
+        pr_comp = {
+            "id": 987654321,
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654321",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                evidence_url=f"https://github.com/{repo_name}/pull/555#issuecomment-987654321",
+                outcome="accepted",
+            ),
+            "created_at": "2026-06-01T00:06:00Z",
+        }
+        pr_hw_comp = {
+            "id": 987654322,
+            "html_url": f"https://github.com/{repo_name}/pull/555#issuecomment-987654322",
+            "issue_url": f"https://api.github.com/repos/{repo_name}/issues/555",
+            "user": {"login": "laqieer"},
+            "body": self._format_completion_comment(
+                commit=master_sha,
+                manual_criterion="physical_gba_hardware",
+                evidence_url=f"https://github.com/{repo_name}/pull/555#issuecomment-987654322",
+                outcome="accepted",
+            ),
+            "created_at": "2026-06-01T00:06:30Z",
+        }
+        pr_review_reject = {
+            "id": 555000999,
+            "html_url": f"https://github.com/{repo_name}/pull/555#pullrequestreview-555000999",
+            "user": {"login": "laqieer"},
+            "state": "CHANGES_REQUESTED",
+            "body": self._format_completion_comment(
+                commit=master_sha,
+                manual_criterion="human_visual_audio_ux",
+                evidence_url=f"https://github.com/{repo_name}/pull/555#issuecomment-987654321",
+                outcome="rejected",
+            ),
+            "submitted_at": "2026-06-01T00:10:00Z",
+        }
+
+        class _ReviewRejectGitHub(_HtmlFixtureGitHub):
+            def __init__(self, reviews_list):
+                super().__init__(REPO_ROOT)
+                self.reviews_list = reviews_list
+                self.seen: list[str] = []
+
+            def graphql(self, _query: str, _variables: dict | None = None):
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+
+            def request(self, endpoint: str):
+                self.seen.append(endpoint)
+                path, _, _ = endpoint.partition("?")
+                if path == f"repos/{repo_name}/issues/comments/123456789":
+                    return copy.deepcopy(hw_comp)
+                if path == f"repos/{repo_name}/issues/comments/987654321":
+                    return copy.deepcopy(pr_comp)
+                if path == f"repos/{repo_name}/issues/341":
+                    return {"number": 341, "state": "open", "labels": [], "assignees": []}
+                if path == f"repos/{repo_name}/pulls/555":
+                    return {
+                        "number": 555, "state": "closed", "merged": True,
+                        "head": {"sha": master_sha}, "merge_commit_sha": master_sha,
+                        "labels": [], "assignees": [], "title": "M13", "body": "Closes #341.",
+                    }
+                if path == f"repos/{repo_name}/issues/341/comments":
+                    return [copy.deepcopy(hw_act), copy.deepcopy(hw_comp), copy.deepcopy(ux_orig_comp)]
+                if path == f"repos/{repo_name}/issues/555/comments":
+                    return [copy.deepcopy(pr_act), copy.deepcopy(pr_comp), copy.deepcopy(pr_hw_comp)]
+                if path == f"repos/{repo_name}/pulls/555/comments":
+                    return []
+                if path == f"repos/{repo_name}/pulls/555/reviews":
+                    return copy.deepcopy(self.reviews_list)
+                if path in (
+                    f"repos/{repo_name}/issues/341/timeline",
+                    f"repos/{repo_name}/issues/555/timeline",
+                    f"repos/{repo_name}/issues/341/events",
+                    f"repos/{repo_name}/issues/555/events",
+                    f"repos/{repo_name}/pulls",
+                    f"repos/{repo_name}/issues",
+                ):
+                    return []
+                raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+        rej_api = _ReviewRejectGitHub([pr_review_reject])
+        obs_rej = self.verifier._observe_manual_criteria(
+            rej_api, repo_name, post["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda *a, **kw: [],
+            labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+        )
+        self.assertTrue(any(ep.startswith(f"repos/{repo_name}/pulls/555/reviews") for ep in rej_api.seen))
+        res_rej = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_rej}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertFalse(res_rej["manual_handoff_verified"])
+        self.assertEqual(res_rej["status"], "pending_manual_handoff")
+        self.assertTrue(
+            any("rejected" in b.lower() or "555000999" in b for b in res_rej["manual_handoff"]["blockers"]),
+            res_rej["manual_handoff"]["blockers"],
+        )
+
+        # Negative control: ignoring PENDING draft reviews (not submitted) still passes cleanly
+        pending_rev = dict(pr_review_reject, state="PENDING")
+        ok_api = _ReviewRejectGitHub([pending_rev])
+        obs_ok = self.verifier._observe_manual_criteria(
+            ok_api, repo_name, post["manual_testing_boundary"],
+            linked_open_pr_discoverer=lambda *a, **kw: [],
+            labeled_cleanup_target_discoverer=lambda *a, **kw: [],
+        )
+        res_ok = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"manual_handoff_observations": obs_ok}),
+            expected_positive_artifact_sha256=self._DEFAULT_POSITIVE_ARTIFACT_SHA256,
+        )
+        self.assertTrue(res_ok["manual_handoff_verified"])
+
+    def test_control_42_metadata_only_manifest_rejects_duplicate_and_arbitrary_allowed_files(self) -> None:
+        """PR #555 Review 6415103137 (4980965561): verify_m13_release_manifest MUST require the
+        exact GRADO_RELEASE_REQUIRED_FILES membership without duplicates even in metadata-only mode."""
+        patch_name = self.verifier.GRADO_PATCH_FILENAME
+        dup_manifest = copy.deepcopy(self.sample_manifest)
+        dup_manifest["allowed_files"] = [patch_name] * 5
+        with self.assertRaisesRegex(self.verifier.M13VerificationError, r"manifest\.allowed_files invalid"):
+            self.verifier.verify_m13_release_manifest(dup_manifest)
+
+        arb_manifest = copy.deepcopy(self.sample_manifest)
+        arb_manifest["allowed_files"] = [patch_name, "a.txt", "b.txt", "c.txt", "d.txt"]
+        with self.assertRaisesRegex(self.verifier.M13VerificationError, r"manifest\.allowed_files invalid"):
+            self.verifier.verify_m13_release_manifest(arb_manifest)
 
 
 if __name__ == "__main__":
