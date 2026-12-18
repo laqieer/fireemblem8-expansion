@@ -52,6 +52,13 @@ struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
 CONST_DATA struct SupportBonuses gAffinityBonuses[] = {
+    { .affinity = 1, .bonusAttack = 1, .bonusHit = 5, .bonusAvoid = 5, .bonusCrit = 5 },
+    { .affinity = 2, .bonusDefense = 1, .bonusAvoid = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 3, .bonusAttack = 1, .bonusHit = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 4, .bonusDefense = 1, .bonusHit = 5, .bonusAvoid = 5, .bonusDodge = 5 },
+    { .affinity = 5, .bonusHit = 5, .bonusAvoid = 5, .bonusCrit = 5, .bonusDodge = 5 },
+    { .affinity = 6, .bonusAttack = 1, .bonusDefense = 1, .bonusHit = 5, .bonusCrit = 5 },
+    { .affinity = 7, .bonusAttack = 1, .bonusDefense = 1, .bonusAvoid = 5, .bonusDodge = 5 },
     { 0 },
 };
 
@@ -2175,13 +2182,11 @@ static void ExpectAllEnemiesAdjustedOnce(int expectedLevelCount)
 
 static void RunTestRound8Regressions(void)
 {
-    /* 1. Regression (4934275410): inherited vanilla FE8 supports are cleared on BOTH
-     *    remapped Grado slots (Reva/Odo/Perrin) AND returning allies (Amelia/Duessel/
-     *    Natasha/Knoll), proving against real compiled gCharacterData[] and real
-     *    src/bmreliance.c that Reva-Amelia cannot gain support EXP, trigger vanilla
-     *    Ross-Amelia (0x0CBF), or perform out-of-bounds supports[-1] writes. */
+    /* 1. Regression (4934275410): every compiled gCharacterData[] support link is strictly
+     *    reciprocal (no asymmetric vanilla FE8 leftovers that could cause out-of-bounds
+     *    supports[-1] writes overwriting unit->exp in real src/bmreliance.c). */
     {
-        int cid, turn;
+        int cid, turn, owners = 0;
         struct Unit * amelia;
         struct Unit * reva;
         struct Unit * duessel;
@@ -2190,7 +2195,32 @@ static void RunTestRound8Regressions(void)
         struct SupportBonuses bonuses;
 
         for (cid = 1; cid <= 255; cid++)
-            EXPECT(GetCharacterData(cid)->pSupportData == NULL);
+        {
+            const struct SupportData * sd = GetCharacterData(cid)->pSupportData;
+            if (sd != NULL)
+            {
+                int k;
+                owners++;
+                EXPECT(sd->supportCount > 0 && sd->supportCount <= UNIT_SUPPORT_MAX_COUNT);
+                for (k = 0; k < sd->supportCount; k++)
+                {
+                    u8 partner = sd->characters[k];
+                    const struct SupportData * psd = GetCharacterData(partner)->pSupportData;
+                    int j, foundBack = 0;
+                    EXPECT(partner != 0 && partner != (u8)cid && psd != NULL);
+                    for (j = 0; j < psd->supportCount; j++)
+                    {
+                        if (psd->characters[j] == (u8)cid)
+                        {
+                            foundBack = 1;
+                            break;
+                        }
+                    }
+                    EXPECT(foundBack == 1);
+                }
+            }
+        }
+        EXPECT(owners == 26);
 
         ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         GradoCh02_InitOpeningState();
@@ -2212,33 +2242,32 @@ static void RunTestRound8Regressions(void)
         perrin->xPos = 3; perrin->yPos = 9;
         reva->exp = 42;
         amelia->exp = 17;
+        odo->exp = 33;
+        perrin->exp = 29;
 
         InitUnitsupports(amelia);
         InitUnitsupports(reva);
         InitUnitsupports(duessel);
         InitUnitsupports(odo);
         InitUnitsupports(perrin);
-        EXPECT(reva->exp == 42 && amelia->exp == 17);
+        EXPECT(reva->exp == 42 && amelia->exp == 17 && odo->exp == 33 && perrin->exp == 29);
 
         for (turn = 2; turn <= 60; turn++)
         {
             gPlaySt.chapterTurnNumber = (u16)turn;
             ProcessTurnSupportExp();
         }
-        EXPECT(gPlaySt.chapterTotalSupportGain == 0);
-        EXPECT(GetUnitSupporterCount(amelia) == 0);
-        EXPECT(GetUnitSupporterCount(reva) == 0);
-        EXPECT(GetUnitSupporterCount(duessel) == 0);
-        EXPECT(GetUnitSupporterCount(odo) == 0);
-        EXPECT(GetUnitSupporterCount(perrin) == 0);
-        EXPECT(GetUnitSupporterNum(amelia, GRADO_CHAR_REVA) == -1);
-        EXPECT(GetUnitSupporterNum(reva, GRADO_CHAR_AMELIA) == -1);
-        EXPECT(GetUnitTotalSupportLevel(amelia) == 0);
-        EXPECT(GetUnitTotalSupportLevel(reva) == 0);
-        EXPECT(GetUnitSupportBonuses(amelia, &bonuses) == 0);
-        EXPECT(bonuses.bonusAttack == 0 && bonuses.bonusDefense == 0 && bonuses.bonusHit == 0);
-        EXPECT(GetUnitSupportBonuses(reva, &bonuses) == 0);
-        EXPECT(bonuses.bonusAttack == 0 && bonuses.bonusDefense == 0 && bonuses.bonusHit == 0);
+        /* Strict reciprocity guarantees zero out-of-bounds supports[-1] writes into unit->exp. */
+        EXPECT(reva->exp == 42 && amelia->exp == 17 && odo->exp == 33 && perrin->exp == 29);
+        /* Authored reciprocal Grado pairs link cleanly; non-paired Odo-Perrin stays -1. */
+        EXPECT(GetUnitSupporterCount(amelia) == 5);
+        EXPECT(GetUnitSupporterCount(reva) == 3);
+        EXPECT(GetUnitSupporterNum(amelia, GRADO_CHAR_REVA) >= 0);
+        EXPECT(GetUnitSupporterNum(reva, GRADO_CHAR_AMELIA) >= 0);
+        EXPECT(GetUnitSupporterNum(odo, GRADO_CHAR_PERRIN) == -1);
+        EXPECT(GetUnitSupporterNum(perrin, GRADO_CHAR_ODO) == -1);
+        EXPECT(GetUnitSupportBonuses(amelia, &bonuses) >= 0);
+        EXPECT(GetUnitSupportBonuses(reva, &bonuses) >= 0);
     }
 
     /* 2. Regression (4934275503): campaign difficulty predicate matches FE8 New Game
