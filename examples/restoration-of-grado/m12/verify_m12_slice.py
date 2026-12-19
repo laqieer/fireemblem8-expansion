@@ -3972,6 +3972,7 @@ def check_m12_regression_suite(
                     repo_root,
                     primary_rom=patched_rom_path,
                     primary_elf=p_elf,
+                    expected_build_commit=target_commit,
                     include_backup_profiles=False,
                 )
             except m11.M11VerificationError as err:
