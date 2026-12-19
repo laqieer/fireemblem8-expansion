@@ -70,6 +70,10 @@ utility procedures are in
 localization procedures are in [`localization.md`](localization.md). The
 optional HQ PCM mixer procedure is
 [`TC-AUDIO-HQMIX-001`](audio.md#tc-audio-hqmix-001-hq-pcm-mixer-produces-bounded-stereo-output).
+Flashcart-safety and EZ-FLASH OMEGA procedures are
+[`TC-FLASHCART-001`](flashcart.md#tc-flashcart-001-disable-in-game-autosave-while-preserving-manual-suspend-and-save),
+[`TC-FLASHCART-002`](flashcart.md#tc-flashcart-002-mask-vanilla-gba-rom-header-identity-against-flashcart-kernel-recognition), and
+[`TC-FLASHCART-003`](flashcart.md#tc-flashcart-003-ez-flash-omega-composite-build-gate-and-hardware-check).
 Community asset-adapter procedures are in
 [`asset-authoring.md`](asset-authoring.md), and repository delivery-policy
 procedures are in [`workflow-governance.md`](workflow-governance.md).

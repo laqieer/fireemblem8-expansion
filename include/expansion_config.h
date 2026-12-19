@@ -442,6 +442,76 @@
 #error "FE8_EXPANSION_BGM_CONTINUATION_POLICY must be preserve (0), resume (1), or restart (2)"
 #endif
 
+/* --- Flashcart-safety switches (issue #558) ----------------------------- */
+
+/*
+ * Opt-in composite EZ-FLASH OMEGA build gate that enables both
+ * FE8_EXPANSION_DISABLE_AUTOSAVE and FE8_EXPANSION_FLASHCART_SAFE_HEADER.
+ */
+#ifndef FE8_EXPANSION_EZFLASH_OMEGA
+#define FE8_EXPANSION_EZFLASH_OMEGA 0
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_EZFLASH_OMEGA != 0) && (FE8_EXPANSION_EZFLASH_OMEGA != 1)
+#error "FE8_EXPANSION_EZFLASH_OMEGA must be 0 or 1"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
+/*
+ * Opt-in suppression of high-frequency automatic in-game suspend/SRAM
+ * writes (`WriteAutoSuspendSave` and mid-chapter `PidStatsRecordLoseData`
+ * SRAM updates). Explicit manual Map Menu `Suspend` (`WriteSuspendPlayerIdle`)
+ * and `WriteGameSave` paths stay enabled.
+ */
+#ifndef FE8_EXPANSION_DISABLE_AUTOSAVE
+#define FE8_EXPANSION_DISABLE_AUTOSAVE FE8_EXPANSION_EZFLASH_OMEGA
+#endif
+
+/*
+ * Opt-in GBA ROM header identity masking (`BE8E` -> `BE8X`, default
+ * `FIREEMBLEM2E` -> `FE8EXPANSION`) so flashcart kernels such as
+ * EZ-FLASH OMEGA (`Check_Fire_Emblem()` / `use_internal_engine()`) do not
+ * apply vanilla-address patches onto rebuilt ROMs.
+ */
+#ifndef FE8_EXPANSION_FLASHCART_SAFE_HEADER
+#define FE8_EXPANSION_FLASHCART_SAFE_HEADER FE8_EXPANSION_EZFLASH_OMEGA
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_DISABLE_AUTOSAVE != 0) \
+    && (FE8_EXPANSION_DISABLE_AUTOSAVE != 1)
+#error "FE8_EXPANSION_DISABLE_AUTOSAVE must be 0 or 1"
+#endif
+
+#if (FE8_EXPANSION_FLASHCART_SAFE_HEADER != 0) \
+    && (FE8_EXPANSION_FLASHCART_SAFE_HEADER != 1)
+#error "FE8_EXPANSION_FLASHCART_SAFE_HEADER must be 0 or 1"
+#endif
+
+#if FE8_EXPANSION_EZFLASH_OMEGA && !FE8_EXPANSION_DISABLE_AUTOSAVE
+#error "FE8_EXPANSION_EZFLASH_OMEGA=1 requires FE8_EXPANSION_DISABLE_AUTOSAVE=1"
+#endif
+
+#if FE8_EXPANSION_EZFLASH_OMEGA && !FE8_EXPANSION_FLASHCART_SAFE_HEADER
+#error "FE8_EXPANSION_EZFLASH_OMEGA=1 requires FE8_EXPANSION_FLASHCART_SAFE_HEADER=1"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
 /* Defence in depth: the same relationships expansion_config.py rejects at
  * configure time are hard compile errors here, so a hand-passed -D (or a
  * future include-only consumer) can never build a sample with no registry,

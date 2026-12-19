@@ -66,6 +66,9 @@ MODERN_GOALS := \
 	expansion-modern-hq-mixer-listening-control-rom \
 	expansion-modern-hq-mixer-listening-roms \
 	expansion-modern-hq-mixer-check \
+	expansion-modern-flashcart-enabled-rom \
+	expansion-modern-flashcart-disabled-rom \
+	expansion-modern-flashcart-check \
 	expansion-modern-bgm-registry-check \
 	expansion-modern-autoplay-check \
 	expansion-modern-banim-package-runtime-check \
@@ -1785,6 +1788,9 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-saveload-check \
 	expansion-modern-autoplay-check \
 	expansion-modern-hq-mixer-check \
+	expansion-modern-flashcart-enabled-rom \
+	expansion-modern-flashcart-disabled-rom \
+	expansion-modern-flashcart-check \
 	expansion-modern-blue-phase-delegate-profile-rom \
 	expansion-modern-blue-phase-delegate-check \
 	expansion-modern-debugtools-phase-control-profile-rom \
@@ -1918,6 +1924,12 @@ MODERN_BUILD_METADATA_JSON := $(MODERN_GENERATED_DIR)/expansion_build_metadata.j
 .PHONY: FORCE_MODERN_BUILD_METADATA
 FORCE_MODERN_BUILD_METADATA:
 
+MODERN_EXPLICIT_ORIGIN = command line environment environment override
+MODERN_EXPLICIT_ROM_TITLE_FLAG = $(if $(filter $(MODERN_EXPLICIT_ORIGIN),$(origin EXPANSION_ROM_TITLE)),1,0)
+MODERN_EXPLICIT_ROM_GAME_CODE_FLAG = $(if $(filter $(MODERN_EXPLICIT_ORIGIN),$(origin EXPANSION_ROM_GAME_CODE)),1,0)
+MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG = $(if $(or $(filter 1,$(FE8_AUTOTOOLS_DISABLE_AUTOSAVE_EXPLICIT)),$(filter $(MODERN_EXPLICIT_ORIGIN),$(origin EXPANSION_DISABLE_AUTOSAVE))),1,0)
+MODERN_EXPLICIT_FLASHCART_SAFE_HEADER_FLAG = $(if $(or $(filter 1,$(FE8_AUTOTOOLS_FLASHCART_SAFE_HEADER_EXPLICIT)),$(filter $(MODERN_EXPLICIT_ORIGIN),$(origin EXPANSION_FLASHCART_SAFE_HEADER))),1,0)
+
 $(MODERN_BUILD_METADATA_JSON): FORCE_MODERN_BUILD_METADATA
 	@mkdir -p "$(MODERN_GENERATED_DIR)"
 ifneq (,$(MODERN_EXPANSION_CONFIG_AVAILABLE))
@@ -1953,6 +1965,13 @@ ifneq (,$(MODERN_EXPANSION_CONFIG_AVAILABLE))
 		--hq-mixer "$(EXPANSION_HQ_MIXER)" \
 		--autoplay-strategies "$(EXPANSION_AUTOPLAY_STRATEGIES)" \
 		--autoplay-planner "$(EXPANSION_AUTOPLAY_PLANNER)" \
+		--disable-autosave "$(EXPANSION_DISABLE_AUTOSAVE)" \
+		--flashcart-safe-header "$(EXPANSION_FLASHCART_SAFE_HEADER)" \
+		--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
+		--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
+		--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
+		--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
+		--explicit-flashcart-safe-header "$(MODERN_EXPLICIT_FLASHCART_SAFE_HEADER_FLAG)" \
 		--bgm-continuation-policy "$(EXPANSION_BGM_CONTINUATION_POLICY)" \
 		--item-id-cap "$(FE8_ITEM_ID_CAP)" \
 		--output-dir "$(MODERN_GENERATED_DIR)"
@@ -2000,6 +2019,13 @@ $(if $(MODERN_EXPANSION_CONFIG_RESOLVED),,\
 	--hq-mixer "$(EXPANSION_HQ_MIXER)" \
 	--autoplay-strategies "$(EXPANSION_AUTOPLAY_STRATEGIES)" \
 	--autoplay-planner "$(EXPANSION_AUTOPLAY_PLANNER)" \
+	--disable-autosave "$(EXPANSION_DISABLE_AUTOSAVE)" \
+	--flashcart-safe-header "$(EXPANSION_FLASHCART_SAFE_HEADER)" \
+	--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
+	--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
+	--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
+	--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
+	--explicit-flashcart-safe-header "$(MODERN_EXPLICIT_FLASHCART_SAFE_HEADER_FLAG)" \
 	--bgm-continuation-policy "$(EXPANSION_BGM_CONTINUATION_POLICY)" \
 	--item-id-cap "$(FE8_ITEM_ID_CAP)" \
 	--save-compat-epoch "$(EXPANSION_SAVE_COMPAT_EPOCH)" 2>&1))\
@@ -2040,6 +2066,13 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
   MODERN_EXPANSION_HQ_MIXER = $(call modern_config_value,MODERN_EXPANSION_HQ_MIXER)
   MODERN_EXPANSION_AUTOPLAY_STRATEGIES = $(call modern_config_value,MODERN_EXPANSION_AUTOPLAY_STRATEGIES)
   MODERN_EXPANSION_AUTOPLAY_PLANNER = $(call modern_config_value,MODERN_EXPANSION_AUTOPLAY_PLANNER)
+  MODERN_EXPANSION_DISABLE_AUTOSAVE = $(call modern_config_value,MODERN_EXPANSION_DISABLE_AUTOSAVE)
+  MODERN_EXPANSION_FLASHCART_SAFE_HEADER = $(call modern_config_value,MODERN_EXPANSION_FLASHCART_SAFE_HEADER)
+  MODERN_EXPANSION_EZFLASH_OMEGA = $(call modern_config_value,MODERN_EXPANSION_EZFLASH_OMEGA)
+  MODERN_EXPANSION_ROM_TITLE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_TITLE_MASKED)
+  MODERN_EXPANSION_ROM_GAME_CODE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_GAME_CODE_MASKED)
+  MODERN_EXPANSION_ROM_TITLE = $(if $(filter 1,$(MODERN_EXPANSION_ROM_TITLE_MASKED)),FE8EXPANSION,$(EXPANSION_ROM_TITLE))
+  MODERN_EXPANSION_ROM_GAME_CODE = $(if $(filter 1,$(MODERN_EXPANSION_ROM_GAME_CODE_MASKED)),BE8X,$(EXPANSION_ROM_GAME_CODE))
   MODERN_EXPANSION_BGM_CONTINUATION_POLICY = $(call modern_config_value,MODERN_EXPANSION_BGM_CONTINUATION_POLICY)
   MODERN_EXPANSION_BGM_CONTINUATION_POLICY_ID = $(if $(filter preserve,$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)),0,$(if $(filter resume,$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)),1,$(if $(filter restart,$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)),2,$(error modern.mk: unresolved BGM continuation policy '$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)'))))
 
@@ -2058,8 +2091,8 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
 	-DFE8_EXPANSION_CONFIG_FINGERPRINT='"$(MODERN_CONFIG_FINGERPRINT)"' \
 	-DFE8_EXPANSION_CONFIG_PRESET='"$(MODERN_CONFIG)"' \
 	-DFE8_EXPANSION_ABI='"$(MODERN_ABI)"' \
-	-DFE8_EXPANSION_ROM_TITLE='"$(EXPANSION_ROM_TITLE)"' \
-	-DFE8_EXPANSION_ROM_GAME_CODE='"$(EXPANSION_ROM_GAME_CODE)"' \
+	-DFE8_EXPANSION_ROM_TITLE='"$(MODERN_EXPANSION_ROM_TITLE)"' \
+	-DFE8_EXPANSION_ROM_GAME_CODE='"$(MODERN_EXPANSION_ROM_GAME_CODE)"' \
 	-DFE8_EXPANSION_ROM_MAKER_CODE='"$(EXPANSION_ROM_MAKER_CODE)"' \
 	-DFE8_EXPANSION_ROM_REVISION=$(EXPANSION_ROM_REVISION) \
 	-DFE8_EXPANSION_ROM_SIZE_BYTES=$(MODERN_ROM_SIZE_BYTES) \
@@ -2080,6 +2113,9 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
 	-DFE8_EXPANSION_AUTOPLAY_STRATEGIES=$(EXPANSION_AUTOPLAY_STRATEGIES) \
 	-DFE8_EXPANSION_AUTOPLAY_PLANNER=$(EXPANSION_AUTOPLAY_PLANNER) \
 	-DFE8_EXPANSION_AUTOPLAY_PLANNER_SCENARIO_ID=$(EXPANSION_AUTOPLAY_PLANNER_SCENARIO_ID) \
+	-DFE8_EXPANSION_DISABLE_AUTOSAVE=$(MODERN_EXPANSION_DISABLE_AUTOSAVE) \
+	-DFE8_EXPANSION_FLASHCART_SAFE_HEADER=$(MODERN_EXPANSION_FLASHCART_SAFE_HEADER) \
+	-DFE8_EXPANSION_EZFLASH_OMEGA=$(MODERN_EXPANSION_EZFLASH_OMEGA) \
 	-DFE8_EXPANSION_BGM_CONTINUATION_POLICY=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY_ID)
   MODERN_CFLAGS = $(MODERN_EXPANSION_BASE_CFLAGS) $(MODERN_EXPANSION_CPPFLAGS)
 
@@ -2361,8 +2397,8 @@ ifneq (,$(MODERN_EXPANSION_DEFINES_ACTIVE))
 		printf '%s\n' 'config_fingerprint=$(MODERN_CONFIG_FINGERPRINT)'; \
 		printf '%s\n' 'config_preset=$(MODERN_CONFIG)'; \
 		printf '%s\n' 'abi=$(MODERN_ABI)'; \
-		printf '%s\n' 'rom_title=$(EXPANSION_ROM_TITLE)'; \
-		printf '%s\n' 'rom_game_code=$(EXPANSION_ROM_GAME_CODE)'; \
+		printf '%s\n' 'rom_title=$(MODERN_EXPANSION_ROM_TITLE)'; \
+		printf '%s\n' 'rom_game_code=$(MODERN_EXPANSION_ROM_GAME_CODE)'; \
 		printf '%s\n' 'rom_maker_code=$(EXPANSION_ROM_MAKER_CODE)'; \
 		printf '%s\n' 'rom_revision=$(EXPANSION_ROM_REVISION)'; \
 		printf '%s\n' 'rom_size_bytes=$(MODERN_ROM_SIZE_BYTES)'; \
@@ -2381,6 +2417,9 @@ ifneq (,$(MODERN_EXPANSION_DEFINES_ACTIVE))
 		printf '%s\n' 'casual_mode=$(EXPANSION_CASUAL_MODE)'; \
 		printf '%s\n' 'hq_mixer=$(EXPANSION_HQ_MIXER)'; \
 		printf '%s\n' 'autoplay_strategies=$(EXPANSION_AUTOPLAY_STRATEGIES)'; \
+		printf '%s\n' 'disable_autosave=$(MODERN_EXPANSION_DISABLE_AUTOSAVE)'; \
+		printf '%s\n' 'flashcart_safe_header=$(MODERN_EXPANSION_FLASHCART_SAFE_HEADER)'; \
+		printf '%s\n' 'ezflash_omega=$(MODERN_EXPANSION_EZFLASH_OMEGA)'; \
 		printf '%s\n' 'internal_test_defines=$(MODERN_INTERNAL_TEST_DEFINES)'; \
 		printf '%s\n' 'bgm_continuation_policy=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)'; \
 		printf '%s\n' 'modern_build=1'; \
@@ -3965,6 +4004,67 @@ expansion-modern-hq-mixer-check: expansion-modern-boot-preflight \
 		--config "$(MODERN_CONFIG)" --nm "$(MODERN_NM)" \
 		--out-dir "$(MODERN_HQ_MIXER_RUNTIME_DIR)"
 
+# Issue #558 flashcart-safety gate (EXPANSION_EZFLASH_OMEGA=1 vs 0).
+# Enabled and disabled profiles use isolated roots so neither ambient
+# overrides nor build artifacts contaminate the comparison.
+MODERN_FLASHCART_ENABLED_ROOT := $(call fe8_project_aux_root,flashcart-enabled,build/expansion-modern-flashcart-enabled)
+MODERN_FLASHCART_ENABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_FLASHCART_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_FLASHCART_ENABLED_ROOT)/generated-data)
+MODERN_FLASHCART_ENABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_FLASHCART_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+MODERN_FLASHCART_ENABLED_ROM := $(MODERN_FLASHCART_ENABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_FLASHCART_ENABLED_ELF := $(MODERN_FLASHCART_ENABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_FLASHCART_ENABLED_META := $(MODERN_FLASHCART_ENABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+MODERN_FLASHCART_DISABLED_ROOT := $(call fe8_project_aux_root,flashcart-disabled,build/expansion-modern-flashcart-disabled)
+MODERN_FLASHCART_DISABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_FLASHCART_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_FLASHCART_DISABLED_ROOT)/generated-data)
+MODERN_FLASHCART_DISABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_FLASHCART_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+MODERN_FLASHCART_DISABLED_ROM := $(MODERN_FLASHCART_DISABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_FLASHCART_DISABLED_ELF := $(MODERN_FLASHCART_DISABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_FLASHCART_DISABLED_META := $(MODERN_FLASHCART_DISABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+MODERN_FLASHCART_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/flashcart-runtime
+MODERN_FLASHCART_RUNTIME_SCRIPT := tools/gba-playtest/run_flashcart_checks.py
+
+CLEAN_DIRS += $(MODERN_FLASHCART_ENABLED_ROOT)
+CLEAN_DIRS += $(MODERN_FLASHCART_DISABLED_ROOT)
+
+expansion-modern-flashcart-enabled-rom:
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_FLASHCART_ENABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_FLASHCART_ENABLED_GENERATED_DIR)) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,EXPANSION_ROM_TITLE=FE8EXPANSION EXPANSION_ROM_GAME_CODE=BE8X) \
+		EXPANSION_DISABLE_AUTOSAVE=1 \
+		EXPANSION_FLASHCART_SAFE_HEADER=1 \
+		EXPANSION_EZFLASH_OMEGA=1 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-flashcart-disabled-rom:
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_FLASHCART_DISABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_FLASHCART_DISABLED_GENERATED_DIR)) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,EXPANSION_ROM_TITLE=FIREEMBLEM2E EXPANSION_ROM_GAME_CODE=BE8E) \
+		EXPANSION_EZFLASH_OMEGA=0 \
+		EXPANSION_DISABLE_AUTOSAVE=0 \
+		EXPANSION_FLASHCART_SAFE_HEADER=0 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-flashcart-check: expansion-modern-boot-preflight
+	+$(modern_recursive_make) expansion-modern-flashcart-enabled-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
+	+$(modern_recursive_make) expansion-modern-flashcart-disabled-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
+	@mkdir -p "$(MODERN_FLASHCART_RUNTIME_DIR)/tmp"
+	TMPDIR="$(abspath $(MODERN_FLASHCART_RUNTIME_DIR)/tmp)" \
+		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
+		"$(PYTHON)" "$(MODERN_FLASHCART_RUNTIME_SCRIPT)" \
+		--enabled-rom "$(MODERN_FLASHCART_ENABLED_ROM)" \
+		--enabled-elf "$(MODERN_FLASHCART_ENABLED_ELF)" \
+		--enabled-metadata "$(MODERN_FLASHCART_ENABLED_META)" \
+		--disabled-rom "$(MODERN_FLASHCART_DISABLED_ROM)" \
+		--disabled-elf "$(MODERN_FLASHCART_DISABLED_ELF)" \
+		--disabled-metadata "$(MODERN_FLASHCART_DISABLED_META)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_FLASHCART_RUNTIME_DIR)"
+
 # Issue #42 typed AoE runtime gate. The reference effect has its own enabled
 # build root, and the disabled negative control has a separate build root that
 # forces EXPANSION_AOE_REFERENCE=0. This prevents a command-line
@@ -5054,6 +5154,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-combat-check \
 		expansion-modern-saveload-check \
 		expansion-modern-hq-mixer-check \
+		expansion-modern-flashcart-check \
 		expansion-modern-savefmt-check \
 		expansion-modern-shifted-check \
 		expansion-modern-localization-budget-check \

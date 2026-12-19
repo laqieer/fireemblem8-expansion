@@ -73,7 +73,10 @@
       "grado-m7-supports-endings",
       "grado-m8-endings-statespace",
       "grado-m9-economy-difficulty",
-      "grado-m10-playable-alpha"
+      "grado-m10-playable-alpha",
+      "flashcart-autosave-suppression",
+      "flashcart-safe-rom-header",
+      "ezflash-omega-profile"
     ],
     "deferred_issues": []
   },
@@ -1105,6 +1108,42 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-CJK-FONTS-001"
+      ]
+    },
+    {
+      "id": "flashcart-autosave-suppression",
+      "title": "Optional in-game autosave suppression for flashcart SRAM longevity",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "reference": "docs/flashcart.md",
+      "status": "current",
+      "required_cases": [
+        "TC-FLASHCART-001"
+      ]
+    },
+    {
+      "id": "flashcart-safe-rom-header",
+      "title": "Optional vanilla Fire Emblem GBA header masking against flashcart kernel patching",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "reference": "docs/flashcart.md",
+      "status": "current",
+      "required_cases": [
+        "TC-FLASHCART-002"
+      ]
+    },
+    {
+      "id": "ezflash-omega-profile",
+      "title": "Optional EZ-FLASH OMEGA composite flashcart-safety build gate",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "reference": "docs/flashcart.md",
+      "status": "current",
+      "required_cases": [
+        "TC-FLASHCART-003"
       ]
     }
   ],
@@ -6719,6 +6758,118 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-FLASHCART-001",
+      "title": "Disable in-game autosave while preserving manual Suspend and Save",
+      "feature_id": "flashcart-autosave-suppression",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "document": "docs/test-cases/flashcart.md",
+      "anchor": "tc-flashcart-001-disable-in-game-autosave-while-preserving-manual-suspend-and-save",
+      "profiles": [
+        "Modern AAPCS debug and release ROMs with EXPANSION_DISABLE_AUTOSAVE=1 (or EXPANSION_EZFLASH_OMEGA=1)",
+        "Matching isolated EXPANSION_DISABLE_AUTOSAVE=0 negative control"
+      ],
+      "purpose": "Verify automatic in-game suspend/SRAM autosaves and mid-chapter BWL defeat SRAM writes are suppressed while explicit manual Suspend and WriteGameSave still persist and resume cleanly.",
+      "prerequisites": "Repository root with modern ARM toolchain, host C compiler, and headless libmGBA backend.",
+      "actions": "Run python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v and make expansion-modern-flashcart-check MODERN_CONFIG=debug|release MODERN_ABI=aapcs; play Prologue Turn 1 -> Enemy Phase -> Turn 2 -> Enemy Phase -> Turn 3 Player Phase, then execute Map Menu Suspend, soft-reset, and Resume Chapter.",
+      "expected_result": "Host PidStatsRecordLoseData() executes 0 SRAM writes when disabled; ARM automatic-suspend objects drop WriteSuspendSave while src/uiarena.c retains it; live libmGBA keeps suspend SaveBlockInfo unwritten (0xFF) across Turns 1-3 with identical whole-SRAM hashes from Turn 2 start through Turn 3 start, followed by valid manual Suspend and Resume with gBmSt.just_resumed cleared and unchanged SRAM.",
+      "negative_control": "With EXPANSION_DISABLE_AUTOSAVE=0, automatic WriteSuspendSave calls write SAVEBLOCK_KIND_SUSPEND before manual Suspend and PidStatsRecordLoseData() writes SRAM directly.",
+      "interactions": "Independent of optional gameplay and localization features; manual Suspend and Save Menu writes stay operational.",
+      "save_compatibility": "Unchanged save layout and EXPANSION_SAVE_COMPAT_EPOCH; saves interchange with default builds.",
+      "cleanup": "Isolated build artifacts can be removed with make clean_fast.",
+      "limitations": "Modern AAPCS lane only; archival make legacy keeps vanilla autosaves and rejects EXPANSION_DISABLE_AUTOSAVE=1.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v",
+          "evidence": "tools/gba-playtest/tests/test_flashcart_safety.py"
+        },
+        {
+          "command": "make expansion-modern-flashcart-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        },
+        {
+          "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-FLASHCART-002",
+      "title": "Mask vanilla GBA ROM header identity against flashcart kernel recognition",
+      "feature_id": "flashcart-safe-rom-header",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "document": "docs/test-cases/flashcart.md",
+      "anchor": "tc-flashcart-002-mask-vanilla-gba-rom-header-identity-against-flashcart-kernel-recognition",
+      "profiles": [
+        "Modern AAPCS debug and release ROMs with EXPANSION_FLASHCART_SAFE_HEADER=1 (default project and FE8_PROJECT=restoration-of-grado)",
+        "Matching EXPANSION_FLASHCART_SAFE_HEADER=0 negative control"
+      ],
+      "purpose": "Verify EXPANSION_FLASHCART_SAFE_HEADER=1 replaces vanilla BE8E (0xAC) and default FIREEMBLEM2E (0xA0) with non-vanilla identity while preserving project-selected custom titles, keeping header checksum and embedded ExpansionMetadata synchronized, and rejecting explicit vanilla FE codes/titles.",
+      "prerequisites": "Repository root with Python 3 and modern ARM toolchain.",
+      "actions": "Run python3 -m unittest scripts.modernize.tests.test_expansion_config -v, python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v, and make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs.",
+      "expected_result": "Default Game Code resolves to BE8X and default title resolves to FE8EXPANSION (while FE8_PROJECT=restoration-of-grado keeps GRADO RESTOR); finalized ROM header and gExpansionMetadata match expansion_build_metadata.json; config_fingerprint changes; explicit vanilla FE codes/titles fail pre-compile.",
+      "negative_control": "With EXPANSION_FLASHCART_SAFE_HEADER=0, header keeps FIREEMBLEM2E and BE8E; archival make legacy rejects EXPANSION_FLASHCART_SAFE_HEADER=1.",
+      "interactions": "Interacts with EXPANSION_ROM_TITLE, EXPANSION_ROM_GAME_CODE, and FE8_PROJECT; leaves EXPANSION_SAVE_COMPAT_EPOCH unchanged.",
+      "save_compatibility": "Configuration fingerprint only; no save layout or compatibility-epoch change.",
+      "cleanup": "Remove temporary configure outputs with make distclean if run at root.",
+      "limitations": "Modern AAPCS builds only; archival make legacy retains src/rom_header.s.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_expansion_config -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v",
+          "evidence": "tools/gba-playtest/tests/test_flashcart_safety.py"
+        },
+        {
+          "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-FLASHCART-003",
+      "title": "EZ-FLASH OMEGA composite build gate and hardware check",
+      "feature_id": "ezflash-omega-profile",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/558"
+      ],
+      "document": "docs/test-cases/flashcart.md",
+      "anchor": "tc-flashcart-003-ez-flash-omega-composite-build-gate-and-hardware-check",
+      "profiles": [
+        "Modern AAPCS debug and release ROMs configured with --enable-ezflash-omega / EXPANSION_EZFLASH_OMEGA=1",
+        "Matching isolated EXPANSION_EZFLASH_OMEGA=0 negative control"
+      ],
+      "purpose": "Verify EXPANSION_EZFLASH_OMEGA=1 enables both autosave suppression and flashcart-safe header masking, rejects explicit contradictions, and produces a ROM verified safe for EZ-FLASH OMEGA kernel boot and manual save persistence.",
+      "prerequisites": "Clean Autoconf/build state; physical EZ-FLASH OMEGA hardware with official omega-kernel and FAT32 microSD card for the final hardware verification.",
+      "actions": "Run python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v and make expansion-modern-flashcart-check MODERN_CONFIG=debug|release MODERN_ABI=aapcs; optionally verify the non-instrumented release ROM on physical EZ-FLASH OMEGA (Clean Boot, Addon Boot, NOR) with manual Suspend/Save across power cycles.",
+      "expected_result": "Automated checks confirm both sub-gates are enabled, header/metadata are masked to FE8EXPANSION/BE8X, and zero automatic SRAM writes occur across turns while manual Suspend/Save work. Physical EZ-FLASH OMEGA boots without Check_Fire_Emblem() ROM corruption or per-action SD stalls.",
+      "negative_control": "Contradictory sub-gate overrides (=0) and archival make legacy EXPANSION_EZFLASH_OMEGA=1 fail before compilation; EXPANSION_EZFLASH_OMEGA=0 keeps BE8E and automatic suspend writes.",
+      "interactions": "Composes EXPANSION_DISABLE_AUTOSAVE=1 and EXPANSION_FLASHCART_SAFE_HEADER=1; EZ-FLASH OMEGA < AUTO > save mode selects 0x10 (64 KiB SRAM fallback) unless < SRAM > is chosen manually.",
+      "save_compatibility": "Configuration fingerprint only; no save layout or compatibility-epoch change.",
+      "cleanup": "Remove temporary microSD test files or run make distclean locally.",
+      "limitations": "Physical EZ-FLASH OMEGA FPGA/kernel boot and microSD persistence are manual hardware verification because no open emulator models EZ-FLASH OMEGA FPGA hardware; archival make legacy is unsupported.",
+      "manual_only_reason": "Physical EZ-FLASH OMEGA cartridge FPGA Set_AUTO_save, omega-kernel Clean/Addon/NOR boot patching, and microSD power-cycle save persistence cannot be executed by headless libmGBA.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_flashcart_safety -v",
+          "evidence": "tools/gba-playtest/tests/test_flashcart_safety.py"
+        },
+        {
+          "command": "make expansion-modern-flashcart-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        },
+        {
+          "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_flashcart_checks.py"
         }
       ]
     }

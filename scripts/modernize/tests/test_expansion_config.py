@@ -2636,6 +2636,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 "expansion-modern-autoplay-planner-check",
                 "expansion-modern-aoe-check",
                 "expansion-modern-hq-mixer-check",
+                "expansion-modern-flashcart-check",
                 "expansion-modern-autoplay-strategy-runtime-check",
                 "expansion-modern-blue-phase-delegate-check",
                 "expansion-modern-debugtools-phase-control-check",
@@ -4803,6 +4804,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
                     / "custom-spell-reference.json"
                 ),
             )
+            ezflash = self._identity(tmp, ezflash_omega="1")
 
         expected = {
             key.removeprefix("EXPANSION_").lower()
@@ -4811,6 +4813,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
         actual = (
             set(default.fingerprint_fields()["features"])
             | set(custom_spell.fingerprint_fields()["features"])
+            | set(ezflash.fingerprint_fields()["features"])
             | {"bgm_continuation_policy"}
         )
         self.assertEqual(actual, expected)
@@ -5531,6 +5534,69 @@ class StarterContentCompileTimeContractTests(unittest.TestCase):
         cflags = make_database_variable(fixture, "MODERN_CFLAGS")
         self.assertIn("-DFE8_EXPANSION_STARTER_CONTENT=1", cflags)
         self.assertIn("-DFE8_ITEM_ID_CAP=0xCE", cflags)
+
+
+class FlashcartSafetyFlagTests(unittest.TestCase):
+    """Issue #558 permanent default-off flashcart-safety build gates."""
+
+    def _identity(self, **kwargs):
+        params = dict(
+            config_mk_path=ROOT / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size="16M",
+            build_id_override="abcdef12",
+        )
+        params.update(kwargs)
+        return ec.load_identity(**params)
+
+    def test_defaults_and_composite_implication(self):
+        default = self._identity()
+        self.assertEqual(default.disable_autosave, 0)
+        self.assertEqual(default.flashcart_safe_header, 0)
+        self.assertEqual(default.ezflash_omega, 0)
+        self.assertEqual(default.rom_title, "FIREEMBLEM2E")
+        self.assertEqual(default.rom_game_code, "BE8E")
+
+        omega = self._identity(ezflash_omega=1)
+        self.assertEqual(omega.disable_autosave, 1)
+        self.assertEqual(omega.flashcart_safe_header, 1)
+        self.assertEqual(omega.ezflash_omega, 1)
+        self.assertEqual(omega.rom_title, "FE8EXPANSION")
+        self.assertEqual(omega.rom_game_code, "BE8X")
+        self.assertNotEqual(default.config_fingerprint, omega.config_fingerprint)
+        self.assertEqual(default.save_compat_epoch, omega.save_compat_epoch)
+
+    def test_contradictions_and_unsafe_headers_rejected(self):
+        with self.assertRaises(ec.ConfigError):
+            self._identity(ezflash_omega=1, disable_autosave=0)
+        with self.assertRaises(ec.ConfigError):
+            self._identity(ezflash_omega=1, flashcart_safe_header=0)
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_game_code="BE8E")
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_game_code="FE8X")
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_title="FIREEMBLEM2E")
+
+    def test_flashcart_defaults_preserve_pre_feature_fingerprint_schema(self):
+        implicit_default = self._identity()
+        explicit_default = self._identity(
+            disable_autosave=0,
+            flashcart_safe_header=0,
+            ezflash_omega=0,
+        )
+        self.assertEqual(
+            implicit_default.fingerprint_fields(),
+            explicit_default.fingerprint_fields(),
+        )
+        self.assertEqual(
+            implicit_default.config_fingerprint,
+            explicit_default.config_fingerprint,
+        )
+        for key in ("disable_autosave", "flashcart_safe_header", "ezflash_omega"):
+            self.assertNotIn(key, implicit_default.fingerprint_fields()["features"])
+            self.assertEqual(implicit_default.to_dict()[key], 0)
 
 
 if __name__ == "__main__":

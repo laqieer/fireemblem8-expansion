@@ -566,11 +566,11 @@ void BmMain_SuspendBeforePhase(void)
 #endif
 
     gActionData.suspendPointType = SUSPEND_POINT_PHASECHANGE;
-#if FE8_EXPANSION_DEBUGTOOLS_ENABLED && !defined(FE8_ARCHIVAL_BUILD)
+#if !FE8_EXPANSION_DISABLE_AUTOSAVE && FE8_EXPANSION_DEBUGTOOLS_ENABLED && !defined(FE8_ARCHIVAL_BUILD)
     DebugToolsPhaseControl_BeginSuspendSerialization();
 #endif
-    WriteSuspendSave(SAVE_ID_SUSPEND);
-#if FE8_EXPANSION_DEBUGTOOLS_ENABLED && !defined(FE8_ARCHIVAL_BUILD)
+    WriteAutoSuspendSave(SAVE_ID_SUSPEND);
+#if !FE8_EXPANSION_DISABLE_AUTOSAVE && FE8_EXPANSION_DEBUGTOOLS_ENABLED && !defined(FE8_ARCHIVAL_BUILD)
     DebugToolsPhaseControl_EndSuspendSerialization();
 #endif
 }
