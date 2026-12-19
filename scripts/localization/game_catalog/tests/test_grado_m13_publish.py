@@ -11513,6 +11513,39 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertFalse(split_mention_parsed["_mention_present"])
 
+        # Finding 4985138724: invented allocated_bytes or retention reasons on a submitted retained
+        # worktree row MUST be rejected against the live planner observation!
+        live_obs = {
+            "registered_worktrees": ["/workspace/coordinator"],
+            "live_plan": {
+                "mode": "dry-run",
+                "repository": "laqieer/fireemblem8-expansion",
+                "results": [
+                    {
+                        "path": "/workspace/coordinator",
+                        "decision": "retained",
+                        "reasons": ["preserved-active-workspace"],
+                        "allocated_bytes": 123456,
+                    }
+                ],
+            },
+            "error": None,
+        }
+        good_sub = self.verifier.validate_worktree_cleanup_plan(live_obs["live_plan"])
+        ok_auth = self.verifier._reconcile_authoritative_worktree_cleanup(good_sub, live_obs)
+        self.assertTrue(ok_auth["verified"])
+
+        for bad_name, bad_patch in (
+            ("invented_bytes", {"allocated_bytes": 999999}),
+            ("invented_reasons", {"reasons": ["made-up-reason"]}),
+        ):
+            bad_raw = copy.deepcopy(live_obs["live_plan"])
+            bad_raw["results"][0].update(bad_patch)
+            bad_sub = self.verifier.validate_worktree_cleanup_plan(bad_raw)
+            bad_auth = self.verifier._reconcile_authoritative_worktree_cleanup(bad_sub, live_obs)
+            self.assertFalse(bad_auth["verified"], bad_name)
+            self.assertTrue(any("/workspace/coordinator" in b for b in bad_auth["blockers"]), bad_name)
+
 
 if __name__ == "__main__":
     unittest.main()

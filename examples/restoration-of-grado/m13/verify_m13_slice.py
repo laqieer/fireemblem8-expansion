@@ -1429,6 +1429,7 @@ def _reconcile_authoritative_worktree_cleanup(
             sub_by_path = {r["path"]: r for r in submitted_plan["results"]}
             for wpath in registered_sorted:
                 srow = sub_by_path.get(wpath)
+                lrow = live_by_path.get(wpath)
                 if srow is None:
                     missing_from_report.append(wpath)
                     blockers.append(f"registered worktree {wpath} is missing from submitted worktree_cleanup report")
@@ -1438,6 +1439,17 @@ def _reconcile_authoritative_worktree_cleanup(
                     blockers.append(f"worktree {wpath} marked 'removed' in submitted report is still registered in Git")
                 elif srow["decision"] != "retained":
                     blockers.append(f"registered worktree {wpath} has non-retained submitted decision {srow['decision']!r}")
+                elif lrow is not None and lrow["decision"] == "retained":
+                    if srow.get("allocated_bytes") != lrow.get("allocated_bytes"):
+                        blockers.append(
+                            f"submitted 'retained' worktree {wpath} allocated_bytes={srow.get('allocated_bytes')!r} "
+                            f"mismatches live planner allocated_bytes={lrow.get('allocated_bytes')!r}"
+                        )
+                    if list(srow.get("reasons", ())) != list(lrow.get("reasons", ())):
+                        blockers.append(
+                            f"submitted 'retained' worktree {wpath} reasons={list(srow.get('reasons', ()))} "
+                            f"mismatch live planner reasons={list(lrow.get('reasons', ()))}"
+                        )
 
             for wpath, srow in sorted(sub_by_path.items()):
                 if wpath in reg_set:
