@@ -1046,6 +1046,14 @@ def load_identity(
         if ezflash_omega not in (None, "")
         else cfg.get("EXPANSION_EZFLASH_OMEGA", "0"),
     )
+    cfg_disable_autosave = validate_feature_flag(
+        "EXPANSION_DISABLE_AUTOSAVE",
+        cfg.get("EXPANSION_DISABLE_AUTOSAVE", "0"),
+    )
+    cfg_flashcart_safe_header = validate_feature_flag(
+        "EXPANSION_FLASHCART_SAFE_HEADER",
+        cfg.get("EXPANSION_FLASHCART_SAFE_HEADER", "0"),
+    )
     if disable_autosave not in (None, ""):
         resolved_disable_autosave = validate_feature_flag(
             "EXPANSION_DISABLE_AUTOSAVE", disable_autosave
@@ -1058,10 +1066,7 @@ def load_identity(
     elif resolved_ezflash_omega:
         resolved_disable_autosave = 1
     else:
-        resolved_disable_autosave = validate_feature_flag(
-            "EXPANSION_DISABLE_AUTOSAVE",
-            cfg.get("EXPANSION_DISABLE_AUTOSAVE", "0"),
-        )
+        resolved_disable_autosave = cfg_disable_autosave
 
     if flashcart_safe_header not in (None, ""):
         resolved_flashcart_safe_header = validate_feature_flag(
@@ -1075,10 +1080,7 @@ def load_identity(
     elif resolved_ezflash_omega:
         resolved_flashcart_safe_header = 1
     else:
-        resolved_flashcart_safe_header = validate_feature_flag(
-            "EXPANSION_FLASHCART_SAFE_HEADER",
-            cfg.get("EXPANSION_FLASHCART_SAFE_HEADER", "0"),
-        )
+        resolved_flashcart_safe_header = cfg_flashcart_safe_header
 
     explicit_rom_title = rom_title not in (None, "")
     explicit_rom_game_code = rom_game_code not in (None, "")

@@ -43,15 +43,21 @@ PLAYTEST_DIR = REPO_ROOT / "tools" / "gba-playtest"
 SCENARIOS_DIR = PLAYTEST_DIR / "scenarios"
 MODERNIZE_DIR = REPO_ROOT / "scripts" / "modernize"
 
-for extra_path in (PLAYTEST_DIR, PLAYTEST_DIR / "tests", MODERNIZE_DIR):
+for extra_path in (
+    PLAYTEST_DIR,
+    PLAYTEST_DIR / "tests",
+    MODERNIZE_DIR,
+    MODERNIZE_DIR / "tests",
+):
     if str(extra_path) not in sys.path:
         sys.path.insert(0, str(extra_path))
 
 import expansion_config as ec  # noqa: E402
 import gba_playtest  # noqa: E402
-import sram_fixture as sf  # noqa: E402
+import save_format_tool as sft  # noqa: E402
 import verify_rom_header as vrh  # noqa: E402
 from probe_bindings import ElfSymbolResolver  # noqa: E402
+from test_save_format_tool import make_header, make_image  # noqa: E402
 
 
 class FlashcartCheckError(RuntimeError):
@@ -343,9 +349,49 @@ def _assert_common_gameplay(
         raise FlashcartCheckError(f"{label} post-resume cursor move failed: {moved}")
 
 
+def _write_seed_sram(path: Path, meta_info: dict[str, Any]) -> None:
+    epoch = int(meta_info["save_compat_epoch"])
+    default_locale_id = int(meta_info.get("default_locale_id", 0))
+    prefs = sft.build_default_user_prefs(
+        default_locale_id=default_locale_id,
+        explicit_selection=True,
+    )
+    reserved = bytearray(sft.EXPANSION_SAVE_META_RESERVED_SIZE)
+    packed_prefs = prefs.pack()
+    reserved[
+        sft.EXPANSION_USER_PREFS_META_OFFSET : sft.EXPANSION_USER_PREFS_META_OFFSET
+        + len(packed_prefs)
+    ] = packed_prefs
+
+    fingerprint = str(meta_info["config_fingerprint"]).encode("ascii")[:16].ljust(17, b"\x00")
+    commit_short = str(meta_info["build_commit"])[:8].encode("ascii").ljust(9, b"\x00")
+    meta = sft.ExpansionSaveMeta(
+        magic=sft.META_MAGIC,
+        format_version=sft.SAVE_FORMAT_VERSION_CURRENT,
+        compat_epoch=epoch,
+        abi_id=sft.SAVE_ABI_ID_AAPCS,
+        framework_version_packed=int(meta_info["version_packed"]),
+        config_fingerprint=fingerprint,
+        build_commit_short=commit_short,
+        checksum=0,
+        reserved=bytes(reserved),
+    )
+    meta.checksum = meta.computed_checksum()
+    image = bytes(make_image(make_header(valid=True), bytearray(meta.pack())))
+    actual_state = sft.classify_image(image, epoch)
+    if actual_state != sft.SAVE_COMPAT_CURRENT:
+        raise FlashcartCheckError(
+            f"seed SRAM classified as {actual_state!r} for epoch={epoch}, "
+            f"expected {sft.SAVE_COMPAT_CURRENT!r}"
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(image)
+
+
 def _verify_runtime(
     enabled_rom: Path,
     enabled_elf: Path,
+    enabled_meta: dict[str, Any],
     disabled_rom: Path,
     disabled_elf: Path,
     config: str,
@@ -359,7 +405,7 @@ def _verify_runtime(
     gba_playtest.build_backend(backend)
 
     sram_seed = out_dir / f"flashcart-seed-{config}.sav"
-    sf.write_fixture(sram_seed, sf.STATE_CURRENT)
+    _write_seed_sram(sram_seed, enabled_meta)
 
     scenario_data = _build_scenario_data(config)
 
@@ -490,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         runtime_summary = _verify_runtime(
             args.enabled_rom,
             args.enabled_elf,
+            enabled_meta,
             args.disabled_rom,
             args.disabled_elf,
             args.config,

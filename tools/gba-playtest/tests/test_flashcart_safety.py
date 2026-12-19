@@ -490,6 +490,46 @@ class FlashcartConfigurationTests(unittest.TestCase):
             self.assertEqual(dis_meta["rom_title"], "GRADO RESTOR")
             self.assertEqual(dis_meta["rom_game_code"], "BE8E")
 
+            # Seed SRAM built from metadata honors resolved epoch (e.g. Grado 256) and locale.
+            import save_format_tool as sft
+            from scripts.localization import schema as locale_schema
+
+            seed_path = work / "seed.sav"
+            rfc._write_seed_sram(seed_path, en_meta)
+            seed_bytes = seed_path.read_bytes()
+            self.assertEqual(sft.classify_image(seed_bytes, en_meta["save_compat_epoch"]), sft.SAVE_COMPAT_CURRENT)
+            prefs_start = sft.META_OFFSET + sft.META_CHECKSUM_DOMAIN + 2 + sft.EXPANSION_USER_PREFS_META_OFFSET
+            prefs_raw = seed_bytes[prefs_start : prefs_start + sft.EXPANSION_USER_PREFS_SIZE]
+            prefs_state, _ = sft.classify_user_prefs_bytes(
+                prefs_raw, locale_schema.LOCALE_COUNT, en_meta["enabled_locale_mask"]
+            )
+            self.assertEqual(prefs_state, sft.EXPANSION_USER_PREFS_VALID)
+
+    def test_invalid_configured_subgates_rejected_even_when_omega_enabled(self) -> None:
+        base_text = (ROOT / "config.mk").read_text(encoding="utf-8")
+        for key in ("EXPANSION_DISABLE_AUTOSAVE", "EXPANSION_FLASHCART_SAFE_HEADER"):
+            for bad in ("2", "bad"):
+                with self.subTest(key=key, bad=bad):
+                    with tempfile.TemporaryDirectory(dir=_build_scratch()) as tmp:
+                        cfg_mk = Path(tmp) / "config.mk"
+                        cfg_text, count = re.subn(
+                            rf"^{key}\s*\?=\s*0\s*$",
+                            f"{key} ?= {bad}",
+                            base_text,
+                            flags=re.MULTILINE,
+                        )
+                        self.assertEqual(count, 1)
+                        cfg_mk.write_text(cfg_text, encoding="utf-8")
+                        with self.assertRaises(ec.ConfigError):
+                            ec.load_identity(
+                                cfg_mk,
+                                "release",
+                                "aapcs",
+                                "16M",
+                                repo_root=ROOT,
+                                ezflash_omega=1,
+                            )
+
 
 class FlashcartAutosaveBehaviorTests(unittest.TestCase):
     def test_pid_stats_record_lose_data_skips_sram_writes_when_autosave_disabled(self) -> None:
