@@ -1942,6 +1942,7 @@ class _RenderedGitHubHTMLParser(HTMLParser):
                 if self._pending_ol_prefix is not None:
                     self._cur_line.append(self._pending_ol_prefix)
                     self._pending_ol_prefix = None
+                self._cur_mention_line.append("\x00")
                 self._cur_code_buf = []
                 self._code_had_line_prefix = bool("".join(self._cur_line).strip())
             return

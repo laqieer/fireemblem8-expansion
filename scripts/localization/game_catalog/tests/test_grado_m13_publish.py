@@ -11505,6 +11505,14 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(norm["retained_count"], 1)
         self.assertIsNone(norm["results"][0]["allocated_bytes"])
 
+        # Finding 4984977065: inline <code> cannot join surrounding fragments into a synthetic @laqieer mention.
+        split_mention_parsed, _ = self.verifier._parse_handoff_comment_body(
+            "@la`NOT-A-MENTION`qieer",
+            body_html="<p>@la<code>NOT-A-MENTION</code>qieer</p>",
+            mention="@laqieer",
+        )
+        self.assertFalse(split_mention_parsed["_mention_present"])
+
 
 if __name__ == "__main__":
     unittest.main()
