@@ -78,14 +78,39 @@ def _verify_headers_and_metadata(
         if not path.is_file():
             raise FlashcartCheckError(f"missing {label}: {path}")
 
+    project = str(enabled_meta.get("project", "default"))
+    project_profile = str(enabled_meta.get("project_profile", "default"))
+    disabled_project = str(disabled_meta.get("project", "default"))
+    disabled_profile = str(disabled_meta.get("project_profile", "default"))
+    if disabled_project != project or disabled_profile != project_profile:
+        raise FlashcartCheckError(
+            "enabled and disabled builds must share project selection: "
+            f"{project}/{project_profile} vs {disabled_project}/{disabled_profile}"
+        )
+
+    selection = ec.load_project_selection(REPO_ROOT, project, project_profile)
+    project_settings = selection["settings"]
+    expected_enabled_title = project_settings.get(
+        "EXPANSION_ROM_TITLE", ec.FLASHCART_SAFE_DEFAULT_ROM_TITLE
+    )
+    expected_enabled_code = project_settings.get(
+        "EXPANSION_ROM_GAME_CODE", ec.FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE
+    )
+    expected_disabled_title = project_settings.get(
+        "EXPANSION_ROM_TITLE", ec.DEFAULT_VANILLA_ROM_TITLE
+    )
+    expected_disabled_code = project_settings.get(
+        "EXPANSION_ROM_GAME_CODE", ec.DEFAULT_VANILLA_ROM_GAME_CODE
+    )
+
     expected_enabled = {
         "config_preset": config,
         "abi": "aapcs",
         "disable_autosave": 1,
         "flashcart_safe_header": 1,
         "ezflash_omega": 1,
-        "rom_title": ec.FLASHCART_SAFE_DEFAULT_ROM_TITLE,
-        "rom_game_code": ec.FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE,
+        "rom_title": expected_enabled_title,
+        "rom_game_code": expected_enabled_code,
     }
     for key, expected in expected_enabled.items():
         if enabled_meta.get(key) != expected:
@@ -99,8 +124,8 @@ def _verify_headers_and_metadata(
         "disable_autosave": 0,
         "flashcart_safe_header": 0,
         "ezflash_omega": 0,
-        "rom_title": ec.DEFAULT_VANILLA_ROM_TITLE,
-        "rom_game_code": ec.DEFAULT_VANILLA_ROM_GAME_CODE,
+        "rom_title": expected_disabled_title,
+        "rom_game_code": expected_disabled_code,
     }
     for key, expected in expected_disabled.items():
         if disabled_meta.get(key) != expected:
@@ -135,8 +160,8 @@ def _verify_headers_and_metadata(
     vrh.verify_rom_header(
         enabled_rom,
         expected_size=int(enabled_meta["rom_size_bytes"]),
-        expected_title=ec.FLASHCART_SAFE_DEFAULT_ROM_TITLE,
-        expected_game_code=ec.FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE,
+        expected_title=expected_enabled_title,
+        expected_game_code=expected_enabled_code,
         expected_maker_code=str(enabled_meta["rom_maker_code"]),
         expected_revision=int(enabled_meta["rom_revision"]),
         expected_metadata=enabled_meta,
@@ -144,8 +169,8 @@ def _verify_headers_and_metadata(
     vrh.verify_rom_header(
         disabled_rom,
         expected_size=int(disabled_meta["rom_size_bytes"]),
-        expected_title=ec.DEFAULT_VANILLA_ROM_TITLE,
-        expected_game_code=ec.DEFAULT_VANILLA_ROM_GAME_CODE,
+        expected_title=expected_disabled_title,
+        expected_game_code=expected_disabled_code,
         expected_maker_code=str(disabled_meta["rom_maker_code"]),
         expected_revision=int(disabled_meta["rom_revision"]),
         expected_metadata=disabled_meta,

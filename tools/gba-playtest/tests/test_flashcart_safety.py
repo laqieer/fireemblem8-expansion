@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "modernize"))
@@ -353,6 +354,141 @@ class FlashcartConfigurationTests(unittest.TestCase):
             with self.subTest(bad_defs=bad_defs):
                 res = _preprocess("expansion_config.h", *bad_defs)
                 self.assertNotEqual(res.returncode, 0)
+
+        derived = _preprocess(
+            "expansion_config.h",
+            "FE8_EXPANSION_EZFLASH_OMEGA=1",
+            body=(
+                "#if !FE8_EXPANSION_DISABLE_AUTOSAVE || !FE8_EXPANSION_FLASHCART_SAFE_HEADER\n"
+                "#error expected FE8_EXPANSION_EZFLASH_OMEGA=1 to imply both sub-gates\n"
+                "#endif\n"
+            ),
+        )
+        self.assertEqual(derived.returncode, 0, derived.stderr)
+
+    def test_config_mk_opt_in_reaches_modern_and_rejects_archival(self) -> None:
+        with tempfile.TemporaryDirectory(dir=_build_scratch()) as tmp:
+            # Verify Makefile reads config.mk before fallback defaults & archival guards.
+            cfg_mk = Path(tmp) / "config.mk"
+            cfg_text, count = re.subn(
+                r"^EXPANSION_EZFLASH_OMEGA\s*\?=\s*0\s*$",
+                "EXPANSION_EZFLASH_OMEGA ?= 1",
+                (ROOT / "config.mk").read_text(encoding="utf-8"),
+                flags=re.MULTILINE,
+            )
+            self.assertEqual(count, 1)
+            cfg_mk.write_text(cfg_text, encoding="utf-8")
+            probe_mk = Path(tmp) / "probe.mk"
+            probe_mk.write_text(
+                (ROOT / "Makefile")
+                .read_text(encoding="utf-8")
+                .replace("-include config.mk", f"-include {cfg_mk}")
+                .replace("include project_selection.mk", f"include {ROOT / 'project_selection.mk'}"),
+                encoding="utf-8",
+            )
+            legacy = _run(["make", "-f", str(probe_mk), "-n", "legacy", "MAKE=:"])
+            self.assertNotEqual(legacy.returncode, 0)
+            self.assertIn("unsupported by the archival lane", legacy.stdout + legacy.stderr)
+
+            # Also verify an edited config.mk in a standalone worktree reaches modern.mk.
+            tree = Path(tmp) / "tree"
+            tree.mkdir()
+            for entry in ROOT.iterdir():
+                if entry.name in ("build", "config.mk", "config.autotools.mk", "GNUmakefile"):
+                    continue
+                (tree / entry.name).symlink_to(entry)
+            (tree / "config.mk").write_text(cfg_text, encoding="utf-8")
+            modern = _run(
+                ["make", "--no-print-directory", "-n", "expansion-modern-cohort"],
+                cwd=tree,
+            )
+            self.assertEqual(modern.returncode, 0, modern.stdout + modern.stderr)
+            self.assertIn("-DFE8_EXPANSION_EZFLASH_OMEGA=1", modern.stdout)
+            self.assertIn("-DFE8_EXPANSION_DISABLE_AUTOSAVE=1", modern.stdout)
+            self.assertIn("-DFE8_EXPANSION_FLASHCART_SAFE_HEADER=1", modern.stdout)
+            self.assertIn("FE8EXPANSION", modern.stdout)
+            self.assertIn("BE8X", modern.stdout)
+
+    def test_project_header_verification_accepts_selected_project_title(self) -> None:
+        sys.path.insert(0, str(ROOT / "tools" / "gba-playtest"))
+        import finalize_rom_header as frh
+        import run_flashcart_checks as rfc
+
+        with tempfile.TemporaryDirectory(dir=_build_scratch()) as tmp:
+            work = Path(tmp)
+            en_id = ec.load_identity(
+                ROOT / "config.mk",
+                "release",
+                "aapcs",
+                "32M",
+                repo_root=ROOT,
+                project="restoration-of-grado",
+                project_profile="primary",
+                ezflash_omega=1,
+            )
+            dis_id = ec.load_identity(
+                ROOT / "config.mk",
+                "release",
+                "aapcs",
+                "32M",
+                repo_root=ROOT,
+                project="restoration-of-grado",
+                project_profile="primary",
+                ezflash_omega=0,
+            )
+            for label, identity in (("enabled", en_id), ("disabled", dis_id)):
+                meta_path = work / f"{label}.json"
+                rom_path = work / f"{label}.gba"
+                meta_dict = identity.to_dict()
+                meta_path.write_text(json.dumps(meta_dict), encoding="utf-8")
+                rom = bytearray(b"\x00" * identity.rom_size_bytes)
+                rom[0xB2] = 0x96
+                # Embed a matching ExpansionMetadata record at 0x200.
+                import verify_rom_header as vrh
+
+                packed_meta = vrh.EXPANSION_METADATA_STRUCT.pack(
+                    vrh.EXPANSION_METADATA_MAGIC,
+                    identity.version_major,
+                    identity.version_minor,
+                    identity.version_patch,
+                    0,
+                    identity.version_packed,
+                    identity.version_string.encode("ascii"),
+                    identity.build_commit.encode("ascii"),
+                    identity.config_fingerprint.encode("ascii"),
+                    identity.config_preset.encode("ascii"),
+                    identity.abi.encode("ascii"),
+                    identity.rom_title.encode("ascii"),
+                    identity.rom_game_code.encode("ascii"),
+                    identity.rom_maker_code.encode("ascii"),
+                    identity.rom_revision,
+                    identity.rom_size_bytes,
+                    identity.enabled_locale_mask,
+                    identity.default_locale_id,
+                    identity.pseudo_locale_enabled,
+                    b"\x00\x00",
+                )
+                rom[0x200 : 0x200 + len(packed_meta)] = packed_meta
+                rom_path.write_bytes(bytes(rom))
+                frh.finalize_rom_header(
+                    rom_path,
+                    title=identity.rom_title,
+                    game_code=identity.rom_game_code,
+                    maker_code=identity.rom_maker_code,
+                    revision=identity.rom_revision,
+                )
+
+            en_meta, dis_meta = rfc._verify_headers_and_metadata(
+                work / "enabled.gba",
+                work / "enabled.json",
+                work / "disabled.gba",
+                work / "disabled.json",
+                "release",
+            )
+            self.assertEqual(en_meta["rom_title"], "GRADO RESTOR")
+            self.assertEqual(en_meta["rom_game_code"], "BE8X")
+            self.assertEqual(dis_meta["rom_title"], "GRADO RESTOR")
+            self.assertEqual(dis_meta["rom_game_code"], "BE8E")
 
 
 class FlashcartAutosaveBehaviorTests(unittest.TestCase):

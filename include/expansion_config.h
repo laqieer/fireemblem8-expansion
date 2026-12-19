@@ -445,13 +445,34 @@
 /* --- Flashcart-safety switches (issue #558) ----------------------------- */
 
 /*
+ * Opt-in composite EZ-FLASH OMEGA build gate that enables both
+ * FE8_EXPANSION_DISABLE_AUTOSAVE and FE8_EXPANSION_FLASHCART_SAFE_HEADER.
+ */
+#ifndef FE8_EXPANSION_EZFLASH_OMEGA
+#define FE8_EXPANSION_EZFLASH_OMEGA 0
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_EZFLASH_OMEGA != 0) && (FE8_EXPANSION_EZFLASH_OMEGA != 1)
+#error "FE8_EXPANSION_EZFLASH_OMEGA must be 0 or 1"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
+/*
  * Opt-in suppression of high-frequency automatic in-game suspend/SRAM
  * writes (`WriteAutoSuspendSave` and mid-chapter `PidStatsRecordLoseData`
  * SRAM updates). Explicit manual Map Menu `Suspend` (`WriteSuspendPlayerIdle`)
  * and `WriteGameSave` paths stay enabled.
  */
 #ifndef FE8_EXPANSION_DISABLE_AUTOSAVE
-#define FE8_EXPANSION_DISABLE_AUTOSAVE 0
+#define FE8_EXPANSION_DISABLE_AUTOSAVE FE8_EXPANSION_EZFLASH_OMEGA
 #endif
 
 /*
@@ -461,15 +482,7 @@
  * apply vanilla-address patches onto rebuilt ROMs.
  */
 #ifndef FE8_EXPANSION_FLASHCART_SAFE_HEADER
-#define FE8_EXPANSION_FLASHCART_SAFE_HEADER 0
-#endif
-
-/*
- * Opt-in composite EZ-FLASH OMEGA build gate that enables both
- * FE8_EXPANSION_DISABLE_AUTOSAVE and FE8_EXPANSION_FLASHCART_SAFE_HEADER.
- */
-#ifndef FE8_EXPANSION_EZFLASH_OMEGA
-#define FE8_EXPANSION_EZFLASH_OMEGA 0
+#define FE8_EXPANSION_FLASHCART_SAFE_HEADER FE8_EXPANSION_EZFLASH_OMEGA
 #endif
 
 #ifndef FE8_ARCHIVAL_BUILD
@@ -485,10 +498,6 @@
 #if (FE8_EXPANSION_FLASHCART_SAFE_HEADER != 0) \
     && (FE8_EXPANSION_FLASHCART_SAFE_HEADER != 1)
 #error "FE8_EXPANSION_FLASHCART_SAFE_HEADER must be 0 or 1"
-#endif
-
-#if (FE8_EXPANSION_EZFLASH_OMEGA != 0) && (FE8_EXPANSION_EZFLASH_OMEGA != 1)
-#error "FE8_EXPANSION_EZFLASH_OMEGA must be 0 or 1"
 #endif
 
 #if FE8_EXPANSION_EZFLASH_OMEGA && !FE8_EXPANSION_DISABLE_AUTOSAVE

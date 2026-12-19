@@ -4804,6 +4804,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
                     / "custom-spell-reference.json"
                 ),
             )
+            ezflash = self._identity(tmp, ezflash_omega="1")
 
         expected = {
             key.removeprefix("EXPANSION_").lower()
@@ -4812,6 +4813,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
         actual = (
             set(default.fingerprint_fields()["features"])
             | set(custom_spell.fingerprint_fields()["features"])
+            | set(ezflash.fingerprint_fields()["features"])
             | {"bgm_continuation_policy"}
         )
         self.assertEqual(actual, expected)
@@ -5576,6 +5578,25 @@ class FlashcartSafetyFlagTests(unittest.TestCase):
             self._identity(flashcart_safe_header=1, rom_game_code="FE8X")
         with self.assertRaises(ec.ConfigError):
             self._identity(flashcart_safe_header=1, rom_title="FIREEMBLEM2E")
+
+    def test_flashcart_defaults_preserve_pre_feature_fingerprint_schema(self):
+        implicit_default = self._identity()
+        explicit_default = self._identity(
+            disable_autosave=0,
+            flashcart_safe_header=0,
+            ezflash_omega=0,
+        )
+        self.assertEqual(
+            implicit_default.fingerprint_fields(),
+            explicit_default.fingerprint_fields(),
+        )
+        self.assertEqual(
+            implicit_default.config_fingerprint,
+            explicit_default.config_fingerprint,
+        )
+        for key in ("disable_autosave", "flashcart_safe_header", "ezflash_omega"):
+            self.assertNotIn(key, implicit_default.fingerprint_fields()["features"])
+            self.assertEqual(implicit_default.to_dict()[key], 0)
 
 
 if __name__ == "__main__":

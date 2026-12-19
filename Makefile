@@ -52,9 +52,11 @@ AUTOTOOLS_BUILD_DIR ?= .
 
 .DEFAULT_GOAL := all
 include project_selection.mk
+-include config.mk
 
-# Keep the archival guard default-disabled before modern.mk has included the
-# committed config.mk. Command-line and configured values still override this.
+# Keep the archival guard default-disabled when config.mk is absent (e.g.
+# minimal synthetic fixtures). Command-line, config.autotools.mk, and
+# config.mk values take precedence over these fallbacks.
 EXPANSION_HQ_MIXER ?= 0
 EXPANSION_DISABLE_AUTOSAVE ?= 0
 EXPANSION_FLASHCART_SAFE_HEADER ?= 0

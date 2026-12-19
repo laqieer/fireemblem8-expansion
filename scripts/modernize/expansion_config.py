@@ -830,15 +830,15 @@ class ExpansionIdentity:
     item_id_cap: int = ITEM_ID_DEFAULT_CAP
     config_fingerprint: str = field(default="")
     autoplay_planner: int = 0
-    disable_autosave: int = 0
-    flashcart_safe_header: int = 0
-    ezflash_omega: int = 0
     def __post_init__(self) -> None:
-        """Selection is invocation context, not part of the positional constructor."""
+        """Selection and flashcart flags stay outside the positional constructor."""
         self.project: str = "default"
         self.project_profile: str = "default"
         self.rom_title_masked: bool = False
         self.rom_game_code_masked: bool = False
+        self.disable_autosave: int = 0
+        self.flashcart_safe_header: int = 0
+        self.ezflash_omega: int = 0
 
     @property
     def version_string(self) -> str:
@@ -880,10 +880,13 @@ class ExpansionIdentity:
             "hq_mixer": self.hq_mixer,
             "autoplay_strategies": self.autoplay_strategies,
             "autoplay_planner": self.autoplay_planner,
-            "disable_autosave": self.disable_autosave,
-            "flashcart_safe_header": self.flashcart_safe_header,
-            "ezflash_omega": self.ezflash_omega,
         }
+        if self.disable_autosave:
+            features["disable_autosave"] = self.disable_autosave
+        if self.flashcart_safe_header:
+            features["flashcart_safe_header"] = self.flashcart_safe_header
+        if self.ezflash_omega:
+            features["ezflash_omega"] = self.ezflash_omega
         fields = {
             "version": [self.version_major, self.version_minor, self.version_patch],
             "abi": self.abi,
@@ -918,6 +921,9 @@ class ExpansionIdentity:
         if self.project != "default":
             data["project"] = self.project
             data["project_profile"] = self.project_profile
+        data["disable_autosave"] = self.disable_autosave
+        data["flashcart_safe_header"] = self.flashcart_safe_header
+        data["ezflash_omega"] = self.ezflash_omega
         data["enabled_locales"] = list(self.enabled_locales)
         data["version_string"] = self.version_string
         data["version_packed"] = self.version_packed
@@ -986,11 +992,11 @@ def load_identity(
     bgm_continuation_policy=None,
     item_id_cap=None,
     autoplay_planner=None,
+    project="default",
+    project_profile=None,
     disable_autosave=None,
     flashcart_safe_header=None,
     ezflash_omega=None,
-    project="default",
-    project_profile=None,
 ) -> ExpansionIdentity:
     """Parse, validate, and resolve a complete ExpansionIdentity.
 
@@ -1287,9 +1293,6 @@ def load_identity(
         hq_mixer=resolved_hq_mixer,
         autoplay_strategies=resolved_autoplay_strategies,
         autoplay_planner=resolved_autoplay_planner,
-        disable_autosave=resolved_disable_autosave,
-        flashcart_safe_header=resolved_flashcart_safe_header,
-        ezflash_omega=resolved_ezflash_omega,
         bgm_continuation_policy=resolved_bgm_continuation_policy,
         item_id_cap=resolved_item_id_cap,
     )
@@ -1297,6 +1300,9 @@ def load_identity(
     identity.project_profile = selection["profile"]
     identity.rom_title_masked = rom_title_masked
     identity.rom_game_code_masked = rom_game_code_masked
+    identity.disable_autosave = resolved_disable_autosave
+    identity.flashcart_safe_header = resolved_flashcart_safe_header
+    identity.ezflash_omega = resolved_ezflash_omega
     validate_project_requirements(identity, project_settings)
     identity.config_fingerprint = compute_fingerprint(identity.fingerprint_fields())
     return identity
