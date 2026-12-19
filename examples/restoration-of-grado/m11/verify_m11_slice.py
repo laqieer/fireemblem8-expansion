@@ -2495,6 +2495,7 @@ def check_m11_emulator_perf_and_save(
     primary_rom: Path | None = None,
     primary_elf: Path | None = None,
     expected_build_commit: str | None = None,
+    include_backup_profiles: bool = True,
 ) -> dict[str, Any]:
     """Live ARM7TDMI libmGBA TEST-PERF across 6 dense chapters (CH-00, CH-04, CH-13,
     CH-16, CH-17, CH-FINAL) measuring BOTH cursor-only idle baselines AND active heavy
@@ -2502,8 +2503,8 @@ def check_m11_emulator_perf_and_save(
     CH-16 Turn 4 Strong Aftershock Quake + twin fissure tile changes + rockfall damage)
     with real completed main-loop iterations (gBmSt.prevVCount) and full 4-byte IWRAM
     stack canary + SP sampling, exact candidate build_commit + bytewise ELF-to-ROM
-    binding, live ARM7TDMI TEST-SKIP-SAFE, live SRAM TEST-SAVE-COMPAT, and multi-profile
-    default-locale runtime parity."""
+    binding, live ARM7TDMI TEST-SKIP-SAFE, live SRAM TEST-SAVE-COMPAT, and optional
+    multi-profile default-locale runtime parity."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
@@ -2523,7 +2524,7 @@ def check_m11_emulator_perf_and_save(
     build_dir.mkdir(parents=True, exist_ok=True)
 
     # Enforce exact candidate build_commit AND bytewise ELF-to-ROM binding on primary ROM/ELF!
-    _, p_meta = _verify_profile_rom_identity(
+    p_rom_bytes, p_meta = _verify_profile_rom_identity(
         repo_root,
         "primary",
         p_rom,
@@ -2532,6 +2533,7 @@ def check_m11_emulator_perf_and_save(
         build_dir,
         expected_build_commit=expected_build_commit,
     )
+    p_rom_sha256 = hashlib.sha256(p_rom_bytes).hexdigest()
 
     m0b = _load_py("grado_m0b_m11_perf", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
     m10 = _load_py("grado_m10_m11_perf", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
@@ -3208,68 +3210,74 @@ def check_m11_emulator_perf_and_save(
         # ------------------------------------------------------------------
         # 5D. Live Multi-Profile Default-Locale CH-00 Boot Parity (en-backup, ja-backup, zh-Hans-backup)
         # ------------------------------------------------------------------
-        for prof in ("en-backup", "ja-backup", "zh-Hans-backup"):
-            spec = PROFILE_ARTIFACT_SPECS[prof]
-            rom_b = (repo_root / spec["rom"]).resolve()
-            elf_b = (repo_root / spec["elf"]).resolve()
-            if not (rom_b.is_file() and elf_b.is_file()):
-                raise M11VerificationError(f"backup profile {prof} not built: {rom_b}")
-            _, b_meta = _verify_profile_rom_identity(
-                repo_root,
-                prof,
-                rom_b,
-                elf_b,
-                objcopy,
-                build_dir,
-                expected_build_commit=expected_build_commit,
-            )
-            res_b = probe_bindings.ElfSymbolResolver(elf_b)
-            b_syms = m0b._read_elf_symbols(elf_b, nm, repo_root=repo_root)
-            bgclk_hex = f"0x{b_syms['gGameClock'][0]:08X}"
-            bgclk_key = bgclk_hex.lower()
-            loc_id = spec["default_locale_id"]
-            s_prof = td / f"ch00_{prof}.sav"
-            s_prof.write_bytes(m10._build_grado_m10_sram(repo_root, None, locale_id=loc_id))
-            prof_probes = [
-                {"address": "gPlaySt+0x0E", "size": 1},
-                {"address": "gPlaySt+0x10", "size": 2},
-                {"address": "sCurrentLocale", "size": 1},
-                {"address": "sMsgString", "size": 4},
-                {"address": bgclk_hex, "size": 4},
-            ]
-            has_multi_msg = "sActiveMsgLocale" in b_syms
-            if has_multi_msg:
-                prof_probes.append({"address": "sActiveMsgLocale", "size": 1})
-            cps_p = _run_playtest(rom_b, res_b, td, f"ch00-{prof}", m10._emu_new_game_ch00_frames(), [
-                {"name": "ch00_t1", "frame": 2600, "framebuffer": False, "probes": prof_probes},
-            ], s_prof)
-            t1 = cps_p["ch00_t1"]
-            if (
-                t1["gplayst+0x0e"] != 0
-                or t1["gplayst+0x10"] != 1
-                or t1["scurrentlocale"] != loc_id
-                or t1["smsgstring"] == 0
-                or (has_multi_msg and t1["sactivemsglocale"] != loc_id)
-                or (not has_multi_msg and prof != "en-backup")
-                or t1[bgclk_key] < 1000
-            ):
-                raise M11VerificationError(f"backup profile {prof} live CH-00 boot failed: {t1}")
-            locale_parity_live[prof] = {
-                "default_locale": spec["default_locale"],
-                "locale_id": loc_id,
-                "build_commit": b_meta["build_commit"],
-                "elf_rom_binding_verified": True,
-                "chapter_index": t1["gplayst+0x0e"],
-                "turn": t1["gplayst+0x10"],
-                "multi_locale_catalog_compiled": has_multi_msg,
-                "active_msg_locale": t1["sactivemsglocale"] if has_multi_msg else 0,
-                "game_clock": t1[bgclk_key],
-            }
+        if include_backup_profiles:
+            for prof in ("en-backup", "ja-backup", "zh-Hans-backup"):
+                spec = PROFILE_ARTIFACT_SPECS[prof]
+                rom_b = (repo_root / spec["rom"]).resolve()
+                elf_b = (repo_root / spec["elf"]).resolve()
+                if not (rom_b.is_file() and elf_b.is_file()):
+                    raise M11VerificationError(f"backup profile {prof} not built: {rom_b}")
+                _, b_meta = _verify_profile_rom_identity(
+                    repo_root,
+                    prof,
+                    rom_b,
+                    elf_b,
+                    objcopy,
+                    build_dir,
+                    expected_build_commit=expected_build_commit,
+                )
+                res_b = probe_bindings.ElfSymbolResolver(elf_b)
+                b_syms = m0b._read_elf_symbols(elf_b, nm, repo_root=repo_root)
+                bgclk_hex = f"0x{b_syms['gGameClock'][0]:08X}"
+                bgclk_key = bgclk_hex.lower()
+                loc_id = spec["default_locale_id"]
+                s_prof = td / f"ch00_{prof}.sav"
+                s_prof.write_bytes(m10._build_grado_m10_sram(repo_root, None, locale_id=loc_id))
+                prof_probes = [
+                    {"address": "gPlaySt+0x0E", "size": 1},
+                    {"address": "gPlaySt+0x10", "size": 2},
+                    {"address": "sCurrentLocale", "size": 1},
+                    {"address": "sMsgString", "size": 4},
+                    {"address": bgclk_hex, "size": 4},
+                ]
+                has_multi_msg = "sActiveMsgLocale" in b_syms
+                if has_multi_msg:
+                    prof_probes.append({"address": "sActiveMsgLocale", "size": 1})
+                cps_p = _run_playtest(rom_b, res_b, td, f"ch00-{prof}", m10._emu_new_game_ch00_frames(), [
+                    {"name": "ch00_t1", "frame": 2600, "framebuffer": False, "probes": prof_probes},
+                ], s_prof)
+                t1 = cps_p["ch00_t1"]
+                if (
+                    t1["gplayst+0x0e"] != 0
+                    or t1["gplayst+0x10"] != 1
+                    or t1["scurrentlocale"] != loc_id
+                    or t1["smsgstring"] == 0
+                    or (has_multi_msg and t1["sactivemsglocale"] != loc_id)
+                    or (not has_multi_msg and prof != "en-backup")
+                    or t1[bgclk_key] < 1000
+                ):
+                    raise M11VerificationError(f"backup profile {prof} live CH-00 boot failed: {t1}")
+                locale_parity_live[prof] = {
+                    "default_locale": spec["default_locale"],
+                    "locale_id": loc_id,
+                    "build_commit": b_meta["build_commit"],
+                    "elf_rom_binding_verified": True,
+                    "chapter_index": t1["gplayst+0x0e"],
+                    "turn": t1["gplayst+0x10"],
+                    "multi_locale_catalog_compiled": has_multi_msg,
+                    "active_msg_locale": t1["sactivemsglocale"] if has_multi_msg else 0,
+                    "game_clock": t1[bgclk_key],
+                }
+
+    contracts = ["TEST-PERF", "TEST-SKIP-SAFE", "TEST-SAVE-COMPAT"]
+    if include_backup_profiles:
+        contracts.append("TEST-I18N-BUILD-PARITY")
 
     return {
         "status": "ok",
-        "contracts": ["TEST-PERF", "TEST-SKIP-SAFE", "TEST-SAVE-COMPAT", "TEST-I18N-BUILD-PARITY"],
+        "contracts": contracts,
         "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
+        "primary_rom_sha256": p_rom_sha256,
         "build_commit": p_meta["build_commit"],
         "elf_rom_binding_verified": True,
         "stack_measurement_method": "full-4byte-iwram-canary-0xA55AA55A-plus-per-frame-sp-sampling",

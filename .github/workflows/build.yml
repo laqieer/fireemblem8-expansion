@@ -1604,6 +1604,13 @@ jobs:
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
       run: make expansion-modern-map-menu-presentation-check -j1
 
+    - name: Build and verify Grado M12 RC packaging and regression (issue #340)
+      if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
+      run: |
+        make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j4
+        make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference MODERN_CONFIG=release MODERN_ABI=aapcs -j4
+        GRADO_M12_REQUIRE_ARTIFACTS=1 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v
+
     - name: Create and verify patch artifact
       if: ${{ success() && github.event_name == 'push' && github.repository == 'laqieer/fireemblem8-expansion' && github.ref == 'refs/heads/master' && needs.event-identity.result == 'success' && needs.event-identity.outputs.fallback_kind == 'push' && needs.event-identity.outputs.fallback_sha == github.event.after && needs.event-identity.outputs.fallback_sha == github.sha }}
       env:

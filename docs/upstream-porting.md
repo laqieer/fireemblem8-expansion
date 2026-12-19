@@ -398,33 +398,44 @@ it does in the workflow shell.
 23. `make expansion-modern-map-menu-presentation-check -j1`
     (builds the all-locales/all-features profile once, then verifies the
     localized Danger map-menu/help framebuffer and semantic overlay lifecycle)
-24. `make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test`
-25. `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`
-26. `python3 -m unittest scripts.texttools.tests.test_textprocess_publication -v`
+24. `make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j4`
+    (issue #340 M12 primary 32 MiB trilingual release/AAPCS ROM and ELF build)
+25. `make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference MODERN_CONFIG=release MODERN_ABI=aapcs -j4`
+    (issue #340 M12 16 MiB reference isolation-control ROM and ELF build)
+26. `GRADO_M12_REQUIRE_ARTIFACTS=1 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v`
+    (issue #340 M12 reproducibility, PT_LOAD binding, RC packaging audit, and
+    live patched-ROM libmGBA regression with fail-closed artifact enforcement)
+27. `make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test`
+28. `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`
+29. `python3 -m unittest scripts.texttools.tests.test_textprocess_publication -v`
     (atomic shared text publication with real buffered producers, complete-file
     compiler readers, forced same-input overlap and failure cleanup)
-27. `python3 -m unittest discover -s scripts/modernize/tests -p 'test_expansion_config.py' -v`
-28. `python3 -m unittest discover -s scripts/linker_report/tests -p 'test_*.py' -v`
-29. `make -f scripts/validation_ownership/foundation.mk ownership-probe-test`
+30. `python3 -m unittest discover -s scripts/modernize/tests -p 'test_expansion_config.py' -v`
+31. `python3 -m unittest discover -s scripts/linker_report/tests -p 'test_*.py' -v`
+32. `make -f scripts/validation_ownership/foundation.mk ownership-probe-test`
     (the complete native probe suite, owned once by the independent ownership
     worker rather than duplicated in serial workflow discovery)
-30. `make game-localization-test`
-31. `python3 -m scripts.localization.game_locales check`
-32. `python3 -m scripts.localization.game_locales check-crosswalk`
-33. `python3 -m scripts.localization.game_locales check-raw-closure`
-34. `make expansion-modern-review-arm-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
-35. `make expansion-modern-review-arm-check MODERN_CONFIG=release MODERN_ABI=aapcs`
-36. `make legacy -j2`
-37. `make -C mgfembp compare`
+33. `make game-localization-test`
+34. `python3 -m scripts.localization.game_locales check`
+35. `python3 -m scripts.localization.game_locales check-crosswalk`
+36. `python3 -m scripts.localization.game_locales check-raw-closure`
+37. `make expansion-modern-review-arm-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+38. `make expansion-modern-review-arm-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+39. `make legacy -j2`
+40. `make -C mgfembp compare`
 
 Gates 18-19 aggregate the complete modern debug/release ROM, linker, budget,
 shift, save, starter-feature, and localization runtime matrices through
 `expansion-modern-linker-check`. Gates 21-22 reuse the item-expansion runtime
 probe at cap `0xCE`; the three issue #6 arguments make the same ROM also prove
 the typed starter-content record and both registered mechanics. No additional
-item-expansion ROM build or gate is added.
+item-expansion ROM build or gate is added. Gates 24-26 build the Restoration of
+Grado `primary` and `reference` release/AAPCS ROMs and execute the M12
+reproducibility, PT_LOAD binding, packaging, and live patched-ROM regression
+suite with `GRADO_M12_REQUIRE_ARTIFACTS=1` inside the artifact-producing
+`build` worker.
 
-Gates 34-35 retain the existing native ARM review contract on the required,
+Gates 37-38 retain the existing native ARM review contract on the required,
 already ARM-equipped archival worker. Gates 18-19 mark only that shared
 prerequisite already made; standalone public linker checks still require it.
 The mirror preserves both profiles and the same complete combined join.
@@ -434,7 +445,7 @@ APT recommendations disabled. Target C++ newlib is not used by these C/assembly
 contracts and must not consume their existing deadline through an implicit
 recommended download. No explicit prerequisite, check or deadline is removed.
 
-Gates 30-33 run on the independent `game-localization-tests` CI worker with the
+Gates 33-36 run on the independent `game-localization-tests` CI worker with the
 original host-only dependencies and fresh owned environment.
 They remain independent of the reporter's worker and do not require agbcc.
 Both groups keep their original commands and the existing 90/90/60-minute
