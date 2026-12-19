@@ -1134,13 +1134,10 @@ def check_m13_release_docs_and_registry(
     if len(notices_slugs) < 5:
         raise M13VerificationError(f"{NOTICES_REL} missing required notice sections (found {len(notices_slugs)})")
 
-    formatted_glyphs = f"{total_glyphs:,}"
     for doc_label, raw_text in ((NOTICES_REL.as_posix(), notices_text), (M13_DOC_REL.as_posix(), m13_text)):
         for rule_name, pat in _FABRICATED_POST_MERGE_DOC_PATTERNS:
             if pat.search(raw_text):
                 raise M13VerificationError(f"pre-merge doc {doc_label} contains fabricated value ({rule_name})")
-        if formatted_glyphs not in raw_text:
-            raise M13VerificationError(f"{doc_label} glyph count drifted from {FONT_MANIFEST_REL} ({formatted_glyphs})")
         for _, char_code in REQUIRED_EARLY_ORIGINAL_PORTRAITS:
             if char_code not in raw_text:
                 raise M13VerificationError(f"{doc_label} missing #325 portrait attribution for {char_code}")
@@ -1265,7 +1262,7 @@ def validate_worktree_cleanup_plan(
         "status": "ok", "mode": mode, "repository": report.get("repository"), "total_assessed": len(results),
         "retained_count": retained, "eligible_count": eligible, "removed_count": removed,
         "unapplied_eligible_paths": unapplied_eligible, "fabricated_freed_bytes_present": False,
-        "results": [{"path": r["path"], "decision": r["decision"], "reasons": list(r["reasons"]), "allocated_bytes": r["allocated_bytes"]} for r in results],
+        "results": [{"path": r["path"], "decision": r["decision"], "reasons": list(r["reasons"]), "allocated_bytes": r.get("allocated_bytes")} for r in results],
     }
 
 

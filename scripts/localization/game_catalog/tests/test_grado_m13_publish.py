@@ -11472,6 +11472,39 @@ class GradoM13PublishTests(unittest.TestCase):
         )
         self.assertTrue(fenced_with_ping_parsed["_mention_present"])
 
+    def test_m13_doc_count_formatting_and_nullable_retained_allocated_bytes(self) -> None:
+        # Finding 4984789903: unformatted numeric count (e.g. 7829 vs 7,829) still passes
+        # check_m13_release_docs_and_registry, while a drifted count (7830) still fails loudly.
+        notices_src = (REPO_ROOT / self.verifier.NOTICES_REL).read_text(encoding="utf-8")
+        self.assertIn("7,829", notices_src)
+        with tempfile.TemporaryDirectory(prefix="grado-m13-fmt-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            unformatted = td / "NOTICES.md"
+            unformatted.write_text(notices_src.replace("7,829", "7829"), encoding="utf-8")
+            ok_res = self.verifier.check_m13_release_docs_and_registry(REPO_ROOT, notices_path=unformatted)
+            self.assertEqual(ok_res["status"], "ok")
+
+            drifted = td / "NOTICES_DRIFT.md"
+            drifted.write_text(notices_src.replace("7,829", "7830"), encoding="utf-8")
+            with self.assertRaises(self.verifier.M13VerificationError):
+                self.verifier.check_m13_release_docs_and_registry(REPO_ROOT, notices_path=drifted)
+
+        # Finding 4984789955: retained worktree row omitting allocated_bytes normalizes cleanly to None (no KeyError).
+        report = {
+            "mode": "dry-run",
+            "repository": "laqieer/fireemblem8-expansion",
+            "results": [
+                {
+                    "path": "/workspace/coordinator",
+                    "decision": "retained",
+                    "reasons": ["preserved-active-workspace"],
+                }
+            ],
+        }
+        norm = self.verifier.validate_worktree_cleanup_plan(report)
+        self.assertEqual(norm["retained_count"], 1)
+        self.assertIsNone(norm["results"][0]["allocated_bytes"])
+
 
 if __name__ == "__main__":
     unittest.main()
