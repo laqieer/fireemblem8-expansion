@@ -1,9 +1,9 @@
-# Restoration of Grado — Third-Party Notices & Provenance (`#340`)
+# Restoration of Grado — Third-Party Notices & Provenance (`#340` / `#341`)
 
 This notice file accompanies **Restoration of Grado** (`FE8_PROJECT=restoration-of-grado`,
-`primary` single trilingual 32 MiB release-candidate package) and states the
-exact distribution, font, asset, toolchain, and qualification provenance
-boundaries for this package.
+`primary` single trilingual 32 MiB release package and retained backup/control
+profiles) and states the exact distribution, font, asset, toolchain, and
+qualification provenance boundaries for this package.
 
 ## 1. Patch-Only Distribution & No-Raw-ROM Boundary (`TEST-COPYRIGHT-PACKAGING`)
 
@@ -45,13 +45,16 @@ boundaries for this package.
 - English and European Latin text rendering uses the untouched framework
   `src/fontgrp-data.c` glyph path.
 - Full-corpus Japanese (`ja`) and Simplified Chinese (`zh-Hans`) System and
-  Talk glyph atlases (`graphics/fonts/grado/`, `7,828` aligned glyphs /
-  `540,144` bytes in `primary`) are assembled under the repository's strict
-  FEHRR-first priority policy (`#326` / `DEC-028`):
-  1. **Primary source — `laqieer/FEHRR` (`7,805 / 7,828` aligned slots,
+  Talk glyph atlases (`graphics/fonts/grado/`, verified in `graphics/fonts/grado/manifest.json`:
+  `7,829` aligned glyphs / `540,204` aligned bytes in `primary` across
+  `ja.system` `1,495`, `ja.talk` `1,892`, `zh-Hans.system` `1,856`, and
+  `zh-Hans.talk` `2,586`) are assembled under the repository's strict
+  FEHRR-first priority policy (`#326` / `DEC-028`, qualified in M0B `#328` and
+  M11 `#339`):
+  1. **Primary source — `laqieer/FEHRR` (`7,806 / 7,829` aligned slots,
      `99.71%`):** same-game FE8 glyphs plus FEHRR supplemental tiers.
   2. **Fallback supplement — `laqieer/FEBuilderGBA`
-     (`FEBuilderGBA.CLI --build-font-library`, `23 / 7,828` aligned slots,
+     (`FEBuilderGBA.CLI --build-font-library`, `23 / 7,829` aligned slots,
      `0.29%`):** `8` `ja.system`, `12` `ja.talk`, `1` `zh-Hans.system`, and
      `2` `zh-Hans.talk` glyphs rasterized strictly for scalars absent from
      FEHRR using pinned upstream **Noto CJK** fonts (distributed upstream
@@ -64,13 +67,18 @@ boundaries for this package.
 
 ## 4. Portraits, Map Layouts & Trilingual Script Provenance (`#325`, `#534`)
 
-- **Original character portraits (`graphics/portraits/grado/`, 27 packages):**
-  Newly created **AI-assisted and pixel-polished** 16-color GBA RGB555
-  production artwork authorized under repository-owner decision
-  [issue #534](https://github.com/laqieer/fireemblem8-expansion/issues/534)
-  (explicitly not historical original artwork). The four returning FE8
-  characters (`Amelia`, `Duessel`, `Natasha`, `Knoll`) use
-  `existing-components` aliases referencing shipped FE8 portrait symbols.
+- **Original character portraits (`graphics/portraits/grado/`, `31` total
+  packages in `examples/restoration-of-grado/assets/manifest.json`):**
+  - `27` newly created **AI-assisted and pixel-polished** 16-color GBA RGB555
+    production artworks authorized under repository-owner decision
+    [issue #534](https://github.com/laqieer/fireemblem8-expansion/issues/534)
+    (explicitly **not** historical original artwork), including the four `#325`
+    early CH00/CH02 portrait packages **`CHAR-ODO`** (`0x6E`/`110`, `GradoOdo`),
+    **`CHAR-PERRIN`** (`0x70`/`112`, `GradoPerrin`), **`CHAR-RODERICH`**
+    (`0x71`/`113`, `GradoRoderich`), and **`CHAR-INGRID`** (`0x6C`/`108`,
+    `GradoIngrid`), plus the remaining `23` original Grado cast portraits.
+  - `4` returning FE8 characters (`Amelia`, `Duessel`, `Natasha`, `Knoll`) use
+    `existing-components` aliases referencing shipped FE8 portrait symbols.
 - **Chapter map layouts (22 chapters):** Authored in
   `graphics/map/layout/grado/` (MAR/JSON) and
   `examples/restoration-of-grado/assets/maps/CH02.tmx` using native FE8
@@ -79,20 +87,23 @@ boundaries for this package.
   authored segments (`3,009` localized strings; `4,417` total `gMsgTable`
   entries in `primary`) authored for Restoration of Grado
   (`laqieer/Restoration_of_Grado-Design`) and verified via
-  **`#534`-authorized autonomous AI linguistic acceptance** (`TEST-I18N-LQA`,
-  `S1 = 0, S2 = 0`). This AI linguistic acceptance is **explicitly distinct
-  from human native-speaker review** — no human native-speaker LQA is claimed.
+  **`#534`-authorized independent autonomous AI linguistic acceptance**
+  (`TEST-I18N-LQA`, `S1 = 0, S2 = 0`). This AI linguistic acceptance is
+  **explicitly distinct from human native-speaker review** — no human
+  native-speaker LQA is claimed.
 
-## 5. Automated RC Verification vs. Open Beta Manual-Testing Boundary
+## 5. Automated Verification vs. Open Manual-Testing Boundary
 
-- Automated Milestone M12 qualification verifies byte-for-byte reproducible
-  source builds, ELF-to-ROM `PT_LOAD` binding, BPS patch creation/application
-  roundtrips, strict package allowlist and copyright/secret guards,
-  `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT` (schema v1, epoch `256`), and live
-  ARM7TDMI `libmGBA` gameplay/endgame/SRAM regressions on the roundtripped
-  patched ROM.
-- **Unresolved Beta manual criteria are preserved honestly and not bypassed:**
-  physical GBA hardware / flashcart boot & SRAM battery persistence and
-  subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment
-  remain open manual criteria tracked under `.github/manual-testing-handoff.json`
+- Automated Milestone M12 (`#340`) and M13 (`#341`) verification proves
+  byte-for-byte reproducible source builds, ELF-to-ROM `PT_LOAD` binding, BPS
+  patch creation/application roundtrips, strict 5-file package allowlist and
+  copyright/secret/artifact guards, `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT`
+  (schema v1, epoch `256`, `contingency_required: false`), live ARM7TDMI
+  `libmGBA` gameplay/endgame/SRAM regressions on the roundtripped patched ROM,
+  release-doc/registry consistency, and read-only completed-worktree planning.
+- **Unresolved manual criteria are preserved honestly and not bypassed
+  (`bypassed: false`, `recorded_by_owner: false`):** physical GBA hardware /
+  flashcart boot & SRAM battery persistence and subjective human visual,
+  portrait, audio/BGM mixing, pacing, and UX judgment remain open manual
+  criteria tracked under `.github/manual-testing-handoff.json`
   (`waiting-for-manual-testing`) unless explicitly recorded by `@laqieer`.

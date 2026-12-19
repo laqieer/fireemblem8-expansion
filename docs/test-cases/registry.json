@@ -75,7 +75,8 @@
       "grado-m9-economy-difficulty",
       "grado-m10-playable-alpha",
       "grado-m11-beta-qa",
-      "grado-m12-rc-packaging"
+      "grado-m12-rc-packaging",
+      "grado-m13-publish"
     ],
     "deferred_issues": []
   },
@@ -287,6 +288,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M12-001"
+      ]
+    },
+    {
+      "id": "grado-m13-publish",
+      "title": "Restoration of Grado M13 release publication, read-only worktree-cleanup planning, and completion evidence",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/341"
+      ],
+      "reference": "examples/restoration-of-grado/m13/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M13-001"
       ]
     },
     {
@@ -6818,6 +6831,41 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m12_rc_packaging.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M13-001",
+      "title": "Verify Restoration of Grado M13 release publication, provenance/registry consistency, read-only worktree-cleanup planning, and completion evidence across TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE",
+      "feature_id": "grado-m13-publish",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/341",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/534"
+      ],
+      "document": "examples/restoration-of-grado/m13/README.md",
+      "anchor": "tester-facing-case-tc-grado-m13-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado across all 5 declared profiles: primary (32M trilingual en/ja/zh-Hans, default en, epoch 256, contingency_required=false), en-backup, ja-backup, zh-Hans-backup, and reference (16M isolation control)",
+        "Negative control FE8_PROJECT=default (16M English, epoch 2)"
+      ],
+      "purpose": "Verify Restoration of Grado release publication and completion-evidence readiness across TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE by validating M12/patch-release JSON manifest SHA-256 and bit-for-bit BPS roundtrip identities, running scripts/artifact_guard.py against HEAD, cross-checking parsed docs/test-cases/registry.json (complete M0A-M13 Grado sequence), docs/documentation-inventory.md, all 5 profiles via scripts/modernize/expansion_config.py, real font/portrait provenance manifests, and NOTICES.md/m13/README.md without fabricated master SHAs or CI run IDs, exercising scripts/workflow_pilot/worktree_cleanup.py strictly in read-only planning mode, and validating completion-evidence/retrospective payloads honestly (returning pending_master_merge pre-merge and never bypassing physical GBA hardware or human visual/audio/UX criteria).",
+      "prerequisites": "Clean checkout with Python 3 and Git (Linux /proc for live worktree_cleanup.py inspection); optional built primary ROM for live ROM packaging (automated tests execute real deterministic 16 MiB to 32 MiB BPS roundtrips via scripts/modernize/bps_patch.py without commercial ROM files).",
+      "actions": "Run python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all, python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v, python3 scripts/check_docs.py --check, python3 scripts/artifact_guard.py --revision HEAD, and python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v.",
+      "expected_result": "Release manifest and --package-dir verification delegates to M12 verify_m12_rc_package (requiring --base-rom, auditing all 5 allowlist members, NOTICES.md, README.md, SHA256SUMS.txt, binary-magic/secret scans, bit-for-bit BPS roundtrip, embedded ExpansionMetadata and build_commit==git_commit binding, and exact bytewise --expected-target-rom binding), tracks explicit package_qualification_mode/expected_target_bound/package_audit_eligible while keeping release_qualified=false in standalone check-manifest (reserving release_qualified=true strictly for completed check-all gates), and passes scripts/artifact_guard.py with 0 findings on HEAD; parsed registry.json and documentation-inventory.md cover the full M0A..M13 Grado sequence; all 5 profiles resolve to epoch 256; NOTICES.md and m13/README.md match real font (7,829 glyphs: 7,806 FEHRR + 23 FEBuilderGBA fallback), portrait (31 packages: 4 aliases + 27 generated including CHAR-ODO, CHAR-PERRIN, CHAR-RODERICH, CHAR-INGRID), and all 32 dependent issues (#312-#340, #369, #374, #375); read-only worktree_cleanup.py planning runs in dry-run mode, retains active/coordinator workspaces with explicit reasons, emits zero fabricated freed-byte totals, and binds any authoritative 'removed' claim strictly to a live worktree_cleanup --apply observation; completion-evidence verification reports pending_master_merge pre-merge, schema_valid_only offline, authoritative_evidence_only (publish_ready_for_closure=false, release_qualified=false, published_artifact_verified=false) for standalone check-completion --verify-authoritative without an audited production package and qualified target ROM, pending_worktree_cleanup on unapplied eligible/missing/unverified-removed worktrees, pending_manual_handoff until both physical_gba_hardware and human_visual_audio_ux satisfy the complete .github/manual-testing-handoff.json activation and owner completion contract (with observed evidence_url inside the completion comment and chronological timeline reconciliation across both issue comments and PR review comments for every PR target including /issues/ URL aliases rejecting any later owner rejection), pending_authoritative_delivery if origin/master, Build CI, remote-completion-check, or any of the 32 dependent issues is not green/closed, pending_qualified_target_binding or pending_production_package on unbound/non-production packages, pending_release_publication until a non-draft published Grado GitHub Release whose resolved_tag_commit (peeling annotated tags) and target_commitish equal master_commit matches the audited package's 5 assets and SHA-256 digests, and complete only via check-all when every gate passes.",
+      "negative_control": "--package-dir fails closed when --base-rom is missing, required files (.bps/NOTICES.md) are missing, extra restricted files (extra.gba) are present, or --expected-target-rom bytes differ; restricted .gba/.bps/.elf binaries in a temporary git tree fail scripts/artifact_guard.py loudly; corrupted BPS bytes, mismatched SHA-256, wrong save_compat_epoch (!= 256), or contingency_required==true fail verify_m13_release_manifest loudly; omitted/null worktree_cleanup fails loudly, dry-run reports with unapplied eligible worktrees or missing registered worktrees stay pending_worktree_cleanup, and unobserved caller 'removed' claims with invented allocated_bytes are rejected as unverified_historical_removal; offline caller JSON never grants publish_ready_for_closure=true (returns schema_valid_only), standalone check-completion --verify-authoritative never returns complete or publish_ready_for_closure=true (returns authoritative_evidence_only with release_qualified=false and published_artifact_verified=false), and mismatched origin/master SHA, non-green Build CI run, failed remote-completion-check, or any open foundational or milestone dependent issue (#317, #325, #340, #375) blocks completion; incomplete activation comments, identical positive/control artifact SHA-256 or path, owner completion comments omitting evidence_url, non-owner/404/mismatched comments, and later owner 'rejected' comments on the same timeline (including #discussion_r... PR review rejections following /pull/<num>#issuecomment-... or /issues/<num>#issuecomment-... acceptances and explicit activation URLs) all hold completion in pending_manual_handoff while bypassed==true fails loudly; synthetic base ROMs, fixtures, metadata-only checks, missing --package-dir, missing --expected-target-rom, and git_commit!=master_commit keep release_qualified=false and local staged packages with no observed published Grado GitHub Release, draft releases, wrong target_commitish, target_commitish==master_commit with mismatched resolved_tag_commit, or mismatched patch/manifest SHA-256 stay pending_release_publication; missing/placeholder retrospective sections, fabricated freed-byte claims, or active/dirty/ambiguous worktrees marked eligible/removed fail loudly.",
+      "interactions": "Stacked on M12 (#340) and isolated under examples/restoration-of-grado/, docs registries, and game_catalog tests; reuses existing scripts/modernize/bps_patch.py, scripts/modernize/patch_release.py, scripts/artifact_guard.py, scripts/check_docs.py, and scripts/workflow_pilot/worktree_cleanup.py without changing unselected framework builds or CI workflows.",
+      "save_compatibility": "Documents and verifies Grado schema v1 at gGradoCompiledSaveCompatEpoch==256 across all 5 declared profiles, explicitly stating no cross-save compatibility with vanilla FE8U or foreign epochs (default epoch 2) and fail-closed rejection without migration.",
+      "cleanup": "All temporary packaging directories, disposable git repositories, and synthetic BPS fixtures live strictly inside build-local temporary directories under build/ and are removed automatically, leaving zero tracked .gba/.bps/.elf/.sav/.png files and zero live worktree deletions.",
+      "limitations": "Pre-merge verification cannot observe future master commit SHAs, automatic exact-master Build CI run IDs, or make remote-completion-check results; those gates are executed by the delivery coordinator after merge. Physical GBA hardware/flashcart boot and SRAM battery persistence plus subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment remain explicitly open under .github/manual-testing-handoff.json (waiting-for-manual-testing, bypassed=false, recorded_by_owner=false) unless recorded by @laqieer. #534-authorized independent AI TEST-I18N-LQA remains explicitly distinct from human native-speaker review.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m13/verify_m13_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m13_publish.py"
         }
       ]
     }

@@ -659,6 +659,7 @@ def check_m12_reproducible_build(
             "status": "ok",
             "mode": mode,
             "profile": RC_PROFILE_NAME,
+            "git_commit": hdr_a["metadata"]["build_commit"],
             "rom_size_bytes": RC_ROM_SIZE_BYTES,
             "byte_identical": True,
             "rom_a_sha256": sha_a,
@@ -882,22 +883,57 @@ def _render_rc_readme(
         "4. `NOTICES.md` — third-party font/tool/asset notices and `#534` provenance\n"
         "5. `SHA256SUMS.txt` — SHA-256 checksums for all package files\n\n"
         "## Verify Checksums & Apply the Patch Locally\n\n"
-        f"Supply {base_desc} locally (never overwrite the base image):\n\n"
+        f"Supply {base_desc} locally (never overwrite the base image), verify `SHA256SUMS.txt` inside "
+        "the extracted package directory, write the patched ROM to a separate path, and confirm its "
+        f"SHA-256 matches `target_rom_sha256` (`{target_sha256}`) in `manifest.json`.\n\n"
+        "### Option A — Standalone `BPS1` Patcher (Download-Only Players, No Source Checkout Required)\n\n"
+        "This five-file release package contains no `scripts/` directory. Apply "
+        f"`{RC_PATCH_FILENAME}` to your verified clean 16 MiB base ROM using any standard `BPS1` "
+        "patcher (such as **Floating IPS / Flips** or **RomPatcher.js**), then confirm the output "
+        f"ROM SHA-256 matches `{target_sha256}`:\n\n"
         "```bash\n"
         "sha256sum -c SHA256SUMS.txt\n"
-        "python3 -m scripts.modernize.bps_patch apply \\\n"
+        "# Example with Flips CLI (or apply via the Flips GUI / RomPatcher.js):\n"
+        f"flips --apply {RC_PATCH_FILENAME} \\\n"
+        "  /path/to/legal-fe8u-rev0.gba \\\n"
+        "  /path/to/restoration-of-grado-primary.gba\n"
+        "sha256sum /path/to/restoration-of-grado-primary.gba\n"
+        "```\n\n"
+        "### Option B — Repository Stdlib-Only CLI (Requires a `fireemblem8-expansion` Source Checkout)\n\n"
+        "Prerequisite: a local `laqieer/fireemblem8-expansion` source checkout providing "
+        "`scripts/modernize/bps_patch.py` (running `python3 -m scripts.modernize.bps_patch` from a "
+        "download-only package directory fails with `ModuleNotFoundError: No module named 'scripts'`). "
+        "Either invoke the script directly by path from the extracted package directory, or run from "
+        "the repository root:\n\n"
+        "```bash\n"
+        "# From the extracted release-package directory (explicit path to repo script):\n"
+        "sha256sum -c SHA256SUMS.txt\n"
+        "python3 /path/to/fireemblem8-expansion/scripts/modernize/bps_patch.py apply \\\n"
         "  --source /path/to/legal-fe8u-rev0.gba \\\n"
         f"  --patch {RC_PATCH_FILENAME} \\\n"
         "  --output /path/to/restoration-of-grado-primary.gba\n"
+        "sha256sum /path/to/restoration-of-grado-primary.gba\n\n"
+        "# Or from the root of a fireemblem8-expansion source checkout:\n"
+        "cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch apply \\\n"
+        "  --source /path/to/legal-fe8u-rev0.gba \\\n"
+        f"  --patch /path/to/package/{RC_PATCH_FILENAME} \\\n"
+        "  --output /path/to/restoration-of-grado-primary.gba\n"
         "```\n\n"
         "## Byte-Identical Build From Source\n\n"
+        f"Check out the exact published revision (`{commit}` from `manifest.json`'s `git_commit`, or the\n"
+        "verified release tag resolving to that commit) before building. `scripts/modernize/expansion_config.py`'s\n"
+        "`resolve_build_commit` embeds the checkout's `HEAD` SHA into `ExpansionMetadata`, so building from a\n"
+        "newer commit on `master` (even a documentation-only commit) produces a different ROM SHA-256:\n\n"
         "```bash\n"
+        f"git checkout {commit}\n"
         "make -f make_tools.mk -j$(nproc)\n"
         "make expansion-modern-rom \\\n"
         "  FE8_PROJECT=restoration-of-grado \\\n"
         "  FE8_PROJECT_PROFILE=primary \\\n"
         "  MODERN_CONFIG=release \\\n"
         "  MODERN_ABI=aapcs -j$(nproc)\n"
+        f"# Confirm output SHA-256 matches target_rom_sha256 ({target_sha256}):\n"
+        "sha256sum build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba\n"
         "```\n\n"
         "## Save Compatibility & Manual-Testing Boundary\n\n"
         "- Start with blank or epoch-256 SRAM. Legacy vanilla FE8U saves and other epochs fail closed.\n"
@@ -1775,6 +1811,7 @@ def check_m12_patch_packaging_and_copyright(
                     "tested": True,
                     "status": "ok",
                     "base_contract": "FE8U_REV0",
+                    "git_commit": real_manifest["git_commit"],
                     "patch_size_bytes": real_manifest["patch_size_bytes"],
                     "patch_sha256": real_manifest["patch_sha256"],
                     "target_rom_sha256": real_manifest["target_rom_sha256"],

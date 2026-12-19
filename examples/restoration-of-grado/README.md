@@ -987,3 +987,14 @@ zero-regression cross-validation, while honestly preserving unresolved Beta
 manual hardware/visual/audio/UX criteria in `TC-GRADO-M12-001`), see
 [`m12/README.md`](m12/README.md).
 
+## Milestone M13 Release Publication & Completion Evidence (`#341`)
+
+For the player `.bps` patch-application and reproducible source-build release
+guide (all 5 supported profiles `primary`, `en-backup`, `ja-backup`,
+`zh-Hans-backup`, and `reference`, exact save-compatibility/address-space
+limitations, synchronized [`NOTICES.md`](NOTICES.md) provenance, full
+`M0A`–`M13` delivery milestone map, honest completion-gate checklist,
+read-only `scripts/workflow_pilot/worktree_cleanup.py` planning integration,
+completion-evidence & delivery-retrospective verification, and
+`TC-GRADO-M13-001`), see [`m13/README.md`](m13/README.md).
+

@@ -1285,7 +1285,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         build_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-m12-readme-", dir=build_dir) as tmp:
             pkg_dir = pathlib.Path(tmp) / "rc-pkg"
-            self.verifier.stage_m12_rc_package(
+            manifest = self.verifier.stage_m12_rc_package(
                 syn_base,
                 target_bytes,
                 pkg_dir,
@@ -1295,9 +1295,39 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 commit=head_commit,
             )
 
+            # Positive control (Finding 4959232195): packaged README.md MUST include BOTH Option A
+            # standalone BPS1 patcher instructions (download-only players, no source checkout) AND
+            # Option B explicit fireemblem8-expansion source-checkout prerequisite.
+            readme_text = (pkg_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("Option A", readme_text)
+            self.assertIn("no source checkout required", readme_text.lower())
+            self.assertIn("Floating IPS / Flips", readme_text)
+            self.assertIn("RomPatcher.js", readme_text)
+            self.assertIn(manifest["target_rom_sha256"], readme_text)
+            self.assertIn("Option B", readme_text)
+            self.assertIn("source checkout", readme_text.lower())
+            self.assertIn("ModuleNotFoundError", readme_text)
+            self.assertIn("scripts/modernize/bps_patch.py apply", readme_text)
+            self.assertIn("cd /path/to/fireemblem8-expansion && python3 -m scripts.modernize.bps_patch apply", readme_text)
+            self.verifier.verify_m12_rc_package(
+                syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+            )
+
+            stale_repo_only_readme = (
+                "# Restoration of Grado\n"
+                "```bash\n"
+                "sha256sum -c SHA256SUMS.txt\n"
+                "python3 -m scripts.modernize.bps_patch apply \\\n"
+                "  --source /path/to/legal-fe8u-rev0.gba \\\n"
+                f"  --patch {self.verifier.RC_PATCH_FILENAME} \\\n"
+                "  --output /path/to/restoration-of-grado-primary.gba\n"
+                "```\n"
+            ).encode("utf-8")
+
             for label, bad_bytes in (
                 ("empty", b""),
                 ("unrelated", b"# Unrelated Document\nNo patch or source-build instructions here.\n"),
+                ("missing_standalone_bps1_instructions", stale_repo_only_readme),
             ):
                 with self.subTest(readme=label):
                     (pkg_dir / "README.md").write_bytes(bad_bytes)
