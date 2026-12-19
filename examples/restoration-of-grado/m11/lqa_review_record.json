@@ -1,0 +1,110 @@
+{
+  "schema": "fe8.grado.m11.ai-lqa-review-record.v1",
+  "authorization_issue": "#534",
+  "milestone_issue": "#339",
+  "review_kind": "autonomous-ai-semantic-and-gameplay-fidelity-review",
+  "human_native_review_claimed": false,
+  "locales_reviewed": [
+    "en",
+    "ja",
+    "zh-Hans"
+  ],
+  "segments_reviewed": 1003,
+  "localized_strings_reviewed": 3009,
+  "reviewed_corpus_sha256": "bd1f2f6c8eedc464f5ae82b5babc72b3db565482bc59fa3e1c232278e5e0d3cb",
+  "review_scope": [
+    "Full 1,003 x 3 = 3,009 localized string semantic accuracy and gameplay-fidelity audit (gold rewards, turn deadlines, chapter objectives, choice consequences, character roles)",
+    "Full semantic segment-binding audit across all 1,003 segments (including all 278 conditional branch bindings, choice options, chapter/msg_id/macro/renderer/short_ui_surface/speaker bindings) verifying every branch condition aligns cleanly with its reviewed en/ja/zh-Hans prose",
+    "Canonical FE8U/FE8J/Grado proper-noun and terminology audit across all 22 chapters, 44 support chains, and 74 ending scenes",
+    "Prose naturalness, calque elimination, punctuation normalization, and speaker-voice coherence"
+  ],
+  "defects_fixed_in_review": [
+    {
+      "id": "M11-LQA-001",
+      "severity": "S2",
+      "locale": "zh-Hans",
+      "segments": 4,
+      "summary": "Cormag inconsistently rendered as 库格 in CH-07 (UI-DESC-CHAR-FALK, ORAN/FALK talks) instead of canonical 科玛古."
+    },
+    {
+      "id": "M11-LQA-002",
+      "severity": "S2",
+      "locale": "zh-Hans",
+      "segments": 2,
+      "summary": "Protagonist Amelia misspelled as 阿米莉亚 instead of canonical 阿米莉娅 in UI-DESC-NPC-ELWIN & UI-DESC-NPC-VILLAGE-REP."
+    },
+    {
+      "id": "M11-LQA-003",
+      "severity": "S2",
+      "locale": "zh-Hans",
+      "segments": 1,
+      "summary": "Prince Lyon rendered as 里昂 instead of canonical 利昂 in SCN-CH18X-OPEN-01-TALK."
+    },
+    {
+      "id": "M11-LQA-004",
+      "severity": "S2",
+      "locale": "zh-Hans",
+      "segments": 3,
+      "summary": "Baldric rendered as 巴尔德里克 in CH-13 battle quotes instead of canonical 巴德里克 (UI-NAME-CHAR-BALDRIC / CH-03 / SUP-017)."
+    },
+    {
+      "id": "M11-LQA-005",
+      "severity": "S2",
+      "locale": "ja",
+      "segments": 2,
+      "summary": "Reva rendered as レヴァ in CH-01 notice/talk instead of canonical レーヴァ (UI-NAME-CHAR-REVA / SUP-010)."
+    },
+    {
+      "id": "M11-LQA-006",
+      "severity": "S2",
+      "locale": "ja",
+      "segments": 6,
+      "summary": "Roderich rendered as ロデリヒ in CH-17/CH-18/CH-FINAL instead of canonical ローデリヒ (UI-NAME-CHAR-RODERICH / CH-02 / SUP-012)."
+    },
+    {
+      "id": "M11-LQA-007",
+      "severity": "S2",
+      "locale": "ja",
+      "segments": 3,
+      "summary": "Baldric rendered as バルドリック in CH-13 battle quotes instead of canonical 40px-bound name bar バルド (UI-NAME-CHAR-BALDRIC / CH-03 / SUP-017)."
+    },
+    {
+      "id": "M11-LQA-008",
+      "severity": "S2",
+      "locale": "ja",
+      "segments": 12,
+      "summary": "Chinese calque leakage in Japanese prose/UI: 駅站->宿場 (4 CH-06 segs), 災区->被災地 (4 CH-11 segs), 旧部->旧部下 (UI-TITLE-CH-07), 救護営/避難営->救護所/避難所 (3 CH-09 segs)."
+    },
+    {
+      "id": "M11-LQA-009",
+      "severity": "S2",
+      "locale": "ja/zh-Hans",
+      "segments": 2,
+      "summary": "Redundant gaiden stutter in UI-NOTICE-CH05X-UNLOCKED (外伝・第5章外伝 -> 第5章外伝; 解锁外传第5章外传 -> 已解锁第5章外传)."
+    },
+    {
+      "id": "M11-LQA-010",
+      "severity": "S2",
+      "locale": "en",
+      "segments": 26,
+      "summary": "Zero-width [....] pause lacked trailing word space across 28 support lines (rendering jammed e.g. 'No.If'), plus 3 trailing spaces before [NL]."
+    },
+    {
+      "id": "M11-LQA-011",
+      "severity": "S2",
+      "locale": "ja/zh-Hans",
+      "segments": 21,
+      "summary": "Punctuation & CH-00 terminology normalization: 10 single-char …->…… and fullwidth 第３章->第3章 in ja; 8 Japanese corner brackets 「」/『』->“” and CH-00 护旗首领->护旗队长 in zh-Hans."
+    },
+    {
+      "id": "M11-LQA-012",
+      "severity": "S2",
+      "locale": "en/ja/zh-Hans",
+      "segments": 2,
+      "summary": "Post-M4 delta independent AI LQA review: replaced JA directional mistranslation 突破口 with 魔物が迫る場所を教えてください。 in SCN-CH09-TALK-ARTUR, and fixed same-speaker 2-page talk bubble break [A][NL]->[A][NL2] in SCN-CH09-TALK-ELNA and SCN-CH09-TALK-ARTUR across en/ja/zh-Hans (plus verified CHOICE-CH06-RENAIS-DECLINE-LABEL zh-Hans 谢绝外援自立)."
+    }
+  ],
+  "open_s1_defects": 0,
+  "open_s2_defects": 0,
+  "acceptance_status": "ai-lqa-accepted"
+}

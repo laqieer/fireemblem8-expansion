@@ -1298,7 +1298,7 @@ static int HostDispatchEventList(const EventListScr * list, s8 tileX, s8 tileY, 
                         gBmMapUnit[y][x] = gActiveUnit->pCharacterData->number;
                         ClearActiveEventRegistry();
                         SetFlag(entFlag);
-                        RegisterEventActivation((u32)(uintptr_t)p[1], entFlag);
+                        RegisterEventActivation((uintptr_t)p[1], entFlag);
                         EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
                         CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
                         /* Mirrors src/eventinfo.c:EvCheck06_VILL (givenMoney = 3) ->

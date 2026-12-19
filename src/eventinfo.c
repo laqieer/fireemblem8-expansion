@@ -78,7 +78,11 @@ void StartEventFromInfo(struct EventInfo * info, u8 execType)
 
     SetFlag(info->flag);
 
+#ifdef FE8_ARCHIVAL_BUILD
     if ((int)info->script != EVENT_NOSCRIPT)
+#else
+    if ((intptr_t)info->script != EVENT_NOSCRIPT)
+#endif
     {
         RegisterEventActivation(info->script, info->flag);
         CallEvent((u16 *)info->script, execType);
@@ -93,19 +97,25 @@ void StartEventFromInfo(struct EventInfo * info, u8 execType)
 
 struct EventInfo * SearchAvailableEvent(struct EventInfo * info)
 {
+#ifdef FE8_ARCHIVAL_BUILD
     int * len;
+#endif
     struct EventListCmdInfo * cmdInfo;
 
     info->script = 0;
     info->flag = 0;
 
     cmdInfo = gEventListCmdInfoTable;
+#ifdef FE8_ARCHIVAL_BUILD
     len = &cmdInfo[0].length;
+#endif
 
     for (;;)
     {
         int cmdId = EVT_CMD_LO(info->listScript[0]);
+#ifdef FE8_ARCHIVAL_BUILD
         int r6 = cmdId;
+#endif
 
         if (!CheckFlag(EVT_CMD_HI(info->listScript[0])))
         {
@@ -115,7 +125,11 @@ struct EventInfo * SearchAvailableEvent(struct EventInfo * info)
             }
         }
 
+#ifdef FE8_ARCHIVAL_BUILD
         info->listScript += len[r6 << 1];
+#else
+        info->listScript += cmdInfo[cmdId].length;
+#endif
     }
 
 _end:
@@ -736,6 +750,7 @@ struct EvCheck01 {
 
 //! FE8U = 0x08083834
 int EvCheck01_AFEV(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck01* listScript = (void *)info->listScript;
 
     if ((listScript->unk8 == 0) || (listScript->unk8 == 100) || (CheckFlag(listScript->unk8) == 1)) {
@@ -743,6 +758,15 @@ int EvCheck01_AFEV(struct EventInfo* info) {
         info->flag = EVT_CMD_HI(listScript->unk0);
         return 1;
     }
+#else
+    u32 unk8 = (u32)info->listScript[2];
+
+    if ((unk8 == 0) || (unk8 == 100) || (CheckFlag(unk8) == 1)) {
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -757,11 +781,18 @@ struct EvCheck02 {
 
 //! FE8U = 0x08083864
 int EvCheck02_TURN(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck02* listScript = (void *)info->listScript;
 
     int turn = listScript->turn;
     int maxTurn = listScript->maxTurn;
     int faction = listScript->faction;
+#else
+    u32 w2 = (u32)info->listScript[2];
+    int turn = EVT_CMD_B1(w2);
+    int maxTurn = EVT_CMD_B2(w2);
+    int faction = EVT_CMD_HI(w2);
+#endif
 
     if (maxTurn == 0) {
         maxTurn = turn;
@@ -771,8 +802,13 @@ int EvCheck02_TURN(struct EventInfo* info) {
 
 
     if ((turn <= gPlaySt.chapterTurnNumber) && (gPlaySt.chapterTurnNumber <= maxTurn) && (gPlaySt.faction == faction)) {
+#ifdef FE8_ARCHIVAL_BUILD
         info->script = listScript->script;
         info->flag = EVT_CMD_HI(listScript->unk0);
+#else
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+#endif
 
         return 1;
     }
@@ -792,11 +828,21 @@ struct EvCheck03 {
 
 //! FE8U = 0x080838AC
 int EvCheck03_CHAR(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck03 * listScript = (void *)info->listScript;
 
     int pidA = listScript->pidA;
     int pidB = listScript->pidB;
     int unk = listScript->unkC;
+    int unkE = listScript->unkE;
+#else
+    u32 w2 = (u32)info->listScript[2];
+    u32 w3 = (u32)info->listScript[3];
+    int pidA = EVT_CMD_B1(w2);
+    int pidB = EVT_CMD_B2(w2);
+    int unk = EVT_CMD_LO(w3);
+    int unkE = EVT_CMD_HI(w3);
+#endif
 
     switch (unk) {
     case 1:
@@ -804,7 +850,7 @@ int EvCheck03_CHAR(struct EventInfo* info) {
     case 2:
         return false;
     case 3:
-        if ((CheckFlag(listScript->unkE) == 0))
+        if ((CheckFlag(unkE) == 0))
             return false;
 
         break;
@@ -812,8 +858,13 @@ int EvCheck03_CHAR(struct EventInfo* info) {
 
     if (((info->pidA == pidA) || (pidA == 0)) && info->pidB == pidB)
     {
+#ifdef FE8_ARCHIVAL_BUILD
         info->script = listScript->script;
         info->flag = EVT_CMD_HI(listScript->unk0);
+#else
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+#endif
         return true;
     }
     return false;
@@ -829,6 +880,7 @@ struct EvCheck04 {
 
 //! FE8U = 0x080838FC
 int EvCheck04_CHARASM(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck04 *listScript = (void *)info->listScript;
 
     int pidA = listScript->pidA;
@@ -839,6 +891,18 @@ int EvCheck04_CHARASM(struct EventInfo* info) {
         info->flag = listScript->unk0 >> 16; // EVT_CMD_HI causes regswap
         return 1;
     }
+#else
+    u32 w2 = (u32)info->listScript[2];
+    int pidA = EVT_CMD_B1(w2);
+    int pidB = EVT_CMD_B2(w2);
+    s8 (*func)(void *) = (s8 (*)(void *))info->listScript[3];
+
+    if ((func(info) != 0) && (info->pidA == pidA || (pidA == 0)) && (info->pidB == pidB)) {
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -853,18 +917,31 @@ struct EvCheck05 {
 
 //! FE8U = 0x08083938
 int EvCheck05_LOCA(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck05* listScript = (void *)info->listScript;
 
     int x = listScript->x;
     int y = listScript->y;
     int cmdId = listScript->cmdId;
+#else
+    u32 w2 = (u32)info->listScript[2];
+    int x = EVT_CMD_B1(w2);
+    int y = EVT_CMD_B2(w2);
+    int cmdId = EVT_CMD_HI(w2);
+#endif
 
     info->givenMoney = 0;
 
     if ((x == info->xPos) && (y == info->yPos)) {
+#ifdef FE8_ARCHIVAL_BUILD
         info->script = listScript->script;
         info->flag = EVT_CMD_HI(listScript->unk0);
         info->commandId = listScript->cmdId;
+#else
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        info->commandId = cmdId;
+#endif
 
         if (cmdId == TILE_COMMAND_CHEST) {
             info->givenItem = 0;
@@ -878,10 +955,16 @@ int EvCheck05_LOCA(struct EventInfo* info) {
 
 //! FE8U = 0x08083978
 int EvCheck06_VILL(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     EvCheck05_LOCA(info);
     info->givenMoney = 3;
 
     // return 1; // BUG?
+#else
+    int ret = EvCheck05_LOCA(info);
+    info->givenMoney = 3;
+    return ret;
+#endif
 }
 
 struct EvCheck07 {
@@ -895,6 +978,7 @@ struct EvCheck07 {
 
 //! FE8U = 0x0808398C
 int EvCheck07_CHES(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck07* listScript = (void *)info->listScript;
 
     u8 x = listScript->x;
@@ -909,6 +993,22 @@ int EvCheck07_CHES(struct EventInfo* info) {
 
         return 1;
     }
+#else
+    u32 w1 = (u32)info->listScript[1];
+    u32 w2 = (u32)info->listScript[2];
+    u8 x = EVT_CMD_B1(w2);
+    u8 y = EVT_CMD_B2(w2);
+
+    if ((x == info->xPos) && (y == info->yPos)) {
+        info->script = 1;
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        info->commandId = EVT_CMD_HI(w2);
+        info->givenItem = EVT_CMD_LO(w1);
+        info->givenMoney = EVT_CMD_HI(w1);
+
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -921,6 +1021,7 @@ struct EvCheck08 {
 
 //! FE8U = 0x080839C8
 int EvCheck08_DOOR(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck08* listScript = (void *)info->listScript;
 
     int x = EVT_CMD_B1(listScript->unk8);
@@ -940,12 +1041,29 @@ int EvCheck08_DOOR(struct EventInfo* info) {
 
         return 1;
     }
+#else
+    u32 unk8 = (u32)info->listScript[2];
+    int x = EVT_CMD_B1(unk8);
+    int y = EVT_CMD_B2(unk8);
+    int tileCommand = EVT_CMD_B3(unk8);
+    int givenMoney = EVT_CMD_B4(unk8);
+
+    if ((x == info->xPos) && (y == info->yPos)) {
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        info->commandId = tileCommand;
+        info->givenMoney = givenMoney;
+
+        return 1;
+    }
+#endif
 
     return 0;
 }
 
 //! FE8U = 0x08083A10
 int EvCheck09_(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck08* listScript = (void *)info->listScript;
 
     int x = EVT_CMD_B1(listScript->unk8);
@@ -965,6 +1083,22 @@ int EvCheck09_(struct EventInfo* info) {
 
         return 1;
     }
+#else
+    u32 unk8 = (u32)info->listScript[2];
+    int x = EVT_CMD_B1(unk8);
+    int y = EVT_CMD_B2(unk8);
+    int tileCommand = EVT_CMD_B3(unk8);
+    int givenMoney = EVT_CMD_B4(unk8);
+
+    if ((x == info->xPos) && (y == info->yPos)) {
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        info->commandId = tileCommand;
+        info->givenMoney = givenMoney;
+
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -979,6 +1113,7 @@ struct EvCheck0A {
 
 //! FE8U = 0x08083A58
 int EvCheck0A_SHOP(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     struct EvCheck0A* listScript = (void *)info->listScript;
 
     int x = listScript->x;
@@ -994,6 +1129,21 @@ int EvCheck0A_SHOP(struct EventInfo* info) {
             return 1;
         }
     }
+#else
+    u32 w2 = (u32)info->listScript[2];
+    int x = EVT_CMD_B1(w2);
+    int y = EVT_CMD_B2(w2);
+    int tileCommand = EVT_CMD_HI(w2);
+
+    if ((x == info->xPos) && (y == info->yPos)) {
+        if ((tileCommand != TILE_COMMAND_SECRET || (GetUnitItemSlot(gActiveUnit, ITEM_MEMBERCARD) != -1))) {
+            info->script = info->listScript[1];
+            info->flag = EVT_CMD_HI(info->listScript[0]);
+            info->commandId = tileCommand;
+            return 1;
+        }
+    }
+#endif
 
     return 0;
 }
@@ -1009,6 +1159,7 @@ int EvCheck0B_AREA(struct EventInfo* info) {
     s8 x = gActiveUnit->xPos;
     s8 y = gActiveUnit->yPos;
 
+#ifdef FE8_ARCHIVAL_BUILD
     s8 x1 = EVT_CMD_B1(((struct EvCheck0B *)info->listScript)->unk8);
     s8 y1 = EVT_CMD_B2(((struct EvCheck0B *)info->listScript)->unk8);
     s8 x2 = EVT_CMD_B3(((struct EvCheck0B *)info->listScript)->unk8);
@@ -1022,6 +1173,22 @@ int EvCheck0B_AREA(struct EventInfo* info) {
             return 1;
         }
     }
+#else
+    u32 unk8 = (u32)info->listScript[2];
+    s8 x1 = EVT_CMD_B1(unk8);
+    s8 y1 = EVT_CMD_B2(unk8);
+    s8 x2 = EVT_CMD_B3(unk8);
+    s8 y2 = EVT_CMD_B4(unk8);
+
+    if ((x1 <= x && x <= x2) || (x2 <= x && x <= x1)) {
+        if ((y1 <= y && y <= y2) || (y2 <= y && y <= y1)) {
+            info->script = info->listScript[1];
+            info->flag = EVT_CMD_HI(info->listScript[0]);
+
+            return 1;
+        }
+    }
+#endif
 
     return 0;
 }
@@ -1044,11 +1211,20 @@ struct EvCheck0E {
 
 //! FE8U = 0x08083B2C
 int EvCheck0E_(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     if (((struct EvCheck0E *)info->listScript)->func(info) != 0) {
         info->script = ((struct EvCheck0E *)info->listScript)->script;
         info->flag = EVT_CMD_HI(((struct EvCheck0E *)info->listScript)->unk0);
         return 1;
     }
+#else
+    s8 (*func)(struct EventInfo *) = (s8 (*)(struct EventInfo *))info->listScript[2];
+    if (func(info) != 0) {
+        info->script = info->listScript[1];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -1062,6 +1238,7 @@ struct EvCheck0F {
 
 //! FE8U = 0x08083B58
 int EvCheck0F_(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     int unk = EVT_CMD_LO(((struct EvCheck0F *)info->listScript)->unkC);
     int unk2 = EVT_CMD_HI(((struct EvCheck0F *)info->listScript)->unk0);
 
@@ -1070,12 +1247,23 @@ int EvCheck0F_(struct EventInfo* info) {
         info->flag = EVT_CMD_HI(((struct EvCheck0F *)info->listScript)->unk0);
         return 1;
     }
+#else
+    int unk = EVT_CMD_LO(info->listScript[3]);
+    int unk2 = EVT_CMD_HI(info->listScript[0]);
+
+    if ((CheckFlag(unk2) == 0) && (CheckFlag(unk) != 0)) {
+        info->script = info->listScript[2];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        return 1;
+    }
+#endif
 
     return 0;
 }
 
 //! FE8U = 0x08083B98
 int EvCheck10_(struct EventInfo* info) {
+#ifdef FE8_ARCHIVAL_BUILD
     int unk = EVT_CMD_LO(((struct EvCheck0F *)info->listScript)->unkC);
     int unk2 = EVT_CMD_HI(((struct EvCheck0F *)info->listScript)->unk0);
 
@@ -1084,6 +1272,16 @@ int EvCheck10_(struct EventInfo* info) {
         info->flag = EVT_CMD_HI(((struct EvCheck0F *)info->listScript)->unk0);
         return 1;
     }
+#else
+    int unk = EVT_CMD_LO(info->listScript[3]);
+    int unk2 = EVT_CMD_HI(info->listScript[0]);
+
+    if ((CheckFlag(unk2) == 0) && (CheckFlag(unk) != 0)) {
+        info->script = info->listScript[2];
+        info->flag = EVT_CMD_HI(info->listScript[0]);
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -1772,7 +1970,11 @@ void ClearActiveEventRegistry(void) {
 }
 
 //! FE8U = 0x080845B8
+#ifdef FE8_ARCHIVAL_BUILD
 void RegisterEventActivation(u32 script, u16 flag)
+#else
+void RegisterEventActivation(uintptr_t script, u16 flag)
+#endif
 {
     gActiveEventRegistry.scripts[gActiveEventRegistry.idx] = script;
     gActiveEventRegistry.flags[gActiveEventRegistry.idx] = flag;
@@ -1784,7 +1986,11 @@ u16 GetEventTriggerId(const void * script)
 {
     s16 i;
     for (i = 0; i < gActiveEventRegistry.idx; i++)
+#ifdef FE8_ARCHIVAL_BUILD
         if (gActiveEventRegistry.scripts[i] == (u32)script)
+#else
+        if (gActiveEventRegistry.scripts[i] == (uintptr_t)script)
+#endif
             return gActiveEventRegistry.flags[i];
 
     return 0;

@@ -45,7 +45,11 @@ enum char_identifier_event {
 
 struct EventInfo {
     /* 00 */ const EventListScr * listScript;
+#ifdef FE8_ARCHIVAL_BUILD
     /* 04 */ u32 script;
+#else
+    /* 04 */ uintptr_t script;
+#endif
     /* 08 */ u32 flag;
     /* 0C */ u32 commandId;
     /* 10 */ u32 givenMoney;
@@ -204,7 +208,11 @@ bool CheckBattleForecastTutorialEvent(void);
 void StartBattleForecastTutorialEvent(void);
 void StartPlayerPhaseStartTutorialEvent(void);
 void ClearActiveEventRegistry(void);
+#ifdef FE8_ARCHIVAL_BUILD
 void RegisterEventActivation(u32, u16);
+#else
+void RegisterEventActivation(uintptr_t, u16);
+#endif
 u16 GetEventTriggerId(const void * script);
 void SetFlag82(void);
 bool CheckFlag82(void);
@@ -217,7 +225,11 @@ bool IsCharacterForceDeployed_(u16 pid);
 int IsSethLArachelMyrrhInnes(u16 pid);
 
 struct ActiveEventRegistry {
+#ifdef FE8_ARCHIVAL_BUILD
     /* 00 */ u32 scripts[10];
+#else
+    /* 00 */ uintptr_t scripts[10];
+#endif
     /* 28 */ s16 flags[10];
     /* 3C */ s16 idx;
 };
