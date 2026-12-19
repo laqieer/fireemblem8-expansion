@@ -273,11 +273,6 @@ void PidStatsAddWinAmt(u8 pid)
 
 void PidStatsRecordLoseData(u8 pid)
 {
-    struct SaveBlockInfo buf;
-    int chunk_index;
-    struct SuspendSaveBlock *ssb;
-    struct GameSaveBlock *gsb;
-    
     if (IsSramWorking()) {
 
         struct UnitUsageStats *bwl = GetPidStats(pid);
@@ -305,20 +300,29 @@ void PidStatsRecordLoseData(u8 pid)
         bwl->lossAmt++;
     
         PidStatsAddFavval(pid, -0x80);
-    
-        chunk_index = GetLastSuspendSaveId() + SAVE_ID_SUSPEND;
 
-        ssb = GetSaveWriteAddr(chunk_index);
-        WriteAndVerifySramFast(bwl, &ssb->pidStats[pid - 1], 1);
-    
-        ReadSaveBlockInfo(&buf, chunk_index);
-        WriteSaveBlockInfo(&buf, chunk_index);
-    
-        gsb = GetSaveWriteAddr(gPlaySt.gameSaveSlot);
-        WriteAndVerifySramFast(bwl, &gsb->pidStats[pid - 1], 3);
-    
-        ReadSaveBlockInfo(&buf, gPlaySt.gameSaveSlot);
-        WriteSaveBlockInfo(&buf, gPlaySt.gameSaveSlot);
+#if !FE8_EXPANSION_DISABLE_AUTOSAVE
+        {
+            struct SaveBlockInfo buf;
+            int chunk_index;
+            struct SuspendSaveBlock *ssb;
+            struct GameSaveBlock *gsb;
+
+            chunk_index = GetLastSuspendSaveId() + SAVE_ID_SUSPEND;
+
+            ssb = GetSaveWriteAddr(chunk_index);
+            WriteAndVerifySramFast(bwl, &ssb->pidStats[pid - 1], 1);
+
+            ReadSaveBlockInfo(&buf, chunk_index);
+            WriteSaveBlockInfo(&buf, chunk_index);
+
+            gsb = GetSaveWriteAddr(gPlaySt.gameSaveSlot);
+            WriteAndVerifySramFast(bwl, &gsb->pidStats[pid - 1], 3);
+
+            ReadSaveBlockInfo(&buf, gPlaySt.gameSaveSlot);
+            WriteSaveBlockInfo(&buf, gPlaySt.gameSaveSlot);
+        }
+#endif
     }
 }
 

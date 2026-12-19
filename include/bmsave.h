@@ -627,6 +627,11 @@ void WriteGMMonsterRnState(void *sram_dest);
 void ReadGMMonsterRnState(const void *sram_src);
 void InvalidateSuspendSave(int);
 void WriteSuspendSave(int saveBlockId);
+#if FE8_EXPANSION_DISABLE_AUTOSAVE
+#define WriteAutoSuspendSave(slot) ((void)(gBmSt.just_resumed = false))
+#else
+#define WriteAutoSuspendSave(slot) WriteSuspendSave(slot)
+#endif
 void ReadSuspendSave(int slot);
 u8 IsValidSuspendSave(int);
 void ReadSuspendSavePlaySt(int index, struct PlaySt *buf);

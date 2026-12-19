@@ -2636,6 +2636,7 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
                 "expansion-modern-autoplay-planner-check",
                 "expansion-modern-aoe-check",
                 "expansion-modern-hq-mixer-check",
+                "expansion-modern-flashcart-check",
                 "expansion-modern-autoplay-strategy-runtime-check",
                 "expansion-modern-blue-phase-delegate-check",
                 "expansion-modern-debugtools-phase-control-check",
@@ -5531,6 +5532,50 @@ class StarterContentCompileTimeContractTests(unittest.TestCase):
         cflags = make_database_variable(fixture, "MODERN_CFLAGS")
         self.assertIn("-DFE8_EXPANSION_STARTER_CONTENT=1", cflags)
         self.assertIn("-DFE8_ITEM_ID_CAP=0xCE", cflags)
+
+
+class FlashcartSafetyFlagTests(unittest.TestCase):
+    """Issue #558 permanent default-off flashcart-safety build gates."""
+
+    def _identity(self, **kwargs):
+        params = dict(
+            config_mk_path=ROOT / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size="16M",
+            build_id_override="abcdef12",
+        )
+        params.update(kwargs)
+        return ec.load_identity(**params)
+
+    def test_defaults_and_composite_implication(self):
+        default = self._identity()
+        self.assertEqual(default.disable_autosave, 0)
+        self.assertEqual(default.flashcart_safe_header, 0)
+        self.assertEqual(default.ezflash_omega, 0)
+        self.assertEqual(default.rom_title, "FIREEMBLEM2E")
+        self.assertEqual(default.rom_game_code, "BE8E")
+
+        omega = self._identity(ezflash_omega=1)
+        self.assertEqual(omega.disable_autosave, 1)
+        self.assertEqual(omega.flashcart_safe_header, 1)
+        self.assertEqual(omega.ezflash_omega, 1)
+        self.assertEqual(omega.rom_title, "FE8EXPANSION")
+        self.assertEqual(omega.rom_game_code, "BE8X")
+        self.assertNotEqual(default.config_fingerprint, omega.config_fingerprint)
+        self.assertEqual(default.save_compat_epoch, omega.save_compat_epoch)
+
+    def test_contradictions_and_unsafe_headers_rejected(self):
+        with self.assertRaises(ec.ConfigError):
+            self._identity(ezflash_omega=1, disable_autosave=0)
+        with self.assertRaises(ec.ConfigError):
+            self._identity(ezflash_omega=1, flashcart_safe_header=0)
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_game_code="BE8E")
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_game_code="FE8X")
+        with self.assertRaises(ec.ConfigError):
+            self._identity(flashcart_safe_header=1, rom_title="FIREEMBLEM2E")
 
 
 if __name__ == "__main__":

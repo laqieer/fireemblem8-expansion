@@ -628,6 +628,9 @@ FE8_CFG_PSEUDO_LOCALE
 FE8_CFG_BGM_CONTINUATION_POLICY
 FE8_AUTOTOOLS_DEFAULT_GOAL
 FE8_CFG_MODERN_CONFIG
+FE8_CFG_EZFLASH_OMEGA
+FE8_CFG_FLASHCART_SAFE_HEADER
+FE8_CFG_DISABLE_AUTOSAVE
 FE8_CFG_AUTOPLAY_PLANNER
 FE8_CFG_AUTOPLAY_STRATEGIES
 FE8_CFG_HQ_MIXER
@@ -701,6 +704,9 @@ enable_casual_mode
 enable_hq_mixer
 enable_autoplay_strategies
 enable_autoplay_planner
+enable_disable_autosave
+enable_flashcart_safe_header
+enable_ezflash_omega
 with_bgm_continuation_policy
 enable_pseudo_locale
 with_enabled_locales
@@ -1359,6 +1365,14 @@ Optional Features:
   --enable-autoplay-planner
                           enable the local debug-only external autoplay
                           planner bridge
+  --enable-disable-autosave
+                          suppress high-frequency in-game autosaves while
+                          keeping manual Suspend/Save
+  --enable-flashcart-safe-header
+                          mask vanilla FE GBA header identity to avoid
+                          flashcart kernel patching
+  --enable-ezflash-omega  enable flashcart-safe header and disabled autosave
+                          for EZ-FLASH OMEGA
   --enable-pseudo-locale  enable qps-ploc (also include it in
                           --with-enabled-locales)
 
@@ -2130,6 +2144,54 @@ else $as_nop
 fi
 
 
+# Check whether --enable-disable-autosave was given.
+if test ${enable_disable_autosave+y}
+then :
+  enableval=$enable_disable_autosave; case $enableval in #(
+  yes) :
+    fe8_disable_autosave=1 ;; #(
+  no) :
+    fe8_disable_autosave=0 ;; #(
+  *) :
+    as_fn_error $? "--enable-disable-autosave accepts only yes or no" "$LINENO" 5 ;;
+esac
+else $as_nop
+  fe8_disable_autosave=
+fi
+
+
+# Check whether --enable-flashcart-safe-header was given.
+if test ${enable_flashcart_safe_header+y}
+then :
+  enableval=$enable_flashcart_safe_header; case $enableval in #(
+  yes) :
+    fe8_flashcart_safe_header=1 ;; #(
+  no) :
+    fe8_flashcart_safe_header=0 ;; #(
+  *) :
+    as_fn_error $? "--enable-flashcart-safe-header accepts only yes or no" "$LINENO" 5 ;;
+esac
+else $as_nop
+  fe8_flashcart_safe_header=
+fi
+
+
+# Check whether --enable-ezflash-omega was given.
+if test ${enable_ezflash_omega+y}
+then :
+  enableval=$enable_ezflash_omega; case $enableval in #(
+  yes) :
+    fe8_ezflash_omega=1 ;; #(
+  no) :
+    fe8_ezflash_omega=0 ;; #(
+  *) :
+    as_fn_error $? "--enable-ezflash-omega accepts only yes or no" "$LINENO" 5 ;;
+esac
+else $as_nop
+  fe8_ezflash_omega=
+fi
+
+
 
 # Check whether --with-bgm-continuation-policy was given.
 if test ${with_bgm_continuation_policy+y}
@@ -2332,6 +2394,26 @@ then :
 else $as_nop
   FE8_CFG_AUTOPLAY_PLANNER=
 fi
+if test -n "$fe8_disable_autosave"
+then :
+  FE8_CFG_DISABLE_AUTOSAVE="EXPANSION_DISABLE_AUTOSAVE := $fe8_disable_autosave
+FE8_AUTOTOOLS_DISABLE_AUTOSAVE_EXPLICIT := 1"
+else $as_nop
+  FE8_CFG_DISABLE_AUTOSAVE=
+fi
+if test -n "$fe8_flashcart_safe_header"
+then :
+  FE8_CFG_FLASHCART_SAFE_HEADER="EXPANSION_FLASHCART_SAFE_HEADER := $fe8_flashcart_safe_header
+FE8_AUTOTOOLS_FLASHCART_SAFE_HEADER_EXPLICIT := 1"
+else $as_nop
+  FE8_CFG_FLASHCART_SAFE_HEADER=
+fi
+if test -n "$fe8_ezflash_omega"
+then :
+  FE8_CFG_EZFLASH_OMEGA="EXPANSION_EZFLASH_OMEGA := $fe8_ezflash_omega"
+else $as_nop
+  FE8_CFG_EZFLASH_OMEGA=
+fi
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 if test -n "$fe8_bgm_continuation_policy"
@@ -2468,6 +2550,9 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --hq-mixer "$fe8_hq_mixer" \
     --autoplay-strategies "$fe8_autoplay_strategies" \
     --autoplay-planner "$fe8_autoplay_planner" \
+    --disable-autosave "$fe8_disable_autosave" \
+    --flashcart-safe-header "$fe8_flashcart_safe_header" \
+    --ezflash-omega "$fe8_ezflash_omega" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

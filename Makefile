@@ -56,12 +56,24 @@ include project_selection.mk
 # Keep the archival guard default-disabled before modern.mk has included the
 # committed config.mk. Command-line and configured values still override this.
 EXPANSION_HQ_MIXER ?= 0
+EXPANSION_DISABLE_AUTOSAVE ?= 0
+EXPANSION_FLASHCART_SAFE_HEADER ?= 0
+EXPANSION_EZFLASH_OMEGA ?= 0
 
 # The HQ mixer has a modern GCC/GAS/linker contract and its IWRAM layout is
 # intentionally unavailable to the archival decompilation lane.
 ifneq (,$(filter legacy fireemblem8.gba,$(MAKECMDGOALS)))
 ifneq ($(or $(strip $(EXPANSION_HQ_MIXER)),0),0)
 $(error EXPANSION_HQ_MIXER=$(EXPANSION_HQ_MIXER) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_HQ_MIXER=0)
+endif
+ifneq ($(or $(strip $(EXPANSION_DISABLE_AUTOSAVE)),0),0)
+$(error EXPANSION_DISABLE_AUTOSAVE=$(EXPANSION_DISABLE_AUTOSAVE) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_DISABLE_AUTOSAVE=0)
+endif
+ifneq ($(or $(strip $(EXPANSION_FLASHCART_SAFE_HEADER)),0),0)
+$(error EXPANSION_FLASHCART_SAFE_HEADER=$(EXPANSION_FLASHCART_SAFE_HEADER) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_FLASHCART_SAFE_HEADER=0)
+endif
+ifneq ($(or $(strip $(EXPANSION_EZFLASH_OMEGA)),0),0)
+$(error EXPANSION_EZFLASH_OMEGA=$(EXPANSION_EZFLASH_OMEGA) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_EZFLASH_OMEGA=0)
 endif
 endif
 

@@ -652,7 +652,7 @@ void ArenaContinueBattle(void) {
     gActionData.trapType = gBattleTarget.unit.curHP;
 
     gActionData.suspendPointType = SUSPEND_POINT_DURINGARENA;
-    WriteSuspendSave(3);
+    WriteAutoSuspendSave(3);
 
     BattleUnwind();
 

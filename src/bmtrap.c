@@ -210,7 +210,7 @@ bool HandlePostActionTraps(ProcPtr proc) {
     gActionData.suspendPointType = 1;
     gActionData.unitActionType = 1;
 
-    WriteSuspendSave(3);
+    WriteAutoSuspendSave(3);
 
     if (GetBattleAnimPreconfType() == PLAY_ANIMCONF_OFF) {
         RefreshUnitSprites();

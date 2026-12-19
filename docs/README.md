@@ -26,6 +26,7 @@ the authoritative technical documentation and are checked by CI.
 | Author and enable strict custom battle spell-effect packages | [`custom_spell_effects.md`](custom_spell_effects.md) |
 | Configure casual defeat restoration | [`starter_features.md`](starter_features.md#optional-casual-defeat-policy-issue-34) |
 | Enable the optional high-resolution MP2K PCM mixer | [`audio.md`](audio.md) |
+| Build flashcart-safe or EZ-FLASH OMEGA ROMs (disable autosave / mask vanilla header) | [`flashcart.md`](flashcart.md) |
 | Configure portrait/minimug rules | [`portrait_resolver.md`](portrait_resolver.md) |
 | Run a tester-facing feature procedure | [`test-cases/README.md`](test-cases/README.md) |
 | Audit a community asset format before proposing an adapter | [`community_asset_coverage.md`](community_asset_coverage.md) |
@@ -179,6 +180,8 @@ and
 | [`test-cases/patch-release.md`](test-cases/patch-release.md) | Current | Trusted BPS artifact validation/application and malformed-input procedures (issue #49) |
 | [`test-cases/autoplay.md`](test-cases/autoplay.md) | Current | Controller smoke, bounded semantic termination, one-phase Charge delegation, and accelerated-fidelity procedures (issues #85/#86/#87/#88) |
 | [`test-cases/codeql-alerts.md`](test-cases/codeql-alerts.md) | Current | Link Arena and confirmed CodeQL alert regression procedures (issue #84) |
+| [`flashcart.md`](flashcart.md) | Current | Flashcart-safety gates: autosave suppression, header masking, and EZ-FLASH OMEGA profile (issue #558) |
+| [`test-cases/flashcart.md`](test-cases/flashcart.md) | Current | Indexed flashcart-safety and EZ-FLASH OMEGA tester procedures (issue #558) |
 | [`game_localization_catalog.md`](game_localization_catalog.md) | Current | Full-game FE8U-indexed CJK catalog generation, runtime bounds, and synthetic link gate |
 | [`documentation-inventory.md`](documentation-inventory.md) | Current | Exact recognized-Markdown inventory |
 | [`external-link-registry.md`](external-link-registry.md) | Current | Offline URL ownership/status coverage |

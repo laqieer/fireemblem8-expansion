@@ -90,6 +90,31 @@ BUILD_ID_OVERRIDE_PATTERN = re.compile(r"^[0-9a-fA-F]{4,40}$")
 # First N hex characters of a SHA-256 digest used as the config fingerprint.
 FINGERPRINT_LEN = 16
 
+DEFAULT_VANILLA_ROM_TITLE = "FIREEMBLEM2E"
+DEFAULT_VANILLA_ROM_GAME_CODE = "BE8E"
+FLASHCART_SAFE_DEFAULT_ROM_TITLE = "FE8EXPANSION"
+FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE = "BE8X"
+# Game codes matched by ez-flash/omega-kernel Check_Fire_Emblem() (GBApatch.c).
+FLASHCART_VANILLA_FE_GAME_CODES = (
+    "AFEJ",
+    "AFEC",
+    "AE7J",
+    "AE7E",
+    "AE7X",
+    "AE7Y",
+    "BE8J",
+    "BE8E",
+    "BE8P",
+)
+FLASHCART_VANILLA_FE_ROM_TITLES = (
+    "FIREEMBLEM6",
+    "FIREEMBLEM7",
+    "FIREEMBLEME",
+    "FIREEMBLEM2J",
+    "FIREEMBLEM2E",
+    "FIREEMBLEM2P",
+)
+
 CUSTOM_SPELL_EFFECT_RUNTIME_ABI = 1
 CUSTOM_SPELL_EFFECT_EMPTY_DIGEST = hashlib.sha256(b"").hexdigest()
 
@@ -125,6 +150,9 @@ CONFIG_MK_FEATURE_KEYS = (
     "EXPANSION_HQ_MIXER",
     "EXPANSION_AUTOPLAY_STRATEGIES",
     "EXPANSION_AUTOPLAY_PLANNER",
+    "EXPANSION_DISABLE_AUTOSAVE",
+    "EXPANSION_FLASHCART_SAFE_HEADER",
+    "EXPANSION_EZFLASH_OMEGA",
     "EXPANSION_BGM_CONTINUATION_POLICY",
 )
 
@@ -802,10 +830,15 @@ class ExpansionIdentity:
     item_id_cap: int = ITEM_ID_DEFAULT_CAP
     config_fingerprint: str = field(default="")
     autoplay_planner: int = 0
+    disable_autosave: int = 0
+    flashcart_safe_header: int = 0
+    ezflash_omega: int = 0
     def __post_init__(self) -> None:
         """Selection is invocation context, not part of the positional constructor."""
         self.project: str = "default"
         self.project_profile: str = "default"
+        self.rom_title_masked: bool = False
+        self.rom_game_code_masked: bool = False
 
     @property
     def version_string(self) -> str:
@@ -847,6 +880,9 @@ class ExpansionIdentity:
             "hq_mixer": self.hq_mixer,
             "autoplay_strategies": self.autoplay_strategies,
             "autoplay_planner": self.autoplay_planner,
+            "disable_autosave": self.disable_autosave,
+            "flashcart_safe_header": self.flashcart_safe_header,
+            "ezflash_omega": self.ezflash_omega,
         }
         fields = {
             "version": [self.version_major, self.version_minor, self.version_patch],
@@ -950,6 +986,9 @@ def load_identity(
     bgm_continuation_policy=None,
     item_id_cap=None,
     autoplay_planner=None,
+    disable_autosave=None,
+    flashcart_safe_header=None,
+    ezflash_omega=None,
     project="default",
     project_profile=None,
 ) -> ExpansionIdentity:
@@ -995,10 +1034,102 @@ def load_identity(
         version_minor if version_minor not in (None, "") else cfg["EXPANSION_VERSION_MINOR"],
         version_patch if version_patch not in (None, "") else cfg["EXPANSION_VERSION_PATCH"],
     )
-    rom_title = validate_title(rom_title if rom_title not in (None, "") else cfg["EXPANSION_ROM_TITLE"])
-    rom_game_code = validate_game_code(
-        rom_game_code if rom_game_code not in (None, "") else cfg["EXPANSION_ROM_GAME_CODE"]
+    resolved_ezflash_omega = validate_feature_flag(
+        "EXPANSION_EZFLASH_OMEGA",
+        ezflash_omega
+        if ezflash_omega not in (None, "")
+        else cfg.get("EXPANSION_EZFLASH_OMEGA", "0"),
     )
+    if disable_autosave not in (None, ""):
+        resolved_disable_autosave = validate_feature_flag(
+            "EXPANSION_DISABLE_AUTOSAVE", disable_autosave
+        )
+        if resolved_ezflash_omega and not resolved_disable_autosave:
+            raise ConfigError(
+                "EXPANSION_EZFLASH_OMEGA=1 requires EXPANSION_DISABLE_AUTOSAVE=1 "
+                "(contradicted by explicit EXPANSION_DISABLE_AUTOSAVE=0)"
+            )
+    elif resolved_ezflash_omega:
+        resolved_disable_autosave = 1
+    else:
+        resolved_disable_autosave = validate_feature_flag(
+            "EXPANSION_DISABLE_AUTOSAVE",
+            cfg.get("EXPANSION_DISABLE_AUTOSAVE", "0"),
+        )
+
+    if flashcart_safe_header not in (None, ""):
+        resolved_flashcart_safe_header = validate_feature_flag(
+            "EXPANSION_FLASHCART_SAFE_HEADER", flashcart_safe_header
+        )
+        if resolved_ezflash_omega and not resolved_flashcart_safe_header:
+            raise ConfigError(
+                "EXPANSION_EZFLASH_OMEGA=1 requires EXPANSION_FLASHCART_SAFE_HEADER=1 "
+                "(contradicted by explicit EXPANSION_FLASHCART_SAFE_HEADER=0)"
+            )
+    elif resolved_ezflash_omega:
+        resolved_flashcart_safe_header = 1
+    else:
+        resolved_flashcart_safe_header = validate_feature_flag(
+            "EXPANSION_FLASHCART_SAFE_HEADER",
+            cfg.get("EXPANSION_FLASHCART_SAFE_HEADER", "0"),
+        )
+
+    explicit_rom_title = rom_title not in (None, "")
+    explicit_rom_game_code = rom_game_code not in (None, "")
+    raw_rom_title = validate_title(
+        rom_title if explicit_rom_title else cfg["EXPANSION_ROM_TITLE"]
+    )
+    raw_rom_game_code = validate_game_code(
+        rom_game_code if explicit_rom_game_code else cfg["EXPANSION_ROM_GAME_CODE"]
+    )
+    rom_title_masked = False
+    rom_game_code_masked = False
+    if resolved_flashcart_safe_header:
+        if (
+            not explicit_rom_game_code
+            and raw_rom_game_code == DEFAULT_VANILLA_ROM_GAME_CODE
+            and "EXPANSION_ROM_GAME_CODE" not in project_settings
+        ):
+            rom_game_code = FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE
+            rom_game_code_masked = True
+        elif raw_rom_game_code in FLASHCART_VANILLA_FE_GAME_CODES:
+            raise ConfigError(
+                f"EXPANSION_FLASHCART_SAFE_HEADER=1 cannot be combined with vanilla "
+                f"Fire Emblem EXPANSION_ROM_GAME_CODE={raw_rom_game_code!r}; omit "
+                f"EXPANSION_ROM_GAME_CODE to use {FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE!r} "
+                f"or choose a non-vanilla 4-byte game code"
+            )
+        elif raw_rom_game_code.startswith("F"):
+            raise ConfigError(
+                f"EXPANSION_FLASHCART_SAFE_HEADER=1 rejects 'F'-prefixed "
+                f"EXPANSION_ROM_GAME_CODE={raw_rom_game_code!r} because 'F*' "
+                f"game codes trigger Classic NES / Famicom Mini EEPROM "
+                f"overrides in emulators such as mGBA; omit "
+                f"EXPANSION_ROM_GAME_CODE to use "
+                f"{FLASHCART_SAFE_DEFAULT_ROM_GAME_CODE!r} or choose a 'B*'/'A*' code"
+            )
+        else:
+            rom_game_code = raw_rom_game_code
+
+        if (
+            not explicit_rom_title
+            and raw_rom_title == DEFAULT_VANILLA_ROM_TITLE
+            and "EXPANSION_ROM_TITLE" not in project_settings
+        ):
+            rom_title = FLASHCART_SAFE_DEFAULT_ROM_TITLE
+            rom_title_masked = True
+        elif raw_rom_title in FLASHCART_VANILLA_FE_ROM_TITLES:
+            raise ConfigError(
+                f"EXPANSION_FLASHCART_SAFE_HEADER=1 cannot be combined with vanilla "
+                f"Fire Emblem EXPANSION_ROM_TITLE={raw_rom_title!r}; omit "
+                f"EXPANSION_ROM_TITLE to use {FLASHCART_SAFE_DEFAULT_ROM_TITLE!r} "
+                f"or choose a non-vanilla title"
+            )
+        else:
+            rom_title = raw_rom_title
+    else:
+        rom_title = raw_rom_title
+        rom_game_code = raw_rom_game_code
     rom_maker_code = validate_maker_code(
         rom_maker_code if rom_maker_code not in (None, "") else cfg["EXPANSION_ROM_MAKER_CODE"]
     )
@@ -1156,11 +1287,16 @@ def load_identity(
         hq_mixer=resolved_hq_mixer,
         autoplay_strategies=resolved_autoplay_strategies,
         autoplay_planner=resolved_autoplay_planner,
+        disable_autosave=resolved_disable_autosave,
+        flashcart_safe_header=resolved_flashcart_safe_header,
+        ezflash_omega=resolved_ezflash_omega,
         bgm_continuation_policy=resolved_bgm_continuation_policy,
         item_id_cap=resolved_item_id_cap,
     )
     identity.project = selection["project"]
     identity.project_profile = selection["profile"]
+    identity.rom_title_masked = rom_title_masked
+    identity.rom_game_code_masked = rom_game_code_masked
     validate_project_requirements(identity, project_settings)
     identity.config_fingerprint = compute_fingerprint(identity.fingerprint_fields())
     return identity
@@ -1216,6 +1352,9 @@ def generate_metadata_files(output_dir: Path, identity: ExpansionIdentity) -> Di
         f"MODERN_EXPANSION_HQ_MIXER := {identity.hq_mixer}",
         f"MODERN_EXPANSION_AUTOPLAY_STRATEGIES := {identity.autoplay_strategies}",
         f"MODERN_EXPANSION_AUTOPLAY_PLANNER := {identity.autoplay_planner}",
+        f"MODERN_EXPANSION_DISABLE_AUTOSAVE := {identity.disable_autosave}",
+        f"MODERN_EXPANSION_FLASHCART_SAFE_HEADER := {identity.flashcart_safe_header}",
+        f"MODERN_EXPANSION_EZFLASH_OMEGA := {identity.ezflash_omega}",
         f"MODERN_EXPANSION_BGM_CONTINUATION_POLICY := {identity.bgm_continuation_policy}",
         "",
     ]
@@ -1338,6 +1477,21 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="override EXPANSION_AUTOPLAY_PLANNER (0 or 1; debug only)",
     )
     parser.add_argument(
+        "--disable-autosave",
+        default=None,
+        help="override EXPANSION_DISABLE_AUTOSAVE (0 or 1)",
+    )
+    parser.add_argument(
+        "--flashcart-safe-header",
+        default=None,
+        help="override EXPANSION_FLASHCART_SAFE_HEADER (0 or 1)",
+    )
+    parser.add_argument(
+        "--ezflash-omega",
+        default=None,
+        help="override EXPANSION_EZFLASH_OMEGA (0 or 1)",
+    )
+    parser.add_argument(
         "--bgm-continuation-policy",
         default=None,
         help="override EXPANSION_BGM_CONTINUATION_POLICY (preserve, resume, or restart)",
@@ -1358,6 +1512,11 @@ def _resolve_tokens(identity: ExpansionIdentity) -> str:
         f" MODERN_EXPANSION_HQ_MIXER={identity.hq_mixer}"
         f" MODERN_EXPANSION_AUTOPLAY_STRATEGIES={identity.autoplay_strategies}"
         f" MODERN_EXPANSION_AUTOPLAY_PLANNER={identity.autoplay_planner}"
+        f" MODERN_EXPANSION_DISABLE_AUTOSAVE={identity.disable_autosave}"
+        f" MODERN_EXPANSION_FLASHCART_SAFE_HEADER={identity.flashcart_safe_header}"
+        f" MODERN_EXPANSION_EZFLASH_OMEGA={identity.ezflash_omega}"
+        f" MODERN_EXPANSION_ROM_TITLE_MASKED={int(identity.rom_title_masked)}"
+        f" MODERN_EXPANSION_ROM_GAME_CODE_MASKED={int(identity.rom_game_code_masked)}"
         f" MODERN_EXPANSION_AOE_REFERENCE={identity.aoe_reference}"
         f" MODERN_EXPANSION_CUSTOM_SPELL_EFFECTS={identity.custom_spell_effects}"
         f" MODERN_EXPANSION_BGM_CONTINUATION_POLICY={identity.bgm_continuation_policy}"
@@ -1431,6 +1590,9 @@ def main(argv=None) -> int:
             hq_mixer=args.hq_mixer,
             autoplay_strategies=args.autoplay_strategies,
             autoplay_planner=args.autoplay_planner,
+            disable_autosave=args.disable_autosave,
+            flashcart_safe_header=args.flashcart_safe_header,
+            ezflash_omega=args.ezflash_omega,
             bgm_continuation_policy=args.bgm_continuation_policy,
             project=args.project,
             project_profile=args.project_profile,

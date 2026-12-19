@@ -194,6 +194,42 @@ AC_ARG_ENABLE(
         [AC_MSG_ERROR([--enable-autoplay-planner accepts only yes or no])])],
     [fe8_autoplay_planner=])
 
+AC_ARG_ENABLE(
+    [disable-autosave],
+    [AS_HELP_STRING(
+        [--enable-disable-autosave],
+        [suppress high-frequency in-game autosaves while keeping manual Suspend/Save])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_disable_autosave=1],
+        [no], [fe8_disable_autosave=0],
+        [AC_MSG_ERROR([--enable-disable-autosave accepts only yes or no])])],
+    [fe8_disable_autosave=])
+
+AC_ARG_ENABLE(
+    [flashcart-safe-header],
+    [AS_HELP_STRING(
+        [--enable-flashcart-safe-header],
+        [mask vanilla FE GBA header identity to avoid flashcart kernel patching])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_flashcart_safe_header=1],
+        [no], [fe8_flashcart_safe_header=0],
+        [AC_MSG_ERROR([--enable-flashcart-safe-header accepts only yes or no])])],
+    [fe8_flashcart_safe_header=])
+
+AC_ARG_ENABLE(
+    [ezflash-omega],
+    [AS_HELP_STRING(
+        [--enable-ezflash-omega],
+        [enable flashcart-safe header and disabled autosave for EZ-FLASH OMEGA])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_ezflash_omega=1],
+        [no], [fe8_ezflash_omega=0],
+        [AC_MSG_ERROR([--enable-ezflash-omega accepts only yes or no])])],
+    [fe8_ezflash_omega=])
+
 AC_ARG_WITH(
     [bgm-continuation-policy],
     [AS_HELP_STRING(
@@ -336,6 +372,20 @@ AS_IF(
     [test -n "$fe8_autoplay_planner"],
     [FE8_CFG_AUTOPLAY_PLANNER="EXPANSION_AUTOPLAY_PLANNER := $fe8_autoplay_planner"],
     [FE8_CFG_AUTOPLAY_PLANNER=])
+AS_IF(
+    [test -n "$fe8_disable_autosave"],
+    [FE8_CFG_DISABLE_AUTOSAVE="EXPANSION_DISABLE_AUTOSAVE := $fe8_disable_autosave
+FE8_AUTOTOOLS_DISABLE_AUTOSAVE_EXPLICIT := 1"],
+    [FE8_CFG_DISABLE_AUTOSAVE=])
+AS_IF(
+    [test -n "$fe8_flashcart_safe_header"],
+    [FE8_CFG_FLASHCART_SAFE_HEADER="EXPANSION_FLASHCART_SAFE_HEADER := $fe8_flashcart_safe_header
+FE8_AUTOTOOLS_FLASHCART_SAFE_HEADER_EXPLICIT := 1"],
+    [FE8_CFG_FLASHCART_SAFE_HEADER=])
+AS_IF(
+    [test -n "$fe8_ezflash_omega"],
+    [FE8_CFG_EZFLASH_OMEGA="EXPANSION_EZFLASH_OMEGA := $fe8_ezflash_omega"],
+    [FE8_CFG_EZFLASH_OMEGA=])
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 AS_IF(
@@ -382,6 +432,9 @@ AC_SUBST([FE8_CFG_CASUAL_MODE])
 AC_SUBST([FE8_CFG_HQ_MIXER])
 AC_SUBST([FE8_CFG_AUTOPLAY_STRATEGIES])
 AC_SUBST([FE8_CFG_AUTOPLAY_PLANNER])
+AC_SUBST([FE8_CFG_DISABLE_AUTOSAVE])
+AC_SUBST([FE8_CFG_FLASHCART_SAFE_HEADER])
+AC_SUBST([FE8_CFG_EZFLASH_OMEGA])
 AC_SUBST([FE8_CFG_MODERN_CONFIG])
 AC_SUBST([FE8_AUTOTOOLS_DEFAULT_GOAL])
 AC_SUBST([FE8_CFG_BGM_CONTINUATION_POLICY])
@@ -452,6 +505,9 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --hq-mixer "$fe8_hq_mixer" \
     --autoplay-strategies "$fe8_autoplay_strategies" \
     --autoplay-planner "$fe8_autoplay_planner" \
+    --disable-autosave "$fe8_disable_autosave" \
+    --flashcart-safe-header "$fe8_flashcart_safe_header" \
+    --ezflash-omega "$fe8_ezflash_omega" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

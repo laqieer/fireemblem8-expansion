@@ -199,6 +199,25 @@ EXPANSION_AUTOPLAY_STRATEGIES ?= 0
 # configuration identity but has no save data, migration, or network surface.
 EXPANSION_AUTOPLAY_PLANNER ?= 0
 
+# --- Flashcart-safety switches (issue #558) ---------------------------------
+# EXPANSION_DISABLE_AUTOSAVE -- opt-in suppression of high-frequency automatic
+#   in-game suspend/SRAM autosaves (`WriteAutoSuspendSave` and mid-chapter
+#   `PidStatsRecordLoseData` direct SRAM writes). Explicit manual `Suspend`
+#   and `WriteGameSave` remain enabled. Changes config identity only; save
+#   format and EXPANSION_SAVE_COMPAT_EPOCH are unchanged.
+# EXPANSION_FLASHCART_SAFE_HEADER -- opt-in masking of vanilla Fire Emblem
+#   GBA header identity (`BE8E` -> `BE8X` at 0xAC; `FIREEMBLEM2E` ->
+#   `FE8EXPANSION` at 0xA0 when not project/user-overridden) to stop
+#   flashcart kernels such as EZ-FLASH OMEGA (`Check_Fire_Emblem()` and
+#   `use_internal_engine()`) from patching shifted addresses. Rejects
+#   explicit vanilla FE Game Code/Title overrides.
+# EXPANSION_EZFLASH_OMEGA -- opt-in EZ-FLASH OMEGA build profile gate that
+#   enables both EXPANSION_DISABLE_AUTOSAVE=1 and
+#   EXPANSION_FLASHCART_SAFE_HEADER=1 and rejects explicit contradictions.
+EXPANSION_DISABLE_AUTOSAVE      ?= 0
+EXPANSION_FLASHCART_SAFE_HEADER ?= 0
+EXPANSION_EZFLASH_OMEGA         ?= 0
+
 # Scenario/build contract namespace used by the planner START provenance.
 # Downstream planner scenarios may override this stable 32-bit value; the
 # runtime also binds the current chapter and map dimensions.
