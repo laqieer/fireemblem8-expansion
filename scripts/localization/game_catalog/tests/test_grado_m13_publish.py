@@ -176,7 +176,7 @@ class _HtmlFixtureGitHub(wc.GitHub):
 class _DeterministicWorktreeGitHub(_HtmlFixtureGitHub):
     """Deterministic in-memory GitHub API stub for real disposable-Git worktree_cleanup tests."""
     def graphql(self, _query: str, _variables: dict | None = None):
-        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+        return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
 
     def __init__(self, root: pathlib.Path, repo_name: str, head: str, merge: str, branch: str = "completed-topic"):
         super().__init__(root)
@@ -1346,7 +1346,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
             class _LiveObserverGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
-                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
                 def __init__(self, r: pathlib.Path):
                     super().__init__(r)
                     self.seen_endpoints: list[str] = []
@@ -3340,7 +3340,7 @@ class GradoM13PublishTests(unittest.TestCase):
         # And verify _observe_manual_criteria ALWAYS fetches issue timeline even when explicit activation URL is supplied!
         class _ExplicitActTimelineGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def __init__(self):
                 super().__init__(REPO_ROOT)
                 self.seen: list[str] = []
@@ -3541,7 +3541,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
             class _MixedPRStreamGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
-                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
                 def __init__(self, comp_html: str):
                     super().__init__(REPO_ROOT)
                     self._comp_html = comp_html
@@ -3929,7 +3929,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
             class _OpenPRHeadGitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict | None = None):
-                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
                 def __init__(self, comp_html: str, state: str, head_sha: str, merged: bool):
                     super().__init__(REPO_ROOT)
                     self._comp_html = comp_html
@@ -5705,6 +5705,7 @@ class GradoM13PublishTests(unittest.TestCase):
                                 "repository": {
                                     "issue": {
                                         "closedByPullRequestsReferences": {
+                                            "pageInfo": {"hasNextPage": False, "endCursor": None},
                                             "nodes": [
                                                 {
                                                     "number": 1313,
@@ -5720,7 +5721,7 @@ class GradoM13PublishTests(unittest.TestCase):
                     return {
                         "data": {
                             "repository": {
-                                "issue": {"closedByPullRequestsReferences": {"nodes": []}}
+                                "issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}
                             }
                         }
                     }
@@ -6620,7 +6621,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
         class _TargetSetGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -8643,7 +8644,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
             class _Design312369GitHub(_HtmlFixtureGitHub):
                 def graphql(self, _query: str, _variables: dict):
-                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                    return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
 
                 def request(self, endpoint: str):
                     path, _, _ = endpoint.partition("?")
@@ -8846,7 +8847,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
         class _CleanupStateGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -9280,7 +9281,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
         class _EditedCommentGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def __init__(self, comments_341: list[dict], by_id: dict[int, dict]):
                 super().__init__(REPO_ROOT)
                 self._comments_341 = comments_341
@@ -9606,7 +9607,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
         class _ReviewCommentEditGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def request(self, endpoint: str):
                 path, _, _ = endpoint.partition("?")
                 if path == f"repos/{repo_name}/issues/341":
@@ -9784,7 +9785,7 @@ class GradoM13PublishTests(unittest.TestCase):
 
         class _HistoryDiscoveryGitHub(_HtmlFixtureGitHub):
             def graphql(self, _query: str, _variables: dict | None = None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
             def __init__(
                 self,
                 *,
@@ -10874,7 +10875,7 @@ class GradoM13PublishTests(unittest.TestCase):
                 return self.get(endpoint)
 
             def graphql(self, _query: str, _vars=None):
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
 
         full_renewal_body = self._format_activation_comment(
             case_id="TC-GRADO-M13-001",
@@ -11206,7 +11207,7 @@ class GradoM13PublishTests(unittest.TestCase):
                             }
                         }
                     }
-                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                return {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
 
             def request(self, endpoint: str):
                 self.seen.append(endpoint)
@@ -11396,7 +11397,7 @@ class GradoM13PublishTests(unittest.TestCase):
                         }
                     )
                 return json.dumps(
-                    {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}
+                    {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
                 )
             endpoint = cmd[-1]
             return json.dumps(_attach_fixture_html(earlier_unedited_api.request(endpoint)))
@@ -11545,6 +11546,98 @@ class GradoM13PublishTests(unittest.TestCase):
             bad_auth = self.verifier._reconcile_authoritative_worktree_cleanup(bad_sub, live_obs)
             self.assertFalse(bad_auth["verified"], bad_name)
             self.assertTrue(any("/workspace/coordinator" in b for b in bad_auth["blockers"]), bad_name)
+
+        # Finding 4985247411: _query_closed_by_prs_graphql must paginate across multiple pages
+        # and fail closed under strict=True when pageInfo is missing, cursor is missing/repeating,
+        # or pagination exceeds max_pages.
+        class _PagedGqlApi:
+            def __init__(self, pages):
+                self._pages = pages
+                self.calls = []
+
+            def graphql(self, _query, variables):
+                self.calls.append(dict(variables))
+                cur = variables.get("cursor")
+                return self._pages[cur]
+
+        paged_api = _PagedGqlApi(
+            {
+                None: {
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "closedByPullRequestsReferences": {
+                                    "pageInfo": {"hasNextPage": True, "endCursor": "CUR_P2"},
+                                    "nodes": [{"number": 101, "merged": True, "repository": {"nameWithOwner": "laqieer/fireemblem8-expansion"}}],
+                                }
+                            }
+                        }
+                    }
+                },
+                "CUR_P2": {
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "closedByPullRequestsReferences": {
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                    "nodes": [{"number": 202, "merged": False, "repository": {"nameWithOwner": "laqieer/fireemblem8-expansion"}}],
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        )
+        found = self.verifier._query_closed_by_prs_graphql(
+            paged_api, "laqieer/fireemblem8-expansion", 341, include_unmerged=True, strict=True
+        )
+        self.assertEqual(
+            found,
+            frozenset(
+                {
+                    ("laqieer/fireemblem8-expansion", 101),
+                    ("laqieer/fireemblem8-expansion", 202),
+                }
+            ),
+        )
+        self.assertEqual(len(paged_api.calls), 2)
+
+        # Fail closed when pagination remains incomplete at max_pages
+        with self.assertRaisesRegex(wc.Retain, r"pagination exceeded"):
+            self.verifier._query_closed_by_prs_graphql(
+                paged_api, "laqieer/fireemblem8-expansion", 341, include_unmerged=True, strict=True, max_pages=1
+            )
+
+        # Fail closed when pageInfo is missing under strict=True
+        no_pageinfo_api = _PagedGqlApi(
+            {None: {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}}
+        )
+        with self.assertRaisesRegex(wc.Retain, r"pageInfo\.hasNextPage"):
+            self.verifier._query_closed_by_prs_graphql(
+                no_pageinfo_api, "laqieer/fireemblem8-expansion", 341, include_unmerged=True, strict=True
+            )
+
+        # Fail closed when hasNextPage=True but endCursor is missing
+        missing_cursor_api = _PagedGqlApi(
+            {
+                None: {
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "closedByPullRequestsReferences": {
+                                    "pageInfo": {"hasNextPage": True, "endCursor": None},
+                                    "nodes": [],
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        with self.assertRaisesRegex(wc.Retain, r"missing or repeating endCursor"):
+            self.verifier._query_closed_by_prs_graphql(
+                missing_cursor_api, "laqieer/fireemblem8-expansion", 341, include_unmerged=True, strict=True
+            )
 
 
 if __name__ == "__main__":

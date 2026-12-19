@@ -127,11 +127,13 @@ VERIFIED_IMPL_DELIVERY_RELATIONSHIPS = frozenset({"graphql_closed_by", "timeline
 VERIFIED_DESIGN_DELIVERY_RELATIONSHIPS = frozenset(
     {"graphql_closed_by", "timeline_connected", "pr_closing_keyword", "owner_closing_comment"}
 )
+_GRAPHQL_CLOSED_BY_MAX_PAGES = 20
 _GRAPHQL_CLOSED_BY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!) { "
+    "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { "
     "repository(owner: $owner, name: $name) { "
     "issue(number: $number) { "
-    "closedByPullRequestsReferences(first: 25) { "
+    "closedByPullRequestsReferences(first: 25, after: $cursor) { "
+    "pageInfo { hasNextPage endCursor } "
     "nodes { number merged repository { nameWithOwner } } } } } }"
 )
 
@@ -4888,12 +4890,15 @@ def _query_closed_by_prs_graphql(
     *,
     include_unmerged: bool = False,
     strict: bool = False,
+    max_pages: int = _GRAPHQL_CLOSED_BY_MAX_PAGES,
 ) -> frozenset[tuple[str, int]]:
-    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative closing PRs.
+    """Query GitHub GraphQL closedByPullRequestsReferences for authoritative closing PRs
+    with bounded cursor pagination.
 
     When `strict=True`, lookup unavailability, transport/CLI failures, GraphQL `errors`,
-    and malformed responses fail closed by raising `worktree_cleanup.Retain` instead of
-    silently returning an empty set.
+    malformed responses, missing/invalid `pageInfo`, or truncated pagination beyond
+    `max_pages` fail closed by raising `worktree_cleanup.Retain` instead of silently
+    returning an incomplete set.
     """
     if "/" not in repo_name:
         if strict:
@@ -4902,71 +4907,104 @@ def _query_closed_by_prs_graphql(
             )
         return frozenset()
     owner, name = repo_name.split("/", 1)
-    resp: Any = None
     gql_fn = getattr(api, "graphql", None)
-    try:
-        if callable(gql_fn):
-            resp = gql_fn(_GRAPHQL_CLOSED_BY_QUERY, {"owner": owner, "name": name, "number": issue_number})
-        elif type(api) is worktree_cleanup.GitHub:
-            raw = worktree_cleanup.execute(
-                [
+    out: set[tuple[str, int]] = set()
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+
+    for page_idx in range(max(1, max_pages)):
+        resp: Any = None
+        try:
+            if callable(gql_fn):
+                vars_obj: dict[str, Any] = {"owner": owner, "name": name, "number": issue_number}
+                if cursor is not None:
+                    vars_obj["cursor"] = cursor
+                resp = gql_fn(_GRAPHQL_CLOSED_BY_QUERY, vars_obj)
+            elif type(api) is worktree_cleanup.GitHub:
+                cmd = [
                     "gh", "api", "--hostname", "github.com", "graphql",
                     "-f", f"query={_GRAPHQL_CLOSED_BY_QUERY}",
                     "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={issue_number}",
-                ],
-                api.root,
-            )
-            resp = json.loads(raw)
-        elif strict:
-            raise worktree_cleanup.Retain(
-                "GraphQL closedByPullRequestsReferences lookup is unavailable on API client"
-            )
-    except (worktree_cleanup.Retain, OSError, ValueError, KeyError, TypeError) as err:
-        if strict:
-            raise worktree_cleanup.Retain(
-                f"GraphQL closedByPullRequestsReferences lookup failed: {err}"
-            ) from err
-        return frozenset()
-    if not isinstance(resp, Mapping):
-        if strict:
-            raise worktree_cleanup.Retain(
-                "GraphQL closedByPullRequestsReferences response is malformed (expected mapping)"
-            )
-        return frozenset()
-    if resp.get("errors"):
-        if strict:
-            raise worktree_cleanup.Retain(
-                f"GraphQL closedByPullRequestsReferences returned errors: {resp['errors']!r}"
-            )
-        return frozenset()
-    data_obj = resp.get("data")
-    repo_node = data_obj.get("repository") if isinstance(data_obj, Mapping) else None
-    issue_node = repo_node.get("issue") if isinstance(repo_node, Mapping) else None
-    conn = issue_node.get("closedByPullRequestsReferences") if isinstance(issue_node, Mapping) else None
-    nodes = conn.get("nodes") if isinstance(conn, Mapping) else None
-    if not isinstance(nodes, list):
-        if strict:
-            raise worktree_cleanup.Retain(
-                "GraphQL closedByPullRequestsReferences response missing data.repository.issue.closedByPullRequestsReferences.nodes"
-            )
-        return frozenset()
-    out: set[tuple[str, int]] = set()
-    for node in nodes:
-        if not isinstance(node, Mapping):
+                ]
+                if cursor is not None:
+                    cmd.extend(["-f", f"cursor={cursor}"])
+                raw = worktree_cleanup.execute(cmd, api.root)
+                resp = json.loads(raw)
+            elif strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences lookup is unavailable on API client"
+                )
+            else:
+                return frozenset()
+        except (worktree_cleanup.Retain, OSError, ValueError, KeyError, TypeError) as err:
             if strict:
                 raise worktree_cleanup.Retain(
-                    "GraphQL closedByPullRequestsReferences returned malformed node entry"
+                    f"GraphQL closedByPullRequestsReferences lookup failed: {err}"
+                ) from err
+            return frozenset()
+        if not isinstance(resp, Mapping):
+            if strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences response is malformed (expected mapping)"
                 )
-            continue
-        if not include_unmerged and node.get("merged") is not True:
-            continue
-        pnum = node.get("number")
-        prepo = node.get("repository", {}).get("nameWithOwner") if isinstance(node.get("repository"), Mapping) else None
-        if isinstance(prepo, str) and _is_strict_int(pnum) and pnum > 0:
-            out.add((prepo, pnum))
-        elif strict:
+            return frozenset()
+        if resp.get("errors"):
+            if strict:
+                raise worktree_cleanup.Retain(
+                    f"GraphQL closedByPullRequestsReferences returned errors: {resp['errors']!r}"
+                )
+            return frozenset()
+        data_obj = resp.get("data")
+        repo_node = data_obj.get("repository") if isinstance(data_obj, Mapping) else None
+        issue_node = repo_node.get("issue") if isinstance(repo_node, Mapping) else None
+        conn = issue_node.get("closedByPullRequestsReferences") if isinstance(issue_node, Mapping) else None
+        nodes = conn.get("nodes") if isinstance(conn, Mapping) else None
+        if not isinstance(nodes, list):
+            if strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences response missing data.repository.issue.closedByPullRequestsReferences.nodes"
+                )
+            return frozenset()
+        for node in nodes:
+            if not isinstance(node, Mapping):
+                if strict:
+                    raise worktree_cleanup.Retain(
+                        "GraphQL closedByPullRequestsReferences returned malformed node entry"
+                    )
+                continue
+            if not include_unmerged and node.get("merged") is not True:
+                continue
+            pnum = node.get("number")
+            prepo = node.get("repository", {}).get("nameWithOwner") if isinstance(node.get("repository"), Mapping) else None
+            if isinstance(prepo, str) and _is_strict_int(pnum) and pnum > 0:
+                out.add((prepo, pnum))
+            elif strict:
+                raise worktree_cleanup.Retain(
+                    f"GraphQL closedByPullRequestsReferences returned incomplete node entry: {node!r}"
+                )
+
+        page_info = conn.get("pageInfo") if isinstance(conn, Mapping) else None
+        if not isinstance(page_info, Mapping) or not isinstance(page_info.get("hasNextPage"), bool):
+            if strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences response missing valid pageInfo.hasNextPage"
+                )
+            break
+        if not page_info["hasNextPage"]:
+            return frozenset(out)
+        next_cursor = page_info.get("endCursor")
+        if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+            if strict:
+                raise worktree_cleanup.Retain(
+                    "GraphQL closedByPullRequestsReferences pagination returned missing or repeating endCursor"
+                )
+            break
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    else:
+        if strict:
             raise worktree_cleanup.Retain(
-                f"GraphQL closedByPullRequestsReferences returned incomplete node entry: {node!r}"
+                f"GraphQL closedByPullRequestsReferences pagination exceeded {max(1, max_pages)} page(s); discovery incomplete"
             )
     return frozenset(out)
 
