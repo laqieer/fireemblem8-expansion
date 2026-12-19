@@ -151,7 +151,7 @@ MANUAL_TESTING_HANDOFF_BOUNDARY: dict[str, Any] = {
     "handoff_schema": ".github/manual-testing-handoff.json",
     "waiting_label": "waiting-for-manual-testing",
     "agent_verified_on_libmgba": [
-        "All 1,003 x 3 = 3,009 localized strings: automated structural/glossary/control/leakage regression + candidate-bound #534 AI linguistic acceptance (lqa_review_record.json, 11 S2 defects fixed, S1=0/S2=0)",
+        "All 1,003 x 3 = 3,009 localized strings: automated structural/glossary/control/leakage regression + candidate-bound #534 AI linguistic acceptance (lqa_review_record.json, 12 S2 defects fixed, S1=0/S2=0)",
         "100% ja & zh-Hans System/Talk CJK glyph coverage across all 1,003 control-tagged segments and raw expansion UI strings (including bracketed '[テキストなし]'/'[缺少文本]'), lossless Huffman roundtrip, 3,009/3,009 native C render probes (TEST-TEXT-CJK-GLYPHS)",
         "All 4 built 32 MiB release profiles (primary, en-backup, ja-backup, zh-Hans-backup) + 16 MiB reference control built, bytewise ELF-to-ROM bound, ELF-parity verified, and booted live on libmGBA",
         "Native C Beta regressions linking unmodified src/event.c, src/eventscr.c, src/uimenu.c, src/proc.c, src/hardware.c (TEST-SKIP-SAFE across 22 chapters & 10 irreversible choice locks with START/held-A/fresh-A/B-cancel, TEST-SAVE-COMPAT epoch 256, TEST-SOFTLOCK 20/20 adversarial mandatory clears via production victory triggers + 21 blocked-objective negative controls, TEST-AI FEAT-AI-SWITCH, exhaustive TEST-MAPCHANGE)",

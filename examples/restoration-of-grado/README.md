@@ -962,7 +962,7 @@ scenarios, cross-chapter integration defect fixes, and explicit
 ## Milestone M11 Full-Content Beta Qualification (`#339`)
 
 For full-content Beta qualification (`#534`-authorized AI `TEST-I18N-LQA` over
-all `1,003 × 3 = 3,009` localized strings with 11 S2 defects resolved to
+all `1,003 × 3 = 3,009` localized strings with 12 S2 defects resolved to
 `S1 = 0, S2 = 0`, `TEST-TEXT-CJK-GLYPHS`, all-4-profile built release parity &
 live `TEST-I18N-RUNTIME-SELECT`, native C `TEST-SKIP-SAFE` / `TEST-SAVE-COMPAT`
 / `TEST-SOFTLOCK` / `TEST-AI` / `TEST-MAPCHANGE`, live ARM7TDMI `libmGBA`
