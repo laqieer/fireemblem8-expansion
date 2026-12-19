@@ -505,6 +505,63 @@ class FlashcartConfigurationTests(unittest.TestCase):
             )
             self.assertEqual(prefs_state, sft.EXPANSION_USER_PREFS_VALID)
 
+            # Supplemental Makefile overrides outside config.mk must reach both metadata and C.
+            supp_mk = Path(tmp) / "supp.mk"
+            supp_mk.write_text(
+                "\n".join(
+                    (
+                        "EXPANSION_ROM_TITLE := MYHACK",
+                        "EXPANSION_ROM_GAME_CODE := MY01",
+                        "EXPANSION_DISABLE_AUTOSAVE := 1",
+                        f"include {ROOT / 'Makefile'}",
+                    )
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            supp_off = _run(
+                [
+                    "make",
+                    "-f",
+                    str(supp_mk),
+                    "--no-print-directory",
+                    "-n",
+                    "expansion-modern-cohort",
+                ]
+            )
+            self.assertEqual(supp_off.returncode, 0, supp_off.stdout + supp_off.stderr)
+            self.assertIn("MYHACK", supp_off.stdout)
+            self.assertIn("MY01", supp_off.stdout)
+            self.assertIn("-DFE8_EXPANSION_DISABLE_AUTOSAVE=1", supp_off.stdout)
+
+            supp_on = _run(
+                [
+                    "make",
+                    "-f",
+                    str(supp_mk),
+                    "--no-print-directory",
+                    "-n",
+                    "expansion-modern-cohort",
+                    "EXPANSION_FLASHCART_SAFE_HEADER=1",
+                ]
+            )
+            self.assertEqual(supp_on.returncode, 0, supp_on.stdout + supp_on.stderr)
+            self.assertIn("MYHACK", supp_on.stdout)
+            self.assertIn("MY01", supp_on.stdout)
+            self.assertIn("-DFE8_EXPANSION_FLASHCART_SAFE_HEADER=1", supp_on.stdout)
+
+            # Verify runtime scope rejects non-default project explicitly instead of running vanilla 15x10 map assertions.
+            with self.assertRaisesRegex(rfc.FlashcartCheckError, "FE8_PROJECT=default"):
+                rfc._verify_runtime(
+                    work / "enabled.gba",
+                    work / "enabled.gba",
+                    en_meta,
+                    work / "disabled.gba",
+                    work / "disabled.gba",
+                    "release",
+                    work,
+                )
+
     def test_invalid_configured_subgates_rejected_even_when_omega_enabled(self) -> None:
         base_text = (ROOT / "config.mk").read_text(encoding="utf-8")
         for key in ("EXPANSION_DISABLE_AUTOSAVE", "EXPANSION_FLASHCART_SAFE_HEADER"):

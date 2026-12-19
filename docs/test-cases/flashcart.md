@@ -124,7 +124,10 @@ unchanged.
 ### Cleanup and limitations
 
 Run `make distclean` only if `./configure` was invoked at the root. Archival
-`make legacy` keeps `src/rom_header.s` (`BE8E`).
+`make legacy` keeps `src/rom_header.s` (`BE8E`). `make
+expansion-modern-flashcart-check`'s Prologue runtime scenario validates
+`FE8_PROJECT=default`; custom projects verify headers via `verify_rom_header.py`
+and gameplay via their own project scenarios.
 
 ## TC-FLASHCART-003: EZ-FLASH OMEGA composite build gate and hardware check
 

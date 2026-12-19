@@ -397,6 +397,13 @@ def _verify_runtime(
     config: str,
     out_dir: Path,
 ) -> dict[str, Any]:
+    project = str(enabled_meta.get("project", "default"))
+    if project != "default":
+        raise FlashcartCheckError(
+            f"run_flashcart_checks.py runtime scenario targets FE8_PROJECT=default's "
+            f"15x10 Prologue map (got FE8_PROJECT={project!r}); build custom projects "
+            "with expansion-modern-flashcart-enabled-rom and run their project scenarios"
+        )
     for label, path in (("enabled ELF", enabled_elf), ("disabled ELF", disabled_elf)):
         if not path.is_file():
             raise FlashcartCheckError(f"missing {label}: {path}")

@@ -132,9 +132,14 @@ When `FE8_EXPANSION_FLASHCART_SAFE_HEADER=1`:
   the archival `make legacy` / `make fireemblem8.gba` lane and fail fast
   before compilation.
 - **Save compatibility & resources:** All three flags participate in
-  `config_fingerprint` without changing `EXPANSION_SAVE_COMPAT_EPOCH`,
+  `config_fingerprint` only when non-zero (preserving the pre-feature default
+  fingerprint when `0`) without changing `EXPANSION_SAVE_COMPAT_EPOCH`,
   `struct SaveBlocks`, `struct ExpansionSaveMeta`, generated data, or
-  localization. Zero EWRAM/IWRAM headroom is consumed.
+  localization. Zero EWRAM/IWRAM headroom is consumed. `make
+  expansion-modern-flashcart-check` verifies `FE8_PROJECT=default` end-to-end
+  in `libmGBA`; custom projects such as `FE8_PROJECT=restoration-of-grado`
+  build with `EXPANSION_EZFLASH_OMEGA=1` via `expansion-modern-rom` /
+  `expansion-modern-flashcart-enabled-rom` and run their own project scenarios.
 - **Tester-facing cases:** [`TC-FLASHCART-001`](test-cases/flashcart.md#tc-flashcart-001-disable-in-game-autosave-while-preserving-manual-suspend-and-save),
   [`TC-FLASHCART-002`](test-cases/flashcart.md#tc-flashcart-002-mask-vanilla-gba-rom-header-identity-against-flashcart-kernel-recognition), and
   [`TC-FLASHCART-003`](test-cases/flashcart.md#tc-flashcart-003-ez-flash-omega-composite-build-gate-and-hardware-check).
