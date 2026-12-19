@@ -40,6 +40,8 @@ def _load_module(name: str, rel_path: str):
 
 
 class GradoM12RcPackagingTests(unittest.TestCase):
+    _real_check_all_cache: tuple[int, dict] | None = None
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.verifier = _load_module(
@@ -47,10 +49,50 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "examples/restoration-of-grado/m12/verify_m12_slice.py",
         )
 
+    @classmethod
+    def _has_all_built_artifacts(cls) -> bool:
+        return all(
+            (REPO_ROOT / rel).is_file()
+            for rel in (
+                cls.verifier.PRIMARY_ROM_REL,
+                cls.verifier.PRIMARY_ELF_REL,
+                cls.verifier.REFERENCE_ROM_REL,
+                cls.verifier.REFERENCE_ELF_REL,
+            )
+        )
+
+    @classmethod
+    def _get_real_check_all_result(cls) -> tuple[int, dict]:
+        if cls._real_check_all_cache is None:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cls.verifier.main(["check-all", "--two-fresh-roots"])
+            cls._real_check_all_cache = (rc, json.loads(buf.getvalue()))
+        return cls._real_check_all_cache
+
     def _require_or_skip_artifact(self, reason: str) -> None:
         if _require_artifacts_enabled():
             self.fail(f"GRADO_M12_REQUIRE_ARTIFACTS=1 requires built artifacts/libmGBA: {reason}")
         self.skipTest(reason)
+
+    def test_m12_cli_check_all_real_artifacts_integration(self) -> None:
+        if not self._has_all_built_artifacts():
+            self._require_or_skip_artifact("built primary/reference ROM and ELF required for check-all integration")
+        rc, out = self._get_real_check_all_result()
+        self.assertEqual(rc, 2)
+        self.assertFalse(out["rc_qualified"])
+        self.assertFalse(out["manual_criteria_verified"])
+        self.assertIn(out["status"], ("pending_real_fe8u_base", "pending_manual_hardware_av_ux"))
+        self.assertTrue(out["synthetic_ci_control"]["passed"])
+        self.assertTrue(out["synthetic_ci_control"]["roundtrip_byte_exact"])
+        self.assertTrue(out["rom_hash_binding"]["all_equal"])
+        self.assertEqual(len(out["rom_hash_binding"]["bound_rom_sha256"]), 64)
+        if out["status"] == "pending_real_fe8u_base":
+            self.assertFalse(out["automated_rc_checks_passed"])
+            self.assertIn("missing_clean_fe8u_base_rom", out["hold_reasons"])
+        else:
+            self.assertTrue(out["automated_rc_checks_passed"])
+            self.assertEqual(out["hold_reasons"], ["open_manual_hardware_and_av_ux_criteria"])
 
     def test_m12_patch_packaging_copyright_and_all_negative_controls(self) -> None:
         p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
@@ -62,11 +104,15 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                 f"({self.verifier.PRIMARY_ROM_REL} / {self.verifier.PRIMARY_ELF_REL})"
             )
 
-        res = self.verifier.check_m12_patch_packaging_and_copyright(
-            REPO_ROOT,
-            boot_patched_rom=has_built,
-            allow_synthetic_target_if_unbuilt=not has_built,
-        )
+        if self._has_all_built_artifacts():
+            _, all_out = self._get_real_check_all_result()
+            res = all_out["copyright_packaging"]
+        else:
+            res = self.verifier.check_m12_patch_packaging_and_copyright(
+                REPO_ROOT,
+                boot_patched_rom=has_built,
+                allow_synthetic_target_if_unbuilt=not has_built,
+            )
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["contract"], "TEST-COPYRIGHT-PACKAGING")
         self.assertEqual(res["patch_producer"], "stdlib-bps-source-target-read-v1")
@@ -166,7 +212,13 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         if not (p_rom.is_file() and p_elf.is_file()):
             self._require_or_skip_artifact("primary ROM/ELF not built")
 
-        res = self.verifier.check_m12_reproducible_build(REPO_ROOT, rebuild_two_fresh_roots=True)
+        if self._has_all_built_artifacts():
+            _, all_out = self._get_real_check_all_result()
+            res = all_out["reproducible_build"]
+            neg = all_out["reproducible_negative_controls"]
+        else:
+            res = self.verifier.check_m12_reproducible_build(REPO_ROOT, rebuild_two_fresh_roots=True)
+            neg = self.verifier.check_m12_reproducible_build_negative_controls(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["mode"], "two-independent-fresh-build-roots")
         self.assertTrue(res["byte_identical"])
@@ -180,7 +232,6 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             res["pt_load_binding_b"]["pt_load_rom_bytes_bound"],
         )
 
-        neg = self.verifier.check_m12_reproducible_build_negative_controls(REPO_ROOT)
         self.assertIn("reproducible build mismatch", neg["one_byte_rom_drift"])
         self.assertIn("disagrees with ELF", neg["pt_load_rom_tamper"])
         self.assertIn("disagrees with ELF", neg["unchanged_header_0xb3_tamper"])
@@ -195,7 +246,8 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             if not (REPO_ROOT / rel).is_file():
                 self._require_or_skip_artifact(f"required ROM/ELF not built: {rel}")
 
-        res = self.verifier.check_m12_rom_space_and_save_compat(REPO_ROOT, run_live_sram_on_patched_rom=True)
+        _, all_out = self._get_real_check_all_result()
+        res = all_out["rom_space_and_save_compat"]
         self.assertEqual(res["status"], "ok")
         self.assertFalse(res["contingency_required"])
 
@@ -269,7 +321,8 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             if not (REPO_ROOT / rel).is_file():
                 self._require_or_skip_artifact(f"required ROM/ELF not built: {rel}")
 
-        res = self.verifier.check_m12_regression_suite(REPO_ROOT, include_milestone_chain=True)
+        _, all_out = self._get_real_check_all_result()
+        res = all_out["regression_suite"]
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["contract"], "TEST-REGRESSION-SUITE")
 
@@ -2291,6 +2344,74 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                         self.verifier.verify_m12_rc_package(
                             syn_base, sub_pkg, repo_root=REPO_ROOT, contract=syn_contract
                         )
+
+    def test_m12_packaging_live_boot_verifies_rom_elf_pt_load_binding_before_boot(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        target_bytes = self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-pkg-ptload-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            fake_rom = td / "primary.gba"
+            fake_elf = td / "mismatched.elf"
+            fake_rom.write_bytes(target_bytes)
+            fake_elf.write_bytes(b"\x7fELF" + b"\x00" * 64)
+            with (
+                mock.patch.object(
+                    self.verifier,
+                    "_verify_elf_pt_load_rom_binding",
+                    side_effect=self.verifier.M12VerificationError("PT_LOAD mismatch between ROM and ELF"),
+                ) as mock_ptload,
+                mock.patch.object(
+                    self.verifier,
+                    "_boot_patched_rom_smoke",
+                    side_effect=AssertionError("boot must not run before PT_LOAD binding succeeds"),
+                ) as mock_boot,
+                mock.patch.object(self.verifier, "_discover_optional_real_fe8u_base", return_value=None),
+                mock.patch.object(
+                    self.verifier,
+                    "_load_py",
+                    return_value=mock.MagicMock(_read_elf_symbols=lambda *_a, **_kw: {"gMsgTable": (0x08000000, 4417 * 4)}),
+                ),
+            ):
+                with self.assertRaisesRegex(self.verifier.M12VerificationError, "PT_LOAD mismatch"):
+                    self.verifier.check_m12_patch_packaging_and_copyright(
+                        REPO_ROOT,
+                        primary_rom=fake_rom,
+                        primary_elf=fake_elf,
+                        boot_patched_rom=True,
+                    )
+                mock_ptload.assert_called_once()
+                mock_boot.assert_not_called()
+
+    def test_m12_regression_suite_rejects_older_build_commit_before_emulator(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        older_commit = "0" * 40 if head_commit != "0" * 40 else "1" * 40
+        older_rom_bytes = self.verifier._make_synthetic_primary_target(REPO_ROOT, older_commit)
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-reg-stale-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            p_rom = td / "older_primary.gba"
+            p_elf = td / "older_primary.elf"
+            r_rom = td / "ref.gba"
+            r_elf = td / "ref.elf"
+            p_rom.write_bytes(older_rom_bytes)
+            p_elf.write_bytes(b"\x7fELF" + b"\x00" * 64)
+            r_rom.write_bytes(b"\x00" * 64)
+            r_elf.write_bytes(b"\x7fELF" + b"\x00" * 64)
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError,
+                r"embedded build_commit=.*does not match expected candidate commit",
+            ):
+                self.verifier.check_m12_regression_suite(
+                    REPO_ROOT,
+                    primary_rom=p_rom,
+                    primary_elf=p_elf,
+                    reference_rom=r_rom,
+                    reference_elf=r_elf,
+                    expected_commit=head_commit,
+                )
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):
