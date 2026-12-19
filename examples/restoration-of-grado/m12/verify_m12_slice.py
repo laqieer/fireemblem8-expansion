@@ -1775,9 +1775,18 @@ def check_m12_patch_packaging_and_copyright(
                 raise M12VerificationError(
                     f"missing primary ELF required for patched ROM live boot verification: {p_elf}"
                 )
+            readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
+            objcopy = shutil.which("arm-none-eabi-objcopy") or shutil.which("objcopy")
+            if not (readelf and objcopy):
+                raise M12VerificationError(
+                    "arm-none-eabi-{readelf,objcopy} required for patched ROM/ELF PT_LOAD binding"
+                )
             patched_path = td / "roundtripped_primary.gba"
             patched_path.write_bytes(reconstructed_syn)
             try:
+                _verify_elf_pt_load_rom_binding(
+                    patched_path, p_elf, readelf=readelf, objcopy=objcopy, repo_root=repo_root
+                )
                 boot_report = _boot_patched_rom_smoke(patched_path, p_elf, repo_root)
             finally:
                 patched_path.unlink(missing_ok=True)
@@ -3195,6 +3204,7 @@ def check_m12_regression_suite(
     reference_rom: Path | None = None,
     reference_elf: Path | None = None,
     include_milestone_chain: bool = True,
+    expected_commit: str | None = None,
 ) -> dict[str, Any]:
     """Run integrated live ARM7TDMI libmGBA RC regression directly on the BPS-roundtripped
     patched primary ROM (CH-00 trilingual en/ja/zh-Hans, mid-campaign optional gaiden/shop/
@@ -3254,6 +3264,31 @@ def check_m12_regression_suite(
     if patched_bytes != raw_primary:
         raise M12VerificationError("M12 regression suite: BPS roundtrip did not reproduce primary ROM")
     patched_rom_sha256 = patch_release.sha256(patched_bytes)
+
+    # Bind the roundtripped primary ROM's GBA header, profile metadata, and embedded build_commit
+    # directly to the expected candidate revision BEFORE invoking libmGBA!
+    target_commit = expected_commit if expected_commit is not None else _git_head_sha(repo_root)
+    auth_meta = _authoritative_primary_release_metadata(repo_root, commit=target_commit)
+    try:
+        hdr = patch_release._header(patched_bytes)
+        if (
+            hdr["title"] != auth_meta["rom_title"]
+            or hdr["game_code"] != auth_meta["rom_game_code"]
+            or hdr["maker_code"] != auth_meta["rom_maker_code"]
+            or hdr["fixed_byte"] != patch_release.BASE_FIXED_BYTE
+            or hdr["revision"] != auth_meta["rom_revision"]
+            or hdr["checksum"] != hdr["computed_checksum"]
+        ):
+            raise M12VerificationError(f"M12 regression primary ROM GBA header mismatch: {hdr}")
+        embedded = vrh.parse_expansion_metadata(patched_bytes)
+        if embedded.get("build_commit") != target_commit:
+            raise M12VerificationError(
+                f"M12 regression primary ROM embedded build_commit={embedded.get('build_commit')!r} "
+                f"does not match expected candidate commit={target_commit!r}"
+            )
+        vrh.verify_expansion_metadata(patched_bytes, auth_meta)
+    except (patch_release.PatchReleaseError, vrh.ExpansionMetadataError) as err:
+        raise M12VerificationError(f"M12 regression primary ROM metadata check failed: {err}") from err
 
     resolver = probe_bindings.ElfSymbolResolver(p_elf)
     primary_syms = m0b._read_elf_symbols(p_elf, nm, repo_root=repo_root)
