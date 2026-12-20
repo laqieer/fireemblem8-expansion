@@ -436,9 +436,31 @@ def remap_cross_style_indices(
     return bytes(out)
 
 
+def _has_complete_inbounds_outline(indices: bytes) -> bool:
+    """Return True when every value-2 stroke pixel is fully surrounded by non-zero in-bounds 4-neighbors."""
+    if 3 not in indices or 2 not in indices:
+        return False
+    for row in range(16):
+        base = row * 16
+        for col in range(16):
+            if indices[base + col] != 2:
+                continue
+            if row > 0 and indices[base - 16 + col] == 0:
+                return False
+            if row < 15 and indices[base + 16 + col] == 0:
+                return False
+            if col > 0 and indices[base + col - 1] == 0:
+                return False
+            if col < 15 and indices[base + col + 1] == 0:
+                return False
+    return True
+
+
 def _has_talk_right_shadow(indices: bytes) -> bool:
     """Return True when value-2 pixels form Talk right-edge drop shadows rather than System strokes."""
     if 3 not in indices:
+        return False
+    if _has_complete_inbounds_outline(indices):
         return False
     n2 = 0
     p2_left3 = 0

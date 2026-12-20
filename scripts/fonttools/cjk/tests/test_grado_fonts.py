@@ -548,6 +548,19 @@ class GradoCjkFontTests(unittest.TestCase):
         )
         self.assertFalse(is_inverted_talk_in_system_tile(remapped_col14_15))
 
+        # Edge case: Talk tile with index-3 strokes in col 15 (rows 2..12) converts to a valid
+        # clipped-edge System tile whose col-15 index-2 strokes are enclosed on all in-bounds sides.
+        talk_col15 = bytearray(256)
+        for r in range(2, 13):
+            talk_col15[r * 16 + 15] = 3
+        raw_talk_col15 = bytes(talk_col15)
+        self.assertFalse(is_inverted_system_in_talk_tile(raw_talk_col15))
+        remapped_col15 = remap_cross_style_indices(
+            raw_talk_col15, source_style="text", target_style="item"
+        )
+        self.assertFalse(is_inverted_talk_in_system_tile(remapped_col15))
+        self.assertTrue(is_inverted_system_in_talk_tile(remapped_col15))
+
         # System->talk remaps foreground 2->3, anti-alias 1->2, strips outline 3, shifts left -1, adds right shadow 2.
         sys_tile = bytearray(256)
         for r in range(4, 11):
