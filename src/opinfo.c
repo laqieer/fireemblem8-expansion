@@ -270,6 +270,7 @@ void ClassIntro_Init(struct OpInfoEnterProc* proc) {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     struct Text classNameText;
     char *str;
+    int cursorX;
 #else
     u16 ptr;
     signed char* str;
@@ -371,16 +372,26 @@ void ClassIntro_Init(struct OpInfoEnterProc* proc) {
 
     BlitU8TileMapData(gBG2TilemapBuffer, Tsa_ChapterIntroLensFlare, 0, 5);
 
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    ResetText();
+#endif
+
     ApplyPalettes(Pal_ChapterIntro_LensFlare, 0, 3);
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    ResetText();
-    InitSystemTextFont();
+    for (i = 0; i < 0x10; i++) {
+        gPaletteBuffer[0x40 + i] = 0;
+    }
+
+    InitTextFont(NULL, (void *)(VRAM + 0x1000), 0x80, 6);
     InitText(&classNameText, 30);
     ClearText(&classNameText);
     Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
-    Text_SetCursor(
-        &classNameText, (240 - GetStringTextLen(str)) / 2);
+    cursorX = (240 - GetStringTextLen(str)) / 2;
+    if (cursorX < 0) {
+        cursorX = 0;
+    }
+    Text_SetCursor(&classNameText, cursorX);
     Text_DrawString(&classNameText, str);
     PutText(
         &classNameText, TILEMAP_LOCATED(gBG0TilemapBuffer, 0, 2));
@@ -388,7 +399,7 @@ void ClassIntro_Init(struct OpInfoEnterProc* proc) {
 #endif
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    BG_EnableSyncByMask(BG0_SYNC_BIT | BG2_SYNC_BIT);
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT | BG2_SYNC_BIT);
 #else
     BG_EnableSyncByMask(4);
 #endif
@@ -416,8 +427,10 @@ void ClassIntro_LoopBackdropFadeIn(struct OpInfoEnterProc* proc) {
 extern struct ProcCmd CONST_DATA gProcScr_ClassIntro_FlareFX[];
 
 void ClassIntro_LoopIn(struct OpInfoEnterProc* proc) {
+#if !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     int unkA;
     int unkB;
+#endif
 
     if (proc->timer == 60) {
         proc->iconProc = StartClassNameIntroIcon(proc, proc->classReelEnt->classId);
@@ -431,6 +444,7 @@ void ClassIntro_LoopIn(struct OpInfoEnterProc* proc) {
         return;
     }
 
+#if !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     if (proc->timer > 15) {
         unkA = (proc->timer - 0x10);
 
@@ -443,6 +457,7 @@ void ClassIntro_LoopIn(struct OpInfoEnterProc* proc) {
             }
         }
     }
+#endif
 
     proc->timer++;
 
@@ -462,6 +477,7 @@ void ClassIntro_LoopOut(struct OpInfoEnterProc* proc) {
         return;
     }
 
+#if !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     if ((proc->timer % 3) == 0) {
 
         if ((proc->timer / 3) < proc->classNameLength) {
@@ -469,6 +485,7 @@ void ClassIntro_LoopOut(struct OpInfoEnterProc* proc) {
         }
 
     }
+#endif
 
     proc->timer++;
 
@@ -1508,32 +1525,38 @@ void ClassStatsDisplay_Loop(struct OpInfoGaugeDrawProc* proc) {
     x = ((120 - proc->unk_34) / 2) + proc->unk_35;
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    GetStringFromIndexInBufferWithLimit(
-        GetClassData(proc->unk_30->classReelEnt->classId)->nameTextId,
-        buffer,
-        (u32)sizeof(buffer));
-    TileMap_FillRect(
-        TILEMAP_LOCATED(
-            gBG0TilemapBuffer, OPINFO_CLASS_STATS_NAME_TILE_X, 0),
-        OPINFO_CLASS_STATS_NAME_TILE_WIDTH,
-        2,
-        0);
-    classNameText.chr_position = proc->unk_2c;
-    classNameText.tile_width = OPINFO_CLASS_STATS_NAME_TILE_WIDTH;
-    classNameText.db_id = 0;
-    classNameText.db_enabled = FALSE;
-    classNameText.is_printing = FALSE;
-    ClearText(&classNameText);
-    Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
-    Text_SetCursor(
-        &classNameText,
-        x - OPINFO_CLASS_STATS_NAME_TILE_X * 8);
-    Text_DrawString(&classNameText, buffer);
-    PutText(
-        &classNameText,
-        TILEMAP_LOCATED(
-            gBG0TilemapBuffer, OPINFO_CLASS_STATS_NAME_TILE_X, 0));
-    BG_EnableSyncByMask(BG0_SYNC_BIT);
+    if (proc->unk_2a == 0) {
+        int cursorX;
+
+        GetStringFromIndexInBufferWithLimit(
+            GetClassData(proc->unk_30->classReelEnt->classId)->nameTextId,
+            buffer,
+            (u32)sizeof(buffer));
+        TileMap_FillRect(
+            TILEMAP_LOCATED(
+                gBG0TilemapBuffer, OPINFO_CLASS_STATS_NAME_TILE_X, 0),
+            OPINFO_CLASS_STATS_NAME_TILE_WIDTH,
+            2,
+            0);
+        classNameText.chr_position = proc->unk_2c;
+        classNameText.tile_width = OPINFO_CLASS_STATS_NAME_TILE_WIDTH;
+        classNameText.db_id = 0;
+        classNameText.db_enabled = FALSE;
+        classNameText.is_printing = FALSE;
+        ClearText(&classNameText);
+        Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
+        cursorX = x - OPINFO_CLASS_STATS_NAME_TILE_X * 8;
+        if (cursorX < 0) {
+            cursorX = 0;
+        }
+        Text_SetCursor(&classNameText, cursorX);
+        Text_DrawString(&classNameText, buffer);
+        PutText(
+            &classNameText,
+            TILEMAP_LOCATED(
+                gBG0TilemapBuffer, OPINFO_CLASS_STATS_NAME_TILE_X, 0));
+        BG_EnableSyncByMask(BG0_SYNC_BIT);
+    }
 #else
     GetClassReelName(proc->unk_30->classReelEnt->classId, buffer);
 
@@ -1589,7 +1612,16 @@ ProcPtr StartClassStatsDisplay(ProcPtr proc) {
 }
 
 void SetClassStatsDisplayNameX(ProcPtr proc, int unk) {
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    struct OpInfoGaugeDrawProc *gaugeProc = (struct OpInfoGaugeDrawProc *)proc;
+
+    if (gaugeProc->unk_35 != unk) {
+        gaugeProc->unk_35 = unk;
+        gaugeProc->unk_2a = 0;
+    }
+#else
     ((struct OpInfoGaugeDrawProc*)(proc))->unk_35 = unk;
+#endif
     return;
 }
 

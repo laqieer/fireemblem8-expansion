@@ -336,7 +336,7 @@ int GetPlayerLeaderPid(void)
             break;
     }
 
-    if ((u8)gPlaySt.chapterIndex == CHAPTER_L_5X)
+    if (IsVanillaCh5xIsolatedChapter((u8)gPlaySt.chapterIndex))
     {
         return CHARACTER_EPHRAIM;
     }

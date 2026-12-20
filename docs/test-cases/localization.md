@@ -659,3 +659,119 @@ and the archival lane is not built or changed by this case.
 Use `make clean_fast` for ignored artifacts. The final live provenance gate
 requires separately authorized local ROM inputs and is not a substitute for,
 or required by, these shipped tester procedures.
+
+## TC-CORE-CJK-CLASSREEL-001: Keep CJK Class Reel free of letter-sprite and VRAM flicker
+
+- **Feature / originating issue:** `localized-text-input-ui` /
+  [#562](https://github.com/laqieer/fireemblem8-expansion/issues/562).
+- **Supported configuration or artifact:** modern host-native text-consumer
+  profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` CJK profile and `0x01u`
+  English-only negative control); modern AAPCS CJK/multi-locale ROMs (e.g.
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`).
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler. Do not run concurrent text-consumer host tests in
+  the same checkout because they share the transient host build directory.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_reel_avoids_letter_sprites_and_vram_flicker -v
+   ```
+
+2. Verify `ClassIntro_Init`, `ClassIntro_LoopIn`, `ClassIntro_LoopOut`,
+   `ClassStatsDisplay_Init`, `ClassStatsDisplay_Loop`, and
+   `SetClassStatsDisplayNameX` against real compiled `src/opinfo.c` under both
+   `FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` and `0x01u`.
+
+### Expected result
+
+In the CJK/localized profile, `ClassIntro_Init` draws the centered class name
+on BG0 using unused BG palette 6 (preserving BG palettes 0..2 for
+`Pal_ChapterIntro_LensFlare`), zeroes BG palette 4 prior to enabling `bg0_on`,
+and spawns zero letter-sprite procs. Even under adversarial non-zero
+`classNameLength`, `ClassIntro_LoopIn` spawns zero letter-sprite procs and
+`ClassIntro_LoopOut` never calls `Proc_Break(NULL)`. On the stats screen,
+`ClassStatsDisplay_Loop` renders the class name once on the first tick instead
+of clearing live VRAM every frame, and redraws only if
+`SetClassStatsDisplayNameX` changes `x`.
+
+### Negative control
+
+In the English-only (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u`) control built
+from the same `src/opinfo.c`, vanilla letter-sprite spawning in
+`ClassIntro_Init`/`ClassIntro_LoopIn` and per-letter `Proc_Break` fade-out in
+`ClassIntro_LoopOut` remain intact.
+
+### Interactions and save compatibility
+
+Uses the existing `FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED` build guard and
+`src/opinfo.c` proc lifecycle with no new compile flag, save field, migration,
+or archival-lane impact.
+
+### Automation
+
+- `python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_reel_avoids_letter_sprites_and_vram_flicker -v`
+  — `scripts/texttools/tests/classreel_cjk_host_test.c`.
+
+### Cleanup and limitations
+
+The unittest cleans its own transient build directory on teardown. Host tests
+verify proc lifecycle, palette preservation, and draw cadence against minimal
+stubs; full-frame GBA rendering remains covered by modern ROM builds.
+
+## TC-CORE-CJK-SUPPORT-001: Order support remaining count by active runtime locale
+
+- **Feature / originating issue:** `localized-text-input-ui` /
+  [#562](https://github.com/laqieer/fireemblem8-expansion/issues/562).
+- **Supported configuration or artifact:** modern host-native text-consumer
+  profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` multi-locale profile and
+  `0x01u` English-only negative control); multi-locale modern AAPCS ROMs.
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_support_remaining_count_ordering_per_active_locale -v
+   ```
+
+2. Inspect `DrawSupportSubScreenRemainingText` draw order and coordinates for
+   `remainingSupports` values `5`, `0`, and `12` across `zh-Hans`, `ja`, `en`,
+   and `fr` within the same multi-locale binary, plus the English-only build.
+
+### Expected result
+
+When the active runtime locale is `zh-Hans` or `ja`, the count is drawn before
+`0x5AC` (`"回"`) with zero overlap inside the 80-pixel sprite window (`x=48..127`),
+producing `"剩余对话 5回"` / `"残り会話数 5回"` (and `"0回"` in gray when `0`,
+`"12回"` for two digits). When the active runtime locale is `en` or a European
+locale inside the same multi-locale ROM, `0x5AC` (`"x"`) is drawn at `x=96`
+before the count (`"Remaining x5"`).
+
+### Negative control
+
+The English-only (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u`) build and runtime
+`en`/`fr` selections retain exact vanilla FE8U prefix ordering (`"x"` at `x=96`
+followed by the right-aligned number at `CountDigits(n) * 8 + 96`).
+
+### Interactions and save compatibility
+
+Queries `ExpansionLocale_GetCurrent()` at runtime under
+`FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED` with no new compile flag, save
+field, migration, or archival-lane change.
+
+### Automation
+
+- `python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_support_remaining_count_ordering_per_active_locale -v`
+  — `scripts/texttools/tests/support_remaining_host_test.c`.
+
+### Cleanup and limitations
+
+The unittest removes its transient build directory on teardown. Host assertions
+verify exact draw ordering, colors, and pixel coordinates on real compiled
+`src/uisupport.c` and `src/bonusclaim_helpbox.c`.
+
