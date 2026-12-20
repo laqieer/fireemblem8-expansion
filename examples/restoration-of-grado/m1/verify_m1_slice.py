@@ -867,7 +867,7 @@ def check_ch02_emulator(
             or (ch01_intro["0x0300525c"] & 0x10) != 0x10
             or ch01_intro["0x06005000"] != 0
             or not _is_valid_grado_title_fg_word(ch01_intro["0x06005110"])
-            or not _is_valid_grado_title_fg_word(ch01_intro["0x06005190"])
+            or not _is_valid_grado_title_fg_word(ch01_intro["0x0600519c"])
             or ch01_reva["gplayst+0x08"] != 500
             or ch01_reva["gunitarrayblue+0xe0"] != 2
             or intro["gplayst+0x0e"] != 2

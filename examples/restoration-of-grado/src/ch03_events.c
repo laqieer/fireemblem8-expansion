@@ -713,9 +713,10 @@ static void GradoCh03_SpawnTurn5(void) { GradoCh03_SpawnReinforceWave(5); }
 static void GradoCh03_SpawnTurn7(void) { GradoCh03_SpawnReinforceWave(7); }
 
 static CONST_DATA EventScr EventScr_GradoCh03_Opening[] = {
-    MUSC(SONG_TRUTH_DESPAIR_AND_HOPE)
+    MUSC(SONG_INDIGNATION)
     ASMC(GradoCh03_InitOpeningState)
     FADU(16)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_OPEN_01_NARRATION)
     TEXTEND
@@ -726,6 +727,7 @@ static CONST_DATA EventScr EventScr_GradoCh03_Opening[] = {
     REMA
     ASMC(GradoCh03_SlotCIsLocal)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_OPEN_01_LOCAL)
     TEXTEND
@@ -745,6 +747,7 @@ static CONST_DATA EventScr EventScr_GradoCh03_TalkKahn[] = {
     REMA
     ASMC(GradoCh03_ApplyFactionSwitch)
     BEQ(0x1, EVT_SLOT_7, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
@@ -763,6 +766,7 @@ static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
     ASMC(GradoCh03_CanActiveBlueCaptureBanner)
     BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordOmenFlag)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_OMEN_BANNER)
     TEXTEND
@@ -770,6 +774,7 @@ static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
     ASMC(GradoCh03_ApplyFactionSwitch)
     BEQ(0x2, EVT_SLOT_7, EVT_SLOT_0)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
@@ -781,6 +786,7 @@ static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
     REMA
     GOTO(0x2)
 LABEL(0x1)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_KAHN_FALLEN)
     TEXTEND
@@ -826,12 +832,14 @@ static CONST_DATA EventScr EventScr_GradoCh03_Ending[] = {
     ASMC(GradoCh03_RecordClear)
     ASMC(GradoCh03_SlotCWyvernsHigh)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_END_01_HIGH)
     TEXTEND
     REMA
     GOTO(0x2)
 LABEL(0x1)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_END_01_LOW)
     TEXTEND

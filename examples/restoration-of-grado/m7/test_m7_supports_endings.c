@@ -1176,14 +1176,14 @@ static void Test_DefeatClassificationAndDisplayedText(void)
                 {
                     assert(strcmp(
                         displayed,
-                        "Died at\x1F\x01""Funeral of an Empire.\x1F\x01"
+                        "Died at\x1F\x01""Prologue: Funeral of an Empire.\x1F\x01"
                         "The smuggler who hoped to change never\x01""lived to see that day.") == 0);
                 }
                 else if (pid == CHARACTER_LARACHEL)
                 {
                     assert(strcmp(
                         displayed,
-                        "Died at\x1F\x01""An Empire Without an Emperor.\x1F\x01"
+                        "Died at\x1F\x01""Ch.2: An Empire Without an Emperor.\x1F\x01"
                         "Rausten's holy princess left prayers yet\x01""unfulfilled.") == 0);
                 }
             }

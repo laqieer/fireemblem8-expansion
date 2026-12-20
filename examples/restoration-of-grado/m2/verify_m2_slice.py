@@ -1365,7 +1365,7 @@ def check_m2_emulator(
             "CH-01 intro title",
             ch01_intro,
             title_id=1,
-            fg_addrs=(0x06005110, 0x06005190),
+            fg_addrs=(0x06005110, 0x0600519C),
             repo_root=repo_root,
         )
 

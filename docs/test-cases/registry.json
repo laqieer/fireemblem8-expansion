@@ -259,12 +259,14 @@
       "id": "grado-m10-playable-alpha",
       "title": "Restoration of Grado M10 complete 22-chapter playable Alpha qualification",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/338"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/338",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/564"
       ],
       "reference": "examples/restoration-of-grado/m10/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-M10-001"
+        "TC-GRADO-M10-001",
+        "TC-GRADO-PRESENTATION-001"
       ]
     },
     {
@@ -6809,6 +6811,36 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-PRESENTATION-001",
+      "title": "Verify Restoration of Grado 22-chapter title numbering, prepScreenNumber encoding, centered scroll boxes, and solemn/dramatic story, map, and boss BGM",
+      "feature_id": "grado-m10-playable-alpha",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/564",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m10/README.md",
+      "anchor": "tester-facing-case-tc-grado-presentation-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado chapters fix chapter title numbering across en/ja/zh-Hans within the 192px banner, encode prepScreenNumber under FE8's (n >> 1, n & 1) rule, center every framed parchment scroll narration box (EVT_SLOT_B = 0xFFFFFFFF) with zero unframed speakerless TEXTSTART calls, and play tonally fitting solemn/dramatic opening, ending, map, and boss battle BGM (including CH-00 funeral SONG_SORROW -> ambush SONG_TENSION -> map SONG_CONFRONT_THE_PAST and all 23 Grado bosses).",
+      "prerequisites": "Clean checkout with Python 3, host gcc, and optional built primary 32 MiB release ROM/ELF + headless libmGBA for live RAM probe checks.",
+      "actions": "Run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v and python3 examples/restoration-of-grado/text/adapter.py check-release.",
+      "expected_result": "All 22 chapters' prepScreenNumber decode to exact (chapterNum, isGaiden) pairs; all 66 trilingual UI-TITLE-CH-* strings carry consistent chapter numbering with 0 missing glyphs and <= 192px width; preprocessed FE8 EventScr bytecode across all 22 ch*_events.c files has 0 uncentered TUTORIALTEXTBOXSTART boxes and 0 unframed speakerless TEXTSTART calls; all 22 chapters have valid non-zero map/cutscene BGM and all 23 bosses resolve valid boss battle BGM via GetBanimBossBGM(); live ARM7TDMI observes CH-00 SONG_SORROW -> SONG_TENSION -> centered scroll box (0x0110) -> SONG_CONFRONT_THE_PAST.",
+      "negative_control": "Uncentered TUTORIALTEXTBOXSTART and bare TEXTSTART on speakerless narration are rejected by the EventScr bytecode auditor; playable lord GRADO_CHAR_AMELIA returns -1 from GetBanimBossBGM(); default framework src/chapterdata.c and src/banim-efxsound.c remain untouched.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado (providers/chapterdata.c, providers/banim-efxsound.c, src/ch*_events.c, text/catalog.*.json & release providers); zero changes to vanilla FE8 behavior.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout changes.",
+      "cleanup": "Host compilation, preprocessing, and live emulator scenarios run strictly in temporary directories leaving tracked files clean.",
+      "limitations": "Live ARM7TDMI RAM verification skips cleanly when the built primary ROM/ELF is absent; subjective audio pacing remains human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py"
         }
       ]
     },

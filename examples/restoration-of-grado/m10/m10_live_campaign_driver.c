@@ -1301,7 +1301,9 @@ static bool drive_to_character_endings(struct mCore * core, enum DriverMode mode
         if (p_ce) {
             for (int w = 0; w < 240; ++w) {
                 uint32_t ptr = rd32(core, p_ce + 0x30u);
-                if (ptr >= 0x08000000u && ptr < 0x0A000000u) {
+                uint32_t unit_a = rd32(core, p_ce + 0x38u);
+                if (ptr >= 0x08000000u && ptr < 0x0A000000u
+                    && unit_a >= 0x02000000u && unit_a < 0x02040000u) {
                     *out_ending_ptr = ptr;
                     return true;
                 }
