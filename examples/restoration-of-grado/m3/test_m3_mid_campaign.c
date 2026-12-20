@@ -1919,11 +1919,12 @@ static void RunTestReviewRegressions(void)
     EXPECT(sCallEventCount == 0 && !CheckFlag(EVFLAG_TMP(20)));
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_GREEN);
 
-    /* 2. Finding 4935865804: remapped CH-05 (slot 5) restores convoy & Supply access
-     *    while vanilla GradoNative_HasConvoyAccess() returns FALSE for slot 5. */
+    /* 2. Remapped CH-05 (slot 5) restores convoy & Supply access via both
+     *    core IsVanillaCh5xIsolatedChapter() (GradoNative_HasConvoyAccess) and Grado override. */
     ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1);
     GradoCh05_InitOpeningState();
-    EXPECT(GradoNative_HasConvoyAccess() == FALSE);
+    EXPECT(IsVanillaCh5xIsolatedChapter(GRADO_CHAPTER_CH05) == FALSE);
+    EXPECT(GradoNative_HasConvoyAccess() == TRUE);
     EXPECT(HasConvoyAccess() == TRUE);
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     EXPECT(SupplyUsability(NULL, 0) == MENU_ENABLED);
