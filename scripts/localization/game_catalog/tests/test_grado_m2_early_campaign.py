@@ -262,7 +262,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
             "CH-01 baseline",
             ch01_fp["ch01_intro_grado_title"],
             title_id=1,
-            fg_addrs=(0x06005110, 0x06005190),
+            fg_addrs=(0x06005110, 0x0600519C),
             repo_root=ROOT,
         )
         mod.verify_chapter_title_vram_probes(

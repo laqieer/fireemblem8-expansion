@@ -374,6 +374,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             # [G]-only rendered number substitution must be accepted on Talk segments
             # and rejected on box_dialogue_192 (BoxDialogueInterpreter_Main ignores 0x05).
             d = _copy_text_dir(root_tmp / "g_only_talk")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-WM-CH00.PART1":
+                    seg["renderer"] = "talk_dialogue_240"
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
@@ -407,6 +413,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
             # Eye/blink control without a loaded face in the active slot (including after [ClearFace]) must be rejected.
             d = _copy_text_dir(root_tmp / "wink_unloaded")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-WM-CH00.PART1":
+                    seg["renderer"] = "talk_dialogue_240"
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
@@ -514,6 +526,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             d = _copy_text_dir(root_tmp / "load_ow_faces")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-WM-CH00.PART1":
+                    seg["renderer"] = "talk_dialogue_240"
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
             cat["strings"]["SCN-WM-CH00.PART1"] = "テスト[LoadOverworldFaces][A][X]"
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
@@ -625,6 +643,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 ("speakerless_open_slot_tact", "[OpenMidLeft][Tact][X]"),
             ):
                 d = _copy_text_dir(root_tmp / label)
+                b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+                for seg in b["segments"]:
+                    if seg["segment_id"] == "SCN-WM-CH00.PART1":
+                        seg["renderer"] = "talk_dialogue_240"
+                        break
+                (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
                 for loc in ("en", "ja", "zh-Hans"):
                     cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
                     cat["strings"]["SCN-WM-CH00.PART1"] = payload
@@ -685,9 +709,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
             self.assertEqual(en_report["target_count"], 1004)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 352)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 352)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 440)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 346)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 346)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 446)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
             helpbox_targets = {
                 rec["target_id"]

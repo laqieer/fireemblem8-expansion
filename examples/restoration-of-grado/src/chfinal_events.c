@@ -219,7 +219,7 @@ void GradoChFinal_ReadRetreatNatasha(void) { GradoChFinal_ReadSymbolSlotC(GRADO_
 
 /* Static-admission-safe EventScr macros: every TEXTSHOW uses a literal GRADO_MSG_* constant! */
 #define GRADO_END_BOX(msgId) \
-    TUTORIALTEXTBOXSTART TEXTSHOW(msgId) TEXTEND REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(msgId) TEXTEND REMA
 
 #define GRADO_END_3WAY(readerFn, msg1, msg2, msg3, lbl2, lbl3, lblDone) \
     ASMC(readerFn) \
@@ -345,10 +345,10 @@ GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndForeign,   FOREIGN)
 GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndReckoning, RECKONING);
 
 static CONST_DATA EventScr EventScr_GradoChFinal_Opening[] = {
-    MUSC(SONG_RETURN_OF_THE_DEMON_KING)
+    MUSC(SONG_THE_PRINCES_DESPAIR)
     ASMC(GradoChFinal_InitOpeningState)
     FADU(16)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_OPEN_01_NARRATION) TEXTEND REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_OPEN_01_TALK) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoChFinal_InitOpeningState)
@@ -357,7 +357,7 @@ static CONST_DATA EventScr EventScr_GradoChFinal_Opening[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoChFinal_Ending[] = {
-    MUSC(SONG_VICTORY)
+    MUSC(SONG_VICTORY_AND_THE_FUTURE)
 LABEL(0x10)
     ASMC(GradoChFinal_CheckDirectionSet)
     BNE(0x11, EVT_SLOT_C, EVT_SLOT_0)

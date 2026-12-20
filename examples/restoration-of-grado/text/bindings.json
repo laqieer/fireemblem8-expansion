@@ -2173,7 +2173,7 @@
       "chapter": "CH-00",
       "msg_id": "0x002E",
       "macro": "GRADO_MSG_SCN_WM_CH00_PART1",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -2225,7 +2225,7 @@
       "chapter": "CH-00",
       "msg_id": "0x0031",
       "macro": "GRADO_MSG_SCN_WM_CH00_PART4",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3316,7 +3316,7 @@
       "chapter": "CH-02",
       "msg_id": "0x0069",
       "macro": "GRADO_MSG_SCN_WM_CH02_PART1",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3349,7 +3349,7 @@
       "chapter": "CH-02",
       "msg_id": "0x006B",
       "macro": "GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": {
         "kind": "flag_set",
@@ -3400,7 +3400,7 @@
       "chapter": "CH-02",
       "msg_id": "0x006E",
       "macro": "GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED_2",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": {
         "kind": "flag_set",
@@ -3418,7 +3418,7 @@
       "chapter": "CH-02",
       "msg_id": "0x006F",
       "macro": "GRADO_MSG_SCN_WM_CH02_LOCAL",
-      "renderer": "talk_dialogue_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": {
         "kind": "state_equals",
