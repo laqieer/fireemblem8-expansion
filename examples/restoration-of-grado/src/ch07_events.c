@@ -342,9 +342,10 @@ static void GradoCh07_SlotCCormagRetired(void)
 static void GradoCh07_SpawnT4(void) { GradoCh07_SpawnReinforceWave(4); }
 
 static CONST_DATA EventScr EventScr_GradoCh07_Opening[] = {
-    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    MUSC(SONG_LEGACY)
     ASMC(GradoCh07_InitOpeningState)
     FADU(16)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_OPEN_01_NARRATION)
     TEXTEND
@@ -425,10 +426,12 @@ static CONST_DATA EventScr EventScr_GradoCh07_CleanupBaldric[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh07_Turn3[] = {
     ASMC(GradoCh07_RecordOmenFlag)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_OMEN_GLORY)
     TEXTEND
     REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_REINFORCE_WARN)
     TEXTEND
@@ -440,15 +443,17 @@ static CONST_DATA EventScr EventScr_GradoCh07_Turn3[] = {
 static CONST_DATA EventScr EventScr_GradoCh07_Turn4[] = { ASMC(GradoCh07_SpawnT4) EVBIT_T(7) ENDA };
 
 static CONST_DATA EventScr EventScr_GradoCh07_Ending[] = {
-    MUSC(SONG_VICTORY)
+    MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh07_RecordClear)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_END_01_KEPT)
     TEXTEND
     REMA
     GOTO(0x2)
 LABEL(0x1)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_END_01_LOW)
     TEXTEND

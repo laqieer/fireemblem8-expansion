@@ -1502,9 +1502,9 @@ char * GetStringFromIndex(int index)
 {
     sLastTitleMsgId = index;
     if (index == GRADO_MSG_UI_TITLE_CH_00)
-        return "Funeral of an Empire";
+        return "Prologue: Funeral of an Empire";
     if (index == GRADO_MSG_UI_TITLE_CH_02)
-        return "An Empire Without an Emperor";
+        return "Ch.2: An Empire Without an Emperor";
     return "Other";
 }
 
@@ -1535,8 +1535,18 @@ void InitText(struct Text * th, int tileWidth)
 
 int GetStringTextCenteredPos(int x, const char * str)
 {
-    int len = (int)strlen(str) * 6;
-    return (x - len) / 2;
+    int len = 0;
+    const char * p = str;
+
+    while (*p != '\0')
+    {
+        if (*p == ' ' || *p == '.' || *p == ':' || *p == 'i' || *p == 'l' || *p == 'I')
+            len += 3;
+        else
+            len += 5;
+        p++;
+    }
+    return (x > len) ? ((x - len) / 2) : 0;
 }
 
 void Text_InsertDrawString(struct Text * th, int x, int colorId, const char * str)

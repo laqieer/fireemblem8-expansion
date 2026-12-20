@@ -1,8 +1,9 @@
 #include "global.h"
+#include "chapterdata.h"
 
 u32 GetPartyGoldAmount(void) {
     s8 id = gPlaySt.chapterIndex;
-    if (id == 5) {
+    if (IsVanillaCh5xIsolatedChapter(id)) {
         return 0;
     }
     else {

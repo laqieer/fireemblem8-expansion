@@ -2,6 +2,7 @@
   "checkpoints": [
     {
       "frame": 1620,
+      "framebuffer_hash": "fnv1a64-rgb24:3c4d7397d4b181fc",
       "name": "ch06_resumed_on_station",
       "probes": [
         {
@@ -69,11 +70,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:3c4d7397d4b181fc"
+      ]
     },
     {
       "frame": 2210,
+      "framebuffer_hash": "fnv1a64-rgb24:d42dc8179fc8255c",
       "name": "ch06_held_a_start_no_commit",
       "probes": [
         {
@@ -141,11 +142,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:d42dc8179fc8255c"
+      ]
     },
     {
       "frame": 2290,
+      "framebuffer_hash": "fnv1a64-rgb24:375a3c974c28415b",
       "name": "ch06_b_blocked_on_choice",
       "probes": [
         {
@@ -213,11 +214,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:375a3c974c28415b"
+      ]
     },
     {
       "frame": 2850,
+      "framebuffer_hash": "fnv1a64-rgb24:f609076c031f783d",
       "name": "ch06_pending_held_a_confirm_no_commit",
       "probes": [
         {
@@ -285,11 +286,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:f609076c031f783d"
+      ]
     },
     {
       "frame": 2980,
+      "framebuffer_hash": "fnv1a64-rgb24:40b13b9847ce9699",
       "name": "ch06_after_b_cancel_back",
       "probes": [
         {
@@ -357,11 +358,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:40b13b9847ce9699"
+      ]
     },
     {
       "frame": 3160,
+      "framebuffer_hash": "fnv1a64-rgb24:728b56f2364c1e92",
       "name": "ch06_pending_limited",
       "probes": [
         {
@@ -429,11 +430,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:4bc65e369fdfd853"
+      ]
     },
     {
       "frame": 4400,
+      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a",
       "name": "ch06_confirmed_limited_to_ch07",
       "probes": [
         {
@@ -501,8 +502,7 @@
           "size": 1,
           "value": "0x01"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a"
+      ]
     }
   ],
   "format_version": 2,

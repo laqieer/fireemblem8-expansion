@@ -259,12 +259,14 @@
       "id": "grado-m10-playable-alpha",
       "title": "Restoration of Grado M10 complete 22-chapter playable Alpha qualification",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/338"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/338",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/564"
       ],
       "reference": "examples/restoration-of-grado/m10/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-M10-001"
+        "TC-GRADO-M10-001",
+        "TC-GRADO-PRESENTATION-001"
       ]
     },
     {
@@ -302,7 +304,8 @@
       "reference": "docs/project_selection.md",
       "status": "current",
       "required_cases": [
-        "TC-PROJECT-SELECTION-001"
+        "TC-PROJECT-SELECTION-001",
+        "TC-CORE-CH5X-ISOLATION-001"
       ]
     },
     {
@@ -654,7 +657,9 @@
         "TC-TEXT-NATIVE-GRAMMAR-001",
         "TC-TEXT-NATIVE-TERMINATOR-001",
         "TC-CORE-UDF-001",
-        "TC-CORE-UDF-002"
+        "TC-CORE-UDF-002",
+        "TC-CORE-CJK-CLASSREEL-001",
+        "TC-CORE-CJK-SUPPORT-001"
       ]
     },
     {
@@ -6813,6 +6818,36 @@
       ]
     },
     {
+      "id": "TC-GRADO-PRESENTATION-001",
+      "title": "Verify Restoration of Grado 22-chapter title numbering, prepScreenNumber encoding, centered scroll boxes, and solemn/dramatic story, map, and boss BGM",
+      "feature_id": "grado-m10-playable-alpha",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/564",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m10/README.md",
+      "anchor": "tester-facing-case-tc-grado-presentation-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado chapters fix chapter title numbering across en/ja/zh-Hans within the 192px banner, encode prepScreenNumber under FE8's (n >> 1, n & 1) rule, center every framed parchment scroll narration box (EVT_SLOT_B = 0xFFFFFFFF) with zero unframed speakerless TEXTSTART calls, and play tonally fitting solemn/dramatic opening, ending, map, and boss battle BGM (including CH-00 funeral SONG_SORROW -> ambush SONG_TENSION -> map SONG_CONFRONT_THE_PAST and all 23 Grado bosses).",
+      "prerequisites": "Clean checkout with Python 3, host gcc, and optional built primary 32 MiB release ROM/ELF + headless libmGBA for live RAM probe checks.",
+      "actions": "Run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v and python3 examples/restoration-of-grado/text/adapter.py check-release.",
+      "expected_result": "All 22 chapters' prepScreenNumber decode to exact (chapterNum, isGaiden) pairs; all 66 trilingual UI-TITLE-CH-* strings carry consistent chapter numbering with 0 missing glyphs and <= 192px width; preprocessed FE8 EventScr bytecode across all 22 ch*_events.c files has 0 uncentered TUTORIALTEXTBOXSTART boxes and 0 unframed speakerless TEXTSTART calls; all 22 chapters have valid non-zero map/cutscene BGM and all 23 bosses resolve valid boss battle BGM via GetBanimBossBGM(); live ARM7TDMI observes CH-00 SONG_SORROW -> SONG_TENSION -> centered scroll box (0x0110) -> SONG_CONFRONT_THE_PAST.",
+      "negative_control": "Uncentered TUTORIALTEXTBOXSTART and bare TEXTSTART on speakerless narration are rejected by the EventScr bytecode auditor; playable lord GRADO_CHAR_AMELIA returns -1 from GetBanimBossBGM(); default framework src/chapterdata.c and src/banim-efxsound.c remain untouched.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado (providers/chapterdata.c, providers/banim-efxsound.c, src/ch*_events.c, text/catalog.*.json & release providers); zero changes to vanilla FE8 behavior.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout changes.",
+      "cleanup": "Host compilation, preprocessing, and live emulator scenarios run strictly in temporary directories leaving tracked files clean.",
+      "limitations": "Live ARM7TDMI RAM verification skips cleanly when the built primary ROM/ELF is absent; subjective audio pacing remains human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py"
+        }
+      ]
+    },
+    {
       "id": "TC-FLASHCART-001",
       "title": "Disable in-game autosave while preserving manual Suspend and Save",
       "feature_id": "flashcart-autosave-suppression",
@@ -7030,6 +7065,97 @@
         {
           "command": "make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_udf_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CJK-CLASSREEL-001",
+      "title": "Keep CJK Class Reel free of letter-sprite and VRAM flicker",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-cjk-classreel-001-keep-cjk-class-reel-free-of-letter-sprite-and-vram-flicker",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "English-only negative control with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"
+      ],
+      "purpose": "Verify CJK Class Reel avoids letter-sprite spawning, NULL letterProcsPtr Proc_Break, lens-flare palette 0 clobbering, and per-frame stats-name VRAM redraw flicker.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; do not run concurrent text-consumer host tests in the same checkout.",
+      "actions": "Run the classreel host-native unittest compiling real src/opinfo.c in both CJK and English-only modes.",
+      "expected_result": "CJK ClassIntro draws on BG0 palette 6 without overwriting lens flare palettes 0..2, zeroes palette 4, spawns zero letter procs even with adversarial classNameLength, never calls Proc_Break(NULL), and ClassStatsDisplay_Loop draws once unless SetClassStatsDisplayNameX changes X.",
+      "negative_control": "The English-only FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u control preserves vanilla letter-sprite spawning in ClassIntro_Init/ClassIntro_LoopIn and per-letter Proc_Break in ClassIntro_LoopOut.",
+      "interactions": "Uses existing FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED guards in src/opinfo.c with no new compile flag or archival-lane impact.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests verify real compiled proc lifecycle, palette preservation, and draw cadence using minimal stubs; full target rendering is covered by modern ROM builds.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_reel_avoids_letter_sprites_and_vram_flicker -v",
+          "evidence": "scripts/texttools/tests/classreel_cjk_host_test.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CJK-SUPPORT-001",
+      "title": "Order support remaining count by active runtime locale",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-cjk-support-001-order-support-remaining-count-by-active-runtime-locale",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "English-only negative control with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"
+      ],
+      "purpose": "Verify DrawSupportSubScreenRemainingText draws count before suffix for zh-Hans/ja and prefix before count for en/EU locales at runtime.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the support-remaining host-native unittest compiling real src/uisupport.c and src/bonusclaim_helpbox.c in multi-locale and English-only modes for counts 5, 0, and 12.",
+      "expected_result": "zh-Hans and ja draw the number before 0x5AC within the 80-pixel sprite box with zero overlap; en and fr in the same multi-locale binary keep prefix x at x=96 before the count.",
+      "negative_control": "The English-only FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u build and runtime en/fr locales preserve vanilla prefix-before-number ordering.",
+      "interactions": "Queries ExpansionLocale_GetCurrent() at runtime under FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED; no new compile flag or archival impact.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host assertions verify real draw ordering, colors, and pixel coordinates on compiled src/uisupport.c and src/bonusclaim_helpbox.c.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_support_remaining_count_ordering_per_active_locale -v",
+          "evidence": "scripts/texttools/tests/support_remaining_host_test.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CH5X-ISOLATION-001",
+      "title": "Restrict vanilla Ch5x slot-5 isolation to vanilla Ch5x metadata",
+      "feature_id": "project-input-selection",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-ch5x-isolation-001-restrict-vanilla-ch5x-slot-5-isolation-to-vanilla-ch5x-metadata",
+      "profiles": [
+        "Modern host-native build (-DMODERN=1) compiling src/bmgold.c, src/bmcontainer.c, src/prep_sallycursor.c, and src/bmdifficulty.c",
+        "Archival C89 negative control (without -DMODERN) and Restoration of Grado M3 native suite"
+      ],
+      "purpose": "Verify non-vanilla chapters at slot 5 preserve party gold, convoy access, leader resolution, and seize checks while vanilla FE8 Ch5x retains identical isolation.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the Ch5x isolation native unittest and the Restoration of Grado M3 native suite.",
+      "expected_result": "Non-vanilla slot-5 chapters resolve IsVanillaCh5xIsolatedChapter(CHAPTER_L_5X) as FALSE and keep partyGoldAmount, convoy access, and mode-based leader/seize resolution.",
+      "negative_control": "Vanilla FE8 Ch5x (internalName I05, hasPrepScreen FALSE), NULL/zeroed chapter entries, and archival non-MODERN builds return TRUE and preserve 0 gold, no convoy, and CHARACTER_EPHRAIM leader/seize.",
+      "interactions": "Uses existing GetROMChapterStruct() metadata in include/chapterdata.h with no project-name hardcoding or new compile flags.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests cover the four core C callers and Grado M3 integration; full ROM builds verify end-to-end target linking.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v",
+          "evidence": "scripts/modernize/tests/ch5x_isolation_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
         }
       ]
     },

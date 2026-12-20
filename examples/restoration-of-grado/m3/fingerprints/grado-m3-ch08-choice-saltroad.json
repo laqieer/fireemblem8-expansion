@@ -2,6 +2,7 @@
   "checkpoints": [
     {
       "frame": 1620,
+      "framebuffer_hash": "fnv1a64-rgb24:d26329758f49702b",
       "name": "ch08_resumed_on_customs",
       "probes": [
         {
@@ -74,11 +75,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:d26329758f49702b"
+      ]
     },
     {
       "frame": 2210,
+      "framebuffer_hash": "fnv1a64-rgb24:f2fc57bf330d4515",
       "name": "ch08_held_a_start_no_commit",
       "probes": [
         {
@@ -151,11 +152,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:f2fc57bf330d4515"
+      ]
     },
     {
       "frame": 2290,
+      "framebuffer_hash": "fnv1a64-rgb24:20e3fe4b728d6f96",
       "name": "ch08_b_blocked_on_choice",
       "probes": [
         {
@@ -228,11 +229,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:20e3fe4b728d6f96"
+      ]
     },
     {
       "frame": 2850,
+      "framebuffer_hash": "fnv1a64-rgb24:b2d9471b31ca8de2",
       "name": "ch08_pending_held_a_confirm_no_commit",
       "probes": [
         {
@@ -305,11 +306,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:b2d9471b31ca8de2"
+      ]
     },
     {
       "frame": 2980,
+      "framebuffer_hash": "fnv1a64-rgb24:78dae7e2601db553",
       "name": "ch08_after_b_cancel_back",
       "probes": [
         {
@@ -382,11 +383,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:78dae7e2601db553"
+      ]
     },
     {
       "frame": 3180,
+      "framebuffer_hash": "fnv1a64-rgb24:a399f46a9a764e7b",
       "name": "ch08_pending_autonomy",
       "probes": [
         {
@@ -459,11 +460,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:70a88592fca43c60"
+      ]
     },
     {
       "frame": 4420,
+      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a",
       "name": "ch08_confirmed_autonomy_to_ch09",
       "probes": [
         {
@@ -489,7 +490,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x0018001c"
+          "value": "0x000c0010"
         },
         {
           "address": "gPlaySt+0x08",
@@ -536,8 +537,7 @@
           "size": 1,
           "value": "0x80"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:82a5451b0a8ced65"
+      ]
     }
   ],
   "format_version": 2,

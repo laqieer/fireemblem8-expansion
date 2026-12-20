@@ -32,7 +32,7 @@ real cross-chapter production integration defects (all fixed in production code)
      ("Narube River") and `0x4D` ("Neleras Peak") on Chapter Intro & Chapter Status screens.
    - **Fix:** Extended `GetChapterTitleWM` to `chapterData->chapterIndex <= GRADO_CHAPTER_CHFINAL`.
      Verified both natively (all 22 chapters return exact `title_wm_id == chapterIndex`)
-     and live on ARM7TDMI (`CH-16` renders `"The Southern Fissure"`).
+     and live on ARM7TDMI (`CH-16` renders `"Ch.16: The Southern Fissure"`).
 2. **`M10-DEFECT-002` — Missing M5/M6 Scripted Chest & M3–M6 Village `MapChange` Entries (`providers/chapterdata.c`):**
    - **Defect:** All 7 M5/M6 scripted chests dispatched by `grado_chest_dispatch.c`
      (`CH-14 (15,2)`, `CH-15 (14,2)`, `CH-16 (16,10)`, `CH-17 (3,2)/(16,2)/(16,11)`,
@@ -221,3 +221,22 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - **M12 Release Candidate (`#340`):** Full 4-profile built-ROM RC freeze (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`) and real GBA hardware / flashcart / multi-emulator soak testing remain open.
   - **M13 Release & Packaging (`#341`):** Clean-room UPS/BPS release patch generation against legally owned `baserom.gba`, checksums, legal/provenance clearance, and public distribution packaging remain open.
   - Live `check_m10_profiles_and_budgets` and `check_m10_emulator` require freshly built `primary` and `reference` release ROMs/ELFs under `build/projects/restoration-of-grado/`.
+
+## Tester-Facing Case (`TC-GRADO-PRESENTATION-001`)
+
+- **Case ID:** `TC-GRADO-PRESENTATION-001` (Issue `#564`, Umbrella `#311`)
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado` `FE8_PROJECT_PROFILE=primary` (`en,ja,zh-Hans`, 32 MiB, schema v1 epoch `256`), plus unselected `FE8_PROJECT=default` negative control.
+- **Prerequisites & clean state:** Clean checkout with Python 3, host `gcc`, and (for live ARM7TDMI verification) a built `primary` release ROM/ELF and headless `libmGBA`.
+- **Exact steps:**
+  1. Run `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v`.
+  2. Verify `python3 examples/restoration-of-grado/text/adapter.py check-release`.
+- **Observable expected results:**
+  - All 22 chapters' compiled `.prepScreenNumber` fields in `providers/chapterdata.c` decode via FE8's `(n >> 1, bool(n & 1))` rule (`src/prep_menuproc.c:PutPrepChapterSprite_Default`) to exact chapter numbers (`CH-00 -> (0, False)`, `CH-03 -> (3, False)`, `CH-05X -> (5, True)`, `CH-18X -> (18, True)`, `CH-FINAL -> (19, False)` at `CHAPTER_E_21` / `PREP_KIND_FINAL_MAP`).
+  - All 22 `UI-TITLE-CH-*` entries in `en`, `ja`, and `zh-Hans` include consistent trilingual chapter numbering (`Prologue:` / `序章 `, `Ch.1:`..`Ch.18:` / `第1章 `..`第18章 `, `Ch.5x:` / `Ch.18x:` / `第*章外伝 ` / `第*章外传 `, `Final:` / `終章 ` / `终章 `), have zero missing CJK glyphs, and measure `<= 192 px` (`GRADO_TITLE_TEXT_TILES = 24`) under real FE8 Latin + Grado CJK system glyph metrics.
+  - Preprocessed FE8 `EventScr` bytecode across all 22 `ch*_events.c` files (including expanded `GRADO_END_BOX` national ending macros) contains zero bare uncentered `TUTORIALTEXTBOXSTART` boxes (`EVT_SLOT_B == 0xFFFFFFFF`), zero unframed speakerless `TEXTSTART` narrations, and zero portrait dialogues misrouted to `TUTORIALTEXTBOXSTART`.
+  - `CH-00` opening plays `SONG_SORROW` (`0x29`) for Vigarde & Lyon's funeral, switches to `SONG_TENSION` (`0x25`) between `TEXTEND` and `TEXTCONT` on the raider ambush, uses solemn `SONG_CONFRONT_THE_PAST` (`0x12`) on Turn 1 Player Phase (never `SONG_DISTANT_ROADS`), all 22 chapters have valid non-zero map/opening/ending BGM IDs, and real `GetBanimBossBGM()` in `providers/banim-efxsound.c` resolves valid boss battle BGM for all 23 Grado bosses (including CH-17 Glen & Valter phantoms).
+  - Live ARM7TDMI `libmGBA` execution on the built `primary` ROM observes `SONG_SORROW (0x29) -> SONG_TENSION (0x25) -> centered scroll box (0x0110) -> SONG_CONFRONT_THE_PAST (0x12)` in exact causal order.
+- **Negative controls:** Uncentered `TUTORIALTEXTBOXSTART` and bare `TEXTSTART` on speakerless narration are rejected by the bytecode auditor; non-boss ally `GRADO_CHAR_AMELIA` returns `-1` from `GetBanimBossBGM()`; default framework `src/chapterdata.c` and `src/banim-efxsound.c` remain untouched.
+- **Dependencies & conflicts:** Project-scoped behind `FE8_PROJECT=restoration-of-grado`; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`) and default vanilla FE8 behavior.
+- **Automation mapping:** Automated end-to-end by `scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py`.
+- **Known limitations:** Live ARM7TDMI RAM probe test skips cleanly when the `primary` release ROM/ELF is not built; subjective musical/aesthetic evaluation remains human playtesting.

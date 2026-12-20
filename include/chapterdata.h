@@ -187,4 +187,31 @@ const struct ChapterEventGroup* GetChapterEventDataPointer(unsigned chIndex);
 const char * GetChapterTitleName(unsigned chIndex);
 u8 IsDifficultMode(void);
 
+#if defined(MODERN)
+static inline bool8 IsVanillaCh5xIsolatedChapter(int chapterIndex)
+{
+    const struct ROMChapterData * chapter;
+
+    if (chapterIndex != 5)
+        return FALSE;
+
+    chapter = GetROMChapterStruct((unsigned)chapterIndex);
+    if (chapter == NULL)
+        return TRUE;
+
+    if (chapter->hasPrepScreen)
+        return FALSE;
+
+    if (chapter->internalName == NULL)
+        return TRUE;
+
+    return (bool8)(chapter->internalName[0] == 'I'
+        && chapter->internalName[1] == '0'
+        && chapter->internalName[2] == '5'
+        && chapter->internalName[3] == '\0');
+}
+#else
+#define IsVanillaCh5xIsolatedChapter(chapterIndex) ((chapterIndex) == 5)
+#endif
+
 #endif // GUARD_CHAPTERDATA_H

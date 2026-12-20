@@ -319,6 +319,125 @@ class TextConsumerNativeTests(unittest.TestCase):
             result.stdout.strip(), "sio_teamlist_host_test: ok"
         )
 
+    def _run_classreel_host_test(self, mode_name: str, locale_mask: str):
+        common = [
+            "cc",
+            "-std=gnu89",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Werror=declaration-after-statement",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-unused-parameter",
+            "-no-pie",
+            "-fsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DMODERN=1",
+            "-DNONMATCHING=1",
+            f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={locale_mask}",
+            "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+            "-I",
+            ROOT / "include",
+        ]
+        opinfo_object = BUILD_DIR / f"opinfo.{mode_name}.o"
+        self._run(
+            common
+            + [
+                "-c",
+                ROOT / "src" / "opinfo.c",
+                "-o",
+                opinfo_object,
+            ]
+        )
+
+        sources = [TEST_DIR / "classreel_cjk_host_test.c"]
+        if locale_mask != "0x01u":
+            sources.append(ROOT / "src" / "text_utf8.c")
+
+        binary = BUILD_DIR / f"classreel_cjk_host_test_{mode_name}"
+        self._run(
+            common
+            + sources
+            + [
+                opinfo_object,
+                "-Wl,--gc-sections",
+                "-Wl,--unresolved-symbols=ignore-all",
+                "-o",
+                binary,
+            ]
+        )
+        result = self._run([binary])
+        self.assertEqual(
+            result.stdout.strip(), "classreel_cjk_host_test: ok"
+        )
+
+    def test_cjk_class_reel_avoids_letter_sprites_and_vram_flicker(self):
+        self._run_classreel_host_test("cjk", "0x07u")
+        self._run_classreel_host_test("en_only", "0x01u")
+
+    def _run_support_remaining_host_test(self, mode_name: str, locale_mask: str):
+        common = [
+            "cc",
+            "-std=gnu89",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Werror=declaration-after-statement",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-unused-parameter",
+            "-no-pie",
+            "-fsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DMODERN=1",
+            "-DNONMATCHING=1",
+            f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={locale_mask}",
+            "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+            "-I",
+            ROOT / "include",
+        ]
+        objects = []
+        for source in ("uisupport.c", "bonusclaim_helpbox.c"):
+            output = BUILD_DIR / f"{Path(source).stem}.{mode_name}.o"
+            self._run(
+                common
+                + [
+                    "-c",
+                    ROOT / "src" / source,
+                    "-o",
+                    output,
+                ]
+            )
+            objects.append(output)
+
+        binary = BUILD_DIR / f"support_remaining_host_test_{mode_name}"
+        self._run(
+            common
+            + [
+                TEST_DIR / "support_remaining_host_test.c",
+            ]
+            + objects
+            + [
+                "-Wl,--gc-sections",
+                "-Wl,--unresolved-symbols=ignore-all",
+                "-o",
+                binary,
+            ]
+        )
+        result = self._run([binary])
+        self.assertEqual(
+            result.stdout.strip(), "support_remaining_host_test: ok"
+        )
+
+    def test_support_remaining_count_ordering_per_active_locale(self):
+        self._run_support_remaining_host_test("cjk_multi", "0x07u")
+        self._run_support_remaining_host_test("en_only", "0x01u")
+
 
 if __name__ == "__main__":
     unittest.main()

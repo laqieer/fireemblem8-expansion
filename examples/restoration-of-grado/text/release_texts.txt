@@ -3,10 +3,10 @@
 #include "../../../texts/texts.txt"
 
 ## GRADO_MSG_UI_TITLE_CH_00
-Funeral of an Empire[X]
+Prologue: Funeral of an Empire[X]
 
 ## GRADO_MSG_UI_TITLE_CH_02
-An Empire Without an Emperor[X]
+Ch.2: An Empire Without an Emperor[X]
 
 ## GRADO_MSG_UI_NAME_CHAR_AMELIA
 Amelia[X]
@@ -396,13 +396,13 @@ A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]
 [OpenFarLeft][LoadFace][FID_Duessel]In this battle, of all battles...[NL]The commanding hand falters first...[A][NL2]Amelia, give the orders for me.[....][NL]Fewer will listen...[A][NL2]But you must not stop.[A][OpenMidLeft][LoadFace][FID_Amelia]General! I'll hold the line.[....][NL]I won't let the orders stop here.[A][X]
 
 ## GRADO_MSG_UI_TITLE_CH_01
-A Recruit Returns[X]
+Ch.1: A Recruit Returns[X]
 
 ## GRADO_MSG_UI_TITLE_CH_03
-Wyverns Return[X]
+Ch.3: Wyverns Return[X]
 
 ## GRADO_MSG_UI_TITLE_CH_04
-Village in Ashes[X]
+Ch.4: Village in Ashes[X]
 
 ## GRADO_MSG_UI_NAME_CHAR_CORMAG
 Cormag[X]
@@ -1230,25 +1230,25 @@ Witness[X]
 Wagon[X]
 
 ## GRADO_MSG_UI_TITLE_CH_13
-Wyverns No Longer Invade[X]
+Ch.13: Wyverns No Longer Invade[X]
 
 ## GRADO_MSG_UI_OBJ_CH_13
 Defeat all foes[X]
 
 ## GRADO_MSG_UI_TITLE_CH_14
-Amelia's Village[X]
+Ch.14: Amelia's Village[X]
 
 ## GRADO_MSG_UI_OBJ_CH_14
 Seize the manor gate[X]
 
 ## GRADO_MSG_UI_TITLE_CH_15
-Rausten's Terms[X]
+Ch.15: Rausten's Terms[X]
 
 ## GRADO_MSG_UI_OBJ_CH_15
 Escort envoy (8 turns)[X]
 
 ## GRADO_MSG_UI_TITLE_CH_16
-The Southern Fissure[X]
+Ch.16: The Southern Fissure[X]
 
 ## GRADO_MSG_UI_OBJ_CH_16
 Escape the fissure[X]
@@ -1524,25 +1524,25 @@ A respected village elder speaking[NL]for Amelia's hometown council.[X]
 A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]
 
 ## GRADO_MSG_UI_TITLE_CH_17
-The Last of the Six[X]
+Ch.17: The Last of the Six[X]
 
 ## GRADO_MSG_UI_OBJ_CH_17
 Defeat all phantoms[X]
 
 ## GRADO_MSG_UI_TITLE_CH_18
-The Regent's End[X]
+Ch.18: The Regent's End[X]
 
 ## GRADO_MSG_UI_OBJ_CH_18
 Defend the Hall (10t)[X]
 
 ## GRADO_MSG_UI_TITLE_CH_18X
-May Everyone Be Happy[X]
+Ch.18x: May Everyone Be Happy[X]
 
 ## GRADO_MSG_UI_OBJ_CH_18X
 Gather all memories[X]
 
 ## GRADO_MSG_UI_TITLE_CH_FINAL
-A New Grado[X]
+Final: A New Grado[X]
 
 ## GRADO_MSG_UI_OBJ_CH_FINAL
 Seal the Dream[X]

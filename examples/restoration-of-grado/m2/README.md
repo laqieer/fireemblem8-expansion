@@ -91,7 +91,7 @@ framework builds or archival `fireemblem8.gba` lanes.
     `unresolved=0`) into a valid 32 MiB GBA ROM (`GRADO RESTOR`).
   - Live `libmGBA` run clears CH-00 organically from blank SRAM into `CHAPTER_L_1`
     with non-blank localized Grado CH-01 title pixels in BG0 VRAM (`0x06005000 == 0`,
-    `0x06005110 != 0`, `0x06005190 != 0`) and live `17×12` CH-01 map.
+    `0x06005110 != 0`, `0x0600519C != 0`) and live `17×12` CH-01 map.
 - **Negative controls:** Impassable wall spawn fails map check; corrupted/missing
   `tRNS` fails portrait check; off-escape-tile civilian returns `0` (not evacuated);
   `titleId == 5` falls back (`FALSE`); `FE8_PROJECT=default` remains isolated.
