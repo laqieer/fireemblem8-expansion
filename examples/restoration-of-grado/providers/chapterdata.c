@@ -13,124 +13,158 @@
 #undef GetChapterMapChangesPointer
 #undef GetChapterEventDataPointer
 
-/* TileConfiguration1 metatile values (raw gBmMapBaseTiles = metatileIdx << 2). */
-#define GRADO_TILE_VILLAGE_CLOSED  0x0080 /* idx 32  -> TERRAIN_VILLAGE_CLOSED */
-#define GRADO_TILE_VILLAGE_RUINS   0x0DAC /* idx 875 -> TERRAIN_RUINS_REGULAR */
-#define GRADO_TILE_CHEST_EMPTY     0x0004 /* idx 1   -> TERRAIN_CHEST_EMPTY */
+/* Per-TileConfiguration metatile values (raw gBmMapBaseTiles = metatileIdx << 2). */
+#define GRADO_TC1_TILE_VILLAGE_CLOSED  0x0080 /* TC1 idx 32  -> TERRAIN_VILLAGE_CLOSED */
+#define GRADO_TC1_TILE_VILLAGE_RUINS   0x0DAC /* TC1 idx 875 -> TERRAIN_RUINS_REGULAR */
+#define GRADO_TC1_TILE_CHEST_EMPTY     0x0004 /* TC1 idx 1   -> TERRAIN_CHEST_EMPTY */
+#define GRADO_TC1_TILE_CLIFF_FISSURE   0x005C /* TC1 idx 23  -> TERRAIN_CLIFF */
+
+#define GRADO_TC2_TILE_VILLAGE_CLOSED  0x0080 /* TC2 idx 32  -> TERRAIN_VILLAGE_CLOSED */
+#define GRADO_TC2_TILE_VILLAGE_RUINS   0x0B90 /* TC2 idx 740 -> TERRAIN_RUINS_REGULAR */
+#define GRADO_TC2_TILE_CHEST_EMPTY     0x0100 /* TC2 idx 64  -> TERRAIN_CHEST_EMPTY */
+
+#define GRADO_TC3_TILE_CHEST_EMPTY     0x0004 /* TC3 idx 1   -> TERRAIN_CHEST_EMPTY */
+#define GRADO_TC3_TILE_INDOOR_CLOSED   0x0CD0 /* TC3 idx 820 -> TERRAIN_FLOOR_REGULAR */
+
+#define GRADO_TC5_TILE_CHEST_EMPTY     0x0104 /* TC5 idx 65  -> TERRAIN_CHEST_EMPTY */
+
+#define GRADO_TC6_TILE_VILLAGE_CLOSED  0x0E50 /* TC6 idx 916 -> TERRAIN_VILLAGE_CLOSED */
+#define GRADO_TC6_TILE_VILLAGE_RUINS   0x0E1C /* TC6 idx 903 -> TERRAIN_RUINS_REGULAR */
 
 static const struct MapChange sGradoEmptyMapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-static const u16 sGradoVillageClosed1x1[] = { GRADO_TILE_VILLAGE_CLOSED };
-static const u16 sGradoVillageRuins1x2[] = { 0x0000, GRADO_TILE_VILLAGE_RUINS };
-static const u16 sGradoChestEmpty1x1[] = { GRADO_TILE_CHEST_EMPTY };
+static const u16 sGradoTc1VillageClosed1x1[] = { GRADO_TC1_TILE_VILLAGE_CLOSED };
+static const u16 sGradoTc1VillageRuins1x2[] = { 0x0000, GRADO_TC1_TILE_VILLAGE_RUINS };
+static const u16 sGradoTc1ChestEmpty1x1[] = { GRADO_TC1_TILE_CHEST_EMPTY };
+
+static const u16 sGradoTc2VillageClosed1x1[] = { GRADO_TC2_TILE_VILLAGE_CLOSED };
+static const u16 sGradoTc2VillageRuins1x2[] = { 0x0000, GRADO_TC2_TILE_VILLAGE_RUINS };
+static const u16 sGradoTc2ChestEmpty1x1[] = { GRADO_TC2_TILE_CHEST_EMPTY };
+
+static const u16 sGradoTc3ChestEmpty1x1[] = { GRADO_TC3_TILE_CHEST_EMPTY };
+static const u16 sGradoTc3IndoorClosed1x1[] = { GRADO_TC3_TILE_INDOOR_CLOSED };
+static const u16 sGradoTc3IndoorClosed1x2[] = { 0x0000, GRADO_TC3_TILE_INDOOR_CLOSED };
+
+static const u16 sGradoTc5ChestEmpty1x1[] = { GRADO_TC5_TILE_CHEST_EMPTY };
+
+static const u16 sGradoTc6VillageClosed1x1[] = { GRADO_TC6_TILE_VILLAGE_CLOSED };
+static const u16 sGradoTc6VillageRuins1x2[] = { 0x0000, GRADO_TC6_TILE_VILLAGE_RUINS };
 
 /*
- * CH-01 (17x12) village map changes:
+ * CH-01 (17x12, TC1) village map changes:
  *   Pillage 1x2 entries precede visit-closure 1x1 entries so GetMapChangeIdAt's
  *   last-match scan returns the ruins ID at (x, y-1) and the closure ID at (x, y),
- *   while 0x0000 in row 0 preserves the plains tile above each village.
+ *   while 0x0000 in row 0 preserves the tile above each village.
  */
 static const struct MapChange sGradoCh01MapChanges[] = {
-    { .id = 0, .xOrigin = 5,  .yOrigin = 3, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 11, .yOrigin = 6, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 2, .xOrigin = 5,  .yOrigin = 4, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 3, .xOrigin = 11, .yOrigin = 7, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 5,  .yOrigin = 3, .xSize = 1, .ySize = 2, .data = sGradoTc1VillageRuins1x2 },
+    { .id = 1, .xOrigin = 11, .yOrigin = 6, .xSize = 1, .ySize = 2, .data = sGradoTc1VillageRuins1x2 },
+    { .id = 2, .xOrigin = 5,  .yOrigin = 4, .xSize = 1, .ySize = 1, .data = sGradoTc1VillageClosed1x1 },
+    { .id = 3, .xOrigin = 11, .yOrigin = 7, .xSize = 1, .ySize = 1, .data = sGradoTc1VillageClosed1x1 },
+    { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+};
+
+/* CH-02 (16x12, TC5) east treasury chest (14,5) open-chest map change. */
+static const struct MapChange sGradoCh02MapChanges[] = {
+    { .id = 0, .xOrigin = 14, .yOrigin = 5, .xSize = 1, .ySize = 1, .data = sGradoTc5ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
 /*
- * CH-04 (18x13) village & chest map changes:
+ * CH-04 (18x13, TC1) village & chest map changes:
  *   Village (9,5): pillage ruins ID 0 at (9,4..5), visit closure ID 1 at (9,5).
  *   Chest (14,3): empty chest ID 2 at (14,3).
  */
 static const struct MapChange sGradoCh04MapChanges[] = {
-    { .id = 0, .xOrigin = 9,  .yOrigin = 4, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 9,  .yOrigin = 5, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 2, .xOrigin = 14, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 9,  .yOrigin = 4, .xSize = 1, .ySize = 2, .data = sGradoTc1VillageRuins1x2 },
+    { .id = 1, .xOrigin = 9,  .yOrigin = 5, .xSize = 1, .ySize = 1, .data = sGradoTc1VillageClosed1x1 },
+    { .id = 2, .xOrigin = 14, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoTc1ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-05 (17x12, TC3 Castle Interior) archive chests + indoor Steward office (3,2). */
 static const struct MapChange sGradoCh05MapChanges[] = {
-    { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    /* Steward village (3,2): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
-    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
+    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-05X (15x11, TC3 Dark Castle Interior) royal study chests. */
 static const struct MapChange sGradoCh05xMapChanges[] = {
-    { .id = 0, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 10, .yOrigin = 9,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 10, .yOrigin = 9,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-06 north (5,2) and south (13,10) village pillage 1x2 + visit-closure 1x1 map changes. */
+/* CH-06 (19x12, TC2 Town) north (5,2) and south (13,10) village map changes. */
 static const struct MapChange sGradoCh06MapChanges[] = {
-    { .id = 0, .xOrigin = 5,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 13, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 2, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 3, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 5,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc2VillageRuins1x2 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc2VillageRuins1x2 },
+    { .id = 2, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
+    { .id = 3, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-08 (19x14, TC6 Desert) Salt Road village (8,10) pillage & closure map changes. */
 static const struct MapChange sGradoCh08MapChanges[] = {
-    { .id = 0, .xOrigin = 16, .yOrigin = 3,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    /* Village (8,10): pillage 1x2 ruins precedes visit 1x1 closure (last-match lookup). */
-    { .id = 1, .xOrigin = 8,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 2, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 8,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc6VillageRuins1x2 },
+    { .id = 1, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc6VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-09 (16x12) village (2,3) pillage 1x2 + visit-closure 1x1 map changes. */
+/* CH-09 (16x12, TC2 Town) village (2,3) pillage 1x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh09MapChanges[] = {
-    { .id = 0, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 2, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 2, .data = sGradoTc2VillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-10 (17x12, TC3 Marble Palace) north archive vault chests. */
 static const struct MapChange sGradoCh10MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
+/* CH-12 (18x13, TC3 Dark Castle) sanctum chests. */
 static const struct MapChange sGradoCh12MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-13 village (2,2) pillage 1x2 + visit-closure 1x1 map changes. */
+/* CH-13 (18x13, TC1 Sunset Mountain Pass) village (2,2) map changes. */
 static const struct MapChange sGradoCh13MapChanges[] = {
-    { .id = 0, .xOrigin = 2, .yOrigin = 1, .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 2, .yOrigin = 1, .xSize = 1, .ySize = 2, .data = sGradoTc1VillageRuins1x2 },
+    { .id = 1, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoTc1VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-14 village (2,10) pillage 1x2 + visit-closure 1x1 and Ocean Seal chest (15,2). */
+/* CH-14 (19x13, TC2 Hometown) village (2,10) and Ocean Seal chest (15,2). */
 static const struct MapChange sGradoCh14MapChanges[] = {
-    { .id = 0, .xOrigin = 2,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 2,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 2, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 2,  .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc2VillageRuins1x2 },
+    { .id = 1, .xOrigin = 2,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
+    { .id = 2, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-15 Physic chest (14,2) open-chest map change. */
+/* CH-15 (18x12, TC2 Night Town) Physic chest (14,2) open-chest map change. */
 static const struct MapChange sGradoCh15MapChanges[] = {
-    { .id = 0, .xOrigin = 14, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 14, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-16 Southern Fissure aftershock map changes (TileConfiguration1 tileIdx 20 << 2 = 0x0050, TERRAIN_CLIFF):
+/* CH-16 (20x14, TC1 Twilight Rift) Southern Fissure aftershock map changes (TC1 idx 23 << 2 = 0x005C, TERRAIN_CLIFF):
  * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake,
  * plus vault chest (16,10) open-chest tile change. */
-static const u16 sGradoCh16NorthFissureTiles[] = { 0x0050, 0x0050 };
-static const u16 sGradoCh16SouthFissureTiles[] = { 0x0050, 0x0050 };
+static const u16 sGradoCh16NorthFissureTiles[] = { GRADO_TC1_TILE_CLIFF_FISSURE, GRADO_TC1_TILE_CLIFF_FISSURE };
+static const u16 sGradoCh16SouthFissureTiles[] = { GRADO_TC1_TILE_CLIFF_FISSURE, GRADO_TC1_TILE_CLIFF_FISSURE };
 
 static const struct MapChange sGradoCh16MapChanges[] = {
     {
@@ -155,7 +189,7 @@ static const struct MapChange sGradoCh16MapChanges[] = {
         .yOrigin = 10,
         .xSize = 1,
         .ySize = 1,
-        .data = sGradoChestEmpty1x1,
+        .data = sGradoTc1ChestEmpty1x1,
     },
     {
         .id = -1,
@@ -167,26 +201,26 @@ static const struct MapChange sGradoCh16MapChanges[] = {
     },
 };
 
-/* CH-17 village (10,2) pillage 1x2 + visit-closure 1x1 and chests (3,2), (16,2), (16,11). */
+/* CH-17 (20x14, TC3 Crypt) prayer stele (10,2) and relic chests (3,2), (16,2), (16,11). */
 static const struct MapChange sGradoCh17MapChanges[] = {
-    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
-    { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 3, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
-    { .id = 4, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
+    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
+    { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 3, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 4, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-18 village (16,10) pillage 1x2 + visit-closure 1x1 map changes. */
+/* CH-18 (20x14, TC3 Marble Palace) Elwin holding room (16,10) visit-closure map changes. */
 static const struct MapChange sGradoCh18MapChanges[] = {
-    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoVillageRuins1x2 },
-    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoVillageClosed1x1 },
+    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
+    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-18X chest (9,10) open-chest map change. */
+/* CH-18X (18x13, TC3 Memory Hall) chest (9,10) open-chest map change. */
 static const struct MapChange sGradoCh18xMapChanges[] = {
-    { .id = 0, .xOrigin = 9, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmpty1x1 },
+    { .id = 0, .xOrigin = 9, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -255,7 +289,7 @@ static const struct ROMChapterData sGradoCh02ChapterData = {
         .mainLayerId = 11,   /* Ch2Map -> examples/restoration-of-grado/assets/maps/CH02.tmx */
         .objAnimId = 0,
         .paletteAnimId = 0,
-        .changeLayerId = 0,
+        .changeLayerId = 12,
     },
     .initialFogLevel = 0,
     .hasPrepScreen = TRUE,
@@ -358,9 +392,9 @@ static const struct ROMChapterData sGradoCh01ChapterData = {
 static const struct ROMChapterData sGradoCh03ChapterData = {
     .internalName = "GRADO_CH03",
     .map = {
-        .obj1Id = 1,         /* ObjectType1 (Plateau/Mountain/Forts) */
+        .obj1Id = 1,         /* ObjectType1 (Sunset Mountain Plateau) */
         .obj2Id = 0,
-        .paletteId = 2,      /* MapPalette1 */
+        .paletteId = 56,     /* MapPalette6 (Sunset Mountains) */
         .tileConfigId = 3,   /* TileConfiguration1 */
         .mainLayerId = 17,   /* Ch3Map -> graphics/map/layout/grado/CH03.bin.lz */
         .objAnimId = 5,
@@ -413,9 +447,9 @@ static const struct ROMChapterData sGradoCh03ChapterData = {
 static const struct ROMChapterData sGradoCh04ChapterData = {
     .internalName = "GRADO_CH04",
     .map = {
-        .obj1Id = 1,         /* ObjectType1 (Ruined Village/Chasm/Chest) */
+        .obj1Id = 1,         /* ObjectType1 (Ash-Dusk Ruined Village/Escape Highway) */
         .obj2Id = 0,
-        .paletteId = 2,      /* MapPalette1 */
+        .paletteId = 76,     /* MapPalette10 (Dusk/Ashes) */
         .tileConfigId = 3,   /* TileConfiguration1 */
         .mainLayerId = 21,   /* Ch4Map -> graphics/map/layout/grado/CH04.bin.lz */
         .objAnimId = 5,
@@ -468,7 +502,7 @@ static const struct ROMChapterData sGradoCh04ChapterData = {
 /* M3 chapters: CH-05 (slot 5 / Ch5XMap), CH-05X (slot 6 / Ch5Map), CH-06 (7), CH-07 (8), CH-08 (9). */
 static const struct ROMChapterData sGradoCh05ChapterData = {
     .internalName = "GRADO_CH05",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 27, .objAnimId = 5, .changeLayerId = 29 },
+    .map = { .obj1Id = 24, .paletteId = 25, .tileConfigId = 26, .mainLayerId = 27, .objAnimId = 28, .changeLayerId = 29 },
     .hasPrepScreen = TRUE, .chapTitleId = 5, .chapTitleIdInHectorStory = 5,
     .initialPosX = 2, .initialPosY = 5, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -481,7 +515,7 @@ static const struct ROMChapterData sGradoCh05ChapterData = {
 
 static const struct ROMChapterData sGradoCh05xChapterData = {
     .internalName = "GRADO_CH05X",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 31, .objAnimId = 5, .changeLayerId = 32 },
+    .map = { .obj1Id = 24, .paletteId = 87, .tileConfigId = 26, .mainLayerId = 31, .objAnimId = 28, .changeLayerId = 32 },
     .hasPrepScreen = TRUE, .chapTitleId = 6, .chapTitleIdInHectorStory = 6,
     .initialPosX = 2, .initialPosY = 5, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -494,7 +528,7 @@ static const struct ROMChapterData sGradoCh05xChapterData = {
 
 static const struct ROMChapterData sGradoCh06ChapterData = {
     .internalName = "GRADO_CH06",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 34, .objAnimId = 5, .changeLayerId = 35 },
+    .map = { .obj1Id = 14, .paletteId = 15, .tileConfigId = 16, .mainLayerId = 34, .objAnimId = 18, .changeLayerId = 35 },
     .hasPrepScreen = TRUE, .chapTitleId = 7, .chapTitleIdInHectorStory = 7,
     .initialPosX = 2, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -507,7 +541,7 @@ static const struct ROMChapterData sGradoCh06ChapterData = {
 
 static const struct ROMChapterData sGradoCh07ChapterData = {
     .internalName = "GRADO_CH07",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 37, .objAnimId = 5, .changeLayerId = 38 },
+    .map = { .obj1Id = 46, .paletteId = 47, .tileConfigId = 48, .mainLayerId = 37, .objAnimId = 0, .changeLayerId = 38 },
     .hasPrepScreen = TRUE, .chapTitleId = 8, .chapTitleIdInHectorStory = 8,
     .initialPosX = 8, .initialPosY = 11, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -520,7 +554,7 @@ static const struct ROMChapterData sGradoCh07ChapterData = {
 
 static const struct ROMChapterData sGradoCh08ChapterData = {
     .internalName = "GRADO_CH08",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 40, .objAnimId = 5, .changeLayerId = 41 },
+    .map = { .obj1Id = 66, .paletteId = 67, .tileConfigId = 68, .mainLayerId = 40, .objAnimId = 5, .changeLayerId = 41 },
     .hasPrepScreen = TRUE, .chapTitleId = 9, .chapTitleIdInHectorStory = 9,
     .initialPosX = 4, .initialPosY = 11, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -533,7 +567,7 @@ static const struct ROMChapterData sGradoCh08ChapterData = {
 
 static const struct ROMChapterData sGradoCh09ChapterData = {
     .internalName = "GRADO_CH09",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 43, .objAnimId = 5, .changeLayerId = 44 },
+    .map = { .obj1Id = 14, .paletteId = 15, .tileConfigId = 16, .mainLayerId = 43, .objAnimId = 18, .changeLayerId = 44 },
     .hasPrepScreen = TRUE, .chapTitleId = 10, .chapTitleIdInHectorStory = 10,
     .initialPosX = 7, .initialPosY = 8, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -546,7 +580,7 @@ static const struct ROMChapterData sGradoCh09ChapterData = {
 
 static const struct ROMChapterData sGradoCh10ChapterData = {
     .internalName = "GRADO_CH10",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 49, .objAnimId = 5, .changeLayerId = 50 },
+    .map = { .obj1Id = 24, .paletteId = 72, .tileConfigId = 26, .mainLayerId = 49, .objAnimId = 28, .changeLayerId = 50 },
     .hasPrepScreen = TRUE, .chapTitleId = 11, .chapTitleIdInHectorStory = 11,
     .initialPosX = 8, .initialPosY = 5, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -559,7 +593,7 @@ static const struct ROMChapterData sGradoCh10ChapterData = {
 
 static const struct ROMChapterData sGradoCh11ChapterData = {
     .internalName = "GRADO_CH11",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 53, .objAnimId = 5, .changeLayerId = 54 },
+    .map = { .obj1Id = 1, .paletteId = 76, .tileConfigId = 3, .mainLayerId = 53, .objAnimId = 5, .changeLayerId = 54 },
     .hasPrepScreen = TRUE, .chapTitleId = 12, .chapTitleIdInHectorStory = 12,
     .initialPosX = 2, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -572,7 +606,7 @@ static const struct ROMChapterData sGradoCh11ChapterData = {
 
 static const struct ROMChapterData sGradoCh12ChapterData = {
     .internalName = "GRADO_CH12",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 57, .objAnimId = 5, .changeLayerId = 58 },
+    .map = { .obj1Id = 24, .paletteId = 87, .tileConfigId = 26, .mainLayerId = 57, .objAnimId = 28, .changeLayerId = 58 },
     .hasPrepScreen = TRUE, .chapTitleId = 13, .chapTitleIdInHectorStory = 13,
     .initialPosX = 8, .initialPosY = 10, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -585,7 +619,7 @@ static const struct ROMChapterData sGradoCh12ChapterData = {
 
 static const struct ROMChapterData sGradoCh13ChapterData = {
     .internalName = "GRADO_CH13",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 63, .objAnimId = 5, .changeLayerId = 64 },
+    .map = { .obj1Id = 1, .paletteId = 56, .tileConfigId = 3, .mainLayerId = 63, .objAnimId = 5, .changeLayerId = 64 },
     .hasPrepScreen = TRUE, .chapTitleId = 14, .chapTitleIdInHectorStory = 14,
     .initialPosX = 3, .initialPosY = 9, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -598,7 +632,7 @@ static const struct ROMChapterData sGradoCh13ChapterData = {
 
 static const struct ROMChapterData sGradoCh14ChapterData = {
     .internalName = "GRADO_CH14",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 69, .objAnimId = 5, .changeLayerId = 70 },
+    .map = { .obj1Id = 14, .paletteId = 15, .tileConfigId = 16, .mainLayerId = 69, .objAnimId = 18, .changeLayerId = 70 },
     .hasPrepScreen = TRUE, .chapTitleId = 15, .chapTitleIdInHectorStory = 15,
     .initialPosX = 2, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -611,7 +645,7 @@ static const struct ROMChapterData sGradoCh14ChapterData = {
 
 static const struct ROMChapterData sGradoCh15ChapterData = {
     .internalName = "GRADO_CH15",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 73, .objAnimId = 5, .changeLayerId = 74 },
+    .map = { .obj1Id = 14, .paletteId = 114, .tileConfigId = 16, .mainLayerId = 73, .objAnimId = 18, .changeLayerId = 74 },
     .hasPrepScreen = TRUE, .chapTitleId = 16, .chapTitleIdInHectorStory = 16,
     .initialPosX = 2, .initialPosY = 5, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -624,7 +658,7 @@ static const struct ROMChapterData sGradoCh15ChapterData = {
 
 static const struct ROMChapterData sGradoCh16ChapterData = {
     .internalName = "GRADO_CH16",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 77, .objAnimId = 5, .changeLayerId = 78 },
+    .map = { .obj1Id = 1, .paletteId = 91, .tileConfigId = 3, .mainLayerId = 77, .objAnimId = 5, .changeLayerId = 78 },
     .hasPrepScreen = TRUE, .chapTitleId = 17, .chapTitleIdInHectorStory = 17,
     .initialPosX = 12, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -637,7 +671,7 @@ static const struct ROMChapterData sGradoCh16ChapterData = {
 
 static const struct ROMChapterData sGradoCh17ChapterData = {
     .internalName = "GRADO_CH17",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 83, .objAnimId = 5, .changeLayerId = 84 },
+    .map = { .obj1Id = 24, .paletteId = 185, .tileConfigId = 26, .mainLayerId = 83, .objAnimId = 28, .changeLayerId = 84 },
     .hasPrepScreen = TRUE, .chapTitleId = 18, .chapTitleIdInHectorStory = 18,
     .initialPosX = 9, .initialPosY = 11, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_DISTANT_ROADS, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -650,7 +684,7 @@ static const struct ROMChapterData sGradoCh17ChapterData = {
 
 static const struct ROMChapterData sGradoCh18ChapterData = {
     .internalName = "GRADO_CH18",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 88, .objAnimId = 5, .changeLayerId = 89 },
+    .map = { .obj1Id = 24, .paletteId = 72, .tileConfigId = 26, .mainLayerId = 88, .objAnimId = 28, .changeLayerId = 89 },
     .hasPrepScreen = TRUE, .chapTitleId = 19, .chapTitleIdInHectorStory = 19,
     .initialPosX = 9, .initialPosY = 4, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_TRUTH_DESPAIR_AND_HOPE, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_TRUTH_DESPAIR_AND_HOPE, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -663,7 +697,7 @@ static const struct ROMChapterData sGradoCh18ChapterData = {
 
 static const struct ROMChapterData sGradoCh18xChapterData = {
     .internalName = "GRADO_CH18X",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 92, .objAnimId = 5, .changeLayerId = 93 },
+    .map = { .obj1Id = 24, .paletteId = 25, .tileConfigId = 26, .mainLayerId = 92, .objAnimId = 28, .changeLayerId = 93 },
     .hasPrepScreen = TRUE, .chapTitleId = 20, .chapTitleIdInHectorStory = 20,
     .initialPosX = 9, .initialPosY = 6, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 2,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -676,7 +710,7 @@ static const struct ROMChapterData sGradoCh18xChapterData = {
 
 static const struct ROMChapterData sGradoChFinalChapterData = {
     .internalName = "GRADO_CHFINAL",
-    .map = { .obj1Id = 1, .paletteId = 2, .tileConfigId = 3, .mainLayerId = 98, .objAnimId = 5, .changeLayerId = 99 },
+    .map = { .obj1Id = 95, .paletteId = 96, .tileConfigId = 97, .mainLayerId = 98, .objAnimId = 0, .changeLayerId = 99 },
     .hasPrepScreen = TRUE, .chapTitleId = 21, .chapTitleIdInHectorStory = 21,
     .initialPosX = 9, .initialPosY = 12, .easyModeLevelMalus = 2, .difficultModeLevelBonus = 3,
     .mapBgmIds = { [MAP_BGM_BLUE] = SONG_RETURN_OF_THE_DEMON_KING, [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_HECTOR] = SONG_RETURN_OF_THE_DEMON_KING, [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY, [MAP_BGM_GREEN_HECTOR] = SONG_DISTANT_ROADS, [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF, [MAP_BGM_RED_ALT] = 0xFFFF, [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE, [MAP_BGM_PROLOGUE] = 0xFFFF, [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF },
@@ -718,6 +752,8 @@ const void * GetChapterMapChangesPointer(unsigned chIndex)
 {
     if (chIndex == CHAPTER_L_1)
         return sGradoCh01MapChanges;
+    if (chIndex == CHAPTER_L_2)
+        return sGradoCh02MapChanges;
     if (chIndex == CHAPTER_L_4)
         return sGradoCh04MapChanges;
     if (chIndex == GRADO_CHAPTER_CH05)

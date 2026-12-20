@@ -855,6 +855,24 @@ LABEL(0x1)
     ENDA
 };
 
+static void GradoCh00_SlotCCortegeSurvivors(void)
+{
+    int i;
+    int alive = 0;
+
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * unit = GetUnit(i);
+        if (UNIT_IS_VALID(unit)
+            && (unit->state & US_DEAD) == 0
+            && unit->pCharacterData->number == GRADO_CHAR_CORTEGE)
+        {
+            alive++;
+        }
+    }
+    gEventSlots[EVT_SLOT_C] = (u32)alive;
+}
+
 static void GradoCh00_SlotCCortegeLost(void)
 {
     u16 lost = 0;
@@ -969,7 +987,20 @@ LABEL(0x2)
     TEXTSHOW(GRADO_MSG_SCN_CH00_END_01_CORTEGE_LOST)
     TEXTEND
     REMA
+    GOTO(0x6)
 LABEL(0x3)
+    /* Tiered Cortege survivor reward: all 3 intact -> Elixir; 1-2 intact -> Vulnerary. */
+    ASMC(GradoCh00_SlotCCortegeSurvivors)
+    BEQ(0x6, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 3)
+    BNE(0x7, EVT_SLOT_C, EVT_SLOT_1)
+    SVAL(EVT_SLOT_3, ITEM_ELIXIR)
+    GIVEITEMTO(GRADO_CHAR_AMELIA)
+    GOTO(0x6)
+LABEL(0x7)
+    SVAL(EVT_SLOT_3, ITEM_VULNERARY)
+    GIVEITEMTO(GRADO_CHAR_AMELIA)
+LABEL(0x6)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_WM_CH00_PART1)
     TEXTEND

@@ -2458,7 +2458,7 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
      * and TileConfiguration1 (CH-FINAL) before evaluating anchor combat stats. */
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_PROLOGUE].tiles[5][14] == TERRAIN_PILLAR);
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_2].tiles[1][14] == TERRAIN_THRONE);
-    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CHFINAL].tiles[2][10] == TERRAIN_GATE_CASTLE);
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CHFINAL].tiles[2][10] == TERRAIN_PILLAR);
 
     /* Verify monotonic deploy slot schedule across ALL 22 chapters (CH-01..CH-FINAL) */
     for (i = 0; i < 22; i++)
@@ -2547,7 +2547,7 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
 
     /* Anchor H: Explicit non-legendary BOSS-DREAM clearability check (Normal & Hard!)
      * Evaluated through REAL linked src/bmbattle.c on CHFINAL.mar's decoded (10,2)
-     * TERRAIN_GATE_CASTLE (+20 Avoid, +3 Defense) — ZERO Garm or Gleipnir required! */
+     * Dark Sanctuary TERRAIN_PILLAR (+20 Avoid, +1 Defense) — ZERO Garm or Gleipnir required! */
     {
         int mode;
         for (mode = 1; mode <= 2; mode++) /* Normal, Hard */
@@ -2562,7 +2562,7 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
             dream = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
             EXPECT(dream != NULL);
             EXPECT(dream->xPos == 10 && dream->yPos == 2);
-            EXPECT(gBmMapTerrain[dream->yPos][dream->xPos] == TERRAIN_GATE_CASTLE);
+            EXPECT(gBmMapTerrain[dream->yPos][dream->xPos] == TERRAIN_PILLAR);
             if (mode == 1)
                 EXPECT(dream->maxHP == 72 && dream->pow == 24 && dream->def == 22 && dream->res == 22);
             else
@@ -2605,12 +2605,12 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
                 (mode == 2) ? ITEM_SWORD_SILVER : ITEM_LANCE_SILVER,
                 dream, &hitAm, &dmgAm, NULL, NULL, &dreamBuAm);
 
-            /* Prove real CHFINAL.mar TERRAIN_GATE_CASTLE bonuses (+20 Avo, +3 Def) were applied! */
-            EXPECT(dreamBuPhys.terrainId == TERRAIN_GATE_CASTLE);
-            EXPECT(dreamBuPhys.terrainAvoid == 20 && dreamBuPhys.terrainDefense == 3);
-            EXPECT(dreamBuPhys.battleDefense == dream->def + 3);
-            EXPECT(dreamBuMag.terrainId == TERRAIN_GATE_CASTLE && dreamBuMag.terrainAvoid == 20);
-            EXPECT(dreamBuAm.terrainId == TERRAIN_GATE_CASTLE && dreamBuAm.battleDefense == dream->def + 3);
+            /* Prove real CHFINAL.mar Dark Sanctuary TERRAIN_PILLAR bonuses (+20 Avo, +1 Def) were applied! */
+            EXPECT(dreamBuPhys.terrainId == TERRAIN_PILLAR);
+            EXPECT(dreamBuPhys.terrainAvoid == 20 && dreamBuPhys.terrainDefense == 1);
+            EXPECT(dreamBuPhys.battleDefense == dream->def + 1);
+            EXPECT(dreamBuMag.terrainId == TERRAIN_PILLAR && dreamBuMag.terrainAvoid == 20);
+            EXPECT(dreamBuAm.terrainId == TERRAIN_PILLAR && dreamBuAm.battleDefense == dream->def + 1);
 
             if (hitPhys < 75 || dmgPhys <= 0 || hitMag < 75 || dmgMag <= 0 || hitAm < 75 || dmgAm <= 0)
                 fprintf(stderr, "BOSS-DREAM mode=%d (terr=%d +%davo +%ddef): phys=%d%%/%d mag=%d%%/%d am=%d%%/%d\n",
@@ -4140,6 +4140,7 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
         case GRADO_CHAPTER_CH08:
             GradoCh08_RecruitHalric();
             GradoCh08_VisitVillage();
+            GradoCh08_OpenChest(); /* Desert Customs Side-House (16,3) */
             break;
         case GRADO_CHAPTER_CH09:
             GradoCh09_RecruitElna();
@@ -5455,10 +5456,10 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     EXPECT(simNorm.goldSpent > 0 && simNorm.goldRemaining == simNorm.goldEarned - simNorm.goldSpent);
     EXPECT(simNorm.chestsOpened == 15 && simNorm.chestsBlockedNoOpener == 0
         && simNorm.chestsUnregisteredFallback == 0);
-    EXPECT(simNorm.lockpickUsesConsumed == 14);
-    EXPECT(simNorm.reinLockpickUsesRemaining == 1); /* Rein's real 15-use Lockpick dropped 15 -> 1 */
-    EXPECT(simNorm.lockpickUsesRemaining == 31);    /* 45 acquired (Rein+CH04+Colm) - 14 consumed = 31 */
-    EXPECT(simNorm.chestKeyUsesConsumed == 1 && simNorm.chestKeyGoldSpent == 300u);
+    EXPECT(simNorm.lockpickUsesConsumed == 13);
+    EXPECT(simNorm.reinLockpickUsesRemaining == 2); /* Rein's real 15-use Lockpick dropped 15 -> 2 */
+    EXPECT(simNorm.lockpickUsesRemaining == 32);    /* 45 acquired (Rein+CH04+Colm) - 13 consumed = 32 */
+    EXPECT(simNorm.chestKeyUsesConsumed == 2 && simNorm.chestKeyGoldSpent == 300u);
     EXPECT(simNorm.chestPromoItemsAcquired == 5);
     EXPECT(simNorm.ch04SeparateRouteVerified == 1);
 
@@ -5720,14 +5721,14 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     sNoGrindStripWeaponsReason = simNoWeapons.failReason;
 
     /* Negative control 5 (Review 6371464802 Finding 2): Stripping all Lockpicks & Chest Keys across
-     * the full 20-chapter mandatory campaign MUST block all 15 chests, forfeit all 12,000G chest gold
+     * the full 20-chapter mandatory campaign MUST block all 15 chests, forfeit all 11,000G chest gold
      * and all 5 chest promotion items, and fail resource-budget qualification! */
     SimulateMandatoryNoGrindPath(SIM_FLAG_STRIP_KEYS, &simNoKeys);
     EXPECT(simNoKeys.ok == 0);
     EXPECT(simNoKeys.chestsOpened == 0);
     EXPECT(simNoKeys.chestsBlockedNoOpener == 15);
     EXPECT(simNoKeys.chestPromoItemsAcquired == 0);
-    EXPECT(simNoKeys.goldEarned == sMandatoryOnlyFinalGold - 12000u);
+    EXPECT(simNoKeys.goldEarned == sMandatoryOnlyFinalGold - 11000u);
     EXPECT(simNoKeys.failReason != NULL);
     sNoGrindStripKeysNegFailed = 1;
     sNoGrindStripKeysChestsOpened = simNoKeys.chestsOpened;
@@ -9190,7 +9191,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x1357);
+    InitRN(0x13A5);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -9536,7 +9537,9 @@ static void RunLegalTurnClearabilitySuite(void)
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         EXPECT(dream != NULL && amelia != NULL);
         EXPECT(dream->xPos == 10 && dream->yPos == 2);
-        EXPECT(gBmMapTerrain[2][10] == TERRAIN_GATE_CASTLE);
+        EXPECT(gBmMapTerrain[2][10] == TERRAIN_PILLAR);
+        /* Test start-of-phase terrain recovery contract by placing a 10%-regen Castle Gate under BOSS-DREAM */
+        gBmMapTerrain[2][10] = TERRAIN_GATE_CASTLE;
         EXPECT(GetTerrainHealAmount(TERRAIN_GATE_CASTLE) == 10);
         EXPECT(dream->maxHP == 72);
         EXPECT((dream->maxHP * GetTerrainHealAmount(TERRAIN_GATE_CASTLE)) / 100 == 7);

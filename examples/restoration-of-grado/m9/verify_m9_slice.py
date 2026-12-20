@@ -382,7 +382,12 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
     terrains = _load_terrain_constants(repo_root)
     lut_by_tile_config_id: dict[int, list[int]] = {
         3: _parse_tile_config_terrain_lut(repo_root, 1, terrains),
+        16: _parse_tile_config_terrain_lut(repo_root, 2, terrains),
+        26: _parse_tile_config_terrain_lut(repo_root, 3, terrains),
+        48: _parse_tile_config_terrain_lut(repo_root, 4, terrains),
         62: _parse_tile_config_terrain_lut(repo_root, 5, terrains),
+        68: _parse_tile_config_terrain_lut(repo_root, 6, terrains),
+        97: _parse_tile_config_terrain_lut(repo_root, 8, terrains),
     }
 
     chdata_txt = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
@@ -735,9 +740,9 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if (
             res.get("status") != "ok"
             or res.get("anchors_verified") != 8
-            or res.get("boss_dream_terrain_id") != 0x0B
+            or res.get("boss_dream_terrain_id") != 0x1D
             or res.get("boss_dream_terrain_avoid") != 20
-            or res.get("boss_dream_terrain_def") != 3
+            or res.get("boss_dream_terrain_def") != 1
             or res.get("ch08_krahl_fought_before_clear") is not True
             or res.get("ch08_postclear_rewards_deferred") is not True
             or res.get("difficulty_chapter_runs") != 66
@@ -786,15 +791,15 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("no_grind_unkillable_neg_control_failed") is not True
             or res.get("no_grind_strip_weapons_neg_control_failed") is not True
             or res.get("no_grind_chests_opened") != 15
-            or res.get("no_grind_lockpick_uses_consumed") != 14
-            or res.get("no_grind_chest_key_uses_consumed") != 1
+            or res.get("no_grind_lockpick_uses_consumed") != 13
+            or res.get("no_grind_chest_key_uses_consumed") != 2
             or res.get("no_grind_chest_key_gold_spent") != 300
             or res.get("no_grind_ch04_separate_route_verified") is not True
             or res.get("chest_missing_registration_neg_controls_verified") is not True
             or res.get("no_grind_no_key_opener_neg_controls_verified") is not True
             or res.get("no_grind_strip_keys_neg_control_failed") is not True
             or res.get("no_grind_strip_keys_chests_opened") != 0
-            or res.get("no_grind_strip_keys_gold_lost") != 12000
+            or res.get("no_grind_strip_keys_gold_lost") != 11000
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
             or res.get("free_promotion_items") != 9

@@ -1673,11 +1673,10 @@ static void RunTestCh08Main(void)
         EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_TALK_HALRIC));
         EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_HALRIC)) == FACTION_BLUE);
 
-        /* Real StartAvailableChestTileEvent(16,3) + Village (8,10) bytecode! */
+        /* Desert Customs Side-House (16,3) + Salt Road Village (8,10) bytecode! */
         goldBefore = gPlaySt.partyGoldAmount;
-        StartAvailableChestTileEvent(16, 3);
-        EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh08_OpenChest);
-        ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 24);
+        n = RunLocationScriptAt(16, 3, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHEST));
         n = RunLocationScriptAt(8, 10, msgs, 24);
         EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_VILLAGE));
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1800);
@@ -1873,7 +1872,6 @@ static void RunTestReviewRegressions(void)
         { GRADO_CHAPTER_CH05,  13, 10, 2, EventScr_GradoCh05_OpenChestGold },
         { GRADO_CHAPTER_CH05X, 3,  2,  0, EventScr_GradoCh05x_LetterA },
         { GRADO_CHAPTER_CH05X, 10, 9,  1, EventScr_GradoCh05x_OpenChest },
-        { GRADO_CHAPTER_CH08,  16, 3,  0, EventScr_GradoCh08_OpenChest },
     };
     static const struct {
         u8 ch;
@@ -2340,11 +2338,13 @@ static void RunTestReview6403486787Regressions(void)
         s8 y;
         int expectPillageId;
         int expectCloseId;
+        u16 expectRuinsTile;
+        u16 expectClosedTile;
     } kM3Villages[4] = {
-        { GRADO_CHAPTER_CH05, 3,  2,  3, 4 },
-        { GRADO_CHAPTER_CH06, 5,  2,  0, 2 },
-        { GRADO_CHAPTER_CH06, 13, 10, 1, 3 },
-        { GRADO_CHAPTER_CH08, 8,  10, 1, 2 },
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 0x0CD0u, 0x0CD0u }, /* TC3 indoor office */
+        { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 0x0B90u, 0x0080u }, /* TC2 town village */
+        { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 0x0B90u, 0x0080u }, /* TC2 town village */
+        { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 0x0E1Cu, 0x0E50u }, /* TC6 desert village */
     };
     int i;
 
@@ -2366,7 +2366,7 @@ static void RunTestReview6403486787Regressions(void)
                 const u16 * tiles = (const u16 *)mc->data;
                 EXPECT(mc->xOrigin == kM3Villages[i].x && mc->yOrigin == kM3Villages[i].y - 1);
                 EXPECT(mc->xSize == 1 && mc->ySize == 2);
-                EXPECT(tiles != NULL && tiles[0] == 0x0000 && tiles[1] == 0x0DAC);
+                EXPECT(tiles != NULL && tiles[0] == 0x0000 && tiles[1] == kM3Villages[i].expectRuinsTile);
                 foundPillage = 1;
             }
             else if (mc->id == kM3Villages[i].expectCloseId)
@@ -2374,7 +2374,7 @@ static void RunTestReview6403486787Regressions(void)
                 const u16 * tiles = (const u16 *)mc->data;
                 EXPECT(mc->xOrigin == kM3Villages[i].x && mc->yOrigin == kM3Villages[i].y);
                 EXPECT(mc->xSize == 1 && mc->ySize == 1);
-                EXPECT(tiles != NULL && tiles[0] == 0x0080);
+                EXPECT(tiles != NULL && tiles[0] == kM3Villages[i].expectClosedTile);
                 foundClose = 1;
             }
             ++mc;

@@ -733,7 +733,16 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             encoding="ascii",
         )
         terrain_by_name, _ = _load_terrain_constants(repo_root)
-        tc1_bytes = _load_tileconfig_terrains(repo_root, 1, terrain_by_name)
+        ch_to_tc_num = _load_chapter_tileconfig_numbers(repo_root)
+        tc_bytes_cache: dict[int, bytes] = {}
+        for tc_num in sorted(set(ch_to_tc_num.values())):
+            tc_bytes_cache[tc_num] = _load_tileconfig_terrains(repo_root, tc_num, terrain_by_name)
+        tc_num_list = sorted(tc_bytes_cache)
+        tc_num_to_slot = {n: i for i, n in enumerate(tc_num_list)}
+        ch_tc_slots: list[int] = []
+        for suffix, _map_name, _ch_idx, _min_deploy in _CHAPTER_MAP_SPECS:
+            tc_num = ch_to_tc_num[f"GRADO_CH{suffix.upper()}"]
+            ch_tc_slots.append(tc_num_to_slot[tc_num])
         village_rows: list[str] = []
         layout_dir = repo_root / "graphics/map/layout/grado"
         for v_ch, v_map, vx, vy in _VILLAGE_MAR_COORDS:
@@ -746,19 +755,25 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             v_base = v_mar >> 3
             village_rows.append(f"    {{ {v_ch}, {vx}, {vy}, 0x{v_base:04X}u }}")
         tc1_lines = [
-            "static const u8 kGradoTileConfig1Terrains[1024] = {",
-            *[
-                "    " + ", ".join(str(b) for b in tc1_bytes[i : i + 16]) + ","
-                for i in range(0, 1024, 16)
-            ],
+            f"static const u8 kGradoAllTileConfigTerrains[{len(tc_num_list)}][1024] = {{",
+        ]
+        for tc_num in tc_num_list:
+            tbytes = tc_bytes_cache[tc_num]
+            tc1_lines.append("    {")
+            for i in range(0, 1024, 16):
+                tc1_lines.append("        " + ", ".join(str(b) for b in tbytes[i : i + 16]) + ",")
+            tc1_lines.append("    },")
+        tc1_lines.extend([
             "};",
+            f"static const u8 kGradoChapterTileConfigSlot[22] = {{ {', '.join(str(s) for s in ch_tc_slots)} }};",
+            f"static const u8 kGradoChapterTileConfigNum[22] = {{ {', '.join(str(ch_to_tc_num[f'GRADO_CH{s.upper()}']) for s, _, _, _ in _CHAPTER_MAP_SPECS)} }};",
             "struct GradoVillageMarTile { u8 chapterIndex; s8 x; s8 y; u16 baseTile; };",
             "static const struct GradoVillageMarTile kGradoVillageMarTiles[] = {",
             ",\n".join(village_rows),
             "};",
             f"static const int kGradoVillageMarTileCount = {len(village_rows)};",
             "",
-        ]
+        ])
         (inc_dir / "grado_m10_tileconfig1.inc").write_text("\n".join(tc1_lines), encoding="ascii")
         host_prelude = inc_dir / "grado_m10_host_prelude.h"
         host_prelude.write_text(

@@ -316,7 +316,7 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .items = { ITEM_BOW_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
-    /* X7: Oathsworn Agitator Thief Lv 4 (targets Ingrid) */
+    /* X7: Oathsworn Agitator Thief Lv 4 (targets Ingrid; drops Chest Key for East Vault (14,5)) */
     {
         .charIndex = GRADO_CHAR_CH02_INGRID_THIEF,
         .classIndex = CLASS_THIEF,
@@ -325,7 +325,8 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 6,
-        .items = { ITEM_SWORD_IRON },
+        .itemDrop = TRUE,
+        .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     /* B: BOSS-CH02-DRUS on Throne (14,1), drops Steel Lance (GetUnitLastItem -> last slot) */
@@ -364,7 +365,8 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 6,
-        .items = { ITEM_SWORD_IRON },
+        .itemDrop = TRUE,
+        .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     {
@@ -538,7 +540,7 @@ static const struct UnitDefinition sGradoCh02R2Hard[] = {
     { 0 },
 };
 
-/* Capital Armory inventory (Iron/Steel weapons, Heavy Spear anti-armor, Vulnerary, Door Key). */
+/* Capital Armory inventory (Iron/Steel weapons, Heavy Spear anti-armor, Vulnerary, Door/Chest Keys). */
 static CONST_DATA u16 sGradoCh02ArmoryItems[] = {
     ITEM_SWORD_IRON,
     ITEM_LANCE_IRON,
@@ -549,6 +551,7 @@ static CONST_DATA u16 sGradoCh02ArmoryItems[] = {
     ITEM_LANCE_HEAVYSPEAR,
     ITEM_VULNERARY,
     ITEM_DOORKEY,
+    ITEM_CHESTKEY,
     ITEM_NONE,
 };
 
@@ -1380,6 +1383,13 @@ static CONST_DATA EventScr EventScr_GradoCh02_VisitCivic[] = {
     ENDA
 };
 
+CONST_DATA EventScr EventScr_GradoCh02_OpenChest[] = {
+    SVAL(EVT_SLOT_3, ITEM_BOOSTER_HP)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7)
+    ENDA
+};
+
 static CONST_DATA EventScr EventScr_GradoCh02_Ending[] = {
     MUSC(SONG_VICTORY)
     ASMC(GradoCh02_RecordClear)
@@ -1541,6 +1551,7 @@ static CONST_DATA EventListScr sGradoCh02LocationEvents[] = {
     /* Use trigger flag EVFLAG_TMP(20) distinct from GRADO_FLAG_CH02_CIVIC (flag 8) so
      * StartEventFromInfo's pre-set trigger flag does not short-circuit GrantCivicFunds(). */
     House(EVFLAG_TMP(20), EventScr_GradoCh02_VisitCivic, 13, 5)
+    LOCA(EVFLAG_TMP(21), EventScr_GradoCh02_OpenChest, 14, 5, TILE_COMMAND_CHEST)
     Armory(sGradoCh02ArmoryItems, 1, 10)
     END_MAIN
 };

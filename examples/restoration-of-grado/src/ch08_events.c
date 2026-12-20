@@ -701,7 +701,7 @@ static CONST_DATA EventListScr sGradoCh08CharEvents[] = {
 static CONST_DATA EventListScr sGradoCh08LocationEvents[] = {
     Seize(13, 4)
     Village(EVFLAG_TMP(21), EventScr_GradoCh08_VisitVillage, 8, 10)
-    LOCA(EVFLAG_TMP(23), EventScr_GradoCh08_OpenChest, 16, 3, TILE_COMMAND_CHEST)
+    House(EVFLAG_TMP(23), EventScr_GradoCh08_OpenChest, 16, 3)
     Vendor(sGradoCh08VendorItems, 3, 11)
     END_MAIN
 };
