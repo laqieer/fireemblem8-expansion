@@ -168,6 +168,101 @@ removes its temporary ROM and build files. Neither fixture proves full-game
 dialogue scheduling, on-screen rendering, or expression quality. Archival
 byte identity is not claimed.
 
+## TC-GRADO-TITLE-OP-001: Restoration of Grado trilingual title banners, opening showcase, and sequel World Map OP
+
+- **Feature / originating issue:** `grado-title-opening-op` /
+  [issue #565](https://github.com/laqieer/fireemblem8-expansion/issues/565).
+- **Supported configuration or artifact:** modern AAPCS source checkout with
+  `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`,
+  `zh-Hans-backup`), Python 3, Pillow, `tools/gbagfx/gbagfx`, the supported
+  ARM toolchain, and headless libmGBA; negative controls use
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** run from the repository root
+  with `tools/gbagfx/gbagfx` built. Build the Restoration of Grado `primary`
+  ROM (`make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`)
+  before running the full embedded-ROM and live libmGBA assertions.
+
+### Actions
+
+1. Run
+   `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+   (after building the `primary` ROM; omit `GRADO_REQUIRE_LIVE_ROM=1` for
+   host-only source/ARM checks without a built ROM).
+2. Run
+   `python3 examples/restoration-of-grado/text/adapter.py validate && python3 examples/restoration-of-grado/text/adapter.py check-release`.
+3. Optionally run `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
+   and visually inspect the EN (`RESTORATION OF GRADO`), JA (`グラド復興`), and
+   ZH-Hans (`古拉德复兴`) title ribbons, the Opening Class Reel, and the
+   unskipped Prologue World Map OP narration.
+
+### Expected result
+
+All three Grado title banner PNGs (`graphics/titlescreen/grado/title_logos.png`,
+`graphics/localized_ui/ja/title/grado_labels.png`, and
+`graphics/localized_ui/zh-Hans/title/grado_labels.png`) preserve exact
+non-ribbon regions (copyright, `FIREEMBLEM`, `Press Start` / `Press start`,
+and ribbon silhouette), compress cleanly via `gbagfx` to valid `.4bpp.lz`
+streams, and link byte-for-byte into the Restoration of Grado `primary` ROM at
+`gGfx_SubtitlePressStart`, `sLocalizedUiJaTitleLabelsPng`, and
+`sLocalizedUiZhHansTitleLabelsPng`. Grado's `opinfo.c` Class Reel leads Class
+Set 0 with `CLASS_RECRUIT` (Amelia), `CLASS_GREAT_KNIGHT` (Duessel),
+`CLASS_CLERIC` (Natasha), `CLASS_SHAMAN` (Knoll), `CLASS_WYVERN_RIDER`
+(Cormag), `CLASS_PALADIN`, `CLASS_GENERAL`, `CLASS_SOLDIER`,
+`CLASS_MAGE_KNIGHT_F`, `CLASS_SUMMONER`, and `CLASS_WYVERN_LORD`, omitting
+vanilla Eirika/Ephraim Lord entries; Grado's `opanim-main.c` Face Montage opens
+with Amelia, Duessel, and Natasha and closes with Amelia and Duessel. The
+authored trilingual sequel narration (`SCN-WM-PROLOGUE-OP` /
+`GRADO_MSG_SCN_WM_PROLOGUE_OP`) has zero missing Grado talk-font glyphs, lines
+`<= 212px`, exact `4` `[BreakTalk]` tokens paired with `4` `TEXTCONT` / `5`
+`TEXTEND` opcodes, `STAL(32)` staggering between every paired
+`WM_SHOWPORTRAIT` / `WM_CLEARPORTRAIT`, and
+`WM_SPAWNLORD(WM_MU_0, CHARACTER_AMELIA, WM_NODE_BorderMulan)`.
+In headless libmGBA across EN, JA, and ZH-Hans, the built `primary` ROM
+renders three distinct locale title-banner ribbons, launches `gProcScr_opinfo`
+with `CLASS_RECRUIT`, and completes an unskipped A-button-only playthrough of
+`EventScrWM_Prologue_Beginning` cleanly into CH-00 (`gProc_BMapMain` with
+`gPlaySt.chapterIndex == 0`). Setting `GRADO_REQUIRE_LIVE_ROM=1` fails closed
+when the built ROM/ELF or libmGBA is absent.
+
+### Negative control
+
+`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+exclude all four new visual/opening providers (`data_titlescreen.c`,
+`localized_ui_graphics.c`, `opanim-main.c`, `opinfo.c`), keeping stock
+`"THE SACRED STONES"` / `"聖魔の光石"` / `"圣魔之光石"` title graphics, stock
+`CLASS_EIRIKA_LORD` Class Set 0, stock Rennac/L'Arachel/Dozla face montage,
+and stock `CHARACTER_EIRIKA` + `0x08DB` `EventScrWM_Prologue_Beginning`
+completely untouched.
+
+### Interactions and save compatibility
+
+Strictly project-scoped under `examples/restoration-of-grado/project.mk`,
+`examples/restoration-of-grado/providers/`, and
+`examples/restoration-of-grado/text/`. Preserves Grado schema v1 at
+`EXPANSION_SAVE_COMPAT_EPOCH=256`, existing `static_guide_worldmap.c`
+native-length contracts under stock `include/constants/msg.h`, and all default
+vanilla FE8 build outputs.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+  verifies PNG geometry/preservation, `gbagfx` `.4bpp.lz` compression,
+  Make profile isolation, ARM-compiled Class Reel & Face Montage symbols,
+  sequel World Map OP narration glyph/width/bytecode parity, embedded ROM
+  payloads, and live trilingual libmGBA execution.
+- `python3 examples/restoration-of-grado/text/adapter.py validate && python3 examples/restoration-of-grado/text/adapter.py check-release`
+  verifies typed narrative bindings and zero provider drift.
+
+### Cleanup and limitations
+
+Temporary build-local test directories under `build/` are removed automatically
+on test exit. Full-screen hand-drawn anime cut-ins in `ProcScr_OpAnim`
+(Ephraim/Eirika/Joshua/L'Arachel/Seth/Myrrh/Saleh/Tethys) are retained to
+preserve visual polish and BGM timing; portrait cameos in all 12 Face Montage
+segments and the Opening Class Reel are replaced with Restoration of Grado's
+cast using authentic FE8 assets.
+
+
 ## TC-GRADO-PORTRAITS-001: Verify adapterVersion 2 (96x80) Grado portraits and NPC/enemy portrait bindings
 
 - **Feature / originating issue:** Restoration of Grado portrait overhaul /
