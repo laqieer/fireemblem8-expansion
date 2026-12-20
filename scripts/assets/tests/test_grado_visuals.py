@@ -196,6 +196,30 @@ class GradoVisualAssetTests(unittest.TestCase):
                         self.assertNotEqual(eye_open, main_eye)
                         self.assertNotEqual(eye_closed, main_eye)
                         self.assertNotEqual(eye_open, eye_closed)
+                        # Verify blink frames remain pixel-aligned to main_eye (catching any 1-tile anchor shift).
+                        for eye_label, eye_patch in (("eyeOpen", eye_open), ("eyeClosed", eye_closed)):
+                            diff_px = sum(a != b for a, b in zip(main_eye, eye_patch))
+                            border_diff = sum(
+                                1
+                                for py in range(16)
+                                for px in range(32)
+                                if (py in (0, 15) or px in (0, 31))
+                                and main_eye[py * 32 + px] != eye_patch[py * 32 + px]
+                            )
+                            self.assertLessEqual(
+                                diff_px, 128,
+                                f"{name} {eye_label} misaligned against main_eye (diff={diff_px}/512)",
+                            )
+                            self.assertLessEqual(
+                                border_diff, 8,
+                                f"{name} {eye_label} border misaligned against main_eye (border_diff={border_diff})",
+                            )
+                        shifted_eye = sheet.crop(((ex + 1) * 8, ey * 8, (ex + 1) * 8 + 32, ey * 8 + 16)).tobytes()
+                        shifted_diff = sum(a != b for a, b in zip(shifted_eye, eye_closed))
+                        self.assertGreater(
+                            shifted_diff, 128,
+                            f"{name} +1-tile horizontal eye shift must fail alignment threshold",
+                        )
                         self.assertTrue(any(px != 0 for px in minimug))
                         self.assertTrue(any(sheet.crop((0, 79, 96, 80)).tobytes()), "bottom row y=79 must be non-empty")
                         for y in range(48):

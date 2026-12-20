@@ -474,6 +474,20 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M2VerificationError(f"{png_path}: eyeClosed (full-blink) patch must differ from main eye crop")
         if eye_open == eye_closed:
             raise M2VerificationError(f"{png_path}: eyeOpen and eyeClosed patches must be distinct")
+        for label, eye_patch in (("eyeOpen", eye_open), ("eyeClosed", eye_closed)):
+            diff_px = sum(a != b for a, b in zip(main_eye, eye_patch))
+            border_diff = sum(
+                1
+                for py in range(16)
+                for px in range(32)
+                if (py in (0, 15) or px in (0, 31))
+                and main_eye[py * 32 + px] != eye_patch[py * 32 + px]
+            )
+            if diff_px > 128 or border_diff > 8:
+                raise M2VerificationError(
+                    f"{png_path}: {label} patch misaligned against main eye crop at "
+                    f"({ax_e}, {ey * 8}) for eyes={[ex, ey]} (diff={diff_px}/512, border_diff={border_diff})"
+                )
         if not any(px != 0 for px in minimug):
             raise M2VerificationError(f"{png_path}: minimug frame is empty")
         if is_v2:
