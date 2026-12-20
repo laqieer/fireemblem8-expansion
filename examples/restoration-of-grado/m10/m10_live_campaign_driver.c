@@ -37,6 +37,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "m10_armory_shop_plan.h"
+
 #if BYTES_PER_PIXEL != 4
 #error "m10_live_campaign_driver requires libmGBA 32-bit color_t build"
 #endif
@@ -2497,63 +2499,20 @@ static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
 static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch_idx,
                                       uint8_t out_items[4])
 {
-    int n = 0;
+    uint8_t inv[5];
+    int s;
     uint8_t pid = rd8(core, rd32(core, unit) + 4u);
     uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
     uint8_t lance_rank = rd8(core, unit + 0x28u + 1u);
     uint8_t axe_rank = rd8(core, unit + 0x28u + 2u);
+    int is_promoted = unit_is_promoted(core, unit) ? 1 : 0;
+    int level = (int)rd8(core, unit + 0x08u);
 
-    if (ch_idx == 15) { /* CH-14 Armory (5, 10) */
-        if (pid == PID_CORMAG) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_KILLER) && lance_rank >= 71u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_KILLER;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 2400u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-        } else if (pid == PID_DUESSEL) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 2200u)
-                out_items[n++] = ITEM_AXE_SILVER;
-        } else if (pid == PID_TANA) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-        }
-    } else if (ch_idx == 17) { /* CH-16 Secret Armory (16, 3) */
-        if (pid == PID_CORMAG) {
-            if (!unit_is_promoted(core, unit) && !unit_has_item_id(core, unit, ITEM_MASTERSEAL)
-                && (int)rd8(core, unit + 0x08u) >= 10 && gold >= 20000u)
-                out_items[n++] = ITEM_MASTERSEAL;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4200u)
-                out_items[n++] = ITEM_ELIXIR;
-        } else if (pid == PID_DUESSEL) {
-            int elix_cnt = 0;
-            for (int es = 0; es < 5; ++es) {
-                if ((uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)es * 2u) & 0xFFu) == ITEM_ELIXIR)
-                    ++elix_cnt;
-            }
-            if (!unit_has_item_id(core, unit, ITEM_CHESTKEY) && !unit_has_item_id(core, unit, ITEM_AXE_GARM) && gold >= 300u && n < 4)
-                out_items[n++] = ITEM_CHESTKEY;
-            if (elix_cnt < 1 && gold >= 3300u && n < 4)
-                out_items[n++] = ITEM_ELIXIR;
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 4300u && n < 4)
-                out_items[n++] = ITEM_AXE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 5500u && n < 4)
-                out_items[n++] = ITEM_LANCE_SILVER;
-            if (elix_cnt < 2 && gold >= 9500u && n < 4)
-                out_items[n++] = ITEM_ELIXIR;
-        } else if (pid == PID_DOZLA) {
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 1000u)
-                out_items[n++] = ITEM_AXE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4000u)
-                out_items[n++] = ITEM_ELIXIR;
-        } else if (pid == PID_SALEH) {
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3000u)
-                out_items[n++] = ITEM_ELIXIR;
-        }
-    }
-    return n;
+    for (s = 0; s < 5; ++s)
+        inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+
+    return m10_build_armory_shopping_list(
+        pid, ch_idx, gold, lance_rank, axe_rank, is_promoted, level, inv, out_items);
 }
 
 static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
@@ -2595,8 +2554,15 @@ static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
 
 static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
 {
+    uint8_t start_inv[5];
     uint8_t want[4];
-    int n_want = build_armory_shopping_list(core, unit, ch_idx, want);
+    int s;
+    int n_want;
+
+    for (s = 0; s < 5; ++s)
+        start_inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+
+    n_want = build_armory_shopping_list(core, unit, ch_idx, want);
     if (n_want <= 0)
         return false;
 
@@ -2619,42 +2585,30 @@ static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
         if (!shop)
             return true;
 
-        /* Advance past items already owned or unaffordable or absent from shop. */
+        /* Advance past items already fulfilled (starting inventory + requested purchases),
+         * unaffordable, or absent from shop. */
         uint8_t shop_cnt = rd8(core, shop + 0x5Au);
         uint8_t unit_cnt = rd8(core, shop + 0x5Bu);
         uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
-        int target_shop_idx = -1;
-        while (want_pos < n_want) {
-            uint8_t wid = want[want_pos];
-            int need_cnt = 0, have_cnt = 0;
-            for (int k = 0; k <= want_pos; ++k) {
-                if (want[k] == wid) ++need_cnt;
-            }
-            for (int s = 0; s < 5; ++s) {
-                if ((uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu) == wid)
-                    ++have_cnt;
-            }
-            if (have_cnt >= need_cnt) {
-                ++want_pos;
-                continue;
-            }
-            int found_idx = -1;
-            for (int i = 0; i < (int)shop_cnt && i < 20; ++i) {
-                uint16_t si = rd16(core, shop + 0x30u + (uint32_t)i * 2u);
-                if ((uint8_t)(si & 0xFFu) == wid) {
-                    uint32_t idata = gSym.gItemData + (uint32_t)wid * ITEM_DATA_STRIDE;
-                    uint32_t price = (uint32_t)rd16(core, idata + 0x1Au) * (uint32_t)rd8(core, idata + 0x14u);
-                    if (price <= gold)
-                        found_idx = i;
-                    break;
-                }
-            }
-            if (found_idx >= 0) {
-                target_shop_idx = found_idx;
-                break;
-            }
-            ++want_pos;
+        uint8_t cur_inv[5];
+        uint8_t shop_items[20];
+        uint32_t shop_prices[20];
+        int i;
+        int target_shop_idx;
+
+        for (s = 0; s < 5; ++s)
+            cur_inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+        for (i = 0; i < (int)shop_cnt && i < 20; ++i) {
+            uint16_t si = rd16(core, shop + 0x30u + (uint32_t)i * 2u);
+            uint8_t sid = (uint8_t)(si & 0xFFu);
+            uint32_t idata = gSym.gItemData + (uint32_t)sid * ITEM_DATA_STRIDE;
+            shop_items[i] = sid;
+            shop_prices[i] = (uint32_t)rd16(core, idata + 0x1Au) * (uint32_t)rd8(core, idata + 0x14u);
         }
+
+        target_shop_idx = m10_armory_select_next_purchase(
+            start_inv, cur_inv, want, n_want, &want_pos,
+            shop_items, shop_prices, (int)shop_cnt, gold);
 
         int sell_slot = (target_shop_idx >= 0 && unit_cnt >= 5) ? find_sellable_junk_slot(core, unit) : -1;
         bool need_sell = (target_shop_idx >= 0 && unit_cnt >= 5 && sell_slot >= 0);

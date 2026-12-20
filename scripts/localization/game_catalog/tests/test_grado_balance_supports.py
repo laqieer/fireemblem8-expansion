@@ -4,12 +4,14 @@ recruitment clarity, and Support partner roster alignment (Issue #568 / TC-GRADO
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
 import struct
 import subprocess
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -56,19 +58,33 @@ CHARACTER_NUMERIC_IDS: dict[str, int] = {
     "CHARACTER_TANA": 0x22,
 }
 
-NON_GRADO_VANILLA_CHARS: frozenset[str] = frozenset({
-    "CHARACTER_EIRIKA",
-    "CHARACTER_EPHRAIM",
-    "CHARACTER_SETH",
-    "CHARACTER_LUTE",
-    "CHARACTER_JOSHUA",
-    "CHARACTER_RENNAC",
-    "CHARACTER_MYRRH",
-})
+NON_GRADO_VANILLA_CHAR_IDS: dict[str, int] = {
+    "CHARACTER_EIRIKA": 0x01,
+    "CHARACTER_SETH": 0x02,
+    "CHARACTER_LUTE": 0x0C,
+    "CHARACTER_EPHRAIM": 0x0F,
+    "CHARACTER_RENNAC": 0x1B,
+    "CHARACTER_JOSHUA": 0x1C,
+    "CHARACTER_MYRRH": 0x20,
+}
+
+NON_GRADO_VANILLA_CHARS: frozenset[str] = frozenset(NON_GRADO_VANILLA_CHAR_IDS.keys())
+ROM_BASE_ADDR = 0x08000000
+CHARACTER_ROW_STRIDE = 52
+SUPPORT_DATA_SIZE = 22
+UNIT_SUPPORT_MAX_COUNT = 7
 
 
 def _load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_module(name: str, rel_path: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _effective_stats(char_row: dict, class_row: dict) -> dict[str, int]:
@@ -82,77 +98,141 @@ def _effective_stats(char_row: dict, class_row: dict) -> dict[str, int]:
     return out
 
 
-def _autolevel_enemy(
-    char_row: dict,
-    class_row: dict,
-    level: int,
-    level_delta: int = 0,
+def audit_rom_support_tables(
+    rom: bytes | bytearray,
+    syms: Mapping[str, int],
+    supports_doc: dict,
 ) -> dict[str, int]:
-    """Mirror FE8 UnitAutolevelCore / UnitAutolevelPenalty expected enemy stats."""
-    cb = class_row["base"]
-    pb = char_row.get("base", {})
-    cg = class_row["growth"]
-    base_lv = int(char_row.get("baseLevel", 1))
-    eff_levels = max(0, (level - base_lv) + level_delta)
-    stats: dict[str, int] = {}
-    for stat in ("hp", "pow", "skl", "spd", "def", "res"):
-        stats[stat] = int(cb.get(stat, 0)) + int(pb.get(stat, 0)) + (eff_levels * int(cg.get(stat, 0))) // 100
-    stats["con"] = int(cb.get("con", 0)) + int(pb.get("con", 0))
-    stats["lck"] = int(pb.get("lck", 0)) + (eff_levels * int(cg.get("lck", 0))) // 100
-    return stats
+    """Decode and verify ALL 256 gCharacterData rows and ALL 26 linked SupportData tables
+    (pointer identity, partner IDs, supportExpBase, supportExpGrowth, supportCount, zero-padding,
+    absence of vanilla non-Grado partner IDs, and exact 44 reciprocal pairs) against supports.json.
+    """
+    if "gCharacterData" not in syms:
+        raise AssertionError("missing gCharacterData symbol")
+    gchar = syms["gCharacterData"]
+
+    def read_rom(addr: int, size: int) -> bytes:
+        off = addr - ROM_BASE_ADDR
+        if off < 0 or off + size > len(rom):
+            raise AssertionError(f"ROM address 0x{addr:08X} (+{size}) out of range")
+        return bytes(rom[off : off + size])
+
+    records = supports_doc["records"]
+    by_pid: dict[int, dict] = {}
+    for rec in records:
+        owner = rec["owner"]
+        if owner not in CHARACTER_NUMERIC_IDS:
+            raise AssertionError(f"unexpected support owner {owner}")
+        by_pid[CHARACTER_NUMERIC_IDS[owner]] = rec
+    expected_pids = set(CHARACTER_NUMERIC_IDS.values())
+    if set(by_pid.keys()) != expected_pids:
+        raise AssertionError(f"supports.json owners mismatch: got {len(by_pid)}, expected {len(expected_pids)}")
+
+    bad_vanilla_pids = set(NON_GRADO_VANILLA_CHAR_IDS.values())
+    decoded_by_pid: dict[int, tuple[list[int], list[int], list[int]]] = {}
+
+    for pid in range(1, 257):
+        row = read_rom(gchar + (pid - 1) * CHARACTER_ROW_STRIDE, CHARACTER_ROW_STRIDE)
+        _attrs, psup = struct.unpack_from("<II", row, 40)
+        if pid not in by_pid:
+            if psup != 0:
+                raise AssertionError(
+                    f"non-playable character row pid=0x{pid:02X} has non-NULL pSupportData=0x{psup:08X}"
+                )
+            continue
+
+        rec = by_pid[pid]
+        owner = rec["owner"]
+        sym_name = rec["symbol"]
+        if sym_name not in syms:
+            raise AssertionError(f"missing ELF symbol {sym_name} for {owner}")
+        expected_addr = syms[sym_name]
+        if psup != expected_addr:
+            raise AssertionError(
+                f"{owner} (pid=0x{pid:02X}) pSupportData=0x{psup:08X} != {sym_name} (0x{expected_addr:08X})"
+            )
+
+        raw = read_rom(psup, SUPPORT_DATA_SIZE)
+        chars_raw = list(raw[0:7])
+        base_raw = list(raw[7:14])
+        growth_raw = list(raw[14:21])
+        count_raw = raw[21]
+
+        exp_count = int(rec["supportCount"])
+        exp_chars = [CHARACTER_NUMERIC_IDS[c] for c in rec["characters"]]
+        exp_base = [int(v) for v in rec["supportExpBase"]]
+        exp_growth = [int(v) for v in rec["supportExpGrowth"]]
+
+        if count_raw != exp_count:
+            raise AssertionError(f"{owner}: decoded supportCount={count_raw} != expected {exp_count}")
+        pad = [0] * (UNIT_SUPPORT_MAX_COUNT - exp_count)
+        if chars_raw != exp_chars + pad:
+            raise AssertionError(
+                f"{owner}: decoded characters={chars_raw} != expected {exp_chars + pad}"
+            )
+        if base_raw != exp_base + pad:
+            raise AssertionError(
+                f"{owner}: decoded supportExpBase={base_raw} != expected {exp_base + pad}"
+            )
+        if growth_raw != exp_growth + pad:
+            raise AssertionError(
+                f"{owner}: decoded supportExpGrowth={growth_raw} != expected {exp_growth + pad}"
+            )
+        for partner_pid in chars_raw[:count_raw]:
+            if partner_pid in bad_vanilla_pids or partner_pid not in expected_pids:
+                raise AssertionError(
+                    f"{owner}: decoded invalid/vanilla partner pid=0x{partner_pid:02X}"
+                )
+        decoded_by_pid[pid] = (chars_raw[:count_raw], base_raw[:count_raw], growth_raw[:count_raw])
+
+    # Verify strict reciprocity across all 26 decoded binary tables (44 pairs / 88 directed edges).
+    edges: set[tuple[int, int]] = set()
+    for pid, (partners, bases, growths) in decoded_by_pid.items():
+        for idx, partner_pid in enumerate(partners):
+            if partner_pid == pid:
+                raise AssertionError(f"pid=0x{pid:02X} has self-support")
+            p_partners, p_bases, p_growths = decoded_by_pid[partner_pid]
+            if pid not in p_partners:
+                raise AssertionError(
+                    f"asymmetric binary support edge 0x{pid:02X} -> 0x{partner_pid:02X}"
+                )
+            bidx = p_partners.index(pid)
+            if p_bases[bidx] != bases[idx] or p_growths[bidx] != growths[idx]:
+                raise AssertionError(
+                    f"mismatched binary support EXP for pair (0x{pid:02X}, 0x{partner_pid:02X})"
+                )
+            edges.add((min(pid, partner_pid), max(pid, partner_pid)))
+
+    if len(edges) != 44:
+        raise AssertionError(f"expected 44 binary reciprocal support pairs, got {len(edges)}")
+    return {"owners_verified": len(decoded_by_pid), "reciprocal_pairs": len(edges)}
 
 
-def _wt_bonus(atk_type: str, def_type: str) -> tuple[int, int]:
-    if (atk_type, def_type) in (
-        ("ITYPE_SWORD", "ITYPE_AXE"),
-        ("ITYPE_AXE", "ITYPE_LANCE"),
-        ("ITYPE_LANCE", "ITYPE_SWORD"),
-    ):
-        return (1, 15)
-    if (def_type, atk_type) in (
-        ("ITYPE_SWORD", "ITYPE_AXE"),
-        ("ITYPE_AXE", "ITYPE_LANCE"),
-        ("ITYPE_LANCE", "ITYPE_SWORD"),
-    ):
-        return (-1, -15)
-    return (0, 0)
+def _build_synthetic_support_rom(supports_doc: dict) -> tuple[bytearray, dict[str, int]]:
+    """Construct a minimal little-endian ROM buffer containing gCharacterData[256] and all 26
+    SupportData_* tables from supports.json for host-only audit and corruption negative controls."""
+    gchar_off = 0x100
+    tables_off = gchar_off + 256 * CHARACTER_ROW_STRIDE + 0x40
+    total_size = tables_off + len(supports_doc["records"]) * 24 + 0x40
+    buf = bytearray(total_size)
+    syms: dict[str, int] = {"gCharacterData": ROM_BASE_ADDR + gchar_off}
 
+    for idx, rec in enumerate(supports_doc["records"]):
+        off = tables_off + idx * 24
+        addr = ROM_BASE_ADDR + off
+        syms[rec["symbol"]] = addr
+        pid = CHARACTER_NUMERIC_IDS[rec["owner"]]
+        struct.pack_into("<I", buf, gchar_off + (pid - 1) * CHARACTER_ROW_STRIDE + 44, addr)
 
-def _eval_combat(
-    atk: dict[str, int],
-    atk_wpn: dict,
-    dfd: dict[str, int],
-    dfd_wpn: dict,
-    *,
-    dfd_terr_def: int = 0,
-    dfd_terr_avo: int = 0,
-) -> dict[str, int]:
-    wt_atk, wt_hit = _wt_bonus(atk_wpn["weaponType"], dfd_wpn["weaponType"])
-    a_as = atk["spd"] - max(0, int(atk_wpn["weight"]) - atk["con"])
-    d_as = dfd["spd"] - max(0, int(dfd_wpn["weight"]) - dfd["con"])
-    a_dmg = max(0, atk["pow"] + int(atk_wpn["might"]) + wt_atk - (dfd["def"] + dfd_terr_def))
-    d_dmg = max(0, dfd["pow"] + int(dfd_wpn["might"]) - wt_atk - atk["def"])
-    a_hit = max(
-        0,
-        min(
-            100,
-            int(atk_wpn["hit"]) + atk["skl"] * 2 + atk["lck"] // 2 + wt_hit
-            - (d_as * 2 + dfd["lck"] + dfd_terr_avo),
-        ),
-    )
-    a_hits = 2 if a_as - d_as >= 4 else 1
-    d_hits = 2 if d_as - a_as >= 4 else 1
-    rem_hp = max(0, dfd["hp"] - a_dmg * a_hits)
-    return {
-        "atk_as": a_as,
-        "dfd_as": d_as,
-        "atk_dmg": a_dmg,
-        "atk_hits": a_hits,
-        "atk_hit": a_hit,
-        "dfd_dmg": d_dmg,
-        "dfd_hits": d_hits,
-        "rem_hp": rem_hp,
-    }
+        cnt = int(rec["supportCount"])
+        chars = [CHARACTER_NUMERIC_IDS[c] for c in rec["characters"]] + [0] * (7 - cnt)
+        bases = [int(v) for v in rec["supportExpBase"]] + [0] * (7 - cnt)
+        growths = [int(v) for v in rec["supportExpGrowth"]] + [0] * (7 - cnt)
+        buf[off : off + 7] = bytes(chars)
+        buf[off + 7 : off + 14] = bytes(bases)
+        buf[off + 14 : off + 21] = bytes(growths)
+        buf[off + 21] = cnt
+    return buf, syms
 
 
 def _extract_unit_items(c_source: str, array_name: str, char_macro: str) -> list[str]:
@@ -201,6 +281,12 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
             for row in _load_json(REPO_ROOT / "src/data/characters.json")["characters"]
             if "character" in row
         }
+        cls.m9_verifier = _load_module(
+            "grado_verify_m9_slice_for_balance",
+            "examples/restoration-of-grado/m9/verify_m9_slice.py",
+        )
+        cls.m9_native = cls.m9_verifier.check_native(REPO_ROOT)
+        cls.native_balance = cls.m9_native["balance_early_combat"]
 
     def test_amelia_early_viability_stats_rank_inventory_and_easy_combat(self) -> None:
         amelia_row = self.grado_chars["CHARACTER_AMELIA"]
@@ -260,31 +346,46 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         slim = self.items["ITEM_LANCE_SLIM"]
         self.assertLessEqual(int(slim["weight"]), stats["con"])
 
-        # Real CH-00 Easy Fighter Lv1 & Lv2 combat (using real CHARACTER_BANDIT_CH5 row).
+        # Real CH-00 Easy Fighter Lv1 & Lv2 combat via seeded Grado_LoadUnitWithDifficulty +
+        # real compiled src/bmbattle.c ComputeProductionBattleStats (64 real InitRN seeds).
         raider_row = self.grado_chars["CHARACTER_BANDIT_CH5"]
         self.assertEqual(
             raider_row.get("base", {}),
             {},
             "CH-00 generic raider slot CHARACTER_BANDIT_CH5 must not retain stale vanilla +2-all-stats",
         )
-        for lv in (1, 2):
-            foe = _autolevel_enemy(raider_row, self.classes["CLASS_FIGHTER"], lv, level_delta=-2)
-            res = _eval_combat(stats, slim, foe, self.items["ITEM_AXE_IRON"])
-            self.assertEqual(res["atk_as"], stats["spd"], "Slim Lance must incur zero AS penalty")
-            self.assertEqual(res["atk_hits"], 2, f"Amelia must double CH-00 Easy Lv{lv} Fighter with Slim Lance")
-            self.assertEqual(res["dfd_hits"], 1, f"CH-00 Easy Lv{lv} Fighter must not double Amelia")
-            self.assertGreaterEqual(res["atk_hit"], 75)
-            self.assertGreaterEqual(res["atk_dmg"] * res["atk_hits"], 14)
-            self.assertLess(res["dfd_dmg"] * 2, stats["hp"], "Amelia must survive at least 2 hits on Easy")
+        self.assertEqual(self.native_balance["seeds_tested"], 64)
+        am_easy = self.native_balance["amelia_ch00_easy"]
+        self.assertTrue(am_easy["zero_as_penalty"], "Slim Lance must incur zero AS penalty")
+        self.assertTrue(am_easy["always_doubles"], "Amelia must double CH-00 Easy Fighters across all seeds")
+        self.assertTrue(am_easy["never_doubled"], "CH-00 Easy Fighters must never double Amelia")
+        self.assertGreaterEqual(am_easy["min_hit_pct"], 75)
+        self.assertGreaterEqual(am_easy["min_double_dmg"], 14)
+        self.assertLess(am_easy["max_counter_dmg"] * 2, stats["hp"], "Amelia must survive >= 2 hits on Easy")
 
-        # Heavy Spear usability & 2-hit lethality on CH-02 Boss Drus (Throne Def 14+3=17, HP 34).
-        heavy_spear = self.items["ITEM_LANCE_HEAVYSPEAR"]
-        drus_stats = _effective_stats(
-            self.grado_chars["CHARACTER_BREGUET"],
-            self.classes[self.grado_chars["CHARACTER_BREGUET"]["defaultClass"]],
-        )
-        eff_dmg = max(0, stats["pow"] + int(heavy_spear["might"]) * 3 - (drus_stats["def"] + 3))
-        self.assertGreaterEqual(eff_dmg, 17, "Lv1 Amelia with Heavy Spear must 2-shot CH-02 Boss Drus")
+        # Real CH-02 Normal Throne Boss Drus combat & turn sequences (src/bmbattle.c::BattleGenerateReal
+        # + real CH-02 Throne terrain Def +3 and Enemy Phase start-of-turn +3 HP recovery):
+        # 1) Unassisted Lv1 Amelia with Heavy Spear (AS 1 vs Drus AS 5) deals 17 dmg but is doubled
+        #    and killed by Drus's counters, and Drus's +3 HP throne heal leaves him at 20 > 17 HP.
+        # 2) Assisted team sequences (Odo Heavy Spear -> same-phase Trade -> Amelia finisher; OR
+        #    4-turn Duessel Steel Axe chip accounting for +9 HP throne regen -> Amelia finisher)
+        #    secure a clean lethal KO with 0 counter damage taken by Amelia.
+        drus = self.native_balance["ch02_drus_throne_combat"]
+        self.assertEqual(drus["throne_def_bonus"], 3)
+        self.assertEqual(drus["throne_heal_per_turn"], 3)
+        self.assertEqual(drus["amelia_heavy_spear_as"], 1)
+        self.assertEqual(drus["drus_as"], 5)
+        self.assertEqual(drus["amelia_single_dmg"], 17)
+        self.assertTrue(drus["unassisted_amelia_killed_by_counters"])
+        self.assertTrue(drus["throne_heal_survives_second_unassisted_hit"])
+        self.assertTrue(drus["odo_then_amelia_same_phase_killed"])
+        self.assertGreater(drus["odo_end_hp"], 0)
+        self.assertEqual(drus["amelia_end_hp_odo_combo"], stats["hp"])
+        self.assertEqual(drus["duessel_chip_turns"], 4)
+        self.assertEqual(drus["duessel_throne_healed_total"], 9)
+        self.assertGreater(drus["duessel_end_hp"], 0)
+        self.assertTrue(drus["duessel_then_amelia_killed"])
+        self.assertEqual(drus["amelia_end_hp_duessel_combo"], stats["hp"])
 
     def test_duessel_jagen_tuning_steel_sword_chip_and_tankiness(self) -> None:
         duessel_row = self.grado_chars["CHARACTER_DUESSEL"]
@@ -310,45 +411,42 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         )
         self.assertIn("ITEM_VULNERARY", du_inv, "Duessel should retain Vulnerary self-healing")
 
-        steel_sword = self.items["ITEM_SWORD_STEEL"]
-        raider_row = self.grado_chars["CHARACTER_BANDIT_CH5"]
-        brigand_row = self.grado_chars_by_cid[0x88]
-        deserter_row = self.grado_chars_by_cid[0x89]
+        # Real seeded Grado_LoadUnitWithDifficulty (64 seeds, real GetAutoleveledStatIncrease /
+        # GetStatIncrease randomized rounding) + real src/bmbattle.c ComputeProductionBattleStats!
+        chip = self.native_balance["duessel_steel_sword_chip"]
+        self.assertEqual(self.native_balance["seeds_tested"], 64)
+        # Prove real FE8 randomized rounding occurred (CH-00 Normal Lv3 Fighter rolls both 21 and 22 HP).
+        self.assertEqual(chip["ch00_normal_lv3_fighter"]["min_hp"], 21)
+        self.assertEqual(chip["ch00_normal_lv3_fighter"]["max_hp"], 22)
 
-        early_soldiers = [
-            ("CH-00 Easy Fighter Lv1", raider_row, "CLASS_FIGHTER", 1, -2, "ITEM_AXE_IRON"),
-            ("CH-00 Easy Fighter Lv2", raider_row, "CLASS_FIGHTER", 2, -2, "ITEM_AXE_IRON"),
-            ("CH-00 Normal Fighter Lv3", raider_row, "CLASS_FIGHTER", 3, 0, "ITEM_AXE_IRON"),
-            ("CH-00 Normal Fighter Lv4", raider_row, "CLASS_FIGHTER", 4, 0, "ITEM_AXE_IRON"),
-            ("CH-00 Hard Fighter Lv3", raider_row, "CLASS_FIGHTER", 3, 2, "ITEM_AXE_IRON"),
-            ("CH-01 Normal Brigand Lv5", brigand_row, "CLASS_BRIGAND", 5, 0, "ITEM_AXE_IRON"),
-            ("CH-01 Normal Mercenary Lv5", deserter_row, "CLASS_MERCENARY", 5, 0, "ITEM_SWORD_IRON"),
-        ]
-        for label, crow, cls_name, lv, delta, wpn_name in early_soldiers:
-            foe = _autolevel_enemy(crow, self.classes[cls_name], lv, level_delta=delta)
-            res = _eval_combat(duessel_stats, steel_sword, foe, self.items[wpn_name])
-            self.assertEqual(res["atk_hits"], 1, f"Jagen Duessel must not double {label}")
+        for key in (
+            "ch00_easy_lv1_fighter",
+            "ch00_easy_lv2_fighter",
+            "ch00_normal_lv3_fighter",
+            "ch00_normal_lv4_fighter",
+            "ch00_hard_lv3_fighter",
+            "ch01_normal_lv5_brigand",
+            "ch01_normal_lv5_mercenary",
+        ):
+            row = chip[key]
+            self.assertEqual(row["max_atk_hits"], 1, f"Jagen Duessel must not double {key}")
             self.assertGreater(
-                res["rem_hp"],
+                row["min_rem_hp"],
                 0,
-                f"Jagen Duessel with Steel Sword must leave {label} alive for Amelia/allies (got rem_hp={res['rem_hp']})",
+                f"Jagen Duessel with Steel Sword must never OHKO {key} across seeded rolls ({row})",
             )
             self.assertLessEqual(
-                res["rem_hp"],
+                row["max_rem_hp"],
                 9,
-                f"Jagen Duessel with Steel Sword should chip {label} cleanly into kill range (got rem_hp={res['rem_hp']})",
+                f"Jagen Duessel with Steel Sword should chip {key} cleanly into kill range ({row})",
             )
-            self.assertEqual(res["dfd_dmg"], 0, f"Tanky Duessel should absorb {label} hits at 0 damage")
+            self.assertEqual(row["max_counter_dmg"], 0, f"Tanky Duessel should absorb {key} hits at 0 damage")
 
-        # Emergency boss-killer check on CH-02 Boss Drus (Throne Def 17, heal 3/turn).
-        drus_stats = _effective_stats(
-            self.grado_chars["CHARACTER_BREGUET"],
-            self.classes[self.grado_chars["CHARACTER_BREGUET"]["defaultClass"]],
-        )
-        vs_drus_axe = _eval_combat(
-            duessel_stats, self.items["ITEM_AXE_STEEL"], drus_stats, self.items["ITEM_LANCE_STEEL"], dfd_terr_def=3
-        )
-        self.assertGreater(vs_drus_axe["atk_dmg"], drus_stats["hp"] // 10)
+        # Emergency boss-killer check on CH-02 Boss Drus (validated in real multi-turn Throne sequence).
+        drus = self.native_balance["ch02_drus_throne_combat"]
+        self.assertGreater(drus["duessel_chip_turns"], 0)
+        self.assertGreater(drus["duessel_throne_healed_total"], 0)
+        self.assertTrue(drus["duessel_then_amelia_killed"])
 
     def test_ch00_starting_funds_early_economy_and_ch02_ch03_recruitment_triggers(self) -> None:
         ch00_src = (GRADO_ROOT / "src/ch00_events.c").read_text(encoding="utf-8")
@@ -372,24 +470,37 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
                 f"CH-02 missing Talk trigger {recruiter} -> {target}",
             )
 
-        # CH-03 Kahn Talk triggers: BOTH Cormag AND Amelia can talk to Kahn (sharing EVFLAG_TMP(20)).
+        # CH-03 Kahn Talk triggers: Cormag & Amelia each invoke their OWN recruiter-specific
+        # dialogue branch sharing EVFLAG_TMP(20), so Amelia never plays Cormag's dialogue!
         ch03_src = (GRADO_ROOT / "src/ch03_events.c").read_text(encoding="utf-8")
-        for recruiter in ("GRADO_CHAR_CORMAG", "GRADO_CHAR_AMELIA"):
-            self.assertRegex(
-                ch03_src,
-                rf"CHAR\(EVFLAG_TMP\(20\),\s*EventScr_GradoCh03_TalkKahn,\s*{recruiter},\s*GRADO_CHAR_NPC_CH03_KAHN\)",
-                f"CH-03 missing Kahn Talk trigger for {recruiter}",
-            )
+        self.assertRegex(
+            ch03_src,
+            r"CHAR\(EVFLAG_TMP\(20\),\s*EventScr_GradoCh03_TalkKahn,\s*GRADO_CHAR_CORMAG,\s*GRADO_CHAR_NPC_CH03_KAHN\)",
+        )
+        self.assertRegex(
+            ch03_src,
+            r"CHAR\(EVFLAG_TMP\(20\),\s*EventScr_GradoCh03_TalkKahnByAmelia,\s*GRADO_CHAR_AMELIA,\s*GRADO_CHAR_NPC_CH03_KAHN\)",
+        )
+        self.assertIn("TEXTSHOW(GRADO_MSG_SCN_CH03_TALK_KAHN)", ch03_src)
+        self.assertIn("TEXTSHOW(GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA)", ch03_src)
 
-        # Trilingual in-chapter recruitment hints for CH-02 & CH-03.
-        for locale, ch02_tok, ch03_tok in (
-            ("en", "Odo & Perrin", "Kahn"),
-            ("ja", "オドとペラン", "カーン"),
-            ("zh-Hans", "奥多、佩兰", "卡恩"),
+        # Trilingual in-chapter recruitment hints AND recruiter-specific CH-03 Kahn dialogue payloads.
+        for locale, ch02_tok, ch03_tok, glen_tok in (
+            ("en", "Odo & Perrin", "Kahn", "Glen"),
+            ("ja", "オドとペラン", "カーン", "グレン"),
+            ("zh-Hans", "奥多、佩兰", "卡恩", "格伦"),
         ):
             cat = _load_json(GRADO_ROOT / f"text/catalog.{locale}.json")["strings"]
             self.assertIn(ch02_tok, cat["SCN-CH02-OPEN-01.PART4"])
             self.assertIn(ch03_tok, cat["SCN-CH03-OPEN-01.NARRATION"])
+            cormag_kahn = cat["SCN-CH03-TALK-KAHN"]
+            amelia_kahn = cat["SCN-CH03-TALK-KAHN.AMELIA"]
+            self.assertIn("[FID_GradoKahn]", cormag_kahn)
+            self.assertIn("[FID_Cormag]", cormag_kahn)
+            self.assertIn("[FID_GradoKahn]", amelia_kahn)
+            self.assertIn("[FID_Amelia]", amelia_kahn)
+            self.assertNotIn("[FID_Cormag]", amelia_kahn)
+            self.assertNotIn(glen_tok, amelia_kahn)
 
     def test_support_partner_roster_alignment_zero_vanilla_leaks(self) -> None:
         records = self.grado_supports_doc["records"]
@@ -499,6 +610,56 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertEqual(van_duessel["pow"], 17)
         self.assertEqual(van_duessel["spd"], 12)
 
+    def test_rom_support_table_audit_verifies_all_26_owners_and_rejects_non_amelia_corruption(self) -> None:
+        buf, syms = _build_synthetic_support_rom(self.grado_supports_doc)
+        summary = audit_rom_support_tables(buf, syms, self.grado_supports_doc)
+        self.assertEqual(summary, {"owners_verified": 26, "reciprocal_pairs": 44})
+
+        gchar_off = syms["gCharacterData"] - ROM_BASE_ADDR
+
+        # Negative control 1: non-Amelia owner points to the wrong SupportData_* table.
+        bad_ptr = bytearray(buf)
+        duessel_pid = CHARACTER_NUMERIC_IDS["CHARACTER_DUESSEL"]
+        struct.pack_into(
+            "<I",
+            bad_ptr,
+            gchar_off + (duessel_pid - 1) * CHARACTER_ROW_STRIDE + 44,
+            syms["SupportData_Cormag"],
+        )
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_DUESSEL.*pSupportData"):
+            audit_rom_support_tables(bad_ptr, syms, self.grado_supports_doc)
+
+        # Negative control 2: non-Amelia SupportData table corrupted with a vanilla non-Grado partner ID.
+        bad_partner = bytearray(buf)
+        cormag_off = syms["SupportData_Cormag"] - ROM_BASE_ADDR
+        bad_partner[cormag_off + 0] = NON_GRADO_VANILLA_CHAR_IDS["CHARACTER_EIRIKA"]
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_CORMAG.*decoded characters"):
+            audit_rom_support_tables(bad_partner, syms, self.grado_supports_doc)
+
+        # Negative control 3: non-Amelia SupportData table corrupted in EXP growth / supportCount.
+        bad_exp = bytearray(buf)
+        knoll_off = syms["SupportData_Knoll"] - ROM_BASE_ADDR
+        bad_exp[knoll_off + 14] ^= 0x05
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_KNOLL.*supportExpGrowth"):
+            audit_rom_support_tables(bad_exp, syms, self.grado_supports_doc)
+
+        bad_cnt = bytearray(buf)
+        bad_cnt[knoll_off + 21] = 4
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_KNOLL.*supportCount"):
+            audit_rom_support_tables(bad_cnt, syms, self.grado_supports_doc)
+
+        # Negative control 4: non-playable row carries a stale non-NULL pSupportData pointer.
+        bad_nonplayable = bytearray(buf)
+        eirika_pid = NON_GRADO_VANILLA_CHAR_IDS["CHARACTER_EIRIKA"]
+        struct.pack_into(
+            "<I",
+            bad_nonplayable,
+            gchar_off + (eirika_pid - 1) * CHARACTER_ROW_STRIDE + 44,
+            syms["SupportData_Amelia"],
+        )
+        with self.assertRaisesRegex(AssertionError, "non-playable character row pid=0x01"):
+            audit_rom_support_tables(bad_nonplayable, syms, self.grado_supports_doc)
+
     def test_built_primary_rom_embeds_balanced_stats_and_grado_support_tables(self) -> None:
         if not (PRIMARY_ROM.is_file() and PRIMARY_ELF.is_file()):
             self.skipTest("primary Grado ROM/ELF not yet built in this host-only environment")
@@ -515,22 +676,34 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
                 syms[parts[2]] = int(parts[0], 16)
 
         def read_rom(addr: int, size: int) -> bytes:
-            off = addr - 0x08000000
+            off = addr - ROM_BASE_ADDR
             return rom[off : off + size]
 
-        # Verify SupportData_Amelia binary bytes inside the linked 32 MiB ROM!
-        sd_am = read_rom(syms["SupportData_Amelia"], 24)
-        self.assertEqual(sd_am[21], 5)
-        self.assertEqual(
-            list(sd_am[:5]),
-            [0x1D, 0x0E, 0x0D, 0x07, 0x10],  # Duessel, Cormag, Natasha, Reva(Ross), Perrin(Forde)
+        # Full binary audit across ALL 256 gCharacterData rows and ALL 26 SupportData_* tables
+        # (pointer identity, partners, EXP base/growth, count, zero-padding, and 44 reciprocal pairs).
+        summary = audit_rom_support_tables(rom, syms, self.grado_supports_doc)
+        self.assertEqual(summary, {"owners_verified": 26, "reciprocal_pairs": 44})
+
+        # Non-Amelia corruption negative controls directly on mutable copies of the real 32 MiB ROM!
+        gchar = syms["gCharacterData"]
+        gchar_off = gchar - ROM_BASE_ADDR
+        corrupted_ptr = bytearray(rom)
+        struct.pack_into(
+            "<I",
+            corrupted_ptr,
+            gchar_off + (CHARACTER_NUMERIC_IDS["CHARACTER_DUESSEL"] - 1) * CHARACTER_ROW_STRIDE + 44,
+            syms["SupportData_Cormag"],
         )
-        for bad_pid in (0x04, 0x08, 0x18):  # Franz, Neimi, Ewan
-            self.assertNotIn(bad_pid, sd_am[:5])
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_DUESSEL.*pSupportData"):
+            audit_rom_support_tables(corrupted_ptr, syms, self.grado_supports_doc)
+
+        corrupted_partner = bytearray(rom)
+        corrupted_partner[syms["SupportData_Cormag"] - ROM_BASE_ADDR] = NON_GRADO_VANILLA_CHAR_IDS["CHARACTER_SETH"]
+        with self.assertRaisesRegex(AssertionError, "CHARACTER_CORMAG.*decoded characters"):
+            audit_rom_support_tables(corrupted_partner, syms, self.grado_supports_doc)
 
         # Verify gCharacterData[AMELIA] and gCharacterData[DUESSEL] linked binary bytes!
-        gchar = syms["gCharacterData"]
-        am_row = read_rom(gchar + (0x12 - 1) * 52, 52)
+        am_row = read_rom(gchar + (0x12 - 1) * CHARACTER_ROW_STRIDE, CHARACTER_ROW_STRIDE)
         am_bases = struct.unpack_from("<8b", am_row, 12)  # hp,pow,skl,spd,def,res,lck,con
         am_ranks = struct.unpack_from("<8B", am_row, 20)
         am_growths = struct.unpack_from("<7B", am_row, 28)
@@ -540,21 +713,11 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertEqual(am_growths, (70, 45, 50, 55, 35, 25, 55))
         self.assertEqual(am_psup, syms["SupportData_Amelia"])
 
-        du_row = read_rom(gchar + (0x1D - 1) * 52, 52)
+        du_row = read_rom(gchar + (0x1D - 1) * CHARACTER_ROW_STRIDE, CHARACTER_ROW_STRIDE)
         du_bases = struct.unpack_from("<8b", du_row, 12)
         _du_attrs, du_psup = struct.unpack_from("<II", du_row, 40)
         self.assertEqual(du_bases, (19, 4, 8, 1, 6, 7, 8, 2))
         self.assertEqual(du_psup, syms["SupportData_Duessel"])
-
-        # Verify ALL 256 gCharacterData rows: strictly 26 Grado playable characters have non-NULL pSupportData.
-        expected_pids = set(CHARACTER_NUMERIC_IDS.values())
-        linked_non_null: set[int] = set()
-        for pid in range(1, 257):
-            row = read_rom(gchar + (pid - 1) * 52, 52)
-            _attrs, psup = struct.unpack_from("<II", row, 40)
-            if psup != 0:
-                linked_non_null.add(pid)
-        self.assertEqual(linked_non_null, expected_pids)
 
 
 if __name__ == "__main__":

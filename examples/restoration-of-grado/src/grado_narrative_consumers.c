@@ -2626,6 +2626,13 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_WM_PROLOGUE_OP[] = {
     REMA
     ENDA
 };
+CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA)
+    TEXTEND
+    REMA
+    ENDA
+};
 
 void GradoNarrative_ReferenceConsumers(void)
 {

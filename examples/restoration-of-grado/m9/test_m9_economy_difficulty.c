@@ -10601,6 +10601,394 @@ static void RunTestPromotions(void)
     }
 }
 
+/* =========================================================================
+ * 8. Seeded Early Balance, Jagen Chip & CH-02 Boss Drus Combat Regressions
+ *    (Issue #568 / TC-GRADO-BALANCE-001 — Findings 3 & 4)
+ *
+ * Exercises REAL seeded Grado_LoadUnitWithDifficulty (src/bmunit.c::UnitAutolevel
+ * -> src/bmbattle.c::GetAutoleveledStatIncrease -> GetStatIncrease randomized
+ * rounding via real src/rng.c InitRN) and REAL src/bmbattle.c battle evaluation
+ * (ComputeProductionBattleStats & BattleGenerateReal) plus REAL CH-02 Throne
+ * terrain bonuses and start-of-phase +3 HP throne healing!
+ * ========================================================================= */
+#define BALANCE_SEED_COUNT 64
+#define BALANCE_CHIP_ROW_COUNT 7
+
+struct BalanceChipStats
+{
+    const char * key;
+    int minHp;
+    int maxHp;
+    int minRemHp;
+    int maxRemHp;
+    int maxAtkHits;
+    int maxCounterDmg;
+};
+
+static struct BalanceChipStats sBalanceChipRows[BALANCE_CHIP_ROW_COUNT] = {
+    { "ch00_easy_lv1_fighter", 999, 0, 999, -1, 0, 0 },
+    { "ch00_easy_lv2_fighter", 999, 0, 999, -1, 0, 0 },
+    { "ch00_normal_lv3_fighter", 999, 0, 999, -1, 0, 0 },
+    { "ch00_normal_lv4_fighter", 999, 0, 999, -1, 0, 0 },
+    { "ch00_hard_lv3_fighter", 999, 0, 999, -1, 0, 0 },
+    { "ch01_normal_lv5_brigand", 999, 0, 999, -1, 0, 0 },
+    { "ch01_normal_lv5_mercenary", 999, 0, 999, -1, 0, 0 }
+};
+
+static int sBalanceSeedsTested = 0;
+static int sBalanceAmeliaEasyMinHit = 999;
+static int sBalanceAmeliaEasyMinDoubleDmg = 999;
+static int sBalanceAmeliaEasyMaxCounterDmg = 0;
+static int sBalanceAmeliaEasyZeroAsPenalty = 1;
+static int sBalanceAmeliaEasyAlwaysDoubles = 1;
+static int sBalanceAmeliaEasyNeverDoubled = 1;
+static int sBalanceDrusThroneDefBonus = 0;
+static int sBalanceDrusThroneHealPerTurn = 0;
+static int sBalanceDrusAmeliaUnassistedAs = 0;
+static int sBalanceDrusAs = 0;
+static int sBalanceDrusAmeliaSingleDmg = 0;
+static int sBalanceDrusAmeliaUnassistedKilled = 0;
+static int sBalanceDrusThroneHealSurvivesSecondHit = 0;
+static int sBalanceDrusOdoAmeliaSamePhaseKilled = 0;
+static int sBalanceDrusOdoEndHp = 0;
+static int sBalanceDrusAmeliaEndHpOdoCombo = 0;
+static int sBalanceDrusDuesselChipTurns = 0;
+static int sBalanceDrusDuesselThroneHealedTotal = 0;
+static int sBalanceDrusDuesselEndHp = 0;
+static int sBalanceDrusDuesselAmeliaKilled = 0;
+static int sBalanceDrusAmeliaEndHpDuesselCombo = 0;
+
+static struct Unit * FindRedUnitAt(int x, int y, u8 classId, int level)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (u->xPos == x && u->yPos == y
+            && u->pClassData->number == classId
+            && u->level == level)
+            return u;
+    }
+    return NULL;
+}
+
+static void RecordDuesselSteelSwordChip(int rowIdx, struct Unit * duessel, struct Unit * foe)
+{
+    struct BattleUnit aBu, tBu;
+    int dmg, counterDmg, atkHits, remHp;
+
+    EXPECT(duessel != NULL && foe != NULL);
+    EXPECT(GetItemIndex(duessel->items[0]) == ITEM_SWORD_STEEL);
+    PlaceAttackerAtRange(duessel, foe, 1);
+    ComputeProductionBattleStats(duessel, 0, foe, 1, &aBu, &tBu);
+
+    dmg = (aBu.battleAttack > tBu.battleDefense) ? (aBu.battleAttack - tBu.battleDefense) : 0;
+    counterDmg = (tBu.battleAttack > aBu.battleDefense) ? (tBu.battleAttack - aBu.battleDefense) : 0;
+    atkHits = (aBu.battleSpeed - tBu.battleSpeed >= 4) ? 2 : 1;
+    remHp = foe->maxHP - dmg * atkHits;
+    if (remHp < 0)
+        remHp = 0;
+
+    if (foe->maxHP < sBalanceChipRows[rowIdx].minHp)
+        sBalanceChipRows[rowIdx].minHp = foe->maxHP;
+    if (foe->maxHP > sBalanceChipRows[rowIdx].maxHp)
+        sBalanceChipRows[rowIdx].maxHp = foe->maxHP;
+    if (remHp < sBalanceChipRows[rowIdx].minRemHp)
+        sBalanceChipRows[rowIdx].minRemHp = remHp;
+    if (remHp > sBalanceChipRows[rowIdx].maxRemHp)
+        sBalanceChipRows[rowIdx].maxRemHp = remHp;
+    if (atkHits > sBalanceChipRows[rowIdx].maxAtkHits)
+        sBalanceChipRows[rowIdx].maxAtkHits = atkHits;
+    if (counterDmg > sBalanceChipRows[rowIdx].maxCounterDmg)
+        sBalanceChipRows[rowIdx].maxCounterDmg = counterDmg;
+}
+
+static void ExecuteDeterministicRealBattle(struct Unit * actor, struct Unit * target, int seed)
+{
+    InitRN(seed);
+    gActionData.scriptedBattleHits = 0;
+    BattleGenerateReal(actor, target);
+    if (gBattleActor.canCounter)
+        gBattleActor.unit.items[gBattleActor.weaponSlotIndex] = gBattleActor.weapon;
+    if (gBattleTarget.canCounter)
+        gBattleTarget.unit.items[gBattleTarget.weaponSlotIndex] = gBattleTarget.weapon;
+    UpdateUnitFromBattle(actor, &gBattleActor);
+    UpdateUnitFromBattle(target, &gBattleTarget);
+}
+
+static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
+{
+    int savedControlled = sUseControlledRn;
+    int s;
+    int allHitNoCritSeed = 0;
+
+    sUseControlledRn = 0;
+
+    /* 1. Seeded Grado_LoadUnitWithDifficulty + real ComputeProductionBattleStats across 64 seeds */
+    for (s = 0; s < BALANCE_SEED_COUNT; s++)
+    {
+        int seed = 0x1001 + s * 131;
+        struct Unit * amelia;
+        struct Unit * duessel;
+        struct Unit * foe1;
+        struct Unit * foe2;
+
+        /* CH-00 Easy: Amelia Slim Lance viability + Duessel Steel Sword chip on Lv1 & Lv2 Fighters */
+        ResetWorld(CHAPTER_L_PROLOGUE, 0, 0);
+        InitRN(seed);
+        GradoCh00_InitOpeningState();
+        amelia  = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        foe1    = FindRedUnitAt(12, 4, CLASS_FIGHTER, 1);
+        foe2    = FindRedUnitAt(12, 6, CLASS_FIGHTER, 2);
+        EXPECT(amelia != NULL && duessel != NULL && foe1 != NULL && foe2 != NULL);
+        EXPECT(GetItemIndex(amelia->items[0]) == ITEM_LANCE_SLIM);
+        {
+            struct Unit * easyFoes[2];
+            int k;
+            easyFoes[0] = foe1;
+            easyFoes[1] = foe2;
+            for (k = 0; k < 2; k++)
+            {
+                struct BattleUnit aBu, tBu;
+                int dmg, counterDmg, atkHits, dfdHits;
+                PlaceAttackerAtRange(amelia, easyFoes[k], 1);
+                ComputeProductionBattleStats(amelia, 0, easyFoes[k], 1, &aBu, &tBu);
+                dmg = (aBu.battleAttack > tBu.battleDefense) ? (aBu.battleAttack - tBu.battleDefense) : 0;
+                counterDmg = (tBu.battleAttack > aBu.battleDefense) ? (tBu.battleAttack - aBu.battleDefense) : 0;
+                atkHits = (aBu.battleSpeed - tBu.battleSpeed >= 4) ? 2 : 1;
+                dfdHits = (tBu.battleSpeed - aBu.battleSpeed >= 4) ? 2 : 1;
+                if (aBu.battleSpeed != amelia->spd)
+                    sBalanceAmeliaEasyZeroAsPenalty = 0;
+                if (atkHits != 2)
+                    sBalanceAmeliaEasyAlwaysDoubles = 0;
+                if (dfdHits != 1)
+                    sBalanceAmeliaEasyNeverDoubled = 0;
+                if (aBu.battleEffectiveHitRate < sBalanceAmeliaEasyMinHit)
+                    sBalanceAmeliaEasyMinHit = aBu.battleEffectiveHitRate;
+                if (dmg * atkHits < sBalanceAmeliaEasyMinDoubleDmg)
+                    sBalanceAmeliaEasyMinDoubleDmg = dmg * atkHits;
+                if (counterDmg > sBalanceAmeliaEasyMaxCounterDmg)
+                    sBalanceAmeliaEasyMaxCounterDmg = counterDmg;
+            }
+        }
+        RecordDuesselSteelSwordChip(0, duessel, foe1);
+        RecordDuesselSteelSwordChip(1, duessel, foe2);
+
+        /* CH-00 Normal: Duessel Steel Sword chip on autoleveled Lv3 & Lv4 Fighters */
+        ResetWorld(CHAPTER_L_PROLOGUE, 0, 1);
+        InitRN(seed);
+        GradoCh00_InitOpeningState();
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        foe1    = FindRedUnitAt(12, 4, CLASS_FIGHTER, 3);
+        foe2    = FindRedUnitAt(12, 6, CLASS_FIGHTER, 4);
+        EXPECT(duessel != NULL && foe1 != NULL && foe2 != NULL);
+        RecordDuesselSteelSwordChip(2, duessel, foe1);
+        RecordDuesselSteelSwordChip(3, duessel, foe2);
+
+        /* CH-00 Hard: Duessel Steel Sword chip on autoleveled +2 Hard Lv3 Fighter */
+        ResetWorld(CHAPTER_L_PROLOGUE, PLAY_FLAG_HARD, 1);
+        InitRN(seed);
+        GradoCh00_InitOpeningState();
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        foe1    = FindRedUnitAt(12, 4, CLASS_FIGHTER, 3);
+        EXPECT(duessel != NULL && foe1 != NULL);
+        RecordDuesselSteelSwordChip(4, duessel, foe1);
+
+        /* CH-01 Normal: Duessel Steel Sword chip on autoleveled Lv5 Brigand & Lv5 Mercenary */
+        ResetWorld(CHAPTER_L_1, 0, 1);
+        InitRN(seed);
+        GradoCh01_InitOpeningState();
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        foe1    = FindRedUnitAt(7, 4, CLASS_BRIGAND, 5);
+        foe2    = FindRedUnitAt(14, 3, CLASS_MERCENARY, 5);
+        EXPECT(duessel != NULL && foe1 != NULL && foe2 != NULL);
+        RecordDuesselSteelSwordChip(5, duessel, foe1);
+        RecordDuesselSteelSwordChip(6, duessel, foe2);
+    }
+    sBalanceSeedsTested = BALANCE_SEED_COUNT;
+
+    /* Real FE8 GetAutoleveledStatIncrease randomized rounding must produce both 21 and 22 HP
+     * on CH-00 Normal Lv3 Fighter across seeded runs (unlike a floor-only model). */
+    EXPECT(sBalanceChipRows[2].minHp == 21);
+    EXPECT(sBalanceChipRows[2].maxHp == 22);
+    EXPECT(sBalanceAmeliaEasyZeroAsPenalty == 1);
+    EXPECT(sBalanceAmeliaEasyAlwaysDoubles == 1);
+    EXPECT(sBalanceAmeliaEasyNeverDoubled == 1);
+    EXPECT(sBalanceAmeliaEasyMinHit >= 75);
+    EXPECT(sBalanceAmeliaEasyMinDoubleDmg >= 14);
+    EXPECT(sBalanceAmeliaEasyMaxCounterDmg * 2 < 20);
+
+    for (s = 0; s < BALANCE_CHIP_ROW_COUNT; s++)
+    {
+        EXPECT(sBalanceChipRows[s].maxAtkHits == 1);
+        EXPECT(sBalanceChipRows[s].minRemHp > 0);
+        EXPECT(sBalanceChipRows[s].maxCounterDmg == 0);
+    }
+
+    /* 2. Find a real InitRN seed where up to 3 consecutive combat strikes land (2RN < 38)
+     *    without critting (1RN > 20), covering Odo (39% hit), Amelia (45% hit), Duessel (65% hit),
+     *    and Drus (77% hit) against Throne Drus. */
+    for (s = 1; s < 65535; s++)
+    {
+        int r0, r1, c0, r2, r3, c1, r4, r5, c2;
+        InitRN(s);
+        r0 = __real_NextRN_100(); r1 = __real_NextRN_100(); c0 = __real_NextRN_100();
+        r2 = __real_NextRN_100(); r3 = __real_NextRN_100(); c1 = __real_NextRN_100();
+        r4 = __real_NextRN_100(); r5 = __real_NextRN_100(); c2 = __real_NextRN_100();
+        if (((r0 + r1) / 2) < 38 && c0 > 20
+            && ((r2 + r3) / 2) < 38 && c1 > 20
+            && ((r4 + r5) / 2) < 38 && c2 > 20)
+        {
+            allHitNoCritSeed = s;
+            break;
+        }
+    }
+    EXPECT(allHitNoCritSeed > 0);
+
+    /* 3a. CH-02 Normal Boss Drus (Throne 14,1): verify unassisted Lv1 Amelia Heavy Spear
+     * deals 17 dmg (AS 1 vs Drus AS 5), gets doubled and killed by Drus's 2 counters, and
+     * Drus's +3 HP throne heal keeps him alive after a second 17-dmg attack across phases. */
+    {
+        struct Unit * amelia;
+        struct Unit * drus;
+        struct BattleUnit aBu, tBu;
+        int healed;
+
+        ResetWorld(CHAPTER_L_2, 0, 1);
+        GradoCh02_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        drus   = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+        EXPECT(amelia != NULL && drus != NULL);
+        EXPECT(gBmMapTerrain[drus->yPos][drus->xPos] == TERRAIN_THRONE);
+        EXPECT(drus->maxHP == 34 && drus->curHP == 34);
+
+        amelia->items[0] = (u16)MakeNewItem(ITEM_LANCE_HEAVYSPEAR);
+        EXPECT(CanUnitUseWeapon(amelia, amelia->items[0]) == TRUE);
+        amelia->xPos = 14;
+        amelia->yPos = 2;
+
+        ComputeProductionBattleStats(amelia, 0, drus, 1, &aBu, &tBu);
+        sBalanceDrusThroneDefBonus = tBu.terrainDefense;
+        sBalanceDrusAmeliaUnassistedAs = aBu.battleSpeed;
+        sBalanceDrusAs = tBu.battleSpeed;
+        sBalanceDrusAmeliaSingleDmg = aBu.battleAttack - tBu.battleDefense;
+        EXPECT(sBalanceDrusThroneDefBonus == 3);
+        EXPECT(sBalanceDrusAmeliaUnassistedAs == 1);
+        EXPECT(sBalanceDrusAs == 5);
+        EXPECT(sBalanceDrusAs - sBalanceDrusAmeliaUnassistedAs >= 4);
+        EXPECT(sBalanceDrusAmeliaSingleDmg == 17);
+        EXPECT(tBu.battleAttack - aBu.battleDefense == 17);
+
+        ExecuteDeterministicRealBattle(amelia, drus, allHitNoCritSeed);
+        EXPECT(drus->curHP == 17);
+        EXPECT(amelia->curHP == 0);
+        sBalanceDrusAmeliaUnassistedKilled = 1;
+
+        /* Verify Enemy Phase start-of-turn Throne +3 HP recovery leaves Drus at 20 HP > 17 dmg */
+        healed = LegalApplyStartOfPhaseTerrainRecovery(FACTION_RED, NULL);
+        sBalanceDrusThroneHealPerTurn = healed;
+        EXPECT(healed == 3);
+        EXPECT(drus->curHP == 20);
+        EXPECT(drus->curHP - sBalanceDrusAmeliaSingleDmg == 3);
+        sBalanceDrusThroneHealSurvivesSecondHit = 1;
+    }
+
+    /* 3b. Assisted Team Takedown #1 (Same-Phase Odo Heavy Spear -> Trade -> Lv1 Amelia Finisher):
+     * Zero Enemy Phase throne heal between hits, zero counter damage taken by Amelia! */
+    {
+        struct Unit * amelia;
+        struct Unit * odo;
+        struct Unit * drus;
+        u16 heavySpearItem;
+
+        ResetWorld(CHAPTER_L_2, 0, 1);
+        GradoCh02_InitOpeningState();
+        GradoCh02_RecruitOdo();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        odo    = GetUnitFromCharId(GRADO_CHAR_ODO);
+        drus   = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+        EXPECT(amelia != NULL && odo != NULL && drus != NULL);
+        EXPECT(UNIT_FACTION(odo) == FACTION_BLUE);
+        EXPECT(GetItemIndex(odo->items[1]) == ITEM_LANCE_HEAVYSPEAR);
+        EquipUnitItemSlot(odo, 1);
+        EXPECT(GetItemIndex(odo->items[0]) == ITEM_LANCE_HEAVYSPEAR);
+
+        odo->xPos = 14;
+        odo->yPos = 2;
+        ExecuteDeterministicRealBattle(odo, drus, allHitNoCritSeed);
+        EXPECT(gBattleTarget.battleSpeed - gBattleActor.battleSpeed < 4);
+        EXPECT(drus->curHP == 16);
+        EXPECT(odo->curHP == 11);
+        sBalanceDrusOdoEndHp = odo->curHP;
+
+        /* Same Player Phase: trade Heavy Spear from Odo to Lv1 Amelia for lethal KO before counter */
+        heavySpearItem = odo->items[0];
+        odo->items[0] = amelia->items[0];
+        amelia->items[0] = heavySpearItem;
+        amelia->xPos = 13;
+        amelia->yPos = 1;
+        ExecuteDeterministicRealBattle(amelia, drus, allHitNoCritSeed);
+        EXPECT(drus->curHP == 0);
+        EXPECT(amelia->curHP == 20);
+        sBalanceDrusOdoAmeliaSamePhaseKilled = 1;
+        sBalanceDrusAmeliaEndHpOdoCombo = amelia->curHP;
+    }
+
+    /* 3c. Assisted Team Takedown #2 (Multi-Turn Duessel Steel Axe Chip WITH Explicit +3 HP/Turn
+     * Enemy-Phase Throne Healing -> Same-Phase Lv1 Amelia Heavy Spear Finisher): */
+    {
+        struct Unit * amelia;
+        struct Unit * duessel;
+        struct Unit * drus;
+        int turns = 0;
+        int throneHealedTotal = 0;
+
+        ResetWorld(CHAPTER_L_2, 0, 1);
+        GradoCh02_InitOpeningState();
+        amelia  = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        drus    = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+        EXPECT(amelia != NULL && duessel != NULL && drus != NULL);
+        EXPECT(GetItemIndex(duessel->items[1]) == ITEM_AXE_STEEL);
+        EquipUnitItemSlot(duessel, 1);
+        EXPECT(GetItemIndex(duessel->items[0]) == ITEM_AXE_STEEL);
+
+        duessel->xPos = 14;
+        duessel->yPos = 2;
+        while (turns < 6)
+        {
+            turns++;
+            ExecuteDeterministicRealBattle(duessel, drus, allHitNoCritSeed);
+            EXPECT(duessel->curHP > 0);
+            if (drus->curHP <= sBalanceDrusAmeliaSingleDmg)
+                break;
+            throneHealedTotal += LegalApplyStartOfPhaseTerrainRecovery(FACTION_RED, NULL);
+        }
+        EXPECT(turns == 4);
+        EXPECT(throneHealedTotal == 9);
+        EXPECT(drus->curHP == 15);
+        EXPECT(duessel->curHP == 24);
+        sBalanceDrusDuesselChipTurns = turns;
+        sBalanceDrusDuesselThroneHealedTotal = throneHealedTotal;
+        sBalanceDrusDuesselEndHp = duessel->curHP;
+
+        /* Same Player Phase: Lv1 Amelia deals 17 >= 15 lethal KO with Heavy Spear before counter */
+        amelia->items[0] = (u16)MakeNewItem(ITEM_LANCE_HEAVYSPEAR);
+        amelia->xPos = 13;
+        amelia->yPos = 1;
+        ExecuteDeterministicRealBattle(amelia, drus, allHitNoCritSeed);
+        EXPECT(drus->curHP == 0);
+        EXPECT(amelia->curHP == 20);
+        sBalanceDrusDuesselAmeliaKilled = 1;
+        sBalanceDrusAmeliaEndHpDuesselCombo = amelia->curHP;
+    }
+
+    sUseControlledRn = savedControlled;
+}
+
 int main(void)
 {
     u32 anchorGold[8] = { 0 };
@@ -10613,6 +11001,7 @@ int main(void)
     RunLegalTurnClearabilitySuite();
     RunTestShops();
     RunTestPromotions();
+    RunTestBalanceEarlyViabilityJagenAndDrus();
 
     printf(
         "{\n"
@@ -10837,8 +11226,18 @@ int main(void)
         "    \"ITEM_OCEANSEAL\": %d,\n"
         "    \"ITEM_MASTERSEAL\": %d\n"
         "  },\n"
-        "  \"missing_promo_reward_neg_control_failed\": %s\n"
-        "}\n",
+        "  \"missing_promo_reward_neg_control_failed\": %s,\n"
+        "  \"balance_early_combat\": {\n"
+        "    \"seeds_tested\": %d,\n"
+        "    \"amelia_ch00_easy\": {\n"
+        "      \"zero_as_penalty\": %s,\n"
+        "      \"always_doubles\": %s,\n"
+        "      \"never_doubled\": %s,\n"
+        "      \"min_hit_pct\": %d,\n"
+        "      \"min_double_dmg\": %d,\n"
+        "      \"max_counter_dmg\": %d\n"
+        "    },\n"
+        "    \"duessel_steel_sword_chip\": {\n",
         sShopsVerified,
         sShopItemsVerified,
         sPromotableRosterVerified,
@@ -10851,6 +11250,63 @@ int main(void)
         sObservedFreePromoByType[4],
         sObservedFreePromoByType[5],
         sObservedFreePromoByType[6],
-        sMissingPromoRewardNegFailed ? "true" : "false");
+        sMissingPromoRewardNegFailed ? "true" : "false",
+        sBalanceSeedsTested,
+        sBalanceAmeliaEasyZeroAsPenalty ? "true" : "false",
+        sBalanceAmeliaEasyAlwaysDoubles ? "true" : "false",
+        sBalanceAmeliaEasyNeverDoubled ? "true" : "false",
+        sBalanceAmeliaEasyMinHit,
+        sBalanceAmeliaEasyMinDoubleDmg,
+        sBalanceAmeliaEasyMaxCounterDmg);
+    for (f = 0; f < BALANCE_CHIP_ROW_COUNT; f++)
+    {
+        printf(
+            "      \"%s\": {\"min_hp\": %d, \"max_hp\": %d, \"min_rem_hp\": %d, "
+            "\"max_rem_hp\": %d, \"max_atk_hits\": %d, \"max_counter_dmg\": %d}%s\n",
+            sBalanceChipRows[f].key,
+            sBalanceChipRows[f].minHp,
+            sBalanceChipRows[f].maxHp,
+            sBalanceChipRows[f].minRemHp,
+            sBalanceChipRows[f].maxRemHp,
+            sBalanceChipRows[f].maxAtkHits,
+            sBalanceChipRows[f].maxCounterDmg,
+            (f + 1 < BALANCE_CHIP_ROW_COUNT) ? "," : "");
+    }
+    printf(
+        "    },\n"
+        "    \"ch02_drus_throne_combat\": {\n"
+        "      \"throne_def_bonus\": %d,\n"
+        "      \"throne_heal_per_turn\": %d,\n"
+        "      \"amelia_heavy_spear_as\": %d,\n"
+        "      \"drus_as\": %d,\n"
+        "      \"amelia_single_dmg\": %d,\n"
+        "      \"unassisted_amelia_killed_by_counters\": %s,\n"
+        "      \"throne_heal_survives_second_unassisted_hit\": %s,\n"
+        "      \"odo_then_amelia_same_phase_killed\": %s,\n"
+        "      \"odo_end_hp\": %d,\n"
+        "      \"amelia_end_hp_odo_combo\": %d,\n"
+        "      \"duessel_chip_turns\": %d,\n"
+        "      \"duessel_throne_healed_total\": %d,\n"
+        "      \"duessel_end_hp\": %d,\n"
+        "      \"duessel_then_amelia_killed\": %s,\n"
+        "      \"amelia_end_hp_duessel_combo\": %d\n"
+        "    }\n"
+        "  }\n"
+        "}\n",
+        sBalanceDrusThroneDefBonus,
+        sBalanceDrusThroneHealPerTurn,
+        sBalanceDrusAmeliaUnassistedAs,
+        sBalanceDrusAs,
+        sBalanceDrusAmeliaSingleDmg,
+        sBalanceDrusAmeliaUnassistedKilled ? "true" : "false",
+        sBalanceDrusThroneHealSurvivesSecondHit ? "true" : "false",
+        sBalanceDrusOdoAmeliaSamePhaseKilled ? "true" : "false",
+        sBalanceDrusOdoEndHp,
+        sBalanceDrusAmeliaEndHpOdoCombo,
+        sBalanceDrusDuesselChipTurns,
+        sBalanceDrusDuesselThroneHealedTotal,
+        sBalanceDrusDuesselEndHp,
+        sBalanceDrusDuesselAmeliaKilled ? "true" : "false",
+        sBalanceDrusAmeliaEndHpDuesselCombo);
     return 0;
 }

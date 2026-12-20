@@ -140,6 +140,9 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["support_chains_verified"], 44)
         self.assertEqual(res["support_conversations_verified"], 132)
         self.assertEqual(res["ending_scenes_total"], 74)
+        self.assertTrue(res["armory_shop_plan_verified"])
+        self.assertEqual(res["armory_zero_owned_final_elixirs"], 2)
+        self.assertEqual(res["armory_one_owned_final_elixirs"], 2)
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)

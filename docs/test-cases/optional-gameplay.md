@@ -663,32 +663,50 @@ not an all-feature release artifact or a new complete-coverage catalog mode.
 
 Amelia starts as a capable Lord (`HP=20, Str=7, Skl=7, Spd=8, Lck=8, Def=5,
 Res=4, Con=7`, Lance rank `D`, growths `70/45/50/55/35/25/55`, carrying
-`Slim Lance` + `Javelin` + `Vulnerary`), incurring 0 AS penalty
-with `Slim Lance`, doubling and surviving CH-00 Easy enemies (with stale vanilla
-`+2` Chapter 5 bandit stats cleared from `CHARACTER_BANDIT_CH5`), and 2-shotting
-CH-02 Boss Drus with `Heavy Spear`. Duessel functions as a true FE Jagen
+`Slim Lance` + `Javelin` + `Vulnerary`), incurring 0 AS penalty with
+`Slim Lance` and doubling and surviving CH-00 Easy enemies across 64 seeded
+`Grado_LoadUnitWithDifficulty` runs in the native `src/bmbattle.c` evaluator
+(with stale vanilla `+2` Chapter 5 bandit stats cleared from
+`CHARACTER_BANDIT_CH5`). Against CH-02 Normal Throne Boss Drus (`HP=34`, Throne
+`Def +3`, `+3 HP/turn` recovery), level-1 Amelia with `Heavy Spear` deals
+`17 dmg` per hit (`AS 1` vs Drus `AS 5`) — so she cannot solo Drus unassisted
+across enemy phases (Drus doubles and kills her on counter, and his `+3 HP`
+throne recovery raises him to `20 HP > 17 dmg`), and instead executes a clean
+0-damage lethal `Heavy Spear` finisher in real assisted team sequences (such as
+Odo `Heavy Spear` `18 dmg` -> same-phase Trade -> Amelia finisher, or 4-turn
+Duessel `Steel Axe` chip accounting for `+9 HP` total enemy-phase throne
+recovery -> same-phase Amelia finisher). Duessel functions as a true FE Jagen
 (`HP=40, Str=12, Skl=12, Spd=7, Lck=8, Def=17, Res=10, Con=15`, slot 0
 `Steel Sword` + `Steel Axe` + `Silver Lance` + `Vulnerary`), chipping standard
-CH-00/CH-01 soldiers into `1..9 HP` kill range while taking `0` damage from
-early axes and retaining emergency boss-killer weapons. CH-00 starts with
+CH-00/CH-01 soldiers into `1..7 HP` kill range across 64 seeded `InitRN`
+autolevel rolls (observing real FE8 `GetStatIncrease` randomized rounding, e.g.
+`21..22 HP` on CH-00 Normal Lv3 Fighter) while taking `0` damage from early
+soldiers and retaining emergency boss-killer weapons. CH-00 starts with
 `1,500G` (`5,000G` available by CH-02 Armory). CH-02 supports dual-recruiter
-Talk triggers (`Amelia` or `Duessel` -> `Odo`/`Perrin`) and CH-03 supports both
-`Cormag` and `Amelia` talking to `Kahn`, accompanied by trilingual in-chapter
-recruitment hints. All 26 playable `SupportData_*` tables in `supports.json`,
-`characters.json`, `grado_support_tables.inc`, and the linked 32 MiB ROM ELF
-align strictly to Restoration of Grado's 26 playable characters with 44
-reciprocal pairs and zero vanilla non-Grado leaks. All 22 chapters scale
-monotonically (`Easy < Normal < Hard`, Easy `-2` on bespoke Easy chapters
-`CH-00..CH-04` and `-3` on `CH-05..CH-FINAL`) and pass all 20/20 M9 legal-turn
-clears.
+Talk triggers (`Amelia` or `Duessel` -> `Odo`/`Perrin`) and CH-03 supports
+recruiter-specific Talk branches (`Cormag` -> `SCN-CH03-TALK-KAHN` and `Amelia`
+-> `SCN-CH03-TALK-KAHN.AMELIA` with `[FID_GradoKahn]`/`[FID_Amelia]`, never
+`[FID_Cormag]`, even when Cormag is retired), accompanied by trilingual
+in-chapter recruitment hints. All 26 playable `SupportData_*` tables in
+`supports.json`, `characters.json`, `grado_support_tables.inc`, and the linked
+32 MiB ROM ELF align field-for-field (`pSupportData` pointer, decoded partner
+IDs, `supportExpBase`, `supportExpGrowth`, `supportCount`, zero-padding) to
+Restoration of Grado's 26 playable characters with 44 reciprocal pairs and zero
+vanilla non-Grado leaks. All 22 chapters scale monotonically
+(`Easy < Normal < Hard`, Easy `-2` on bespoke Easy chapters `CH-00..CH-04` and
+`-3` on `CH-05..CH-FINAL`) and pass all 20/20 M9 legal-turn clears.
 
 ### Negative control
 
 Default vanilla FE8 (`src/data/characters.json`, `src/data/supports.json`)
 remains untouched (vanilla Amelia keeps `HP=16, Str=4` and vanilla
-`SupportData_Amelia` still lists `Franz`/`Neimi`/`Ewan`); the test suite proves
-Grado's linked ROM binary rejects vanilla leaks and stale `supportData` pointers
-on all 230 non-playable rows.
+`SupportData_Amelia` still lists `Franz`/`Neimi`/`Ewan`); unassisted level-1
+Amelia vs full-HP Throne Drus fails in `BattleGenerateReal` (killed by Drus's
+2 counters, and Drus's `+3 HP` throne heal survives a second 17-dmg hit); and
+non-Amelia binary corruption negative controls (mutating `CHARACTER_DUESSEL`'s
+`pSupportData` pointer, `SupportData_Cormag`'s partner byte, `SupportData_Knoll`
+EXP/count fields, or a non-playable row's `pSupportData`) fail closed in the
+full 26-owner linked-ROM audit.
 
 ### Interactions and save compatibility
 

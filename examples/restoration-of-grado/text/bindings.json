@@ -1399,7 +1399,7 @@
       "msg_id": "0x0233"
     }
   ],
-  "target_count": 1005,
+  "target_count": 1006,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -19534,6 +19534,26 @@
       ],
       "source_ref": "laqieer/fireemblem8-expansion#565:examples/restoration-of-grado/src/static_guide_worldmap.c#EventScrWM_Prologue_Beginning",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH03-TALK-KAHN.AMELIA",
+      "kind": "branch",
+      "chapter": "CH-03",
+      "msg_id": "0x03ED",
+      "macro": "GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_match",
+        "unit": "CHAR-AMELIA"
+      },
+      "speakers": [
+        "NPC-CH03-KAHN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#568:examples/restoration-of-grado/src/ch03_events.c#EventScr_GradoCh03_TalkKahnByAmelia",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
     }
   ]
 }

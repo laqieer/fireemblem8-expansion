@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1004,
+  "segment_count": 1005,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国的葬礼[X]",
     "UI-TITLE-CH-02": "第2章 没有皇帝的帝国[X]",
@@ -1008,6 +1008,7 @@
     "SCN-ENDING-CH18X-ABSENT": "有些私话，[NL]这一世没说出口。[A][X]",
     "SCN-ENDING-RETREAT-KNOLL": "往后少了他解读，[NL]辨清幻影更艰难。[A][X]",
     "SCN-ENDING-RETREAT-CORMAG": "他无法再亲自领飞，[NL]既定使命更难延续。[A][X]",
-    "SCN-WM-PROLOGUE-OP": "玛基·维尔大陆。[A][NL2][NL]半年前，围绕圣石的大战[NL]撕裂了这片大地。[A][NL2][NL][BreakTalk]在暗影笼罩的王座驱使下，[NL]古拉德帝国进犯了昔日盟友鲁内斯。[A][NL2][NL]艾瑞珂与伊弗列姆两路反击，[NL]击溃了古拉德大军。[A][NL2][NL]两人悼念逝去的王子利昂，[NL]并再次将魔王封印。[A][NL2][NL][BreakTalk]各国重归安宁之际，[NL]唯有古拉德帝国支离破碎。[A][NL2][NL]帝都化为废墟，诸将非死即散，[A][NL2][NL]百姓在旧军残党与盗匪横行之地[NL]忍饥挨饿。[A][NL2][NL][BreakTalk]战后六个月——[NL]数道身影聚于帝国皇陵之前，[A][NL2][NL]只为送别先帝彼加尔德与王子利昂，[NL]令父子二人得以安息。[A][NL2][NL][BreakTalk]杜塞尔将军、修女娜塔莎，[NL]以及年轻的新兵阿米莉娅并肩而立，[A][NL2][NL]正欲迈出古拉德复兴的第一步……[A][X]"
+    "SCN-WM-PROLOGUE-OP": "玛基·维尔大陆。[A][NL2][NL]半年前，围绕圣石的大战[NL]撕裂了这片大地。[A][NL2][NL][BreakTalk]在暗影笼罩的王座驱使下，[NL]古拉德帝国进犯了昔日盟友鲁内斯。[A][NL2][NL]艾瑞珂与伊弗列姆两路反击，[NL]击溃了古拉德大军。[A][NL2][NL]两人悼念逝去的王子利昂，[NL]并再次将魔王封印。[A][NL2][NL][BreakTalk]各国重归安宁之际，[NL]唯有古拉德帝国支离破碎。[A][NL2][NL]帝都化为废墟，诸将非死即散，[A][NL2][NL]百姓在旧军残党与盗匪横行之地[NL]忍饥挨饿。[A][NL2][NL][BreakTalk]战后六个月——[NL]数道身影聚于帝国皇陵之前，[A][NL2][NL]只为送别先帝彼加尔德与王子利昂，[NL]令父子二人得以安息。[A][NL2][NL][BreakTalk]杜塞尔将军、修女娜塔莎，[NL]以及年轻的新兵阿米莉娅并肩而立，[A][NL2][NL]正欲迈出古拉德复兴的第一步……[A][X]",
+    "SCN-CH03-TALK-KAHN.AMELIA": "[OpenMidRight][LoadFace][FID_GradoKahn]古拉德的年轻士兵？[....][NL]你一个人来，是要我们解甲认输？[A][OpenMidLeft][LoadFace][FID_Amelia]不是认输。[....]我叫阿米莉娅。[NL]请别再为已亡的旧帝国白白送命。[A][NL2]古拉德还需要活着的骑士，[NL]去守护山下还在等家的百姓。[A][OpenMidRight]……小姑娘倒比老兵看得清。[....][NL]动摇的这一队，我带回去。[A][X]"
   }
 }
