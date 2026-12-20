@@ -208,7 +208,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -223,13 +223,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-ODO, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for odo generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -250,7 +250,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -265,13 +265,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-PERRIN, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for perrin generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -292,7 +292,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -307,13 +307,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-RODERICH, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for roderich generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -334,7 +334,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -349,13 +349,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-INGRID, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for ingrid generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -521,7 +521,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -536,13 +536,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-REVA, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for reva generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -563,7 +563,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -578,13 +578,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-REIN, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for rein generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -605,7 +605,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -620,13 +620,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for BOSS-CH01-GARR, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for garr generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -647,7 +647,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -662,13 +662,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for BOSS-CH04-HAGEN, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for hagen generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -689,7 +689,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -704,13 +704,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for NPC-CH03-KAHN, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for kahn generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -731,7 +731,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -746,13 +746,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-BALDRIC, authorized by issue #534 (not historical original artwork).",
+        "origin": "Original FE8-style GBA portrait for baldric generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -953,7 +953,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -968,13 +968,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for vera (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for vera generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -995,7 +995,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1010,13 +1010,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for corbin (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for corbin generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1037,7 +1037,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1052,13 +1052,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for echo (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for echo generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1079,7 +1079,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1094,13 +1094,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for selas (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for selas generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1121,7 +1121,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1136,13 +1136,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for falk (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for falk generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1163,7 +1163,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1178,13 +1178,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for oran (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for oran generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1205,7 +1205,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1220,13 +1220,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for delvin (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for delvin generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1247,7 +1247,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1262,13 +1262,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for halric (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for halric generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1289,7 +1289,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1304,13 +1304,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for krahl (#534 / #331)",
+        "origin": "Original FE8-style GBA portrait for krahl generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1475,7 +1475,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1490,13 +1490,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for elna (#534 / #332)",
+        "origin": "Original FE8-style GBA portrait for elna generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1517,7 +1517,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1532,13 +1532,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for agitator (#534 / #332)",
+        "origin": "Original FE8-style GBA portrait for agitator generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1559,7 +1559,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1574,13 +1574,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for weiss (#534 / #332)",
+        "origin": "Original FE8-style GBA portrait for weiss generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1601,7 +1601,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1616,13 +1616,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for newlyon (#534 / #332)",
+        "origin": "Original FE8-style GBA portrait for newlyon generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1643,7 +1643,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1658,13 +1658,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for vosk (#534 / #333)",
+        "origin": "Original FE8-style GBA portrait for vosk generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1685,7 +1685,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1700,13 +1700,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for lund (#534 / #333)",
+        "origin": "Original FE8-style GBA portrait for lund generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1727,7 +1727,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1742,13 +1742,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for holk (#534 / #333)",
+        "origin": "Original FE8-style GBA portrait for holk generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [
@@ -1769,7 +1769,7 @@
       "dependsOn": [],
       "options": {
         "format": "fe7-fe8-formatted-png",
-        "adapterVersion": 1,
+        "adapterVersion": 2,
         "jascSidecar": true
       },
       "ownership": {
@@ -1784,13 +1784,13 @@
         "sheetWidth": 128,
         "sheetHeight": 112,
         "paletteColors": 16,
-        "mainBytes": 2880,
+        "mainBytes": 3840,
         "minimugBytes": 512,
         "eyeFrameBytes": 256,
         "mouthFrameBytes": 256
       },
       "provenance": {
-        "origin": "original AI-assisted GBA portrait for BOSS-DREAM (#534 / #334)",
+        "origin": "Original FE8-style GBA portrait for dream generated with Copilot CLI image_generation (#566)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [

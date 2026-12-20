@@ -248,10 +248,13 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     cortege["nameTextId"] = msg_ids["UI-NAME-NPC-CH00-CORTEGE"]
     cortege["descTextId"] = msg_ids["UI-DESC-NPC-CH00-CORTEGE"]
 
-    # Replace misleading stock Carcino-bandit descriptions on CH-00 banner-guard soldiers.
+    # Replace misleading stock Carcino-bandit descriptions and inherited portraits
+    # (0x66 previously pointed at portrait 76 = Dream; 0x67 at unused man 77) so
+    # generic CH-00 banner-guard soldiers display authentic FE8 Class Cards (#566).
     for ch00_enemy in (by_id["CHARACTER_BANDIT_CH5"], by_cid[0x67]):
         ch00_enemy["nameTextId"] = 0x024D  # Soldier
         ch00_enemy["descTextId"] = msg_ids["UI-DESC-ENEMY-CH00-RAIDER"]
+        ch00_enemy["portrait"] = 0
 
     # 4. M2 (CH01 / CH03 / CH04) Bosses, Antagonist, NPCs, and CH04 Civilians.
     garr = by_id["CHARACTER_BONE"]
@@ -305,16 +308,18 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     hagen["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_C"}
     hagen["attributes"] = ["CA_BOSS"]
 
-    for civ_key, civ_class in (
-        ("CHARACTER_KLIMT", "CLASS_CIVILIAN_F2"),
-        ("CHARACTER_DARA", "CLASS_CIVILIAN_M2"),
-        ("CHARACTER_ISMAIRE", "CLASS_CIVILIAN_F2"),
-        ("CHARACTER_HAYDEN", "CLASS_CIVILIAN_M2"),
+    # Assign authentic vanilla FE8 villager portraits (never Klimt/Dara/Ismaire/Hayden royalty) (#566).
+    for civ_key, civ_class, civ_portrait in (
+        ("CHARACTER_KLIMT", "CLASS_CIVILIAN_F2", 96),    # Villager_Woman
+        ("CHARACTER_DARA", "CLASS_CIVILIAN_M2", 90),     # Villager_Man_2
+        ("CHARACTER_ISMAIRE", "CLASS_CIVILIAN_F2", 97),  # Villager_Girl_Brown_Hair
+        ("CHARACTER_HAYDEN", "CLASS_CIVILIAN_M2", 93),   # Villager_Young_Man
     ):
         civ = by_id[civ_key]
         civ["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
         civ["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
         civ["defaultClass"] = civ_class
+        civ["portrait"] = civ_portrait
         civ["baseLevel"] = 1
         civ["base"] = _personal_base(
             {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},

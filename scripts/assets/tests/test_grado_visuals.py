@@ -127,18 +127,19 @@ class GradoVisualAssetTests(unittest.TestCase):
                 packed.append(raw[i] | (raw[i + 1] << 4))
             return bytes(packed)
 
-        expected = {
-            "odo": (110, "GradoOdo", "GRADO_ODO_PORTRAIT", [3, 1], [3, 3]),
-            "perrin": (112, "GradoPerrin", "GRADO_PERRIN_PORTRAIT", [3, 1], [3, 3]),
-            "roderich": (113, "GradoRoderich", "GRADO_RODERICH_PORTRAIT", [3, 1], [3, 3]),
-            "ingrid": (108, "GradoIngrid", "GRADO_INGRID_PORTRAIT", [3, 2], [3, 4]),
-            "reva": (9, "GradoReva", "GRADO_REVA_PORTRAIT", [4, 2], [4, 4]),
-            "rein": (15, "GradoRein", "GRADO_REIN_PORTRAIT", [4, 2], [4, 4]),
-            "garr": (50, "GradoGarr", "GRADO_GARR_PORTRAIT", [3, 2], [3, 4]),
-            "hagen": (51, "GradoHagen", "GRADO_HAGEN_PORTRAIT", [3, 1], [3, 3]),
-            "kahn": (52, "GradoKahn", "GRADO_KAHN_PORTRAIT", [3, 2], [3, 4]),
-            "baldric": (56, "GradoBaldric", "GRADO_BALDRIC_PORTRAIT", [3, 1], [3, 3]),
-        }
+        # Verify all 27 original Grado portraits (#566) use adapterVersion 2 (96x80 full bust).
+        manifest = json.loads((ASSETS / "manifest.json").read_text(encoding="utf-8"))
+        expected = {}
+        for rec in manifest["assets"]:
+            if rec.get("kind") == "formatted-portrait-package" and rec["sources"][0].startswith("graphics/portraits/grado/"):
+                slug = Path(rec["sources"][0]).parent.name
+                expected[slug] = (
+                    rec["ownership"]["portraitId"],
+                    rec["ownership"]["symbol"],
+                    rec["id"],
+                    rec["options"]["adapterVersion"],
+                )
+        self.assertEqual(len(expected), 27)
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-orig-portraits-", dir=ROOT / "build") as directory:
             out_dir = Path(directory) / "generated/assets"
@@ -163,18 +164,18 @@ class GradoVisualAssetTests(unittest.TestCase):
             ]
             tsa_rows.reverse()
 
-            for name, (portrait_id, symbol, asset_id, exp_eyes, exp_mouth) in expected.items():
+            for name, (portrait_id, symbol, asset_id, adapter_ver) in expected.items():
                 with self.subTest(portrait=name):
+                    self.assertEqual(adapter_ver, 2)
                     pdir = ROOT / "graphics/portraits/grado" / name
                     meta = json.loads((pdir / "metadata.json").read_text(encoding="utf-8"))
                     self.assertEqual(meta["portraitId"], portrait_id)
                     self.assertEqual(meta["symbol"], symbol)
                     self.assertEqual(meta["blinkKind"], "FACE_BLINK_NORMAL")
                     self.assertEqual(meta["alias"], {"mode": "generated", "components": {}})
-                    self.assertEqual(meta["anchors"]["eyes"], exp_eyes)
-                    self.assertEqual(meta["anchors"]["mouth"], exp_mouth)
                     ex, ey = meta["anchors"]["eyes"]
                     mx, my = meta["anchors"]["mouth"]
+                    self.assertTrue(2 <= ex <= 6 and 2 <= mx <= 6 and 0 <= ey <= 7 and 0 <= my <= 7)
                     self.assertGreaterEqual(my - ey, 2, "blink and mouth 32x16 frames must not overlap")
                     with Image.open(pdir / f"{name}.png") as sheet:
                         self.assertEqual(sheet.mode, "P")
@@ -182,30 +183,31 @@ class GradoVisualAssetTests(unittest.TestCase):
                         self.assertEqual(sheet.info.get("transparency"), 0)
                         pal = sheet.getpalette()
                         self.assertEqual(len(pal), 48)
-                        # Verify 1-based FE8 anchor coordinates ((x - 1) * 8, y * 8) in 80x72 space.
-                        main_eye = sheet.crop(((ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)).tobytes()
-                        main_mouth = sheet.crop(((mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)).tobytes()
-                        eye_open = sheet.crop((0, 72, 32, 88)).tobytes()
-                        eye_closed = sheet.crop((32, 72, 64, 88)).tobytes()
-                        mouth_closed = sheet.crop((64, 72, 96, 88)).tobytes()
-                        mouth_open = sheet.crop((96, 72, 128, 88)).tobytes()
-                        minimug = sheet.crop((80, 0, 112, 32)).tobytes()
+                        # Verify v2 96x80 direct FE8 anchor coordinates (x * 8, y * 8).
+                        main_eye = sheet.crop((ex * 8, ey * 8, ex * 8 + 32, ey * 8 + 16)).tobytes()
+                        main_mouth = sheet.crop((mx * 8, my * 8, mx * 8 + 32, my * 8 + 16)).tobytes()
+                        eye_open = sheet.crop((96, 48, 128, 64)).tobytes()
+                        eye_closed = sheet.crop((96, 64, 128, 80)).tobytes()
+                        mouth_closed = sheet.crop((0, 80, 32, 96)).tobytes()
+                        mouth_open = sheet.crop((32, 80, 64, 96)).tobytes()
+                        minimug = sheet.crop((96, 16, 128, 48)).tobytes()
                         self.assertEqual(mouth_closed, main_mouth)
                         self.assertNotEqual(mouth_open, mouth_closed)
                         self.assertNotEqual(eye_open, main_eye)
                         self.assertNotEqual(eye_closed, main_eye)
                         self.assertNotEqual(eye_open, eye_closed)
                         self.assertTrue(any(px != 0 for px in minimug))
+                        self.assertTrue(any(sheet.crop((0, 79, 96, 80)).tobytes()), "bottom row y=79 must be non-empty")
                         for y in range(48):
-                            self.assertFalse(any(sheet.crop((0, y, 8, y + 1)).tobytes()))
-                            self.assertFalse(any(sheet.crop((72, y, 80, y + 1)).tobytes()))
-                        self.assertEqual(_tile_bytes(sheet, 8, 0), b"\x00" * 32)
+                            self.assertFalse(any(sheet.crop((0, y, 16, y + 1)).tobytes()))
+                            self.assertFalse(any(sheet.crop((80, y, 96, y + 1)).tobytes()))
+                        self.assertEqual(_tile_bytes(sheet, 9, 0), b"\x00" * 32)
                         pal_lines = (pdir / f"{name}.pal").read_text(encoding="ascii").splitlines()
                         self.assertEqual(pal_lines[:3], ["JASC-PAL", "0100", "16"])
                         parsed_pal = [int(v) for line in pal_lines[3:] for v in line.split()]
                         self.assertEqual(parsed_pal, pal)
                         gdir = out_dir / "portraits" / asset_id
-                        self.assertEqual((gdir / "main.4bpp").stat().st_size, 2880)
+                        self.assertEqual((gdir / "main.4bpp").stat().st_size, 3840)
                         self.assertEqual((gdir / "minimug.4bpp").stat().st_size, 512)
                         self.assertEqual((gdir / "eyes.4bpp").stat().st_size, 512)
                         self.assertEqual((gdir / "mouth.4bpp").stat().st_size, 1536)
@@ -213,14 +215,22 @@ class GradoVisualAssetTests(unittest.TestCase):
                         self.assertGreater((gdir / "minimug.4bpp.lz").stat().st_size, 4)
                         decomp = _lz77_decompress((gdir / "tileset.4bpp.lz").read_bytes())
                         self.assertEqual(len(decomp), 4096)
+                        # Verify BG 80x72 TSA region (cols 1..10, rows 0..8 of 96x80)
                         for ty in range(9):
                             for tx in range(10):
                                 idx = tsa_rows[ty][tx]
                                 self.assertEqual(
                                     decomp[idx * 32:(idx + 1) * 32],
-                                    _tile_bytes(sheet, tx, ty),
-                                    f"{name} tile ({tx},{ty}) -> 0x{idx:02X}",
+                                    _tile_bytes(sheet, tx + 1, ty),
+                                    f"{name} tile ({tx + 1},{ty}) -> 0x{idx:02X}",
                                 )
+                        # Verify dialogue row 9 (y=72..79) & outer shoulders (cols 0, 11) are packed
+                        for tx in range(4):
+                            self.assertEqual(decomp[(0x30 + tx) * 32:(0x31 + tx) * 32], _tile_bytes(sheet, tx + 2, 9))
+                            self.assertEqual(decomp[(0x70 + tx) * 32:(0x71 + tx) * 32], _tile_bytes(sheet, tx + 6, 9))
+                        for r_idx, src_row in enumerate((6, 7, 8, 9)):
+                            self.assertEqual(decomp[(r_idx * 32 + 0x14) * 32:(r_idx * 32 + 0x15) * 32], _tile_bytes(sheet, 0, src_row))
+                            self.assertEqual(decomp[(r_idx * 32 + 0x17) * 32:(r_idx * 32 + 0x18) * 32], _tile_bytes(sheet, 11, src_row))
                         for dy in range(2):
                             for dx in range(4):
                                 eo_idx = dy * 32 + 0x18 + dx
@@ -228,21 +238,35 @@ class GradoVisualAssetTests(unittest.TestCase):
                                 m_idx = dy * 32 + 0x1C + dx
                                 self.assertEqual(
                                     decomp[eo_idx * 32:(eo_idx + 1) * 32],
-                                    _tile_bytes(sheet, dx, 9 + dy),
+                                    _tile_bytes(sheet, 12 + dx, 6 + dy),
                                 )
                                 self.assertEqual(
                                     decomp[ec_idx * 32:(ec_idx + 1) * 32],
-                                    _tile_bytes(sheet, 4 + dx, 9 + dy),
+                                    _tile_bytes(sheet, 12 + dx, 8 + dy),
                                 )
                                 # 0x1C..0x1F and 0x3C..0x3F hold resting mouthClosed for BG PutFace80x72_*
                                 # and remain dedicated slots for OBJ FaceMouth_Loop runtime DMA.
                                 self.assertEqual(
                                     decomp[m_idx * 32:(m_idx + 1) * 32],
-                                    _tile_bytes(sheet, 8 + dx, 9 + dy),
+                                    _tile_bytes(sheet, dx, 10 + dy),
                                 )
                     self.assertIn(f"portrait_{symbol}_tileset", portrait_inc)
                     self.assertIn(f"portrait_{symbol}_mouth", portrait_inc)
                     self.assertIn(f"portrait_{symbol}_tileset", portrait_hdr)
+
+            # Verify generic enemy Class Cards (portrait == 0), CH-04 villager portraits, and zero [FID_Vendor] (#566).
+            chars_doc = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))
+            by_id = {c["character"]: c for c in chars_doc["characters"] if "character" in c}
+            by_cid = {c["characterId"]: c for c in chars_doc["characters"] if "characterId" in c}
+            self.assertEqual(by_id["CHARACTER_BANDIT_CH5"]["portrait"], 0)
+            self.assertEqual(by_cid[0x67]["portrait"], 0)
+            self.assertEqual(by_id["CHARACTER_KLIMT"]["portrait"], 96)
+            self.assertEqual(by_id["CHARACTER_DARA"]["portrait"], 90)
+            self.assertEqual(by_id["CHARACTER_ISMAIRE"]["portrait"], 97)
+            self.assertEqual(by_id["CHARACTER_HAYDEN"]["portrait"], 93)
+            for loc in ("en", "ja", "zh-Hans"):
+                cat_txt = (ROOT / f"examples/restoration-of-grado/text/catalog.{loc}.json").read_text(encoding="utf-8")
+                self.assertNotIn("[FID_Vendor]", cat_txt)
 
             # Negative control: default assets/manifest.json omits all portrait_Grado* symbols.
             default_out = Path(directory) / "default_out/generated/assets"

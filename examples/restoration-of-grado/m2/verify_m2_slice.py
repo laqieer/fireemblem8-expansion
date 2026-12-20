@@ -420,7 +420,7 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             if (r, g, b) != (pr, pg, pb):
                 raise M2VerificationError(f"{png_path}: PLTE[{idx}] {(pr,pg,pb)} != .pal {(r,g,b)}")
 
-        # Verify metadata anchors and 1-based FE8 frame alignment ((x - 1) * 8, y * 8) in 80x72 space.
+        # Verify metadata anchors and FE8 frame alignment (v1: 80x72 1-based; v2: 96x80 direct).
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if meta.get("portraitId") != pid:
             raise M2VerificationError(f"{meta_path}: expected portraitId {pid}, got {meta.get('portraitId')}")
@@ -430,26 +430,41 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M2VerificationError(f"{meta_path}: unexpected alias {meta.get('alias')!r}")
         ex, ey = meta["anchors"]["eyes"]
         mx, my = meta["anchors"]["mouth"]
-        if not (1 <= ex <= 7 and 1 <= mx <= 7 and 0 <= ey <= 7 and 0 <= my <= 7):
-            raise M2VerificationError(f"{meta_path}: out-of-range anchors eyes={[ex, ey]} mouth={[mx, my]}")
+        frames = meta.get("frames", {})
+        is_v2 = (frames.get("main") == [0, 0, 96, 80])
+        if is_v2:
+            if not (2 <= ex <= 6 and 2 <= mx <= 6 and 0 <= ey <= 7 and 0 <= my <= 7):
+                raise M2VerificationError(f"{meta_path}: out-of-range v2 anchors eyes={[ex, ey]} mouth={[mx, my]}")
+        else:
+            if not (1 <= ex <= 7 and 1 <= mx <= 7 and 0 <= ey <= 7 and 0 <= my <= 7):
+                raise M2VerificationError(f"{meta_path}: out-of-range anchors eyes={[ex, ey]} mouth={[mx, my]}")
         if my - ey < 2:
             raise M2VerificationError(
                 f"{meta_path}: blink and mouth 32x16 frames overlap (eyes={[ex, ey]}, mouth={[mx, my]})"
             )
 
         pixels = _decode_4bit_indexed_png(chunks, 128, 112)
-        main_eye = _crop_indexed_bytes(pixels, 128, (ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)
-        main_mouth = _crop_indexed_bytes(pixels, 128, (mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)
-        eye_open = _crop_indexed_bytes(pixels, 128, 0, 72, 32, 88)
-        eye_closed = _crop_indexed_bytes(pixels, 128, 32, 72, 64, 88)
-        mouth_closed = _crop_indexed_bytes(pixels, 128, 64, 72, 96, 88)
-        mouth_open = _crop_indexed_bytes(pixels, 128, 96, 72, 128, 88)
-        minimug = _crop_indexed_bytes(pixels, 128, 80, 0, 112, 32)
+        ax_e = ex * 8 if is_v2 else (ex - 1) * 8
+        ax_m = mx * 8 if is_v2 else (mx - 1) * 8
+        main_eye = _crop_indexed_bytes(pixels, 128, ax_e, ey * 8, ax_e + 32, ey * 8 + 16)
+        main_mouth = _crop_indexed_bytes(pixels, 128, ax_m, my * 8, ax_m + 32, my * 8 + 16)
+        if is_v2:
+            eye_open = _crop_indexed_bytes(pixels, 128, 96, 48, 128, 64)
+            eye_closed = _crop_indexed_bytes(pixels, 128, 96, 64, 128, 80)
+            mouth_closed = _crop_indexed_bytes(pixels, 128, 0, 80, 32, 96)
+            mouth_open = _crop_indexed_bytes(pixels, 128, 32, 80, 64, 96)
+            minimug = _crop_indexed_bytes(pixels, 128, 96, 16, 128, 48)
+        else:
+            eye_open = _crop_indexed_bytes(pixels, 128, 0, 72, 32, 88)
+            eye_closed = _crop_indexed_bytes(pixels, 128, 32, 72, 64, 88)
+            mouth_closed = _crop_indexed_bytes(pixels, 128, 64, 72, 96, 88)
+            mouth_open = _crop_indexed_bytes(pixels, 128, 96, 72, 128, 88)
+            minimug = _crop_indexed_bytes(pixels, 128, 80, 0, 112, 32)
 
         if mouth_closed != main_mouth:
             raise M2VerificationError(
-                f"{png_path}: mouthClosed patch differs from main-face crop at 1-based anchor "
-                f"({(mx - 1) * 8}, {my * 8}) for mouth={[mx, my]}"
+                f"{png_path}: mouthClosed patch differs from main-face crop at anchor "
+                f"({ax_m}, {my * 8}) for mouth={[mx, my]}"
             )
         if mouth_open == mouth_closed:
             raise M2VerificationError(f"{png_path}: mouthOpen patch must differ from mouthClosed")
@@ -461,13 +476,24 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M2VerificationError(f"{png_path}: eyeOpen and eyeClosed patches must be distinct")
         if not any(px != 0 for px in minimug):
             raise M2VerificationError(f"{png_path}: minimug frame is empty")
-        for y in range(48):
-            if any(_crop_indexed_bytes(pixels, 128, 0, y, 8, y + 1)):
-                raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..7, y={y}")
-            if any(_crop_indexed_bytes(pixels, 128, 72, y, 80, y + 1)):
-                raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=72..79, y={y}")
-        if any(_crop_indexed_bytes(pixels, 128, 64, 0, 72, 8)):
-            raise M2VerificationError(f"{png_path}: tile (8,0) must be blank for shared TSA 0x07")
+        if is_v2:
+            for y in range(48):
+                if any(_crop_indexed_bytes(pixels, 128, 0, y, 16, y + 1)):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..15, y={y}")
+                if any(_crop_indexed_bytes(pixels, 128, 80, y, 96, y + 1)):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=80..95, y={y}")
+            if any(_crop_indexed_bytes(pixels, 128, 72, 0, 80, 8)):
+                raise M2VerificationError(f"{png_path}: tile (9,0) must be blank for shared TSA 0x07")
+            if not any(_crop_indexed_bytes(pixels, 128, 0, 79, 96, 80)):
+                raise M2VerificationError(f"{png_path}: bottom row y=79 must be non-empty (flush baseline)")
+        else:
+            for y in range(48):
+                if any(_crop_indexed_bytes(pixels, 128, 0, y, 8, y + 1)):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..7, y={y}")
+                if any(_crop_indexed_bytes(pixels, 128, 72, y, 80, y + 1)):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=72..79, y={y}")
+            if any(_crop_indexed_bytes(pixels, 128, 64, 0, 72, 8)):
+                raise M2VerificationError(f"{png_path}: tile (8,0) must be blank for shared TSA 0x07")
 
         rec_id = f"GRADO_{slug.upper()}_PORTRAIT"
         if rec_id not in manifest_ids:

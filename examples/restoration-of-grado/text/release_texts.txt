@@ -213,13 +213,13 @@ Seize the council dais.[A][X]
 [OpenFarRight][LoadFace][FID_GradoRoderich]There need be no victor today.[....][NL]The council will not last.[A][NL2]Grado will come to me.[A][OpenFarLeft][LoadFace][FID_Duessel]Go, then.[....] Next time,[NL]we will meet at the table[A][NL2]where this country's future is decided.[A][X]
 
 ## GRADO_MSG_SCN_CH02_SHOP_OPEN_PART1
-[OpenMidRight][LoadFace][FID_Vendor]Things have settled enough[NL]to open the shop at last.[....][A][NL2]Iron, steel, door keys...[NL]All in stock.[A][X]
+[OpenMidRight][LoadFace][FID_VillagerMan2]Things have settled enough[NL]to open the shop at last.[....][A][NL2]Iron, steel, door keys...[NL]All in stock.[A][X]
 
 ## GRADO_MSG_SCN_CH02_SHOP_OPEN_CENTRAL
-[OpenMidRight][LoadFace][FID_Vendor]The general's decree brought order.[NL]We could open early.[A][X]
+[OpenMidRight][LoadFace][FID_VillagerMan2]The general's decree brought order.[NL]We could open early.[A][X]
 
 ## GRADO_MSG_SCN_CH02_SHOP_OPEN_LOCAL
-[OpenMidRight][LoadFace][FID_Vendor]The streets were in uproar for days.[NL]Only today did I dare[A][NL2]take down the shutters.[A][X]
+[OpenMidRight][LoadFace][FID_VillagerMan2]The streets were in uproar for days.[NL]Only today did I dare[A][NL2]take down the shutters.[A][X]
 
 ## GRADO_MSG_SCN_CH02_VISIT_CIVIC
 [OpenMidRight][LoadFace][FID_VillagerMan2]What's left of the district's funds.[....][NL]Take it. Don't let our soldiers[A][NL2]bleed for nothing.[A][OpenMidLeft][LoadFace][FID_Active]We will record what you give.[....][NL]Every coin will go[A][NL2]toward peace and relief.[A][X]

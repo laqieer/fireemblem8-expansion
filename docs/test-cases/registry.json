@@ -6872,6 +6872,39 @@
           "evidence": "tools/gba-playtest/run_flashcart_checks.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-PORTRAITS-001",
+      "title": "Verify adapterVersion 2 (96x80) Grado portraits and NPC/enemy portrait bindings",
+      "feature_id": "formatted-portrait-package",
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-portraits-001-verify-adapterversion-2-96x80-grado-portraits-and-npcenemy-portrait-bindings",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado (primary, en-backup, ja-backup, zh-Hans-backup)",
+        "Default assets/manifest.json negative control"
+      ],
+      "purpose": "Verify all 27 original Grado portraits pack full 96x80 adapterVersion 2 dialogue busts sitting flush on dialogue boxes with aligned blink/mouth frames, generic enemies use Class Cards, CH-04 civilians use villager portraits, and dialogue avoids shopkeeper backgrounds.",
+      "prerequisites": "Clean checkout with Python 3 and Pillow installed.",
+      "actions": "Run python3 -m unittest scripts/assets/tests/test_grado_visuals.py, verify_m1_slice.py check-roster, and verify_m2_slice.py through verify_m6_slice.py check-portraits; build FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary.",
+      "expected_result": "All 27 original portraits pass v2 96x80 2D tileset, flush y=79 baseline, mouthClosed/mouthOpen/eyeOpen/eyeClosed alignment, and TSA 0x07 checks; generic CH-00 enemies have portrait=0; CH-04 civilians use vanilla villager portraits; catalogs omit [FID_Vendor].",
+      "negative_control": "Default assets/manifest.json omits all portrait_Grado* symbols and retains adapterVersion 1 packages; shifting any anchor by 1 tile fails verify_m2_slice.py check-portraits.",
+      "interactions": "Additive adapterVersion 2 in FormattedPortraitPackageKind preserves adapterVersion 1 compatibility and all existing portrait registries.",
+      "save_compatibility": "No save layout or compatibility epoch change.",
+      "cleanup": "Temporary build directories created by test_grado_visuals.py are removed automatically.",
+      "limitations": "Subjective artwork quality is verified by visual inspection rather than automated assertions.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts/assets/tests/test_grado_visuals.py",
+          "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-portraits",
+          "evidence": "examples/restoration-of-grado/m2/verify_m2_slice.py"
+        }
+      ],
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/566"
+      ]
     }
   ]
 }
