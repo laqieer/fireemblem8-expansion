@@ -6,7 +6,11 @@ _GRADO_PROFILE := $(or $(FE8_PROJECT_PROFILE),$(FE8_PROJECT_DEFAULT_PROFILE))
 _GRADO_VISUAL_CODE_REPLACEMENTS := \
 	src/cg.c=examples/restoration-of-grado/providers/cg.c \
 	src/eventscr2.c=examples/restoration-of-grado/providers/eventscr2.c \
+	src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c \
+	src/opinfo.c=examples/restoration-of-grado/providers/opinfo.c \
 	src/data/data_bg.c=examples/restoration-of-grado/providers/data_bg.c \
+	src/data/data_titlescreen.c=examples/restoration-of-grado/providers/data_titlescreen.c \
+	src/data/localized_ui_graphics.c=examples/restoration-of-grado/providers/localized_ui_graphics.c \
 	src/data/ending/ending_cg.c=examples/restoration-of-grado/providers/ending_cg.c \
 	src/data/const_data_chapter_maps.c=examples/restoration-of-grado/providers/const_data_chapter_maps.c
 
