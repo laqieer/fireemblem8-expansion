@@ -311,11 +311,16 @@ default-project ROM changes.
 
 ### Automation
 
-`scripts/assets/tests/test_grado_visuals.py` and
-`examples/restoration-of-grado/m2/verify_m2_slice.py` assert every PNG,
+`scripts/assets/tests/test_grado_visuals.py`,
+`examples/restoration-of-grado/m2/verify_m2_slice.py`, and
+`tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py`
+(`test_v2_portrait_ppu_rendering_and_row9_control_on_arm`) assert every PNG,
 palette, anchor, 2D VRAM tileset tile, baseline row, generic Class Card,
-civilian portrait, and catalog binding deterministically. Aesthetic pixel-art
-quality remains verified by manual visual inspection.
+civilian portrait, catalog binding, and live `libmGBA` GBA 2D OBJ PPU
+rendering (row 9, outer shoulders, closed/talking mouth, half/closed blink,
+`FACE_DISP_FLIPPED`, and a row-9 packing removal negative control)
+deterministically. Aesthetic pixel-art quality remains verified by manual
+visual inspection.
 
 ### Cleanup and limitations
 

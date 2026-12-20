@@ -7186,6 +7186,10 @@
         {
           "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-portraits",
           "evidence": "examples/restoration-of-grado/m2/verify_m2_slice.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime",
+          "evidence": "tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py"
         }
       ],
       "issue_urls": [

@@ -6,11 +6,11 @@
   "anchors": {
     "eyes": [
       3,
-      3
+      2
     ],
     "mouth": [
       3,
-      5
+      4
     ]
   },
   "frames": {

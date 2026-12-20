@@ -5,12 +5,12 @@
   "blinkKind": "FACE_BLINK_NORMAL",
   "anchors": {
     "eyes": [
-      4,
-      3
+      3,
+      2
     ],
     "mouth": [
-      4,
-      5
+      3,
+      4
     ]
   },
   "frames": {
