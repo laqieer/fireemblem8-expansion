@@ -794,6 +794,13 @@ LABEL(0x2)
     ENDA
 };
 
+CONST_DATA EventScr EventScr_GradoCh01_VisitHouse[] = {
+    SVAL(EVT_SLOT_3, ITEM_LANCE_JAVELIN)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7)
+    ENDA
+};
+
 static CONST_DATA EventScr EventScr_GradoCh01_Turn2Warn[] = {
     ASMC(GradoCh01_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
@@ -882,6 +889,7 @@ static CONST_DATA EventListScr sGradoCh01CharacterEvents[] = {
 static CONST_DATA EventListScr sGradoCh01LocationEvents[] = {
     Village(EVFLAG_TMP(20), EventScr_GradoCh01_VisitV1, 5, 4)
     Village(EVFLAG_TMP(21), EventScr_GradoCh01_VisitV2, 11, 7)
+    House(EVFLAG_TMP(22), EventScr_GradoCh01_VisitHouse, 8, 5)
     END_MAIN
 };
 

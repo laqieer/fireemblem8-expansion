@@ -619,11 +619,36 @@ int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
     return __real_GetAvailableTileEventCommand(x, y);
 }
 
-static u8 ResolveTileConfig1Terrain(u16 baseTile)
+static u8 ResolveChapterTileTerrain(u8 ch, u16 baseTile)
 {
     u32 idx = (u32)(baseTile >> 2);
-    EXPECT(idx < 1024u);
-    return kGradoTileConfig1Terrains[idx];
+    EXPECT(ch < 22u && idx < 1024u);
+    return kGradoAllTileConfigTerrains[kGradoChapterTileConfigSlot[ch]][idx];
+}
+
+static u16 GetChapterClosedChestTile(u8 ch)
+{
+    u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
+    if (tcNum == 2u) return 0x0104u; /* TC2 idx 65 -> TERRAIN_CHEST_FULL */
+    if (tcNum == 5u) return 0x0184u; /* TC5 idx 97 -> TERRAIN_CHEST_FULL */
+    return 0x0084u;                  /* TC1/TC3/TC4/TC8 idx 33 -> TERRAIN_CHEST_FULL */
+}
+
+static u8 GetChapterVisitOpenTerrain(u8 ch)
+{
+    u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
+    return (tcNum == 3u) ? TERRAIN_HOUSE : TERRAIN_VILLAGE_REGULAR;
+}
+
+static u8 GetChapterVisitClosedTerrain(u8 ch)
+{
+    u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
+    return (tcNum == 3u) ? TERRAIN_FLOOR_REGULAR : TERRAIN_VILLAGE_CLOSED;
+}
+
+static u8 ResolveTileConfig1Terrain(u16 baseTile)
+{
+    return ResolveChapterTileTerrain(gPlaySt.chapterIndex, baseTile);
 }
 
 static u16 LookupChapterMarVillageBaseTile(u8 ch, s8 x, s8 y)
@@ -1730,18 +1755,19 @@ static int VerifyChapterSurface(u8 ch, const char * expectInternalName,
     {
         int cid = GetMapChangeIdAt(chests[i][0], chests[i][1]);
         const struct MapChange * mc = GetMapChange(cid);
+        u16 fullChest = GetChapterClosedChestTile(ch);
         EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
-        EXPECT(ApplyAndValidateTileMapChange(mc, 0x0084u, (s8)chests[i][0], (s8)chests[i][1], TERRAIN_CHEST_EMPTY) == 1);
+        EXPECT(ApplyAndValidateTileMapChange(mc, fullChest, (s8)chests[i][0], (s8)chests[i][1], TERRAIN_CHEST_EMPTY) == 1);
     }
     for (i = 0; i < villageCount; i++)
     {
         int cid = GetMapChangeIdAt(villages[i][0], villages[i][1]);
         const struct MapChange * mc = GetMapChange(cid);
         u16 openTile = LookupChapterMarVillageBaseTile(ch, (s8)villages[i][0], (s8)villages[i][1]);
-        EXPECT(ResolveTileConfig1Terrain(openTile) == TERRAIN_VILLAGE_REGULAR);
+        EXPECT(ResolveChapterTileTerrain(ch, openTile) == GetChapterVisitOpenTerrain(ch));
         EXPECT(HostGetAvailableTileEventCommand((s8)villages[i][0], (s8)villages[i][1]) == TILE_COMMAND_VISIT);
         EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
-        EXPECT(ApplyAndValidateTileMapChange(mc, openTile, (s8)villages[i][0], (s8)villages[i][1], TERRAIN_VILLAGE_CLOSED) == 1);
+        EXPECT(ApplyAndValidateTileMapChange(mc, openTile, (s8)villages[i][0], (s8)villages[i][1], GetChapterVisitClosedTerrain(ch)) == 1);
     }
     return 1;
 }
@@ -1763,6 +1789,8 @@ static void VerifyVillageClosureNegativeControls(void)
     const struct MapChange mcChest     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongChestTile };
     const struct MapChange mcCliff     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongCliffTile };
     const struct MapChange mcValid     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kValidClosedTile };
+    u8 savedCh = gPlaySt.chapterIndex;
+    gPlaySt.chapterIndex = CHAPTER_L_1;
 
     EXPECT(ApplyAndValidateTileMapChange(&mcNull,      0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
     sVillageClosureNegControlsPassed++;
@@ -1775,10 +1803,11 @@ static void VerifyVillageClosureNegativeControls(void)
     EXPECT(ApplyAndValidateTileMapChange(&mcCliff,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
     sVillageClosureNegControlsPassed++;
     EXPECT(ApplyAndValidateTileMapChange(&mcValid,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 1);
+    gPlaySt.chapterIndex = savedCh;
 }
 
-/* Dispatch a real registered village event and assert the base tile changes from the chapter's
- * decoded .mar open-village tile to a closed-village tile (TERRAIN_VILLAGE_CLOSED in TileConfiguration1). */
+/* Dispatch a real registered village/indoor-office event and assert the base tile changes from
+ * the chapter's decoded .mar open tile to its chapter-TileConfiguration closed tile. */
 static void VisitRegisteredVillageReal(s8 x, s8 y)
 {
     u8 ch = gPlaySt.chapterIndex;
@@ -1788,8 +1817,8 @@ static void VisitRegisteredVillageReal(s8 x, s8 y)
     EXPECT(gActiveUnit != NULL && gActiveUnit->pCharacterData != NULL);
     EXPECT(HostGetAvailableTileEventCommand(x, y) == TILE_COMMAND_VISIT);
     sTestBmMapBaseTileRows[y][x] = openTile;
-    sTestBmMapTerrainRows[y][x] = ResolveTileConfig1Terrain(openTile);
-    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_REGULAR);
+    sTestBmMapTerrainRows[y][x] = ResolveChapterTileTerrain(ch, openTile);
+    EXPECT(sTestBmMapTerrainRows[y][x] == GetChapterVisitOpenTerrain(ch));
 
     sAutoExecCalledEvent = 1;
     if (ch == CHAPTER_L_1 || ch == CHAPTER_L_4)
@@ -1801,7 +1830,7 @@ static void VisitRegisteredVillageReal(s8 x, s8 y)
     EXPECT(sTileChangeCallCount == beforeChanges + 1);
     EXPECT(sTestBmMapBaseTileRows[y][x] != 0);
     EXPECT(sTestBmMapBaseTileRows[y][x] != openTile);
-    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_CLOSED);
+    EXPECT(sTestBmMapTerrainRows[y][x] == GetChapterVisitClosedTerrain(ch));
     sPathAVillagesClosedViaEvent++;
 }
 
@@ -1809,17 +1838,19 @@ static void VisitRegisteredVillageReal(s8 x, s8 y)
  * bmtrick.c:GetMapChangeIdAt -> CallTileChangeEvent -> CallEvent -> EventScr! */
 static void OpenScriptedChestReal(s8 x, s8 y)
 {
+    u8 ch = gPlaySt.chapterIndex;
+    u16 fullChest = GetChapterClosedChestTile(ch);
     int beforeChanges = sTileChangeCallCount;
     sTestBmMapTerrainRows[y][x] = TERRAIN_CHEST_FULL;
-    sTestBmMapBaseTileRows[y][x] = 0x0084;
+    sTestBmMapBaseTileRows[y][x] = fullChest;
     sAutoExecCalledEvent = 1;
-    if (gPlaySt.chapterIndex == CHAPTER_L_4)
+    if (ch == CHAPTER_L_4)
         StartAvailableTileEvent(x, y);
     else
         StartAvailableChestTileEvent(x, y);
     sAutoExecCalledEvent = 0;
     EXPECT(sTileChangeCallCount == beforeChanges + 1);
-    EXPECT(sTestBmMapBaseTileRows[y][x] != 0x0084u);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != fullChest);
     EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_CHEST_EMPTY);
 }
 
@@ -2036,13 +2067,16 @@ static void RunPathA_Full22Chapters(void)
         sChReports[1] = (struct ChapterAlphaReport){ "CH-01", 1, "GRADO_CH01", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
 
-    /* --- CH-02 (idx 2): Choice 1 Legitimacy + Armory #1 + Odo/Perrin/Knoll --- */
+    /* --- CH-02 (idx 2): Choice 1 Legitimacy + Armory #1 + East Vault Chest (14,5) + Odo/Perrin/Knoll --- */
     {
+        const int c2[1][2] = { {14,5} };
         int wmId = 0;
-        VerifyChapterSurface(CHAPTER_L_2, "GRADO_CH02", NULL, 0, NULL, 0, &wmId);
+        VerifyChapterSurface(CHAPTER_L_2, "GRADO_CH02", c2, 1, NULL, 0, &wmId);
         GradoCh02_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         gActiveUnit = amelia;
+        OpenScriptedChestReal(14, 5);
+        sPathAChestsVerified++;
         /* Shop #1 negative control before unlock -> then unlock via COUNCIL T4 */
         sForcedTileCmd = TILE_COMMAND_ARMORY;
         EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
@@ -2191,13 +2225,12 @@ static void RunPathA_Full22Chapters(void)
         sChReports[8] = (struct ChapterAlphaReport){ "CH-07", 8, "GRADO_CH07", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
 
-    /* --- CH-08 (idx 9): Gerik/Marisa/Tethys/Halric + Shop #3 + Chest + Choice 3 Saltroad --- */
+    /* --- CH-08 (idx 9): Gerik/Marisa/Tethys/Halric + Shop #3 + Desert Customs Side-House + Choice 3 Saltroad --- */
     {
-        const int c8[1][2] = { {16,3} };
         const int v8[1][2] = { {8,10} };
         const int menuSalt[2] = { 1, 0 }; /* CONCEDE, Confirm Yes */
         int wmId = 0;
-        VerifyChapterSurface(GRADO_CHAPTER_CH08, "GRADO_CH08", c8, 1, v8, 1, &wmId);
+        VerifyChapterSurface(GRADO_CHAPTER_CH08, "GRADO_CH08", NULL, 0, v8, 1, &wmId);
         GradoCh08_InitOpeningState();
         EXPECT(GetUnitFromCharId(GRADO_CHAR_GERIK) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_MARISA) != NULL);
@@ -2210,8 +2243,7 @@ static void RunPathA_Full22Chapters(void)
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
         VisitRegisteredVillageReal(8, 10);
-        OpenScriptedChestReal(16, 3);
-        sPathAChestsVerified++;
+        GradoCh08_OpenChest(); /* Desert Customs Side-House (16,3) */
         QueueMenus(menuSalt, 2);
         TriggerSeizeClear(13, 4, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
@@ -2651,7 +2683,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         GradoCh08_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         GradoCh08_VisitVillage();
-        OpenScriptedChestReal(16, 3);
+        GradoCh08_OpenChest();
         QueueMenus(mSalt, 2);
         TriggerSeizeClear(13, 4, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);

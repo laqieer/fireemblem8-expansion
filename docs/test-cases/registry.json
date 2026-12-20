@@ -7158,6 +7158,39 @@
           "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-MAPS-001",
+      "title": "Restoration of Grado 22-chapter maps, tilesets, interactive landmarks, and enemy faction names",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/567"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-maps-001-restoration-of-grado-22-chapter-maps-tilesets-interactive-landmarks-and-enemy-faction-names",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado chapters use authentic setting-matched FE8 tilesets and clean metatiles, valid per-TileConfiguration MapChanges, interactive events for every placed House/Village/Chest, reported CH-00/CH-01/CH-02/CH-04/CH-05 fixes, and class-matched trilingual enemy faction names.",
+      "prerequisites": "Repository root with Python 3, modern arm-none-eabi toolchain, and libmGBA for native visual checks.",
+      "actions": "Run python3 -m unittest scripts/assets/tests/test_grado_maps_overhaul.py scripts/assets/tests/test_grado_visuals.py -v, Grado m1-m6/m9/m10 slice checks, make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc), and python3 -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v.",
+      "expected_result": "All 22 chapters use fitting vanilla FE8 tilesets (Castle Interior TC3 for CH-05/05X/10/12/17/18/18X, Desert TC6 for CH-08, Mountain Fortress TC4 for CH-07, Town TC2 for CH-06/09/14/15, Mausoleum/Fort TC5 for CH-00/02, Dark Sanctuary TC8 for CH-FINAL, and time-of-day Plains TC1 for outdoor chapters); all .mar/.tmx tiles and MapChange tiles resolve to non-TERRAIN_NONE in each chapter's own TileConfiguration with zero legacy broken TC1 metatiles (3, 20, 21); every placed House, Village, and Chest has a matching location event; CH-00 removes its dead-end cracked wall and awards Cortege survivor items; CH-01 (8,5) House awards Javelin; CH-02 (14,5) chest awards Angelic Robe with Chest Key availability and MapChange; CH-04 has paved West-escape markers, trilingual guidance, and civilian rewards; all generic monster and brigand enemies use stock Monster (0x0255) and Brigand (0x02DE) names with zero Link-Arena 0x0267 or Soldier mislabeling.",
+      "negative_control": "FE8_PROJECT=default retains vanilla FE8 maps, chapter data, and characters untouched; test_grado_maps_overhaul.py rejects broken TC1 metatiles, unscripted Houses/Villages/Chests, or mislabeled monster/brigand slots.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/; preserves CH-00/CH-02 native visual probes, cumulative economy anchors, and vanilla FE8 builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save format change.",
+      "cleanup": "Disposable build artifacts stay under ignored build/.",
+      "limitations": "Automated checks verify metatile/terrain validity, reachability, location-event parity, economy/clearability invariants, and live libmGBA rendering; subjective map visual craft remains supplementary inspection.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts/assets/tests/test_grado_maps_overhaul.py scripts/assets/tests/test_grado_visuals.py -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v",
+          "evidence": "tools/gba-playtest/tests/test_grado_visuals_native.py"
+        }
+      ]
     }
   ]
 }

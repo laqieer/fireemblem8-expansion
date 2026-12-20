@@ -5,6 +5,7 @@
 #include "event.h"
 #include "eventinfo.h"
 #include "worldmap.h"
+#include "constants/chapters.h"
 #include "constants/event-flags.h"
 #include "../include/grado_roster.h"
 
@@ -17,7 +18,11 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
     if (GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
         return false;
 
-    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
+    if (gPlaySt.chapterIndex == CHAPTER_L_2)
+    {
+        if (x == 14 && y == 5)      { scripted = EventScr_GradoCh02_OpenChest;       flag = EVFLAG_TMP(21); }
+    }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
     {
         if (x == 8 && y == 2)       { scripted = EventScr_GradoCh05_OpenLyonBox;     flag = EVFLAG_TMP(24); }
         else if (x == 13 && y == 1) { scripted = EventScr_GradoCh05_OpenChestElfire; flag = EVFLAG_TMP(25); }
@@ -27,10 +32,6 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
     {
         if (x == 3 && y == 2)       { scripted = EventScr_GradoCh05x_LetterA;        flag = EVFLAG_TMP(20); }
         else if (x == 10 && y == 9) { scripted = EventScr_GradoCh05x_OpenChest;      flag = EVFLAG_TMP(23); }
-    }
-    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH08)
-    {
-        if (x == 16 && y == 3)      { scripted = EventScr_GradoCh08_OpenChest;       flag = EVFLAG_TMP(23); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH10)
     {

@@ -312,6 +312,7 @@ extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_RetreatDuessel[];
+extern CONST_DATA EventScr EventScr_GradoCh02_OpenChest[];
 extern CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[];
 extern CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[];
 extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[];

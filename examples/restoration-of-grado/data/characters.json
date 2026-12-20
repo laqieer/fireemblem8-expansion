@@ -3520,9 +3520,9 @@
     },
     {
       "characterId": 133,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_CAVALIER",
+      "nameTextId": 709,
+      "descTextId": 684,
+      "defaultClass": "CLASS_THIEF",
       "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
@@ -3537,9 +3537,9 @@
     },
     {
       "characterId": 134,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_MYRMIDON",
+      "nameTextId": 734,
+      "descTextId": 685,
+      "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
@@ -3571,9 +3571,9 @@
     },
     {
       "characterId": 136,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_THIEF",
+      "nameTextId": 734,
+      "descTextId": 685,
+      "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
@@ -3588,10 +3588,10 @@
     },
     {
       "characterId": 137,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_MAGE",
-      "miniPortrait": 3,
+      "nameTextId": 590,
+      "descTextId": 682,
+      "defaultClass": "CLASS_MERCENARY",
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3605,10 +3605,10 @@
     },
     {
       "characterId": 138,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_MONK",
-      "miniPortrait": 3,
+      "nameTextId": 590,
+      "descTextId": 682,
+      "defaultClass": "CLASS_FIGHTER",
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3622,10 +3622,10 @@
     },
     {
       "characterId": 139,
-      "nameTextId": 589,
-      "descTextId": 681,
-      "defaultClass": "CLASS_SHAMAN",
-      "miniPortrait": 3,
+      "nameTextId": 597,
+      "descTextId": 689,
+      "defaultClass": "CLASS_REVENANT",
+      "miniPortrait": 1,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3676,10 +3676,10 @@
     },
     {
       "characterId": 142,
-      "nameTextId": 596,
-      "descTextId": 686,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 6,
+      "nameTextId": 590,
+      "descTextId": 682,
+      "defaultClass": "CLASS_ARCHER",
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3710,10 +3710,10 @@
     },
     {
       "characterId": 144,
-      "nameTextId": 590,
-      "descTextId": 682,
-      "defaultClass": "CLASS_SHAMAN",
-      "miniPortrait": 3,
+      "nameTextId": 597,
+      "descTextId": 689,
+      "defaultClass": "CLASS_REVENANT",
+      "miniPortrait": 1,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3727,9 +3727,9 @@
     },
     {
       "characterId": 145,
-      "nameTextId": 590,
-      "descTextId": 682,
-      "defaultClass": "CLASS_MAGE",
+      "nameTextId": 591,
+      "descTextId": 683,
+      "defaultClass": "CLASS_MERCENARY",
       "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
@@ -3744,9 +3744,9 @@
     },
     {
       "characterId": 146,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 597,
+      "defaultClass": "CLASS_BONEWALKER",
+      "miniPortrait": 1,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3755,12 +3755,13 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 689
     },
     {
       "characterId": 147,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 591,
+      "defaultClass": "CLASS_MERCENARY",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -3770,13 +3771,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 683
     },
     {
       "characterId": 148,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 590,
+      "defaultClass": "CLASS_WYVERN_RIDER",
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3785,13 +3787,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 682
     },
     {
       "characterId": 149,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 589,
+      "defaultClass": "CLASS_WYVERN_RIDER",
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3800,11 +3803,12 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 681
     },
     {
       "characterId": 150,
-      "nameTextId": 615,
+      "nameTextId": 734,
       "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "growth": {
@@ -3815,7 +3819,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 685
     },
     {
       "characterId": 151,
@@ -3851,7 +3856,7 @@
     },
     {
       "characterId": 153,
-      "nameTextId": 615,
+      "nameTextId": 734,
       "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "growth": {
@@ -3862,7 +3867,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 685
     },
     {
       "characterId": 154,
@@ -3882,8 +3888,8 @@
     },
     {
       "characterId": 155,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 591,
+      "defaultClass": "CLASS_MYRMIDON",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -3893,7 +3899,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 688
     },
     {
       "characterId": 156,
@@ -3913,7 +3920,7 @@
     },
     {
       "characterId": 157,
-      "nameTextId": 615,
+      "nameTextId": 734,
       "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "growth": {
@@ -3924,13 +3931,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 685
     },
     {
       "characterId": 158,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 597,
+      "defaultClass": "CLASS_BONEWALKER",
+      "miniPortrait": 1,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3939,13 +3947,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 689
     },
     {
       "characterId": 159,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 590,
+      "defaultClass": "CLASS_WYVERN_RIDER",
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3954,7 +3963,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 682
     },
     {
       "characterId": 160,
@@ -3975,9 +3985,9 @@
     },
     {
       "characterId": 161,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 597,
+      "defaultClass": "CLASS_GARGOYLE",
+      "miniPortrait": 1,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3986,13 +3996,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 689
     },
     {
       "characterId": 162,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 590,
+      "defaultClass": "CLASS_CAVALIER",
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -4001,7 +4012,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 682
     },
     {
       "characterId": 163,
@@ -4063,9 +4075,9 @@
     },
     {
       "characterId": 166,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 589,
+      "defaultClass": "CLASS_FIGHTER",
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -4074,7 +4086,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 681
     },
     {
       "characterId": 167,
@@ -4095,10 +4108,10 @@
     },
     {
       "characterId": 168,
-      "nameTextId": 593,
-      "descTextId": 687,
-      "defaultClass": "CLASS_MERCENARY",
-      "miniPortrait": 6,
+      "nameTextId": 597,
+      "descTextId": 689,
+      "defaultClass": "CLASS_CYCLOPS",
+      "miniPortrait": 1,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -4129,9 +4142,9 @@
     },
     {
       "characterId": 170,
-      "nameTextId": 597,
-      "descTextId": 689,
-      "defaultClass": "CLASS_REVENANT",
+      "nameTextId": 589,
+      "descTextId": 681,
+      "defaultClass": "CLASS_PALADIN",
       "miniPortrait": 4,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,

@@ -43,11 +43,11 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
     def test_m2_maps_negative_control_rejects_impassable_spawn(self) -> None:
         mod = _load_verify_m2()
         ch01_src = (ROOT / "examples/restoration-of-grado/src/ch01_events.c").read_text(encoding="utf-8")
-        # Move Amelia's real CH-01 spawn (2,2) onto CH01.mar impassable thicket (4,1)
+        # Move Amelia's real CH-01 spawn (2,2) onto CH01.mar impassable northwest mountain (0,1)
         # using reordered yPosition-before-xPosition and hex literals (4934564724).
         bad_src, replaced = re.subn(
             r"\.xPosition\s*=\s*2\s*,\s*\.yPosition\s*=\s*2",
-            ".yPosition = 0x1, .xPosition = 0x4",
+            ".yPosition = 0x1, .xPosition = 0x0",
             ch01_src,
             count=1,
         )
@@ -201,8 +201,11 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 "ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST",
                 "ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS",
                 "ROUND7-SPAWNED-ESCAPE-AI-AUDIT",
+                "CH01-HOUSE-JAVELIN-CH04-EVAC-REWARDS",
             ],
         )
+        self.assertTrue(report["ch01_house_javelin_verified"])
+        self.assertTrue(report["ch04_evac_reward_tiers_verified"])
 
     def test_m2_live_emulator_baselines_cover_ch03_ch04_suspend_resume_and_omit_rom_pointers(self) -> None:
         m2_dir = ROOT / "examples/restoration-of-grado/m2"

@@ -11,6 +11,7 @@
 
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] __attribute__((weak));
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] __attribute__((weak));
+extern CONST_DATA EventScr EventScr_GradoCh01_VisitHouse[] __attribute__((weak));
 extern CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] __attribute__((weak));
 extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] __attribute__((weak));
 extern int GradoCh04_IsEvacuationComplete(void) __attribute__((weak));
@@ -146,6 +147,7 @@ void StartAvailableTileEvent(s8 x, s8 y)
 {
     const EventScr * ch01V1Scr = EventScr_GradoCh01_VisitV1;
     const EventScr * ch01V2Scr = EventScr_GradoCh01_VisitV2;
+    const EventScr * ch01HouseScr = EventScr_GradoCh01_VisitHouse;
     const EventScr * ch04VillageScr = EventScr_GradoCh04_VisitVillage;
     const EventScr * ch04ChestScr = EventScr_GradoCh04_OpenChest;
 
@@ -183,6 +185,17 @@ void StartAvailableTileEvent(s8 x, s8 y)
             if (x == 11 && y == 6 && ch01V2Scr != NULL)
             {
                 Grado_RunVillagePillage(x, y, EVFLAG_TMP(21));
+                return;
+            }
+            if (x == 8 && y == 5 && ch01HouseScr != NULL)
+            {
+                if (!CheckFlag(EVFLAG_TMP(22)))
+                {
+                    ClearActiveEventRegistry();
+                    SetFlag(EVFLAG_TMP(22));
+                    RegisterEventActivation((u32)(uintptr_t)ch01HouseScr, EVFLAG_TMP(22));
+                    CallEvent((const u16 *)ch01HouseScr, EV_EXEC_CUTSCENE);
+                }
                 return;
             }
         }
