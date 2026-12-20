@@ -627,7 +627,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/377",
         "https://github.com/laqieer/fireemblem8-expansion/issues/374",
         "https://github.com/laqieer/fireemblem8-expansion/issues/411",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/561"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -639,7 +640,9 @@
         "TC-TEXT-INITIAL-CACHE-001",
         "TC-TEXT-NATIVE-TRANSFORM-001",
         "TC-TEXT-NATIVE-GRAMMAR-001",
-        "TC-TEXT-NATIVE-TERMINATOR-001"
+        "TC-TEXT-NATIVE-TERMINATOR-001",
+        "TC-CORE-UDF-001",
+        "TC-CORE-UDF-002"
       ]
     },
     {
@@ -6870,6 +6873,81 @@
         {
           "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-UDF-001",
+      "title": "Battle Forecast B-cancel does not trap or freeze modern release builds",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/561"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-udf-001-battle-forecast-b-cancel-does-not-trap-or-freeze-modern-release-builds",
+      "profiles": [
+        "Modern AAPCS release ROM (-O2)",
+        "Modern AAPCS debug ROM (-Og)"
+      ],
+      "purpose": "Verify pressing B on the Battle Forecast (attack target selection) screen cleanly returns to the Weapon Select Menu and unwinds back to responsive map control instead of trapping on a compiler-emitted udf #255 instruction.",
+      "prerequisites": "Repository root with modern ARM toolchain and headless libmGBA backend; clean blank-SRAM boot.",
+      "actions": "Run make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs (and MODERN_CONFIG=debug) or play Prologue Turn 1, move Seth to (8, 5), enter Attack -> Weapon Select -> Battle Forecast, press B to cancel, unwind menus with B, and move the map cursor LEFT.",
+      "expected_result": "gProcScr_Bmmenu_0 finishes without hanging, Weapon Select Menu (sProc_Menu + gProcCmd_MenuItemPanel) reopens, subsequent B presses return to map control with gBmSt.lock == 0, cursor moves from (4, 4) to (3, 4), and gGameClock advances continuously.",
+      "negative_control": "Pre-fix release (-O2) ROM compiles BackToAttackMenu_RestartMenu() to ldrb r3, [61]; udf #255 with no return, leaving gProcScr_Bmmenu_0 hung and map inputs permanently frozen after pressing B on Battle Forecast.",
+      "interactions": "Core UB fix with no feature flag; composes with all optional gameplay, localization, and flashcart profiles while preserving archival C89 compatibility.",
+      "save_compatibility": "No save layout, migration, configuration fingerprint, or compatibility-epoch change.",
+      "cleanup": "Use make clean_fast only when removing build outputs.",
+      "limitations": "Prologue Turn 1 navigation targets FE8_PROJECT=default; custom projects still enforce ELF udf-freedom via --skip-runtime.",
+      "automation": [
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v",
+          "evidence": "tools/gba-playtest/tests/test_udf_traps.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-UDF-002",
+      "title": "Modern ELF contains zero compiler-emitted udf trap instructions",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/561"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-udf-002-modern-elf-contains-zero-compiler-emitted-udf-trap-instructions",
+      "profiles": [
+        "Modern AAPCS release ELF (-O2)",
+        "Modern AAPCS debug ELF (-Og)",
+        "Host-only arm-none-eabi-gcc -O2 object compilation of remediated C sources"
+      ],
+      "purpose": "Verify compiled modern ELFs and remediated C translation units emit zero compiler-generated udf trap instructions under arm-none-eabi-gcc -O2 while preserving C89 declaration order for archival agbcc.",
+      "prerequisites": "Repository root with arm-none-eabi-gcc, arm-none-eabi-objdump, and Python 3.",
+      "actions": "Run GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v and make expansion-modern-udf-check MODERN_CONFIG=release|debug MODERN_ABI=aapcs.",
+      "expected_result": "arm-none-eabi-objdump -d reports zero udf trap instructions across all executable functions in release and debug ELFs, and all seven remediated C sources compile cleanly at -O2 with -Wdeclaration-after-statement and zero udf traps.",
+      "negative_control": "Pre-fix release ELF contained 13 udf #255 instructions across 12 functions; test_udf_traps.py compiles real unfixed Thumb NULL-deref and ARM __builtin_trap() fixtures at -O2 and proves verify_elf_no_udf() rejects both.",
+      "interactions": "Applies across all modern AAPCS configurations and custom projects; preserves archival C89 compatibility.",
+      "save_compatibility": "No save layout, migration, configuration fingerprint, or compatibility-epoch change.",
+      "cleanup": "Host-test scratch objects are cleaned up inside build/test-tmp/.",
+      "limitations": "Scans executable disassembly emitted by arm-none-eabi-objdump -d and intentionally ignores non-code data and symbol names.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v",
+          "evidence": "tools/gba-playtest/tests/test_udf_traps.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
         }
       ]
     }

@@ -69,6 +69,7 @@ MODERN_GOALS := \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
 	expansion-modern-flashcart-check \
+	expansion-modern-udf-check \
 	expansion-modern-bgm-registry-check \
 	expansion-modern-autoplay-check \
 	expansion-modern-banim-package-runtime-check \
@@ -1791,6 +1792,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
 	expansion-modern-flashcart-check \
+	expansion-modern-udf-check \
 	expansion-modern-blue-phase-delegate-profile-rom \
 	expansion-modern-blue-phase-delegate-check \
 	expansion-modern-debugtools-phase-control-profile-rom \
@@ -4065,6 +4067,20 @@ expansion-modern-flashcart-check: expansion-modern-boot-preflight
 		--config "$(MODERN_CONFIG)" \
 		--out-dir "$(MODERN_FLASHCART_RUNTIME_DIR)"
 
+MODERN_UDF_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/udf-runtime
+MODERN_UDF_CHECK_SCRIPT := tools/gba-playtest/run_udf_checks.py
+
+expansion-modern-udf-check: expansion-modern-boot-preflight expansion-modern-rom
+	@mkdir -p "$(MODERN_UDF_RUNTIME_DIR)/tmp"
+	TMPDIR="$(abspath $(MODERN_UDF_RUNTIME_DIR)/tmp)" \
+		MODERN_NM="$(MODERN_NM)" MODERN_OBJDUMP="$(MODERN_OBJDUMP)" \
+		"$(PYTHON)" "$(MODERN_UDF_CHECK_SCRIPT)" \
+		--elf "$(MODERN_ELF)" \
+		--rom "$(MODERN_ROM)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_UDF_RUNTIME_DIR)" \
+		$(if $(filter-out default,$(FE8_PROJECT)),--skip-runtime,)
+
 # Issue #42 typed AoE runtime gate. The reference effect has its own enabled
 # build root, and the disabled negative control has a separate build root that
 # forces EXPANSION_AOE_REFERENCE=0. This prevents a command-line
@@ -5155,6 +5171,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-saveload-check \
 		expansion-modern-hq-mixer-check \
 		expansion-modern-flashcart-check \
+		expansion-modern-udf-check \
 		expansion-modern-savefmt-check \
 		expansion-modern-shifted-check \
 		expansion-modern-localization-budget-check \

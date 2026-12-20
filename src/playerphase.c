@@ -1358,7 +1358,10 @@ void MoveLimitViewChange_OnInit(struct MoveLimitViewProc * proc)
 
     if (!(gBmSt.gameStateBits & BM_FLAG_0))
     {
-        proc->unk_4C = 2;
+        if (proc != NULL)
+        {
+            proc->unk_4C = 2;
+        }
     }
     else
     {

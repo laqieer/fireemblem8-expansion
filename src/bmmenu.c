@@ -634,7 +634,7 @@ u8 GiveSelection_OnSelect(ProcPtr proc, struct SelectTarget* target) {
 
 u8 UnitActionMenu_Attack(struct MenuProc* menu, struct MenuItemProc* menuItem) {
 
-    if (menuItem->availability == MENU_DISABLED) {
+    if (menuItem != NULL && menuItem->availability == MENU_DISABLED) {
         MenuFrozenHelpBox(menu, 0x858); // TODO: msgid "There's no more ammo for[NL]the ballista.[.]"
         return MENU_ACT_SND6B;
     }
