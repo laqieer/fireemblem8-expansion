@@ -1469,7 +1469,9 @@ class FormattedPortraitPackageKind:
 
     @classmethod
     def frame_layout_for_version(cls, version):
-        return cls._frame_layouts.get(version, cls._frame_layout)
+        if _is_int(version) and version in cls._frame_layouts:
+            return cls._frame_layouts[version]
+        return cls._frame_layout
 
     def _validate_metadata(self, record, diagnostics):
         metadata_path = record.sources[1]
@@ -1625,6 +1627,7 @@ class FormattedPortraitPackageKind:
                         "formatted-portrait-package options.adapterVersion must be 1 or 2",
                         record.option_locs[key], "{}.options.{}".format(record.id, key),
                     ))
+                    return None
                 continue
             if not _has_exact_value(record.options[key], expected):
                 diagnostics.add(GeneratedDataError(
