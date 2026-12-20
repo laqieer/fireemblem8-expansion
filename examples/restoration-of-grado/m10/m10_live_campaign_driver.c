@@ -103,6 +103,7 @@
 #define IA_NEGATE_DEFENSE        (1u << 17)
 
 #define ITEM_SWORD_IRON          0x01u
+#define ITEM_SWORD_STEEL         0x03u
 #define ITEM_SWORD_SILVER        0x04u
 #define ITEM_LANCE_IRON          0x14u
 #define ITEM_LANCE_SILVER        0x17u
@@ -2527,14 +2528,21 @@ static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch
             if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4200u)
                 out_items[n++] = ITEM_ELIXIR;
         } else if (pid == PID_DUESSEL) {
-            if (!unit_has_item_id(core, unit, ITEM_CHESTKEY) && !unit_has_item_id(core, unit, ITEM_AXE_GARM) && gold >= 300u)
+            int elix_cnt = 0;
+            for (int es = 0; es < 5; ++es) {
+                if ((uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)es * 2u) & 0xFFu) == ITEM_ELIXIR)
+                    ++elix_cnt;
+            }
+            if (!unit_has_item_id(core, unit, ITEM_CHESTKEY) && !unit_has_item_id(core, unit, ITEM_AXE_GARM) && gold >= 300u && n < 4)
                 out_items[n++] = ITEM_CHESTKEY;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3300u)
+            if (elix_cnt < 1 && gold >= 3300u && n < 4)
                 out_items[n++] = ITEM_ELIXIR;
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 4300u)
+            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 4300u && n < 4)
                 out_items[n++] = ITEM_AXE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 5500u)
+            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 5500u && n < 4)
                 out_items[n++] = ITEM_LANCE_SILVER;
+            if (elix_cnt < 2 && gold >= 9500u && n < 4)
+                out_items[n++] = ITEM_ELIXIR;
         } else if (pid == PID_DOZLA) {
             if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 1000u)
                 out_items[n++] = ITEM_AXE_SILVER;
@@ -2618,7 +2626,15 @@ static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
         int target_shop_idx = -1;
         while (want_pos < n_want) {
             uint8_t wid = want[want_pos];
-            if (unit_has_item_id(core, unit, wid)) {
+            int need_cnt = 0, have_cnt = 0;
+            for (int k = 0; k <= want_pos; ++k) {
+                if (want[k] == wid) ++need_cnt;
+            }
+            for (int s = 0; s < 5; ++s) {
+                if ((uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu) == wid)
+                    ++have_cnt;
+            }
+            if (have_cnt >= need_cnt) {
                 ++want_pos;
                 continue;
             }
@@ -2896,10 +2912,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             } else if (!(ast & (US_RESCUED | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16))
                        && !(st & US_RESCUING)
                        && my_pid != PID_DUESSEL && my_pid != PID_CORMAG
-                       && !amelia_has_safe_tile(core, amelia_u, w, h, dm)) {
+                       && (ch_idx == 18 || !amelia_has_safe_tile(core, amelia_u, w, h, dm))) {
                 uint32_t pclass = rd32(core, unit + 4u);
                 uint32_t cattr = pclass ? rd32(core, pclass + 0x28u) : 0u;
-                if ((cattr & 0x01u) && (ch_idx >= 18)) {
+                if ((cattr & 0x01u) && (ch_idx >= 18) && (ch_idx != 18 || my_pid == 0x22u)) {
                     rescue_amelia_target = amelia_u;
                 }
             }
@@ -3415,7 +3431,15 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                     sc += 250000;
                 if (ep_dmg >= my_hp - 4) sc -= 300000;
             } else {
-                sc = 10000 - gdist * 750 + terr_bonus - ep_dmg * (is_amelia ? 8000 : (is_fragile_support ? 1200 : 280));
+                int ep_w = is_amelia ? 8000 : (is_fragile_support ? 1200 : 280);
+                int gd_w = 750;
+                if (ch_idx == 12 && !is_amelia && !is_fragile_support && wi.has_weapon
+                    && dm->count <= 2 && ep_dmg < my_hp - 8) {
+                    /* Allow sturdy 5-Mov foot fighters to step through Krahl's 3-range Longbow zone. */
+                    ep_w = 80;
+                    gd_w = 2200;
+                }
+                sc = 10000 - gdist * gd_w + terr_bonus - ep_dmg * ep_w;
                 if (is_amelia) {
                     if (ep_dmg >= my_hp - 6 || (my_max_hp < 32 && ep_cnt > 0))
                         sc -= 600000;
@@ -3804,12 +3828,16 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             }
             else if (wi.has_promo_item)
                 p = 1500;
+            else if (ch_idx == 17 && pid == PID_DUESSEL && !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u))))
+                p = 1480; /* Duessel shops FIRST at CH-16 Secret Armory for Chest Key + Elixir before Cormag spends 20kG! */
             else if (ch_idx == 17 && pid == PID_CORMAG && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))))
-                p = 1450; /* Cormag shops FIRST at CH-16 Secret Armory for Master Seal + Silver Lance! */
+                p = 1450; /* Cormag shops at CH-16 Secret Armory for Master Seal + Silver Lance! */
             else if (mode == MODE_LEGAL_FULL && ch_idx == 5 && wi.has_chest_key && read_perm_flag(core, 224) == 0)
                 p = 1300;
             else if (ch_idx >= 18 && (st & US_RESCUING))
                 p = -200;
+            else if (ch_idx == 18 && pid == 0x22u)
+                p = 95; /* Act right after Duessel/Cormag vacate adjacent tiles to rescue Amelia on Turn 1! */
             else if (ch_idx == 21 && wi.has_heal_staff && (pid == PID_SALEH || pid == PID_LARACHEL))
                 p = -30; /* On CH-FINAL, Mend healers act right AFTER Duessel steps out of BOSS-DREAM range! */
             else if (wi.has_heal_staff && any_ally_hurt && (!wi.has_weapon || pid == PID_LARACHEL))

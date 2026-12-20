@@ -1330,7 +1330,7 @@ static const struct {
     int nextMandatoryCh;
     int nextOptionalCh;
 } kChapters[22] = {
-    { CHAPTER_L_PROLOGUE,     "CH-00",    GradoCh00_InitOpeningState,  3,    0, 0, CHAPTER_L_1,           -1 },
+    { CHAPTER_L_PROLOGUE,     "CH-00",    GradoCh00_InitOpeningState,  3, 1500, 0, CHAPTER_L_1,           -1 },
     { CHAPTER_L_1,            "CH-01",    GradoCh01_InitOpeningState,  6, 1500, 0, CHAPTER_L_2,           -1 },
     { CHAPTER_L_2,            "CH-02",    GradoCh02_InitOpeningState,  7, 2000, 0, CHAPTER_L_3,           -1 },
     { CHAPTER_L_3,            "CH-03",    GradoCh03_InitOpeningState,  7, 1500, 0, CHAPTER_L_4,           -1 },
@@ -1370,7 +1370,7 @@ static u32 RunCampaignGoldPath(int includeGaidens, int choiceProfile, u32 * outC
     gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
     GradoCh00_InitOpeningState();
     GradoCh00_RecordClear();
-    EXPECT(gPlaySt.partyGoldAmount == 0);
+    EXPECT(gPlaySt.partyGoldAmount == 1500u);
     if (outAnchorGold) outAnchorGold[0] = gPlaySt.partyGoldAmount;
 
     /* CH-01 */
@@ -1726,20 +1726,20 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
     sHighChoiceFinalGold    = RunCampaignGoldPath(1, 1, NULL, NULL);
     sLowChoiceFinalGold     = RunCampaignGoldPath(1, 2, NULL, NULL);
 
-    /* Exact neutral anchor alignment (spec CH-18 ~40,000G, CH-FINAL ~41,500G; +800G CH-08 village) */
-    EXPECT(outAnchorGold[0] == 0u);
-    EXPECT(outAnchorGold[1] == 5000u);
-    EXPECT(outAnchorGold[2] == 9500u);
-    EXPECT(outAnchorGold[3] == 18300u);
-    EXPECT(outAnchorGold[4] == 23800u);
-    EXPECT(outAnchorGold[5] == 30800u);
-    EXPECT(outAnchorGold[6] == 35800u);
-    EXPECT(sNeutralCh18Gold == 40800u);
-    EXPECT(sNeutralFinalGold == 42300u);
+    /* Exact neutral anchor alignment (CH-00 starts with 1,500G -> CH-18 42,300G, CH-FINAL 43,800G) */
+    EXPECT(outAnchorGold[0] == 1500u);
+    EXPECT(outAnchorGold[1] == 6500u);
+    EXPECT(outAnchorGold[2] == 11000u);
+    EXPECT(outAnchorGold[3] == 19800u);
+    EXPECT(outAnchorGold[4] == 25300u);
+    EXPECT(outAnchorGold[5] == 32300u);
+    EXPECT(outAnchorGold[6] == 37300u);
+    EXPECT(sNeutralCh18Gold == 42300u);
+    EXPECT(sNeutralFinalGold == 43800u);
 
     /* Optional CH-05X (-1,000G) + CH-18X (-1,500G) deltas are non-blocking */
     EXPECT(sNeutralFinalGold - sMandatoryOnlyFinalGold == 2500u);
-    EXPECT(sMandatoryOnlyFinalGold == 39800u);
+    EXPECT(sMandatoryOnlyFinalGold == 41300u);
 
     /* Bounded choice gold spread (High >= Neutral >= Low, no negative/overflow) */
     EXPECT(sHighChoiceFinalGold > sNeutralFinalGold);
@@ -2443,14 +2443,14 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
         int altPrePromoLv;
         u16 altWeapon;
     } kAnchors[8] = {
-        { CHAPTER_L_PROLOGUE,    "A:CH-00",    3,     0,     0, GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 8,  0,                 0,  ITEM_LANCE_IRON,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 8,  0,                 0,  ITEM_SWORD_IRON },
-        { CHAPTER_L_3,           "B:CH-03",    7,  4500,  5500, GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 9,  0,                 0,  ITEM_LANCE_IRON,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 9,  0,                 0,  ITEM_SWORD_IRON },
-        { GRADO_CHAPTER_CH05,    "C:CH-05",    8,  9000, 10000, GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 10, 0,                 0,  ITEM_LANCE_IRON,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 10, 0,                 0,  ITEM_SWORD_IRON },
-        { GRADO_CHAPTER_CH08,    "D:CH-08",    9, 17000, 19000, GRADO_CHAR_GERIK,   CLASS_MERCENARY,    12, 0,                 0,  ITEM_SWORD_IRON,   GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 12, 0,                 0,  ITEM_LANCE_IRON },
-        { GRADO_CHAPTER_CH11,    "E:CH-11",   10, 22500, 25000, GRADO_CHAR_GERIK,   CLASS_HERO,         2,  CLASS_MERCENARY,   16, ITEM_SWORD_STEEL,  GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  2,  CLASS_WYVERN_RIDER,16, ITEM_LANCE_IRON },
-        { GRADO_CHAPTER_CH14,    "F:CH-14",   10, 29500, 32000, GRADO_CHAR_GERIK,   CLASS_HERO,         5,  CLASS_MERCENARY,   18, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  5,  CLASS_WYVERN_RIDER,18, ITEM_LANCE_SILVER },
-        { GRADO_CHAPTER_CH16,    "G:CH-16",   11, 34500, 37000, GRADO_CHAR_GERIK,   CLASS_HERO,         8,  CLASS_MERCENARY,   18, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  8,  CLASS_WYVERN_RIDER,18, ITEM_LANCE_SILVER },
-        { GRADO_CHAPTER_CHFINAL, "H:CH-FINAL",12, 40500, 43500, GRADO_CHAR_GERIK,   CLASS_HERO,         14, CLASS_MERCENARY,   20, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  14, CLASS_WYVERN_RIDER,20, ITEM_LANCE_SILVER },
+        { CHAPTER_L_PROLOGUE,    "A:CH-00",    3,  1500,  1500, GRADO_CHAR_AMELIA,  CLASS_RECRUIT,      1,  0,                 0,  ITEM_LANCE_SLIM,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 8,  0,                 0,  ITEM_SWORD_STEEL },
+        { CHAPTER_L_3,           "B:CH-03",    7,  6000,  7000, GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 9,  0,                 0,  ITEM_LANCE_IRON,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 9,  0,                 0,  ITEM_SWORD_IRON },
+        { GRADO_CHAPTER_CH05,    "C:CH-05",    8, 10500, 11500, GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 10, 0,                 0,  ITEM_LANCE_IRON,   GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, 10, 0,                 0,  ITEM_SWORD_IRON },
+        { GRADO_CHAPTER_CH08,    "D:CH-08",    9, 18500, 20500, GRADO_CHAR_GERIK,   CLASS_MERCENARY,    12, 0,                 0,  ITEM_SWORD_IRON,   GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, 12, 0,                 0,  ITEM_LANCE_IRON },
+        { GRADO_CHAPTER_CH11,    "E:CH-11",   10, 24000, 26500, GRADO_CHAR_GERIK,   CLASS_HERO,         2,  CLASS_MERCENARY,   16, ITEM_SWORD_STEEL,  GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  2,  CLASS_WYVERN_RIDER,16, ITEM_LANCE_IRON },
+        { GRADO_CHAPTER_CH14,    "F:CH-14",   10, 31000, 33500, GRADO_CHAR_GERIK,   CLASS_HERO,         5,  CLASS_MERCENARY,   18, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  5,  CLASS_WYVERN_RIDER,18, ITEM_LANCE_SILVER },
+        { GRADO_CHAPTER_CH16,    "G:CH-16",   11, 36000, 38500, GRADO_CHAR_GERIK,   CLASS_HERO,         8,  CLASS_MERCENARY,   18, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  8,  CLASS_WYVERN_RIDER,18, ITEM_LANCE_SILVER },
+        { GRADO_CHAPTER_CHFINAL, "H:CH-FINAL",12, 42000, 45000, GRADO_CHAR_GERIK,   CLASS_HERO,         14, CLASS_MERCENARY,   20, ITEM_SWORD_SILVER, GRADO_CHAR_CORMAG,  CLASS_WYVERN_LORD,  14, CLASS_WYVERN_RIDER,20, ITEM_LANCE_SILVER },
     };
     int a, i;
 
@@ -2534,7 +2534,9 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
                     foe->level, foe->spd, foe->lck, foe->def, foe->items[0] & 0xFF, hit, dmg, atkAS, foeAS);
             EXPECT(hit >= 75);
             EXPECT(dmg > 0);
-            if (atkAS >= foeAS + 4)
+            if ((hit1 >= 75 && dmg1 > 0 && as1 >= foeAS + 4)
+                || (hit2 >= 75 && dmg2 > 0 && as2 >= foeAS + 4)
+                || (atkAS >= foeAS + 4))
                 doubledAny = 1;
         }
         EXPECT(enemyCount > 0);
@@ -3444,9 +3446,9 @@ static void SimSelectAndPositionDeployment(
     static const u8 kDeployPriority[26] = {
         GRADO_CHAR_AMELIA,   GRADO_CHAR_DUESSEL,  GRADO_CHAR_NATASHA, GRADO_CHAR_CORMAG,
         GRADO_CHAR_GERIK,    GRADO_CHAR_SALEH,    GRADO_CHAR_TANA,    GRADO_CHAR_LARACHEL,
-        GRADO_CHAR_DOZLA,    GRADO_CHAR_KNOLL,    GRADO_CHAR_ELNA,    GRADO_CHAR_ARTUR,
-        GRADO_CHAR_REVA,     GRADO_CHAR_ODO,      GRADO_CHAR_PERRIN,  GRADO_CHAR_REIN,
-        GRADO_CHAR_VERA,     GRADO_CHAR_FALK,     GRADO_CHAR_HALRIC,  GRADO_CHAR_VANESSA,
+        GRADO_CHAR_DOZLA,    GRADO_CHAR_VERA,     GRADO_CHAR_KNOLL,   GRADO_CHAR_ELNA,
+        GRADO_CHAR_ARTUR,    GRADO_CHAR_REVA,     GRADO_CHAR_ODO,     GRADO_CHAR_PERRIN,
+        GRADO_CHAR_REIN,     GRADO_CHAR_FALK,     GRADO_CHAR_HALRIC,  GRADO_CHAR_VANESSA,
         GRADO_CHAR_FRANZ,    GRADO_CHAR_NEIMI,    GRADO_CHAR_COLM,    GRADO_CHAR_MARISA,
         GRADO_CHAR_EWAN,     GRADO_CHAR_TETHYS,
     };
@@ -4586,22 +4588,28 @@ static int SimEvalCandidateAttack(
     effLv = SimEffectiveLevel(u);
 
     score = 0;
-    if (isCoreGrower && u->exp != UNIT_EXP_DISABLED)
+    if (isCoreGrower && u->exp != UNIT_EXP_DISABLED
+        && !((u->pClassData->attributes & CA_PROMOTED) && u->level >= 10))
     {
         score += 10000;
-        /* Keep Amelia/Cormag/Gerik advancing evenly; once Gerik has promoted (effLv >= 22),
-         * focus late-game carry EXP on Amelia & Cormag so the lead carries reach Anchor H Lv10-16! */
+        /* Keep Amelia/Cormag/Gerik advancing evenly until each carry reaches
+         * promoted Lv10+, then share late-game EXP with peers so multiple carries mature. */
         score += (60 - effLv) * 120;
-        if (ch >= GRADO_CHAPTER_CH11 && (cid == GRADO_CHAR_AMELIA || cid == GRADO_CHAR_CORMAG))
+        if (ch >= GRADO_CHAPTER_CH11 && (cid == GRADO_CHAR_AMELIA || cid == GRADO_CHAR_GERIK))
             score += 2000;
         if (killsFoe)
             score += 600;
     }
-    else if (isVetCarry || isCoreGrower)
+    else if ((isVetCarry || isCoreGrower)
+        && !((u->pClassData->attributes & CA_PROMOTED) && u->level >= 10))
     {
         score += 4000;
         if (cid == GRADO_CHAR_DUESSEL) score += 200;
         if (killsFoe) score += 100;
+    }
+    else if (isVetCarry || isCoreGrower)
+    {
+        score += 2000;
     }
     else
     {
@@ -5369,7 +5377,7 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
         amelia->curHP = 40;
         amelia->pow = 18;
         amelia->skl = 16;
-        amelia->spd = newlyon->spd; /* single strike each way */
+        amelia->spd = (s8)(newlyon->spd - 2); /* single strike each way (account for Nosferatu Wt penalty) */
         amelia->res = 4;
         amelia->ranks[ITYPE_LANCE] = WPN_EXP_B;
         amelia->items[0] = (u16)MakeNewItem(ITEM_LANCE_IRON);
@@ -7328,7 +7336,7 @@ static int LegalActBlueUnit(
                         if (minTh < 0)
                             break;
                     }
-                    carrySc = minEd * 14 - minAd * 5;
+                    carrySc = (ch == GRADO_CHAPTER_CH17) ? (minEd * 20) : (minEd * 14 - minAd * 5);
                     if (th < minTh || (th == minTh && carrySc > bestCarryDist))
                     {
                         minTh = th;
@@ -7367,7 +7375,8 @@ static int LegalActBlueUnit(
             return 1;
         }
     }
-    else if (!isAmelia && ch != CHAPTER_L_4 && UNIT_MOV(u) >= 6)
+    else if (!isAmelia && ch != CHAPTER_L_4
+             && (UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID) != 0 && UNIT_MOV(u) >= 6)
     {
         struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         int amNeedRescue = 0, amUrgentRescue = 0;
@@ -7382,7 +7391,7 @@ static int LegalActBlueUnit(
                 amUrgentRescue = 1;
             }
             else if (rom->goalWindowDataType != GOAL_TYPE_SEIZE && ch != GRADO_CHAPTER_CH16
-                     && am->maxHP <= 22 && (UNIT_CATTRIBUTES(u) & CA_PEGASUS)
+                     && am->maxHP <= 36 && (UNIT_CATTRIBUTES(u) & CA_PEGASUS)
                      && UNIT_MOV(u) >= 8
                      && ch >= GRADO_CHAPTER_CH17 && CountFactionAlive(FACTION_RED) > 0)
                 amNeedRescue = 1;
@@ -7530,7 +7539,7 @@ static int LegalActBlueUnit(
                         if (d < 1 || d > maxR)
                             continue;
                         threat = LegalEstimateEnemyThreatAt(u, x, y, NULL);
-                        if (threat >= u->curHP)
+                        if (threat >= u->curHP || (ch <= GRADO_CHAPTER_CH05 && threat > 0 && u->maxHP <= 22 && ally->pCharacterData->number != GRADO_CHAR_AMELIA))
                             continue;
                         {
                             int urgentHeal = (ally->pCharacterData->number == GRADO_CHAR_AMELIA
@@ -7776,7 +7785,7 @@ after_self_medicine:
                         int usedHeal = 0;
                         {
                             u8 atkCid = u->pCharacterData->number;
-                            int isLateHealer = (ch >= GRADO_CHAPTER_CH18 && (atkCid == GRADO_CHAR_SALEH
+                            int isLateHealer = (ch >= GRADO_CHAPTER_CH17 && (atkCid == GRADO_CHAR_SALEH
                                 || atkCid == GRADO_CHAR_LARACHEL || atkCid == GRADO_CHAR_NATASHA
                                 || atkCid == GRADO_CHAR_ELNA)) ? 1 : 0;
                             int worstIncoming = incoming;
@@ -7798,7 +7807,6 @@ after_self_medicine:
                                 int baseAllowed = (postCombatHp > threat + (isAmelia ? 6 : 0)) ? 1 : 0;
                                 int healAvail = (!baseAllowed && !isAmelia
                                     && foe->maxHP >= 60 && CountFactionAlive(FACTION_RED) <= 2
-                                    && !(ch == GRADO_CHAPTER_CHFINAL && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM && CountFactionAlive(FACTION_RED) > 1)
                                     && u->curHP >= 40)
                                     ? LegalAvailableSameTurnHealAt(u, x, y) : 0;
                                 int effHp = postCombatHp + healAvail;
@@ -7889,7 +7897,7 @@ after_self_medicine:
         int bestX = oldX, bestY = oldY, bestScore = -999999;
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
         u8 advCid = u->pCharacterData->number;
-        int isCautiousSupport = (!hasWeapon || (ch >= GRADO_CHAPTER_CH18
+        int isCautiousSupport = (!hasWeapon || (ch >= GRADO_CHAPTER_CH17
             && (advCid == GRADO_CHAR_SALEH || advCid == GRADO_CHAR_LARACHEL
                 || advCid == GRADO_CHAR_NATASHA || advCid == GRADO_CHAR_ELNA))) ? 1 : 0;
         int seizeBlocked = (rom->goalWindowDataType == GOAL_TYPE_SEIZE
@@ -8096,13 +8104,28 @@ after_self_medicine:
             /* Target the boss AND nearby bodyguards (e.g. CH-FINAL Draco Zombie) so vanguard
              * clears bodyguards that would otherwise zone out the boss arena! */
             int j;
-            for (j = FACTION_RED + 1; j < FACTION_PURPLE; j++)
+            if (ch == GRADO_CHAPTER_CHFINAL)
             {
-                struct Unit * foe = GetUnit(j);
-                if (LegalIsUnitOnMap(foe))
+                for (j = FACTION_RED + 1; j < FACTION_PURPLE; j++)
                 {
-                    targetMask[foe->yPos][foe->xPos] = 1;
-                    hasTarget = 1;
+                    struct Unit * foe = GetUnit(j);
+                    if (LegalIsUnitOnMap(foe) && foe->pCharacterData->number != GRADO_CHAR_BOSS_DREAM)
+                    {
+                        targetMask[foe->yPos][foe->xPos] = 1;
+                        hasTarget = 1;
+                    }
+                }
+            }
+            if (!hasTarget)
+            {
+                for (j = FACTION_RED + 1; j < FACTION_PURPLE; j++)
+                {
+                    struct Unit * foe = GetUnit(j);
+                    if (LegalIsUnitOnMap(foe))
+                    {
+                        targetMask[foe->yPos][foe->xPos] = 1;
+                        hasTarget = 1;
+                    }
                 }
             }
         }
@@ -8190,7 +8213,8 @@ after_self_medicine:
                         continue;
                     if (isAmelia && threat > 0 && threat >= u->curHP - 6)
                         continue;
-                    if (isCautiousSupport && (yieldSafeTileToLeader ? (threat > 0 && threat >= u->curHP - 4) : (threat > 0)))
+                    if (isCautiousSupport && (yieldSafeTileToLeader ? (threat > 0 && threat >= u->curHP - 4)
+                        : ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? (threat >= u->curHP) : (threat > 0))))
                         continue;
                     if (!isAmelia && threat > 0 && threat >= u->curHP - 6)
                     {
@@ -8208,6 +8232,16 @@ after_self_medicine:
                     sc = -gDist[y][x] * 20 - threat * 18;
                     if (yieldSafeTileToLeader && x == oldX && y == oldY)
                         sc -= 500;
+                    if (!isAmelia && !(UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID))
+                    {
+                        struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                        if (am != NULL && LegalIsUnitOnMap(am)
+                            && (am->state & US_UNSELECTABLE) != 0
+                            && !(am->pClassData->attributes & CA_PROMOTED)
+                            && LegalManhattan(x, y, am->xPos, am->yPos) == 1
+                            && LegalEstimateEnemyThreatAt(am, am->xPos, am->yPos, NULL) >= am->curHP - 2)
+                            sc -= 5000;
+                    }
                     if (!isAmelia)
                     {
                         struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -8999,14 +9033,15 @@ static int LegalSimRunChapter(
         /* Pass 0: Escort carrier (CH-11/CH-15);
          * Pass 1: Frontline vanguard (Duessel/Cormag/Gerik/Dozla);
          * Pass 2: Amelia;
-         * Pass 3/4: Remaining fighters & Healers (Healers run in Pass 3 if healsClaimed > 0).
+         * Pass 3: Pegasus Lord-rescuers (act before foot units crowd Amelia's adjacent tiles);
+         * Pass 4/5: Remaining fighters & Healers (Healers run in Pass 4 if healsClaimed > 0).
          * Every unit acts AT MOST ONCE per turn (strictly enforced by US_UNSELECTABLE!). */
-        for (pass = 0; pass < 5; pass++)
+        for (pass = 0; pass < 6; pass++)
         {
             for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
             {
                 struct Unit * u = GetUnit(i);
-                int isHealer, isCarry, isAm, isVanguard;
+                int isHealer, isCarry, isAm, isVanguard, isPeg;
                 u8 cid;
                 if (!LegalIsUnitOnMap(u) || (u->state & US_UNSELECTABLE) != 0)
                     continue;
@@ -9020,6 +9055,7 @@ static int LegalSimRunChapter(
                 isAm     = (cid == GRADO_CHAR_AMELIA) ? 1 : 0;
                 isVanguard = (cid == GRADO_CHAR_DUESSEL || cid == GRADO_CHAR_CORMAG
                            || cid == GRADO_CHAR_GERIK || cid == GRADO_CHAR_DOZLA) ? 1 : 0;
+                isPeg    = ((UNIT_CATTRIBUTES(u) & CA_PEGASUS) != 0) ? 1 : 0;
 
                 if (pass == 0 && !isCarry)
                     continue;
@@ -9027,16 +9063,18 @@ static int LegalSimRunChapter(
                     continue;
                 if (pass == 2 && !isAm)
                     continue;
+                if (pass == 3 && !isPeg)
+                    continue;
                 /* If a vanguard claimed a same-turn boss heal (e.g. Duessel vs BOSS-DREAM),
-                 * let Healers act in Pass 3 BEFORE remaining units block the healer's tile! */
+                 * let Healers act in Pass 4 BEFORE remaining units block the healer's tile! */
                 if (healsClaimed > 0)
                 {
-                    if (pass == 3 && !isHealer)
+                    if (pass == 4 && !isHealer)
                         continue;
                 }
                 else
                 {
-                    if (pass == 3 && isHealer)
+                    if (pass == 4 && isHealer)
                         continue;
                 }
 
@@ -9980,6 +10018,8 @@ static void RunLegalTurnClearabilitySuite(void)
         amelia->maxHP = 60;
         amelia->curHP = 60;
         amelia->def = 4;
+        amelia->spd = 4;
+        amelia->lck = 4;
 
         /* Range controls: 3..10 threatened; range 1 (5,3) and range 11 (6,12) safe! */
         EXPECT(LegalEstimateEnemyThreatAt(amelia, 5, 5, NULL) > 0);

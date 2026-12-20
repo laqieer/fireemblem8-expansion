@@ -159,7 +159,7 @@ The capital's council hall.[NL]A truce. The army. Public order.[A][NL2]Three dec
 [OpenRight][LoadFace][FID_GradoIngrid]The delegates are here.[....][NL]But the Obsidian General[A][NL2]is absent.[A][NL2]These three decrees...[NL]A mere civil official[A][NL2]must put her seal to them first.[A][OpenMidLeft][LoadFace][FID_Amelia]Ingrid... Will they listen to you?[A][OpenRight][LoadFace][FID_GradoIngrid]Without the general's standing,[NL]the orders carry less weight.[....][A][NL2]But we cannot wait.[A][X]
 
 ## GRADO_MSG_SCN_CH02_OPEN_01_PART4
-Seize the council dais.[A][X]
+Seize the council dais.[NL]Amelia/Duessel: talk to Odo & Perrin.[A][X]
 
 ## GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE
 [OpenFarRight][LoadFace][FID_GradoRoderich]The Obsidian.[....] The last of the Six.[NL]And you lend your authority[A][NL2]to a mob of squabbling delegates.[A][OpenFarLeft][LoadFace][FID_Duessel]Roderich...[NL]You have no right to stand there.[....][A][NL2]There never was a seventh general.[A][X]
@@ -501,7 +501,7 @@ More raiders stir in the northeast[NL]fort, and monsters creep from[A][NL2]the e
 The company turns back toward the[NL]capital, where the council awaits[A][NL2]a voice to lead Grado.[A][X]
 
 ## GRADO_MSG_SCN_CH03_OPEN_01_NARRATION
-The highland wyvern camp is split[NL]in two: those who want to go home,[A][NL2]and those who will not lay down[NL]their lances.[A][X]
+The wyvern camp is split:[NL]some want home, others hold lances.[A][NL2]Cormag or Amelia can talk to Kahn,[NL]or reach the north banner to rally.[A][X]
 
 ## GRADO_MSG_SCN_CH03_OPEN_01_TALK
 [OpenFarLeft][LoadFace][FID_Cormag]Valter's poison still lingers.[....][NL]They're trapped by old glory.[A][OpenMidLeft][LoadFace][FID_Amelia]Cormag, should I talk to them?[A][OpenFarLeft]No.[....] I have to go myself.[NL]I am Glen's brother -- but I carry[A][NL2]no title in his place.[A][X]

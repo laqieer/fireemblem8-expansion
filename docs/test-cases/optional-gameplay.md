@@ -636,3 +636,76 @@ Every flag changes the config fingerprint but none changes save structure,
 Use `make clean_fast` to remove profile artifacts; use `make distclean` only
 to remove generated Autoconf state. This case proves supported composition,
 not an all-feature release artifact or a new complete-coverage catalog mode.
+
+## TC-GRADO-BALANCE-001: Restoration of Grado Amelia viability, Duessel Jagen tuning, early funds, recruitment clarity, Support roster alignment, and 22-chapter difficulty balance
+
+- **Feature / originating issue:** `grado-m9-economy-difficulty` /
+  [#568](https://github.com/laqieer/fireemblem8-expansion/issues/568).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (en, ja, zh-Hans; default en; 32M; epoch 256);
+  negative control `FE8_PROJECT=default`.
+- **Prerequisites and clean starting state:** Repository root with Python 3,
+  modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM verification.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`.
+2. Run `examples/restoration-of-grado/m1/verify_m1_slice.py check-all`,
+   `m2/verify_m2_slice.py check-all`, `m7/verify_m7_slice.py check-all`,
+   `m9/verify_m9_slice.py check-anchors`, `m9/verify_m9_slice.py check-native`,
+   `m9/verify_m9_slice.py check-m9-emulator`, and
+   `m10/verify_m10_slice.py check-assets` / `check-native`.
+3. Build and boot-verify the 32 MiB primary release ROM via
+   `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`.
+
+### Expected result
+
+Amelia starts as a capable Lord (`HP=20, Str=7, Skl=7, Spd=8, Lck=8, Def=5,
+Res=4, Con=7`, Lance rank `D`, growths `70/45/50/55/35/25/55`, carrying
+`Slim Lance` + `Javelin` + `Vulnerary`), incurring 0 AS penalty
+with `Slim Lance`, doubling and surviving CH-00 Easy enemies (with stale vanilla
+`+2` Chapter 5 bandit stats cleared from `CHARACTER_BANDIT_CH5`), and 2-shotting
+CH-02 Boss Drus with `Heavy Spear`. Duessel functions as a true FE Jagen
+(`HP=40, Str=12, Skl=12, Spd=7, Lck=8, Def=17, Res=10, Con=15`, slot 0
+`Steel Sword` + `Steel Axe` + `Silver Lance` + `Vulnerary`), chipping standard
+CH-00/CH-01 soldiers into `1..9 HP` kill range while taking `0` damage from
+early axes and retaining emergency boss-killer weapons. CH-00 starts with
+`1,500G` (`5,000G` available by CH-02 Armory). CH-02 supports dual-recruiter
+Talk triggers (`Amelia` or `Duessel` -> `Odo`/`Perrin`) and CH-03 supports both
+`Cormag` and `Amelia` talking to `Kahn`, accompanied by trilingual in-chapter
+recruitment hints. All 26 playable `SupportData_*` tables in `supports.json`,
+`characters.json`, `grado_support_tables.inc`, and the linked 32 MiB ROM ELF
+align strictly to Restoration of Grado's 26 playable characters with 44
+reciprocal pairs and zero vanilla non-Grado leaks. All 22 chapters scale
+monotonically (`Easy < Normal < Hard`, Easy `-2` on bespoke Easy chapters
+`CH-00..CH-04` and `-3` on `CH-05..CH-FINAL`) and pass all 20/20 M9 legal-turn
+clears.
+
+### Negative control
+
+Default vanilla FE8 (`src/data/characters.json`, `src/data/supports.json`)
+remains untouched (vanilla Amelia keeps `HP=16, Str=4` and vanilla
+`SupportData_Amelia` still lists `Franz`/`Neimi`/`Ewan`); the test suite proves
+Grado's linked ROM binary rejects vanilla leaks and stale `supportData` pointers
+on all 230 non-playable rows.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`; preserves Grado schema
+v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256` with no save-format change and zero
+vanilla FE8 modifications.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`
+  — `scripts/localization/game_catalog/tests/test_grado_balance_supports.py`.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  — `examples/restoration-of-grado/m9/verify_m9_slice.py`.
+
+### Cleanup and limitations
+
+Disposable build artifacts stay under gitignored `build/`. Automated checks
+establish exact combat math, binary ROM/ELF table integrity, 66-run difficulty
+monotonicity, 20/20 legal-turn clearability, and live `libmGBA` execution;
+subjective pacing feel remains supplementary human playtesting.

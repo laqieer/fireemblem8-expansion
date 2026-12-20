@@ -937,12 +937,12 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             res.get("status") != "ok"
             or len(res.get("chapters", [])) != 22
             or res["path_a_full_22_chapters"]["playable_roster_recruited"] != 26
-            or res["path_a_full_22_chapters"]["ch18_gold"] != 40800
-            or res["path_a_full_22_chapters"]["final_gold"] != 42300
+            or res["path_a_full_22_chapters"]["ch18_gold"] != 42300
+            or res["path_a_full_22_chapters"]["final_gold"] != 43800
             or res["path_a_full_22_chapters"].get("villages_closed_via_event") != 12
             or res["path_a_full_22_chapters"].get("village_closure_neg_controls_passed", 0) < 5
             or res["path_b_20_chapters_retreat_matrix"]["chapters_cleared"] != 20
-            or res["path_b_20_chapters_retreat_matrix"]["final_gold"] != 39800
+            or res["path_b_20_chapters_retreat_matrix"]["final_gold"] != 41300
             or not res["path_b_20_chapters_retreat_matrix"].get("bwl_sram_roundtrip_verified")
             or not res["path_b_20_chapters_retreat_matrix"].get("bwl_sram_zero_neg_control")
             or not res["path_b_20_chapters_retreat_matrix"].get("amelia_gameover_via_defeat_talk")
@@ -2319,7 +2319,7 @@ def check_m10_emulator(
             if (
                 t1["gplayst+0x0e"] != 0
                 or t1["gplayst+0x10"] != 1
-                or t1["gplayst+0x08"] != 0
+                or t1["gplayst+0x08"] != 1500
                 or (mw, mh) != (16, 12)
                 or t1["scurrentlocale"] != loc_id
                 or t1["sactivemsglocale"] != loc_id

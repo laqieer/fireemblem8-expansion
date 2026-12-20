@@ -90,7 +90,7 @@ static const struct UnitDefinition sGradoCh02PlayerDeploySlots[] = {
         .level = 1,
         .xPosition = 5,
         .yPosition = 10,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_DUESSEL,
@@ -99,7 +99,7 @@ static const struct UnitDefinition sGradoCh02PlayerDeploySlots[] = {
         .level = 8,
         .xPosition = 4,
         .yPosition = 10,
-        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_NATASHA,
@@ -155,7 +155,7 @@ static const struct UnitDefinition sGradoCh02InitialPlayerUnits[] = {
         .level = 1,
         .xPosition = 5,
         .yPosition = 10,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_DUESSEL,
@@ -164,7 +164,7 @@ static const struct UnitDefinition sGradoCh02InitialPlayerUnits[] = {
         .level = 8,
         .xPosition = 4,
         .yPosition = 10,
-        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_NATASHA,

@@ -2035,7 +2035,7 @@ static void RunPathA_Full22Chapters(void)
         gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
         VerifyChapterSurface(CHAPTER_L_PROLOGUE, "GRADO_CH00", NULL, 0, NULL, 0, &wmId);
         GradoCh00_InitOpeningState();
-        EXPECT(gPlaySt.partyGoldAmount == 0);
+        EXPECT(gPlaySt.partyGoldAmount == 1500u);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_DUESSEL) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_NATASHA) != NULL);
@@ -2109,7 +2109,7 @@ static void RunPathA_Full22Chapters(void)
         GradoCh03_WithdrawBaldric();
         TriggerDefeatAllClear(&tr);
         EXPECT(tr.mnc2Target == CHAPTER_L_4);
-        EXPECT(gPlaySt.partyGoldAmount == 5000u);
+        EXPECT(gPlaySt.partyGoldAmount == 6500u);
         EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_4));
         sChReports[3] = (struct ChapterAlphaReport){ "CH-03", 3, "GRADO_CH03", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2157,7 +2157,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(GradoCh05_IsCh05xUnlocked() == 1);
         TriggerSeizeClear(15, 5, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05X);
-        EXPECT(gPlaySt.partyGoldAmount == 9500u);
+        EXPECT(gPlaySt.partyGoldAmount == 11000u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH05X));
         sChReports[5] = (struct ChapterAlphaReport){ "CH-05", 5, "GRADO_CH05", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2247,7 +2247,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuSalt, 2);
         TriggerSeizeClear(13, 4, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
-        EXPECT(gPlaySt.partyGoldAmount == 18300u);
+        EXPECT(gPlaySt.partyGoldAmount == 19800u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
         sChReports[9] = (struct ChapterAlphaReport){ "CH-08", 9, "GRADO_CH08", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2320,7 +2320,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuRation, 2);
         TriggerSeizeClear(18, 6, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
-        EXPECT(gPlaySt.partyGoldAmount == 23800u);
+        EXPECT(gPlaySt.partyGoldAmount == 25300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
         sChReports[12] = (struct ChapterAlphaReport){ "CH-11", 12, "GRADO_CH11", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2386,7 +2386,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuVil, 2);
         TriggerSeizeClear(16, 2, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
-        EXPECT(gPlaySt.partyGoldAmount == 30800u);
+        EXPECT(gPlaySt.partyGoldAmount == 32300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
         sChReports[15] = (struct ChapterAlphaReport){ "CH-14", 15, "GRADO_CH14", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2448,7 +2448,7 @@ static void RunPathA_Full22Chapters(void)
         sPathAChestsVerified++;
         TriggerCh16WestEscapeClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
-        EXPECT(gPlaySt.partyGoldAmount == 35800u);
+        EXPECT(gPlaySt.partyGoldAmount == 37300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH17));
         sChReports[17] = (struct ChapterAlphaReport){ "CH-16", 17, "GRADO_CH16", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2487,7 +2487,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuDir, 2);
         TriggerTurnSurvivalClear(10, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18X);
-        EXPECT(gPlaySt.partyGoldAmount == 40800u);
+        EXPECT(gPlaySt.partyGoldAmount == 42300u);
         sPathACh18Gold = gPlaySt.partyGoldAmount;
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_DIR_CENTRAL);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18X));
@@ -2505,7 +2505,7 @@ static void RunPathA_Full22Chapters(void)
         sPathAChestsVerified++;
         TriggerCh18xMemoriesClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
-        EXPECT(gPlaySt.partyGoldAmount == 42300u);
+        EXPECT(gPlaySt.partyGoldAmount == 43800u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CHFINAL));
         sChReports[20] = (struct ChapterAlphaReport){ "CH-18X", 20, "GRADO_CH18X", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2548,7 +2548,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(totalCards == 26);
         EXPECT(deadEp == 0);
         sPathAFinalGold = gPlaySt.partyGoldAmount;
-        EXPECT(sPathAFinalGold == 42300u);
+        EXPECT(sPathAFinalGold == 43800u);
         EXPECT(sPathAShopsVerified == 7);
         EXPECT(sPathAChestsVerified == 19); /* CH-04 (1) + 18 in grado_chest_dispatch.c = 19 total scripted chests */
         EXPECT(sPathAVillagesClosedViaEvent == 12); /* All 12 villages closed through registered village event + TileConfiguration1 */
@@ -2836,7 +2836,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_NATASHA) == 1);
     sPathBRetreatOverlays = 4;
     sPathBFinalGold = gPlaySt.partyGoldAmount;
-    EXPECT(sPathBFinalGold == 39800u);
+    EXPECT(sPathBFinalGold == 41300u);
 
     /* Verify production BWL SRAM serialization & RAM-wipe reload preserved every
      * ordinary-permadeath death location across 20 chapters of inter-chapter saves! */
