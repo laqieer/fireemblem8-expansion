@@ -2198,7 +2198,7 @@
   "schema_version": 1,
   "source": {
     "path": "src/ending_details.c",
-    "sha256": "8b2bc8d04e29f23681f548e4eb81799956785df170c5396108e585ab06527125"
+    "sha256": "d3c9bb0e0e69535f6b546c25e90815b7d0af2963fd220143e0cb62e3d405212f"
   },
   "summary": {
     "locale_count": 2,
