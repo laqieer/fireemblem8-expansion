@@ -1989,7 +1989,9 @@ def _cjk_resource(probe):
             verify(all(
                 outputs[asset["codepoints"]["path"]] == struct.pack("<I", scalar)
                 and outputs[asset["widths"]["path"]] == bytes([9])
-                and outputs[asset["bitmap"]["path"]] == b"\1" + bytes(63)
+                and outputs[asset["bitmap"]["path"]] == (
+                    (b"\x02" if asset["runtime_style"] == "system" else b"\x03") + bytes(63)
+                )
                 for asset in metadata["assets"].values()
             ), "actual FEHRR-only scalar required an unrelated baseline glyph")
             source = source_checkout()

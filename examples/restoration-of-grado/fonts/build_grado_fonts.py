@@ -50,11 +50,14 @@ from scripts.fonttools.cjk.package import (
     _tree_sha256,
     _validate_fehrr_lock_provenance,
     compact_asset_filenames,
+    is_inverted_system_in_talk_tile,
+    is_inverted_talk_in_system_tile,
+    unpack_engine_tile,
 )
 from scripts.fonttools.cjk.resource_index import (
     ResourceIndexError,
     decode_index,
-    encode_index,
+    encode_like_index,
     json_bytes,
     read_index_bytes,
 )
@@ -713,7 +716,11 @@ def _assemble_fehrr_first_outputs(
     inventory_doc: Mapping[str, Any],
 ) -> Dict[str, bytes]:
     """Combine FEHRR (priority 1) + FEBuilderGBA (fallback-only) into compact Grado font binaries."""
-    fehrr_lock_bytes = encode_index(fehrr_lock, packed=True)
+    fehrr_lock_bytes = encode_like_index(
+        dict(fehrr_lock),
+        repo_root / GRADO_FONT_META_ROOT / "fehrr-sources.json",
+        packed=True,
+    )
 
     outputs: Dict[str, bytes] = {}
     manifest_bytes = json_bytes(manifest_doc)
@@ -1302,6 +1309,19 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
                     f"{prefix}: FEBuilder fallback glyph {scalar_text(sc)} drifted from generation report"
                 )
 
+        # Verify every glyph obeys its target runtime style's 2bpp GBA palette semantics
+        # (System: 2=foreground, 3=dark outline; Talk: 3=dark foreground, 2=right drop-shadow).
+        for i, sc in enumerate(actual_scalars):
+            tile_indices = unpack_engine_tile(bm_bytes[i * 64:(i + 1) * 64])
+            if style == "system" and is_inverted_talk_in_system_tile(tile_indices):
+                raise CjkFontError(
+                    f"{prefix}: glyph {scalar_text(sc)} has inverted Talk-style 2bpp palette indices in System font"
+                )
+            if style == "talk" and is_inverted_system_in_talk_tile(tile_indices):
+                raise CjkFontError(
+                    f"{prefix}: glyph {scalar_text(sc)} has inverted System-style or missing foreground 2bpp palette indices in Talk font"
+                )
+
         # Verify Grado corpus is a strict superset of framework baseline corpus for this locale/style.
         fw_base = (repo_root / f"fonts/cjk/corpora/{loc}.{style}.txt").read_text(encoding="utf-8")
         fw_scalars = {ord(ch) for ch in fw_base if ord(ch) > 0x7F}
@@ -1327,6 +1347,148 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
     return manifest
 
 
+def refresh_grado_fehrr_fonts(
+    *,
+    repo_root: Path,
+    fehrr_root: Path,
+) -> Dict[str, bytes]:
+    """Re-pack FEHRR glyphs from a pinned FEHRR checkout while keeping verified FEBuilder fallbacks."""
+    repo_root = repo_root.resolve()
+    meta_root = repo_root / GRADO_FONT_META_ROOT
+    asset_root = repo_root / GRADO_FONT_ASSET_ROOT
+
+    inventory_doc = json.loads((meta_root / "inventory.json").read_text(encoding="utf-8"))
+    manifest_doc = json.loads((meta_root / "febuilder-manifest.json").read_text(encoding="utf-8"))
+    gates_doc = json.loads((meta_root / "febuilder-gates.json").read_text(encoding="utf-8"))
+    gen_report_bytes = (meta_root / "febuilder-generation-report.json").read_bytes()
+    gen_report = json.loads(gen_report_bytes.decode("utf-8"))
+    if (
+        gen_report.get("schemaVersion") != 1
+        or gen_report.get("mode") != "generate"
+        or gen_report.get("outcomes") != []
+    ):
+        raise CjkFontError("febuilder-generation-report.json is invalid")
+
+    corpora_bytes: Dict[str, bytes] = {}
+    full_jobs_meta: Dict[str, Dict[str, Any]] = {}
+    full_corpora_parsed: Dict[str, Tuple[Path, bytes, Tuple[int, ...]]] = {}
+    for loc in LOCALES:
+        for style in STYLES:
+            job_id = f"{loc}-{style}"
+            lower_id = f"{loc.lower()}-{style}"
+            cpath = meta_root / "corpora" / f"{loc}.{style}.txt"
+            cdata = cpath.read_bytes()
+            scalars = tuple(ord(ch) for ch in cdata.decode("utf-8"))
+            if scalars != tuple(sorted(set(scalars))):
+                raise CjkFontError(f"{cpath}: corpus scalars must be sorted and unique")
+            corpora_bytes[job_id] = cdata
+            full_jobs_meta[lower_id] = {
+                "id": lower_id,
+                "locale": loc,
+                "styles": [_STYLE_FEBUILDER[style]],
+                "corpus": {"path": f"corpora/{loc}.{style}.txt"},
+            }
+            full_corpora_parsed[lower_id] = (
+                GRADO_FONT_META_ROOT / f"corpora/{loc}.{style}.txt",
+                cdata,
+                scalars,
+            )
+
+    fehrr_lock, fehrr_glyphs = _collect_fehrr_sources(
+        repo_root, fehrr_root, full_jobs_meta, full_corpora_parsed
+    )
+
+    gen_rows_by_prefix: Dict[str, Dict[int, Tuple[int, str]]] = {}
+    for rep_job in gen_report.get("jobs", ()):
+        jid = rep_job.get("id", "")
+        loc, style = jid.rsplit("-", 1)
+        prefix = f"{loc}.{style}"
+        per_sc: Dict[int, Tuple[int, str]] = {}
+        for row in rep_job.get("rows", rep_job.get("glyphs", ())):
+            sc = int(row["unicodeScalar"]) if "unicodeScalar" in row else int(str(row["scalar"])[2:], 16)
+            per_sc[sc] = (
+                int(row["width"]),
+                str(row["packedSha256"] if "packedSha256" in row else row["packed_sha256"]),
+            )
+        gen_rows_by_prefix[prefix] = per_sc
+
+    fallback_corpora_bytes: Dict[str, bytes] = {}
+    febuilder_payloads: Dict[str, Dict[int, Tuple[int, bytes]]] = {}
+    for loc in LOCALES:
+        for style in STYLES:
+            job_id = f"{loc}-{style}"
+            lower_id = f"{loc.lower()}-{style}"
+            prefix = f"{loc}.{style}"
+            full_scalars = full_corpora_parsed[lower_id][2]
+            fehrr_for_prefix = fehrr_glyphs.get(prefix, {})
+            missing = tuple(sorted(sc for sc in full_scalars if sc not in fehrr_for_prefix))
+            fb_bytes = "".join(chr(sc) for sc in missing).encode("utf-8")
+            fallback_corpora_bytes[job_id] = fb_bytes
+
+            fb_path = meta_root / "fallback-corpora" / f"{loc}.{style}.txt"
+            expected_fb = fb_path.read_bytes() if fb_path.is_file() else b""
+            if fb_bytes != expected_fb:
+                raise CjkFontError(
+                    f"{prefix}: FEHRR fallback partition changed; run full 'generate' with FEBuilderGBA.CLI"
+                )
+            fnames = compact_asset_filenames(prefix)
+            cp_raw = (asset_root / fnames["codepoints"]).read_bytes()
+            w_raw = (asset_root / fnames["widths"]).read_bytes()
+            bm_raw = (asset_root / fnames["bitmap"]).read_bytes()
+            actual_scalars = struct.unpack(f"<{len(w_raw)}I", cp_raw)
+            idx_map = {sc: i for i, sc in enumerate(actual_scalars)}
+            rep_rows = gen_rows_by_prefix.get(prefix, {})
+            per_scalar: Dict[int, Tuple[int, bytes]] = {}
+            for sc in missing:
+                if sc not in idx_map or sc not in rep_rows:
+                    raise CjkFontError(
+                        f"{prefix}: missing verified FEBuilder fallback glyph for {scalar_text(sc)}"
+                    )
+                i = idx_map[sc]
+                width = w_raw[i]
+                packed = bm_raw[i * 64 : (i + 1) * 64]
+                exp_w, exp_hash = rep_rows[sc]
+                if width != exp_w or sha256_bytes(packed) != exp_hash:
+                    raise CjkFontError(
+                        f"{prefix}: existing FEBuilder fallback glyph {scalar_text(sc)} failed generation-report verification"
+                    )
+                per_scalar[sc] = (width, packed)
+            febuilder_payloads[prefix] = per_scalar
+
+    outputs = _assemble_fehrr_first_outputs(
+        repo_root=repo_root,
+        fehrr_lock=fehrr_lock,
+        fehrr_glyphs=fehrr_glyphs,
+        manifest_doc=manifest_doc,
+        corpora_bytes=corpora_bytes,
+        fallback_corpora_bytes=fallback_corpora_bytes,
+        febuilder_payloads=febuilder_payloads,
+        gates_doc=gates_doc,
+        gen_report_bytes=gen_report_bytes,
+        inventory_doc=inventory_doc,
+    )
+    repeated = _assemble_fehrr_first_outputs(
+        repo_root=repo_root,
+        fehrr_lock=fehrr_lock,
+        fehrr_glyphs=fehrr_glyphs,
+        manifest_doc=manifest_doc,
+        corpora_bytes=corpora_bytes,
+        fallback_corpora_bytes=fallback_corpora_bytes,
+        febuilder_payloads=febuilder_payloads,
+        gates_doc=gates_doc,
+        gen_report_bytes=gen_report_bytes,
+        inventory_doc=inventory_doc,
+    )
+    if outputs != repeated:
+        raise CjkFontError("Grado FEHRR refresh is not deterministic")
+    for rel, data in outputs.items():
+        path = repo_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    check_grado_fonts(repo_root)
+    return outputs
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build or check Restoration of Grado CJK font assets (#326).")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1338,6 +1500,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_gen.add_argument("--febuilder-dll", type=Path, required=True)
     p_gen.add_argument("--febuilder-repo", type=Path, required=True)
     p_gen.add_argument("--extra-catalog-dir", type=Path, default=None)
+
+    p_ref = sub.add_parser(
+        "refresh-fehrr",
+        help="Re-pack FEHRR glyphs from a clean pinned FEHRR checkout while retaining verified FEBuilder fallbacks.",
+    )
+    p_ref.add_argument("--root", type=Path, default=REPO_ROOT)
+    p_ref.add_argument("--fehrr-root", type=Path, required=True)
 
     p_chk = sub.add_parser("check", help="Verify committed Grado CJK font assets offline.")
     p_chk.add_argument("--root", type=Path, default=REPO_ROOT)
@@ -1360,6 +1529,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for k, v in sorted(m["assets"].items())
             )
             print(f"OK: generated {len(outs)} files: {summary}; total_aligned={m['rom_budget']['total_aligned_bytes']}B")
+        elif args.cmd == "refresh-fehrr":
+            outs = refresh_grado_fehrr_fonts(
+                repo_root=args.root,
+                fehrr_root=args.fehrr_root,
+            )
+            m = json.loads(outs[(GRADO_FONT_ASSET_ROOT / "manifest.json").as_posix()].decode("utf-8"))
+            summary = ", ".join(
+                f"{k}={v['glyph_count']}(fehrr={v['source_priority']['fehrr_glyph_count']},fb={v['source_priority']['febuilder_fallback_glyph_count']})"
+                for k, v in sorted(m["assets"].items())
+            )
+            print(f"OK: refreshed {len(outs)} files from FEHRR: {summary}; total_aligned={m['rom_budget']['total_aligned_bytes']}B")
         else:
             m = check_grado_fonts(args.root)
             summary = ", ".join(

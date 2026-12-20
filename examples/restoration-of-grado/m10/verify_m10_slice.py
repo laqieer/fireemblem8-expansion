@@ -2513,7 +2513,7 @@ def check_m10_emulator(
         # 2c: CH-16 (idx 17) live Chapter Intro Banner — regression-proof for M10-DEFECT-001!
         s_ch16 = td / "ch16_title.sav"
         s_ch16.write_bytes(_build_grado_m10_sram(repo_root, 17, party_gold=32800))
-        ch16_exp_w0, ch16_exp_w1 = struct.unpack("<II", b"The Sout")
+        ch16_exp_w0, ch16_exp_w1 = struct.unpack("<II", b"Ch.16: T")
         cp_c16 = _run_scen(td, "m10-ch16-title-fix", _emu_resume_frames(), [
             {"name": "ch16_intro", "frame": 1400, "framebuffer": False, "probes": [
                 {"address": "gPlaySt+0x0E", "size": 1},
@@ -2534,8 +2534,8 @@ def check_m10_emulator(
             )
         mid_results["ch16_localized_title_fix"] = {
             "chapter_index": 17,
-            "decoded_title_prefix": "The Sout",
-            "title_name": "The Southern Fissure",
+            "decoded_title_prefix": "Ch.16: T",
+            "title_name": "Ch.16: The Southern Fissure",
             "vanilla_narube_river_bug_eliminated": True,
         }
 

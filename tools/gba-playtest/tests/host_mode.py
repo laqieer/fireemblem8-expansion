@@ -147,6 +147,7 @@ LIVE_TEST_CLASSES = (
     ("test_starter_features_scenarios", "StarterHookRuntimeTests"),
     ("test_starter_features_scenarios", "StarterProbeBindingTests"),
     ("test_tools_scenario", "ToolsRuntimeTests"),
+    ("test_udf_traps", "UdfLiveArtifactTests"),
 )
 
 LIVE_TEST_MODULES = tuple(sorted({module for module, _ in LIVE_TEST_CLASSES}))

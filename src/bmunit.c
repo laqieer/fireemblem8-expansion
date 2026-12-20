@@ -247,7 +247,7 @@ struct Unit* GetFreeUnit(int faction) {
     for (i = faction + 1; i < last; ++i) {
         struct Unit* unit = GetUnit(i);
 
-        if (unit->pCharacterData == NULL)
+        if (unit != NULL && unit->pCharacterData == NULL)
             return unit;
     }
 
@@ -264,7 +264,7 @@ struct Unit* GetFreeBlueUnit(const struct UnitDefinition* uDef) {
     for (i = 1; i < last; ++i) {
         struct Unit* unit = GetUnit(i);
 
-        if (unit->pCharacterData == NULL)
+        if (unit != NULL && unit->pCharacterData == NULL)
             return unit;
     }
 
@@ -504,7 +504,12 @@ void HalveUnitCombatStats(struct Unit* unit) { // unused
 }
 
 s8 CanClassWieldWeaponType(u8 classId, u8 wpnType) {
-    if (GetClassData(classId)->baseRanks[wpnType])
+    const struct ClassData* classData = GetClassData(classId);
+
+    if (classData == NULL || wpnType >= 8)
+        return FALSE;
+
+    if (classData->baseRanks[wpnType])
         return TRUE;
     else
         return FALSE;
@@ -611,18 +616,30 @@ struct Unit* LoadUnit(const struct UnitDefinition* uDef) {
             if ((UNIT_CATTRIBUTES(unit) & CA_BOSS) || (unit->pCharacterData->number < 0x40)) {
                 struct Unit* unit2 = GetFreeUnit(0);
 
-                CopyUnit(unit, unit2);
+                if (unit2 != NULL) {
+                    CopyUnit(unit, unit2);
 
-                unit2->exp = 0;
-                UnitAutolevelRealistic(unit2);
+                    unit2->exp = 0;
+                    UnitAutolevelRealistic(unit2);
 
-                ClearUnit(unit);
-                CopyUnit(unit2, unit);
+                    ClearUnit(unit);
+                    CopyUnit(unit2, unit);
 
-                ClearUnit(unit2);
+                    ClearUnit(unit2);
 
-                unit->exp   = UNIT_EXP_DISABLED;
-                unit->level = uDef->level;
+                    unit->exp   = UNIT_EXP_DISABLED;
+                    unit->level = uDef->level;
+                } else {
+                    u8 savedGameStateBits = gBmSt.gameStateBits;
+
+                    unit->exp = 0;
+                    gBmSt.gameStateBits |= 0x40;
+                    UnitAutolevelRealistic(unit);
+                    gBmSt.gameStateBits = savedGameStateBits;
+
+                    unit->exp   = UNIT_EXP_DISABLED;
+                    unit->level = uDef->level;
+                }
             } else
                 UnitAutolevel(unit);
 
@@ -1433,7 +1450,12 @@ const s8* GetUnitMovementCost(struct Unit* unit) {
 }
 
 int GetClassSMSId(int classId) {
-    return GetClassData(classId)->SMSId;
+    const struct ClassData* classData = GetClassData(classId);
+
+    if (classData == NULL)
+        return 0;
+
+    return classData->SMSId;
 }
 
 void UpdatePrevDeployStates(void) {

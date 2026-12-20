@@ -180,9 +180,10 @@ void GradoCh05x_RecordClear(void)
 }
 
 static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {
-    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    MUSC(SONG_LYON_ORGAN_ARRANGEMENT)
     ASMC(GradoCh05x_InitOpeningState)
     FADU(16)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_OPEN_01_NARRATION)
     TEXTEND
@@ -199,6 +200,7 @@ static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {
 };
 
 CONST_DATA EventScr EventScr_GradoCh05x_LetterA[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTER_A)
     TEXTEND
@@ -209,10 +211,12 @@ CONST_DATA EventScr EventScr_GradoCh05x_LetterA[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05x_LetterB[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTER_B)
     TEXTEND
     REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_OMEN_PERSUADE)
     TEXTEND
@@ -235,6 +239,7 @@ static void GradoCh05x_CanActiveBlueReadDesk(void)
 static CONST_DATA EventScr EventScr_GradoCh05x_FinalDesk[] = {
     ASMC(GradoCh05x_CanActiveBlueReadDesk)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTERS_ALL)
     TEXTEND
@@ -248,6 +253,7 @@ LABEL(0x1)
 };
 
 CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_CHEST)
     TEXTEND
@@ -258,7 +264,7 @@ CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05x_Ending[] = {
-    MUSC(SONG_VICTORY)
+    MUSC(SONG_LOST_HEART)
     ASMC(GradoCh05x_RecordClear)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_END_01)

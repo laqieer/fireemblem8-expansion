@@ -534,9 +534,10 @@ static void GradoCh04_SpawnT5(void) { GradoCh04_SpawnReinforceWave1(5); }
 static void GradoCh04_SpawnT7(void) { GradoCh04_SpawnReinforceWave1(7); }
 
 static CONST_DATA EventScr EventScr_GradoCh04_Opening[] = {
-    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    MUSC(SONG_SORROW)
     ASMC(GradoCh04_InitOpeningState)
     FADU(16)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_OPEN_01_NARRATION)
     TEXTEND
@@ -558,6 +559,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_TalkRein[] = {
     TEXTEND
     REMA
     ASMC(GradoCh04_RecruitRein)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN)
     TEXTEND
@@ -589,6 +591,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_VisitHouse[] = {
 CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] = {
     ASMC(GradoCh04_OpenChest)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_CHEST)
     TEXTEND
@@ -602,6 +605,7 @@ LABEL(0x0)
 
 static CONST_DATA EventScr EventScr_GradoCh04_Turn2Warn[] = {
     ASMC(GradoCh04_RecordReinforceWarn)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_REINFORCE_WARN)
     TEXTEND
@@ -628,7 +632,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_Turn5R1[] = { ASMC(GradoCh04_Spawn
 static CONST_DATA EventScr EventScr_GradoCh04_Turn7R1[] = { ASMC(GradoCh04_SpawnT7) EVBIT_T(7) ENDA };
 
 static CONST_DATA EventScr EventScr_GradoCh04_Ending[] = {
-    MUSC(SONG_VICTORY)
+    MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh04_RecordClear)
     ASMC(GradoCh04_SlotCEvacTier)
     SVAL(EVT_SLOT_1, 2)
@@ -656,6 +660,7 @@ LABEL(0x2)
     TEXTEND
     REMA
 LABEL(0x3)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_END_01_CLOSE)
     TEXTEND
@@ -669,6 +674,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_EscapeTile[] = {
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_1, 2)
     BEQ(0x2, EVT_SLOT_C, EVT_SLOT_1)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_EVAC_SAFE)
     TEXTEND
@@ -684,6 +690,7 @@ LABEL(0x0)
 static CONST_DATA EventScr EventScr_GradoCh04_PostAction[] = {
     ASMC(GradoCh04_CheckBossProximityAggro)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_OMEN_CELLAR)
     TEXTEND

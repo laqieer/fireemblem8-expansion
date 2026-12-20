@@ -362,9 +362,10 @@ static void GradoCh05_SpawnT5(void) { GradoCh05_SpawnReinforceWave(5); }
 static void GradoCh05_SpawnT6(void) { GradoCh05_SpawnReinforceWave(6); }
 
 static CONST_DATA EventScr EventScr_GradoCh05_Opening[] = {
-    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    MUSC(SONG_LYON)
     ASMC(GradoCh05_InitOpeningState)
     FADU(16)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_OPEN_01_NARRATION)
     TEXTEND
@@ -391,6 +392,7 @@ static CONST_DATA EventScr EventScr_GradoCh05_TalkVera[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05_VisitSteward[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_VISIT_STEWARD)
     TEXTEND
@@ -406,6 +408,7 @@ CONST_DATA EventScr EventScr_GradoCh05_OpenLyonBox[] = {
     TEXTEND
     REMA
     ASMC(GradoCh05_SalvageLyonBox)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED)
     TEXTEND
@@ -415,6 +418,7 @@ CONST_DATA EventScr EventScr_GradoCh05_OpenLyonBox[] = {
 };
 
 CONST_DATA EventScr EventScr_GradoCh05_OpenChestElfire[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_CHEST_ELFIRE)
     TEXTEND
@@ -427,6 +431,7 @@ CONST_DATA EventScr EventScr_GradoCh05_OpenChestElfire[] = {
 };
 
 CONST_DATA EventScr EventScr_GradoCh05_OpenChestGold[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_CHEST_GOLD)
     TEXTEND
@@ -437,6 +442,7 @@ CONST_DATA EventScr EventScr_GradoCh05_OpenChestGold[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05_Turn3Warn[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_REINFORCE_WARN)
     TEXTEND
@@ -452,6 +458,7 @@ static CONST_DATA EventScr EventScr_GradoCh05_Turn6[] = { ASMC(GradoCh05_SpawnT6
 static CONST_DATA EventScr EventScr_GradoCh05_PostAction[] = {
     ASMC(GradoCh05_CheckProximityOmen)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_OMEN_RECORD)
     TEXTEND
@@ -462,7 +469,7 @@ LABEL(0x1)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05_Ending[] = {
-    MUSC(SONG_VICTORY)
+    MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh05_RecordClear)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
