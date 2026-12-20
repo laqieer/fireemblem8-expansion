@@ -19066,6 +19066,25 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-ENDING-RETREAT-CORMAG.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1141",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-PROLOGUE-OP"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#565:examples/restoration-of-grado/src/static_guide_worldmap.c#EventScrWM_Prologue_Beginning",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_PROLOGUE_OP",
+        "source_key": "SCN-WM-PROLOGUE-OP",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-PROLOGUE-OP.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

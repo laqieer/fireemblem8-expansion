@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1003,
+  "segment_count": 1004,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1007,6 +1007,7 @@
     "SCN-ENDING-CH18X-OPEN": "あの私的な回想が、[NL]リオンの遺産をより明らかにした。[A][X]",
     "SCN-ENDING-CH18X-ABSENT": "胸の内の言葉には、[NL]生涯、語られぬものもあった。[A][X]",
     "SCN-ENDING-RETREAT-KNOLL": "その後、彼の解釈を欠き、[NL]幻を見極めることは難しくなった。[A][X]",
-    "SCN-ENDING-RETREAT-CORMAG": "彼はもう自ら飛行隊を率いられず、[NL]定めた使命の継続は難しくなった。[A][X]"
+    "SCN-ENDING-RETREAT-CORMAG": "彼はもう自ら飛行隊を率いられず、[NL]定めた使命の継続は難しくなった。[A][X]",
+    "SCN-WM-PROLOGUE-OP": "マギ・ヴァル大陸。[A][NL2][NL]半年前、聖魔をめぐる大戦が[NL]この大地を引き裂いた。[A][NL2][NL][BreakTalk]影に覆われた玉座のもと、グラド帝国は[NL]長年の盟友ルネスへ侵攻した。[A][NL2][NL]エイリークとエフラムは二正面から反撃し、[NL]グラド軍を打ち破った。[A][NL2][NL]倒れた皇子リオンを弔いながら、[NL]二人は再び魔王を封じたのである。[A][NL2][NL][BreakTalk]他国に平穏が戻るなか、[NL]グラド帝国だけは砕け散ったままだった。[A][NL2][NL]帝都は荒廃し、将軍たちは[NL]命を落とすか散り散りとなり、[A][NL2][NL]民は残党と盗賊のはびこる地で[NL]飢えに苦しんでいた。[A][NL2][NL][BreakTalk]終戦から半年後――。[NL]皇家の墓所に、わずかな者たちが集った。[A][NL2][NL]皇帝ヴィガルドと皇子リオンを、[NL]ようやく静かな眠りへ送るために。[A][NL2][NL][BreakTalk]デュッセル将軍、修道女ナターシャ、[NL]そして若き新人兵アメリアは、[A][NL2][NL]グラド復興への第一歩を[NL]ここから踏み出そうとしていた……。[A][X]"
   }
 }
