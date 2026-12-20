@@ -374,6 +374,12 @@ class GradoPresentationAndBgmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="grado-pres-c-") as td_s:
             td = Path(td_s)
             _generate_msg_header(td)
+            fallback_inc = td / "fallback_inc"
+            (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
+            (fallback_inc / "src/data/chapter_settings.h").write_text(
+                "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = { { 0 } };\n",
+                encoding="ascii",
+            )
             probe_c = td / "probe_presentation.c"
             probe_bin = td / "probe_presentation"
 
@@ -434,7 +440,6 @@ CONST_DATA struct ChapterEventGroup gGradoChFinalEvents = { 0 };
 
 #include "examples/restoration-of-grado/providers/chapterdata.c"
 
-/* Minimal standalone check of providers/banim-efxsound.c's GetBanimBossBGM & gBanimBossBGMs. */
 struct BmSt gBmSt;
 struct PlaySt gPlaySt;
 struct BattleStats gBattleStats;
@@ -460,6 +465,9 @@ u16 * gBanimSongTable6[8];
 u16 * gBanimSongTable7[8];
 u16 * gBanimSongTable8[8];
 
+static struct Unit * sProbeMapUnits[2] = { NULL, NULL };
+static int sLastOverrideBgm = -1;
+
 ProcPtr Proc_Start(const struct ProcCmd * script, ProcPtr parent) { (void)script; (void)parent; return NULL; }
 void Proc_Break(ProcPtr proc) { (void)proc; }
 void Sound_SetBGMVolume(int v) { (void)v; }
@@ -483,9 +491,18 @@ s16 EkrCheckWeaponSieglindeSiegmund(u16 item) { (void)item; return FALSE; }
 bool EkrCheckAttackRound(u16 r) { (void)r; return FALSE; }
 bool CheckFlag82(void) { return FALSE; }
 void SetFlag82(void) {}
-struct Unit * GetUnitFromCharId(int pid) { (void)pid; return NULL; }
+struct Unit * GetUnitFromCharId(int pid) {
+    int k;
+    for (k = 0; k < 2; k++)
+    {
+        if (sProbeMapUnits[k] != NULL && sProbeMapUnits[k]->pCharacterData != NULL
+            && sProbeMapUnits[k]->pCharacterData->number == pid)
+            return sProbeMapUnits[k];
+    }
+    return NULL;
+}
 void MakeBgmOverridePersist(void) {}
-void ExpansionBgm_Override(enum ExpansionBgmContext c, int s) { (void)c; (void)s; }
+void ExpansionBgm_Override(enum ExpansionBgmContext c, int s) { (void)c; sLastOverrideBgm = s; }
 void ExpansionBgm_Restore(enum ExpansionBgmContext c, u16 sp) { (void)c; (void)sp; }
 int ExpansionBgm_SelectActionSong(enum ExpansionBgmAction a, const struct Unit * u, int i, enum ExpansionBgmStaffKind sk, int l) {
     (void)a; (void)u; (void)i; (void)sk; return l;
@@ -493,6 +510,47 @@ int ExpansionBgm_SelectActionSong(enum ExpansionBgmAction a, const struct Unit *
 int GetItemIndex(int item) { return item & 0xFF; }
 
 #include "examples/restoration-of-grado/providers/banim-efxsound.c"
+
+static int ProbeEkrBattleBgm(int leftPid, u8 leftIndex, int rightPid, u8 rightIndex)
+{
+    struct CharacterData cLeft;
+    struct CharacterData cRight;
+    struct ClassData cls;
+    struct BattleUnit buLeft;
+    struct BattleUnit buRight;
+
+    memset(&cLeft, 0, sizeof(cLeft));
+    memset(&cRight, 0, sizeof(cRight));
+    memset(&cls, 0, sizeof(cls));
+    memset(&buLeft, 0, sizeof(buLeft));
+    memset(&buRight, 0, sizeof(buRight));
+    memset(&gBmSt, 0, sizeof(gBmSt));
+    memset(&gBattleStats, 0, sizeof(gBattleStats));
+
+    cLeft.number = (u8)leftPid;
+    cRight.number = (u8)rightPid;
+    buLeft.unit.pCharacterData = &cLeft;
+    buLeft.unit.pClassData = &cls;
+    buLeft.unit.index = leftIndex;
+    buRight.unit.pCharacterData = &cRight;
+    buRight.unit.pClassData = &cls;
+    buRight.unit.index = rightIndex;
+
+    sProbeMapUnits[0] = &buLeft.unit;
+    sProbeMapUnits[1] = &buRight.unit;
+    gpEkrBattleUnitLeft = &buLeft;
+    gpEkrBattleUnitRight = &buRight;
+    gBanimValid[POS_L] = TRUE;
+    gBanimValid[POS_R] = TRUE;
+    gBanimFactionPal[0] = 0;
+    gBanimFactionPal[1] = 1;
+    gEkrInitialHitSide = 0;
+    gEkrDistanceType = 0;
+    sLastOverrideBgm = -1;
+
+    EkrPlayMainBGM();
+    return sLastOverrideBgm;
+}
 
 int main(void)
 {
@@ -561,8 +619,21 @@ int main(void)
         memset(&unit, 0, sizeof(unit));
         cdata.number = GRADO_CHAR_AMELIA;
         unit.pCharacterData = &cdata;
-        printf("}, \"amelia_non_boss_bgm\": %d}\n", GetBanimBossBGM(&unit));
+        printf("}, \"amelia_non_boss_bgm\": %d, \"ekr_sides\": {", GetBanimBossBGM(&unit));
     }
+    printf("\"left_glen\": %d, \"right_glen\": %d, "
+           "\"left_newlyon\": %d, \"right_newlyon\": %d, "
+           "\"left_dream\": %d, \"right_dream\": %d, "
+           "\"blue_boss_left\": %d, \"blue_boss_right\": %d, \"non_boss\": %d}}\n",
+           ProbeEkrBattleBgm(GRADO_CHAR_PHANTOM_GLEN, FACTION_RED | 1, GRADO_CHAR_AMELIA, FACTION_BLUE | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_AMELIA, FACTION_BLUE | 1, GRADO_CHAR_PHANTOM_GLEN, FACTION_RED | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_BOSS_NEWLYON, FACTION_RED | 1, GRADO_CHAR_AMELIA, FACTION_BLUE | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_AMELIA, FACTION_BLUE | 1, GRADO_CHAR_BOSS_NEWLYON, FACTION_RED | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_BOSS_DREAM, FACTION_RED | 1, GRADO_CHAR_AMELIA, FACTION_BLUE | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_AMELIA, FACTION_BLUE | 1, GRADO_CHAR_BOSS_DREAM, FACTION_RED | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_BALDRIC, FACTION_BLUE | 2, GRADO_CHAR_CH01_BRIGAND, FACTION_RED | 1),
+           ProbeEkrBattleBgm(GRADO_CHAR_CH01_BRIGAND, FACTION_RED | 1, GRADO_CHAR_BALDRIC, FACTION_BLUE | 2),
+           ProbeEkrBattleBgm(GRADO_CHAR_CH01_BRIGAND, FACTION_RED | 1, GRADO_CHAR_AMELIA, FACTION_BLUE | 1));
     return 0;
 }
 """,
@@ -582,6 +653,7 @@ int main(void)
                     "-DMODERN=1",
                     "-DNONMATCHING=1",
                     f"-I{td / 'include'}",
+                    f"-I{fallback_inc}",
                     f"-I{ROOT / 'include'}",
                     f"-I{ROOT}",
                     str(probe_c),
@@ -640,6 +712,19 @@ int main(void)
         self.assertEqual(report["bosses"]["GRADO_CHAR_BOSS_DREAM"], 0x1E)
         # Negative control: playable lord Amelia is not a boss
         self.assertEqual(report["amelia_non_boss_bgm"], -1)
+
+        # Real EkrPlayMainBGM() must trigger Grado boss BGM on BOTH left AND right battle sides,
+        # while suppressing boss override for blue-faction units and ordinary non-boss enemies!
+        sides = report["ekr_sides"]
+        self.assertEqual(sides["left_glen"], 0x1C)
+        self.assertEqual(sides["right_glen"], 0x1C)
+        self.assertEqual(sides["left_newlyon"], 0x1D)
+        self.assertEqual(sides["right_newlyon"], 0x1D)
+        self.assertEqual(sides["left_dream"], 0x1E)
+        self.assertEqual(sides["right_dream"], 0x1E)
+        self.assertNotIn(sides["blue_boss_left"], valid_boss_songs)
+        self.assertNotIn(sides["blue_boss_right"], valid_boss_songs)
+        self.assertNotIn(sides["non_boss"], valid_boss_songs)
 
     @unittest.skipUnless(shutil.which("gcc"), "host gcc -E required for preprocessed EventScr bytecode audit")
     def test_all_22_chapters_preprocessed_events_centered_boxes_no_unframed_narration_and_valid_bgm(self) -> None:
@@ -794,10 +879,15 @@ int main(void)
         import probe_bindings  # type: ignore[import-not-found]
 
         resolver = probe_bindings.ElfSymbolResolver(DEFAULT_PRIMARY_ELF)
-        # Navigate from blank SRAM -> language selector (en) -> Title -> New Game -> Easy/Normal ->
-        # CH-00 intro -> observe funeral eulogy SONG_SORROW, advance through [BreakTalk] ambush to
-        # observe SONG_TENSION, advance to Objective Notice scroll box to observe centered 0x0110,
-        # and finish opening into Turn 1 Player Phase to observe SONG_CONFRONT_THE_PAST (0x12).
+        # Resolve gEventSlots dynamically from the linked ELF (assembly symbol lacks ELF st_size
+        # so probe_bindings rejects symbolic offsets, while nm gives its exact runtime address).
+        nm_out = subprocess.check_output(
+            ["arm-none-eabi-nm", str(DEFAULT_PRIMARY_ELF)], text=True
+        )
+        m_slots = re.search(r"^([0-9a-fA-F]+)\s+\S\s+gEventSlots$", nm_out, re.M)
+        self.assertIsNotNone(m_slots, "gEventSlots missing from primary ELF symbol table")
+        slot_b_addr = f"0x{int(m_slots.group(1), 16) + 0x2C:08x}"
+
         frames = [
             {"start": 90, "end": 95, "keys": ["A"]},        # commit English
             {"start": 155, "end": 160, "keys": ["START"]},  # skip intro logo
@@ -827,6 +917,8 @@ int main(void)
                         {"address": "gSoundSt+0x04", "size": 2},
                         {"address": "gBoxDialogueConf+0x42", "size": 2},
                         {"address": "gPlaySt+0x10", "size": 2},
+                        {"address": slot_b_addr, "size": 4},
+                        {"address": "sTalkStateCore+0x00", "size": 4},
                     ],
                 }
             )
@@ -851,28 +943,72 @@ int main(void)
             {p["address"].lower(): int(p["value"], 0) for p in c["probes"]}
             for c in actual["checkpoints"]
         ]
-        songs = [s["gsoundst+0x04"] for s in steps]
-        box_cfgs = [s["gboxdialogueconf+0x42"] for s in steps]
-        turns = [s["gplayst+0x10"] for s in steps]
 
-        # 1. Funeral eulogy plays SONG_SORROW (0x29)
-        self.assertIn(0x29, songs, f"CH-00 funeral eulogy never played SONG_SORROW (0x29): {[hex(x) for x in songs]}")
-        # 2. Raider ambush switches to SONG_TENSION (0x25)
-        self.assertIn(0x25, songs, f"CH-00 ambush never switched to SONG_TENSION (0x25): {[hex(x) for x in songs]}")
-        # 3. Objective notice scroll box renders centered (0x0110 = parchment 0x10 | centered 0x100)
-        self.assertIn(0x0110, box_cfgs, f"CH-00 objective scroll box never activated centered config 0x0110: {[hex(x) for x in box_cfgs]}")
-        # 4. Turn 1 Player Phase plays solemn SONG_CONFRONT_THE_PAST (0x12), never upbeat SONG_DISTANT_ROADS (0x09)
-        self.assertIn(0x12, songs, f"CH-00 Turn 1 map never played SONG_CONFRONT_THE_PAST (0x12): {[hex(x) for x in songs]}")
-        self.assertIn(1, turns, f"CH-00 never reached Turn 1: {turns}")
-        self.assertNotIn(0x09, songs, f"CH-00 unexpectedly played upbeat SONG_DISTANT_ROADS (0x09): {[hex(x) for x in songs]}")
-        # 5. Exact causal sequence: SONG_SORROW -> SONG_TENSION -> centered scroll box -> SONG_CONFRONT_THE_PAST
-        idx_sorrow = songs.index(0x29)
-        idx_tension = songs.index(0x25)
-        idx_box = box_cfgs.index(0x0110)
-        idx_map = songs.index(0x12)
-        self.assertLess(idx_sorrow, idx_tension)
-        self.assertLess(idx_tension, idx_box)
-        self.assertLess(idx_box, idx_map)
+        # Classify every time-ordered sample by its coupled
+        # (chapter, turn, song, box_cfg, slot_b, talk_str) state and prove the exact
+        # contiguous causal state-machine transition sequence with zero regressions:
+        #   funeral_eulogy -> ambush_dialogue -> objective_scroll_box -> [turn1_phase_change] -> turn1_map_phase
+        phase_trace: list[str] = []
+        funeral_talk_ptrs: list[int] = []
+        ambush_talk_ptrs: list[int] = []
+        for idx, s in enumerate(steps):
+            ch = s["gplayst+0x0e"]
+            turn = s["gplayst+0x10"]
+            song = s["gsoundst+0x04"]
+            box = s["gboxdialogueconf+0x42"]
+            slot_b = s[slot_b_addr]
+            talk_ptr = s["stalkstatecore+0x00"]
+
+            self.assertEqual(ch, 0, f"step {idx}: unexpected chapterIndex {ch}")
+            self.assertNotEqual(song, 0x09, f"step {idx}: CH-00 must never play SONG_DISTANT_ROADS (0x09)")
+            if box & 0x0010:
+                self.assertEqual(
+                    box & 0x0110,
+                    0x0110,
+                    f"step {idx}: uncentered parchment scroll box config 0x{box:04X}",
+                )
+
+            if turn == 0 and song == 0x00 and box == 0x0000 and talk_ptr == 0:
+                state = "pre_opening"
+            elif turn == 0 and song == 0x29 and box == 0x0000 and slot_b == 0 and talk_ptr != 0:
+                state = "funeral_eulogy"
+                funeral_talk_ptrs.append(talk_ptr)
+            elif turn == 0 and song == 0x25 and box == 0x0000 and slot_b == 0 and talk_ptr != 0:
+                state = "ambush_dialogue"
+                ambush_talk_ptrs.append(talk_ptr)
+            elif turn == 0 and song == 0x25 and box == 0x0110 and slot_b == 0xFFFFFFFF:
+                state = "objective_scroll_box"
+            elif turn == 1 and song == 0x25 and box == 0x0110 and slot_b == 0xFFFFFFFF:
+                state = "turn1_phase_change"
+            elif turn == 1 and song == 0x12 and slot_b == 0xFFFFFFFF:
+                state = "turn1_map_phase"
+            else:
+                self.fail(
+                    f"step {idx}: unexpected CH-00 transition tuple "
+                    f"(turn={turn}, song=0x{song:02X}, box=0x{box:04X}, slotB=0x{slot_b:08X}, talk=0x{talk_ptr:08X})"
+                )
+
+            if not phase_trace or phase_trace[-1] != state:
+                phase_trace.append(state)
+
+        if phase_trace and phase_trace[0] == "pre_opening":
+            phase_trace = phase_trace[1:]
+        observed_without_banner = [p for p in phase_trace if p != "turn1_phase_change"]
+        self.assertEqual(
+            observed_without_banner,
+            ["funeral_eulogy", "ambush_dialogue", "objective_scroll_box", "turn1_map_phase"],
+            f"unexpected CH-00 causal transition trace: {phase_trace}",
+        )
+        if "turn1_phase_change" in phase_trace:
+            self.assertEqual(
+                phase_trace,
+                ["funeral_eulogy", "ambush_dialogue", "objective_scroll_box", "turn1_phase_change", "turn1_map_phase"],
+            )
+        # Prove talk cursor actively progressed during BOTH funeral_eulogy (SONG_SORROW)
+        # and post-[BreakTalk] ambush_dialogue (SONG_TENSION)
+        self.assertGreater(funeral_talk_ptrs[-1], funeral_talk_ptrs[0])
+        self.assertGreater(ambush_talk_ptrs[0], funeral_talk_ptrs[-1])
+        self.assertGreater(ambush_talk_ptrs[-1], ambush_talk_ptrs[0])
 
 
 if __name__ == "__main__":

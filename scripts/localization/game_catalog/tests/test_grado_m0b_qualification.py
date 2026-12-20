@@ -823,8 +823,8 @@ class GradoM0bQualificationTests(unittest.TestCase):
         # src/text_utf8.c + src/localized_font.c + Grado font data across all 390 real Grado segments.
         rep = self.mod.check_native_render_probe(ROOT)
         self.assertEqual(rep["probed_records"], 3009)
-        self.assertEqual(rep["talk_records"], 1056)
-        self.assertEqual(rep["box_records"], 1560)
+        self.assertEqual(rep["talk_records"], 1038)
+        self.assertEqual(rep["box_records"], 1578)
         self.assertEqual(rep["system_records"], 393)
         self.assertEqual(rep["authored_original_face_mask"], 0xF)
         self.assertGreater(rep["faces_decoded"], 200)

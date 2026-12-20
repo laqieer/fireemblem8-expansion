@@ -73,24 +73,48 @@ void EkrPlayMainBGM(void)
     if (!(gBmSt.gameStateBits & BM_FLAG_5)
         && GetBattleAnimArenaFlag() != 1
         && GetBanimLinkArenaFlag() != 1
-        && gEkrDistanceType != EKR_DISTANCE_PROMOTION
-        && gBanimValid[POS_L] != false
-        && gpEkrBattleUnitLeft != NULL
-        && gpEkrBattleUnitRight != NULL)
+        && gEkrDistanceType != EKR_DISTANCE_PROMOTION)
     {
-        int pid = UNIT_CHAR_ID(&gpEkrBattleUnitLeft->unit);
-        int sacredOverride = EkrCheckWeaponSieglindeSiegmund(gpEkrBattleUnitRight->weaponBefore)
-            && EkrCheckAttackRound(1)
-            && pid != CHARACTER_LYON
-            && pid != CHARACTER_LYON_FINAL
-            && pid != CHARACTER_FOMORTIIS;
+        struct BattleUnit * sides[2];
+        int valid[2];
+        int i;
 
-        if (!sacredOverride && pid != CHARACTER_FOMORTIIS)
+        sides[0] = gpEkrBattleUnitLeft;
+        sides[1] = gpEkrBattleUnitRight;
+        valid[0] = gBanimValid[POS_L];
+        valid[1] = gBanimValid[POS_R];
+
+        for (i = 0; i < 2; i++)
         {
-            struct Unit * mapUnit = GetUnitFromCharId(pid);
-            int songid = GetBanimBossBGM(&gpEkrBattleUnitLeft->unit);
+            struct BattleUnit * bossSide = sides[i];
+            struct BattleUnit * otherSide = sides[1 - i];
+            int pid;
+            int sacredOverride;
+            struct Unit * mapUnit;
+            int faction;
+            int songid;
 
-            if (songid != -1 && (mapUnit == NULL || UNIT_FACTION(mapUnit) != FACTION_BLUE))
+            if (!valid[i] || bossSide == NULL || bossSide->unit.pCharacterData == NULL)
+                continue;
+
+            pid = UNIT_CHAR_ID(&bossSide->unit);
+            sacredOverride = (otherSide != NULL)
+                && EkrCheckWeaponSieglindeSiegmund(otherSide->weaponBefore)
+                && EkrCheckAttackRound(1)
+                && pid != CHARACTER_LYON
+                && pid != CHARACTER_LYON_FINAL
+                && pid != CHARACTER_FOMORTIIS;
+
+            if (sacredOverride || pid == CHARACTER_FOMORTIIS)
+                break;
+
+            mapUnit = GetUnitFromCharId(pid);
+            faction = (mapUnit != NULL) ? UNIT_FACTION(mapUnit) : UNIT_FACTION(&bossSide->unit);
+            if (faction == FACTION_BLUE)
+                continue;
+
+            songid = GetBanimBossBGM(&bossSide->unit);
+            if (songid != -1)
             {
                 gEkrMainBgmPlaying = 1;
                 EfxOverrideBgm(songid, 0x100);
