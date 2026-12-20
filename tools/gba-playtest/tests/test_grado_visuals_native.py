@@ -537,13 +537,21 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             self.assertEqual(linked, carriers)
             rom_bytes = rom.read_bytes()
             table_off = symbols["portrait_data"][0] - 0x08000000
-            portrait_specs = {
-                "Odo": (110, 3, 3, 3, 1),
-                "Perrin": (112, 3, 3, 3, 1),
-                "Roderich": (113, 3, 3, 3, 1),
-                "Ingrid": (108, 3, 4, 3, 2),
+            portrait_fids = {
+                "Odo": 110,
+                "Perrin": 112,
+                "Roderich": 113,
+                "Ingrid": 108,
             }
-            for name, (fid, xm, ym, xe, ye) in portrait_specs.items():
+            for name, fid in portrait_fids.items():
+                meta = json.loads(
+                    (ROOT / "graphics/portraits/grado" / name.lower() / "metadata.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                xm, ym = meta["anchors"]["mouth"]
+                xe, ye = meta["anchors"]["eyes"]
+                self.assertEqual(meta["portraitId"], fid)
                 self.assertEqual(symbols[f"portrait_Grado{name}_palette"][1], 32)
                 # #499 contract: ordinary stopped/non-smiling mouth path reads up to byte 1535.
                 self.assertEqual(symbols[f"portrait_Grado{name}_mouth"][1], 1536)
