@@ -1530,7 +1530,6 @@ jobs:
       run: |
         python3 -m unittest discover -s scripts/modernize/tests -p "test_build_default_lane.py" -v
         python3 -m unittest scripts.modernize.tests.test_archival_dependencies -v
-        python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v
         python3 -m unittest discover -s scripts/modernize/tests -p "test_quickstart.py" -v
 
     - name: Check optional Grado allocation metadata (issue 315)

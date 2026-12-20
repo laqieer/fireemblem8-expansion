@@ -641,7 +641,9 @@
         "TC-TEXT-INITIAL-CACHE-001",
         "TC-TEXT-NATIVE-TRANSFORM-001",
         "TC-TEXT-NATIVE-GRAMMAR-001",
-        "TC-TEXT-NATIVE-TERMINATOR-001"
+        "TC-TEXT-NATIVE-TERMINATOR-001",
+        "TC-CORE-CJK-CLASSREEL-001",
+        "TC-CORE-CJK-SUPPORT-001"
       ]
     },
     {
@@ -1023,9 +1025,7 @@
         "TC-LOCALIZATION-005",
         "TC-LOCALIZATION-006",
         "TC-LOCALIZATION-007",
-        "TC-CI-POPUP-EVIDENCE-001",
-        "TC-CORE-CJK-CLASSREEL-001",
-        "TC-CORE-CJK-SUPPORT-001"
+        "TC-CI-POPUP-EVIDENCE-001"
       ]
     },
     {
@@ -6881,7 +6881,7 @@
     {
       "id": "TC-CORE-CJK-CLASSREEL-001",
       "title": "Keep CJK Class Reel free of letter-sprite and VRAM flicker",
-      "feature_id": "localized-text-input-ui",
+      "feature_id": "modern-framework-build",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/562"
       ],
@@ -6910,7 +6910,7 @@
     {
       "id": "TC-CORE-CJK-SUPPORT-001",
       "title": "Order support remaining count by active runtime locale",
-      "feature_id": "localized-text-input-ui",
+      "feature_id": "modern-framework-build",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/562"
       ],
