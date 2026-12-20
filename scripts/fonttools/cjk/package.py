@@ -438,6 +438,8 @@ def remap_cross_style_indices(
 
 def _has_talk_right_shadow(indices: bytes) -> bool:
     """Return True when value-2 pixels form Talk right-edge drop shadows rather than System strokes."""
+    if 3 not in indices:
+        return False
     n2 = 0
     p2_left3 = 0
     p2_right0 = 0
