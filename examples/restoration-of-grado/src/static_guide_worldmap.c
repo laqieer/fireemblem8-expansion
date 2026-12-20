@@ -11,11 +11,12 @@
 #undef EventScrWM_Prologue_Beginning
 
 /* Restoration of Grado sequel World Map Intro OP (5 beats, 4 BreakTalk/TEXTCONT
- * pauses, Amelia lord sprite at Grado Keep, synced Magvel highlights & portraits). */
+ * pauses, Amelia lord sprite anchored on WM_NODE_BorderMulan so New Game enters
+ * CH-00 / CHAPTER_L_PROLOGUE, synced Magvel highlights & staggered portraits). */
 CONST_DATA EventScr EventScrWM_Prologue_Beginning[] = {
     EVBIT_MODIFY(0x1)
     WmEvtNoFade
-    WM_SPAWNLORD(WM_MU_0, CHARACTER_AMELIA, WM_NODE_GradoKeep)
+    WM_SPAWNLORD(WM_MU_0, CHARACTER_AMELIA, WM_NODE_BorderMulan)
     WM_CENTERCAMONLORD(WM_MU_0)
     MUSCFAST(SONG_SILENT)
     STAL(32)
@@ -36,8 +37,9 @@ CONST_DATA EventScr EventScrWM_Prologue_Beginning[] = {
     WM_MOVECAM2(0, 0, 0, 24, 48, 0)
     STAL(48)
     WM_SHOWPORTRAIT(0, 0x0002, 0x02BC, 0)
+    STAL(32)
     WM_SHOWPORTRAIT(1, 0x0014, 0x0534, 0)
-    STAL(26)
+    STAL(32)
     WM_HIGHLIGHT(WM_NATION_Renais)
     TEXTCONT
 
@@ -47,8 +49,9 @@ CONST_DATA EventScr EventScrWM_Prologue_Beginning[] = {
     WM_HIGHLIGHTCLEAR1(WM_NATION_Renais)
     WM_HIGHLIGHTCLEAR2(WM_NATION_Renais)
     WM_CLEARPORTRAIT(0, 0x0100, 0)
+    STAL(32)
     WM_CLEARPORTRAIT(1, 0x0200, 0)
-    STAL(28)
+    STAL(32)
     WM_MOVECAM2(0, 24, 0, 48, 48, 0)
     STAL(48)
     WM_HIGHLIGHT(WM_NATION_Grado)
@@ -60,19 +63,22 @@ CONST_DATA EventScr EventScrWM_Prologue_Beginning[] = {
     TEXTEND
     STAL(20)
     WM_SHOWPORTRAIT(0, 0x0040, 0x02BC, 0)
+    STAL(32)
     WM_SHOWPORTRAIT(1, 0x0046, 0x0534, 0)
-    STAL(26)
+    STAL(32)
     TEXTCONT
 
     /* Beat 4 -> Beat 5: Replace with Duessel & Amelia for Grado's restoration */
     TEXTEND
     STAL(20)
     WM_CLEARPORTRAIT(0, 0x0100, 0)
+    STAL(32)
     WM_CLEARPORTRAIT(1, 0x0200, 0)
-    STAL(28)
+    STAL(32)
     WM_SHOWPORTRAIT(0, 0x0025, 0x02BC, 0)
+    STAL(32)
     WM_SHOWPORTRAIT(1, 0x0019, 0x0534, 0)
-    STAL(26)
+    STAL(32)
     TEXTCONT
 
     /* Final beat completes on [X]; clean up and transition into CH-00 */
@@ -81,8 +87,9 @@ CONST_DATA EventScr EventScrWM_Prologue_Beginning[] = {
     WM_HIGHLIGHTCLEAR1(WM_NATION_Grado)
     WM_HIGHLIGHTCLEAR2(WM_NATION_Grado)
     WM_CLEARPORTRAIT(0, 0x0100, 0)
+    STAL(32)
     WM_CLEARPORTRAIT(1, 0x0200, 0)
-    STAL(24)
+    STAL(32)
     WM_REMOVETEXT
     STAL(2)
     FADI(16)

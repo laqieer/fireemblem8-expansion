@@ -185,7 +185,9 @@ byte identity is not claimed.
 ### Actions
 
 1. Run
-   `python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`.
+   `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+   (after building the `primary` ROM; omit `GRADO_REQUIRE_LIVE_ROM=1` for
+   host-only source/ARM checks without a built ROM).
 2. Run
    `python3 examples/restoration-of-grado/text/adapter.py validate && python3 examples/restoration-of-grado/text/adapter.py check-release`.
 3. Optionally run `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
@@ -212,11 +214,15 @@ with Amelia, Duessel, and Natasha and closes with Amelia and Duessel. The
 authored trilingual sequel narration (`SCN-WM-PROLOGUE-OP` /
 `GRADO_MSG_SCN_WM_PROLOGUE_OP`) has zero missing Grado talk-font glyphs, lines
 `<= 212px`, exact `4` `[BreakTalk]` tokens paired with `4` `TEXTCONT` / `5`
-`TEXTEND` opcodes and `WM_SPAWNLORD(WM_MU_0, CHARACTER_AMELIA, WM_NODE_GradoKeep)`.
+`TEXTEND` opcodes, `STAL(32)` staggering between every paired
+`WM_SHOWPORTRAIT` / `WM_CLEARPORTRAIT`, and
+`WM_SPAWNLORD(WM_MU_0, CHARACTER_AMELIA, WM_NODE_BorderMulan)`.
 In headless libmGBA across EN, JA, and ZH-Hans, the built `primary` ROM
 renders three distinct locale title-banner ribbons, launches `gProcScr_opinfo`
 with `CLASS_RECRUIT`, and completes an unskipped A-button-only playthrough of
-`EventScrWM_Prologue_Beginning` cleanly into CH-00 (`gProc_BMapMain`).
+`EventScrWM_Prologue_Beginning` cleanly into CH-00 (`gProc_BMapMain` with
+`gPlaySt.chapterIndex == 0`). Setting `GRADO_REQUIRE_LIVE_ROM=1` fails closed
+when the built ROM/ELF or libmGBA is absent.
 
 ### Negative control
 

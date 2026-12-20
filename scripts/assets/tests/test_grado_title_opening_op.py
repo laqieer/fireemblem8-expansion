@@ -37,7 +37,8 @@ CLASS_RECRUIT = 0x47
 CLASS_CLERIC = 0x4A
 CLASS_SOLDIER = 0x4E
 CHARACTER_AMELIA = 0x12
-WM_NODE_GRADO_KEEP = 18
+WM_NODE_BORDER_MULAN = 0
+CHAPTER_L_PROLOGUE = 0
 
 LIBMGBA_PROBE_SOURCE = r"""
 #include <mgba/core/core.h>
@@ -97,21 +98,22 @@ static uint32_t fnv1a_region(int x0, int y0, int x1, int y1) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 14)
+    if (argc < 15)
         return 2;
     const char *rom = argv[1];
     int loc = atoi(argv[2]);
     uint32_t pa = (uint32_t)strtoul(argv[3], NULL, 0);
-    uint32_t gGMData = (uint32_t)strtoul(argv[4], NULL, 0);
-    uint32_t langScr = (uint32_t)strtoul(argv[5], NULL, 0);
-    uint32_t opAnimScr = (uint32_t)strtoul(argv[6], NULL, 0);
-    uint32_t titleScr = (uint32_t)strtoul(argv[7], NULL, 0);
-    uint32_t saveScr = (uint32_t)strtoul(argv[8], NULL, 0);
-    uint32_t subScr = (uint32_t)strtoul(argv[9], NULL, 0);
-    uint32_t wmScr = (uint32_t)strtoul(argv[10], NULL, 0);
-    uint32_t bmapScr = (uint32_t)strtoul(argv[11], NULL, 0);
-    uint32_t opinfoScr = (uint32_t)strtoul(argv[12], NULL, 0);
-    int test_class_reel = atoi(argv[13]);
+    uint32_t gPlaySt = (uint32_t)strtoul(argv[4], NULL, 0);
+    uint32_t gGMData = (uint32_t)strtoul(argv[5], NULL, 0);
+    uint32_t langScr = (uint32_t)strtoul(argv[6], NULL, 0);
+    uint32_t opAnimScr = (uint32_t)strtoul(argv[7], NULL, 0);
+    uint32_t titleScr = (uint32_t)strtoul(argv[8], NULL, 0);
+    uint32_t saveScr = (uint32_t)strtoul(argv[9], NULL, 0);
+    uint32_t subScr = (uint32_t)strtoul(argv[10], NULL, 0);
+    uint32_t wmScr = (uint32_t)strtoul(argv[11], NULL, 0);
+    uint32_t bmapScr = (uint32_t)strtoul(argv[12], NULL, 0);
+    uint32_t opinfoScr = (uint32_t)strtoul(argv[13], NULL, 0);
+    int test_class_reel = atoi(argv[14]);
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom);
@@ -171,10 +173,11 @@ int main(int argc, char **argv) {
     }
 
     bool in_wm = false, exited_wm = false, reached_bmap = false;
-    int wm_frames = 0, lord_id = -1, lord_loc = -1;
-    for (int iter = 0; iter < 1500; iter++) {
+    int wm_frames = 0, lord_id = -1, lord_loc = -1, chapter_index = -1;
+    for (int iter = 0; iter < 2000; iter++) {
         if (find_proc(core, pa, bmapScr)) {
             reached_bmap = true;
+            chapter_index = (int8_t)rd8(core, gPlaySt + 0x0Eu);
             break;
         }
         if (find_proc(core, pa, wmScr)) {
@@ -210,12 +213,12 @@ int main(int argc, char **argv) {
 
     printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,\"class_reel_class\":%d,"
            "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
-           "\"reached_bmap\":%s}\n",
+           "\"reached_bmap\":%s,\"chapter_index\":%d}\n",
            loc, reached_title ? "true" : "false", ribbon_hash, cr_class,
            in_wm ? "true" : "false", exited_wm ? "true" : "false",
-           wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false");
+           wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false", chapter_index);
     core->deinit(core);
-    return (reached_title && in_wm && exited_wm && reached_bmap) ? 0 : 1;
+    return (reached_title && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
 }
 """
 
@@ -550,18 +553,27 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     off = 0
                     spawn_lords: list[tuple[int, int]] = []
                     wm_texts: list[int] = []
+                    portrait_events: list[tuple[int, int]] = []
                     textcont = 0
                     textend = 0
+                    stall_since_portrait = 999
+                    min_portrait_gap = 999
                     while off + 4 <= len(blob):
                         hdr = struct.unpack_from("<H", blob, off)[0]
                         opcode = hdr >> 8
-                        subcmd = hdr & 0xF
                         cmd_len = ((hdr >> 4) & 0xF) * 2
                         assert cmd_len >= 4 and off + cmd_len <= len(blob)
-                        if opcode == 0xC3:  # EV_CMD_WM_SPAWNLORD: (hdr, 0), (wm_uid, pid), (node, 0)
+                        if opcode == 0x0E:  # EV_CMD_STALL (STAL)
+                            stall_since_portrait += struct.unpack_from("<H", blob, off + 2)[0]
+                        elif opcode == 0xC3:  # EV_CMD_WM_SPAWNLORD: (hdr, 0), (wm_uid, pid), (node, 0)
                             char_id = struct.unpack_from("<H", blob, off + 6)[0]
                             node_id = struct.unpack_from("<H", blob, off + 8)[0]
                             spawn_lords.append((char_id, node_id))
+                        elif opcode in (0xC4, 0xC5):  # EV_CMD_WM_SHOWPORTRAIT / EV_CMD_WM_CLEARPORTRAIT
+                            if portrait_events:
+                                min_portrait_gap = min(min_portrait_gap, stall_since_portrait)
+                            portrait_events.append((opcode, stall_since_portrait))
+                            stall_since_portrait = 0
                         elif opcode == 0xC6:  # EV_CMD_WM_TEXT
                             msg_id = struct.unpack_from("<H", blob, off + 2)[0] | struct.unpack_from("<H", blob, off + 4)[0]
                             wm_texts.append(msg_id)
@@ -575,24 +587,37 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         "wm_texts": wm_texts,
                         "textcont": textcont,
                         "textend": textend,
+                        "portrait_count": len(portrait_events),
+                        "min_portrait_gap": min_portrait_gap,
                     }
 
                 grado_ops = _parse_wm_script(grado_scr)
                 stock_ops = _parse_wm_script(stock_scr)
-                self.assertEqual(grado_ops["spawn_lords"], [(CHARACTER_AMELIA, WM_NODE_GRADO_KEEP)])
+                self.assertEqual(grado_ops["spawn_lords"], [(CHARACTER_AMELIA, WM_NODE_BORDER_MULAN)])
                 self.assertEqual(grado_ops["wm_texts"], [0x1141])
                 self.assertEqual(grado_ops["textcont"], 4)
                 self.assertEqual(grado_ops["textend"], 5)
+                self.assertEqual(grado_ops["portrait_count"], 12)
+                # Every paired WM_SHOWPORTRAIT / WM_CLEARPORTRAIT must be staggered by >= 32 frames
+                # so slot 1 never overwrites slot 0's shared transition tiles/palette.
+                self.assertGreaterEqual(grado_ops["min_portrait_gap"], 32)
                 # Negative control: stock/reference profile preserves vanilla Eirika & 0x08DB.
                 self.assertEqual(stock_ops["spawn_lords"], [(0x01, 0x00)])
                 self.assertEqual(stock_ops["wm_texts"], [0x08DB])
 
-    def test_built_primary_rom_embedded_banners_and_live_libmgba_boot(self) -> None:
-        if not PRIMARY_ROM.is_file() or not PRIMARY_ELF.is_file():
-            self.skipTest(f"primary ROM/ELF not built at {PRIMARY_ROM}")
+    def _run_built_primary_rom_check(self, rom_path: Path, elf_path: Path) -> None:
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
+        if not rom_path.is_file() or not elf_path.is_file():
+            msg = (
+                f"primary ROM/ELF not built at {rom_path} "
+                "(build with: make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary)"
+            )
+            if require_live:
+                self.fail(msg)
+            self.skipTest(msg)
 
-        rom_bytes = PRIMARY_ROM.read_bytes()
-        syms = _read_elf_symbols(PRIMARY_ELF)
+        rom_bytes = rom_path.read_bytes()
+        syms = _read_elf_symbols(elf_path)
 
         # 1. Verify exact embedded Grado EN/JA/ZH title banner payloads in the built 32 MiB ROM.
         with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-rom-check-") as td:
@@ -611,6 +636,8 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertNotEqual(rom_bytes[rom_off : rom_off + len(s_lz)], s_lz, f"stock leaked at {sym_name}")
 
         if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
+            if require_live:
+                self.fail("GRADO_REQUIRE_LIVE_ROM=1 conflicts with GBA_PLAYTEST_HOST_ONLY=1")
             self.skipTest("GBA_PLAYTEST_HOST_ONLY=1")
 
         # 2. Live libmGBA ARM7TDMI check across EN, JA, ZH-Hans.
@@ -624,14 +651,17 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             if cc.returncode != 0:
-                self.skipTest(f"libmGBA host compiler unavailable: {cc.stderr.strip()}")
+                msg = f"libmGBA host compiler unavailable: {cc.stderr.strip()}"
+                if require_live:
+                    self.fail(msg)
+                self.skipTest(msg)
 
             ribbon_hashes: list[int] = []
             for loc_idx, test_cr in ((0, 1), (1, 0), (2, 0)):
                 res = subprocess.run(
                     [
-                        str(exe), str(PRIMARY_ROM), str(loc_idx),
-                        hex(syms["sProcArray"]), hex(syms["gGMData"]),
+                        str(exe), str(rom_path), str(loc_idx),
+                        hex(syms["sProcArray"]), hex(syms["gPlaySt"]), hex(syms["gGMData"]),
                         hex(syms["ProcScr_ExpansionLanguageSelector"]),
                         hex(syms["ProcScr_OpAnim"]), hex(syms["gProcScr_TitleScreen"]),
                         hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
@@ -645,8 +675,9 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertTrue(obs["in_wm"], obs)
                 self.assertTrue(obs["exited_wm"], obs)
                 self.assertTrue(obs["reached_bmap"], obs)
+                self.assertEqual(obs["chapter_index"], CHAPTER_L_PROLOGUE, obs)
                 self.assertEqual(obs["lord_id"], CHARACTER_AMELIA, obs)
-                self.assertEqual(obs["lord_loc"], WM_NODE_GRADO_KEEP, obs)
+                self.assertEqual(obs["lord_loc"], WM_NODE_BORDER_MULAN, obs)
                 self.assertGreater(obs["wm_frames"], 600, obs)
                 ribbon_hashes.append(obs["ribbon_hash"])
                 if test_cr:
@@ -654,6 +685,24 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
 
             # EN, JA, and ZH-Hans must render three distinct title-banner ribbon framebuffers.
             self.assertEqual(len(set(ribbon_hashes)), 3, f"expected 3 distinct locale title banners: {ribbon_hashes}")
+
+    def test_built_primary_rom_embedded_banners_and_live_libmgba_boot(self) -> None:
+        self._run_built_primary_rom_check(PRIMARY_ROM, PRIMARY_ELF)
+
+    def test_require_live_rom_env_fails_closed_when_rom_missing(self) -> None:
+        prev = os.environ.get("GRADO_REQUIRE_LIVE_ROM")
+        os.environ["GRADO_REQUIRE_LIVE_ROM"] = "1"
+        try:
+            with self.assertRaises(AssertionError):
+                self._run_built_primary_rom_check(
+                    ROOT / "build/_nonexistent_grado_primary.gba",
+                    ROOT / "build/_nonexistent_grado_primary.elf",
+                )
+        finally:
+            if prev is None:
+                os.environ.pop("GRADO_REQUIRE_LIVE_ROM", None)
+            else:
+                os.environ["GRADO_REQUIRE_LIVE_ROM"] = prev
 
 
 if __name__ == "__main__":
