@@ -315,7 +315,11 @@ def _load_tileconfig_terrains(
 def _load_chapter_tileconfig_numbers(repo_root: Path) -> dict[str, int]:
     """Parse real tileConfigId per chapter from providers/chapterdata.c and resolve
     each asset table slot to its TileConfigurationN number via src/data/data_8B363C.c."""
-    asset_src = (repo_root / "src/data/data_8B363C.c").read_text(encoding="utf-8")
+    def _pick(rel: str) -> Path:
+        cand = repo_root / rel
+        return cand if cand.exists() else REPO_ROOT / rel
+
+    asset_src = _pick("src/data/data_8B363C.c").read_text(encoding="utf-8")
     tbl_m = re.search(
         r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};",
         asset_src,
@@ -332,7 +336,7 @@ def _load_chapter_tileconfig_numbers(repo_root: Path) -> dict[str, int]:
         if m_tc:
             slot_to_tc_num[idx] = int(m_tc.group(1))
 
-    chdata_src = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
+    chdata_src = _pick("examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
     chdata_clean = re.sub(r"/\*.*?\*/", " ", chdata_src, flags=re.S)
     chdata_clean = re.sub(r"//[^\n]*", " ", chdata_clean)
     ch_to_tc: dict[str, int] = {}

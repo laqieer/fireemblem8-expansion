@@ -495,11 +495,55 @@ void StartArmoryScreen(struct Unit * unit, const u16 * list, ProcPtr parent)
     (void)parent;
 }
 
+static int sTestCallEventCount = 0;
+static const u16 * sTestLastCalledEvent = NULL;
+static int sTestAutoRunCalledEvents = 0;
+static int sTestTileChangeCount = 0;
+static u16 sTestLastTileChangeId = 0xFFFF;
+static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMsgs);
+
 void CallEvent(const u16 * events, u8 execType)
 {
-    (void)events;
     (void)execType;
+    sTestCallEventCount++;
+    sTestLastCalledEvent = events;
+    if (sTestAutoRunCalledEvents && events != NULL)
+    {
+        u16 msgs[16];
+        ExecuteTestEventScript((const EventScr *)events, msgs, 16);
+    }
 }
+
+int GetMapChangeIdAt(int x, int y)
+{
+    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+    if (mc == NULL)
+        return -1;
+    while (mc->id >= 0)
+    {
+        if (x >= mc->xOrigin && x < mc->xOrigin + mc->xSize
+            && y >= mc->yOrigin && y < mc->yOrigin + mc->ySize)
+            return mc->id;
+        mc++;
+    }
+    return -1;
+}
+
+void CallTileChangeEvent(u16 tileChangeIndex)
+{
+    sTestTileChangeCount++;
+    sTestLastTileChangeId = tileChangeIndex;
+}
+
+struct ActiveEventRegistry gActiveEventRegistry;
+void RefreshAllies(void) {}
+int GetConvoyItemSlot(int item) { (void)item; return -1; }
+int GetItemIndex(int item) { return item & 0xFF; }
+int NextRN_100(void) { return 50; }
+void CallChestOpeningEvent(u16 tileChangeIndex, u16 idr) { (void)tileChangeIndex; (void)idr; }
+void StartArmoryScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
+void StartVendorScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
+void StartSecretShopScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
 
 void SetEventId_08083D80(int eid)
 {
@@ -2843,16 +2887,15 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 1);
     }
 
-    /* 2. CH-02 (14,5) chest EventScr + idempotency + convoy overflow + Chest Key + MapChange. */
+    /* 2. CH-02 (14,5) chest dispatched twice through real StartAvailableChestTileEvent(14, 5)
+     *    -> native_flags.c -> grado_chest_dispatch.c -> CallTileChangeEvent(0) + CallEvent(EventScr_GradoCh02_OpenChest):
+     *    verifies idempotency (exactly 1 ITEM_BOOSTER_HP + 1 map change), convoy overflow on full 5-slot
+     *    inventory, Thief/Armory ITEM_CHESTKEY availability, and sGradoCh02MapChanges at (14,5). */
     {
         const struct MapChange * mc = GetChapterMapChangesPointer(CHAPTER_L_2);
         const u16 * armory = GradoCh02_GetArmoryItems();
-        const EventListScr * loc = gGradoCh02Events.locationBasedEvents;
-        const EventScr * chestScr = NULL;
-        u16 chestFlag = 0;
         struct Unit * amelia;
         struct Unit * thief;
-        u16 msgs[8];
         int armoryHasKey = 0;
         int i, k;
 
@@ -2864,27 +2907,15 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
                 armoryHasKey = 1;
         EXPECT(armoryHasKey == 1);
 
-        EXPECT(loc != NULL);
-        while ((loc[0] & 0xFFFFu) != EVT_LIST_CMD_END)
-        {
-            u16 lcmd = (u16)(loc[0] & 0xFFFFu);
-            s8 lx = (s8)(loc[2] & 0xFFu);
-            s8 ly = (s8)((loc[2] >> 8) & 0xFFu);
-            u8 tcmd = (u8)((loc[2] >> 16) & 0xFFu);
-            if (lcmd == EVT_LIST_CMD_LOCA && lx == 14 && ly == 5 && tcmd == TILE_COMMAND_CHEST)
-            {
-                chestFlag = (u16)((loc[0] >> 16) & 0xFFFFu);
-                chestScr = (const EventScr *)(uintptr_t)loc[1];
-                break;
-            }
-            loc += 3;
-        }
-        EXPECT(chestScr != NULL && chestFlag != 0);
-
+        /* 2a. Open inventory: dispatch StartAvailableChestTileEvent(14, 5) twice. */
         ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
         sTestGiveItemCount = 0;
         sTestGiveItemOverflowCount = 0;
+        sTestCallEventCount = 0;
+        sTestLastCalledEvent = NULL;
+        sTestTileChangeCount = 0;
+        sTestLastTileChangeId = 0xFFFF;
         GradoCh02_InitOpeningState();
         thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
         EXPECT(thief != NULL && TestUnitHasItemId(thief, ITEM_CHESTKEY));
@@ -2893,26 +2924,58 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(amelia != NULL);
         for (k = 0; k < UNIT_ITEM_COUNT; k++)
             amelia->items[k] = 0;
+        amelia->xPos = 14;
+        amelia->yPos = 5;
         gActiveUnit = amelia;
 
-        /* First visit triggers flag and grants exactly 1 ITEM_BOOSTER_HP. */
-        EXPECT(!CheckFlag(chestFlag));
-        SetFlag(chestFlag);
-        ExecuteTestEventScript(chestScr, msgs, 8);
+        EXPECT(!CheckFlag(EVFLAG_TMP(21)));
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(CheckFlag(EVFLAG_TMP(21)));
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
         EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 1);
         EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 0);
-        /* Subsequent check observes flag already set -> no second grant. */
-        EXPECT(CheckFlag(chestFlag));
 
-        /* Convoy overflow when active unit inventory is full. */
-        ClearFlag(chestFlag);
+        /* Second StartAvailableChestTileEvent(14, 5) MUST NOT grant a second item or re-fire map change. */
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestTileChangeCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 1);
+        EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 0);
+
+        /* 2b. Full 5-slot inventory: StartAvailableChestTileEvent(14, 5) twice delivers 1 Angelic Robe to convoy. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
         sTestGiveItemOverflowCount = 0;
+        sTestCallEventCount = 0;
+        sTestLastCalledEvent = NULL;
+        sTestTileChangeCount = 0;
+        sTestLastTileChangeId = 0xFFFF;
+        GradoCh02_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
         for (k = 0; k < UNIT_ITEM_COUNT; k++)
             amelia->items[k] = ITEM_LANCE_IRON;
-        SetFlag(chestFlag);
-        ExecuteTestEventScript(chestScr, msgs, 8);
+        amelia->xPos = 14;
+        amelia->yPos = 5;
+        gActiveUnit = amelia;
+
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(CheckFlag(EVFLAG_TMP(21)));
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
         EXPECT(sTestGiveItemOverflowCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
         EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 0);
         EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 1);
     }
