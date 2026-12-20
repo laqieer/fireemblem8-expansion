@@ -137,19 +137,15 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertTrue(res["no_grind_strip_weapons_neg_control_failed"])
         self.assertEqual(res["no_grind_strip_weapons_fail_reason"], "weapon_supply_exhausted")
         self.assertEqual(res["no_grind_chests_opened"], 15)
-        self.assertEqual(
-            res["no_grind_lockpick_uses_consumed"] + res["no_grind_chest_key_uses_consumed"],
-            15,
-        )
-        self.assertGreaterEqual(res["no_grind_lockpick_uses_consumed"], 12)
-        self.assertGreaterEqual(res["no_grind_chest_key_uses_consumed"], 1)
+        self.assertEqual(res["no_grind_lockpick_uses_consumed"], 13)
+        self.assertEqual(res["no_grind_chest_key_uses_consumed"], 2)
         self.assertEqual(res["no_grind_chest_key_gold_spent"], 300)
         self.assertTrue(res["no_grind_ch04_separate_route_verified"])
         self.assertTrue(res["chest_missing_registration_neg_controls_verified"])
         self.assertTrue(res["no_grind_no_key_opener_neg_controls_verified"])
         self.assertTrue(res["no_grind_strip_keys_neg_control_failed"])
         self.assertEqual(res["no_grind_strip_keys_chests_opened"], 0)
-        self.assertGreaterEqual(res["no_grind_strip_keys_gold_lost"], 10000)
+        self.assertEqual(res["no_grind_strip_keys_gold_lost"], 11000)
         self.assertEqual(res["neutral_ch18_gold"], 42300)
         self.assertEqual(res["neutral_final_gold"], 43800)
         self.assertEqual(res["mandatory_only_final_gold"], 41300)

@@ -1124,20 +1124,55 @@ void DrawSupportSubScreenRemainingText(struct SubScreenProc* proc) {
         &th,
         48,
         proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
-        GetStringFromIndex(0x5AB) // TODO: msgid "Remaining[.]"
+        GetStringFromIndex(0x5AB) /* TODO: msgid "Remaining[.]" */
     );
 
-    Text_InsertDrawString(
-        &th,
-        96,
-        proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
-        GetStringFromIndex(0x5AC) // TODO: msgid "x[.]"
-    );
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    if (ExpansionLocale_GetCurrent() == EXPANSION_LOCALE_JA
+        || ExpansionLocale_GetCurrent() == EXPANSION_LOCALE_ZH_HANS) {
+        int digits = CountDigits(proc->remainingSupports);
 
-    Text_SetCursor(&th, CountDigits(proc->remainingSupports) * 8 + 96);
+        Text_SetCursor(&th, (digits - 1) * 8 + 96);
+        Text_SetColor(&th, (proc->remainingSupports == 0) ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_BLUE);
+        Text_DrawNumberOrBlank(&th, proc->remainingSupports);
 
-    Text_SetColor(&th, (proc->remainingSupports == 0) ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_BLUE);
-    Text_DrawNumberOrBlank(&th, proc->remainingSupports);
+        if (digits <= 1) {
+            Text_InsertDrawString(
+                &th,
+                104,
+                proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
+                GetStringFromIndex(0x5AC) /* TODO: msgid "x[.]" */
+            );
+        } else if (digits == 2) {
+            Text_InsertDrawString(
+                &th,
+                112,
+                proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
+                GetStringFromIndex(0x5AC) /* TODO: msgid "x[.]" */
+            );
+        } else {
+            Text_InsertDrawString(
+                &th,
+                120,
+                proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
+                GetStringFromIndex(0x5AC) /* TODO: msgid "x[.]" */
+            );
+        }
+    } else
+#endif
+    {
+        Text_InsertDrawString(
+            &th,
+            96,
+            proc->remainingSupports == 0 ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_WHITE,
+            GetStringFromIndex(0x5AC) /* TODO: msgid "x[.]" */
+        );
+
+        Text_SetCursor(&th, CountDigits(proc->remainingSupports) * 8 + 96);
+
+        Text_SetColor(&th, (proc->remainingSupports == 0) ? TEXT_COLOR_SYSTEM_GRAY : TEXT_COLOR_SYSTEM_BLUE);
+        Text_DrawNumberOrBlank(&th, proc->remainingSupports);
+    }
 
     SetTextFont(0);
 

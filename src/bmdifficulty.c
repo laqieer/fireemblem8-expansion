@@ -5,6 +5,7 @@
 #include "constants/characters.h"
 
 #include "bmunit.h"
+#include "chapterdata.h"
 #include "fontgrp.h"
 #include "m4a.h"
 #include "soundwrapper.h"
@@ -75,7 +76,7 @@ s8 CanUnitSeize(struct Unit* unit) {
             break;
     }
 
-    if (gPlaySt.chapterIndex == 5) {
+    if (IsVanillaCh5xIsolatedChapter(gPlaySt.chapterIndex)) {
         leaderId = CHARACTER_EPHRAIM;
     }
 

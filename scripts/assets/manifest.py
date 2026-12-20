@@ -1449,8 +1449,29 @@ class FormattedPortraitPackageKind:
         "mouthClosed": (64, 72, 32, 16),
         "mouthOpen": (96, 72, 32, 16),
     }
+    _frame_layouts = {
+        1: _frame_layout,
+        2: {
+            "main": (0, 0, 96, 80),
+            "minimug": (96, 16, 32, 32),
+            "eyeOpen": (96, 48, 32, 16),
+            "eyeClosed": (96, 64, 32, 16),
+            "mouthClosed": (0, 80, 32, 16),
+            "mouthOpen": (32, 80, 32, 16),
+        },
+    }
+    _main_bytes_by_version = {
+        1: 2880,
+        2: 3840,
+    }
     _c_symbol_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     _discovery_ownership_source_fields = ("registrySource",)
+
+    @classmethod
+    def frame_layout_for_version(cls, version):
+        if _is_int(version) and version in cls._frame_layouts:
+            return cls._frame_layouts[version]
+        return cls._frame_layout
 
     def _validate_metadata(self, record, diagnostics):
         metadata_path = record.sources[1]
@@ -1514,8 +1535,10 @@ class FormattedPortraitPackageKind:
                 record.source_locs[1],
                 "{}.sources[1].anchors".format(record.id),
             ))
+        adapter_version = record.options.get("adapterVersion", 1)
+        expected_layout = self.frame_layout_for_version(adapter_version)
         frames = metadata["frames"]
-        if not isinstance(frames, dict) or set(frames) != set(self._frame_layout):
+        if not isinstance(frames, dict) or set(frames) != set(expected_layout):
             diagnostics.add(GeneratedDataError(
                 "portrait metadata frames must name the six canonical components",
                 record.source_locs[1],
@@ -1526,7 +1549,7 @@ class FormattedPortraitPackageKind:
             or len(frames[name]) != 4
             or any(not _is_int(value) for value in frames[name])
             or frames[name] != list(expected)
-            for name, expected in self._frame_layout.items()
+            for name, expected in expected_layout.items()
         ):
             diagnostics.add(GeneratedDataError(
                 "portrait metadata frame geometry must equal the canonical 128x112 layout",
@@ -1595,6 +1618,17 @@ class FormattedPortraitPackageKind:
                         record.option_locs[key], "{}.options.{}".format(record.id, key),
                     ))
                 continue
+            if key == "adapterVersion":
+                if (
+                    not _is_int(record.options[key])
+                    or record.options[key] not in self._frame_layouts
+                ):
+                    diagnostics.add(GeneratedDataError(
+                        "formatted-portrait-package options.adapterVersion must be 1 or 2",
+                        record.option_locs[key], "{}.options.{}".format(record.id, key),
+                    ))
+                    return None
+                continue
             if not _has_exact_value(record.options[key], expected):
                 diagnostics.add(GeneratedDataError(
                     "formatted-portrait-package options.{} must be {!r}".format(key, expected),
@@ -1627,8 +1661,11 @@ class FormattedPortraitPackageKind:
             )
         except GeneratedDataError as exc:
             diagnostics.add(exc)
+        adapter_version = record.options.get("adapterVersion", 1)
+        expected_main_bytes = self._main_bytes_by_version.get(adapter_version, 2880)
         expected_resources = {
-            "sheetWidth": 128, "sheetHeight": 112, "paletteColors": 16, "mainBytes": 2880,
+            "sheetWidth": 128, "sheetHeight": 112, "paletteColors": 16,
+            "mainBytes": expected_main_bytes,
             "minimugBytes": 512, "eyeFrameBytes": 256, "mouthFrameBytes": 256,
         }
         for key, expected in expected_resources.items():
@@ -2664,34 +2701,56 @@ def _pack_tile_4bpp(rows, tile_x, tile_y):
 
 
 def _pack_portrait_tileset_2d(rows, frames):
-    """Pack an 80x72 portrait + 32x16 blink frames into FE8's 32x4 (128-tile) 2D VRAM layout.
+    """Pack an 80x72 (v1) or full 96x80 (v2) portrait + blink/mouth frames into FE8's 32x4 VRAM layout.
 
-    Matches src/face.c (gSprite_Face80x72, FaceBlink_PutEyeSprite, FaceMouth_Loop)
+    Matches src/face.c (gSprite_Face96x96, gSprite_Face80x72, FaceBlink_PutEyeSprite, FaceMouth_Loop)
     and graphics/misc/gBattleForecast_0.tsa.bin:
-      - Center 64x32 top (cols 1..8, rows 0..3)   -> 2D cols 0..7,   rows 0..3 (0x00..0x67)
-      - Center 64x32 mid (cols 1..8, rows 4..7)   -> 2D cols 8..15,  rows 0..3 (0x08..0x6F)
-      - Bottom row center-left  (cols 1..4, row 8) -> 0x10..0x13
-      - Bottom row center-right (cols 5..8, row 8) -> 0x50..0x53
-      - Left shoulder strip  (col 0, rows 6..8)    -> 0x15, 0x35, 0x55
-      - Right shoulder strip (col 9, rows 6..8)    -> 0x16, 0x36, 0x56
-      - eyeOpen   (4x2 tiles)                      -> 0x18..0x1B, 0x38..0x3B
-      - eyeClosed (4x2 tiles)                      -> 0x58..0x5B, 0x78..0x7B
-      - mouthClosed (4x2 tiles)                    -> 0x1C..0x1F, 0x3C..0x3F
-        (rendered directly by BG PutFace80x72_* and safely overwritten in OBJ
-         VRAM at runtime by FaceMouth_Loop).
+      - Center 64x32 top (rows 0..3)          -> 2D cols 0..7,   rows 0..3 (0x00..0x67)
+      - Center 64x32 mid (rows 4..7)          -> 2D cols 8..15,  rows 0..3 (0x08..0x6F)
+      - Bottom center-left  (rows 8..9 in v2) -> 0x10..0x13 (row 8), 0x30..0x33 (row 9)
+      - Bottom center-right (rows 8..9 in v2) -> 0x50..0x53 (row 8), 0x70..0x73 (row 9)
+      - Left shoulder  (cols 0..1, rows 6..9) -> 0x14..0x15, 0x34..0x35, 0x54..0x55, 0x74..0x75
+      - Right shoulder (cols 10..11, rows 6..9)-> 0x16..0x17, 0x36..0x37, 0x56..0x57, 0x76..0x77
+      - eyeOpen   (4x2 tiles)                 -> 0x18..0x1B, 0x38..0x3B
+      - eyeClosed (4x2 tiles)                 -> 0x58..0x5B, 0x78..0x7B
+      - mouthClosed (4x2 tiles)               -> 0x1C..0x1F, 0x3C..0x3F
     """
     tiles = [b"\x00" * 32] * 128
-    mx, my, _, _ = frames["main"]
+    mx, my, mw, mh = frames["main"]
+    is_full_96x80 = (mw == 96 and mh == 80)
+    center_col_offset = 2 if is_full_96x80 else 1
     for ty in range(4):
         for tx in range(8):
-            tiles[ty * 32 + tx] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + ty * 8)
-            tiles[ty * 32 + (tx + 8)] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + (ty + 4) * 8)
+            tiles[ty * 32 + tx] = _pack_tile_4bpp(
+                rows, mx + (tx + center_col_offset) * 8, my + ty * 8
+            )
+            tiles[ty * 32 + (tx + 8)] = _pack_tile_4bpp(
+                rows, mx + (tx + center_col_offset) * 8, my + (ty + 4) * 8
+            )
     for tx in range(4):
-        tiles[0x10 + tx] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + 8 * 8)
-        tiles[0x50 + tx] = _pack_tile_4bpp(rows, mx + (tx + 5) * 8, my + 8 * 8)
-    for idx, src_row in enumerate((6, 7, 8)):
-        tiles[idx * 32 + 0x15] = _pack_tile_4bpp(rows, mx, my + src_row * 8)
-        tiles[idx * 32 + 0x16] = _pack_tile_4bpp(rows, mx + 9 * 8, my + src_row * 8)
+        tiles[0x10 + tx] = _pack_tile_4bpp(
+            rows, mx + (tx + center_col_offset) * 8, my + 8 * 8
+        )
+        tiles[0x50 + tx] = _pack_tile_4bpp(
+            rows, mx + (tx + center_col_offset + 4) * 8, my + 8 * 8
+        )
+        if is_full_96x80:
+            tiles[0x30 + tx] = _pack_tile_4bpp(
+                rows, mx + (tx + center_col_offset) * 8, my + 9 * 8
+            )
+            tiles[0x70 + tx] = _pack_tile_4bpp(
+                rows, mx + (tx + center_col_offset + 4) * 8, my + 9 * 8
+            )
+    if is_full_96x80:
+        for idx, src_row in enumerate((6, 7, 8, 9)):
+            tiles[idx * 32 + 0x14] = _pack_tile_4bpp(rows, mx + 0 * 8, my + src_row * 8)
+            tiles[idx * 32 + 0x15] = _pack_tile_4bpp(rows, mx + 1 * 8, my + src_row * 8)
+            tiles[idx * 32 + 0x16] = _pack_tile_4bpp(rows, mx + 10 * 8, my + src_row * 8)
+            tiles[idx * 32 + 0x17] = _pack_tile_4bpp(rows, mx + 11 * 8, my + src_row * 8)
+    else:
+        for idx, src_row in enumerate((6, 7, 8)):
+            tiles[idx * 32 + 0x15] = _pack_tile_4bpp(rows, mx, my + src_row * 8)
+            tiles[idx * 32 + 0x16] = _pack_tile_4bpp(rows, mx + 9 * 8, my + src_row * 8)
     eox, eoy, _, _ = frames["eyeOpen"]
     ecx, ecy, _, _ = frames["eyeClosed"]
     mcx, mcy, _, _ = frames["mouthClosed"]
@@ -2711,7 +2770,9 @@ def portrait_component_outputs(records, out_dir):
             continue
         width, height, palette, rows = _read_png(os.path.join(REPO_ROOT, record.sources[0]))
         del width, height
-        frames = FormattedPortraitPackageKind._frame_layout
+        frames = FormattedPortraitPackageKind.frame_layout_for_version(
+            (getattr(record, "options", None) or {}).get("adapterVersion", 1)
+        )
         main = _pack_4bpp(rows, *frames["main"])
         chibi = _pack_4bpp(rows, *frames["minimug"])
         eyes = _pack_4bpp(rows, *frames["eyeOpen"]) + _pack_4bpp(rows, *frames["eyeClosed"])

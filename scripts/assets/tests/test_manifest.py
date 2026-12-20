@@ -792,6 +792,18 @@ class AssetManifestTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("mouth transfer outside generated component", result.stderr)
 
+    def test_portrait_rejects_unhashable_adapter_version(self):
+        base = valid_portrait_record(TEST_ROOT)
+        for bad_version in ([], {}, "2", True, 99):
+            with self.subTest(bad_version=bad_version):
+                record = copy.deepcopy(base)
+                record["options"]["adapterVersion"] = bad_version
+                source = self.write_manifest([record])
+                with mock.patch.object(manifest, "_repo_path", side_effect=lambda path, *_: path):
+                    with self.assertRaises(GeneratedDataValidationError) as ctx:
+                        manifest.generate(source, os.path.join(TEST_ROOT, "out-bad"))
+                self.assertIn("options.adapterVersion must be 1 or 2", str(ctx.exception))
+
     def test_formatted_portrait_package_generates_components_and_registration(self):
         record = valid_portrait_record(TEST_ROOT)
         source = self.write_manifest([record])

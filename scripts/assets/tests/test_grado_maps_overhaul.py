@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -293,7 +295,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             )
 
     def test_reported_chapter_map_and_event_overhauls(self) -> None:
-        # CH-00: zero dead-end cracked walls + Cortege survivor tiered item reward + trilingual notice
+        # CH-00: zero dead-end cracked walls
         tc5 = self.tile_configs[5]
         ch00 = load_map_metatiles("CH00")
         damaged_ch00 = [
@@ -303,36 +305,26 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             if tc5[mt] == "TERRAIN_WALL_DAMAGED"
         ]
         self.assertEqual(damaged_ch00, [], f"CH-00 must have zero dead-end cracked walls, found {damaged_ch00}")
-        ch00_ev = (GRADO / "src/ch00_events.c").read_text(encoding="utf-8")
-        self.assertIn("GradoCh00_SlotCCortegeSurvivors", ch00_ev)
-        self.assertIn("ITEM_ELIXIR", ch00_ev)
-        self.assertIn("ITEM_VULNERARY", ch00_ev)
 
-        # CH-01: central House at (8,5) is TERRAIN_HOUSE and awards ITEM_LANCE_JAVELIN
+        # CH-01: central House at (8,5) is TERRAIN_HOUSE
         tc1 = self.tile_configs[1]
         ch01 = load_map_metatiles("CH01")
         self.assertEqual(tc1[ch01[5][8]], "TERRAIN_HOUSE")
-        ch01_ev = (GRADO / "src/ch01_events.c").read_text(encoding="utf-8")
-        self.assertIn("ITEM_LANCE_JAVELIN", ch01_ev)
 
-        # CH-02: (14,5) is a real full chest awarding ITEM_BOOSTER_HP with Chest Key availability + MapChange
+        # CH-02: (14,5) is a real full chest with clean floor beside it and registered MapChange at (14,5)
         ch02 = load_map_metatiles("CH02")
         self.assertEqual(tc5[ch02[5][14]], "TERRAIN_CHEST_FULL")
         self.assertEqual(tc5[ch02[5][15]], "TERRAIN_FLOOR_REGULAR")
-        ch02_ev = (GRADO / "src/ch02_events.c").read_text(encoding="utf-8")
-        self.assertIn("ITEM_BOOSTER_HP", ch02_ev)
-        self.assertIn("ITEM_CHESTKEY", ch02_ev)
-        chdata = CHAPTERDATA_C.read_text(encoding="utf-8")
-        self.assertIn("sGradoCh02MapChanges", chdata)
-        self.assertIn("return sGradoCh02MapChanges;", chdata)
+        ch02_changes = parse_map_change_tiles().get("CH02", [])
+        self.assertTrue(
+            any(ox == 14 and oy == 5 for ox, oy, _, _ in ch02_changes),
+            f"CH-02 must register a MapChange at (14,5), found {ch02_changes}",
+        )
 
-        # CH-04: West-escape highway at (0,3..5) is paved TERRAIN_ROAD + civilian evacuation tiered rewards + trilingual cues
+        # CH-04: West-escape highway at (0,3..5) is paved TERRAIN_ROAD + trilingual guidance
         ch04 = load_map_metatiles("CH04")
         for wy in (3, 4, 5):
             self.assertEqual(tc1[ch04[wy][0]], "TERRAIN_ROAD", f"CH-04 West escape tile (0,{wy}) must be paved road")
-        ch04_ev = (GRADO / "src/ch04_events.c").read_text(encoding="utf-8")
-        self.assertIn("ITEM_ELIXIR", ch04_ev)
-        self.assertIn("ITEM_VULNERARY", ch04_ev)
         for locale in ("en", "ja", "zh-Hans"):
             cat = json.loads((GRADO / f"text/catalog.{locale}.json").read_text(encoding="utf-8"))
             msgs = cat["strings"]
@@ -364,6 +356,40 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         q.append((nx, ny))
         for target in ((8, 2), (13, 1), (13, 10), (3, 2), (15, 5)):
             self.assertIn(target, seen, f"CH-05 target {target} unreachable from (2,6)")
+
+    def test_runtime_event_rewards_via_native_m1_m2_harnesses(self) -> None:
+        # Execute real compiled EventScr bytecode via M1 & M2 native C harnesses:
+        # - CH-00 EventScr_GradoCh00_Ending for 0/1/2/3 Cortege survivors + full-inventory convoy overflow
+        # - CH-01 (8,5) House Visit idempotent ITEM_LANCE_JAVELIN + full-inventory convoy overflow
+        # - CH-02 (14,5) Chest ITEM_BOOSTER_HP + idempotency + convoy overflow + Chest Key + MapChange
+        # - CH-04 EventScr_GradoCh04_Ending for 0/1/2/3/4 evacuated civilians + full-inventory convoy overflow
+        m1_cp = subprocess.run(
+            [sys.executable, str(GRADO / "m1/verify_m1_slice.py"), "check-native"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(m1_cp.returncode, 0, f"M1 native harness failed:\n{m1_cp.stdout}\n{m1_cp.stderr}")
+        m1_data = json.loads(m1_cp.stdout)
+        m1_native = m1_data.get("native", m1_data)
+        self.assertTrue(m1_native["ch00_cortege_reward_tiers_verified"])
+        self.assertTrue(m1_native["ch02_chest_reward_verified"])
+
+        m2_cp = subprocess.run(
+            [sys.executable, str(GRADO / "m2/verify_m2_slice.py"), "check-native"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(m2_cp.returncode, 0, f"M2 native harness failed:\n{m2_cp.stdout}\n{m2_cp.stderr}")
+        m2_data = json.loads(m2_cp.stdout)
+        m2_native = m2_data.get("native", m2_data)
+        self.assertTrue(m2_native["ch01_house_javelin_verified"])
+        self.assertTrue(m2_native["ch04_evac_reward_tiers_verified"])
 
     def test_enemy_faction_names_match_monster_brigand_and_human_classes(self) -> None:
         char_ids = resolve_char_ids()

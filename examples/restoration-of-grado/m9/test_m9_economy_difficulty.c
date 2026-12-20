@@ -843,11 +843,11 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         else if (op == EV_CMD_TILE_CHANGE && sub == EVSUBCMD_TILECHANGE)
         {
             const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
-            const u8 * lut = (gPlaySt.chapterIndex < 22
-                && gGradoM9ChapterTerrains[gPlaySt.chapterIndex].tileConfigId == 62)
-                ? gGradoM9TileConfig5TerrainLut
-                : gGradoM9TileConfig1TerrainLut;
+            const u8 * lut = (gPlaySt.chapterIndex < 22)
+                ? GradoM9_GetTileConfigTerrainLut(gGradoM9ChapterTerrains[gPlaySt.chapterIndex].tileConfigId)
+                : NULL;
             EXPECT(mc != NULL);
+            EXPECT(lut != NULL);
             while (mc->id >= 0)
             {
                 if ((u16)mc->id == arg0)
@@ -863,7 +863,7 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                             int ty = mc->yOrigin + iy;
                             u16 tileVal = tiles[iy * mc->xSize + ix];
                             u16 lutIdx = (u16)(tileVal >> 2);
-                            if (tx >= 0 && tx < gBmMapSize.x && ty >= 0 && ty < gBmMapSize.y && lutIdx < 1024)
+                            if (tileVal != 0 && tx >= 0 && tx < gBmMapSize.x && ty >= 0 && ty < gBmMapSize.y && lutIdx < 1024)
                                 sTestBmMapTerrainRows[ty][tx] = lut[lutIdx];
                         }
                     }

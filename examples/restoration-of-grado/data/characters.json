@@ -2913,7 +2913,7 @@
       "nameTextId": 589,
       "descTextId": 3543,
       "defaultClass": "CLASS_BRIGAND",
-      "portrait": 76,
+      "portrait": 0,
       "miniPortrait": 6,
       "affinity": "UNIT_AFFIN_THUNDER",
       "baseLevel": 1,
@@ -2932,7 +2932,7 @@
       "nameTextId": 589,
       "descTextId": 3543,
       "defaultClass": "CLASS_BRIGAND",
-      "portrait": 77,
+      "portrait": 0,
       "miniPortrait": 6,
       "baseLevel": 1,
       "growth": {
@@ -4661,7 +4661,7 @@
       "nameTextId": 3554,
       "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_M2",
-      "portrait": 82,
+      "portrait": 93,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
       "base": {
@@ -4715,7 +4715,7 @@
       "nameTextId": 3554,
       "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
-      "portrait": 84,
+      "portrait": 96,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
       "growth": {
@@ -4741,7 +4741,7 @@
       "nameTextId": 3554,
       "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_M2",
-      "portrait": 85,
+      "portrait": 90,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
       "growth": {
@@ -4768,7 +4768,7 @@
       "nameTextId": 3554,
       "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
-      "portrait": 86,
+      "portrait": 97,
       "affinity": "UNIT_AFFIN_WIND",
       "baseLevel": 1,
       "base": {

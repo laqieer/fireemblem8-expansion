@@ -49,14 +49,18 @@ M6_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
 
 
 def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
-    ter_src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
+    def _pick(rel: str) -> Path:
+        cand = repo_root / rel
+        return cand if cand.exists() else REPO_ROOT / rel
+
+    ter_src = _pick("include/constants/terrains.h").read_text(encoding="utf-8")
     tmap = {m.group(1): int(m.group(2), 0) for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", ter_src)}
-    asset_src = re.sub(r"/\*.*?\*/", " ", (repo_root / "src/data/data_8B363C.c").read_text(encoding="utf-8"), flags=re.S)
+    asset_src = re.sub(r"/\*.*?\*/", " ", _pick("src/data/data_8B363C.c").read_text(encoding="utf-8"), flags=re.S)
     tbl_m = re.search(r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};", asset_src, re.S)
     assert tbl_m is not None
     entries = [tok.strip() for tok in tbl_m.group(1).split(",") if tok.strip()]
     slot_tc = {i: sym for i, sym in enumerate(entries) if sym.endswith("TileConfiguration") or re.fullmatch(r"TileConfiguration\d+", sym)}
-    chdata = re.sub(r"/\*.*?\*/", " ", (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8"), flags=re.S)
+    chdata = re.sub(r"/\*.*?\*/", " ", _pick("examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8"), flags=re.S)
     tc_cache: dict[str, bytes] = {}
     by_slug: dict[str, bytes] = {}
     for m in re.finditer(r'\.internalName\s*=\s*"GRADO_(CH[0-9A-Z]+)".*?\.tileConfigId\s*=\s*(\d+)', chdata, re.S):
@@ -64,7 +68,7 @@ def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
         sym = slot_tc[tc_slot]
         if sym not in tc_cache:
             vals: list[int] = []
-            for raw in (repo_root / f"graphics/map/{sym}.S").read_text(encoding="utf-8").splitlines():
+            for raw in _pick(f"graphics/map/{sym}.S").read_text(encoding="utf-8").splitlines():
                 ln = raw.split("@", 1)[0].strip()
                 if not ln.startswith(".byte"):
                     continue

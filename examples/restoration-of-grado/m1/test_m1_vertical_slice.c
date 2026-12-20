@@ -495,11 +495,55 @@ void StartArmoryScreen(struct Unit * unit, const u16 * list, ProcPtr parent)
     (void)parent;
 }
 
+static int sTestCallEventCount = 0;
+static const u16 * sTestLastCalledEvent = NULL;
+static int sTestAutoRunCalledEvents = 0;
+static int sTestTileChangeCount = 0;
+static u16 sTestLastTileChangeId = 0xFFFF;
+static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMsgs);
+
 void CallEvent(const u16 * events, u8 execType)
 {
-    (void)events;
     (void)execType;
+    sTestCallEventCount++;
+    sTestLastCalledEvent = events;
+    if (sTestAutoRunCalledEvents && events != NULL)
+    {
+        u16 msgs[16];
+        ExecuteTestEventScript((const EventScr *)events, msgs, 16);
+    }
 }
+
+int GetMapChangeIdAt(int x, int y)
+{
+    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+    if (mc == NULL)
+        return -1;
+    while (mc->id >= 0)
+    {
+        if (x >= mc->xOrigin && x < mc->xOrigin + mc->xSize
+            && y >= mc->yOrigin && y < mc->yOrigin + mc->ySize)
+            return mc->id;
+        mc++;
+    }
+    return -1;
+}
+
+void CallTileChangeEvent(u16 tileChangeIndex)
+{
+    sTestTileChangeCount++;
+    sTestLastTileChangeId = tileChangeIndex;
+}
+
+struct ActiveEventRegistry gActiveEventRegistry;
+void RefreshAllies(void) {}
+int GetConvoyItemSlot(int item) { (void)item; return -1; }
+int GetItemIndex(int item) { return item & 0xFF; }
+int NextRN_100(void) { return 50; }
+void CallChestOpeningEvent(u16 tileChangeIndex, u16 idr) { (void)tileChangeIndex; (void)idr; }
+void StartArmoryScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
+void StartVendorScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
+void StartSecretShopScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
 
 void SetEventId_08083D80(int eid)
 {
@@ -1488,7 +1532,67 @@ void CopyToPaletteBuffer(const void * src, int b, int size)
 void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
 void CpuSet(const void * src, void * dst, u32 mode) { (void)src; (void)dst; (void)mode; }
 int MakeNewItem(int item) { return item & 0xFF; }
-bool UnitAddItem(struct Unit * unit, int item) { (void)unit; (void)item; return TRUE; }
+bool UnitAddItem(struct Unit * unit, int item)
+{
+    int i;
+    if (unit == NULL || item == 0)
+        return FALSE;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+    {
+        if (unit->items[i] == 0)
+        {
+            unit->items[i] = (u16)item;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static int CountUnitItemId(const struct Unit * unit, int itemId)
+{
+    int i;
+    int count = 0;
+    if (unit == NULL)
+        return 0;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+        if ((unit->items[i] & 0xFF) == itemId)
+            count++;
+    return count;
+}
+
+static int CountConvoyItemId(int itemId)
+{
+    int i;
+    int count = 0;
+    for (i = 0; i < 200; i++)
+        if ((sTestConvoyItems[i] & 0xFF) == itemId)
+            count++;
+    return count;
+}
+
+static int sTestGiveItemCount = 0;
+static int sTestGiveItemOverflowCount = 0;
+
+static void TestGiveItemToUnitOrConvoy(struct Unit * target, u16 item)
+{
+    int made = MakeNewItem(item);
+    sTestGiveItemCount++;
+    if (target == NULL || made == 0)
+        return;
+    if (!UnitAddItem(target, made))
+    {
+        int i;
+        sTestGiveItemOverflowCount++;
+        for (i = 0; i < 200; i++)
+        {
+            if (sTestConvoyItems[i] == 0)
+            {
+                sTestConvoyItems[i] = (u16)made;
+                break;
+            }
+        }
+    }
+}
 void CallARM_FillTileRect(u16 * tilemap, const void * tsa, int tileref)
 {
     (void)tilemap; (void)tsa; (void)tileref;
@@ -1698,6 +1802,20 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             {
                 pc += stride;
             }
+            continue;
+        }
+
+        if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTO)
+        {
+            struct Unit * target = NULL;
+            if ((s16)arg0 == CHAR_EVT_ACTIVE_UNIT)
+                target = gActiveUnit;
+            else if (arg0 == CHAR_EVT_PLAYER_LEADER)
+                target = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            else
+                target = GetUnitFromCharId(arg0);
+            TestGiveItemToUnitOrConvoy(target, (u16)gEventSlots[EVT_SLOT_3]);
+            pc += stride;
             continue;
         }
 
@@ -2647,6 +2765,222 @@ static void RunTestRound10RetiredDuesselDrusDefeat(void)
     }
 }
 
+/* Issue #567 behavioral EventScr tests:
+ *  (1) CH-00 EventScr_GradoCh00_Ending Cortege survivor reward tiers (0, 1, 2, 3 survivors)
+ *      plus convoy overflow when Amelia's 5-slot inventory is full.
+ *  (2) CH-02 (14,5) Chest EventScr (ITEM_BOOSTER_HP) idempotency, convoy overflow,
+ *      Thief/Armory ITEM_CHESTKEY availability, and sGradoCh02MapChanges at (14,5). */
+static void RunTestCh00CortegeRewardsAndCh02Chest(void)
+{
+    const EventScr * ch00EndScr = (const EventScr *)gGradoCh00Events.endingSceneEvents;
+    int surv;
+
+    /* 1a. Execute real EventScr_GradoCh00_Ending for 0, 1, 2, and 3 surviving Cortege NPCs. */
+    for (surv = 0; surv <= 3; surv++)
+    {
+        struct Unit * amelia;
+        struct Unit * u;
+        u16 msgs[16];
+        int killed = 0;
+        int wantKill = 3 - surv;
+        int k;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        sTestGiveItemOverflowCount = 0;
+        GradoCh00_InitOpeningState();
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = 0;
+
+        for (u = gUnitArrayGreen; u < gUnitArrayGreen + 20 && killed < wantKill; u++)
+        {
+            if (u->pCharacterData != NULL && u->pCharacterData->number == GRADO_CHAR_CORTEGE)
+            {
+                u->state |= US_DEAD;
+                killed++;
+            }
+        }
+        EXPECT(killed == wantKill);
+        GradoCh00_CheckCortegeStatus();
+
+        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+
+        if (surv == 0)
+        {
+            EXPECT(sTestGiveItemCount == 0);
+            EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+            EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+            EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+            EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+        }
+        else if (surv == 1 || surv == 2)
+        {
+            EXPECT(sTestGiveItemCount == 1);
+            EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 1);
+            EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+            EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+            EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+        }
+        else
+        {
+            EXPECT(sTestGiveItemCount == 1);
+            EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 1);
+            EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+            EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+            EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+        }
+    }
+
+    /* 1b. Zero survivors also grants nothing even if CORTEGE_LOST flag was not yet triggered. */
+    {
+        struct Unit * amelia;
+        struct Unit * u;
+        u16 msgs[16];
+        int k;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        GradoCh00_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = 0;
+        for (u = gUnitArrayGreen; u < gUnitArrayGreen + 20; u++)
+        {
+            if (u->pCharacterData != NULL && u->pCharacterData->number == GRADO_CHAR_CORTEGE)
+                u->state |= US_DEAD;
+        }
+        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        EXPECT(sTestGiveItemCount == 0);
+        EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+        EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+        EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+        EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+    }
+
+    /* 1c. Convoy overflow when Amelia's 5-slot inventory is full (3 Cortege survivors -> Elixir to convoy). */
+    {
+        struct Unit * amelia;
+        u16 msgs[16];
+        int k;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        sTestGiveItemOverflowCount = 0;
+        GradoCh00_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = ITEM_LANCE_IRON;
+
+        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        EXPECT(sTestGiveItemCount == 1);
+        EXPECT(sTestGiveItemOverflowCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
+        EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+        EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 1);
+    }
+
+    /* 2. CH-02 (14,5) chest dispatched twice through real StartAvailableChestTileEvent(14, 5)
+     *    -> native_flags.c -> grado_chest_dispatch.c -> CallTileChangeEvent(0) + CallEvent(EventScr_GradoCh02_OpenChest):
+     *    verifies idempotency (exactly 1 ITEM_BOOSTER_HP + 1 map change), convoy overflow on full 5-slot
+     *    inventory, Thief/Armory ITEM_CHESTKEY availability, and sGradoCh02MapChanges at (14,5). */
+    {
+        const struct MapChange * mc = GetChapterMapChangesPointer(CHAPTER_L_2);
+        const u16 * armory = GradoCh02_GetArmoryItems();
+        struct Unit * amelia;
+        struct Unit * thief;
+        int armoryHasKey = 0;
+        int i, k;
+
+        EXPECT(mc != NULL);
+        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 14 && mc[0].yOrigin == 5
+               && mc[0].xSize == 1 && mc[0].ySize == 1 && mc[0].data != NULL);
+        for (i = 0; armory[i] != ITEM_NONE; i++)
+            if (armory[i] == ITEM_CHESTKEY)
+                armoryHasKey = 1;
+        EXPECT(armoryHasKey == 1);
+
+        /* 2a. Open inventory: dispatch StartAvailableChestTileEvent(14, 5) twice. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        sTestGiveItemOverflowCount = 0;
+        sTestCallEventCount = 0;
+        sTestLastCalledEvent = NULL;
+        sTestTileChangeCount = 0;
+        sTestLastTileChangeId = 0xFFFF;
+        GradoCh02_InitOpeningState();
+        thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL && TestUnitHasItemId(thief, ITEM_CHESTKEY));
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = 0;
+        amelia->xPos = 14;
+        amelia->yPos = 5;
+        gActiveUnit = amelia;
+
+        EXPECT(!CheckFlag(EVFLAG_TMP(21)));
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(CheckFlag(EVFLAG_TMP(21)));
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
+        EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 1);
+        EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 0);
+
+        /* Second StartAvailableChestTileEvent(14, 5) MUST NOT grant a second item or re-fire map change. */
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestTileChangeCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 1);
+        EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 0);
+
+        /* 2b. Full 5-slot inventory: StartAvailableChestTileEvent(14, 5) twice delivers 1 Angelic Robe to convoy. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        sTestGiveItemOverflowCount = 0;
+        sTestCallEventCount = 0;
+        sTestLastCalledEvent = NULL;
+        sTestTileChangeCount = 0;
+        sTestLastTileChangeId = 0xFFFF;
+        GradoCh02_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = ITEM_LANCE_IRON;
+        amelia->xPos = 14;
+        amelia->yPos = 5;
+        gActiveUnit = amelia;
+
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(CheckFlag(EVFLAG_TMP(21)));
+        EXPECT(sTestCallEventCount == 1);
+        EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
+        EXPECT(sTestGiveItemOverflowCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
+        EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 0);
+        EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 1);
+    }
+}
+
 int main(void)
 {
     static const enum GradoTestDifficulty kDiffs[3] = {
@@ -2669,7 +3003,8 @@ int main(void)
     RunTestRound8Regressions();
     RunTestRound9Regressions();
     RunTestRound10RetiredDuesselDrusDefeat();
+    RunTestCh00CortegeRewardsAndCh02Chest();
 
-    printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
+    printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3,\"ch00_cortege_reward_tiers_verified\":true,\"ch02_chest_reward_verified\":true}\n");
     return 0;
 }
