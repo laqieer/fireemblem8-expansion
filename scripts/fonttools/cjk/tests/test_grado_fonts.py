@@ -432,6 +432,310 @@ class GradoCjkFontTests(unittest.TestCase):
                 p1, gates, report_bytes, p2_same, dict(gates), report_bytes + b" "
             )
 
+    def test_cross_style_palette_remapping_and_committed_pack_invariants(self):
+        """TC-GRADO-FONT-PALETTE-001 (#563): verify cross-style 2bpp palette remapping and zero inverted glyphs."""
+        import zlib
+        from scripts.fonttools.cjk.package import (
+            FEHRR_LOCALES,
+            FEHRR_REPOSITORY,
+            FEHRR_SUPPLEMENTAL_TIERS,
+            _collect_fehrr_sources,
+            _pack_engine_tile,
+            _read_fehrr_png_indices,
+            is_inverted_system_in_talk_tile,
+            is_inverted_talk_in_system_tile,
+            remap_cross_style_indices,
+            unpack_engine_tile,
+        )
+        from scripts.fonttools.cjk.resource_index import decode_index, encode_index
+
+        def _make_indexed_png(indices: bytes, palette: list[tuple[int, int, int]]) -> bytes:
+            def _chunk(kind: bytes, data: bytes) -> bytes:
+                return (
+                    struct.pack(">I", len(data))
+                    + kind
+                    + data
+                    + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                )
+
+            plte = b"".join(bytes(rgb) for rgb in palette)
+            scanlines = b"".join(b"\x00" + indices[r * 16 : (r + 1) * 16] for r in range(16))
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + _chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 3, 0, 0, 0))
+                + _chunk(b"PLTE", plte)
+                + _chunk(b"IDAT", zlib.compress(scanlines))
+                + _chunk(b"IEND", b"")
+            )
+
+        def _make_rgb_png(rgb_pixels: list[tuple[int, int, int]]) -> bytes:
+            def _chunk(kind: bytes, data: bytes) -> bytes:
+                return (
+                    struct.pack(">I", len(data))
+                    + kind
+                    + data
+                    + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                )
+
+            scanlines = b"".join(
+                b"\x00" + b"".join(bytes(rgb) for rgb in rgb_pixels[r * 16 : (r + 1) * 16])
+                for r in range(16)
+            )
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + _chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0))
+                + _chunk(b"IDAT", zlib.compress(scanlines))
+                + _chunk(b"IEND", b"")
+            )
+
+        # 1. Direct remap_cross_style_indices tests for talk->system (12px Chinese + 15px Japanese) and system->talk.
+        talk_12px = bytearray(256)
+        for c in range(0, 11):
+            talk_12px[2 * 16 + c] = 3
+            talk_12px[12 * 16 + c] = 3
+        for r in range(2, 13):
+            talk_12px[r * 16 + 5] = 3
+            if talk_12px[r * 16 + 6] == 0:
+                talk_12px[r * 16 + 6] = 2
+        talk_12px[2 * 16 + 11] = 2
+        talk_12px[12 * 16 + 11] = 2
+        raw_talk_12px = bytes(talk_12px)
+        self.assertTrue(is_inverted_talk_in_system_tile(raw_talk_12px))
+
+        remapped_sys_12 = remap_cross_style_indices(
+            raw_talk_12px, source_style="text", target_style="item"
+        )
+        self.assertFalse(is_inverted_talk_in_system_tile(remapped_sys_12))
+        # Shifted right +1 (left outline at col 0) and down +1 (baseline row 13, outline row 14).
+        self.assertEqual(remapped_sys_12[3 * 16 + 0], 3)
+        self.assertEqual(remapped_sys_12[3 * 16 + 1], 2)
+        self.assertEqual(remapped_sys_12[13 * 16 + 1], 2)
+        self.assertEqual(remapped_sys_12[14 * 16 + 1], 3)
+        # Every value-2 stroke pixel must have 4-connected outline or stroke neighbors (zero adjacent 0s).
+        for r in range(16):
+            for c in range(16):
+                if remapped_sys_12[r * 16 + c] == 2:
+                    for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+                        if 0 <= nr < 16 and 0 <= nc < 16:
+                            self.assertIn(remapped_sys_12[nr * 16 + nc], (2, 3))
+
+        # Full-height 15px Japanese Talk glyph keeps row 15 unclipped (dr=0, dc=1).
+        talk_15px = bytearray(256)
+        for r in range(1, 16):
+            talk_15px[r * 16 + 0] = 3
+            talk_15px[r * 16 + 1] = 2
+        raw_talk_15px = bytes(talk_15px)
+        self.assertTrue(is_inverted_talk_in_system_tile(raw_talk_15px))
+        remapped_sys_15 = remap_cross_style_indices(
+            raw_talk_15px, source_style="talk", target_style="system"
+        )
+        self.assertFalse(is_inverted_talk_in_system_tile(remapped_sys_15))
+        self.assertEqual(remapped_sys_15[15 * 16 + 1], 2)
+        self.assertEqual(remapped_sys_15[15 * 16 + 0], 3)
+        self.assertEqual(remapped_sys_15[15 * 16 + 2], 3)
+
+        # System->talk remaps foreground 2->3, anti-alias 1->2, strips outline 3, shifts left -1, adds right shadow 2.
+        sys_tile = bytearray(256)
+        for r in range(4, 11):
+            sys_tile[r * 16 + 2] = 2
+        sys_tile[7 * 16 + 3] = 1
+        for r in range(4, 11):
+            for nr, nc in ((r - 1, 2), (r + 1, 2), (r, 1), (r, 3)):
+                if sys_tile[nr * 16 + nc] == 0:
+                    sys_tile[nr * 16 + nc] = 3
+        raw_sys_tile = bytes(sys_tile)
+        self.assertTrue(is_inverted_system_in_talk_tile(raw_sys_tile))
+        remapped_talk = remap_cross_style_indices(
+            raw_sys_tile, source_style="item", target_style="text"
+        )
+        self.assertFalse(is_inverted_system_in_talk_tile(remapped_talk))
+        self.assertEqual(remapped_talk[4 * 16 + 1], 3)
+        self.assertEqual(remapped_talk[4 * 16 + 2], 2)
+        self.assertEqual(remapped_talk[7 * 16 + 2], 2)
+        self.assertEqual(remapped_talk[3 * 16 + 1], 0)
+
+        # Same-style no-op preserves bytes verbatim.
+        self.assertEqual(
+            remap_cross_style_indices(raw_sys_tile, source_style="item", target_style="item"),
+            raw_sys_tile,
+        )
+
+        # 2. Multi-color RGB (color_type=2) FEHRR PNG maps darkest->3 and brighter->2 (FontText＋.png contract).
+        rgb_plus = [(224, 224, 224)] * 256
+        for c in range(2, 8):
+            rgb_plus[7 * 16 + c] = (40, 40, 40)
+            rgb_plus[8 * 16 + c] = (248, 248, 248)
+        rgb_indices = _read_fehrr_png_indices(_make_rgb_png(rgb_plus))
+        self.assertEqual(rgb_indices[7 * 16 + 3], 3)
+        self.assertEqual(rgb_indices[8 * 16 + 3], 2)
+        self.assertFalse(is_inverted_system_in_talk_tile(rgb_indices))
+        # Blank (all-background) RGB PNG decodes to all-zero tile without IndexError.
+        self.assertEqual(_read_fehrr_png_indices(_make_rgb_png([(255, 255, 255)] * 256)), bytes(256))
+
+        # 3. End-to-end _collect_fehrr_sources on a clean temporary FEHRR fixture with cross-style & supplemental glyphs.
+        with tempfile.TemporaryDirectory() as tmp:
+            fehrr = Path(tmp) / "fehrr"
+            for loc, src_loc in FEHRR_LOCALES.items():
+                (fehrr / "glyph" / src_loc).mkdir(parents=True, exist_ok=True)
+                (fehrr / "glyph" / src_loc / "font.fontall.txt").write_text("", encoding="utf-8")
+                for st in ("system", "talk"):
+                    for _, glyph_dir in FEHRR_SUPPLEMENTAL_TIERS[loc][st]:
+                        d = fehrr / glyph_dir
+                        d.mkdir(parents=True, exist_ok=True)
+                        (d / "font.fontall.txt").write_text("", encoding="utf-8")
+
+            item_pal = [(104, 136, 168), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
+            talk_pal = [(224, 224, 224), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
+
+            # fe8cn: '葬' exists ONLY in text (cross-style into zh-Hans.system).
+            (fehrr / "glyph/fe8cn/FontText_E891AC.png").write_bytes(_make_indexed_png(raw_talk_12px, talk_pal))
+            (fehrr / "glyph/fe8cn/font.fontall.txt").write_text("葬\ttext\t13\tFontText_E891AC.png\n", encoding="utf-8")
+
+            # fe8j: '・' exists ONLY in item (cross-style into ja.talk).
+            (fehrr / "glyph/fe8j/FontItem_E383BB.png").write_bytes(_make_indexed_png(raw_sys_tile, item_pal))
+            (fehrr / "glyph/fe8j/font.fontall.txt").write_text("・\titem\t7\tFontItem_E383BB.png\n", encoding="utf-8")
+
+            # Supplemental zh-Hans.system item glyph ('俯') + supplemental zh-Hans.talk RGB glyph ('＋').
+            supp_sys_dir = fehrr / "glyph/GBA火纹中文字库/一级道具字体"
+            (supp_sys_dir / "FontItem_supp.png").write_bytes(_make_indexed_png(raw_sys_tile, item_pal))
+            (supp_sys_dir / "font.fontall.txt").write_text("俯\titem\t10\tFontItem_supp.png\n", encoding="utf-8")
+            supp_talk_dir = fehrr / "glyph/标点符号/对话标点"
+            (supp_talk_dir / "FontText_plus.png").write_bytes(_make_rgb_png(rgb_plus))
+            (supp_talk_dir / "font.fontall.txt").write_text("＋\ttext\t10\tFontText_plus.png\n", encoding="utf-8")
+
+            for args in (
+                ("git", "init", "-q"),
+                ("git", "remote", "add", "origin", FEHRR_REPOSITORY),
+                ("git", "config", "user.email", "test@example.invalid"),
+                ("git", "config", "user.name", "Test"),
+                ("git", "add", "."),
+                ("git", "commit", "-q", "-m", "fixture"),
+            ):
+                subprocess.run(args, cwd=fehrr, check=True)
+
+            jobs = {
+                "ja-system": {"id": "ja-system", "locale": "ja", "styles": ["item"]},
+                "ja-talk": {"id": "ja-talk", "locale": "ja", "styles": ["text"]},
+                "zh-hans-system": {"id": "zh-hans-system", "locale": "zh-Hans", "styles": ["item"]},
+                "zh-hans-talk": {"id": "zh-hans-talk", "locale": "zh-Hans", "styles": ["text"]},
+            }
+            corpora = {
+                "ja-system": (Path("ja.system.txt"), "・".encode("utf-8"), (ord("・"),)),
+                "ja-talk": (Path("ja.talk.txt"), "・".encode("utf-8"), (ord("・"),)),
+                "zh-hans-system": (Path("zh.system.txt"), "俯葬".encode("utf-8"), (ord("俯"), ord("葬"))),
+                "zh-hans-talk": (Path("zh.talk.txt"), "葬＋".encode("utf-8"), (ord("葬"), ord("＋"))),
+            }
+            lock, glyph_data = _collect_fehrr_sources(ROOT, fehrr, jobs, corpora)
+            # Cross-style zh-Hans.system '葬' must be remapped to System palette.
+            zang_sys_indices = unpack_engine_tile(glyph_data["zh-Hans.system"][ord("葬")][1])
+            self.assertFalse(is_inverted_talk_in_system_tile(zang_sys_indices))
+            self.assertEqual(zang_sys_indices, remapped_sys_12)
+            # Cross-style ja.talk '・' must be remapped to Talk palette.
+            dot_talk_indices = unpack_engine_tile(glyph_data["ja.talk"][ord("・")][1])
+            self.assertFalse(is_inverted_system_in_talk_tile(dot_talk_indices))
+            self.assertEqual(dot_talk_indices, remapped_talk)
+            # Supplemental RGB zh-Hans.talk '＋' must have dark value-3 strokes.
+            plus_talk_indices = unpack_engine_tile(glyph_data["zh-Hans.talk"][ord("＋")][1])
+            self.assertFalse(is_inverted_system_in_talk_tile(plus_talk_indices))
+            # Supplemental zh-Hans.system '俯' must record source_style == 'item' (not mislabeled 'text').
+            zh_sys_rows = {r["scalar"]: r for r in lock["assets"]["zh-Hans.system"]["glyphs"]}
+            self.assertEqual(zh_sys_rows["U+4FEF"]["selection_kind"], "fehrr_supplemental")
+            self.assertEqual(zh_sys_rows["U+4FEF"]["source_style"], "item")
+            self.assertEqual(zh_sys_rows["U+846C"]["selection_kind"], "same_game_cross_style")
+            self.assertEqual(zh_sys_rows["U+846C"]["source_style"], "text")
+
+        # 4. Verify ALL committed Grado and default framework CJK font packs have zero inverted glyphs.
+        for asset_dir in (GRADO_FONT_ASSET_ROOT, ROOT / "graphics/fonts/cjk"):
+            for prefix in ("ja.system", "zh-Hans.system", "ja.talk", "zh-Hans.talk"):
+                cp_bytes = (asset_dir / f"{prefix}.codepoints.u32le").read_bytes()
+                bm_bytes = (asset_dir / f"{prefix}.glyphs.2bpp").read_bytes()
+                cps = struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes)
+                for idx, cp in enumerate(cps):
+                    tile = unpack_engine_tile(bm_bytes[idx * 64 : (idx + 1) * 64])
+                    if prefix.endswith(".system"):
+                        self.assertFalse(
+                            is_inverted_talk_in_system_tile(tile),
+                            f"{asset_dir.name}/{prefix} {chr(cp)} U+{cp:04X} has inverted Talk palette",
+                        )
+                    else:
+                        self.assertFalse(
+                            is_inverted_system_in_talk_tile(tile),
+                            f"{asset_dir.name}/{prefix} {chr(cp)} U+{cp:04X} has inverted System palette",
+                        )
+
+        # Explicitly verify reported Issue #563 characters in Grado zh-Hans.system have System foreground (2) + outline (3).
+        zh_sys_cps = list(
+            struct.unpack(
+                f"<{len((GRADO_FONT_ASSET_ROOT / 'zh-Hans.system.codepoints.u32le').read_bytes()) // 4}I",
+                (GRADO_FONT_ASSET_ROOT / "zh-Hans.system.codepoints.u32le").read_bytes(),
+            )
+        )
+        zh_sys_bm = (GRADO_FONT_ASSET_ROOT / "zh-Hans.system.glyphs.2bpp").read_bytes()
+        for ch in ("葬", "旗", "歼", "厅", "裁", "佩", "回"):
+            idx = zh_sys_cps.index(ord(ch))
+            tile = unpack_engine_tile(zh_sys_bm[idx * 64 : (idx + 1) * 64])
+            self.assertGreater(tile.count(2), 0, f"{ch} missing white foreground pixels")
+            self.assertGreater(tile.count(3), 0, f"{ch} missing dark outline pixels")
+            self.assertFalse(is_inverted_talk_in_system_tile(tile), f"{ch} still inverted")
+
+        # 5. Negative controls: injecting an inverted glyph WITH updated manifest + FEHRR lock still fails check_grado_fonts!
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            # 5a. Inverted Talk glyph injected into zh-Hans.system ('葬').
+            d = base / "inv_sys"
+            _copy_grado_font_tree(d)
+            bm_path = d / "graphics/fonts/grado/zh-Hans.system.glyphs.2bpp"
+            raw_bm = bytearray(bm_path.read_bytes())
+            zang_idx = zh_sys_cps.index(ord("葬"))
+            bad_packed = _pack_engine_tile(raw_talk_12px)
+            raw_bm[zang_idx * 64 : (zang_idx + 1) * 64] = bad_packed
+            bm_path.write_bytes(bytes(raw_bm))
+            lock_path = d / "examples/restoration-of-grado/fonts/fehrr-sources.json"
+            lock_doc = decode_index(lock_path.read_bytes())
+            for row in lock_doc["assets"]["zh-Hans.system"]["glyphs"]:
+                if row["scalar"] == "U+846C":
+                    row["packed_sha256"] = self.mod.sha256_bytes(bad_packed)
+            new_lock_bytes = encode_index(lock_doc, packed=True)
+            lock_path.write_bytes(new_lock_bytes)
+            mp = d / "graphics/fonts/grado/manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["assets"]["zh-Hans.system"]["bitmap"]["sha256"] = self.mod.sha256_bytes(bytes(raw_bm))
+            mdoc["sources"]["fehrr_priority"]["sha256"] = self.mod.sha256_bytes(new_lock_bytes)
+            mp.write_bytes(self.mod.json_bytes(mdoc))
+            with self.assertRaisesRegex(self.mod.CjkFontError, r"U\+846C.*inverted Talk-style"):
+                self.mod.check_grado_fonts(d)
+
+            # 5b. Inverted System glyph injected into ja.talk ('・').
+            d = base / "inv_talk"
+            _copy_grado_font_tree(d)
+            ja_talk_cps = list(
+                struct.unpack(
+                    f"<{len((d / 'graphics/fonts/grado/ja.talk.codepoints.u32le').read_bytes()) // 4}I",
+                    (d / "graphics/fonts/grado/ja.talk.codepoints.u32le").read_bytes(),
+                )
+            )
+            bm_path = d / "graphics/fonts/grado/ja.talk.glyphs.2bpp"
+            raw_bm = bytearray(bm_path.read_bytes())
+            dot_idx = ja_talk_cps.index(ord("・"))
+            bad_packed = _pack_engine_tile(raw_sys_tile)
+            raw_bm[dot_idx * 64 : (dot_idx + 1) * 64] = bad_packed
+            bm_path.write_bytes(bytes(raw_bm))
+            lock_path = d / "examples/restoration-of-grado/fonts/fehrr-sources.json"
+            lock_doc = decode_index(lock_path.read_bytes())
+            for row in lock_doc["assets"]["ja.talk"]["glyphs"]:
+                if row["scalar"] == "U+30FB":
+                    row["packed_sha256"] = self.mod.sha256_bytes(bad_packed)
+            new_lock_bytes = encode_index(lock_doc, packed=True)
+            lock_path.write_bytes(new_lock_bytes)
+            mp = d / "graphics/fonts/grado/manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["assets"]["ja.talk"]["bitmap"]["sha256"] = self.mod.sha256_bytes(bytes(raw_bm))
+            mdoc["sources"]["fehrr_priority"]["sha256"] = self.mod.sha256_bytes(new_lock_bytes)
+            mp.write_bytes(self.mod.json_bytes(mdoc))
+            with self.assertRaisesRegex(self.mod.CjkFontError, r"U\+30FB.*inverted System-style"):
+                self.mod.check_grado_fonts(d)
+
 
 @unittest.skipUnless(
     _resolve_tool("MODERN_CC", "arm-none-eabi-gcc")

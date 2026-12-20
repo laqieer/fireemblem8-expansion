@@ -50,6 +50,11 @@ CJK font assets for **Restoration of Grado** (`FE8_PROJECT=restoration-of-grado`
 # Offline integrity, FEHRR lock, FEBuilder gate, and ROM-budget verification
 python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check
 
+# Refresh FEHRR-backed glyphs from a clean pinned FEHRR checkout while keeping
+# verified FEBuilderGBA fallback glyphs intact
+python3 examples/restoration-of-grado/fonts/build_grado_fonts.py refresh-fehrr \
+  --fehrr-root <path-to-FEHRR>
+
 # Unit + native ARM selected-vs-default font object verification
 python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts -v
 ```
@@ -98,3 +103,26 @@ python3 examples/restoration-of-grado/fonts/build_grado_fonts.py generate \
 - **Dependencies, conflicts, and save expectations:** No save-format changes; no new runtime flags; no impact on default framework or archival builds.
 - **Automation mapping:** Automated end-to-end by `scripts/fonttools/cjk/tests/test_grado_fonts.py` (`GradoCjkFontTests` + `GradoCjkFontNativeTests`).
 - **Known limitations:** Offline `check` validates committed binaries and locked provenance; regenerating bitmaps from scratch requires clean local Git checkouts of `laqieer/FEHRR`, `laqieer/Restoration_of_Grado-Design`, and `FEBuilderGBA.CLI`.
+
+### `TC-GRADO-FONT-PALETTE-001`
+
+**Verify GBA 2bpp foreground/outline palette invariants across cross-style CJK font borrowing (`#563`)**
+
+- **Linked issue:** `#563` (umbrella `#311`)
+- **Supported configuration / profile:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `ja-backup` and `zh-Hans-backup` bilingual subsets, and default framework `graphics/fonts/cjk/*`)
+- **Prerequisites and clean state:** Clean repository checkout with Python 3. Unit tests operate in isolated temporary directories and leave tracked assets unchanged.
+- **Exact steps:**
+  1. Run `python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check`.
+  2. Run `python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v`.
+  3. Inspect `zh-Hans.system` (`葬`, `旗`, `歼`, `厅`, `裁`, `佩`, `回`) and `ja.system` (`×`, `乏`, `塩`, `医`, `葬`) plus `ja.talk` (`・`, `停`) and `zh-Hans.talk` (`＋`) to confirm every System glyph encodes foreground strokes in 2bpp index `2` surrounded by 4-connected dark outline index `3`, and every Talk glyph encodes foreground strokes in 2bpp index `3` with light drop-shadow index `2`.
+- **Observable expected result:**
+  - `remap_cross_style_indices()` converts `text` (`talk`) glyphs borrowed into `system` (`item`) from `(3=stroke, 2=right-shadow)` to `(2=foreground stroke, 3=4-connected dark outline)` with clean horizontal outline margin and System baseline alignment, and converts `item` (`system`) glyphs borrowed into `talk` (`text`) from `(2=foreground, 1=anti-alias, 3=outline)` to `(3=dark foreground, 2=right drop-shadow/anti-alias)`.
+  - `_read_fehrr_png_indices()` maps multi-color RGB (`color_type=2`) FEHRR glyphs using standard FEHRR luminance order (`darkest -> 3`, `brightest -> 2`, `midtone -> 1`) instead of dropping strokes into index `1`.
+  - `_collect_fehrr_sources()` produces remapped cross-style tiles and accurate `source_style` metadata for `fehrr_supplemental` rows.
+  - All committed Restoration of Grado (`graphics/fonts/grado/*`) and default framework (`graphics/fonts/cjk/*`) System and Talk font packs pass with **0** inverted Talk-in-System or System-in-Talk glyphs.
+- **Negative controls:**
+  - Feeding raw un-remapped Talk tiles (e.g. `3=stroke, 2=right-shadow`) into `is_inverted_talk_in_system_tile()` or injecting one into a Grado `system` pack with updated outer manifest and FEHRR lock hashes causes `check_grado_fonts()` to fail loudly.
+  - Feeding a raw System outlined tile or a zero-value-3 RGB tile into `is_inverted_system_in_talk_tile()` or a Grado `talk` pack causes `check_grado_fonts()` to fail loudly.
+- **Dependencies, conflicts, and save expectations:** Reuses `scripts/fonttools/cjk/package.py` and `examples/restoration-of-grado/fonts/build_grado_fonts.py`; preserves all glyph widths, codepoints, line-wrapping contracts, save formats, and Latin rendering unchanged.
+- **Automation mapping:** Automated end-to-end by `scripts/fonttools/cjk/tests/test_grado_fonts.py` (`test_cross_style_palette_remapping_and_committed_pack_invariants`).
+- **Known limitations:** Structural palette verification proves exact 2bpp index semantics and outline/shadow geometry; live emulator UX appearance on hardware/mGBA displays remains supplementary visual verification.

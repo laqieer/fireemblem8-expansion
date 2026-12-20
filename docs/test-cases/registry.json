@@ -1102,12 +1102,14 @@
       "id": "grado-cjk-fonts",
       "title": "Optional Restoration of Grado full-corpus CJK font assets",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/563"
       ],
       "reference": "examples/restoration-of-grado/fonts/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-CJK-FONTS-001"
+        "TC-GRADO-CJK-FONTS-001",
+        "TC-GRADO-FONT-PALETTE-001"
       ]
     },
     {
@@ -6400,6 +6402,40 @@
         },
         {
           "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-FONT-PALETTE-001",
+      "title": "Verify GBA 2bpp foreground and outline palette invariants across cross-style CJK font borrowing",
+      "feature_id": "grado-cjk-fonts",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/563",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/fonts/README.md",
+      "anchor": "tc-grado-font-palette-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
+        "Default framework CJK font packs under graphics/fonts/cjk/ (en, ja, zh-Hans)"
+      ],
+      "purpose": "Prove cross-style FEHRR glyph borrowing and RGB FEHRR PNG decoding always remap 2bpp pixel indices to the target GBA style palette so System UI glyphs render white-with-dark-outline instead of dark inverted Talk smudges.",
+      "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check and python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v.",
+      "expected_result": "remap_cross_style_indices() and _collect_fehrr_sources() remap Talk-to-System and System-to-Talk 2bpp bitmaps cleanly, preserve widths and alignment, decode multi-color RGB FEHRR PNGs using FEHRR luminance order, and leave 0 inverted glyphs across all Grado and default CJK System and Talk packs.",
+      "negative_control": "Raw un-remapped Talk tiles trigger is_inverted_talk_in_system_tile(), raw System tiles or missing-stroke RGB tiles trigger is_inverted_system_in_talk_tile(), and injecting an inverted glyph into a Grado pack with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() to fail loudly.",
+      "interactions": "Preserves existing FEHRR_PRIORITY_POLICY, glyph codepoints, glyph advance widths, line-wrap metrics, and Latin font rendering.",
+      "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
+      "cleanup": "Temporary fixture directories created by unit tests are removed automatically upon test exit.",
+      "limitations": "Structural 2bpp index validation proves GBA palette semantics deterministically; subjective display appearance on physical hardware remains supplementary visual inspection.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check",
+          "evidence": "examples/restoration-of-grado/fonts/build_grado_fonts.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v",
           "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
         }
       ]
