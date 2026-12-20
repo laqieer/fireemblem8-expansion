@@ -1487,7 +1487,7 @@ struct MuProc * GetUnitMu(struct Unit * unit)
     {
         struct MuProc * proc = GetMu(i);
 
-        if (proc->unit == unit)
+        if (proc != NULL && proc->unit == unit)
             return proc;
     }
     return NULL;

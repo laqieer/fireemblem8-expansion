@@ -5,7 +5,7 @@
         "byte_count": 75520,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/ja.system.glyphs.2bpp",
-        "sha256": "96144adb121076f12c726cce8c00bb5f1eb1b0dc2fd53826403b0f7f749e2af7",
+        "sha256": "ad4a1e948920b3d6dfea630bbb91799b269d9fa46773d6cf341818f3009003f8",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -38,7 +38,7 @@
         "byte_count": 111424,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/ja.talk.glyphs.2bpp",
-        "sha256": "c765826e6c3c1229860784bd0d771ded32dcf8862a851203f43f61895ea14593",
+        "sha256": "efab0aae0ce0441b9d9daa6b87eb8b95f4821b22cf0b1390b5b12643c44b8a66",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -71,7 +71,7 @@
         "byte_count": 94656,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/zh-Hans.system.glyphs.2bpp",
-        "sha256": "e2a0e4e9f4704653a51a6df74cdeed9f3887634a3563bbeae6c7b2caeadd3e3b",
+        "sha256": "c052f9ae3dd401ba38efaafe9c3b75252484407b7a9b370ee2f936560fbf8be6",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -104,7 +104,7 @@
         "byte_count": 153472,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/zh-Hans.talk.glyphs.2bpp",
-        "sha256": "85937c464578cd73674c9ca3b3e1ad607d530c85fb0a2472dc185940f275ec4c",
+        "sha256": "b5216ba1a9a7f1b9678fbb62b63e13bd41f7caf010017e7aac9817779f8d1d23",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -167,7 +167,7 @@
     "fehrr_priority": {
       "path": "fonts/cjk/fehrr-sources.json",
       "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
-      "sha256": "83b840b6d2e26981fc03ca2c24166769f40d8b27892d6216fed8ca767ac595b3"
+      "sha256": "ea0ce5e5ca5cc61d385faf10212b810cbea2e0a07b4d3634ebe6f7e339473b5e"
     },
     "inventory": {
       "path": "fonts/cjk/inventory.json",

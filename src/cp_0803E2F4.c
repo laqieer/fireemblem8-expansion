@@ -330,6 +330,13 @@ const struct AiEscapePt* GetEscapePointStructThingMaybe(void) {
         case FACTION_GREEN:
             list = gGreenAiEscapePoints[chapter];
             break;
+
+        default:
+            return NULL;
+    }
+
+    if (list == NULL) {
+        return NULL;
     }
 
     for (; list[i].x != 0xFF; i++) {

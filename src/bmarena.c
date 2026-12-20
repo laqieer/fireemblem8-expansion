@@ -283,6 +283,10 @@ int ArenaGenerateOpposingClassId(int weaponType) {
         case ITYPE_DARK:
             classList = gClassList_MagicArena;
             break;
+
+        default:
+            classList = gClassList_MeleeArena;
+            break;
     }
 
     promotedFlag = UNIT_CATTRIBUTES(gArenaState.playerUnit) & CA_PROMOTED;
@@ -294,6 +298,10 @@ int ArenaGenerateOpposingClassId(int weaponType) {
         }
 
         classCount++;
+    }
+
+    if (classCount == 0) {
+        return classList[0];
     }
 
     classNum = NextRN_N(classCount);
