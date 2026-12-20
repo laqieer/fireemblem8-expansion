@@ -2653,6 +2653,21 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_ENDING_RECKONING_TALK[] = {
     REMA
     ENDA
 };
+CONST_DATA EventScr EventScr_GRADO_MSG_SCN_WM_PROLOGUE_OP[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_WM_PROLOGUE_OP)
+    TEXTEND
+    TEXTCONT
+    TEXTEND
+    TEXTCONT
+    TEXTEND
+    TEXTCONT
+    TEXTEND
+    TEXTCONT
+    TEXTEND
+    REMA
+    ENDA
+};
 
 void GradoNarrative_ReferenceConsumers(void)
 {
