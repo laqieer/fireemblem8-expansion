@@ -1,0 +1,660 @@
+"""Focused verification for Restoration of Grado title banners, opening showcase, and World Map OP (#565 / TC-GRADO-TITLE-OP-001)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+from scripts.localization.game_locales.width_contract import load_width_metrics
+
+ROOT = Path(__file__).resolve().parents[3]
+GRADO_DIR = ROOT / "examples/restoration-of-grado"
+PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
+PRIMARY_ELF = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+GBAGFX = ROOT / "tools/gbagfx/gbagfx"
+
+CLASS_EIRIKA_LORD = 0x02
+CLASS_EPHRAIM_LORD = 0x01
+CLASS_EIRIKA_MASTER_LORD = 0x04
+CLASS_EPHRAIM_MASTER_LORD = 0x03
+CLASS_PALADIN = 0x07
+CLASS_GENERAL = 0x0B
+CLASS_WYVERN_RIDER = 0x1F
+CLASS_WYVERN_LORD = 0x21
+CLASS_MAGE_KNIGHT_F = 0x2A
+CLASS_SHAMAN = 0x2D
+CLASS_SUMMONER = 0x31
+CLASS_GREAT_KNIGHT = 0x35
+CLASS_RECRUIT = 0x47
+CLASS_CLERIC = 0x4A
+CLASS_SOLDIER = 0x4E
+CHARACTER_AMELIA = 0x12
+WM_NODE_GRADO_KEEP = 18
+
+LIBMGBA_PROBE_SOURCE = r"""
+#include <mgba/core/core.h>
+#include <mgba/core/interface.h>
+#include <mgba/core/log.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define KEY_A     (1u << 0)
+#define KEY_START (1u << 3)
+#define KEY_DOWN  (1u << 7)
+
+static uint32_t gFB[240 * 160];
+static void null_log(struct mLogger *l, int c, enum mLogLevel lv, const char *f, va_list a) {
+    (void)l; (void)c; (void)lv; (void)f; (void)a;
+}
+static struct mLogger gNullLogger = { .log = null_log };
+
+static uint8_t rd8(struct mCore *core, uint32_t a) { return (uint8_t)core->busRead8(core, a); }
+static uint16_t rd16(struct mCore *core, uint32_t a) { return (uint16_t)core->busRead16(core, a); }
+static uint32_t rd32(struct mCore *core, uint32_t a) { return core->busRead32(core, a); }
+
+static uint32_t find_proc(struct mCore *core, uint32_t pa, uint32_t scr) {
+    for (uint32_t i = 0; i < 64; i++) {
+        uint32_t p = pa + i * 0x6Cu;
+        if (rd32(core, p) == scr)
+            return p;
+    }
+    return 0;
+}
+
+static void step(struct mCore *core, uint32_t k, int n) {
+    core->setKeys(core, k);
+    for (int i = 0; i < n; i++)
+        core->runFrame(core);
+    core->setKeys(core, 0);
+}
+
+static void tap(struct mCore *core, uint32_t k, int h, int w) {
+    step(core, k, h);
+    step(core, 0, w);
+}
+
+static uint32_t fnv1a_region(int x0, int y0, int x1, int y1) {
+    uint32_t h = 2166136261u;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            uint32_t c = gFB[y * 240 + x] & 0xFFFFFFu;
+            h ^= (c & 0xFFu); h *= 16777619u;
+            h ^= ((c >> 8) & 0xFFu); h *= 16777619u;
+            h ^= ((c >> 16) & 0xFFu); h *= 16777619u;
+        }
+    }
+    return h;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 14)
+        return 2;
+    const char *rom = argv[1];
+    int loc = atoi(argv[2]);
+    uint32_t pa = (uint32_t)strtoul(argv[3], NULL, 0);
+    uint32_t gGMData = (uint32_t)strtoul(argv[4], NULL, 0);
+    uint32_t langScr = (uint32_t)strtoul(argv[5], NULL, 0);
+    uint32_t opAnimScr = (uint32_t)strtoul(argv[6], NULL, 0);
+    uint32_t titleScr = (uint32_t)strtoul(argv[7], NULL, 0);
+    uint32_t saveScr = (uint32_t)strtoul(argv[8], NULL, 0);
+    uint32_t subScr = (uint32_t)strtoul(argv[9], NULL, 0);
+    uint32_t wmScr = (uint32_t)strtoul(argv[10], NULL, 0);
+    uint32_t bmapScr = (uint32_t)strtoul(argv[11], NULL, 0);
+    uint32_t opinfoScr = (uint32_t)strtoul(argv[12], NULL, 0);
+    int test_class_reel = atoi(argv[13]);
+
+    mLogSetDefaultLogger(&gNullLogger);
+    struct mCore *core = mCoreFind(rom);
+    if (!core)
+        return 3;
+    core->init(core);
+    mCoreInitConfig(core, NULL);
+    core->setVideoBuffer(core, gFB, 240);
+    if (!mCoreLoadFile(core, rom))
+        return 4;
+    core->reset(core);
+
+    for (int f = 0; f < 1200; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, pa, langScr)) {
+            step(core, 0, 20);
+            for (int k = 0; k < loc; k++)
+                tap(core, KEY_DOWN, 2, 10);
+            tap(core, KEY_A, 3, 20);
+            break;
+        }
+        if (f > 90 && (f % 30) == 0)
+            tap(core, KEY_A, 2, 2);
+    }
+
+    bool reached_title = false;
+    for (int f = 0; f < 2400; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, pa, opAnimScr))
+            tap(core, KEY_START, 2, 15);
+        if (find_proc(core, pa, titleScr)) {
+            step(core, 0, 180);
+            reached_title = true;
+            break;
+        }
+    }
+    uint32_t ribbon_hash = fnv1a_region(16, 84, 224, 120);
+
+    int cr_class = -1;
+    if (test_class_reel) {
+        for (int f = 0; f < 1200; f++) {
+            step(core, 0, 1);
+            uint32_t p = find_proc(core, pa, opinfoScr);
+            if (p) {
+                for (int w = 0; w < 60; w++) {
+                    step(core, 0, 1);
+                    uint32_t ent = rd32(core, p + 0x4Cu);
+                    if (ent >= 0x08000000u && ent < 0x0A000000u) {
+                        cr_class = rd8(core, ent + 5);
+                        break;
+                    }
+                }
+                tap(core, KEY_START, 3, 40);
+                break;
+            }
+        }
+    }
+
+    bool in_wm = false, exited_wm = false, reached_bmap = false;
+    int wm_frames = 0, lord_id = -1, lord_loc = -1;
+    for (int iter = 0; iter < 1500; iter++) {
+        if (find_proc(core, pa, bmapScr)) {
+            reached_bmap = true;
+            break;
+        }
+        if (find_proc(core, pa, wmScr)) {
+            in_wm = true;
+            step(core, 0, 6);
+            wm_frames += 6;
+            int lid = (int16_t)rd16(core, gGMData + 0x12u);
+            if (lid != 0) {
+                lord_id = lid;
+                lord_loc = rd8(core, gGMData + 0x11u);
+            }
+            /* Strictly A-button only during World Map OP (never START skip). */
+            if ((iter % 3) == 0)
+                tap(core, KEY_A, 2, 4);
+            continue;
+        }
+        if (in_wm && !exited_wm)
+            exited_wm = true;
+        if (find_proc(core, pa, subScr)) {
+            tap(core, KEY_START, 2, 10);
+            continue;
+        }
+        if (find_proc(core, pa, saveScr)) {
+            tap(core, KEY_A, 2, 15);
+            continue;
+        }
+        if (find_proc(core, pa, titleScr) || find_proc(core, pa, opAnimScr)) {
+            tap(core, KEY_START, 2, 15);
+            continue;
+        }
+        tap(core, KEY_A, 2, 8);
+    }
+
+    printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,\"class_reel_class\":%d,"
+           "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
+           "\"reached_bmap\":%s}\n",
+           loc, reached_title ? "true" : "false", ribbon_hash, cr_class,
+           in_wm ? "true" : "false", exited_wm ? "true" : "false",
+           wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false");
+    core->deinit(core);
+    return (reached_title && in_wm && exited_wm && reached_bmap) ? 0 : 1;
+}
+"""
+
+
+def _make_work_root() -> Path:
+    work_base = ROOT / "build"
+    work_base.mkdir(parents=True, exist_ok=True)
+    return work_base
+
+
+def _eval_make_var(var: str, project: str, profile: str | None = None) -> list[str]:
+    cmd = [
+        "make", "-sf", "project_selection.mk",
+        f"--eval=probe:;@printf '%s\\n' '$({var})'",
+        "probe",
+        f"FE8_PROJECT={project}",
+    ]
+    if profile is not None:
+        cmd.append(f"FE8_PROJECT_PROFILE={profile}")
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
+    return res.stdout.split()
+
+
+def _gbagfx_compress(png_path: Path, work_dir: Path, stem: str) -> bytes:
+    raw_4bpp = work_dir / f"{stem}.4bpp"
+    lz_4bpp = work_dir / f"{stem}.4bpp.lz"
+    subprocess.run([str(GBAGFX), str(png_path), str(raw_4bpp)], check=True, timeout=30)
+    subprocess.run([str(GBAGFX), str(raw_4bpp), str(lz_4bpp)], check=True, timeout=30)
+    return lz_4bpp.read_bytes()
+
+
+def _arm_compile(src: Path, obj: Path, extra_flags: list[str] | None = None) -> None:
+    cc = shutil.which("arm-none-eabi-gcc")
+    assert cc is not None, "arm-none-eabi-gcc required"
+    cmd = [
+        cc,
+        "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork",
+        "-std=gnu11", "-fgnu89-inline", "-ffreestanding", "-fno-builtin",
+        "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1",
+        "-Iinclude", "-I.",
+        "-Wall", "-Wextra",
+        "-Werror=strict-prototypes", "-Werror=implicit-function-declaration",
+        "-Werror=incompatible-pointer-types",
+        "-O2", "-c", str(src), "-o", str(obj),
+    ]
+    if extra_flags:
+        cmd.extend(extra_flags)
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    if res.returncode != 0:
+        raise AssertionError(f"ARM compile failed for {src}:\n{res.stderr}")
+
+
+def _read_elf_symbols(elf_path: Path) -> dict[str, int]:
+    nm = subprocess.check_output(["arm-none-eabi-nm", "-n", str(elf_path)], text=True, timeout=30)
+    syms: dict[str, int] = {}
+    for line in nm.splitlines():
+        parts = line.split()
+        if len(parts) >= 3:
+            syms[parts[2]] = int(parts[0], 16)
+    return syms
+
+
+def _read_object_symbol_bytes(obj_path: Path, symbol_name: str) -> bytes:
+    """Extract raw bytes of a defined symbol from an ELF relocatable object via readelf/objcopy."""
+    readelf = subprocess.check_output(
+        ["arm-none-eabi-readelf", "-s", "-W", str(obj_path)], text=True, timeout=30
+    )
+    sec_hdrs = subprocess.check_output(
+        ["arm-none-eabi-readelf", "-S", "-W", str(obj_path)], text=True, timeout=30
+    )
+    sec_offsets: dict[int, int] = {}
+    for line in sec_hdrs.splitlines():
+        m = re.match(r"\s*\[\s*(\d+)\]\s+\S+\s+\S+\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)", line)
+        if m:
+            sec_offsets[int(m.group(1))] = int(m.group(2), 16)
+    for line in readelf.splitlines():
+        parts = line.split()
+        if len(parts) >= 8 and parts[7] == symbol_name:
+            val = int(parts[1], 16)
+            size = int(parts[2], 0)
+            ndx = int(parts[6])
+            raw = obj_path.read_bytes()
+            start = sec_offsets[ndx] + val
+            return raw[start : start + size]
+    raise AssertionError(f"symbol {symbol_name!r} not found in {obj_path}")
+
+
+def _read_object_relocs_for_symbol(obj_path: Path, symbol_name: str) -> list[str]:
+    """Return relocation target symbol names referenced within symbol_name's address range."""
+    readelf_s = subprocess.check_output(
+        ["arm-none-eabi-readelf", "-s", "-W", str(obj_path)], text=True, timeout=30
+    )
+    sym_start = sym_size = sym_sec = None
+    for line in readelf_s.splitlines():
+        parts = line.split()
+        if len(parts) >= 8 and parts[7] == symbol_name:
+            sym_start = int(parts[1], 16)
+            sym_size = int(parts[2], 0)
+            sym_sec = int(parts[6])
+            break
+    assert sym_start is not None and sym_size is not None and sym_sec is not None, (
+        f"symbol {symbol_name!r} missing in {obj_path}"
+    )
+
+    sec_hdrs = subprocess.check_output(
+        ["arm-none-eabi-readelf", "-S", "-W", str(obj_path)], text=True, timeout=30
+    )
+    sec_names: dict[int, str] = {}
+    for line in sec_hdrs.splitlines():
+        m = re.match(r"\s*\[\s*(\d+)\]\s+(\S+)", line)
+        if m:
+            sec_names[int(m.group(1))] = m.group(2)
+    target_sec_name = sec_names[sym_sec]
+
+    readelf_r = subprocess.check_output(
+        ["arm-none-eabi-readelf", "-r", "-W", str(obj_path)], text=True, timeout=30
+    )
+    in_sec = False
+    targets: list[str] = []
+    for line in readelf_r.splitlines():
+        m = re.match(r"Relocation section '(\.rel[a]?\.\S+)'", line)
+        if m:
+            in_sec = m.group(1) in (f".rel{target_sec_name}", f".rela{target_sec_name}")
+            continue
+        if not in_sec:
+            continue
+        parts = line.split()
+        if len(parts) >= 5 and re.fullmatch(r"[0-9a-fA-F]+", parts[0]):
+            off = int(parts[0], 16)
+            if sym_start <= off < sym_start + sym_size:
+                targets.append(parts[4])
+    return targets
+
+
+class GradoTitleOpeningOpTests(unittest.TestCase):
+    def test_trilingual_title_banners_geometry_gbagfx_and_default_isolation(self) -> None:
+        self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
+
+        # 1. Verify EN/JA/ZH-Hans PNG geometry, modes, non-ribbon preservation, and ribbon replacement.
+        en_stock = Image.open(ROOT / "graphics/titlescreen/title_logos.png")
+        en_grado = Image.open(ROOT / "graphics/titlescreen/grado/title_logos.png")
+        self.assertEqual(en_grado.size, (256, 40))
+        self.assertEqual(en_grado.mode, "L")
+        self.assertEqual(en_grado.crop((0, 0, 256, 8)).tobytes(), en_stock.crop((0, 0, 256, 8)).tobytes())
+        self.assertEqual(en_grado.crop((208, 8, 256, 40)).tobytes(), en_stock.crop((208, 8, 256, 40)).tobytes())
+        self.assertNotEqual(en_grado.crop((30, 13, 177, 25)).tobytes(), en_stock.crop((30, 13, 177, 25)).tobytes())
+
+        for loc in ("ja", "zh-Hans"):
+            stock = Image.open(ROOT / f"graphics/localized_ui/{loc}/title/labels.png")
+            grado = Image.open(ROOT / f"graphics/localized_ui/{loc}/title/grado_labels.png")
+            self.assertEqual(grado.size, (256, 64), loc)
+            self.assertEqual(grado.mode, "P", loc)
+            self.assertEqual(grado.getpalette(), stock.getpalette(), loc)
+            # Copyright row, FIREEMBLEM, and Press start must remain byte-identical.
+            self.assertEqual(grado.crop((0, 0, 256, 24)).tobytes(), stock.crop((0, 0, 256, 24)).tobytes(), loc)
+            self.assertEqual(grado.crop((128, 24, 256, 64)).tobytes(), stock.crop((128, 24, 256, 64)).tobytes(), loc)
+            # Subtitle ribbon interior must differ from stock FE8J/FE8CN.
+            self.assertNotEqual(grado.crop((28, 28, 99, 41)).tobytes(), stock.crop((28, 28, 99, 41)).tobytes(), loc)
+
+        # 2. Verify real gbagfx 4bpp + LZ77 conversion produces valid, distinct payloads.
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-title-gfx-") as td:
+            work = Path(td)
+            en_stock_lz = _gbagfx_compress(ROOT / "graphics/titlescreen/title_logos.png", work, "en_stock")
+            en_grado_lz = _gbagfx_compress(ROOT / "graphics/titlescreen/grado/title_logos.png", work, "en_grado")
+            self.assertEqual(en_grado_lz[0], 0x10)
+            self.assertEqual(int.from_bytes(en_grado_lz[1:4], "little"), 256 * 40 // 2)
+            self.assertNotEqual(en_grado_lz, en_stock_lz)
+
+            for loc in ("ja", "zh-Hans"):
+                s_lz = _gbagfx_compress(ROOT / f"graphics/localized_ui/{loc}/title/labels.png", work, f"{loc}_stock")
+                g_lz = _gbagfx_compress(ROOT / f"graphics/localized_ui/{loc}/title/grado_labels.png", work, f"{loc}_grado")
+                self.assertEqual(g_lz[0], 0x10, loc)
+                self.assertEqual(int.from_bytes(g_lz[1:4], "little"), 256 * 64 // 2, loc)
+                self.assertNotEqual(g_lz, s_lz, loc)
+
+        # 3. Verify project wiring & strict default/reference negative control.
+        expected_repls = {
+            "src/data/data_titlescreen.c=examples/restoration-of-grado/providers/data_titlescreen.c",
+            "src/data/localized_ui_graphics.c=examples/restoration-of-grado/providers/localized_ui_graphics.c",
+            "src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c",
+            "src/opinfo.c=examples/restoration-of-grado/providers/opinfo.c",
+        }
+        for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
+            repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", prof))
+            self.assertTrue(expected_repls.issubset(repls), f"missing replacements in {prof}")
+
+        default_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "default"))
+        ref_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
+        self.assertTrue(expected_repls.isdisjoint(default_repls))
+        self.assertTrue(expected_repls.isdisjoint(ref_repls))
+
+    def test_opening_class_reel_and_face_montage_providers_and_stock_control(self) -> None:
+        if shutil.which("arm-none-eabi-gcc") is None:
+            self.skipTest("arm-none-eabi-gcc unavailable")
+
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-op-arm-") as td:
+            work = Path(td)
+            # 1. Compile Grado & stock opinfo.c and verify real Class Set 0 entries.
+            grado_opinfo_o = work / "grado_opinfo.o"
+            stock_opinfo_o = work / "stock_opinfo.o"
+            _arm_compile(GRADO_DIR / "providers/opinfo.c", grado_opinfo_o)
+            _arm_compile(ROOT / "src/opinfo.c", stock_opinfo_o)
+
+            def _decode_class_set_0(obj: Path) -> tuple[list[int], set[int]]:
+                reel_data = _read_object_symbol_bytes(obj, "gClassReelData")
+                lut_offsets = _read_object_symbol_bytes(obj, "sClassReelClassSetLut")
+                # Read pointer relocations of gClassReelOrderedLut in exact slot order
+                readelf_r = subprocess.check_output(
+                    ["arm-none-eabi-readelf", "-r", "-W", str(obj)], text=True, timeout=30
+                )
+                # Also decode pointer addends stored directly in .data for gClassReelOrderedLut
+                ord_bytes = _read_object_symbol_bytes(obj, "gClassReelOrderedLut")
+                slot_count = len(ord_bytes) // 4
+                class_ids_all: list[int | None] = []
+                for i in range(slot_count):
+                    addend = struct.unpack_from("<I", ord_bytes, i * 4)[0]
+                    # NULL terminator has no relocation and 0 addend (last entry)
+                    if i == slot_count - 1 and addend == 0:
+                        class_ids_all.append(None)
+                    else:
+                        # struct ClassReelEnt is 20 bytes (0x14); classId is byte +5
+                        class_ids_all.append(reel_data[addend + 5])
+                start0 = lut_offsets[0]
+                set0 = [cid for cid in class_ids_all[start0:] if cid is not None]
+                all_present = {cid for cid in class_ids_all if cid is not None}
+                return set0, all_present
+
+            grado_set0, grado_all = _decode_class_set_0(grado_opinfo_o)
+            stock_set0, stock_all = _decode_class_set_0(stock_opinfo_o)
+
+            self.assertEqual(
+                grado_set0,
+                [
+                    CLASS_RECRUIT,
+                    CLASS_GREAT_KNIGHT,
+                    CLASS_CLERIC,
+                    CLASS_SHAMAN,
+                    CLASS_WYVERN_RIDER,
+                    CLASS_PALADIN,
+                    CLASS_GENERAL,
+                    CLASS_SOLDIER,
+                    CLASS_MAGE_KNIGHT_F,
+                    CLASS_SUMMONER,
+                    CLASS_WYVERN_LORD,
+                ],
+            )
+            for vanilla_lord in (
+                CLASS_EIRIKA_LORD,
+                CLASS_EPHRAIM_LORD,
+                CLASS_EIRIKA_MASTER_LORD,
+                CLASS_EPHRAIM_MASTER_LORD,
+            ):
+                self.assertNotIn(vanilla_lord, grado_all)
+            # Negative control: stock FE8 Class Set 0 still opens with Eirika Lord.
+            self.assertEqual(stock_set0[0], CLASS_EIRIKA_LORD)
+            self.assertIn(CLASS_EIRIKA_LORD, stock_all)
+
+            # 2. Compile Grado & stock opanim-main.c and inspect Face Montage relocations.
+            grado_opanim_o = work / "grado_opanim.o"
+            stock_opanim_o = work / "stock_opanim.o"
+            _arm_compile(GRADO_DIR / "providers/opanim-main.c", grado_opanim_o)
+            _arm_compile(ROOT / "src/opanim-main.c", stock_opanim_o)
+
+            grado_begin_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageBegin"))
+            stock_begin_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageBegin"))
+            self.assertTrue(
+                {"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel", "Img_OpAnimFaceNatasha"}.issubset(grado_begin_refs)
+            )
+            self.assertNotIn("Img_OpAnimFaceRennac", grado_begin_refs)
+            # Negative control: stock OpAnimFaceMontageBegin still loads Rennac/L'Arachel/Dozla.
+            self.assertTrue(
+                {"Img_OpAnimFaceRennac", "Img_OpAnimFaceLArachel", "Img_OpAnimFaceDozla"}.issubset(stock_begin_refs)
+            )
+
+            grado_finale_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageLyonGroup"))
+            self.assertTrue({"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel"}.issubset(grado_finale_refs))
+
+    def test_sequel_worldmap_op_narration_glyphs_widths_and_bytecode(self) -> None:
+        text_dir = GRADO_DIR / "text"
+        bdoc = json.loads((text_dir / "bindings.json").read_text(encoding="utf-8"))
+        seg = next(s for s in bdoc["segments"] if s["segment_id"] == "SCN-WM-PROLOGUE-OP")
+        self.assertEqual(seg["macro"], "GRADO_MSG_SCN_WM_PROLOGUE_OP")
+        self.assertEqual(seg["renderer"], "talk_dialogue_240")
+        self.assertEqual(seg["continuations"], 4)
+        self.assertEqual(seg["speakers"], ["NARRATION"])
+
+        en_talk = load_width_metrics(ROOT, locale="en", style="talk").ascii_widths
+        cjk_talk: dict[str, dict[int, int]] = {}
+        for loc in ("ja", "zh-Hans"):
+            cp_raw = (ROOT / f"graphics/fonts/grado/{loc}.talk.codepoints.u32le").read_bytes()
+            w_raw = (ROOT / f"graphics/fonts/grado/{loc}.talk.widths.u8").read_bytes()
+            cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
+            cjk_talk[loc] = {cp: int(w) for cp, w in zip(cps, w_raw)}
+
+        for loc in ("en", "ja", "zh-Hans"):
+            cat = json.loads((text_dir / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+            txt = cat["strings"]["SCN-WM-PROLOGUE-OP"]
+            self.assertEqual(txt.count("[BreakTalk]"), 4, loc)
+            self.assertTrue(txt.endswith("[A][X]"), loc)
+            # In TALK_FLAG_7 World Map sprite mode, every [NL2] consumes the next byte
+            # (src/scene.c CHFE_L_2NL), so every [NL2] MUST be paired as [NL2][NL].
+            self.assertEqual(txt.count("[NL2]"), txt.count("[NL2][NL]"), f"{loc}: bare [NL2] corrupts TALK_FLAG_7 stream")
+            clean = re.sub(r"\[(?:A|X|BreakTalk)\]", "", txt)
+            for line in (l for l in re.split(r"\[NL2?\]", clean) if l):
+                px = 0
+                for ch in line:
+                    cp = ord(ch)
+                    if cp < 128:
+                        px += en_talk[cp]
+                    else:
+                        self.assertIn(cp, cjk_talk[loc], f"{loc}: missing talk glyph U+{cp:04X} ({ch})")
+                        px += cjk_talk[loc][cp]
+                self.assertLessEqual(px, 212, f"{loc} line exceeds 212px WM box: {px}px {line!r}")
+
+        # Compile static_guide_worldmap.c both with stock msg.h (negative control) and Grado msg.h.
+        if shutil.which("arm-none-eabi-gcc") is not None:
+            with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-wm-arm-") as td:
+                work = Path(td)
+                stock_wm_o = work / "stock_wm.o"
+                grado_wm_o = work / "grado_wm.o"
+                _arm_compile(GRADO_DIR / "src/static_guide_worldmap.c", stock_wm_o)
+                _arm_compile(
+                    GRADO_DIR / "src/static_guide_worldmap.c",
+                    grado_wm_o,
+                    extra_flags=["-DGRADO_MSG_SCN_WM_PROLOGUE_OP=0x1141"],
+                )
+                stock_scr = _read_object_symbol_bytes(stock_wm_o, "EventScrWM_Prologue_Beginning")
+                grado_scr = _read_object_symbol_bytes(grado_wm_o, "EventScrWM_Prologue_Beginning")
+                self.assertNotEqual(grado_scr, stock_scr)
+
+                def _parse_wm_script(blob: bytes) -> dict[str, object]:
+                    off = 0
+                    spawn_lords: list[tuple[int, int]] = []
+                    wm_texts: list[int] = []
+                    textcont = 0
+                    textend = 0
+                    while off + 4 <= len(blob):
+                        hdr = struct.unpack_from("<H", blob, off)[0]
+                        opcode = hdr >> 8
+                        subcmd = hdr & 0xF
+                        cmd_len = ((hdr >> 4) & 0xF) * 2
+                        assert cmd_len >= 4 and off + cmd_len <= len(blob)
+                        if opcode == 0xC3:  # EV_CMD_WM_SPAWNLORD: (hdr, 0), (wm_uid, pid), (node, 0)
+                            char_id = struct.unpack_from("<H", blob, off + 6)[0]
+                            node_id = struct.unpack_from("<H", blob, off + 8)[0]
+                            spawn_lords.append((char_id, node_id))
+                        elif opcode == 0xC6:  # EV_CMD_WM_TEXT
+                            msg_id = struct.unpack_from("<H", blob, off + 2)[0] | struct.unpack_from("<H", blob, off + 4)[0]
+                            wm_texts.append(msg_id)
+                        elif opcode == 0x1C:  # EV_CMD_CONTINUETEXT (TEXTCONT)
+                            textcont += 1
+                        elif opcode == 0x1D:  # EV_CMD_ENDTEXT (TEXTEND)
+                            textend += 1
+                        off += cmd_len
+                    return {
+                        "spawn_lords": spawn_lords,
+                        "wm_texts": wm_texts,
+                        "textcont": textcont,
+                        "textend": textend,
+                    }
+
+                grado_ops = _parse_wm_script(grado_scr)
+                stock_ops = _parse_wm_script(stock_scr)
+                self.assertEqual(grado_ops["spawn_lords"], [(CHARACTER_AMELIA, WM_NODE_GRADO_KEEP)])
+                self.assertEqual(grado_ops["wm_texts"], [0x1141])
+                self.assertEqual(grado_ops["textcont"], 4)
+                self.assertEqual(grado_ops["textend"], 5)
+                # Negative control: stock/reference profile preserves vanilla Eirika & 0x08DB.
+                self.assertEqual(stock_ops["spawn_lords"], [(0x01, 0x00)])
+                self.assertEqual(stock_ops["wm_texts"], [0x08DB])
+
+    def test_built_primary_rom_embedded_banners_and_live_libmgba_boot(self) -> None:
+        if not PRIMARY_ROM.is_file() or not PRIMARY_ELF.is_file():
+            self.skipTest(f"primary ROM/ELF not built at {PRIMARY_ROM}")
+
+        rom_bytes = PRIMARY_ROM.read_bytes()
+        syms = _read_elf_symbols(PRIMARY_ELF)
+
+        # 1. Verify exact embedded Grado EN/JA/ZH title banner payloads in the built 32 MiB ROM.
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-rom-check-") as td:
+            work = Path(td)
+            checks = [
+                ("gGfx_SubtitlePressStart", ROOT / "graphics/titlescreen/grado/title_logos.png", ROOT / "graphics/titlescreen/title_logos.png"),
+                ("sLocalizedUiJaTitleLabelsPng", ROOT / "graphics/localized_ui/ja/title/grado_labels.png", ROOT / "graphics/localized_ui/ja/title/labels.png"),
+                ("sLocalizedUiZhHansTitleLabelsPng", ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png", ROOT / "graphics/localized_ui/zh-Hans/title/labels.png"),
+            ]
+            for sym_name, grado_png, stock_png in checks:
+                addr = syms[sym_name]
+                rom_off = addr - 0x08000000
+                g_lz = _gbagfx_compress(grado_png, work, f"{sym_name}_g")
+                s_lz = _gbagfx_compress(stock_png, work, f"{sym_name}_s")
+                self.assertEqual(rom_bytes[rom_off : rom_off + len(g_lz)], g_lz, f"ROM mismatch at {sym_name}")
+                self.assertNotEqual(rom_bytes[rom_off : rom_off + len(s_lz)], s_lz, f"stock leaked at {sym_name}")
+
+        if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
+            self.skipTest("GBA_PLAYTEST_HOST_ONLY=1")
+
+        # 2. Live libmGBA ARM7TDMI check across EN, JA, ZH-Hans.
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-mgba-probe-") as td:
+            work = Path(td)
+            src_c = work / "probe.c"
+            exe = work / "probe"
+            src_c.write_text(LIBMGBA_PROBE_SOURCE, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            if cc.returncode != 0:
+                self.skipTest(f"libmGBA host compiler unavailable: {cc.stderr.strip()}")
+
+            ribbon_hashes: list[int] = []
+            for loc_idx, test_cr in ((0, 1), (1, 0), (2, 0)):
+                res = subprocess.run(
+                    [
+                        str(exe), str(PRIMARY_ROM), str(loc_idx),
+                        hex(syms["sProcArray"]), hex(syms["gGMData"]),
+                        hex(syms["ProcScr_ExpansionLanguageSelector"]),
+                        hex(syms["ProcScr_OpAnim"]), hex(syms["gProcScr_TitleScreen"]),
+                        hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
+                        hex(syms["ProcScr_WorldMapWrapper"]), hex(syms["gProc_BMapMain"]),
+                        hex(syms["gProcScr_opinfo"]), str(test_cr),
+                    ],
+                    capture_output=True, text=True, check=True, timeout=60,
+                )
+                obs = json.loads(res.stdout.strip())
+                self.assertTrue(obs["reached_title"], obs)
+                self.assertTrue(obs["in_wm"], obs)
+                self.assertTrue(obs["exited_wm"], obs)
+                self.assertTrue(obs["reached_bmap"], obs)
+                self.assertEqual(obs["lord_id"], CHARACTER_AMELIA, obs)
+                self.assertEqual(obs["lord_loc"], WM_NODE_GRADO_KEEP, obs)
+                self.assertGreater(obs["wm_frames"], 600, obs)
+                ribbon_hashes.append(obs["ribbon_hash"])
+                if test_cr:
+                    self.assertEqual(obs["class_reel_class"], CLASS_RECRUIT, obs)
+
+            # EN, JA, and ZH-Hans must render three distinct title-banner ribbon framebuffers.
+            self.assertEqual(len(set(ribbon_hashes)), 3, f"expected 3 distinct locale title banners: {ribbon_hashes}")
+
+
+if __name__ == "__main__":
+    unittest.main()
