@@ -126,8 +126,8 @@
       "slot": "OpenMidRight"
     },
     "NPC-MERCHANT": {
-      "fid_token": "FID_Vendor",
-      "portrait_id": 102,
+      "fid_token": "FID_VillagerMan2",
+      "portrait_id": 90,
       "portrait_status": "provisional-standin",
       "slot": "OpenMidRight"
     },

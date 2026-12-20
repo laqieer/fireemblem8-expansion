@@ -339,3 +339,69 @@ control. Automated tests verify structural metatile validity, walkability,
 location-event parity, economy/clearability invariants, and live ROM rendering;
 subjective map aesthetics remain supplementary visual review.
 
+
+## TC-GRADO-PORTRAITS-001: Verify adapterVersion 2 (96x80) Grado portraits and NPC/enemy portrait bindings
+
+- **Feature / originating issue:** Restoration of Grado portrait overhaul /
+  [#566](https://github.com/laqieer/fireemblem8-expansion/issues/566)
+- **Supported profile / artifact:** `FE8_PROJECT=restoration-of-grado`
+  (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`) and default
+  `assets/manifest.json` negative control
+
+### Prerequisites
+
+Clean repository checkout with `Pillow` available for PNG inspection and the
+standard Python test environment.
+
+### Actions
+
+1. Run `python3 -m unittest scripts/assets/tests/test_grado_visuals.py`.
+2. Run `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-roster`
+   and `python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-portraits`
+   through `m6/verify_m6_slice.py check-portraits`.
+3. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
+   and visually verify dialogue scenes (`Odo`, `Perrin`, `Reva`, `Rein`,
+   `Ingrid`, `Vera`, generic enemies, and `CH-04` civilians).
+
+### Expected result
+
+All 27 original Grado portraits use `adapterVersion: 2` (`96x80` full dialogue
+bust, `mainBytes: 3840`), pack row 9 (`y=72..79`) and outer `16x32` shoulders
+so busts sit flush on dialogue boxes with zero floating gap, match `mouthClosed`
+pixel-for-pixel at `(mx * 8, my * 8)`, keep unstored top margins and TSA tile
+`(9, 0)` transparent, assign `portrait = 0` (native Class Cards) to generic
+`CH-00` enemies (`0x66`, `0x67`), assign vanilla villager portraits (`96`/`90`/
+`97`/`93`) to `CH-04` civilians, and remove `[FID_Vendor]` from dialogue
+catalogs.
+
+### Negative control
+
+Default `assets/manifest.json` emits zero `portrait_Grado*` symbols and retains
+all `adapterVersion: 1` portrait packages untouched; shifting an anchor by 1
+tile fails `verify_m2_slice.py check-portraits`.
+
+### Interactions and save compatibility
+
+Extends `FormattedPortraitPackageKind` additively with `adapterVersion: 2`
+while preserving `adapterVersion: 1`; no save layout, compatibility epoch, or
+default-project ROM changes.
+
+### Automation
+
+`scripts/assets/tests/test_grado_visuals.py`,
+`examples/restoration-of-grado/m2/verify_m2_slice.py`, and
+`tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py`
+(`test_v2_portrait_ppu_rendering_and_row9_control_on_arm`) assert every PNG,
+palette, anchor, 2D VRAM tileset tile, baseline row, generic Class Card,
+civilian portrait, catalog binding, and live `libmGBA` GBA 2D OBJ PPU
+rendering (row 9, outer shoulders, closed/talking mouth, half/closed blink,
+`FACE_DISP_FLIPPED`, and a row-9 packing removal negative control)
+deterministically. Aesthetic pixel-art quality remains verified by manual
+visual inspection.
+
+### Cleanup and limitations
+
+Temporary generation directories under `build/` are removed automatically by
+`test_grado_visuals.py`. Aesthetic art judgment is verified visually rather
+than by pixel hash.
+

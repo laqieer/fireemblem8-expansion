@@ -145,6 +145,14 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 mod.check_portraits(td)
             reva_meta.write_text(orig_meta_text, encoding="utf-8")
 
+            # Negative control 1b: shifting a portrait's eye anchor horizontally by 1 tile must fail closed.
+            bad_eye_meta = json.loads(orig_meta_text)
+            bad_eye_meta["anchors"]["eyes"][0] += 1
+            reva_meta.write_text(json.dumps(bad_eye_meta), encoding="utf-8")
+            with self.assertRaisesRegex(mod.M2VerificationError, "eyeOpen.*misaligned|eyeClosed.*misaligned"):
+                mod.check_portraits(td)
+            reva_meta.write_text(orig_meta_text, encoding="utf-8")
+
             # Negative control 2: stripping tRNS chunk from a portrait PNG must fail closed.
             reva_png = td / "graphics/portraits/grado/reva/reva.png"
             raw = reva_png.read_bytes()
