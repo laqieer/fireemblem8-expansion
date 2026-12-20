@@ -654,6 +654,8 @@
         "TC-TEXT-NATIVE-TRANSFORM-001",
         "TC-TEXT-NATIVE-GRAMMAR-001",
         "TC-TEXT-NATIVE-TERMINATOR-001",
+        "TC-CORE-UDF-001",
+        "TC-CORE-UDF-002",
         "TC-CORE-CJK-CLASSREEL-001",
         "TC-CORE-CJK-SUPPORT-001"
       ]
@@ -1118,12 +1120,14 @@
       "id": "grado-cjk-fonts",
       "title": "Optional Restoration of Grado full-corpus CJK font assets",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/563"
       ],
       "reference": "examples/restoration-of-grado/fonts/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-CJK-FONTS-001"
+        "TC-GRADO-CJK-FONTS-001",
+        "TC-GRADO-FONT-PALETTE-001"
       ]
     },
     {
@@ -6421,6 +6425,40 @@
       ]
     },
     {
+      "id": "TC-GRADO-FONT-PALETTE-001",
+      "title": "Verify GBA 2bpp foreground and outline palette invariants across cross-style CJK font borrowing",
+      "feature_id": "grado-cjk-fonts",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/563",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/fonts/README.md",
+      "anchor": "tc-grado-font-palette-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
+        "Default framework CJK font packs under graphics/fonts/cjk/ (en, ja, zh-Hans)"
+      ],
+      "purpose": "Prove cross-style FEHRR glyph borrowing and RGB FEHRR PNG decoding always remap 2bpp pixel indices to the target GBA style palette so System UI glyphs render white-with-dark-outline instead of dark inverted Talk smudges.",
+      "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v, and build make FE8_PROJECT=restoration-of-grado to capture and verify live libmGBA dark-UI screenshots in zh-Hans locale.",
+      "expected_result": "remap_cross_style_indices() and _collect_fehrr_sources() remap Talk-to-System and System-to-Talk 2bpp bitmaps cleanly, preserve widths and alignment, decode 2-color and multi-color RGB FEHRR PNGs to style-appropriate palette indices, leave 0 inverted glyphs across all Grado and default CJK System and Talk packs, and render reported zh-Hans System glyphs cleanly in white-with-dark-outline on dark UI in live libmGBA screenshots.",
+      "negative_control": "Raw un-remapped Talk tiles (including col-14 stroke / col-15 shadow edge cases) trigger is_inverted_talk_in_system_tile(), raw System tiles (including committed 人 and 入) or missing-stroke RGB tiles trigger is_inverted_system_in_talk_tile(), and injecting an inverted glyph into a Grado pack with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() to fail loudly.",
+      "interactions": "Preserves existing FEHRR_PRIORITY_POLICY, glyph codepoints, glyph advance widths, line-wrap metrics, and Latin font rendering.",
+      "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
+      "cleanup": "Temporary fixture directories created by unit tests are removed automatically upon test exit.",
+      "limitations": "Live libmGBA dark-UI screenshot verification requires building the modern FE8_PROJECT=restoration-of-grado ROM with libmGBA available; subjective display legibility on physical GBA hardware remains a separate hardware check.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check",
+          "evidence": "examples/restoration-of-grado/fonts/build_grado_fonts.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-M1-001",
       "title": "Play and verify the Restoration of Grado M1 vertical slice (CH-00 Prologue and CH-02 Opening Politics & Choice) across en, ja, and zh-Hans",
       "feature_id": "grado-m1-vertical-slice",
@@ -6920,6 +6958,81 @@
         {
           "command": "python3 examples/restoration-of-grado/text/adapter.py check-release",
           "evidence": "examples/restoration-of-grado/text/adapter.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-UDF-001",
+      "title": "Battle Forecast B-cancel does not trap or freeze modern release builds",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/561"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-udf-001-battle-forecast-b-cancel-does-not-trap-or-freeze-modern-release-builds",
+      "profiles": [
+        "Modern AAPCS release ROM (-O2)",
+        "Modern AAPCS debug ROM (-Og)"
+      ],
+      "purpose": "Verify pressing B on the Battle Forecast (attack target selection) screen cleanly returns to the Weapon Select Menu and unwinds back to responsive map control instead of trapping on a compiler-emitted udf #255 instruction.",
+      "prerequisites": "Repository root with modern ARM toolchain and headless libmGBA backend; clean blank-SRAM boot.",
+      "actions": "Run make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs (and MODERN_CONFIG=debug) or play Prologue Turn 1, move Seth to (8, 5), enter Attack -> Weapon Select -> Battle Forecast, press B to cancel, unwind menus with B, and move the map cursor LEFT.",
+      "expected_result": "gProcScr_Bmmenu_0 finishes without hanging, Weapon Select Menu (sProc_Menu + gProcCmd_MenuItemPanel) reopens, subsequent B presses return to map control with gBmSt.lock == 0, cursor moves from (4, 4) to (3, 4), and gGameClock advances continuously.",
+      "negative_control": "Pre-fix release (-O2) ROM compiles BackToAttackMenu_RestartMenu() to ldrb r3, [61]; udf #255 with no return, leaving gProcScr_Bmmenu_0 hung and map inputs permanently frozen after pressing B on Battle Forecast.",
+      "interactions": "Core UB fix with no feature flag; composes with all optional gameplay, localization, and flashcart profiles while preserving archival C89 compatibility.",
+      "save_compatibility": "No save layout, migration, configuration fingerprint, or compatibility-epoch change.",
+      "cleanup": "Use make clean_fast only when removing build outputs.",
+      "limitations": "Prologue Turn 1 navigation targets FE8_PROJECT=default; custom projects still enforce ELF udf-freedom via --skip-runtime.",
+      "automation": [
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v",
+          "evidence": "tools/gba-playtest/tests/test_udf_traps.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-UDF-002",
+      "title": "Modern ELF contains zero compiler-emitted udf trap instructions",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/561"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-udf-002-modern-elf-contains-zero-compiler-emitted-udf-trap-instructions",
+      "profiles": [
+        "Modern AAPCS release ELF (-O2)",
+        "Modern AAPCS debug ELF (-Og)",
+        "Host-only arm-none-eabi-gcc -O2 object compilation of remediated C sources"
+      ],
+      "purpose": "Verify compiled modern ELFs and remediated C translation units emit zero compiler-generated udf trap instructions under arm-none-eabi-gcc -O2 while preserving C89 declaration order for archival agbcc.",
+      "prerequisites": "Repository root with arm-none-eabi-gcc, arm-none-eabi-objdump, and Python 3.",
+      "actions": "Run GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v and make expansion-modern-udf-check MODERN_CONFIG=release|debug MODERN_ABI=aapcs.",
+      "expected_result": "arm-none-eabi-objdump -d reports zero udf trap instructions across all executable functions in release and debug ELFs, and all seven remediated C sources compile cleanly at -O2 with -Wdeclaration-after-statement and zero udf traps.",
+      "negative_control": "Pre-fix release ELF contained 13 udf #255 instructions across 12 functions; test_udf_traps.py compiles real unfixed Thumb NULL-deref and ARM __builtin_trap() fixtures at -O2 and proves verify_elf_no_udf() rejects both.",
+      "interactions": "Applies across all modern AAPCS configurations and custom projects; preserves archival C89 compatibility.",
+      "save_compatibility": "No save layout, migration, configuration fingerprint, or compatibility-epoch change.",
+      "cleanup": "Host-test scratch objects are cleaned up inside build/test-tmp/.",
+      "limitations": "Scans executable disassembly emitted by arm-none-eabi-objdump -d and intentionally ignores non-code data and symbol names.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v",
+          "evidence": "tools/gba-playtest/tests/test_udf_traps.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
+        },
+        {
+          "command": "make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_udf_checks.py"
         }
       ]
     },

@@ -5,7 +5,7 @@
         "byte_count": 95680,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.system.glyphs.2bpp",
-        "sha256": "88bbffe145d4f16e4a75e0c244d8f2d7b8fa89078c8707a285fca2340fb3d1fe",
+        "sha256": "e73499f99c8c3e6f68e7a2f13fa51393615e34acc642c58a26f70df9d9e0f4b1",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -37,7 +37,7 @@
         "byte_count": 121088,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.talk.glyphs.2bpp",
-        "sha256": "282052507682014bc150d66f93944b788b542fb80c215a1c827a49c6a39a61e6",
+        "sha256": "b8006285ccb3380df89a386eb98f20d55ba8d42ad041a225ddef906251807920",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -69,7 +69,7 @@
         "byte_count": 118784,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/zh-Hans.system.glyphs.2bpp",
-        "sha256": "246d765405cf234ae0575ca53e33dffd9b6cb495de0e573d5ce0705c30b81cfa",
+        "sha256": "4a3f82381ad5e79953c498d860583ac00e2f54ebfea52c8fd32ca90e53aaf700",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -101,7 +101,7 @@
         "byte_count": 165504,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/zh-Hans.talk.glyphs.2bpp",
-        "sha256": "83c7e6b6f417b6e6ad7efa8da781875c05dc15953b8e11ebb44381c48626beb3",
+        "sha256": "1ec538b77debaab970739294026938c793457a09c583ee644bd1056a95b76ce8",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -168,7 +168,7 @@
         "punctuation": 47,
         "same-game": 7319
       },
-      "sha256": "731ab6b3b2cac2db12b4e16fba62f27ad9a6b628d8691c55e3316d263cb5b150"
+      "sha256": "e3de1f71b8577e090013dbe678ae714f6d9cfbfba8bad1583926c0e96ff3a39b"
     },
     "inventory": {
       "path": "examples/restoration-of-grado/fonts/inventory.json",

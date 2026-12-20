@@ -319,7 +319,204 @@ def _pack_engine_tile(indices: bytes) -> bytes:
     return bytes(packed)
 
 
-def _read_fehrr_png_indices(png: bytes) -> bytes:
+def unpack_engine_tile(packed: bytes) -> bytes:
+    if len(packed) != 64:
+        raise CjkFontError("packed 2bpp glyph tile must be exactly 64 bytes")
+    indices = bytearray(256)
+    pos = 0
+    for byte in packed:
+        indices[pos] = byte & 3
+        indices[pos + 1] = (byte >> 2) & 3
+        indices[pos + 2] = (byte >> 4) & 3
+        indices[pos + 3] = (byte >> 6) & 3
+        pos += 4
+    return bytes(indices)
+
+
+def _normalize_glyph_style(style: str) -> str:
+    if style in ("item", "system"):
+        return "item"
+    if style in ("text", "talk"):
+        return "text"
+    raise CjkFontError(f"unsupported glyph style {style!r}")
+
+
+def remap_cross_style_indices(
+    indices: bytes,
+    *,
+    source_style: str,
+    target_style: str,
+) -> bytes:
+    """Remap 16x16 GBA 2bpp glyph pixel indices across FE8 system/talk palettes.
+
+    FE8 GBA 2bpp fonts use inverted foreground/shadow semantics between styles:
+    - System (``item``, Pal_Text): 2 = white/colored foreground stroke,
+      3 = 4-connected dark outline/shadow, 1 = inner anti-alias midtone, 0 = transparent.
+    - Talk (``text``, Pal_TalkText): 3 = dark charcoal foreground stroke,
+      2 = 1px right light-gray drop-shadow/anti-alias, 1 = near-background highlight,
+      0 = transparent.
+    """
+    if len(indices) != 256 or any(value > 3 for value in indices):
+        raise CjkFontError("glyph indices must contain 256 values in 0..3")
+    src = _normalize_glyph_style(source_style)
+    dst = _normalize_glyph_style(target_style)
+    if src == dst:
+        return bytes(indices)
+
+    if src == "text" and dst == "item":
+        fg = {
+            (row, col)
+            for row in range(16)
+            for col in range(16)
+            if indices[row * 16 + col] == 3
+        }
+        if not fg:
+            fg = {
+                (row, col)
+                for row in range(16)
+                for col in range(16)
+                if indices[row * 16 + col] != 0
+            }
+        if not fg:
+            return bytes(indices)
+        max_row = max(row for row, _ in fg)
+        min_col = min(col for _, col in fg)
+        max_col = max(col for _, col in fg)
+        # Reserve col 0 for the left dark outline when the shifted glyph + right outline
+        # stay inside the 16px tile, and align 12px-tall Talk fonts (baseline row <= 12)
+        # down 1px to match native System baseline row 13 (outline row 14).
+        dc = 1 if (min_col == 0 and max_col + 2 <= 15) else 0
+        dr = 1 if max_row <= 12 else 0
+        shifted = {(row + dr, col + dc) for row, col in fg}
+        out = bytearray(256)
+        for row, col in shifted:
+            out[row * 16 + col] = 2
+        for row, col in shifted:
+            for nr, nc in ((row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)):
+                if 0 <= nr < 16 and 0 <= nc < 16 and out[nr * 16 + nc] == 0:
+                    out[nr * 16 + nc] = 3
+        return bytes(out)
+
+    # src == "item" and dst == "text"
+    fg = {
+        (row, col)
+        for row in range(16)
+        for col in range(16)
+        if indices[row * 16 + col] == 2
+    }
+    aa = {
+        (row, col)
+        for row in range(16)
+        for col in range(16)
+        if indices[row * 16 + col] == 1
+    }
+    if not fg:
+        fg = {
+            (row, col)
+            for row in range(16)
+            for col in range(16)
+            if indices[row * 16 + col] != 0
+        }
+        aa = set()
+    if not fg:
+        return bytes(indices)
+    min_col = min(col for _, col in (fg | aa))
+    dc = -1 if min_col >= 1 else 0
+    out = bytearray(256)
+    for row, col in fg:
+        out[row * 16 + col + dc] = 3
+    for row, col in aa:
+        pos = row * 16 + col + dc
+        if out[pos] == 0:
+            out[pos] = 2
+    for row, col in fg:
+        nc = col + dc + 1
+        if nc < 16 and out[row * 16 + nc] == 0:
+            out[row * 16 + nc] = 2
+    return bytes(out)
+
+
+def _has_complete_inbounds_outline(indices: bytes) -> bool:
+    """Return True when every value-2 stroke pixel is fully surrounded by non-zero in-bounds 4-neighbors."""
+    if 3 not in indices or 2 not in indices:
+        return False
+    for row in range(16):
+        base = row * 16
+        for col in range(16):
+            if indices[base + col] != 2:
+                continue
+            if row > 0 and indices[base - 16 + col] == 0:
+                return False
+            if row < 15 and indices[base + 16 + col] == 0:
+                return False
+            if col > 0 and indices[base + col - 1] == 0:
+                return False
+            if col < 15 and indices[base + col + 1] == 0:
+                return False
+    return True
+
+
+def _has_talk_right_shadow(indices: bytes) -> bool:
+    """Return True when value-2 pixels form Talk right-edge drop shadows rather than System strokes."""
+    if 3 not in indices:
+        return False
+    if _has_complete_inbounds_outline(indices):
+        return False
+    n2 = 0
+    p2_left3 = 0
+    p2_right0 = 0
+    p2_adj2_h = 0
+    for row in range(16):
+        base = row * 16
+        for col in range(16):
+            if indices[base + col] != 2:
+                continue
+            n2 += 1
+            left = indices[base + col - 1] if col > 0 else 0
+            right = indices[base + col + 1] if col < 15 else 0
+            if left == 3:
+                p2_left3 += 1
+            if right == 0:
+                p2_right0 += 1
+            if left == 2 or right == 2:
+                p2_adj2_h += 1
+    if n2 == 0:
+        return False
+    return (
+        (p2_right0 / n2) >= 0.15
+        or ((p2_left3 / n2) >= 0.85 and (p2_adj2_h / n2) <= 0.15 and p2_right0 > 0)
+    )
+
+
+def is_inverted_talk_in_system_tile(indices: bytes) -> bool:
+    """Return True if a non-blank 16x16 System tile has Talk-style 2bpp indices."""
+    if len(indices) != 256 or any(value > 3 for value in indices):
+        raise CjkFontError("glyph indices must contain 256 values in 0..3")
+    if not any(indices):
+        return False
+    if 2 not in indices:
+        return True
+    return _has_talk_right_shadow(indices)
+
+
+def is_inverted_system_in_talk_tile(indices: bytes) -> bool:
+    """Return True if a non-blank 16x16 Talk tile lacks dark strokes or keeps System outline."""
+    if len(indices) != 256 or any(value > 3 for value in indices):
+        raise CjkFontError("glyph indices must contain 256 values in 0..3")
+    if not any(indices):
+        return False
+    if 3 not in indices:
+        return True
+    if 2 not in indices:
+        return False
+    return not _has_talk_right_shadow(indices)
+
+
+def _read_fehrr_png_indices(
+    png: bytes,
+    *,
+    source_style: str | None = None,
+) -> bytes:
     if not png.startswith(PNG_SIGNATURE):
         raise CjkFontError("FEHRR glyph has an invalid PNG signature")
     position = len(PNG_SIGNATURE)
@@ -442,9 +639,24 @@ def _read_fehrr_png_indices(png: bytes) -> bytes:
             (pixel for pixel in frequencies if pixel != background),
             key=lambda pixel: (sum(pixel), pixel),
         )
-        palette_indices = {
-            pixel: min(index + 1, 3) for index, pixel in enumerate(foreground)
-        }
+        if not foreground:
+            palette_indices = {}
+        elif len(foreground) == 1:
+            normalized = (
+                _normalize_glyph_style(source_style)
+                if source_style is not None
+                else "text"
+            )
+            # Single-ink RGB glyphs decode directly to the style's foreground index
+            # (2 for System/item, 3 for Talk/text).
+            palette_indices = {foreground[0]: 2 if normalized == "item" else 3}
+        elif len(foreground) == 2:
+            # Match FEHRR 2bpp palette order: darkest pixel = index 3, brighter = index 2.
+            palette_indices = {foreground[0]: 3, foreground[1]: 2}
+        else:
+            palette_indices = {pixel: 1 for pixel in foreground}
+            palette_indices[foreground[0]] = 3
+            palette_indices[foreground[-1]] = 2
         indices = bytearray(
             0 if pixel == background else palette_indices[pixel] for pixel in pixels
         )
@@ -645,6 +857,7 @@ def _collect_fehrr_sources(
                     ]:
                         source_record = supplemental_records[source_style].get(scalar)
                         if source_record is not None:
+                            selected_style = source_style
                             selection_kind = "fehrr_supplemental"
                             glyph_directory = glyph_dir
                             selected_map = supplemental_map
@@ -664,11 +877,19 @@ def _collect_fehrr_sources(
                 if not glyph_path.is_file():
                     raise CjkFontError(f"{glyph_path}: FEHRR glyph is missing")
                 png = glyph_path.read_bytes()
-                packed = _pack_engine_tile(_read_fehrr_png_indices(png))
+                indices = _read_fehrr_png_indices(png, source_style=selected_style)
+                if selected_style != source_style:
+                    indices = remap_cross_style_indices(
+                        indices,
+                        source_style=selected_style,
+                        target_style=source_style,
+                    )
+                packed = _pack_engine_tile(indices)
                 if not any(packed):
                     fallback_style = FEHRR_CROSS_STYLE[selected_style]
                     fallback_record = records[fallback_style].get(scalar)
                     if fallback_record is not None:
+                        source_record = fallback_record
                         selected_style = fallback_style
                         selection_kind = "same_game_cross_style"
                         glyph_directory = f"glyph/{FEHRR_LOCALES[locale]}"
@@ -679,7 +900,16 @@ def _collect_fehrr_sources(
                         )
                         glyph_path = source_root / relative_glyph
                         png = glyph_path.read_bytes()
-                        packed = _pack_engine_tile(_read_fehrr_png_indices(png))
+                        indices = _read_fehrr_png_indices(
+                            png, source_style=selected_style
+                        )
+                        if selected_style != source_style:
+                            indices = remap_cross_style_indices(
+                                indices,
+                                source_style=selected_style,
+                                target_style=source_style,
+                            )
+                        packed = _pack_engine_tile(indices)
                     if not any(packed):
                         selection_counts["febuilder_fallback"] += 1
                         fallback_rows.append(
@@ -1882,6 +2112,18 @@ def _check_runtime_split_assets(root: Path, asset_manifest: Mapping[str, object]
                     or sha256_bytes(bitmap) != row.get("packed_sha256")
                 ):
                     raise CjkFontError(f"{prefix}: FEHRR glyph payload drifted")
+                if kind == "same_game_cross_style":
+                    tile_indices = unpack_engine_tile(bitmap)
+                    if (
+                        runtime_style == "system"
+                        and is_inverted_talk_in_system_tile(tile_indices)
+                    ) or (
+                        runtime_style == "talk"
+                        and is_inverted_system_in_talk_tile(tile_indices)
+                    ):
+                        raise CjkFontError(
+                            f"{prefix}: cross-style glyph {scalar_text(scalar)} has inverted 2bpp palette indices"
+                        )
             else:
                 fallback = fallback_rows.get(scalar)
                 if (

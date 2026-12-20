@@ -2146,6 +2146,128 @@ Reset the disposable worktree edits and use `make clean_fast` only for build
 artifacts. This is a typed lowering convenience, not a new event language,
 campaign, class pack, or unit ruleset.
 
+## TC-CORE-UDF-001: Battle Forecast B-cancel does not trap or freeze modern release builds
+
+- **Feature / originating issue:** `modern-framework-build` /
+  [#561](https://github.com/laqieer/fireemblem8-expansion/issues/561).
+- **Supported configuration or artifact:** modern AAPCS `release` (`-O2`) and
+  `debug` (`-Og`) ROMs (`build/expansion-modern/<config>/aapcs/fireemblem8.gba`
+  with matching `.elf`).
+- **Prerequisites and clean starting state:** repository root with
+  `arm-none-eabi` toolchain and headless `libmGBA` backend; clean boot with
+  blank SRAM.
+
+### Actions
+
+1. Build the modern release (and debug) ROM and run
+   `make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+   (and `MODERN_CONFIG=debug`).
+2. Or play manually from a clean boot: start a New Game on Normal mode, skip
+   to Prologue Turn 1, select Seth at `(4, 4)`, move to `(8, 5)` adjacent to
+   the enemy Fighter at `(8, 6)`, choose `Attack`, select a weapon to open the
+   Battle Forecast / target-selection screen, and press `B`.
+3. Press `B` three more times to unwind Weapon Select, Unit Action Menu, and
+   unit selection, then press `LEFT` on the map cursor.
+
+### Expected result
+
+Pressing `B` on the Battle Forecast executes `AttackMapSelect_Cancel()` ->
+`gProcScr_Bmmenu_0` -> `BackToAttackMenu_RestartMenu()` ->
+`UnitActionMenu_Attack(NULL, NULL)` without executing an undefined-instruction
+trap. `gProcScr_Bmmenu_0` exits cleanly, Weapon Select Menu (`sProc_Menu` +
+`gProcCmd_MenuItemPanel`) reopens, further `B` presses unwind to map control
+with `gBmSt.lock == 0`, the map cursor moves from `(4, 4)` to `(3, 4)`, and
+`gGameClock` advances continuously.
+
+### Negative control
+
+Before the fix, `arm-none-eabi-gcc -O2` proves `menuItem` is unconditionally
+`NULL` inside `BackToAttackMenu_RestartMenu()` (`UnitActionMenu_Attack(NULL, NULL)`)
+and compiles the entire function to `ldrb r3, [61]; udf #255` (`0xdeff`) with
+no return epilogue. Pressing `B` on Battle Forecast in the pre-fix release ROM
+traps and hangs inside `gProcScr_Bmmenu_0`, Weapon Select never reopens, and
+map inputs become permanently unresponsive.
+
+### Interactions and save compatibility
+
+Core undefined-behavior fix with no feature flag or configuration change.
+Preserves default save layout, `EXPANSION_SAVE_COMPAT_EPOCH`, generated data,
+localization, and archival `agbcc` C89 compatibility.
+
+### Automation
+
+- `make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_udf_checks.py`.
+- `make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_udf_checks.py`.
+- `python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v`
+  — `tools/gba-playtest/tests/test_udf_traps.py`.
+
+### Cleanup and limitations
+
+Use `make clean_fast` only when build artifacts must be removed. The runtime
+Prologue navigation script targets `FE8_PROJECT=default`; custom projects still
+run the ELF `udf` structural audit via `--skip-runtime`.
+
+## TC-CORE-UDF-002: Modern ELF contains zero compiler-emitted udf trap instructions
+
+- **Feature / originating issue:** `modern-framework-build` /
+  [#561](https://github.com/laqieer/fireemblem8-expansion/issues/561).
+- **Supported configuration or artifact:** modern AAPCS `release` (`-O2`) and
+  `debug` (`-Og`) linked ELFs (`build/expansion-modern/<config>/aapcs/fireemblem8.elf`)
+  and compiled `-O2` object files of the seven remediated C translation units.
+- **Prerequisites and clean starting state:** repository root with
+  `arm-none-eabi-gcc`, `arm-none-eabi-objdump`, and Python 3.
+
+### Actions
+
+1. Run `python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v` (or
+   `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v`
+   in the host-only lane).
+2. Run `make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+   and `make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+
+### Expected result
+
+`arm-none-eabi-objdump -d` disassembly of the modern `release` and `debug` ELFs
+reports zero `udf` trap instructions across all executable functions, and all
+seven fixed C translation units (`src/bmarena.c`, `src/bmmenu.c`,
+`src/bmunit.c`, `src/cp_0803E2F4.c`, `src/mu.c`, `src/playerphase.c`,
+`src/sysutil.c`) compile cleanly at `-O2` with `-std=gnu89` C89 declaration
+ordering and zero `udf` traps.
+
+### Negative control
+
+Pre-fix modern release ELFs emit 13 `udf #255` (`0xdeff`) traps across 12
+functions (`ArenaGenerateOpposingClassId`, `BackToAttackMenu_RestartMenu`,
+`CanClassWieldWeaponType`, `LoadUnit` ×2, `GetClassSMSId`,
+`GetEscapePointStructThingMaybe`, `GetUnitMu`, `DisplayMoveRangeGraphics`,
+`BgAffinScaling`, `BgAffinAnchoring`, `BgAffinScalingHighPrecision`,
+`BgAffinAnchoringHighPrecision`). `test_udf_traps.py` compiles real unfixed
+Thumb NULL-dereference and ARM `__builtin_trap()` fixtures with
+`arm-none-eabi-gcc -O2` and proves `verify_elf_no_udf()` rejects both.
+
+### Interactions and save compatibility
+
+Applies to every modern AAPCS build configuration and project without altering
+save formats, configuration fingerprints, or archival `agbcc` compatibility.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p test_udf_traps.py -v`
+  — `tools/gba-playtest/tests/test_udf_traps.py`.
+- `make expansion-modern-udf-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_udf_checks.py`.
+- `make expansion-modern-udf-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_udf_checks.py`.
+
+### Cleanup and limitations
+
+Temporary host-test object files are written and cleaned inside
+`build/test-tmp/`. The audit scans executable disassembly produced by
+`arm-none-eabi-objdump -d` and does not match non-code data blobs or symbol
+names.
+
 ## TC-CORE-CH5X-ISOLATION-001: Restrict vanilla Ch5x slot-5 isolation to vanilla Ch5x metadata
 
 - **Feature / originating issue:** `project-input-selection` /
