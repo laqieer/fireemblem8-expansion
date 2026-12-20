@@ -241,6 +241,7 @@ static void TestSetupChapterMapTiles(u8 chapterIndex)
     {
         sTestBmMapBaseTileRows[4][5] = 0x0DA0;  /* Village 1 (5,4) */
         sTestBmMapBaseTileRows[7][11] = 0x0DA0; /* Village 2 (11,7) */
+        sTestBmMapBaseTileRows[5][8] = 0x0C90;  /* House (8,5) */
     }
     else if (chapterIndex == CHAPTER_L_3)
     {
@@ -570,6 +571,17 @@ static int CountUnitItemId(const struct Unit * unit, int itemId)
         return 0;
     for (i = 0; i < UNIT_ITEM_COUNT; i++)
         if ((unit->items[i] & 0xFF) == itemId)
+            count++;
+    return count;
+}
+
+static int CountConvoyItemId(int itemId)
+{
+    int i;
+    int count = 0;
+
+    for (i = 0; i < 200; i++)
+        if ((sTestConvoyItems[i] & 0xFF) == itemId)
             count++;
     return count;
 }
@@ -3619,6 +3631,168 @@ static void RunTestRound7EscapeAiAudit(void)
     }
 }
 
+/* Issue #567 behavioral EventScr tests:
+ *  (1) CH-01 (8,5) House Visit dispatched through real StartAvailableTileEvent(8, 5):
+ *      first visit grants exactly 1 ITEM_LANCE_JAVELIN; second visit does NOT grant another;
+ *      full 5-slot inventory delivers the Javelin to convoy without dropping it.
+ *  (2) CH-04 EventScr_GradoCh04_Ending for evacuation counts 0, 1, 2, 3, and 4:
+ *      0 -> no reward, 1-2 -> 1 Vulnerary, 3-4 -> 1 Elixir, tested for BOTH open inventory
+ *      and full 5-slot inventory (convoy overflow delivery). */
+static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
+{
+    static const u8 kCh04Civs[4] = {
+        GRADO_CHAR_CH04_CIV_01,
+        GRADO_CHAR_CH04_CIV_02,
+        GRADO_CHAR_CH04_CIV_03,
+        GRADO_CHAR_CH04_CIV_04,
+    };
+    int evacCount, fullInv;
+
+    /* 1a. CH-01 House (8,5): first Visit grants exactly 1 ITEM_LANCE_JAVELIN; replay grants 0. */
+    {
+        struct Unit * amelia;
+        int k;
+
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = 0;
+        amelia->xPos = 8;
+        amelia->yPos = 5;
+        gActiveUnit = amelia;
+
+        EXPECT(gBmMapTerrain[5][8] == TERRAIN_HOUSE);
+        EXPECT(GetAvailableTileEventCommand(8, 5) == TILE_COMMAND_VISIT);
+        EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_JAVELIN) == 0);
+        EXPECT(CountConvoyItemId(ITEM_LANCE_JAVELIN) == 0);
+
+        sAutoRunCalledEvents = 1;
+        StartAvailableTileEvent(8, 5);
+        sAutoRunCalledEvents = 0;
+
+        EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_LANCE_JAVELIN);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_JAVELIN) == 1);
+        EXPECT(CountConvoyItemId(ITEM_LANCE_JAVELIN) == 0);
+        EXPECT(GetAvailableTileEventCommand(8, 5) == TILE_COMMAND_NONE);
+
+        /* Second visit at (8,5) must NOT grant a second Javelin. */
+        sAutoRunCalledEvents = 1;
+        StartAvailableTileEvent(8, 5);
+        sAutoRunCalledEvents = 0;
+        EXPECT(sPopupItemGotCount == 1);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_JAVELIN) == 1);
+        EXPECT(CountConvoyItemId(ITEM_LANCE_JAVELIN) == 0);
+    }
+
+    /* 1b. CH-01 House (8,5): full 5-slot inventory delivers Javelin to convoy once. */
+    {
+        struct Unit * amelia;
+        int k;
+
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            amelia->items[k] = ITEM_LANCE_IRON;
+        amelia->xPos = 8;
+        amelia->yPos = 5;
+        gActiveUnit = amelia;
+
+        sAutoRunCalledEvents = 1;
+        StartAvailableTileEvent(8, 5);
+        StartAvailableTileEvent(8, 5);
+        sAutoRunCalledEvents = 0;
+
+        EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_LANCE_JAVELIN);
+        EXPECT(sOverflowConvoyCount == 1 && sLastOverflowItem == ITEM_LANCE_JAVELIN);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
+        EXPECT(CountUnitItemId(amelia, ITEM_LANCE_JAVELIN) == 0);
+        EXPECT(CountConvoyItemId(ITEM_LANCE_JAVELIN) == 1);
+    }
+
+    /* 2. CH-04 EventScr_GradoCh04_Ending: evacuation counts 0..4 with open & full 5-slot inventory. */
+    for (fullInv = 0; fullInv <= 1; fullInv++)
+    {
+        for (evacCount = 0; evacCount <= 4; evacCount++)
+        {
+            struct Unit * amelia;
+            u16 val = 0;
+            int k;
+
+            ResetTestWorld(CHAPTER_L_4, 0);
+            GradoCh04_InitOpeningState();
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            EXPECT(amelia != NULL);
+            for (k = 0; k < UNIT_ITEM_COUNT; k++)
+                amelia->items[k] = fullInv ? ITEM_LANCE_IRON : 0;
+
+            for (k = 0; k < evacCount; k++)
+                EXPECT(GradoCh04_EvacuateCivilianByPid(kCh04Civs[k]) == 1);
+            if (evacCount > 0)
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &val)
+                       == GRADO_STATE_VALUE_VALID && val == (u16)evacCount);
+
+            RunCompiledEventScr((const EventScr *)gGradoCh04Events.endingSceneEvents);
+
+            if (evacCount == 0)
+            {
+                EXPECT(sPopupItemGotCount == 0);
+                EXPECT(sOverflowConvoyCount == 0);
+                EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+                EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+                EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+                EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+            }
+            else if (evacCount == 1 || evacCount == 2)
+            {
+                EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_VULNERARY);
+                if (!fullInv)
+                {
+                    EXPECT(sOverflowConvoyCount == 0);
+                    EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 1);
+                    EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+                }
+                else
+                {
+                    EXPECT(sOverflowConvoyCount == 1 && sLastOverflowItem == ITEM_VULNERARY);
+                    EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
+                    EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 1);
+                    EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+                }
+            }
+            else
+            {
+                EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_ELIXIR);
+                if (!fullInv)
+                {
+                    EXPECT(sOverflowConvoyCount == 0);
+                    EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 1);
+                    EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+                }
+                else
+                {
+                    EXPECT(sOverflowConvoyCount == 1 && sLastOverflowItem == ITEM_ELIXIR);
+                    EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
+                    EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
+                    EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 1);
+                    EXPECT(CountConvoyItemId(ITEM_VULNERARY) == 0);
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -3633,6 +3807,7 @@ int main(void)
     RunTestRound4ReviewRegressions();
     RunTestRound6ReviewRegressions();
     RunTestRound7EscapeAiAudit();
+    RunTestCh01HouseJavelinAndCh04EvacRewards();
 
     printf(
         "{\"status\":\"ok\","
@@ -3642,7 +3817,10 @@ int main(void)
         "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\","
         "\"ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST\","
         "\"ROUND6-TURN-EVENT-DEAD-WITHDRAWN-BOSS-GUARDS\","
-        "\"ROUND7-SPAWNED-ESCAPE-AI-AUDIT\"]}\n"
+        "\"ROUND7-SPAWNED-ESCAPE-AI-AUDIT\","
+        "\"CH01-HOUSE-JAVELIN-CH04-EVAC-REWARDS\"],"
+        "\"ch01_house_javelin_verified\":true,"
+        "\"ch04_evac_reward_tiers_verified\":true}\n"
     );
     return 0;
 }

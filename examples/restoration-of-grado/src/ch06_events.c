@@ -118,7 +118,7 @@ static const struct UnitDefinition sGradoCh06Enemies[] = {
         .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     {
-        .charIndex = GRADO_CHAR_CH06_AMBUSHER,
+        .charIndex = GRADO_CHAR_CH01_MONSTER,
         .classIndex = CLASS_REVENANT,
         .allegiance = FACTION_ID_RED,
         .level = 8,

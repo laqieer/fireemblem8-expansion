@@ -53,22 +53,39 @@ M4_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
 ]
 
 
-def _load_terrains(repo_root: Path) -> tuple[dict[str, int], bytes]:
-    ter_src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
+def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
+    def _pick(rel: str) -> Path:
+        cand = repo_root / rel
+        return cand if cand.exists() else REPO_ROOT / rel
+
+    ter_src = _pick("include/constants/terrains.h").read_text(encoding="utf-8")
     tmap = {m.group(1): int(m.group(2), 0) for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", ter_src)}
-    tc1_src = (repo_root / "graphics/map/TileConfiguration1.S").read_text(encoding="utf-8")
-    vals: list[int] = []
-    for raw in tc1_src.splitlines():
-        ln = raw.split("@", 1)[0].strip()
-        if not ln.startswith(".byte"):
-            continue
-        for tok in ln[5:].split(","):
-            tok = tok.strip()
-            if tok:
-                vals.append(tmap[tok] if tok in tmap else int(tok, 0))
-    if len(vals) != 1024:
-        raise M4VerificationError(f"TileConfiguration1.S yielded {len(vals)} entries")
-    return tmap, bytes(vals)
+    asset_src = re.sub(r"/\*.*?\*/", " ", _pick("src/data/data_8B363C.c").read_text(encoding="utf-8"), flags=re.S)
+    tbl_m = re.search(r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};", asset_src, re.S)
+    assert tbl_m is not None
+    entries = [tok.strip() for tok in tbl_m.group(1).split(",") if tok.strip()]
+    slot_tc = {i: sym for i, sym in enumerate(entries) if sym.endswith("TileConfiguration") or re.fullmatch(r"TileConfiguration\d+", sym)}
+    chdata = re.sub(r"/\*.*?\*/", " ", _pick("examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8"), flags=re.S)
+    tc_cache: dict[str, bytes] = {}
+    by_slug: dict[str, bytes] = {}
+    for m in re.finditer(r'\.internalName\s*=\s*"GRADO_(CH[0-9A-Z]+)".*?\.tileConfigId\s*=\s*(\d+)', chdata, re.S):
+        slug, tc_slot = m.group(1), int(m.group(2))
+        sym = slot_tc[tc_slot]
+        if sym not in tc_cache:
+            vals: list[int] = []
+            for raw in _pick(f"graphics/map/{sym}.S").read_text(encoding="utf-8").splitlines():
+                ln = raw.split("@", 1)[0].strip()
+                if not ln.startswith(".byte"):
+                    continue
+                for tok in ln[5:].split(","):
+                    tok = tok.strip()
+                    if tok:
+                        vals.append(tmap[tok] if tok in tmap else int(tok, 0))
+            if len(vals) != 1024:
+                raise M4VerificationError(f"{sym}.S yielded {len(vals)} entries")
+            tc_cache[sym] = bytes(vals)
+        by_slug[slug] = tc_cache[sym]
+    return tmap, by_slug
 
 
 def _decode_mar(mar_path: Path, json_path: Path, w: int, h: int) -> list[list[int]]:
@@ -287,7 +304,7 @@ def _parse_unit_spawns(c_path: Path) -> list[tuple[int, int]]:
 
 
 def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    tmap, tc1 = _load_terrains(repo_root)
+    tmap, tc_by_slug = _load_terrains(repo_root)
     impassable = {
         tmap["TERRAIN_NONE"],
         tmap["TERRAIN_WALL_REGULAR"],
@@ -304,6 +321,7 @@ def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     ldir = repo_root / "graphics/map/layout/grado"
     for slug, c_file, w, h, landmarks in M4_MAP_SPECS:
+        tc = tc_by_slug[slug]
         grid = _decode_mar(ldir / f"{slug}.mar", ldir / f"{slug}.json", w, h)
         spawns = _parse_unit_spawns(repo_root / "examples/restoration-of-grado/src" / c_file)
         if not spawns:
@@ -311,8 +329,8 @@ def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         for x, y in list(spawns) + landmarks:
             if not (0 <= x < w and 0 <= y < h):
                 raise M4VerificationError(f"{slug}: coordinate ({x},{y}) out of {w}x{h} bounds")
-            if tc1[grid[y][x]] in impassable:
-                raise M4VerificationError(f"{slug}: coordinate ({x},{y}) sits on impassable terrain 0x{tc1[grid[y][x]]:02X}")
+            if tc[grid[y][x]] in impassable:
+                raise M4VerificationError(f"{slug}: coordinate ({x},{y}) sits on impassable terrain 0x{tc[grid[y][x]]:02X}")
         summary[slug] = {"width": w, "height": h, "spawns_verified": len(spawns), "landmarks_verified": len(landmarks)}
     return summary
 

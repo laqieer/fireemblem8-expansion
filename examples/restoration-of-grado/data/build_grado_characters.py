@@ -698,6 +698,46 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
     convoy["miniPortrait"] = 5
 
+    # 8b. Issue #567: Authentic enemy faction naming across all 22 chapters using stock
+    # trilingual FE8 text IDs (0x0255 Monster/魔物, 0x02DE Brigand/山贼, 0x02C5 Thief/盗贼,
+    # 0x024F Bandit/无赖, 0x024D Soldier/古拉德兵, 0x024E Remnant/古拉德残部 — all <=40px).
+    # Eliminates monsters/brigands displaying as Grado Soldiers or Link-Arena "Enemy" (0x0267).
+    enemy_faction_specs: tuple[tuple[int, int, int, str | None, int | None], ...] = (
+        # (cid, nameTextId, descTextId, defaultClass_or_None, miniPortrait_or_None)
+        (0x85, 0x02C5, 0x02AC, "CLASS_THIEF",      3),  # CH-02 Agitator Thief
+        (0x86, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-02 Riot Brigand
+        (0x88, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-01 Brigand
+        (0x89, 0x024E, 0x02AA, "CLASS_MERCENARY",  4),  # CH-01 Deserter
+        (0x8A, 0x024E, 0x02AA, "CLASS_FIGHTER",    4),  # CH-01 Residue Soldier
+        (0x8B, 0x0255, 0x02B1, "CLASS_REVENANT",   1),  # CH-01/06/09/11 Monster (Revenant/Mogall)
+        (0x8E, 0x024E, 0x02AA, "CLASS_ARCHER",     4),  # CH-03 Camp Archer (Grado Remnant)
+        (0x90, 0x0255, 0x02B1, "CLASS_REVENANT",   1),  # CH-04 Chasm Monster (Revenant/Bael/Mogall/Gargoyle)
+        (0x91, 0x024F, 0x02AB, "CLASS_MERCENARY",  3),  # CH-05 Arsonist Rogue
+        (0x92, 0x0255, 0x02B1, "CLASS_BONEWALKER", 1),  # CH-05X Resonance Phantom/Monster
+        (0x93, 0x024F, 0x02AB, "CLASS_MERCENARY",  3),  # CH-06 Border Ambusher
+        (0x94, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 4),# CH-07 Wavering Wyvern Guard
+        (0x95, 0x024D, 0x02A9, "CLASS_WYVERN_RIDER", 4),# CH-07 Hardline Wyvern Soldier
+        (0x96, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-08 Salt Road Rebel/Brigand
+        (0x99, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-09 Camp Rioter/Brigand
+        (0x9B, 0x024F, 0x02B0, "CLASS_MYRMIDON",   3),  # CH-10 Trial Assassin
+        (0x9D, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-11 Famine Raider/Brigand
+        (0x9E, 0x0255, 0x02B1, "CLASS_BONEWALKER", 1),  # CH-12 Summoned Shade/Monster
+        (0x9F, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 4),# CH-13 Old-Guard Wyvern Remnant
+        (0xA1, 0x0255, 0x02B1, "CLASS_GARGOYLE",   1),  # CH-13 Mountain Monster (Gargoyle)
+        (0xA2, 0x024E, 0x02AA, "CLASS_CAVALIER",   4),  # CH-14 Restorationist Remnant
+        (0xA6, 0x024D, 0x02A9, "CLASS_FIGHTER",    4),  # CH-15 Border Militia Soldier
+        (0xA8, 0x0255, 0x02B1, "CLASS_CYCLOPS",    1),  # CH-16 Fissure Monster (Cyclops/Gorgon/Wight)
+        (0xAA, 0x024D, 0x02A9, "CLASS_PALADIN",    4),  # CH-18 Coup Guard Soldier (was Monster!)
+    )
+    for cid, name_tid, desc_tid, def_cls, mini_pid in enemy_faction_specs:
+        erow = by_cid[cid]
+        erow["nameTextId"] = name_tid
+        erow["descTextId"] = desc_tid
+        if def_cls is not None:
+            erow["defaultClass"] = def_cls
+        if mini_pid is not None:
+            erow["miniPortrait"] = mini_pid
+
     # 9. M7 (#335): bind authoritative SupportData_* strictly to the 26 playable
     # Grado characters and strip stale vanilla supportData from all other 230 rows.
     sup_doc = json.loads(

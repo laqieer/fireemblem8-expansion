@@ -362,7 +362,10 @@ def _load_terrain_constants(repo_root: Path) -> dict[str, int]:
 
 def _parse_tile_config_terrain_lut(repo_root: Path, tc_num: int, terrains: dict[str, int]) -> list[int]:
     """Parse a committed TileConfiguration<N>.S into its 1024-entry terrain LUT."""
-    path = repo_root / f"graphics/map/TileConfiguration{tc_num}.S"
+    rel = f"graphics/map/TileConfiguration{tc_num}.S"
+    path = repo_root / rel
+    if not path.exists():
+        path = REPO_ROOT / rel
     lut: list[int] = []
     for m in re.finditer(r"^\s*\.byte\s+(.+)$", path.read_text(encoding="utf-8"), re.M):
         for tok in m.group(1).split(","):
@@ -380,12 +383,24 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
     from scripts.assets import tmx as tmx_mod
 
     terrains = _load_terrain_constants(repo_root)
+    tc_specs: list[tuple[int, int]] = [
+        (3, 1),
+        (16, 2),
+        (26, 3),
+        (48, 4),
+        (62, 5),
+        (68, 6),
+        (97, 8),
+    ]
     lut_by_tile_config_id: dict[int, list[int]] = {
-        3: _parse_tile_config_terrain_lut(repo_root, 1, terrains),
-        62: _parse_tile_config_terrain_lut(repo_root, 5, terrains),
+        tc_id: _parse_tile_config_terrain_lut(repo_root, tc_num, terrains)
+        for tc_id, tc_num in tc_specs
     }
 
-    chdata_txt = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
+    chdata_path = repo_root / "examples/restoration-of-grado/providers/chapterdata.c"
+    if not chdata_path.exists():
+        chdata_path = REPO_ROOT / "examples/restoration-of-grado/providers/chapterdata.c"
+    chdata_txt = chdata_path.read_text(encoding="utf-8")
     tile_cfg_by_suffix: dict[str, int] = {}
     for m in re.finditer(
         r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh(\w+)ChapterData\s*=\s*\{(.*?)^\};",
@@ -445,6 +460,14 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
             lines.append("    " + ", ".join(str(v) for v in vals[off : off + 32]) + ",")
         return f"static const u8 {name}[{len(vals)}] = {{\n" + "\n".join(lines) + "\n};\n"
 
+    lut_decls = "\n".join(
+        _fmt_lut(f"gGradoM9TileConfig{tc_num}TerrainLut", lut_by_tile_config_id[tc_id])
+        for tc_id, tc_num in tc_specs
+    )
+    lut_cases = "\n".join(
+        f"        case {tc_id}: return gGradoM9TileConfig{tc_num}TerrainLut;"
+        for tc_id, tc_num in tc_specs
+    )
     out_header.write_text(
         "#ifndef GUARD_GRADO_M9_MAP_TERRAIN_H\n"
         "#define GUARD_GRADO_M9_MAP_TERRAIN_H\n\n"
@@ -454,10 +477,17 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
         "    u8 tileConfigId;\n"
         "    u8 tiles[20][20];\n"
         "};\n\n"
-        + _fmt_lut("gGradoM9TileConfig1TerrainLut", lut_by_tile_config_id[3])
+        + lut_decls
         + "\n"
-        + _fmt_lut("gGradoM9TileConfig5TerrainLut", lut_by_tile_config_id[62])
+        "static const u8 * GradoM9_GetTileConfigTerrainLut(u8 tileConfigId)\n"
+        "{\n"
+        "    switch (tileConfigId)\n"
+        "    {\n"
+        + lut_cases
         + "\n"
+        "        default: return NULL;\n"
+        "    }\n"
+        "}\n\n"
         "static const struct GradoM9ChapterTerrain gGradoM9ChapterTerrains[22] = {\n"
         + "\n".join(entries_c)
         + "\n};\n\n"
@@ -735,9 +765,9 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if (
             res.get("status") != "ok"
             or res.get("anchors_verified") != 8
-            or res.get("boss_dream_terrain_id") != 0x0B
+            or res.get("boss_dream_terrain_id") != 0x1D
             or res.get("boss_dream_terrain_avoid") != 20
-            or res.get("boss_dream_terrain_def") != 3
+            or res.get("boss_dream_terrain_def") != 1
             or res.get("ch08_krahl_fought_before_clear") is not True
             or res.get("ch08_postclear_rewards_deferred") is not True
             or res.get("difficulty_chapter_runs") != 66
@@ -786,15 +816,15 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("no_grind_unkillable_neg_control_failed") is not True
             or res.get("no_grind_strip_weapons_neg_control_failed") is not True
             or res.get("no_grind_chests_opened") != 15
-            or res.get("no_grind_lockpick_uses_consumed") != 14
-            or res.get("no_grind_chest_key_uses_consumed") != 1
+            or res.get("no_grind_lockpick_uses_consumed") != 13
+            or res.get("no_grind_chest_key_uses_consumed") != 2
             or res.get("no_grind_chest_key_gold_spent") != 300
             or res.get("no_grind_ch04_separate_route_verified") is not True
             or res.get("chest_missing_registration_neg_controls_verified") is not True
             or res.get("no_grind_no_key_opener_neg_controls_verified") is not True
             or res.get("no_grind_strip_keys_neg_control_failed") is not True
             or res.get("no_grind_strip_keys_chests_opened") != 0
-            or res.get("no_grind_strip_keys_gold_lost") != 12000
+            or res.get("no_grind_strip_keys_gold_lost") != 11000
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
             or res.get("free_promotion_items") != 9

@@ -342,7 +342,7 @@ Before the imperial tombs.[NL]A state funeral, six months late.[A][X]
 As the old imperial banner[NL]is about to be lowered,[A][NL2]it stirs.[NL]There is no wind.[A][X]
 
 ## GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE
-Defeat the banner guard's leader.[A][NL2]Protect the funeral procession[NL]if possible.[A][X]
+Defeat the banner guard's leader.[A][NL2]Protect the funeral procession[NL]to earn a survival reward.[A][X]
 
 ## GRADO_MSG_SCN_CH00_REINFORCE_WARN_NARRATION
 The northern shrine's door[NL]begins to open.[A][NL2]The southern shrine[NL]raises its flag.[A][X]
@@ -558,7 +558,7 @@ Few riders could be brought back.[NL]The corps will take long to mend.[A][NL2](1
 [OpenMidLeft][LoadFace][FID_Amelia]Why does an army exist?[....][NL]Today gave us half an answer.[A][NL2]Now word arrives from the south:[NL]a ruined village needs evacuation.[A][X]
 
 ## GRADO_MSG_SCN_CH04_OPEN_01_NARRATION
-The quake reduced the southern[NL]village to ash. Survivors flee[A][NL2]toward the western road.[A][X]
+The quake reduced the village to ash.[NL]Move all allies to the west road[A][NL2]edge to escape. Save villagers[NL]for a survival reward.[A][X]
 
 ## GRADO_MSG_SCN_CH04_OPEN_01_TALK
 [OpenMidRight][LoadFace][FID_VillagerWoman]Soldiers again?! Come to take[NL]our last sack of grain?[A][OpenMidLeft][LoadFace][FID_Amelia]We're here to get you out![....][NL]Monsters are pouring from the rift.[A][NL2]Head west! Who we can save...[NL]depends on what we do today.[A][X]

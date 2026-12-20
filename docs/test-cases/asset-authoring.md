@@ -262,6 +262,83 @@ preserve visual polish and BGM timing; portrait cameos in all 12 Face Montage
 segments and the Opening Class Reel are replaced with Restoration of Grado's
 cast using authentic FE8 assets.
 
+## TC-GRADO-MAPS-001: Restoration of Grado 22-chapter maps, tilesets, interactive landmarks, and enemy faction names
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #567](https://github.com/laqieer/fireemblem8-expansion/issues/567).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`) and
+  default vanilla negative control (`FE8_PROJECT=default`).
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  the modern `arm-none-eabi` toolchain, and libmGBA for native visual checks.
+
+### Actions
+
+1. Run
+   `python3 -m unittest scripts/assets/tests/test_grado_maps_overhaul.py scripts/assets/tests/test_grado_visuals.py -v`.
+2. Run the Restoration of Grado slice verifiers (`m1`–`m6`, `m9`, `m10`) across
+   `check-maps`, `check-roster`, `check-anchors`, `check-assets`, and
+   `check-native`.
+3. Build the primary ROM with
+   `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`.
+4. Run `python3 -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`.
+
+### Expected result
+
+All 22 chapters (`CH-00`..`CH-FINAL`) use setting-matched vanilla FE8 tileset
+tuples (`obj1Id, obj2Id, paletteId, tileConfigId, objAnimId`): indoor chapters
+(`CH-05` Lyon's Library, `CH-05X`, `CH-10`, `CH-12`, `CH-17`, `CH-18`, `CH-18X`)
+use Castle Interior (`TC3`, `obj1Id=24, tileConfigId=26`), `CH-08` uses Desert
+(`TC6`), `CH-07` uses Mountain Fortress (`TC4`), town chapters (`CH-06`, `CH-09`,
+`CH-14`, `CH-15`) use Town (`TC2`), `CH-00`/`CH-02` use Mausoleum/Fort (`TC5`),
+`CH-FINAL` uses Dark Sanctuary (`TC8`), and outdoor chapters use Plains (`TC1`)
+with time-of-day palettes (`2`/`56`/`76`/`91`). Every metatile in all 21 `.mar`
+maps, `CH02.tmx`, and every chapter `MapChange` replacement table resolves to a
+valid non-`TERRAIN_NONE` terrain in that chapter's own `TileConfiguration`, with
+zero legacy broken `TC1` metatiles (`3`, `20`, `21`). Every placed
+`TERRAIN_HOUSE`, `TERRAIN_VILLAGE_REGULAR`, and `TERRAIN_CHEST_FULL` across all
+22 maps has a matching interactive location event. `CH-00` has zero dead-end
+cracked walls and awards tiered Cortege survivor items; `CH-01` `(8,5)` House
+awards `ITEM_LANCE_JAVELIN`; `CH-02` `(14,5)` is a full treasure chest awarding
+`ITEM_BOOSTER_HP` with `ITEM_CHESTKEY` availability and `sGradoCh02MapChanges`;
+`CH-04` has paved West-escape road markers at `(0,3..5)`, trilingual guidance,
+and civilian evacuation rewards. Across all 205 red `UnitDefinition` entries,
+every generic monster uses `0x0255` (`Monster`/`魔物`), every generic brigand
+uses `0x02DE` (`Brigand`/`山贼`), and zero generic enemy slots carry Link-Arena
+`0x0267` or mislabeled human/monster names.
+
+### Negative control
+
+`FE8_PROJECT=default` keeps vanilla FE8 chapter data, stock `characters.json`,
+and vanilla maps completely untouched; `test_grado_maps_overhaul.py` fails if
+any chapter reverts to broken `TC1` metatiles (`3`/`20`/`21`), drops an
+interactive House/Village/Chest location event, or assigns Soldier/Link-Arena
+names to monster or brigand slots.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/map/layout/grado/`. Preserves Grado schema v1
+(`EXPANSION_SAVE_COMPAT_EPOCH=256`), existing `CH-00`/`CH-02` native visual
+probe coordinates and movement distances, cumulative campaign gold anchors, and
+all default vanilla FE8 build outputs.
+
+### Automation
+
+- `python3 -m unittest scripts/assets/tests/test_grado_maps_overhaul.py scripts/assets/tests/test_grado_visuals.py -v`
+  verifies all 22 tileset tuples, metatile/MapChange terrain validity,
+  interactive House/Village/Chest bindings, chapter-specific map/event fixes,
+  and enemy faction class-to-name alignment across all 205 red units.
+- `python3 -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`
+  verifies live ARM7TDMI map rendering, terrain probes, and movement behavior.
+
+### Cleanup and limitations
+
+Temporary build-local outputs live under `build/` and are excluded from version
+control. Automated tests verify structural metatile validity, walkability,
+location-event parity, economy/clearability invariants, and live ROM rendering;
+subjective map aesthetics remain supplementary visual review.
+
 
 ## TC-GRADO-PORTRAITS-001: Verify adapterVersion 2 (96x80) Grado portraits and NPC/enemy portrait bindings
 
