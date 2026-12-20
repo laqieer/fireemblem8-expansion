@@ -60,8 +60,7 @@ u16 gBG2TilemapBuffer[32 * 32];
 u16 gBG3TilemapBuffer[32 * 32];
 u16 gPaletteBuffer[0x200];
 u8 gGenericBuffer[0x2000];
-ProcPtr *gUnk_58;
-static ProcPtr sLetterProcSlots[20];
+ProcPtr *gUnk_58[20];
 
 u16 gPal_ClassIntroLetterFont[16];
 u16 gPal_ClassIntroNameSprites[16];
@@ -371,8 +370,7 @@ static void ResetHarness(const char *className)
     sClassData.nameTextId = 1;
     memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
     memset(gPaletteBuffer, 0x5A, sizeof(gPaletteBuffer));
-    memset(sLetterProcSlots, 0, sizeof(sLetterProcSlots));
-    gUnk_58 = (ProcPtr *)sLetterProcSlots;
+    memset(gUnk_58, 0, sizeof(gUnk_58));
 
     for (i = 0; i < 48; i++)
         Pal_ChapterIntro_LensFlare[i] = (u16)(0x1000 + i);
