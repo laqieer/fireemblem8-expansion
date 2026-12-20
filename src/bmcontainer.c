@@ -113,7 +113,7 @@ bool8 HasConvoyAccess(void)
         return false;
     else if (gPlaySt.chapterIndex == CHAPTER_CASTLE_FRELIA)
         return false;
-    else if (gPlaySt.chapterIndex != CHAPTER_L_5X)
+    else if (!IsVanillaCh5xIsolatedChapter(gPlaySt.chapterIndex))
         return true;
 
     return false;

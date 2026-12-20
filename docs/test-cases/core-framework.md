@@ -2145,3 +2145,71 @@ compatibility epoch, optional gameplay profile, or archival contract.
 Reset the disposable worktree edits and use `make clean_fast` only for build
 artifacts. This is a typed lowering convenience, not a new event language,
 campaign, class pack, or unit ruleset.
+
+## TC-CORE-CH5X-ISOLATION-001: Restrict vanilla Ch5x slot-5 isolation to vanilla Ch5x metadata
+
+- **Feature / originating issue:** `project-input-selection` /
+  [#562](https://github.com/laqieer/fireemblem8-expansion/issues/562).
+- **Supported configuration or artifact:** modern host-native build (`-DMODERN=1`)
+  and C89 archival negative control (without `-DMODERN`) compiling real
+  `src/bmgold.c`, `src/bmcontainer.c`, `src/prep_sallycursor.c`, and
+  `src/bmdifficulty.c`; modern AAPCS builds for both default FE8 and
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`.
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v
+   ```
+
+2. Run the Restoration of Grado M3 native campaign verification that exercises
+   remapped slot-5 (`GRADO_CHAPTER_CH05`) convoy access through real linked
+   `src/bmcontainer.c` and `providers/chapterdata.c`:
+
+   ```sh
+   python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v
+   ```
+
+### Expected result
+
+In modern builds, `IsVanillaCh5xIsolatedChapter(CHAPTER_L_5X)` returns `FALSE`
+for non-vanilla chapters occupying slot 5 (such as `"GRADO_CH05"` with
+`hasPrepScreen=TRUE`, custom slot-5 chapters with non-`"I05"` internal names,
+or slot-5 chapters with `hasPrepScreen=TRUE`), so `GetPartyGoldAmount()`
+returns `gPlaySt.partyGoldAmount`, `HasConvoyAccess()` returns `TRUE`,
+`GetPlayerLeaderPid()` uses normal mode/unit leader resolution, and
+`CanUnitSeize()` does not force `CHARACTER_EPHRAIM`.
+
+### Negative control
+
+For vanilla FE8 `CHAPTER_L_5X` (`internalName="I05"`, `hasPrepScreen=FALSE`),
+zeroed/NULL stub chapter entries, and archival non-`MODERN` C89 builds,
+`IsVanillaCh5xIsolatedChapter(CHAPTER_L_5X)` returns `TRUE`, preserving exact
+vanilla behavior: `GetPartyGoldAmount() == 0`, `HasConvoyAccess() == FALSE`,
+`GetPlayerLeaderPid() == CHARACTER_EPHRAIM`, and `CanUnitSeize()` targeting
+`CHARACTER_EPHRAIM`. Non-5x chapters keep unchanged Prologue/Ch1/Frelia convoy
+exclusions and normal gold/leader behavior.
+
+### Interactions and save compatibility
+
+Uses the existing `GetROMChapterStruct()` chapter-metadata seam in
+`include/chapterdata.h` without project-name hardcoding or new compile flags.
+Save layout, compatibility epoch, and archival builds are unchanged.
+
+### Automation
+
+- `python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v`
+  — `scripts/modernize/tests/ch5x_isolation_host_test.c`.
+- `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v`
+  — `examples/restoration-of-grado/m3/test_m3_mid_campaign.c`.
+
+### Cleanup and limitations
+
+The unittest cleans its transient build directory automatically. No ROM or
+external asset is needed for the host checks; full ROM integration is covered
+by modern default and Restoration of Grado builds.
+

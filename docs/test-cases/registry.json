@@ -284,12 +284,14 @@
       "id": "project-input-selection",
       "title": "Explicit project input providers and isolated profiles",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/313"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/313",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
       ],
       "reference": "docs/project_selection.md",
       "status": "current",
       "required_cases": [
-        "TC-PROJECT-SELECTION-001"
+        "TC-PROJECT-SELECTION-001",
+        "TC-CORE-CH5X-ISOLATION-001"
       ]
     },
     {
@@ -1012,7 +1014,8 @@
       "title": "Localized text consumers, input, and static UI graphics",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/18",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/56"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/56",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
       ],
       "reference": "docs/localization.md",
       "status": "current",
@@ -1020,7 +1023,9 @@
         "TC-LOCALIZATION-005",
         "TC-LOCALIZATION-006",
         "TC-LOCALIZATION-007",
-        "TC-CI-POPUP-EVIDENCE-001"
+        "TC-CI-POPUP-EVIDENCE-001",
+        "TC-CORE-CJK-CLASSREEL-001",
+        "TC-CORE-CJK-SUPPORT-001"
       ]
     },
     {
@@ -6870,6 +6875,97 @@
         {
           "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CJK-CLASSREEL-001",
+      "title": "Keep CJK Class Reel free of letter-sprite and VRAM flicker",
+      "feature_id": "localized-text-input-ui",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-cjk-classreel-001-keep-cjk-class-reel-free-of-letter-sprite-and-vram-flicker",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "English-only negative control with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"
+      ],
+      "purpose": "Verify CJK Class Reel avoids letter-sprite spawning, NULL letterProcsPtr Proc_Break, lens-flare palette 0 clobbering, and per-frame stats-name VRAM redraw flicker.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; do not run concurrent text-consumer host tests in the same checkout.",
+      "actions": "Run the classreel host-native unittest compiling real src/opinfo.c in both CJK and English-only modes.",
+      "expected_result": "CJK ClassIntro draws on BG0 palette 6 without overwriting lens flare palettes 0..2, zeroes palette 4, spawns zero letter procs even with adversarial classNameLength, never calls Proc_Break(NULL), and ClassStatsDisplay_Loop draws once unless SetClassStatsDisplayNameX changes X.",
+      "negative_control": "The English-only FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u control preserves vanilla letter-sprite spawning in ClassIntro_Init/ClassIntro_LoopIn and per-letter Proc_Break in ClassIntro_LoopOut.",
+      "interactions": "Uses existing FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED guards in src/opinfo.c with no new compile flag or archival-lane impact.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests verify real compiled proc lifecycle, palette preservation, and draw cadence using minimal stubs; full target rendering is covered by modern ROM builds.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_reel_avoids_letter_sprites_and_vram_flicker -v",
+          "evidence": "scripts/texttools/tests/classreel_cjk_host_test.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CJK-SUPPORT-001",
+      "title": "Order support remaining count by active runtime locale",
+      "feature_id": "localized-text-input-ui",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-cjk-support-001-order-support-remaining-count-by-active-runtime-locale",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "English-only negative control with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"
+      ],
+      "purpose": "Verify DrawSupportSubScreenRemainingText draws count before suffix for zh-Hans/ja and prefix before count for en/EU locales at runtime.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the support-remaining host-native unittest compiling real src/uisupport.c and src/bonusclaim_helpbox.c in multi-locale and English-only modes for counts 5, 0, and 12.",
+      "expected_result": "zh-Hans and ja draw the number before 0x5AC within the 80-pixel sprite box with zero overlap; en and fr in the same multi-locale binary keep prefix x at x=96 before the count.",
+      "negative_control": "The English-only FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u build and runtime en/fr locales preserve vanilla prefix-before-number ordering.",
+      "interactions": "Queries ExpansionLocale_GetCurrent() at runtime under FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED; no new compile flag or archival impact.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host assertions verify real draw ordering, colors, and pixel coordinates on compiled src/uisupport.c and src/bonusclaim_helpbox.c.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_support_remaining_count_ordering_per_active_locale -v",
+          "evidence": "scripts/texttools/tests/support_remaining_host_test.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CH5X-ISOLATION-001",
+      "title": "Restrict vanilla Ch5x slot-5 isolation to vanilla Ch5x metadata",
+      "feature_id": "project-input-selection",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/562"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-ch5x-isolation-001-restrict-vanilla-ch5x-slot-5-isolation-to-vanilla-ch5x-metadata",
+      "profiles": [
+        "Modern host-native build (-DMODERN=1) compiling src/bmgold.c, src/bmcontainer.c, src/prep_sallycursor.c, and src/bmdifficulty.c",
+        "Archival C89 negative control (without -DMODERN) and Restoration of Grado M3 native suite"
+      ],
+      "purpose": "Verify non-vanilla chapters at slot 5 preserve party gold, convoy access, leader resolution, and seize checks while vanilla FE8 Ch5x retains identical isolation.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the Ch5x isolation native unittest and the Restoration of Grado M3 native suite.",
+      "expected_result": "Non-vanilla slot-5 chapters resolve IsVanillaCh5xIsolatedChapter(CHAPTER_L_5X) as FALSE and keep partyGoldAmount, convoy access, and mode-based leader/seize resolution.",
+      "negative_control": "Vanilla FE8 Ch5x (internalName I05, hasPrepScreen FALSE), NULL/zeroed chapter entries, and archival non-MODERN builds return TRUE and preserve 0 gold, no convoy, and CHARACTER_EPHRAIM leader/seize.",
+      "interactions": "Uses existing GetROMChapterStruct() metadata in include/chapterdata.h with no project-name hardcoding or new compile flags.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests cover the four core C callers and Grado M3 integration; full ROM builds verify end-to-end target linking.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v",
+          "evidence": "scripts/modernize/tests/ch5x_isolation_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
         }
       ]
     }
