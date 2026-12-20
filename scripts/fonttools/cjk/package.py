@@ -436,12 +436,8 @@ def remap_cross_style_indices(
     return bytes(out)
 
 
-def is_inverted_talk_in_system_tile(indices: bytes) -> bool:
-    """Return True if a non-blank 16x16 System tile has Talk-style 2bpp indices."""
-    if len(indices) != 256 or any(value > 3 for value in indices):
-        raise CjkFontError("glyph indices must contain 256 values in 0..3")
-    if not any(indices):
-        return False
+def _has_talk_right_shadow(indices: bytes) -> bool:
+    """Return True when value-2 pixels form Talk right-edge drop shadows rather than System strokes."""
     n2 = 0
     p2_left3 = 0
     p2_right0 = 0
@@ -456,16 +452,27 @@ def is_inverted_talk_in_system_tile(indices: bytes) -> bool:
             right = indices[base + col + 1] if col < 15 else 0
             if left == 3:
                 p2_left3 += 1
-            if col < 15 and right == 0:
+            if right == 0:
                 p2_right0 += 1
             if left == 2 or right == 2:
                 p2_adj2_h += 1
     if n2 == 0:
-        return True
+        return False
     return (
         (p2_right0 / n2) >= 0.15
         or ((p2_left3 / n2) >= 0.85 and (p2_adj2_h / n2) <= 0.15 and p2_right0 > 0)
     )
+
+
+def is_inverted_talk_in_system_tile(indices: bytes) -> bool:
+    """Return True if a non-blank 16x16 System tile has Talk-style 2bpp indices."""
+    if len(indices) != 256 or any(value > 3 for value in indices):
+        raise CjkFontError("glyph indices must contain 256 values in 0..3")
+    if not any(indices):
+        return False
+    if 2 not in indices:
+        return True
+    return _has_talk_right_shadow(indices)
 
 
 def is_inverted_system_in_talk_tile(indices: bytes) -> bool:
@@ -474,32 +481,18 @@ def is_inverted_system_in_talk_tile(indices: bytes) -> bool:
         raise CjkFontError("glyph indices must contain 256 values in 0..3")
     if not any(indices):
         return False
-    n2 = 0
-    n3 = 0
-    n2_adj0 = 0
-    for row in range(16):
-        base = row * 16
-        for col in range(16):
-            value = indices[base + col]
-            if value == 3:
-                n3 += 1
-            elif value == 2:
-                n2 += 1
-                if (
-                    (row > 0 and indices[(row - 1) * 16 + col] == 0)
-                    or (row < 15 and indices[(row + 1) * 16 + col] == 0)
-                    or (col > 0 and indices[base + col - 1] == 0)
-                    or (col < 15 and indices[base + col + 1] == 0)
-                ):
-                    n2_adj0 += 1
-    if n3 == 0:
+    if 3 not in indices:
         return True
-    if n2 == 0:
+    if 2 not in indices:
         return False
-    return (n2_adj0 / n2) < 0.05
+    return not _has_talk_right_shadow(indices)
 
 
-def _read_fehrr_png_indices(png: bytes) -> bytes:
+def _read_fehrr_png_indices(
+    png: bytes,
+    *,
+    source_style: str | None = None,
+) -> bytes:
     if not png.startswith(PNG_SIGNATURE):
         raise CjkFontError("FEHRR glyph has an invalid PNG signature")
     position = len(PNG_SIGNATURE)
@@ -625,7 +618,14 @@ def _read_fehrr_png_indices(png: bytes) -> bytes:
         if not foreground:
             palette_indices = {}
         elif len(foreground) == 1:
-            palette_indices = {foreground[0]: 1}
+            normalized = (
+                _normalize_glyph_style(source_style)
+                if source_style is not None
+                else "text"
+            )
+            # Single-ink RGB glyphs decode directly to the style's foreground index
+            # (2 for System/item, 3 for Talk/text).
+            palette_indices = {foreground[0]: 2 if normalized == "item" else 3}
         elif len(foreground) == 2:
             # Match FEHRR 2bpp palette order: darkest pixel = index 3, brighter = index 2.
             palette_indices = {foreground[0]: 3, foreground[1]: 2}
@@ -853,7 +853,7 @@ def _collect_fehrr_sources(
                 if not glyph_path.is_file():
                     raise CjkFontError(f"{glyph_path}: FEHRR glyph is missing")
                 png = glyph_path.read_bytes()
-                indices = _read_fehrr_png_indices(png)
+                indices = _read_fehrr_png_indices(png, source_style=selected_style)
                 if selected_style != source_style:
                     indices = remap_cross_style_indices(
                         indices,
@@ -876,7 +876,9 @@ def _collect_fehrr_sources(
                         )
                         glyph_path = source_root / relative_glyph
                         png = glyph_path.read_bytes()
-                        indices = _read_fehrr_png_indices(png)
+                        indices = _read_fehrr_png_indices(
+                            png, source_style=selected_style
+                        )
                         if selected_style != source_style:
                             indices = remap_cross_style_indices(
                                 indices,

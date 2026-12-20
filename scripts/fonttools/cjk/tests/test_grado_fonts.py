@@ -534,6 +534,20 @@ class GradoCjkFontTests(unittest.TestCase):
         self.assertEqual(remapped_sys_15[15 * 16 + 0], 3)
         self.assertEqual(remapped_sys_15[15 * 16 + 2], 3)
 
+        # Edge case: Talk tile with index-3 strokes in col 14 and index-2 shadows in col 15
+        # must still be rejected as an inverted Talk-in-System tile and valid as Talk.
+        talk_col14_15 = bytearray(256)
+        for r in range(2, 13):
+            talk_col14_15[r * 16 + 14] = 3
+            talk_col14_15[r * 16 + 15] = 2
+        raw_talk_col14_15 = bytes(talk_col14_15)
+        self.assertTrue(is_inverted_talk_in_system_tile(raw_talk_col14_15))
+        self.assertFalse(is_inverted_system_in_talk_tile(raw_talk_col14_15))
+        remapped_col14_15 = remap_cross_style_indices(
+            raw_talk_col14_15, source_style="text", target_style="item"
+        )
+        self.assertFalse(is_inverted_talk_in_system_tile(remapped_col14_15))
+
         # System->talk remaps foreground 2->3, anti-alias 1->2, strips outline 3, shifts left -1, adds right shadow 2.
         sys_tile = bytearray(256)
         for r in range(4, 11):
@@ -560,17 +574,33 @@ class GradoCjkFontTests(unittest.TestCase):
             raw_sys_tile,
         )
 
-        # 2. Multi-color RGB (color_type=2) FEHRR PNG maps darkest->3 and brighter->2 (FontText＋.png contract).
+        # 2. Multi-color & 2-total-color RGB (color_type=2) FEHRR PNG decoding.
         rgb_plus = [(224, 224, 224)] * 256
         for c in range(2, 8):
             rgb_plus[7 * 16 + c] = (40, 40, 40)
             rgb_plus[8 * 16 + c] = (248, 248, 248)
-        rgb_indices = _read_fehrr_png_indices(_make_rgb_png(rgb_plus))
+        rgb_indices = _read_fehrr_png_indices(_make_rgb_png(rgb_plus), source_style="text")
         self.assertEqual(rgb_indices[7 * 16 + 3], 3)
         self.assertEqual(rgb_indices[8 * 16 + 3], 2)
         self.assertFalse(is_inverted_system_in_talk_tile(rgb_indices))
+        # 2-total-color RGB PNG (background + 1 dark ink color) decodes ink using source_style:
+        # Talk/text -> index 3 (dark stroke); System/item -> index 2 (foreground stroke).
+        rgb_two_color = [(224, 224, 224)] * 256
+        for c in range(2, 9):
+            rgb_two_color[6 * 16 + c] = (40, 40, 40)
+        rgb_two_png = _make_rgb_png(rgb_two_color)
+        rgb_two_talk = _read_fehrr_png_indices(rgb_two_png, source_style="text")
+        self.assertEqual(rgb_two_talk[6 * 16 + 3], 3)
+        self.assertEqual(rgb_two_talk.count(1), 0)
+        self.assertFalse(is_inverted_system_in_talk_tile(rgb_two_talk))
+        rgb_two_sys = _read_fehrr_png_indices(rgb_two_png, source_style="item")
+        self.assertEqual(rgb_two_sys[6 * 16 + 3], 2)
+        self.assertEqual(rgb_two_sys.count(1), 0)
         # Blank (all-background) RGB PNG decodes to all-zero tile without IndexError.
-        self.assertEqual(_read_fehrr_png_indices(_make_rgb_png([(255, 255, 255)] * 256)), bytes(256))
+        self.assertEqual(
+            _read_fehrr_png_indices(_make_rgb_png([(255, 255, 255)] * 256), source_style="text"),
+            bytes(256),
+        )
 
         # 3. End-to-end _collect_fehrr_sources on a clean temporary FEHRR fixture with cross-style & supplemental glyphs.
         with tempfile.TemporaryDirectory() as tmp:
@@ -587,9 +617,15 @@ class GradoCjkFontTests(unittest.TestCase):
             item_pal = [(104, 136, 168), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
             talk_pal = [(224, 224, 224), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
 
-            # fe8cn: '葬' exists ONLY in text (cross-style into zh-Hans.system).
+            # fe8cn: '葬' exists ONLY in text (cross-style into zh-Hans.system);
+            # '一' is a 2-total-color RGB FontText PNG (same-style Talk + cross-style Talk->System).
             (fehrr / "glyph/fe8cn/FontText_E891AC.png").write_bytes(_make_indexed_png(raw_talk_12px, talk_pal))
-            (fehrr / "glyph/fe8cn/font.fontall.txt").write_text("葬\ttext\t13\tFontText_E891AC.png\n", encoding="utf-8")
+            (fehrr / "glyph/fe8cn/FontText_E4B880.png").write_bytes(rgb_two_png)
+            (fehrr / "glyph/fe8cn/font.fontall.txt").write_text(
+                "葬\ttext\t13\tFontText_E891AC.png\n"
+                "一\ttext\t10\tFontText_E4B880.png\n",
+                encoding="utf-8",
+            )
 
             # fe8j: '・' exists ONLY in item (cross-style into ja.talk).
             (fehrr / "glyph/fe8j/FontItem_E383BB.png").write_bytes(_make_indexed_png(raw_sys_tile, item_pal))
@@ -622,14 +658,23 @@ class GradoCjkFontTests(unittest.TestCase):
             corpora = {
                 "ja-system": (Path("ja.system.txt"), "・".encode("utf-8"), (ord("・"),)),
                 "ja-talk": (Path("ja.talk.txt"), "・".encode("utf-8"), (ord("・"),)),
-                "zh-hans-system": (Path("zh.system.txt"), "俯葬".encode("utf-8"), (ord("俯"), ord("葬"))),
-                "zh-hans-talk": (Path("zh.talk.txt"), "葬＋".encode("utf-8"), (ord("葬"), ord("＋"))),
+                "zh-hans-system": (Path("zh.system.txt"), "一俯葬".encode("utf-8"), (ord("一"), ord("俯"), ord("葬"))),
+                "zh-hans-talk": (Path("zh.talk.txt"), "一葬＋".encode("utf-8"), (ord("一"), ord("葬"), ord("＋"))),
             }
             lock, glyph_data = _collect_fehrr_sources(ROOT, fehrr, jobs, corpora)
             # Cross-style zh-Hans.system '葬' must be remapped to System palette.
             zang_sys_indices = unpack_engine_tile(glyph_data["zh-Hans.system"][ord("葬")][1])
             self.assertFalse(is_inverted_talk_in_system_tile(zang_sys_indices))
             self.assertEqual(zang_sys_indices, remapped_sys_12)
+            # 2-total-color RGB '一' decodes to index-3 dark stroke in Talk and remaps to 2+3 outline in System.
+            yi_talk_indices = unpack_engine_tile(glyph_data["zh-Hans.talk"][ord("一")][1])
+            self.assertGreater(yi_talk_indices.count(3), 0)
+            self.assertEqual(yi_talk_indices.count(1), 0)
+            self.assertFalse(is_inverted_system_in_talk_tile(yi_talk_indices))
+            yi_sys_indices = unpack_engine_tile(glyph_data["zh-Hans.system"][ord("一")][1])
+            self.assertGreater(yi_sys_indices.count(2), 0)
+            self.assertGreater(yi_sys_indices.count(3), 0)
+            self.assertFalse(is_inverted_talk_in_system_tile(yi_sys_indices))
             # Cross-style ja.talk '・' must be remapped to Talk palette.
             dot_talk_indices = unpack_engine_tile(glyph_data["ja.talk"][ord("・")][1])
             self.assertFalse(is_inverted_system_in_talk_tile(dot_talk_indices))
@@ -677,6 +722,29 @@ class GradoCjkFontTests(unittest.TestCase):
             self.assertGreater(tile.count(2), 0, f"{ch} missing white foreground pixels")
             self.assertGreater(tile.count(3), 0, f"{ch} missing dark outline pixels")
             self.assertFalse(is_inverted_talk_in_system_tile(tile), f"{ch} still inverted")
+
+        # Negative control: committed System glyphs 人 (U+4EBA) and 入 (U+5165) must be
+        # rejected by is_inverted_system_in_talk_tile() when unconverted, and pass after remapping.
+        for prefix in ("zh-Hans.system", "ja.system"):
+            sys_cps = list(
+                struct.unpack(
+                    f"<{len((GRADO_FONT_ASSET_ROOT / f'{prefix}.codepoints.u32le').read_bytes()) // 4}I",
+                    (GRADO_FONT_ASSET_ROOT / f"{prefix}.codepoints.u32le").read_bytes(),
+                )
+            )
+            sys_bm = (GRADO_FONT_ASSET_ROOT / f"{prefix}.glyphs.2bpp").read_bytes()
+            for ch in ("人", "入"):
+                idx = sys_cps.index(ord(ch))
+                tile = unpack_engine_tile(sys_bm[idx * 64 : (idx + 1) * 64])
+                self.assertTrue(
+                    is_inverted_system_in_talk_tile(tile),
+                    f"unconverted {prefix} {ch} was falsely accepted as Talk",
+                )
+                remapped = remap_cross_style_indices(tile, source_style="item", target_style="text")
+                self.assertFalse(
+                    is_inverted_system_in_talk_tile(remapped),
+                    f"remapped {prefix} {ch} failed Talk validation",
+                )
 
         # 5. Negative controls: injecting an inverted glyph WITH updated manifest + FEHRR lock still fails check_grado_fonts!
         with tempfile.TemporaryDirectory() as tmp:
