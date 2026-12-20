@@ -53,6 +53,16 @@ _INSTRUCTION_RE = re.compile(
     r"([0-9a-fA-F]{4}(?:\s+[0-9a-fA-F]{4})?|[0-9a-fA-F]{8})\s+"
     r"([A-Za-z.][A-Za-z0-9.]*)(?:\s+(.*))?$"
 )
+_UDF_MNEMONIC_RE = re.compile(
+    r"^udf(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?$",
+    re.IGNORECASE,
+)
+_UNDEFINED_INSTR_RE = re.compile(
+    r"^\s*([0-9a-fA-F]+):\s+"
+    r"([0-9a-fA-F]{4}(?:\s+[0-9a-fA-F]{4})?|[0-9a-fA-F]{8})\s+"
+    r".*?<UNDEFINED>\s+instruction:\s*(0x[0-9a-fA-F]+)",
+    re.IGNORECASE,
+)
 
 PROC_SLOT_COUNT = 64
 PROC_STRUCT_SIZE = 0x6C
@@ -114,6 +124,19 @@ def parse_objdump_for_udf(disassembly: str) -> tuple[int, list[UdfTrap]]:
 
         ins_match = _INSTRUCTION_RE.match(line)
         if not ins_match:
+            undef_match = _UNDEFINED_INSTR_RE.match(line)
+            if undef_match:
+                word = int(undef_match.group(3), 16)
+                if (word & 0x0FF000F0) == 0x07F000F0 and (word >> 28) != 0xF:
+                    traps.append(
+                        UdfTrap(
+                            section=section,
+                            function=function,
+                            address=int(undef_match.group(1), 16),
+                            encoding=undef_match.group(2).strip(),
+                            instruction=f"<UNDEFINED> instruction: {undef_match.group(3)}",
+                        )
+                    )
             continue
 
         address = int(ins_match.group(1), 16)
@@ -122,7 +145,7 @@ def parse_objdump_for_udf(disassembly: str) -> tuple[int, list[UdfTrap]]:
         operands = (ins_match.group(4) or "").strip()
 
         base_mnemonic = mnemonic.split(".", 1)[0].lower()
-        if base_mnemonic == "udf":
+        if _UDF_MNEMONIC_RE.match(base_mnemonic):
             instruction = f"{mnemonic} {operands}".strip()
             traps.append(
                 UdfTrap(

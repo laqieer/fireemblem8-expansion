@@ -630,13 +630,13 @@ struct Unit* LoadUnit(const struct UnitDefinition* uDef) {
                     unit->exp   = UNIT_EXP_DISABLED;
                     unit->level = uDef->level;
                 } else {
-                    u8 savedIndex = unit->index;
+                    u8 savedGameStateBits = gBmSt.gameStateBits;
 
-                    unit->index = FACTION_BLUE + 1;
                     unit->exp = 0;
+                    gBmSt.gameStateBits |= 0x40;
                     UnitAutolevelRealistic(unit);
+                    gBmSt.gameStateBits = savedGameStateBits;
 
-                    unit->index = savedIndex;
                     unit->exp   = UNIT_EXP_DISABLED;
                     unit->level = uDef->level;
                 }
