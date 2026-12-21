@@ -17,6 +17,7 @@ if str(WIKI_DIR) not in sys.path:
 
 import data_loader  # noqa: E402
 import generate_wiki  # noqa: E402
+import render_maps  # noqa: E402
 
 
 class TestGradoTrilingualWiki(unittest.TestCase):
@@ -26,8 +27,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         cls.pages = generate_wiki.build_all_pages(cls.game)
 
     def test_exact_page_count_and_validation_clean(self) -> None:
-        # Home + _Sidebar + 3 locales * (1 portal + 22 chapters + 11 data/guide pages) = 104
-        self.assertEqual(len(self.pages), 104)
+        # Home + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 107
+        self.assertEqual(len(self.pages), 107)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
 
@@ -36,18 +37,31 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertEqual(self.pages, second)
 
     def test_cli_write_and_validate_in_temp_dir(self) -> None:
+        from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
             rc = generate_wiki.main(["--repo-root", str(REPO_ROOT), "--out-dir", str(out_dir), "--validate"])
             self.assertEqual(rc, 0)
             written = sorted(p.name for p in out_dir.glob("*.md"))
-            self.assertEqual(len(written), 104)
+            self.assertEqual(len(written), 107)
             self.assertIn("Home.md", written)
             self.assertIn("_Sidebar.md", written)
             for slug in ("ZH", "EN", "JA"):
                 self.assertIn(f"Restoration-of-Grado-{slug}.md", written)
+                self.assertIn(f"Restoration-of-Grado-{slug}-Differences.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-Ch00.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-ChFinal.md", written)
+            # Verify all 22 rendered Live Game Map PNGs exist and have exact expected pixel dimensions
+            map_pngs = sorted((out_dir / "images/maps").glob("*.png"))
+            self.assertEqual(len(map_pngs), 22)
+            for ch in self.game.chapters:
+                png_path = out_dir / "images/maps" / f"{ch.key}.png"
+                self.assertTrue(png_path.is_file(), f"Missing rendered map {png_path}")
+                with Image.open(png_path) as im:
+                    exp_w = render_maps.MARGIN_LEFT + ch.width * render_maps.TILE_PX + render_maps.MARGIN_RIGHT
+                    exp_h = render_maps.MARGIN_TOP + ch.height * render_maps.TILE_PX + render_maps.MARGIN_BOTTOM
+                    self.assertEqual(im.size, (exp_w, exp_h))
+                    self.assertEqual(im.mode, "RGB")
 
     def test_game_data_parity_across_all_three_locales(self) -> None:
         # Verify key playable stats, bosses, shops, gaiden unlocks, and 4 national endings across zh-Hans/en/ja
@@ -84,6 +98,54 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
             for d in ("CENTRAL", "AUTONOMY", "FOREIGN", "RECKONING"):
                 self.assertIn(f"STATE-DIRECTION = {d}", choices_md)
+
+    def test_live_maps_area_events_reinforcement_tables_and_differences(self) -> None:
+        for loc, slug in (("zh-Hans", "ZH"), ("en", "EN"), ("ja", "JA")):
+            # Every chapter has Live Game Map PNG BEFORE Tactical Terrain Map and unit index columns
+            for ch in self.game.chapters:
+                md = self.pages[f"Restoration-of-Grado-{slug}-{ch.slug}.md"]
+                img_pos = md.find(f"images/maps/{ch.key}.png")
+                tact_pos = md.find("```text\n")
+                self.assertGreater(img_pos, 0, f"{ch.key} missing Live Game Map image in {slug}")
+                self.assertGreater(tact_pos, img_pos, f"{ch.key} Live Game Map must precede Tactical Terrain Map in {slug}")
+                self.assertIn("**`P1`**", md)
+                self.assertIn("**`E1`**", md)
+
+            # Ch.00 has Area A (3x2) and Wave 1/2 Reinforcement tables (R1..)
+            ch00_md = self.pages[f"Restoration-of-Grado-{slug}-Ch00.md"]
+            self.assertIn("**`A`**", ch00_md)
+            self.assertIn("(3, 3)–(5, 4)", ch00_md)
+            self.assertIn("**`R1`**", ch00_md)
+
+            # Ch.02 initial Enemy Roster includes Wavering Garrison (5 Easy, 9 Normal) + Reinforcement tables
+            ch02_md = self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"]
+            self.assertIn("**`E9`**", ch02_md)  # 2 wavering + 7 normal = 9 initial enemies
+            self.assertIn("**5**", ch02_md)     # 2 wavering + 3 easy = 5 easy enemies
+            self.assertIn("**`R1`**", ch02_md)
+
+            # Ch.03 includes dynamic Turn 3/5/7 Reinforcement tables, Area A banner, and 7 Easy enemies
+            ch03_md = self.pages[f"Restoration-of-Grado-{slug}-Ch03.md"]
+            self.assertIn("**`A`**", ch03_md)
+            self.assertIn("**7**", ch03_md)     # 3 wavering + 4 easy = 7 easy enemies
+            self.assertIn("**`R1`**", ch03_md)
+
+            # Ch.11 resolves GRADO_CH11_DELIVERY_X1..Y2 -> Area A (17, 5)–(19, 7)
+            ch11_md = self.pages[f"Restoration-of-Grado-{slug}-Ch11.md"]
+            self.assertIn("(17, 5)–(19, 7)", ch11_md)
+
+            # Ch.18x marks all 5 memory areas A..E
+            ch18x_md = self.pages[f"Restoration-of-Grado-{slug}-Ch18x.md"]
+            for ltr in ("A", "B", "C", "D", "E"):
+                self.assertIn(f"**`{ltr}`**", ch18x_md)
+
+            # Differences page + Portal highlight cover Amelia/Duessel rebalance, 8 original characters, & Epoch 256
+            diff_md = self.pages[f"Restoration-of-Grado-{slug}-Differences.md"]
+            self.assertIn("CA_LORD", diff_md)
+            self.assertIn("395%", diff_md)
+            self.assertIn("Epoch 256", diff_md)
+            self.assertIn("CHARACTER_GILLIAM", diff_md)
+            portal_md = self.pages[f"Restoration-of-Grado-{slug}.md"]
+            self.assertIn(f"Restoration-of-Grado-{slug}-Differences", portal_md)
 
     def test_tactical_map_dimensions_match_live_maps(self) -> None:
         for ch in self.game.chapters:
@@ -176,6 +238,12 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             mut_leak[target_fn] += "\n| `开场` | leaked |\n"
             errs = generate_wiki.validate_pages(mut_leak, self.game)
             self.assertTrue(any("unexpected CJK text" in e for e in errs), f"Expected leakage error on {target_fn}")
+
+        # 5. Unexpected / missing image link fails validation
+        mut_img = dict(self.pages)
+        mut_img["Restoration-of-Grado-EN-Ch00.md"] += "\n![Bad](images/maps/NO_SUCH_MAP.png)\n"
+        errs = generate_wiki.validate_pages(mut_img, self.game)
+        self.assertTrue(any("unexpected image link" in e for e in errs))
 
         # 4. Placeholder token
         mut_todo = dict(self.pages)

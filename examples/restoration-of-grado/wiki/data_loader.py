@@ -276,6 +276,25 @@ class ShopRecord:
 
 
 @dataclass
+class AreaEvent:
+    index: str  # A, B, C, ...
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    script: str
+    labels: dict[str, str]  # zh-Hans, en, ja description
+
+
+@dataclass
+class ReinforcementWave:
+    array_name: str
+    phase_labels: dict[str, str]      # e.g. Turn 3 Enemy Phase — Wave 1 (Normal)
+    condition_labels: dict[str, str]  # e.g. Normal mode / Baldric active
+    units: list[UnitDef]
+
+
+@dataclass
 class ChapterData:
     key: str
     slug: str
@@ -285,6 +304,10 @@ class ChapterData:
     objectives: dict[str, str]
     width: int
     height: int
+    obj1_id: int
+    palette_id: int
+    tile_config_id: int
+    obj_anim_id: int
     tile_config_num: int
     has_prep: bool
     goal_type: str
@@ -296,6 +319,11 @@ class ChapterData:
     bgm_red: str
     deploy_limit: int
     unit_arrays: dict[str, list[UnitDef]]
+    player_start_units: list[UnitDef]
+    npc_units: list[UnitDef]
+    initial_enemies_normal: list[UnitDef]
+    initial_enemies_easy: list[UnitDef]
+    reinforcement_waves: list[ReinforcementWave]
     shops: list[ShopRecord]
     villages: list[tuple[int, int, str]]
     houses: list[tuple[int, int, str]]
@@ -303,7 +331,9 @@ class ChapterData:
     talks: list[tuple[str, str, str]]
     turns: list[tuple[int, int, str, str]]
     areas: list[tuple[int, int, int, int, str]]
+    area_events: list[AreaEvent]
     seize_pos: tuple[int, int] | None
+    metatile_grid: list[list[int]]
     terrain_grid: list[list[str]]
 
 
@@ -409,8 +439,10 @@ class TrilingualResolver:
 class GradoGameData:
     repo_root: Path
     resolver: TrilingualResolver
+    chapter_asset_table: list[str]
     grado_to_fe8_char: dict[str, str]
     fe8_char_to_cid: dict[str, int]
+    vanilla_characters_raw: dict[str, dict[str, Any]]
     characters_raw: dict[str, dict[str, Any]]
     characters_by_cid: dict[int, dict[str, Any]]
     classes: list[dict[str, Any]]
@@ -567,7 +599,9 @@ def _load_tile_configs(repo_root: Path) -> dict[int, list[str]]:
     return configs
 
 
-def _load_chapter_terrain_grid(repo_root: Path, ch_key: str, tc_num: int, tile_configs: dict[int, list[str]]) -> list[list[str]]:
+def _load_chapter_metatile_and_terrain_grids(
+    repo_root: Path, ch_key: str, tc_num: int, tile_configs: dict[int, list[str]]
+) -> tuple[list[list[int]], list[list[str]]]:
     w, h = CHAPTER_DIMS[ch_key]
     terrains = tile_configs[tc_num]
     if ch_key == "CH02":
@@ -580,7 +614,274 @@ def _load_chapter_terrain_grid(repo_root: Path, ch_key: str, tc_num: int, tile_c
     else:
         raw = (repo_root / f"graphics/map/layout/grado/{ch_key}.mar").read_bytes()
         metatiles = [[struct.unpack_from("<H", raw, 2 * (y * w + x))[0] >> 5 for x in range(w)] for y in range(h)]
-    return [[terrains[mt] if 0 <= mt < len(terrains) else "TERRAIN_NONE" for mt in row] for row in metatiles]
+    terrain_grid = [[terrains[mt] if 0 <= mt < len(terrains) else "TERRAIN_NONE" for mt in row] for row in metatiles]
+    return metatiles, terrain_grid
+
+
+def _parse_chapter_asset_table(repo_root: Path) -> list[str]:
+    text = _strip_c_comments((repo_root / "src/data/data_8B363C.c").read_text(encoding="utf-8"))
+    m = re.search(r"gChapterDataAssetTable\[\]\s*=\s*\{(.*?)\};", text, re.S)
+    assert m is not None, "gChapterDataAssetTable not found"
+    return [tok.strip() for tok in m.group(1).split(",") if tok.strip()]
+
+
+AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
+    "EventScr_GradoCh00_OmenAltar": {
+        "zh-Hans": "祭坛异兆触发区（记录 `GRADO_FLAG_CH00_OMEN`）",
+        "en": "Memorial Altar Omen Zone (records `GRADO_FLAG_CH00_OMEN`)",
+        "ja": "祭壇オーメン発生エリア（`GRADO_FLAG_CH00_OMEN` 記録）",
+    },
+    "EventScr_GradoCh03_CaptureBanner": {
+        "zh-Hans": "高地军旗区（触发异兆与动摇阵营倒戈/撤离事件）",
+        "en": "Camp Banner Tile (triggers banner omen & wavering-squad switch)",
+        "ja": "高地軍旗マス（オーメン＆動揺隊離脱イベント発生）",
+    },
+    "EventScr_GradoCh04_EscapeTile": {
+        "zh-Hans": "西侧撤离区（我方全员及被救出平民从此脱出）",
+        "en": "West Escape Zone (evacuate civilians & all player units)",
+        "ja": "西側脱出エリア（民間人＆味方全軍の避難出口）",
+    },
+    "EventScr_GradoCh05x_FinalDesk": {
+        "zh-Hans": "利昂终桌（踩踏获能量之环 + 利昂的愿望）",
+        "en": "Lyon's Final Desk (Energy Ring + Lyon's Wish flag)",
+        "ja": "リオンの机（エナジーリング＋リオンの願い）",
+    },
+    "EventScr_GradoCh09_RetakeDepot": {
+        "zh-Hans": "北侧补给库（踩踏夺回并获复原杖）",
+        "en": "North Supply Depot (reclaim for Restore staff)",
+        "ja": "北側補給庫（奪還でレストの杖を入手）",
+    },
+    "EventScr_GradoCh11_CheckDeliveryZone": {
+        "zh-Hans": "东侧粮仓交付区（至少 1 辆粮车抵达或被救出运入）",
+        "en": "East Grain Delivery Zone (escort or Rescue-carry ≥1 grain wagon here)",
+        "ja": "東側糧食納入エリア（糧車1台以上を到達または救出搬入）",
+    },
+    "EventScr_GradoCh13_SealRuin": {
+        "zh-Hans": "地震裂隙遗迹（踩踏永久封印 T4/T7 魔物增援）",
+        "en": "Quake-Cracked Ruin (step to permanently seal Turn 4 & 7 monster surges)",
+        "ja": "裂けた遺跡（踏破で4T・7Tの魔物増援を永久封印）",
+    },
+    "EventScr_GradoCh15_TempleArrival": {
+        "zh-Hans": "神殿议事区（罗斯顿特使抵达后解锁制压 `(15, 5)`）",
+        "en": "Temple Arrival Zone (escort Rausten Envoy here to unlock Seize at `(15, 5)`)",
+        "ja": "神殿到着エリア（ロストン特使到達で `(15, 5)` 制圧解禁）",
+    },
+    "EventScr_GradoCh16_Armory": {
+        "zh-Hans": "秘密武器店区域（银武器、特效药、钥匙、大师之证）",
+        "en": "Secret Armory Tile (Silver weapons, Elixir, Chest Key, Master Seal)",
+        "ja": "秘密の武器屋マス（銀武器・特効薬・鍵・マスタープルフ）",
+    },
+    "EventScr_GradoCh16_WestEscape": {
+        "zh-Hans": "西侧裂谷撤离区（难民与我方全军撤退出口）",
+        "en": "West Rift Escape Zone (evacuee & player escape exit)",
+        "ja": "西側脱出エリア（避難民＆自軍の撤退出口）",
+    },
+    "EventScr_GradoCh18_LundEscapeArea": {
+        "zh-Hans": "伦德伯爵逃脱区（第5回合起若未救出艾尔温则伦德由此潜逃）",
+        "en": "Count Lund Escape Zone (Turn 5+ exit unless Elwin was freed)",
+        "ja": "ルンド伯逃亡エリア（エルウィン未救出だと5T以降ここから脱出）",
+    },
+    "EventScr_GradoCh18x_Mem0": {
+        "zh-Hans": "记忆坐标 1 — 阿米莉娅轴（5处记忆之一）",
+        "en": "Memory Tile 1 — Amelia Axis (1 of 5)",
+        "ja": "記憶マス 1 — アメリア軸（全5か所）",
+    },
+    "EventScr_GradoCh18x_Mem1": {
+        "zh-Hans": "记忆坐标 2 — 杜塞尔轴（5处记忆之一）",
+        "en": "Memory Tile 2 — Duessel Axis (2 of 5)",
+        "ja": "記憶マス 2 — デュッセル軸（全5か所）",
+    },
+    "EventScr_GradoCh18x_Mem2": {
+        "zh-Hans": "记忆坐标 3 — 克诺鲁轴（5处记忆之一）",
+        "en": "Memory Tile 3 — Knoll Axis (3 of 5)",
+        "ja": "記憶マス 3 — ノール軸（全5か所）",
+    },
+    "EventScr_GradoCh18x_Mem3": {
+        "zh-Hans": "记忆坐标 4 — 科玛古轴（5处记忆之一）",
+        "en": "Memory Tile 4 — Cormag Axis (4 of 5)",
+        "ja": "記憶マス 4 — クーガー軸（全5か所）",
+    },
+    "EventScr_GradoCh18x_Mem4": {
+        "zh-Hans": "记忆坐标 5 — 娜塔莎轴（5处记忆之一）",
+        "en": "Memory Tile 5 — Natasha Axis (5 of 5)",
+        "ja": "記憶マス 5 — ナターシャ軸（全5か所）",
+    },
+}
+
+# Explicit, source-verified per-chapter reinforcement / conditional / consequence waves
+REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, str]]]] = {
+    "CH00": [
+        ("sGradoCh00Reinforce1Easy",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 1 波（简单模式）", "en": "Turn 4 Enemy Phase — Wave 1 (Easy)", "ja": "4T 敵軍フェイズ — 増援第1波（イージー）"},
+         {"zh-Hans": "仅简单模式（延迟至第 4 回合）", "en": "Easy mode only (delayed to Turn 4)", "ja": "イージーのみ（4T目に遅延出現）"}),
+        ("sGradoCh00Reinforce1Normal",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（普通模式）", "en": "Turn 3 Enemy Phase — Wave 1 (Normal)", "ja": "3T 敵軍フェイズ — 増援第1波（ノーマル）"},
+         {"zh-Hans": "普通模式", "en": "Normal mode", "ja": "ノーマルモード"}),
+        ("sGradoCh00Reinforce1Hard",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（困难模式）", "en": "Turn 3 Enemy Phase — Wave 1 (Hard)", "ja": "3T 敵軍フェイズ — 増援第1波（ハード）"},
+         {"zh-Hans": "困难模式", "en": "Hard mode", "ja": "ハードモード"}),
+        ("sGradoCh00Reinforce2Normal",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波（普通模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Normal)", "ja": "4T 敵軍フェイズ — 増援第2波（ノーマル）"},
+         {"zh-Hans": "普通模式（简单模式省略）", "en": "Normal mode (omitted on Easy)", "ja": "ノーマルのみ（イージーは出現せず）"}),
+        ("sGradoCh00Reinforce2Hard",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波（困难模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Hard)", "ja": "4T 敵軍フェイズ — 増援第2波（ハード）"},
+         {"zh-Hans": "困难模式", "en": "Hard mode", "ja": "ハードモード"}),
+    ],
+    "CH01": [
+        ("sGradoCh01HardExtraBrigand",
+         {"zh-Hans": "开场追加敌军（困难模式）", "en": "Opening Extra Enemy (Hard)", "ja": "開幕追加配置（ハード）"},
+         {"zh-Hans": "仅困难模式开场追加", "en": "Hard mode opening extra", "ja": "ハードモード開幕追加"}),
+        ("sGradoCh01R1Easy",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 1 波（简单模式）", "en": "Turn 4 Enemy Phase — Wave 1 (Easy)", "ja": "4T 敵軍フェイズ — 増援第1波（イージー）"},
+         {"zh-Hans": "仅简单模式（延迟至第 4 回合）", "en": "Easy mode only (delayed to Turn 4)", "ja": "イージーのみ（4T目に遅延）"}),
+        ("sGradoCh01R1Normal",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（普通模式）", "en": "Turn 3 Enemy Phase — Wave 1 (Normal)", "ja": "3T 敵軍フェイズ — 増援第1波（ノーマル）"},
+         {"zh-Hans": "普通模式", "en": "Normal mode", "ja": "ノーマルモード"}),
+        ("sGradoCh01R1Hard",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（困难模式）", "en": "Turn 3 Enemy Phase — Wave 1 (Hard)", "ja": "3T 敵軍フェイズ — 増援第1波（ハード）"},
+         {"zh-Hans": "困难模式", "en": "Hard mode", "ja": "ハードモード"}),
+        ("sGradoCh01R2Normal",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波（普通模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Normal)", "ja": "4T 敵軍フェイズ — 増援第2波（ノーマル）"},
+         {"zh-Hans": "普通模式（简单模式省略）", "en": "Normal mode (omitted on Easy)", "ja": "ノーマルのみ（イージーなし）"}),
+        ("sGradoCh01R2Hard",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波（困难模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Hard)", "ja": "4T 敵軍フェイズ — 増援第2波（ハード）"},
+         {"zh-Hans": "困难模式", "en": "Hard mode", "ja": "ハードモード"}),
+    ],
+    "CH02": [
+        ("sGradoCh02R1Single",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（强力摄政令 / 简单模式）", "en": "Turn 3 Enemy Phase — Wave 1 (`CENTRAL` or Easy)", "ja": "3T 敵軍フェイズ — 増援第1波（`CENTRAL` またはイージー）"},
+         {"zh-Hans": "选择 `CENTRAL` 或简单模式触发轻量单兵波", "en": "Light single-unit wave when `CENTRAL` chosen or on Easy", "ja": "`CENTRAL` 選択時またはイージー時の軽量1体波"}),
+        ("sGradoCh02R1Normal",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（普通模式，非 `CENTRAL`）", "en": "Turn 3 Enemy Phase — Wave 1 (Normal, `COUNCIL`/`LOCAL`)", "ja": "3T 敵軍フェイズ — 増援第1波（ノーマル・`COUNCIL`/`LOCAL`）"},
+         {"zh-Hans": "普通模式选择 `COUNCIL` 或 `LOCAL`", "en": "Normal mode with `COUNCIL` or `LOCAL`", "ja": "ノーマルで `COUNCIL` / `LOCAL` 選択時"}),
+        ("sGradoCh02R1Hard",
+         {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（困难模式，非 `CENTRAL`）", "en": "Turn 3 Enemy Phase — Wave 1 (Hard, `COUNCIL`/`LOCAL`)", "ja": "3T 敵軍フェイズ — 増援第1波（ハード・`COUNCIL`/`LOCAL`）"},
+         {"zh-Hans": "困难模式选择 `COUNCIL` 或 `LOCAL`", "en": "Hard mode with `COUNCIL` or `LOCAL`", "ja": "ハードで `COUNCIL` / `LOCAL` 選択時"}),
+        ("sGradoCh02R2Normal",
+         {"zh-Hans": "第 4 / 5 回合 — 第 2 波（普通模式，非 `CENTRAL`）", "en": "Turns 4 / 5 — Wave 2 (Normal, `COUNCIL`/`LOCAL`)", "ja": "4・5T — 増援第2波（ノーマル・`COUNCIL`/`LOCAL`）"},
+         {"zh-Hans": "普通模式非 `CENTRAL`（简单模式仅 T4）", "en": "Normal mode when not `CENTRAL` (Easy: T4 only)", "ja": "ノーマル非 `CENTRAL` 時（イージーは4Tのみ）"}),
+        ("sGradoCh02R2Hard",
+         {"zh-Hans": "第 4 / 5 回合 — 第 2 波（困难模式，非 `CENTRAL`）", "en": "Turns 4 / 5 — Wave 2 (Hard, `COUNCIL`/`LOCAL`)", "ja": "4・5T — 増援第2波（ハード・`COUNCIL`/`LOCAL`）"},
+         {"zh-Hans": "困难模式非 `CENTRAL`", "en": "Hard mode when not `CENTRAL`", "ja": "ハード非 `CENTRAL` 時"}),
+    ],
+    "CH03": [
+        ("sGradoCh03HardExtraHoldout",
+         {"zh-Hans": "开场追加敌军（困难模式）", "en": "Opening Extra Holdout (Hard)", "ja": "開幕追加配置（ハード）"},
+         {"zh-Hans": "仅困难模式开场追加", "en": "Hard mode opening extra", "ja": "ハードモード開幕追加"}),
+        ("sGradoCh03LocalExtraHoldout",
+         {"zh-Hans": "开场条件敌军（第 2 章选择 `LOCAL`）", "en": "Opening Conditional Holdout (Ch.2 `LOCAL`)", "ja": "開幕条件追加（第2章 `LOCAL` 選択時）"},
+         {"zh-Hans": "第 2 章选择地方让步（`STATE-LEGITIMACY = LOCAL`）时额外出现", "en": "Spawns if Ch.2 choice was `LOCAL`", "ja": "第2章で「地方に委ねる」選択時に追加出現"}),
+    ],
+    "CH04": [
+        ("sGradoCh04R1Normal",
+         {"zh-Hans": "第 3 / 5 / 7 回合敌方阶段 — 第 1 波追兵（普通；简单仅第 4 回合）", "en": "Turns 3 / 5 / 7 Enemy Phase — Wave 1 (Normal; Easy Turn 4 only)", "ja": "3・5・7T 敵軍フェイズ — 増援第1波（ノーマル／イージーは4Tのみ）"},
+         {"zh-Hans": "普通模式 T3/T5/T7；简单模式仅 T4", "en": "Normal T3/T5/T7; Easy T4 only", "ja": "ノーマル 3/5/7T・イージー 4Tのみ"}),
+        ("sGradoCh04R1Hard",
+         {"zh-Hans": "第 3 / 5 / 7 回合敌方阶段 — 第 1 波追兵（困难模式）", "en": "Turns 3 / 5 / 7 Enemy Phase — Wave 1 (Hard)", "ja": "3・5・7T 敵軍フェイズ — 増援第1波（ハード）"},
+         {"zh-Hans": "困难模式 T3/T5/T7", "en": "Hard mode T3/T5/T7", "ja": "ハードモード 3/5/7T"}),
+        ("sGradoCh04R2Normal",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波追兵（普通模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Normal)", "ja": "4T 敵軍フェイズ — 増援第2波（ノーマル）"},
+         {"zh-Hans": "普通模式（简单模式省略）", "en": "Normal mode (omitted on Easy)", "ja": "ノーマルのみ（イージーなし）"}),
+        ("sGradoCh04R2Hard",
+         {"zh-Hans": "第 4 回合敌方阶段 — 第 2 波追兵（困难模式）", "en": "Turn 4 Enemy Phase — Wave 2 (Hard)", "ja": "4T 敵軍フェイズ — 増援第2波（ハード）"},
+         {"zh-Hans": "困难模式", "en": "Hard mode", "ja": "ハードモード"}),
+    ],
+    "CH05": [
+        ("sGradoCh05ReinforceWave",
+         {"zh-Hans": "第 4 回合（普通/困难）、第 5 回合（简单）、第 6 回合（困难）敌方阶段 — 纵火贼增援", "en": "Turn 4 (Normal/Hard), Turn 5 (Easy), Turn 6 (Hard) Enemy Phase — Arsonist Wave", "ja": "4T（ノーマル/ハード）・5T（イージー）・6T（ハード）敵軍フェイズ — 放火賊増援"},
+         {"zh-Hans": "简单仅 T5；普通仅 T4；困难 T4 与 T6", "en": "Easy: T5 only; Normal: T4; Hard: T4 & T6", "ja": "イージー 5Tのみ／ノーマル 4T／ハード 4T・6T"}),
+    ],
+    "CH06": [
+        ("sGradoCh06Reinforce",
+         {"zh-Hans": "第 4 回合敌方阶段 — 边境伏兵增援（普通/困难）", "en": "Turn 4 Enemy Phase — Border Ambusher Wave (Normal/Hard)", "ja": "4T 敵軍フェイズ — 国境伏兵増援（ノーマル／ハード）"},
+         {"zh-Hans": "普通与困难模式（简单模式省略）", "en": "Normal & Hard (omitted on Easy)", "ja": "ノーマル・ハードのみ（イージーなし）"}),
+    ],
+    "CH07": [
+        ("sGradoCh07Reinforce",
+         {"zh-Hans": "第 4 回合敌方阶段 — 飞龙援军（普通/困难，巴德里克在场时）", "en": "Turn 4 Enemy Phase — Wyvern Reinforcements (Normal/Hard, while Baldric active)", "ja": "4T 敵軍フェイズ — 飛竜増援（ノーマル／ハード・バルド健在時）"},
+         {"zh-Hans": "普通与困难模式且巴德里克尚未撤退", "en": "Normal & Hard while Baldric has not withdrawn", "ja": "ノーマル・ハードかつバルド未撤退時"}),
+    ],
+    "CH08": [
+        ("sGradoCh08Reinforce",
+         {"zh-Hans": "第 4 回合敌方阶段 — 盐路叛军增援（普通/困难，克拉尔在场时）", "en": "Turn 4 Enemy Phase — Salt Rebel Reinforcement (Normal/Hard, while Krahl active)", "ja": "4T 敵軍フェイズ — 塩の道反乱軍増援（ノーマル／ハード・クラール健在時）"},
+         {"zh-Hans": "普通与困难模式且克拉尔未撤退", "en": "Normal & Hard while Krahl has not withdrawn", "ja": "ノーマル・ハードかつクラール未撤退時"}),
+    ],
+    "CH12": [
+        ("sGradoCh12SummonWave",
+         {"zh-Hans": "第 3 / 6 回合敌方阶段 — 暗影召唤增援", "en": "Turns 3 & 6 Enemy Phase — Summoned Shade Wave", "ja": "3・6T 敵軍フェイズ — 召喚亡霊増援"},
+         {"zh-Hans": "第 3 回合与第 6 回合各刷 1 波", "en": "Spawns on both Turn 3 and Turn 6 Enemy Phase", "ja": "3ターン目と6ターン目にそれぞれ出現"}),
+    ],
+    "CH13": [
+        ("sGradoCh13RuinSurge",
+         {"zh-Hans": "第 4 / 7 回合敌方阶段 — 遗迹裂隙魔物增援", "en": "Turns 4 & 7 Enemy Phase — Quake-Ruin Monster Surge", "ja": "4・7T 敵軍フェイズ — 遺跡裂け目魔物増援"},
+         {"zh-Hans": "若 `(12, 3)` 遗迹尚未踩踏封印则于 T4、T7 涌出", "en": "Spawns on T4 & T7 unless ruin `(12, 3)` is sealed", "ja": "`(12, 3)` 未封印時に4T・7T出現"}),
+    ],
+    "CH14": [
+        ("sGradoCh14HostileExtra",
+         {"zh-Hans": "开场条件追加敌军（第 8 章选择 `SUPPRESS`）", "en": "Opening Conditional Extra (Ch.8 `SUPPRESS`)", "ja": "開幕条件追加敵（第8章 `SUPPRESS` 選択時）"},
+         {"zh-Hans": "第 8 章选择盐路中央直管（`STATE-SALTROAD = SUPPRESS`）时额外配置", "en": "Spawns if Ch.8 Salt Road choice was `SUPPRESS`", "ja": "第8章で中央管理選択時に追加配置"}),
+    ],
+    "CH16": [
+        ("sGradoCh16RetainedDataExtra",
+         {"zh-Hans": "开场因果追加敌军（第 15 章选择 `RAUSTEN-DATA = RETAIN`）", "en": "Opening Consequence Extra (Ch.15 `RAUSTEN-DATA = RETAIN`)", "ja": "開幕因果追加敵（第15章研究資料保持時）"},
+         {"zh-Hans": "第 15 章选择古拉德自留研究资料时额外刷于 `(16, 8)`", "en": "Spawns at `(16, 8)` if Dark Stone research was retained in Ch.15", "ja": "第15章で研究資料をグラド保持にした場合 `(16, 8)` に出現"}),
+    ],
+    "CHFINAL": [
+        ("sGradoChFinalWitnessWave",
+         {"zh-Hans": "开场因果波 1 — 证人怨影（第 10 章 `TRUTH = SEALED`）", "en": "Opening Consequence Wave 1 — Witness Echo (Ch.10 `TRUTH = SEALED`)", "ja": "開幕因果波 1 — 証人の残響（第10章 `TRUTH = SEALED`）"},
+         {"zh-Hans": "第 10 章封存审判记录时额外生成", "en": "Spawns when Ch.10 records were sealed", "ja": "第10章で記録を封印した場合に出現"}),
+        ("sGradoChFinalAbandonWave",
+         {"zh-Hans": "开场因果波 2 — 遗弃之影（第 11 章 `RATION = CAPITAL`）", "en": "Opening Consequence Wave 2 — Abandon Echo (Ch.11 `RATION = CAPITAL`)", "ja": "開幕因果波 2 — 遺棄の残響（第11章 `RATION = CAPITAL`）"},
+         {"zh-Hans": "第 11 章优先保障帝都时额外生成", "en": "Spawns when Ch.11 prioritized the Capital", "ja": "第11章で帝都優先を選んだ場合に出現"}),
+        ("sGradoChFinalDataNode",
+         {"zh-Hans": "开场因果波 3 — 研究残响节点（第 15 章 `RAUSTEN-DATA = RETAIN`）", "en": "Opening Consequence Wave 3 — Data Node (Ch.15 `RAUSTEN-DATA = RETAIN`)", "ja": "開幕因果波 3 — 研究残響ノード（第15章 `RAUSTEN-DATA = RETAIN`）"},
+         {"zh-Hans": "第 15 章古拉德自留研究资料时额外生成", "en": "Spawns when Ch.15 retained Dark Stone research", "ja": "第15章で研究資料を保持した場合に出現"}),
+        ("sGradoChFinalMartyrWave",
+         {"zh-Hans": "开场因果波 4 — 殉道者之影（第 18 章 `RODERICH = KILLED`）", "en": "Opening Consequence Wave 4 — Martyr Echo (Ch.18 `RODERICH = KILLED`)", "ja": "開幕因果波 4 — 殉教者の残響（第18章 `RODERICH = KILLED`）"},
+         {"zh-Hans": "第 18 章直接击杀罗德里希时额外生成", "en": "Spawns when Regent Roderich was killed in Ch.18", "ja": "第18章でローデリヒを討伐した場合に出現"}),
+    ],
+}
+
+
+def _build_ch03_dynamic_waves() -> list[ReinforcementWave]:
+    """Build exact UnitDef waves matching GradoCh03_SpawnReinforceWave in ch03_events.c:615-670."""
+    waves: list[ReinforcementWave] = []
+    for turn, wave_idx in ((3, 0), (5, 1), (7, 2)):
+        lvl_norm = 5 + wave_idx
+        lvl_hard = 5 + wave_idx * 2
+        norm_units = [
+            UnitDef("GRADO_CHAR_CH03_HOLDOUT_WYVERN", "CLASS_WYVERN_RIDER", "FACTION_ID_RED", lvl_norm, True, 7, 0, False, ["ITEM_LANCE_IRON"], ["AI_A_00", "AI_B_00"]),
+            UnitDef("GRADO_CHAR_CH03_HOLDOUT_WYVERN", "CLASS_WYVERN_RIDER", "FACTION_ID_RED", lvl_norm, True, 8, 0, False, ["ITEM_LANCE_IRON"], ["AI_A_00", "AI_B_00"]),
+        ]
+        hard_extra = [
+            UnitDef("GRADO_CHAR_CH03_HOLDOUT_WYVERN", "CLASS_WYVERN_RIDER", "FACTION_ID_RED", lvl_hard, True, 7, 0, False, ["ITEM_LANCE_IRON"], ["AI_A_00", "AI_B_00"]),
+            UnitDef("GRADO_CHAR_CH03_HOLDOUT_WYVERN", "CLASS_WYVERN_RIDER", "FACTION_ID_RED", lvl_hard, True, 8, 0, False, ["ITEM_LANCE_IRON"], ["AI_A_00", "AI_B_00"]),
+            UnitDef("GRADO_CHAR_CH03_CAMP_ARCHER", "CLASS_ARCHER", "FACTION_ID_RED", lvl_hard, True, 6, 0, False, ["ITEM_BOW_IRON"], ["AI_A_00", "AI_B_00"]),
+        ]
+        easy_note_zh = "简单/普通模式（简单模式仅第3回合 Lv5）" if turn == 3 else "仅普通模式（简单模式省略）"
+        easy_note_en = "Easy & Normal (Easy stops after Turn 3)" if turn == 3 else "Normal mode (omitted on Easy)"
+        easy_note_ja = "イージー／ノーマル（イージーは3Tのみ）" if turn == 3 else "ノーマルのみ（イージーなし）"
+        waves.append(ReinforcementWave(
+            array_name=f"GradoCh03_DynamicT{turn}Normal",
+            phase_labels={
+                "zh-Hans": f"第 {turn} 回合敌方阶段 — 高原飞龙增援（普通模式；巴德里克在场时）",
+                "en": f"Turn {turn} Enemy Phase — Plateau Wyvern Wave (Normal; while Baldric active)",
+                "ja": f"{turn}T 敵軍フェイズ — 高原飛竜増援（ノーマル・バルド健在時）",
+            },
+            condition_labels={"zh-Hans": easy_note_zh, "en": easy_note_en, "ja": easy_note_ja},
+            units=norm_units,
+        ))
+        waves.append(ReinforcementWave(
+            array_name=f"GradoCh03_DynamicT{turn}Hard",
+            phase_labels={
+                "zh-Hans": f"第 {turn} 回合敌方阶段 — 高原飞龙+弓手增援（困难模式；巴德里克在场时）",
+                "en": f"Turn {turn} Enemy Phase — Plateau Wyvern & Archer Wave (Hard; while Baldric active)",
+                "ja": f"{turn}T 敵軍フェイズ — 高原飛竜＋弓兵増援（ハード・バルド健在時）",
+            },
+            condition_labels={"zh-Hans": "困难模式且巴德里克在场", "en": "Hard mode while Baldric active", "ja": "ハードモードかつバルド健在時"},
+            units=hard_extra,
+        ))
+    return waves
 
 
 def _parse_chapterdata(repo_root: Path) -> dict[str, dict[str, Any]]:
@@ -601,7 +902,10 @@ def _parse_chapterdata(repo_root: Path) -> dict[str, dict[str, Any]]:
         bgm_blue_m = re.search(r"\[MAP_BGM_BLUE\]\s*=\s*(SONG_\w+)", body)
         bgm_red_m = re.search(r"\[MAP_BGM_RED\]\s*=\s*(SONG_\w+)", body)
         out[key] = {
+            "obj1Id": _int("obj1Id", 1),
+            "paletteId": _int("paletteId", 2),
             "tileConfigId": _int("tileConfigId", 3),
+            "objAnimId": _int("objAnimId", 0),
             "hasPrepScreen": _sym("hasPrepScreen", "FALSE") == "TRUE",
             "easyModeLevelMalus": _int("easyModeLevelMalus", 2),
             "difficultModeLevelBonus": _int("difficultModeLevelBonus", 2),
@@ -645,7 +949,11 @@ def load_game_data(repo_root: Path) -> GradoGameData:
     """Load complete, authoritative Restoration of Grado + FE8 engine datasets."""
     repo_root = repo_root.resolve()
     resolver = TrilingualResolver(repo_root)
+    chapter_asset_table = _parse_chapter_asset_table(repo_root)
     grado_to_fe8, fe8_to_cid = _parse_char_constants(repo_root)
+
+    vchars_doc = json.loads((repo_root / "src/data/characters.json").read_text(encoding="utf-8"))
+    vanilla_chars_raw = {row["character"]: row for row in vchars_doc["characters"] if "character" in row}
 
     chars_doc = json.loads((repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))
     chars_raw: dict[str, dict[str, Any]] = {}
@@ -750,25 +1058,87 @@ def load_game_data(repo_root: Path) -> GradoGameData:
                  for m in re.finditer(r"\bCHAR\s*\([^,]+,\s*(\w+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*\)", c_clean)]
         turns = [(int(m.group(2)), int(m.group(3)), m.group(4), m.group(1))
                  for m in re.finditer(r"\bTURN\s*\([^,]+,\s*(\w+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(FACTION_\w+)\s*\)", c_clean)]
-        areas = [(int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(1))
-                 for m in re.finditer(r"\bAREA\s*\([^,]+,\s*(\w+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", c_clean)]
+        # Resolve integer #defines in the chapter file (e.g., GRADO_CH11_DELIVERY_X1..Y2)
+        c_macros: dict[str, int] = {
+            m.group(1): int(m.group(2), 0)
+            for m in re.finditer(r"#define\s+([A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+|\d+)", c_clean)
+        }
+        def _resolve_int(tok: str) -> int:
+            t = tok.strip()
+            return c_macros[t] if t in c_macros else int(t, 0)
+
+        areas = [
+            (_resolve_int(m.group(2)), _resolve_int(m.group(3)), _resolve_int(m.group(4)), _resolve_int(m.group(5)), m.group(1))
+            for m in re.finditer(r"\bAREA\s*\([^,]+,\s*(\w+)\s*,\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", c_clean)
+        ]
+        area_events: list[AreaEvent] = []
+        for a_idx, (x1, y1, x2, y2, script_name) in enumerate(areas):
+            lbl_map = AREA_EVENT_LABELS.get(script_name, {
+                "zh-Hans": script_name, "en": script_name, "ja": script_name,
+            })
+            area_events.append(AreaEvent(
+                index=chr(ord("A") + a_idx),
+                x1=x1, y1=y1, x2=x2, y2=y2,
+                script=script_name,
+                labels=lbl_map,
+            ))
 
         seize_m = re.search(r"\bSeize\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", c_clean)
         if not seize_m:
             seize_m = re.search(r"\bSeize_\s*\([^,]+,\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", c_clean)
         seize_pos = (int(seize_m.group(1)), int(seize_m.group(2))) if seize_m else None
 
-        # Deployment limit: count non-empty slots in DeploySlots / PlayerUnits array
-        deploy_limit = 0
+        # Player start/deployment positions
+        player_start_units: list[UnitDef] = []
         for arr_name, ulist in unit_arrays.items():
             if "DeploySlots" in arr_name or arr_name == "sGradoCh00PlayerUnits":
-                deploy_limit = len(ulist)
+                player_start_units = list(ulist)
                 break
+        deploy_limit = len(player_start_units)
+
+        # Allied / neutral Green NPCs
+        npc_units: list[UnitDef] = []
+        for arr_name, ulist in unit_arrays.items():
+            if any(k in arr_name for k in ("Npc", "Cortege", "Delegates", "Witnesses", "Wagons", "Envoy", "Refugees", "Evacuees", "Civilians", "MedNpc")):
+                for unit in ulist:
+                    if unit.allegiance == "FACTION_ID_GREEN":
+                        npc_units.append(unit)
+
+        # Structured reinforcement / conditional / consequence waves
+        reinf_specs = REINFORCEMENT_WAVE_SPECS.get(ch_key, [])
+        reinf_array_names = {spec[0] for spec in reinf_specs}
+        reinforcement_waves: list[ReinforcementWave] = []
+        for arr_name, phase_lbls, cond_lbls in reinf_specs:
+            if arr_name in unit_arrays and unit_arrays[arr_name]:
+                reinforcement_waves.append(ReinforcementWave(
+                    array_name=arr_name,
+                    phase_labels=phase_lbls,
+                    condition_labels=cond_lbls,
+                    units=list(unit_arrays[arr_name]),
+                ))
+        if ch_key == "CH03":
+            reinforcement_waves.extend(_build_ch03_dynamic_waves())
+
+        # Initial enemy rosters (Normal/Hard baseline vs Easy; Wavering squads load on ALL difficulties!)
+        initial_enemies_normal: list[UnitDef] = []
+        initial_enemies_easy: list[UnitDef] = []
+        has_easy_array = any("Easy" in k and k not in reinf_array_names for k in unit_arrays)
+        for arr_name, ulist in unit_arrays.items():
+            if arr_name in reinf_array_names or "Deploy" in arr_name or "Fallback" in arr_name or "InitialPlayer" in arr_name or "Join" in arr_name:
+                continue
+            for unit in ulist:
+                if unit.allegiance == "FACTION_ID_RED":
+                    if "Easy" in arr_name:
+                        initial_enemies_easy.append(unit)
+                    else:
+                        initial_enemies_normal.append(unit)
+                        if has_easy_array and "Wavering" in arr_name:
+                            initial_enemies_easy.append(unit)
 
         cd = chapterdata_map[ch_key]
         tc_num = TILE_CONFIG_ID_TO_NUM[cd["tileConfigId"]]
         w, h = CHAPTER_DIMS[ch_key]
-        terrain_grid = _load_chapter_terrain_grid(repo_root, ch_key, tc_num, tile_configs)
+        metatile_grid, terrain_grid = _load_chapter_metatile_and_terrain_grids(repo_root, ch_key, tc_num, tile_configs)
 
         ch_obj = ChapterData(
             key=ch_key,
@@ -779,6 +1149,10 @@ def load_game_data(repo_root: Path) -> GradoGameData:
             objectives=resolver.all_locales_segment(CHAPTER_OBJ_SEG[ch_key]),
             width=w,
             height=h,
+            obj1_id=cd["obj1Id"],
+            palette_id=cd["paletteId"],
+            tile_config_id=cd["tileConfigId"],
+            obj_anim_id=cd["objAnimId"],
             tile_config_num=tc_num,
             has_prep=cd["hasPrepScreen"],
             goal_type=cd["goalWindowDataType"],
@@ -790,6 +1164,11 @@ def load_game_data(repo_root: Path) -> GradoGameData:
             bgm_red=cd["bgmRed"],
             deploy_limit=deploy_limit,
             unit_arrays=unit_arrays,
+            player_start_units=player_start_units,
+            npc_units=npc_units,
+            initial_enemies_normal=initial_enemies_normal,
+            initial_enemies_easy=initial_enemies_easy,
+            reinforcement_waves=reinforcement_waves,
             shops=shops,
             villages=villages,
             houses=houses,
@@ -797,7 +1176,9 @@ def load_game_data(repo_root: Path) -> GradoGameData:
             talks=talks,
             turns=turns,
             areas=areas,
+            area_events=area_events,
             seize_pos=seize_pos,
+            metatile_grid=metatile_grid,
             terrain_grid=terrain_grid,
         )
         chapters.append(ch_obj)
@@ -955,8 +1336,10 @@ def load_game_data(repo_root: Path) -> GradoGameData:
     return GradoGameData(
         repo_root=repo_root,
         resolver=resolver,
+        chapter_asset_table=chapter_asset_table,
         grado_to_fe8_char=grado_to_fe8,
         fe8_char_to_cid=fe8_to_cid,
+        vanilla_characters_raw=vanilla_chars_raw,
         characters_raw=chars_raw,
         characters_by_cid=chars_by_cid,
         classes=classes_list,
