@@ -98,11 +98,14 @@ def _tool_identity(token):
         st = os.stat(real)
         if not stat.S_ISREG(st.st_mode):
             return None
-        ident = [real, st.st_size, st.st_mtime_ns]
-        if st.st_size <= 65536:
-            with open(real, 'rb') as handle:
-                ident.append(hashlib.sha256(handle.read()).hexdigest())
-        return ident
+        digest = hashlib.sha256()
+        with open(real, 'rb') as handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return [real, st.st_size, st.st_mtime_ns, digest.hexdigest()]
     except OSError:
         return None
 

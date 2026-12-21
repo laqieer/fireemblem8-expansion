@@ -168,6 +168,28 @@ class ArmCompressingLinkerCacheTests(unittest.TestCase):
                 blocked.write_bytes(b"not-a-dir")
                 self.assertIsNone(banim_linker._ensure_private_temp_subdir("fe8-blocked-cache"))
 
+                # Tools > 64 KiB are hashed completely, so replacing tool contents while
+                # preserving exact size and mtime still invalidates both tool identity helpers.
+                big_tool = work / "large-tool"
+                payload_v1 = b"A" * 70_000
+                payload_v2 = b"A" * 69_999 + b"B"
+                big_tool.write_bytes(payload_v1)
+                fixed_ns = 1_700_000_000_000_000_000
+                os.utime(big_tool, ns=(fixed_ns, fixed_ns))
+                key_big_v1 = banim_linker.compute_packing_cache_key(
+                    obj_list, 0x08C02000, str(big_tool), str(objcopy_stub), ""
+                )
+                exec_v1 = compiled_inputs._executable_identity(str(big_tool), source_root=ROOT)
+                big_tool.write_bytes(payload_v2)
+                os.utime(big_tool, ns=(fixed_ns, fixed_ns))
+                key_big_v2 = banim_linker.compute_packing_cache_key(
+                    obj_list, 0x08C02000, str(big_tool), str(objcopy_stub), ""
+                )
+                exec_v2 = compiled_inputs._executable_identity(str(big_tool), source_root=ROOT)
+                self.assertIsNotNone(key_big_v1)
+                self.assertNotEqual(key_big_v1, key_big_v2)
+                self.assertNotEqual(exec_v1, exec_v2)
+
 
 class Step2AndAdmissionCacheTests(unittest.TestCase):
     def test_linemarker_normalization_matches_across_build_roots_and_preserves_code(self):
@@ -375,6 +397,24 @@ class Step2AndAdmissionCacheTests(unittest.TestCase):
             admit_k2 = catalog_build._compute_admit_english_cache_key(**common_kwargs)
             self.assertIsNotNone(admit_k2)
             self.assertNotEqual(admit_k1, admit_k2)
+
+            # Transitive Python dependencies (e.g. legacy_spacing.py and
+            # structural_completion.py) participate in _admit_sources_digest.
+            fake_scripts = Path(tmp) / "fake_scripts"
+            (fake_scripts / "localization" / "game_locales").mkdir(parents=True)
+            (fake_scripts / "generated_data").mkdir()
+            (fake_scripts / "texttools").mkdir()
+            leg = fake_scripts / "localization" / "legacy_spacing.py"
+            stc = fake_scripts / "localization" / "game_locales" / "structural_completion.py"
+            leg.write_text("SPACE = 1\n", encoding="utf-8")
+            stc.write_text("MASK = 1\n", encoding="utf-8")
+            d0 = catalog_build._admit_sources_digest(fake_scripts)
+            leg.write_text("SPACE = 2\n", encoding="utf-8")
+            d1 = catalog_build._admit_sources_digest(fake_scripts)
+            stc.write_text("MASK = 2\n", encoding="utf-8")
+            d2 = catalog_build._admit_sources_digest(fake_scripts)
+            self.assertNotEqual(d0, d1)
+            self.assertNotEqual(d1, d2)
 
     def test_width_contract_source_cache_invalidates_when_c_source_changes(self):
         with tempfile.TemporaryDirectory() as tmp:

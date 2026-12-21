@@ -2532,29 +2532,21 @@ def build_game_catalog(
     )
 
 
-def _admit_sources_digest() -> str:
-    here = Path(__file__).resolve().parent
-    locales_dir = here.parent / "game_locales"
-    texttools_dir = here.parent.parent / "texttools"
+def _admit_sources_digest(scripts_dir: Path | None = None) -> str:
+    root = scripts_dir if scripts_dir is not None else Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
-    for path in (
-        here / "build.py",
-        here / "compiled_inputs.py",
-        here / "control_streams.py",
-        here / "english_source.py",
-        here / "model.py",
-        here / "constants.py",
-        locales_dir / "width_contract.py",
-        locales_dir / "fixed_width_labels.py",
-        locales_dir / "ending_metrics.py",
-        locales_dir / "coverage.py",
-        locales_dir / "controls.py",
-        texttools_dir / "textprocess.py",
-    ):
-        digest.update(path.name.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
+    for pkg_name in ("localization", "generated_data", "texttools"):
+        pkg_dir = root / pkg_name
+        if not pkg_dir.is_dir():
+            continue
+        for path in sorted(pkg_dir.rglob("*.py")):
+            rel_parts = path.relative_to(root).parts
+            if "tests" in rel_parts or "__pycache__" in rel_parts:
+                continue
+            digest.update("/".join(rel_parts).encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
     return digest.hexdigest()
 
 

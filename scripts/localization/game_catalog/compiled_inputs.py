@@ -19318,20 +19318,21 @@ def _step2_body_digest(step2: Mapping[str, Any]) -> str:
 
 @lru_cache(maxsize=1)
 def _analyzer_sources_digest() -> str:
-    """Hash analyzer implementation files so any logic edit invalidates Step-2 cache entries."""
-    here = Path(__file__).resolve().parent
+    """Hash all non-test localization/generated_data/texttools Python modules."""
+    scripts_dir = Path(__file__).resolve().parents[2]
     h = hashlib.sha256()
-    for rel in (
-        here / "compiled_inputs.py",
-        here / "control_streams.py",
-        here / "model.py",
-        here / "constants.py",
-        here.parent / "game_locales" / "coverage.py",
-    ):
-        h.update(rel.name.encode("utf-8"))
-        h.update(b"\0")
-        h.update(rel.read_bytes())
-        h.update(b"\0")
+    for pkg_name in ("localization", "generated_data", "texttools"):
+        pkg_dir = scripts_dir / pkg_name
+        if not pkg_dir.is_dir():
+            continue
+        for path in sorted(pkg_dir.rglob("*.py")):
+            rel_parts = path.relative_to(scripts_dir).parts
+            if "tests" in rel_parts or "__pycache__" in rel_parts:
+                continue
+            h.update("/".join(rel_parts).encode("utf-8"))
+            h.update(b"\0")
+            h.update(path.read_bytes())
+            h.update(b"\0")
     return h.hexdigest()
 
 
@@ -19357,15 +19358,18 @@ def _executable_identity(token: str, *, source_root: Path) -> list[Any] | None:
     try:
         real = resolved.resolve(strict=True)
         st = real.stat()
+        if not real.is_file():
+            return None
+        digest = hashlib.sha256()
+        with real.open("rb") as handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
     except OSError:
         return None
-    identity: list[Any] = [str(real), st.st_size, st.st_mtime_ns]
-    if st.st_size <= 65536:
-        try:
-            identity.append(hashlib.sha256(real.read_bytes()).hexdigest())
-        except OSError:
-            return None
-    return identity
+    return [str(real), st.st_size, st.st_mtime_ns, digest.hexdigest()]
 
 
 _LINEMARKER_RE = re.compile(rb'^(#[ \t]+\d+[ \t]+")([^"]+)("[^\r\n]*)$', re.MULTILINE)
