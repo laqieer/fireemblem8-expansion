@@ -3292,6 +3292,8 @@ def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, 
 
 def _file_stat_sig(path: Path) -> Tuple[str, str] | None:
     try:
+        if not path.is_file():
+            return None
         return (str(path.resolve()), hashlib.sha256(path.read_bytes()).hexdigest())
     except OSError:
         return None
@@ -3319,6 +3321,8 @@ def _cached_c_sources(repo_root: Path) -> Tuple[Any, Tuple[Tuple[str, str], ...]
     tree_digest = hashlib.sha256()
     raw_entries: list[Tuple[str, bytes]] = []
     for p in paths:
+        if not p.is_file():
+            continue
         data = p.read_bytes()
         tree_digest.update(p.name.encode("utf-8"))
         tree_digest.update(b"\0")

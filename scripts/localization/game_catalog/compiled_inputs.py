@@ -19356,20 +19356,34 @@ def _executable_identity(token: str, *, source_root: Path) -> list[Any] | None:
         if not found:
             return None
         resolved = Path(found)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = -1
     try:
         real = resolved.resolve(strict=True)
-        st = real.stat()
-        if not real.is_file():
+        fd = os.open(real, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             return None
+        if hasattr(os, "set_blocking"):
+            os.set_blocking(fd, True)
         digest = hashlib.sha256()
-        with real.open("rb") as handle:
-            while True:
-                chunk = handle.read(65536)
-                if not chunk:
-                    break
-                digest.update(chunk)
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
     except OSError:
         return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     return [str(real), st.st_size, st.st_mtime_ns, digest.hexdigest()]
 
 
@@ -19569,7 +19583,11 @@ def _ensure_private_cache_dir(
 
 def _read_private_cache_bytes(shard_dir: Path, filename: str) -> bytes | None:
     uid = os.getuid() if hasattr(os, "getuid") else None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     entry_path = shard_dir / filename
     fd = -1
     try:
@@ -19581,11 +19599,20 @@ def _read_private_cache_bytes(shard_dir: Path, filename: str) -> bytes | None:
             return None
         if (st.st_mode & 0o077) != 0:
             return None
+        if hasattr(os, "set_blocking"):
+            os.set_blocking(fd, True)
+        max_bytes = 64 * 1024 * 1024
+        if st.st_size > max_bytes:
+            return None
         chunks: list[bytes] = []
+        total = 0
         while True:
             chunk = os.read(fd, 65536)
             if not chunk:
                 break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
             chunks.append(chunk)
         return b"".join(chunks)
     except OSError:

@@ -61,7 +61,11 @@ def _ensure_private_temp_subdir(prefix, create=True):
 
 def _read_verified_private_file(path, expected_sha256=None):
     uid = os.getuid() if hasattr(os, 'getuid') else None
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, 'O_NOFOLLOW', 0)
+        | getattr(os, 'O_NONBLOCK', 0)
+    )
     fd = -1
     try:
         fd = os.open(path, flags)
@@ -72,12 +76,21 @@ def _read_verified_private_file(path, expected_sha256=None):
             return None
         if (st.st_mode & 0o077) != 0:
             return None
+        if hasattr(os, 'set_blocking'):
+            os.set_blocking(fd, True)
+        max_bytes = 128 * 1024 * 1024
+        if st.st_size > max_bytes:
+            return None
         digest = hashlib.sha256()
         chunks = []
+        total = 0
         while True:
             chunk = os.read(fd, 65536)
             if not chunk:
                 break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
             digest.update(chunk)
             chunks.append(chunk)
         hex_digest = digest.hexdigest()
@@ -104,21 +117,40 @@ def output_lock_path(outputfile):
     return os.path.join(lock_dir, digest + '.lock')
 
 
-def _sha256_regular_file(path):
+def _hash_regular_file_nonblocking(path):
+    flags = (
+        os.O_RDONLY
+        | getattr(os, 'O_NOFOLLOW', 0)
+        | getattr(os, 'O_NONBLOCK', 0)
+    )
+    fd = -1
     try:
-        st = os.lstat(path)
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             return None
+        if hasattr(os, 'set_blocking'):
+            os.set_blocking(fd, True)
         digest = hashlib.sha256()
-        with open(path, 'rb') as handle:
-            while True:
-                chunk = handle.read(65536)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        return digest.hexdigest()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+        return (st.st_size, st.st_mtime_ns, digest.hexdigest())
     except OSError:
         return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _sha256_regular_file(path):
+    hashed = _hash_regular_file_nonblocking(path)
+    return hashed[2] if hashed is not None else None
 
 
 def _tool_identity(token):
@@ -132,19 +164,12 @@ def _tool_identity(token):
         candidate = resolved
     try:
         real = os.path.realpath(candidate)
-        st = os.stat(real)
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        digest = hashlib.sha256()
-        with open(real, 'rb') as handle:
-            while True:
-                chunk = handle.read(65536)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        return [real, st.st_size, st.st_mtime_ns, digest.hexdigest()]
     except OSError:
         return None
+    hashed = _hash_regular_file_nonblocking(real)
+    if hashed is None:
+        return None
+    return [real, hashed[0], hashed[1], hashed[2]]
 
 
 def compute_packing_cache_key(obj_list, base_addr, ld, objcopy, compressor):
@@ -216,8 +241,8 @@ def _try_restore_or_touch_cached_output(cache_key, outputfile):
     output_sym = output + '.sym.o'
     previous, previous_sym = previous_output_paths(output)
     if (
-        not os.path.exists(previous)
-        and not os.path.exists(previous_sym)
+        not os.path.lexists(previous)
+        and not os.path.lexists(previous_sym)
         and _sha256_regular_file(output) == expected_obj_sha
         and _sha256_regular_file(output_sym) == expected_sym_sha
     ):
@@ -321,9 +346,15 @@ def _store_cached_output(cache_key, outputfile):
         os.replace(tmp_sym, os.path.join(cache_dir, cache_key + '.sym.o'))
         os.replace(tmp_meta, os.path.join(cache_dir, cache_key + '.json'))
         # Keep the private temp cache bounded.
+        def _lstat_mtime_ns(candidate):
+            try:
+                return os.lstat(candidate).st_mtime_ns
+            except OSError:
+                return 0
+
         metas = sorted(
             glob.glob(os.path.join(cache_dir, '*.json')),
-            key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0,
+            key=_lstat_mtime_ns,
             reverse=True,
         )
         for old_meta in metas[MAX_CACHE_RECORDS:]:
@@ -336,7 +367,7 @@ def _store_cached_output(cache_key, outputfile):
     except (OSError, UnicodeError, ValueError, TypeError):
         for tmp in tmp_paths:
             try:
-                if os.path.exists(tmp):
+                if os.path.lexists(tmp):
                     os.unlink(tmp)
             except OSError:
                 pass

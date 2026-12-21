@@ -175,6 +175,22 @@ class ArmCompressingLinkerCacheTests(unittest.TestCase):
                     str(cache_dir),
                 )
 
+                # Mode-0600 FIFO at cache metadata/object path returns False immediately
+                # without blocking in os.open().
+                if hasattr(os, "mkfifo"):
+                    fifo_meta = cache_dir / f"{key}.json"
+                    if fifo_meta.exists():
+                        fifo_meta.unlink()
+                    os.mkfifo(fifo_meta, 0o600)
+                    t_fifo = time.perf_counter()
+                    self.assertFalse(
+                        banim_linker._try_restore_or_touch_cached_output(
+                            key, str(work / "fifo_miss.o")
+                        )
+                    )
+                    self.assertLess(time.perf_counter() - t_fifo, 2.0)
+                    fifo_meta.unlink()
+
                 uid = os.getuid() if hasattr(os, "getuid") else 0
                 blocked = fake_tmp / f"fe8-blocked-cache-{uid}"
                 blocked.write_bytes(b"not-a-dir")
@@ -415,6 +431,24 @@ class Step2AndAdmissionCacheTests(unittest.TestCase):
             self.assertIsNone(
                 catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
             )
+            shard_file.unlink()
+
+            # Mode-0600 FIFO entries return None immediately without hanging os.open().
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(shard_file, 0o600)
+                if step2_file.exists():
+                    step2_file.unlink()
+                os.mkfifo(step2_file, 0o600)
+                t_fifo = time.perf_counter()
+                self.assertIsNone(
+                    catalog_build._load_admit_english_cache(
+                        cache_dir, key, font_metrics=r2_metrics
+                    )
+                )
+                self.assertIsNone(compiled_inputs._load_step2_cache(cache_dir, key))
+                self.assertLess(time.perf_counter() - t_fifo, 2.0)
+                shard_file.unlink()
+                step2_file.unlink()
 
             # Transitive #include text edits invalidate _compute_admit_english_cache_key.
             txt_dir = Path(tmp) / "texts"
