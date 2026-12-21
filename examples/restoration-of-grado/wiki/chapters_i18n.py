@@ -231,19 +231,19 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
                 "开场核心飞龙骑士 **科玛古（Cormag，Lv9）** 自动加入！克诺鲁也从本章起正式参战，暗魔法对重甲/低魔防飞龙输出极佳。",
                 "**关键说得**：让 **科玛古或阿米莉娅** 上前与敌方动摇队长 **卡恩（Kahn）** 对话，即可令整个动摇飞龙小队停战退出战斗，大幅减轻战线压力并记录保留飞龙数量（`GRADO_FLAG_CH03_WYVERN_KEPT`）！",
                 "蕾娃的弓箭对敌方飞龙拥有 **3 倍飞行特效**，搭配克诺鲁的暗魔法可快速点杀强硬派飞龙。",
-                "巴德里克（Baldric）被击破后会剧情撤退留待后续决战；既可全灭剩余敌军，也可占领上方旗帜坐标 `(8, 2)` 完成目标，过关获得 **+1,500G**。",
+                "巴德里克（Baldric）被击破后会剧情撤退留待后续决战；踏上上方旗帜坐标 `(8, 2)` 可触发营地异兆与动摇阵营倒戈/撤离事件（不会直接过关），**最终须全灭所有剩余敌军**才会胜利并获得 **+1,500G**。",
             ],
             "en": [
                 "**Cormag** (Lv.9 Wyvern Rider) joins automatically at chapter start, and **Knoll** is now deployable—his dark magic shreds low-Res wyverns!",
                 "**Key Persuasion**: Have **Cormag or Amelia** Talk to **Kahn** so the wavering wyvern squad stands down peacefully, slashing enemy pressure and recording preserved wyverns (`GRADO_FLAG_CH03_WYVERN_KEPT`).",
                 "Reva's bow deals **×3 flier effectiveness** against holdout wyverns; protect her with Odo and Duessel.",
-                "Baldric withdraws upon defeat for later chapters. Rout remaining foes or capture the banner at `(8, 2)` to clear and earn **+1,500G**.",
+                "Baldric withdraws upon defeat for later chapters. Stepping on the banner at `(8, 2)` triggers the banner omen and faction-switch event (it does NOT clear the chapter)—**rout all remaining enemies** to win and earn **+1,500G**.",
             ],
             "ja": [
                 "開始時に**クーガー（Lv9 ドラゴンナイト）**が自動加入し、前章合流の**ノール**も出撃可能。魔防の低い竜騎士にはノールの闇魔法が絶大な威力を発揮します。",
                 "**重要説得**：**クーガーまたはアメリア**で敵将**カーン**に会話すると、動揺竜騎士隊が戦線離脱して負担が激減し、温存数フラグ（`GRADO_FLAG_CH03_WYVERN_KEPT`）が記録されます。",
                 "強硬派の竜騎士はレヴァの弓（飛行特効×3）とノールのミィルで各個撃破しましょう。",
-                "バルドは撃破するとイベント撤退します。敵全滅または軍旗 `(8, 2)` 制圧でクリア、**+1,500G** 獲得。",
+                "バルドは撃破するとイベント撤退します。北の軍旗 `(8, 2)` を踏むとオーメンおよび陣営転換イベントが発生します（それだけではクリアにならず、**残りの敵を全滅**させてクリア・**+1,500G** 獲得）。",
             ],
         },
         "tips": {
@@ -252,9 +252,12 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "ja": ["第2章で `LOCAL` を選んだ場合、強硬派の敵が1体増加するため弓と魔法の配置に注意。"],
         },
         "rewards": [
-            {"coord": "(8, 2)", "kind": {"zh-Hans": "目标区域", "en": "Banner Objective", "ja": "旗目標"},
-             "reward": {"zh-Hans": "夺取营地旗帜 / 过关 +1,500G", "en": "Capture Banner / Clear +1,500G", "ja": "旗確保／クリア報酬 +1,500G"},
-             "cond": {"zh-Hans": "踩踏 `(8, 2)` 或全灭敌军", "en": "Reach `(8, 2)` or rout all foes", "ja": "`(8, 2)` 到達または敵全滅"}},
+            {"coord": "(8, 2)", "kind": {"zh-Hans": "旗帜区域", "en": "Banner Event", "ja": "軍旗イベント"},
+             "reward": {"zh-Hans": "触发旗帜异兆与动摇阵营倒戈/撤离事件（不直接过关）", "en": "Triggers banner omen & wavering-faction switch event (does not clear chapter)", "ja": "軍旗オーメン＆動揺隊離脱イベント（クリアには敵全滅が必要）"},
+             "cond": {"zh-Hans": "任意我方单位踏上 `(8, 2)`", "en": "Step on `(8, 2)` with a blue unit", "ja": "味方が `(8, 2)` に到達"}},
+            {"coord": "过关", "kind": {"zh-Hans": "过关报酬", "en": "Clear Reward", "ja": "クリア報酬"},
+             "reward": {"zh-Hans": "+1,500G", "en": "+1,500G", "ja": "+1,500G"},
+             "cond": {"zh-Hans": "全灭所有剩余敌军", "en": "Rout all remaining enemies", "ja": "残存敵を全滅"}},
         ],
         "reinforcements": {
             "zh-Hans": ["**第 2 回合我方**：预警。", "**第 3 / 5 / 7 回合敌方**：分波出现高原增援。"],
@@ -479,17 +482,17 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         },
         "walkthrough": {
             "zh-Hans": [
-                "**两大关键对话**：\n  1. 用 **科玛古或阿米莉娅** 与 `(10, 8)` 的绿军飞龙 **法尔克（Falk，Lv7）** 对话即可招募入队！\n  2. 用 **科玛古** 与敌方动摇将领 **奥兰（Oran）** 对话，可令奥兰与动摇飞龙小队全体停战撤离，显著减少敌军数量并记录 `GRADO_FLAG_CH07_GUARD_KEPT`！",
+                "**两大关键对话**：\n  1. **必须由科玛古**与 `(10, 8)` 的绿军飞龙 **法尔克（Falk，Lv7）** 对话才能招募入队！（阿米莉娅对话会被法尔克婉拒，但不会锁死，随后仍可改由科玛古招募。）\n  2. 用 **科玛古** 与敌方动摇将领 **奥兰（Oran）** 对话，可令奥兰与动摇飞龙小队全体停战撤离，显著减少敌军数量并记录 `GRADO_FLAG_CH07_GUARD_KEPT`！",
                 "注意地图上的**弓箭弩车（Ballista）**陷阱（困难模式数量更多）——飞行单位（科玛古、温妮莎、法尔克）切勿盲目进入弩车射程！",
                 "巴德里克在本章依然是可击退撤离事件敌将；优先派魔法师（克诺鲁、薇拉）与弓箭手（蕾娃、内美）清除高防飞龙，最后集火击破 Boss **德尔文（Delvin，Lv11 飞龙骑士，力 16 / 守 15）** 即可直接过关并获 **+2,000G**！",
             ],
             "en": [
-                "**Two Key Talks**:\n  1. Talk to Green Wyvern Rider **Falk** `(10, 8)` with **Cormag or Amelia** to recruit him.\n  2. Have **Cormag** Talk to **Oran** so Oran and the wavering wyverns stand down and leave the field (`GRADO_FLAG_CH07_GUARD_KEPT`).",
+                "**Two Key Talks**:\n  1. Talk to Green Wyvern Rider **Falk** `(10, 8)` with **Cormag ONLY** to recruit him! (Talking with Amelia is rejected, though it resets so Cormag can still recruit him afterward.)\n  2. Have **Cormag** Talk to **Oran** so Oran and the wavering wyverns stand down and leave the field (`GRADO_FLAG_CH07_GUARD_KEPT`).",
                 "Watch out for map **Ballistae** (extra on Hard)—keep Cormag, Vanessa, and Falk outside their firing radius!",
                 "Baldric withdraws again if defeated. Use magic (Knoll, Vera) and bows (Reva, Neimi) to pierce high-Def wyverns, then focus down Boss **Delvin** (Lv.11 Wyvern Rider, 16 Str / 15 Def) to clear and earn **+2,000G**.",
             ],
             "ja": [
-                "**2つの重要会話**：\n  1. **クーガーまたはアメリア**で `(10, 8)` の友軍**ファルク（Lv7 ドラゴンナイト）**に会話して仲間に。\n  2. **クーガー**で敵将**オラン**に会話すると、オランと動揺竜騎士隊が戦線離脱（`GRADO_FLAG_CH07_GUARD_KEPT` 記録）！",
+                "**2つの重要会話**：\n  1. `(10, 8)` の友軍**ファルク（Lv7 ドラゴンナイト）**は**クーガーのみ**で会話して加入できます！（アメリアの会話は断られますが、その後クーガーで再度会話して仲間にできます。）\n  2. **クーガー**で敵将**オラン**に会話すると、オランと動揺竜騎士隊が戦線離脱（`GRADO_FLAG_CH07_GUARD_KEPT` 記録）！",
                 "マップ上の**シューター（アーチ）**に要注意（ハードでは増加）。飛行系（クーガー・ヴァネッサ・ファルク）の射程確認を徹底しましょう。",
                 "バルドは撃破しても再撤退。守備の高い竜騎士群は魔法と弓で撃ち落とし、ボス**デルビン（Lv11・力16/守15）**を倒せば即クリア・**+2,000G** 獲得。",
             ],
@@ -892,19 +895,19 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "zh-Hans": [
                 "开场自动加入最后 2 名我方角色：**女武神拉切尔（Lv3，杖/光等级 C）** 与 **狂战士德兹拉（Lv5，战斧 + 特效药）**！至此全 26 人集结完毕！",
                 "**特殊败北条件**：绿军**罗斯顿特使**绝不能阵亡，否则直接 Game Over！用高机动力单位护送特使进入东侧神殿区 `(14..16, 4..6)` 后，阿米莉娅才可制压 `(15, 5)`（或者守满 9 回合 / 全灭敌军亦可过关）。",
-                "**双重抉择（第 2 回合 / 与特使对话 / 抵达神殿触发）**：\n  1. **医疗援助（`STATE-RAUSTEN-MED`）**：选 **全面医疗合作** 得 **+1,500G** 且终章派驻友军司祭；选 **有限合作** 同样保留商店与终章司祭；**选拒绝监督会立刻关闭 `(4, 2)` 道具店且取消终章友军司祭！**\n  2. **研究资料（`STATE-RAUSTEN-DATA`）**：选 **移交** 或 **共同监管** 稳妥安全；选 **古拉德自留** 将在第 16 章与终章额外刷出敌方红莲之眼魔眼怪！",
+                "**双重抉择（第 2 回合 / 与特使对话 / 抵达神殿触发）**：\n  1. **医疗援助（`STATE-RAUSTEN-MED`）**：选 **全面医疗合作** 得 **+1,500G** 且终章派驻友军司祭；选 **有限合作** 同样保留商店与终章司祭；**选拒绝监督会立刻关闭 `(4, 2)` 道具店且取消终章友军司祭！**\n  2. **研究资料（`STATE-RAUSTEN-DATA`）**：选 **移交** 或 **共同监管** 稳妥安全；选 **古拉德自留** 将在第 16 章 `(16, 8)` 额外刷出暗影射蛇发女妖（Lv5），并在终章 `(10, 4)` 额外刷出红莲之眼魔眼怪（Lv15）！",
                 "别忘了在道具店 `(4, 2)`（若未关闭）采购**远疗杖（Physic）、复原杖与特效药**，并开启右上宝箱 `(14, 2)` 获取 **远疗杖 + 1,200G**！击破 Boss **赫尔克（Holk，Lv7 勇士，HP50/力20）**，过关获 **+800G**。",
             ],
             "en": [
                 "Your final 2 allies join automatically at opening: **L'Arachel** (Lv.3 Valkyrie, Staff & Light C) and **Dozla** (Lv.5 Berserker)—completing all 26 playable characters!",
                 "**Special Loss Condition**: If the Green **Rausten Envoy** dies, it is instant Game Over! Escort the Envoy into the temple zone `(14..16, 4..6)` to enable Seize at `(15, 5)` (or hold 9 turns / rout all foes).",
-                "**Dual Choice (Turn 2 / Talk to Envoy / Temple Arrival)**:\n  1. **Medical Aid (`STATE-RAUSTEN-MED`)**: **Full** (+1,500G, keeps Vendor & Ch.Final Medical Bishop), **Limited** (keeps Vendor & Bishop), **Refuse** (**immediately closes Vendor `(4, 2)` and cancels Ch.Final Medical Bishop!**).\n  2. **Research Data (`STATE-RAUSTEN-DATA`)**: **Surrender** or **Joint Custody** avoid extra monsters; **Retain** spawns an extra Crimson Eye Mogall in both Ch.16 and Ch.Final!",
+                "**Dual Choice (Turn 2 / Talk to Envoy / Temple Arrival)**:\n  1. **Medical Aid (`STATE-RAUSTEN-MED`)**: **Full** (+1,500G, keeps Vendor & Ch.Final Medical Bishop), **Limited** (keeps Vendor & Bishop), **Refuse** (**immediately closes Vendor `(4, 2)` and cancels Ch.Final Medical Bishop!**).\n  2. **Research Data (`STATE-RAUSTEN-DATA`)**: **Surrender** or **Joint Custody** avoid extra monsters; **Retain** spawns an extra Lv.5 Shadowshot Gorgon at `(16, 8)` in Ch.16 and a Lv.15 Crimson Eye Mogall at `(10, 4)` in Ch.Final!",
                 "Buy **Physic, Restore, and Elixirs** at Vendor `(4, 2)` (while open), loot chest `(14, 2)` for **Physic + 1,200G**, and defeat Boss **Holk** (Lv.7 Warrior, 50 HP / 20 Str). Clear grants **+800G**.",
             ],
             "ja": [
                 "開幕で最後の味方2名、**ラーチェル（Lv3 ヴァルキュリア・杖/光C）**と**ドズラ（Lv5 バーサーカー）**が自動加入し、全26名が勢揃い！",
                 "**特殊敗北条件**：友軍の**ロストン特使**が撃破されると即ゲームオーバー！特使を東の神殿エリア `(14..16, 4..6)` へ護衛すると `(15, 5)` の制圧が解禁されます（9ターン防衛／全滅でもクリア可）。",
-                "**二重選択（2T／特使と会話／神殿到着で発生）**：\n  1. **医療協力**：**全面**（+1,500G・道具屋＆終章司祭維持）、**限定**（道具屋＆終章司祭維持）、**拒否**（**道具屋 `(4, 2)` 即閉鎖＋終章友軍司祭なし！**）。\n  2. **研究資料**：**譲渡**または**共同管理**が安全。**グラドで保持**を選ぶと第16章・終章に追加ビグル出現！",
+                "**二重選択（2T／特使と会話／神殿到着で発生）**：\n  1. **医療協力**：**全面**（+1,500G・道具屋＆終章司祭維持）、**限定**（道具屋＆終章司祭維持）、**拒否**（**道具屋 `(4, 2)` 即閉鎖＋終章友軍司祭なし！**）。\n  2. **研究資料**：**譲渡**または**共同管理**が安全。**グラドで保持**を選ぶと第16章 `(16, 8)` にシャドウショット持ちゴーゴン（Lv5）、終章 `(10, 4)` にクリムゾンアイ持ちビグル（Lv15）が追加出現！",
                 "道具屋 `(4, 2)` で**リブロー・レスト・特効薬**を買い込み、宝箱 `(14, 2)` から **リブロー＋1,200G** を回収しましょう。ボス**ホルク（Lv7 ウォーリア・HP50/力20）**撃破＋クリアで **+800G**。",
             ],
         },
@@ -963,15 +966,15 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         },
         "tips": {
             "zh-Hans": [
-                "若第 15 章选择了 `DATA = RETAIN`（古拉德自留研究资料），本章会额外刷出 1 只高危魔眼怪。",
+                "若第 15 章选择了 `DATA = RETAIN`（古拉德自留研究资料），本章 `(16, 8)` 会额外刷出 1 只装备暗影射（3–10 射程）的 **蛇发女妖（Lv5）**，请注意长射程暗魔法威胁！",
                 "若第 13 章选择了飞龙「人民之盾」，开场会额外获得 **+500G** 支援金。",
             ],
             "en": [
-                "Retaining research in Ch.15 adds an extra high-threat Mogall here.",
+                "Retaining research in Ch.15 spawns an extra **Lv.5 Shadowshot Gorgon** at `(16, 8)` (3–10 range)—watch its long-range siege threat!",
                 "Choosing People's Shield in Ch.13 grants an extra **+500G** at chapter start.",
             ],
             "ja": [
-                "第15章で研究資料を保持した場合、追加のビグルが出現します。",
+                "第15章で研究資料を保持した場合、`(16, 8)` に遠距離シャドウショット（射程3〜10）持ちの **ゴーゴン（Lv5）** が追加出現するため射程に要注意！",
                 "第13章で「民を守る盾」を選んでいれば開始時に **+500G** が支給されます。",
             ],
         },

@@ -534,9 +534,9 @@ RECRUIT_HOW: dict[str, dict[str, str]] = {
         "ja": "第6章開始時にルネス使節団として自動加入",
     },
     "FALK": {
-        "zh-Hans": "第7章由**科玛古**或**阿米莉娅**对话加入（友军 NPC）",
-        "en": "Talk with **Cormag** or **Amelia** in Ch.7 (starts as Green NPC)",
-        "ja": "第7章で**クーガー**または**アメリア**で会話して加入（友軍NPC）",
+        "zh-Hans": "第7章必须由**科玛古**对话加入（友军 NPC；阿米莉娅对话会被拒绝，不影响之后由科玛古招募）",
+        "en": "Talk with **Cormag** ONLY in Ch.7 (starts as Green NPC; Amelia's talk is rejected without locking out Cormag)",
+        "ja": "第7章で**クーガーのみ**で会話して加入（友軍NPC。アメリアの会話は断られるが、後からクーガーで加入可能）",
     },
     "HALRIC": {
         "zh-Hans": "第8章由**任意我方单位**对话加入（友军 NPC）",
@@ -624,9 +624,9 @@ CHOICES_MATRIX: list[dict[str, Any]] = [
         "title": {"zh-Hans": "第6章：对鲁内斯援军协定", "en": "Ch.6: Renais Relief Accord", "ja": "第6章：ルネス救援協定"},
         "options": [
             ("CHOICE-CH06-RENAIS-FULL-LABEL", {
-                "zh-Hans": "立即获得 **+2,000G** 援助金，且第11章战前额外发放 **+1,000G** 补贴；影响国家结局外交段。",
-                "en": "Immediate **+2,000G** grant plus **+1,000G** subsidy in Ch.11; shapes diplomatic epilogue overlay.",
-                "ja": "即時 **+2,000G** 獲得、さらに第11章で **+1,000G** 補助支給。国家EDの外交節に反映。",
+                "zh-Hans": "立即获得 **+2,000G** 援助金，且第11章战前整备后额外发放 **+1,000G** 补贴；影响国家结局外交段。",
+                "en": "Immediate **+2,000G** grant plus **+1,000G** post-prep subsidy in Ch.11; shapes diplomatic epilogue overlay.",
+                "ja": "即時 **+2,000G** 獲得、さらに第11章進撃準備後に **+1,000G** 補助支給。国家EDの外交節に反映。",
             }),
             ("CHOICE-CH06-RENAIS-LIMITED-LABEL", {
                 "zh-Hans": "立即获得 **+1,000G** 援助金（无第11章追加补贴），保留对等主权立场。",
@@ -788,9 +788,9 @@ CHOICES_MATRIX: list[dict[str, Any]] = [
                 "ja": "グラドとロストンによる共同管理。追加魔物ペナルティなし。",
             }),
             ("CHOICE-CH15-DATA-RETAIN-LABEL", {
-                "zh-Hans": "强硬留存古拉德：**第16章与终章均额外刷出魔眼怪（红莲之眼）敌方节点！**",
-                "en": "Retains data in Grado: **spawns an extra Crimson Eye Mogall node in both Ch.16 and Ch.Final!**",
-                "ja": "グラドで独自保持。**第16章と終章の両方にクリムゾンアイ持ちビグルが追加出現！**",
+                "zh-Hans": "强硬留存古拉德：**第16章 `(16, 8)` 额外刷出暗影射蛇发女妖（Lv5），终章 `(10, 4)` 额外刷出红莲之眼魔眼怪（Lv15）！**",
+                "en": "Retains data in Grado: **spawns an extra Lv.5 Shadowshot Gorgon at `(16, 8)` in Ch.16 AND a Lv.15 Crimson Eye Mogall at `(10, 4)` in Ch.Final!**",
+                "ja": "グラドで独自保持。**第16章 `(16, 8)` にシャドウショット持ちゴーゴン（Lv5）、終章 `(10, 4)` にクリムゾンアイ持ちビグル（Lv15）が追加出現！**",
             }),
         ],
     },

@@ -801,12 +801,11 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
                 f"{exp['hp']:.1f} | {exp['pow']:.1f} | {exp['skl']:.1f} | {exp['spd']:.1f} | {exp['lck']:.1f} | {exp['def']:.1f} | {exp['res']:.1f} |"
             )
         elif pc.join_class == "CLASS_RECRUIT":
-            # Amelia: Recruit Lv10 -> Knight/Cavalier Lv20 -> General/Great Knight/Paladin Lv20
-            # Show final 10/20/20 for her main promoted destinations
-            for mid, finals in (("CLASS_CAVALIER_F", ("CLASS_PALADIN_F", "CLASS_GREAT_KNIGHT_F")), ("CLASS_ARMOR_KNIGHT_F", ("CLASS_GENERAL_F",))):
-                # First compute Recruit Lv1->10 -> mid Lv1->20
+            # Amelia: derive all 2-step Trainee -> Tier 1 -> Tier 2 routes dynamically from gPromoJidLut
+            # (Cavalier -> Paladin / Great Knight, Knight -> General / Great Knight)
+            for mid in g.promo_branches.get("CLASS_RECRUIT", ()):
                 mid_exp = compute_expected_stats(g, pc, mid, 9, 19)
-                for fin in finals:
+                for fin in g.promo_branches.get(mid, ()):
                     fin_cls = g.classes_by_id[fin]
                     pg = fin_cls.get("promotionGain", {})
                     fcaps = fin_cls.get("max", {})
@@ -1106,9 +1105,12 @@ def render_supports(g: data_loader.GradoGameData, locale: str) -> str:
             if pslug == pc_b.slug:
                 base_pts, grow_pts = bp, gp
                 break
+        # FE8 caps support growth at each rank threshold (80 / 160 / 240); conversing bumps
+        # points to 81 (after C) and 161 (after B) per src/bmreliance.c:88-109, so excess
+        # points never carry over across ranks.
         t_c = math.ceil(max(0, 80 - base_pts) / grow_pts)
-        t_b = math.ceil(max(0, 160 - base_pts) / grow_pts)
-        t_a = math.ceil(max(0, 240 - base_pts) / grow_pts)
+        t_b = t_c + math.ceil((160 - 81) / grow_pts)
+        t_a = t_b + math.ceil((240 - 161) / grow_pts)
         rel = i18n.RELATION_NAMES.get(pair["relation"], {}).get(locale, pair["relation"])
         theme = g.support_themes.get(sup_id, {}).get(locale, "")
         pe = u["tbl_yes"] if pair.get("has_paired_ending") else u["tbl_no"]
@@ -1343,8 +1345,41 @@ def build_all_pages(g: data_loader.GradoGameData) -> dict[str, str]:
     return pages
 
 
+def _github_heading_slug(heading_text: str) -> str:
+    """Compute GitHub-compatible Markdown heading anchor slug (supports Unicode/CJK)."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading_text)
+    text = re.sub(r"[`*_~]", "", text).strip().lower()
+    # Keep Unicode word characters (letters/digits/underscore), spaces, and hyphens; drop punctuation.
+    text = re.sub(r"[^\w\s-]", "", text)
+    text = re.sub(r"\s", "-", text)
+    return text
+
+
+def _extract_page_anchors(content: str) -> set[str]:
+    """Return all GitHub-compatible heading and explicit HTML id/name anchors in a page."""
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    in_fence = False
+    for line in content.splitlines():
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        hm = re.match(r"^#{1,6}\s+(.+?)\s*#*$", line)
+        if hm:
+            base = _github_heading_slug(hm.group(1))
+            if base:
+                idx = counts.get(base, 0)
+                counts[base] = idx + 1
+                anchors.add(base if idx == 0 else f"{base}-{idx}")
+        for am in re.finditer(r'\b(?:id|name)=["\']([^"\']+)["\']', line):
+            anchors.add(am.group(1).strip().lower())
+    return anchors
+
+
 def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[str]:
-    """Run strict structural, link-closure, slug-uniqueness, and trilingual parity checks."""
+    """Run strict structural, link-closure, fragment-anchor, slug-uniqueness, and trilingual parity checks."""
     errors: list[str] = []
 
     # 1. Exact page count & case-insensitive unique GitHub Wiki slugs
@@ -1359,13 +1394,16 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
         if cnt > 1:
             errors.append(f"Duplicate case-insensitive GitHub Wiki slug: {low}")
 
-    # 2. Check every internal Markdown link, code fence balance, and placeholder hygiene
+    anchors_by_slug = {Path(fn).stem: _extract_page_anchors(content) for fn, content in pages.items()}
+
+    # 2. Check every internal Markdown link (including #fragments), code fence balance, and placeholder hygiene
     link_pat = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)")
     wikilink_pat = re.compile(r"\[\[([^\]]+)\]\]")
     for fn, content in sorted(pages.items()):
         if not content.strip():
             errors.append(f"{fn}: empty page")
             continue
+        cur_slug = Path(fn).stem
         # Balanced triple-backtick fences
         fence_count = len(re.findall(r"^```", content, re.M))
         if fence_count % 2 != 0:
@@ -1376,20 +1414,33 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
             if re.search(rf"\b{bad}\b", content):
                 errors.append(f"{fn}: contains placeholder token {bad}")
 
-        # Verify all internal links resolve to an existing wiki page
+        # Verify all internal links and fragment anchors resolve
         for _lbl, target in link_pat.findall(content):
-            if target.startswith(("http://", "https://", "mailto:", "#")):
+            if target.startswith(("http://", "https://", "mailto:")):
                 continue
-            slug = target.split("#", 1)[0]
-            if slug.endswith(".md"):
-                slug = slug[:-3]
+            if target.startswith("#"):
+                frag = target[1:].strip().lower()
+                if not frag or frag not in anchors_by_slug.get(cur_slug, set()):
+                    errors.append(f"{fn}: broken fragment link -> {target}")
+                continue
+            page_part, has_hash, frag_part = target.partition("#")
+            slug = page_part[:-3] if page_part.endswith(".md") else page_part
             if slug not in slugs:
                 errors.append(f"{fn}: broken internal link target -> {target}")
+            elif has_hash:
+                frag = frag_part.strip().lower()
+                if not frag or frag not in anchors_by_slug.get(slug, set()):
+                    errors.append(f"{fn}: broken fragment link -> {target}")
 
         for wl in wikilink_pat.findall(content):
-            target = wl.split("|")[-1].strip()
-            if target not in slugs:
+            raw_target = wl.split("|")[-1].strip()
+            page_part, has_hash, frag_part = raw_target.partition("#")
+            if page_part not in slugs:
                 errors.append(f"{fn}: broken wikilink -> [[{wl}]]")
+            elif has_hash:
+                frag = frag_part.strip().lower()
+                if not frag or frag not in anchors_by_slug.get(page_part, set()):
+                    errors.append(f"{fn}: broken fragment wikilink -> [[{wl}]]")
 
     # 3. Verify 3-language symmetry & language switcher on every Grado page
     for suffix in [""] + [ch.slug for ch in g.chapters] + [dp[0] for dp in DATA_PAGES]:

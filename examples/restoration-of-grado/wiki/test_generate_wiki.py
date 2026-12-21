@@ -121,12 +121,41 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                     self.assertNotIn("魔物特效", line)
                     self.assertNotIn("魔物特効", line)
 
+            # Amelia expected-stats must include all 4 Trainee->T1->T2 promotion routes (incl. Knight -> Great Knight)
+            growths_md = self.pages[f"Restoration-of-Grado-{slug}-Characters-Growths.md"]
+            amelia_promo_rows = [ln for ln in growths_md.splitlines() if "(10/20/20)" in ln]
+            self.assertEqual(len(amelia_promo_rows), 4, f"Expected 4 Amelia promotion rows in {slug}")
+
+            # Support turns must respect FE8 rank-cap & post-conversation 81/161 bumps (25/+15 -> 4/10/16)
+            sup_md = self.pages[f"Restoration-of-Grado-{slug}-Supports.md"]
+            self.assertIn("| 25 | +15 | 4 / 10 / 16 |", sup_md)
+            self.assertNotIn("| 25 | +15 | 4 / 9 / 15 |", sup_md)
+
+            # Ch.16 retained research spawns Shadowshot Gorgon at (16, 8)
+            ch16_md = self.pages[f"Restoration-of-Grado-{slug}-Ch16.md"]
+            self.assertIn("(16, 8)", ch16_md)
+
     def test_negative_controls_fail_loudly(self) -> None:
-        # 1. Broken internal wiki link
+        # 1. Broken internal wiki links AND broken same-page / cross-page fragment links
         mut_link = dict(self.pages)
         mut_link["Restoration-of-Grado-EN.md"] += "\n[Broken](Does-Not-Exist-Page)\n"
         errs = generate_wiki.validate_pages(mut_link, self.game)
         self.assertTrue(any("broken internal link" in e for e in errs))
+
+        mut_same_frag = dict(self.pages)
+        mut_same_frag["Restoration-of-Grado-EN.md"] += "\n[Broken](#missing-heading)\n"
+        errs = generate_wiki.validate_pages(mut_same_frag, self.game)
+        self.assertTrue(any("broken fragment link" in e for e in errs))
+
+        mut_cross_frag = dict(self.pages)
+        mut_cross_frag["Restoration-of-Grado-EN.md"] += "\n[Broken](Restoration-of-Grado-EN-Items#missing-heading)\n"
+        errs = generate_wiki.validate_pages(mut_cross_frag, self.game)
+        self.assertTrue(any("broken fragment link" in e for e in errs))
+
+        # Positive control: valid same-page & cross-page fragment links must pass
+        mut_ok_frag = dict(self.pages)
+        mut_ok_frag["Restoration-of-Grado-EN.md"] += "\n[Overview](#game-overview) [Swords](Restoration-of-Grado-EN-Items#swords)\n"
+        self.assertEqual(generate_wiki.validate_pages(mut_ok_frag, self.game), [])
 
         # 2. Missing counterpart pages (including parity-checked pages!) must report errors, never raise KeyError
         for deleted_fn in (
