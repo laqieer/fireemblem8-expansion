@@ -51,30 +51,47 @@ def discover_modules(
     pattern: str,
     top_level_dir: str | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Discover unittest module names under start_dir, failing closed on errors."""
+    """Discover unittest module names under start_dir, preserving discovery owners.
+
+    Records each module passed to TestLoader.loadTestsFromModule (rather than
+    inspecting each TestCase's __module__), so a discovery module with custom
+    load_tests() returning cases imported from helper modules is scheduled as
+    the discovery-owning module itself.
+    """
     start_path = Path(start_dir)
     if not start_path.is_dir():
         raise RuntimeError(f"unittest discovery start directory does not exist: {start_dir}")
-    loader = unittest.TestLoader()
+
+    discovered_owners: list[str] = []
+    seen_owners: set[str] = set()
+
+    class _RecordingTestLoader(unittest.TestLoader):
+        def loadTestsFromModule(self, module, *args, **kwargs):
+            mod_suite = super().loadTestsFromModule(module, *args, **kwargs)
+            has_cases = False
+            for case in _iter_test_cases(mod_suite):
+                cls_name = type(case).__name__
+                if cls_name != "_FailedTest" and type(case).__module__ != "unittest.loader":
+                    has_cases = True
+                    break
+            if has_cases and module.__name__ not in seen_owners:
+                seen_owners.add(module.__name__)
+                discovered_owners.append(module.__name__)
+            return mod_suite
+
+    loader = _RecordingTestLoader()
     suite = loader.discover(
         start_dir=str(start_path),
         pattern=pattern,
         top_level_dir=top_level_dir,
     )
-    modules: list[str] = []
-    seen: set[str] = set()
     errors: list[str] = []
     for case in _iter_test_cases(suite):
         cls_name = type(case).__name__
         if cls_name == "_FailedTest" or type(case).__module__ == "unittest.loader":
             exc = getattr(case, "_exception", None)
             errors.append(f"{case.id()}: {exc}" if exc else case.id())
-            continue
-        mod = type(case).__module__
-        if mod not in seen:
-            seen.add(mod)
-            modules.append(mod)
-    return sorted(modules), errors
+    return sorted(discovered_owners), errors
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -195,11 +212,20 @@ def _run_one(
     elapsed = time.monotonic() - started
     rc = completed.returncode
     err = completed.stderr
-    if re.search(r"^Ran 0 tests\b", err, re.MULTILINE):
+    summary_match = re.search(r"^Ran (\d+) tests? in ", err, re.MULTILINE)
+    ran_count = int(summary_match.group(1)) if summary_match else None
+    has_ok_footer = bool(re.search(r"^OK(?:\s*\(.*\))?$", err, re.MULTILINE))
+    if ran_count == 0:
         if rc == 0:
             rc = 1
         err = (err + "\n" if err and not err.endswith("\n") else err) + (
             f"ERROR: unittest target {target!r} executed 0 tests (fail-closed)\n"
+        )
+    elif rc == 0 and (ran_count is None or ran_count < 1 or not has_ok_footer):
+        rc = 1
+        err = (err + "\n" if err and not err.endswith("\n") else err) + (
+            f"ERROR: unittest target {target!r} exited 0 without a positive unittest "
+            "completion summary (fail-closed)\n"
         )
     return target, rc, elapsed, completed.stdout, err
 

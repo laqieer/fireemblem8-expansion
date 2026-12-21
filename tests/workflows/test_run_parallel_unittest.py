@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 
@@ -28,16 +27,27 @@ class ParallelUnittestRunnerTests(unittest.TestCase):
     def test_parallel_targets_run_concurrently_and_pass(self):
         with tempfile.TemporaryDirectory(prefix="parallel-ut-pass-") as tmp:
             root = Path(tmp)
+            rendezvous = root / "rendezvous"
+            rendezvous.mkdir()
+            # Deterministic cross-process barrier: each of 4 workers announces
+            # startup and waits until all 4 workers are concurrently alive.
+            # This cannot succeed under serial execution and does not depend on
+            # machine speed or shared-runner scheduling jitter.
             for idx in range(4):
                 (root / f"test_mod_{idx}.py").write_text(
-                    "import time, unittest\n"
+                    "import pathlib, time, unittest\n"
+                    f"RENDEZVOUS = pathlib.Path({str(rendezvous)!r})\n"
                     f"class Mod{idx}Tests(unittest.TestCase):\n"
-                    "    def test_sleep(self):\n"
-                    "        time.sleep(0.35)\n"
-                    f"        self.assertEqual({idx} + 1, {idx + 1})\n",
+                    "    def test_barrier(self):\n"
+                    f"        (RENDEZVOUS / 'ready_{idx}').write_text('1', encoding='ascii')\n"
+                    "        deadline = time.monotonic() + 15.0\n"
+                    "        while time.monotonic() < deadline:\n"
+                    "            if len(list(RENDEZVOUS.glob('ready_*'))) == 4:\n"
+                    "                return\n"
+                    "            time.sleep(0.02)\n"
+                    "        self.fail('workers did not overlap concurrently at rendezvous')\n",
                     encoding="utf-8",
                 )
-            started = time.monotonic()
             res = self._run_runner(
                 [
                     "--workers", "4",
@@ -45,11 +55,8 @@ class ParallelUnittestRunnerTests(unittest.TestCase):
                 ],
                 cwd=root,
             )
-            elapsed = time.monotonic() - started
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("4/4 target(s) passed", res.stdout)
-            # 4 x 0.35s = 1.40s serial; 4 workers must complete well below serial sum.
-            self.assertLess(elapsed, 1.2, f"expected parallel execution, took {elapsed:.2f}s")
 
     def test_failing_target_fails_closed(self):
         with tempfile.TemporaryDirectory(prefix="parallel-ut-fail-") as tmp:
@@ -145,6 +152,49 @@ class ParallelUnittestRunnerTests(unittest.TestCase):
             res = self._run_runner(["--workers", "1", "test_empty", "-v"], cwd=root)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("executed 0 tests", res.stderr)
+
+    def test_silent_sys_exit_zero_during_import_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="parallel-ut-sysexit-") as tmp:
+            root = Path(tmp)
+            (root / "test_early_exit.py").write_text(
+                "import sys\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            res = self._run_runner(["--workers", "1", "test_early_exit", "-v"], cwd=root)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("without a positive unittest completion summary", res.stderr)
+
+    def test_discover_preserves_load_tests_owning_module(self):
+        with tempfile.TemporaryDirectory(prefix="parallel-ut-loadtests-") as tmp:
+            root = Path(tmp)
+            suite_dir = root / "suite"
+            suite_dir.mkdir()
+            (suite_dir / "support.py").write_text(
+                "import unittest\n"
+                "class ConfigurableCase(unittest.TestCase):\n"
+                "    def __init__(self, methodName='runTest', should_fail=False):\n"
+                "        super().__init__(methodName)\n"
+                "        self.should_fail = should_fail\n"
+                "    def test_configured(self):\n"
+                "        if self.should_fail:\n"
+                "            self.fail('configured failure from load_tests')\n",
+                encoding="utf-8",
+            )
+            (suite_dir / "test_selected_native.py").write_text(
+                "import unittest\n"
+                "from support import ConfigurableCase\n"
+                "def load_tests(loader, tests, pattern):\n"
+                "    return unittest.TestSuite([ConfigurableCase('test_configured', should_fail=True)])\n",
+                encoding="utf-8",
+            )
+            res = self._run_runner(
+                ["discover", "-s", "suite", "-p", "test_*_native.py", "-v", "--workers", "2"],
+                cwd=root,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("test_selected_native", res.stderr)
+            self.assertIn("configured failure from load_tests", res.stderr)
 
 
 if __name__ == "__main__":
