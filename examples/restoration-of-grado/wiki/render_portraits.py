@@ -90,8 +90,13 @@ def _load_agbpal_rgba(path: Path) -> Any:
     return pal
 
 
+def _rgb555_channel_upconvert(val8: int) -> int:
+    """Round-trip an 8-bit RGB channel through GBA RGB555 (c >> 3) and gbagfx full-range upconversion."""
+    return ((val8 >> 3) * 255) // 31
+
+
 def _load_jasc_pal_rgba(path: Path) -> Any:
-    """Decode a 16-color JASC-PAL .pal sidecar into a (16, 4) uint8 RGBA lookup table (index 0 transparent)."""
+    """Decode a 16-color JASC-PAL .pal sidecar via GBA RGB555 quantization into (16, 4) uint8 RGBA."""
     _require_imaging_deps()
     lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if len(lines) < 19 or lines[0] != "JASC-PAL":
@@ -99,7 +104,12 @@ def _load_jasc_pal_rgba(path: Path) -> Any:
     pal = np.zeros((16, 4), dtype=np.uint8)
     for i in range(16):
         r, g, b = (int(x) for x in lines[3 + i].split()[:3])
-        pal[i] = (r, g, b, 0 if i == 0 else 255)
+        pal[i] = (
+            _rgb555_channel_upconvert(r),
+            _rgb555_channel_upconvert(g),
+            _rgb555_channel_upconvert(b),
+            0 if i == 0 else 255,
+        )
     return pal
 
 
@@ -146,26 +156,56 @@ def _assemble_tileset_portrait_80x72(
     return Image.fromarray(rgba, mode="RGBA")
 
 
-def _crop_formatted_sheet_80x72(
-    idx_sheet: Any,
-    pal_rgba: Any,
-    main_rect: tuple[int, int, int, int],
-    raised: bool,
-) -> Any:
-    """Crop the exact 80x72 PutFace80x72 bust region from a formatted 128x112 FE7/FE8 portrait sheet."""
+def _pack_formatted_sheet_to_tileset(idx_sheet: Any, frames: dict[str, list[int]]) -> Any:
+    """Pack a formatted 128x112 FE7/FE8 portrait sheet into FE8's 32x4 (256x32) VRAM tileset layout.
+
+    Mirrors `scripts/assets/manifest.py::_pack_portrait_tileset_2d` exactly so custom formatted
+    portraits flow through the same `_assemble_tileset_portrait_80x72()` pipeline as shipped FE8 portraits.
+    """
     _require_imaging_deps()
-    mx, my, mw, mh = main_rect
-    if mw == 96 and mh == 80:
-        x0 = mx + 8
-        y0 = my + (8 if raised else 0)
-    elif mw == 80 and mh == 72:
-        x0 = mx
-        y0 = my
+    mx, my, mw, mh = (int(v) for v in frames["main"])
+    is_full_96x80 = (mw == 96 and mh == 80)
+    if not is_full_96x80 and not (mw == 80 and mh == 72):
+        raise RuntimeError(f"Unsupported formatted portrait main frame size: {(mx, my, mw, mh)}")
+
+    tileset = np.zeros((32, 256), dtype=np.uint8)
+
+    def put_tile(tid: int, src_x: int, src_y: int) -> None:
+        dr = (tid // 32) * 8
+        dc = (tid % 32) * 8
+        tileset[dr : dr + 8, dc : dc + 8] = idx_sheet[src_y : src_y + 8, src_x : src_x + 8] & 0xF
+
+    center_col_offset = 2 if is_full_96x80 else 1
+    for ty in range(4):
+        for tx in range(8):
+            put_tile(ty * 32 + tx, mx + (tx + center_col_offset) * 8, my + ty * 8)
+            put_tile(ty * 32 + tx + 8, mx + (tx + center_col_offset) * 8, my + (ty + 4) * 8)
+    for tx in range(4):
+        put_tile(0x10 + tx, mx + (tx + center_col_offset) * 8, my + 8 * 8)
+        put_tile(0x50 + tx, mx + (tx + center_col_offset + 4) * 8, my + 8 * 8)
+        if is_full_96x80:
+            put_tile(0x30 + tx, mx + (tx + center_col_offset) * 8, my + 9 * 8)
+            put_tile(0x70 + tx, mx + (tx + center_col_offset + 4) * 8, my + 9 * 8)
+    if is_full_96x80:
+        for idx_r, src_row in enumerate((6, 7, 8, 9)):
+            put_tile(idx_r * 32 + 0x14, mx + 0 * 8, my + src_row * 8)
+            put_tile(idx_r * 32 + 0x15, mx + 1 * 8, my + src_row * 8)
+            put_tile(idx_r * 32 + 0x16, mx + 10 * 8, my + src_row * 8)
+            put_tile(idx_r * 32 + 0x17, mx + 11 * 8, my + src_row * 8)
     else:
-        raise RuntimeError(f"Unsupported formatted portrait main frame size: {main_rect}")
-    crop = idx_sheet[y0 : y0 + PORTRAIT_H, x0 : x0 + PORTRAIT_W] & 0xF
-    rgba = pal_rgba[crop]
-    return Image.fromarray(rgba, mode="RGBA")
+        for idx_r, src_row in enumerate((6, 7, 8)):
+            put_tile(idx_r * 32 + 0x15, mx, my + src_row * 8)
+            put_tile(idx_r * 32 + 0x16, mx + 9 * 8, my + src_row * 8)
+
+    eox, eoy = int(frames["eyeOpen"][0]), int(frames["eyeOpen"][1])
+    ecx, ecy = int(frames["eyeClosed"][0]), int(frames["eyeClosed"][1])
+    mcx, mcy = int(frames["mouthClosed"][0]), int(frames["mouthClosed"][1])
+    for dy in range(2):
+        for dx in range(4):
+            put_tile(dy * 32 + 0x18 + dx, eox + dx * 8, eoy + dy * 8)
+            put_tile((dy + 2) * 32 + 0x18 + dx, ecx + dx * 8, ecy + dy * 8)
+            put_tile(dy * 32 + 0x1C + dx, mcx + dx * 8, mcy + dy * 8)
+    return tileset
 
 
 class CharacterPortraitRenderer:
@@ -179,8 +219,14 @@ class CharacterPortraitRenderer:
         self.tsa_standard = _load_tsa_tilemap(self.repo_root / "graphics/misc/gBattleForecast_0.tsa.bin")
         self.tsa_raised = _load_tsa_tilemap(self.repo_root / "graphics/misc/gBattleForecast_1.tsa.bin")
 
-        # 1. Index custom Grado formatted portrait packages (excluding existing-components aliases)
-        self.custom_by_pid: dict[int, tuple[Path, Path | None, tuple[int, int, int, int]]] = {}
+        # 1. Index shipped FE8 portrait registry entries first
+        reg = json.loads((self.repo_root / "assets/portrait_registry.json").read_text(encoding="utf-8"))
+        self.registry_by_pid: dict[int, dict[str, Any]] = {
+            int(e["id"]): dict(e) for e in reg.get("entries", [])
+        }
+
+        # 2. Index custom Grado formatted portrait packages (and apply existing-components alias overrides)
+        self.custom_by_pid: dict[int, tuple[Path, Path | None, dict[str, list[int]], tuple[int, int]]] = {}
         manifest = json.loads(
             (self.repo_root / "examples/restoration-of-grado/assets/manifest.json").read_text(encoding="utf-8")
         )
@@ -191,55 +237,67 @@ class CharacterPortraitRenderer:
             if len(sources) < 2:
                 continue
             meta = json.loads((self.repo_root / sources[1]).read_text(encoding="utf-8"))
-            if meta.get("alias", {}).get("mode") == "existing-components":
-                continue
             pid = int(asset["ownership"]["portraitId"])
+            alias_info = meta.get("alias", {})
+            if alias_info.get("mode") == "existing-components":
+                # Mirror scripts/assets/manifest.py::render_portrait_data alias overrides
+                if pid in self.registry_by_pid:
+                    entry = self.registry_by_pid[pid]
+                    comps = alias_info.get("components", {})
+                    for comp_k in ("img", "pal"):
+                        if comps.get(comp_k):
+                            entry[comp_k] = comps[comp_k]
+                    mouth_anchor = meta.get("anchors", {}).get("mouth")
+                    if mouth_anchor and len(mouth_anchor) == 2:
+                        entry["xMouth"] = int(mouth_anchor[0])
+                        entry["yMouth"] = int(mouth_anchor[1])
+                continue
             png_path = self.repo_root / sources[0]
             pal_path = (self.repo_root / sources[2]) if len(sources) >= 3 else None
-            main_rect_raw = meta.get("frames", {}).get("main", [0, 0, 96, 80])
-            main_rect = (
-                int(main_rect_raw[0]),
-                int(main_rect_raw[1]),
-                int(main_rect_raw[2]),
-                int(main_rect_raw[3]),
-            )
-            self.custom_by_pid[pid] = (png_path, pal_path, main_rect)
-
-        # 2. Index shipped FE8 portrait registry entries
-        reg = json.loads((self.repo_root / "assets/portrait_registry.json").read_text(encoding="utf-8"))
-        self.registry_by_pid: dict[int, dict[str, Any]] = {int(e["id"]): e for e in reg.get("entries", [])}
+            frames = dict(meta.get("frames", {}))
+            mouth_raw = meta.get("anchors", {}).get("mouth", [2, 5])
+            mouth_anchor = (int(mouth_raw[0]), int(mouth_raw[1]))
+            self.custom_by_pid[pid] = (png_path, pal_path, frames, mouth_anchor)
 
     def render_portrait_image(self, portrait_id: int) -> Any:
         """Render a single 80x72 RGBA portrait image for the given FE8/Grado portrait ID."""
         raised = portrait_id in self.raised_fids
+        tsa_rows = self.tsa_raised if raised else self.tsa_standard
         if portrait_id in self.custom_by_pid:
-            png_path, pal_path, main_rect = self.custom_by_pid[portrait_id]
+            png_path, pal_path, frames, (x_mouth, y_mouth) = self.custom_by_pid[portrait_id]
             with Image.open(png_path) as im:
                 idx_sheet = np.asarray(im)
                 if pal_path is not None and pal_path.is_file():
                     pal_rgba = _load_jasc_pal_rgba(pal_path)
                 else:
-                    raw_pal = im.getpalette() or []
+                    raw_pal = im.getpalette()
+                    if not raw_pal:
+                        raise RuntimeError(f"Indexed palette missing from portrait PNG: {png_path}")
                     pal_rgba = np.zeros((16, 4), dtype=np.uint8)
-                    for i in range(16):
+                    color_count = min(16, len(raw_pal) // 3)
+                    for i in range(color_count):
                         pal_rgba[i] = (
-                            raw_pal[i * 3],
-                            raw_pal[i * 3 + 1],
-                            raw_pal[i * 3 + 2],
+                            _rgb555_channel_upconvert(raw_pal[i * 3]),
+                            _rgb555_channel_upconvert(raw_pal[i * 3 + 1]),
+                            _rgb555_channel_upconvert(raw_pal[i * 3 + 2]),
                             0 if i == 0 else 255,
                         )
-            return _crop_formatted_sheet_80x72(idx_sheet, pal_rgba, main_rect, raised)
+            tileset_2d = _pack_formatted_sheet_to_tileset(idx_sheet, frames)
+            return _assemble_tileset_portrait_80x72(
+                tileset_2d, pal_rgba, tsa_rows, x_mouth, y_mouth, raised
+            )
 
         entry = self.registry_by_pid.get(portrait_id)
-        if entry is None or not entry.get("img") or not entry.get("pal"):
-            raise RuntimeError(f"Portrait ID {portrait_id} not found in manifest or portrait_registry.json")
+        img_sym = entry.get("img") if entry is not None else None
+        pal_sym = entry.get("pal") if entry is not None else None
+        if not img_sym or img_sym == "0" or not pal_sym or pal_sym == "0":
+            raise RuntimeError(f"Portrait ID {portrait_id} has no bust tileset in manifest or portrait_registry.json")
 
-        tileset_png = self.repo_root / "graphics/portrait" / f"{entry['img']}.png"
-        agbpal_path = self.repo_root / "graphics/portrait" / f"{entry['pal']}.agbpal"
+        tileset_png = self.repo_root / "graphics/portrait" / f"{img_sym}.png"
+        agbpal_path = self.repo_root / "graphics/portrait" / f"{pal_sym}.agbpal"
         with Image.open(tileset_png) as im:
             idx_sheet = np.asarray(im)
         pal_rgba = _load_agbpal_rgba(agbpal_path)
-        tsa_rows = self.tsa_raised if raised else self.tsa_standard
         return _assemble_tileset_portrait_80x72(
             idx_sheet,
             pal_rgba,

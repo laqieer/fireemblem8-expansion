@@ -475,11 +475,12 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertEqual(tuple(pal[3]), (255, 255, 0, 255))
 
             jasc_path = tdir / "test.pal"
-            jasc_lines = ["JASC-PAL", "0100", "16", "10 20 30", "40 50 60"] + ["0 0 0"] * 14
+            # Verify GBA RGB555 round-trip + full-range upconversion: (248>>3)*255//31 == 255
+            jasc_lines = ["JASC-PAL", "0100", "16", "10 20 30", "248 40 64"] + ["0 0 0"] * 14
             jasc_path.write_text("\n".join(jasc_lines) + "\n", encoding="utf-8")
             jpal = render_portraits._load_jasc_pal_rgba(jasc_path)
-            self.assertEqual(tuple(jpal[0]), (10, 20, 30, 0))
-            self.assertEqual(tuple(jpal[1]), (40, 50, 60, 255))
+            self.assertEqual(tuple(jpal[0]), (8, 16, 24, 0))
+            self.assertEqual(tuple(jpal[1]), (255, 41, 65, 255))
 
         # Synthetic 32x256 portrait tileset:
         #   tile 0x00 filled with idx 1 (green); tile 0x07 filled with idx 2 (blue) to verify upper border clear;
@@ -489,6 +490,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         sheet[0:8, 7 * 8 : 8 * 8] = 2          # tile 0x07 (used in border cols 0 and 9 of TSA)
         sheet[0:8, 0x1C * 8 : 0x1D * 8] = 3    # tile 0x1C (top-left of closed mouth)
         tsa_std = render_portraits._load_tsa_tilemap(REPO_ROOT / "graphics/misc/gBattleForecast_0.tsa.bin")
+        tsa_rai = render_portraits._load_tsa_tilemap(REPO_ROOT / "graphics/misc/gBattleForecast_1.tsa.bin")
         syn_img = render_portraits._assemble_tileset_portrait_80x72(sheet, pal, tsa_std, x_mouth=3, y_mouth=5, raised=False)
         syn_arr = np.asarray(syn_img)
         self.assertEqual(syn_arr.shape, (72, 80, 4))
@@ -500,17 +502,48 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         # Closed mouth 0x1C placed at (xMouth-1=2, yMouth=5) -> (x=16, y=40) -> yellow
         self.assertEqual(tuple(syn_arr[40, 16]), (255, 255, 0, 255))
 
-        # Formatted 128x112 sheet crop: 96x80 main crops x=8..88, y=0..72 (standard) or y=8..80 (raised)
-        fmt_sheet = np.zeros((112, 128), dtype=np.uint8)
-        fmt_sheet[0, 8] = 1   # top-left of standard 80x72 crop
-        fmt_sheet[8, 8] = 2   # top-left of raised 80x72 crop
-        c_std = np.asarray(render_portraits._crop_formatted_sheet_80x72(fmt_sheet, pal, (0, 0, 96, 80), raised=False))
-        c_rai = np.asarray(render_portraits._crop_formatted_sheet_80x72(fmt_sheet, pal, (0, 0, 96, 80), raised=True))
-        self.assertEqual(tuple(c_std[0, 0]), (0, 255, 0, 255))
-        self.assertEqual(tuple(c_rai[0, 0]), (0, 0, 255, 255))
+        # Formatted 128x112 v2 (96x80) & v1 (80x72) sheets packed through _pack_formatted_sheet_to_tileset -> PutFace80x72:
+        # verifies upper-margin clearing at (0, 0), raised vertical shift on center column (x=8), and mouthClosed stamping!
+        v2_frames = {
+            "main": [0, 0, 96, 80],
+            "eyeOpen": [96, 48, 32, 16],
+            "eyeClosed": [96, 64, 32, 16],
+            "mouthClosed": [0, 80, 32, 16],
+        }
+        fmt_v2 = np.zeros((112, 128), dtype=np.uint8)
+        fmt_v2[0, 8] = 1    # dropped upper-left outer margin -> must render transparent at (0, 0)
+        fmt_v2[0, 16] = 1   # center col 0, row 0 -> renders green at (0, 8) when standard
+        fmt_v2[8, 16] = 2   # center col 0, row 1 -> renders blue at (0, 8) when raised
+        fmt_v2[80, 0] = 3   # mouthClosed top-left -> stamped at (xMouth-1=2, yMouth=4) => (32, 16)
+        ts_v2 = render_portraits._pack_formatted_sheet_to_tileset(fmt_v2, v2_frames)
+        v2_std = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v2, pal, tsa_std, 3, 4, raised=False))
+        v2_rai = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v2, pal, tsa_rai, 3, 4, raised=True))
+        self.assertEqual(int(v2_std[0, 0, 3]), 0)
+        self.assertEqual(int(v2_rai[0, 0, 3]), 0)
+        self.assertEqual(tuple(v2_std[0, 8]), (0, 255, 0, 255))
+        self.assertEqual(tuple(v2_rai[0, 8]), (0, 0, 255, 255))
+        self.assertEqual(tuple(v2_std[32, 16]), (255, 255, 0, 255))
+        self.assertEqual(tuple(v2_rai[24, 16]), (255, 255, 0, 255))
+
+        # v1 (80x72) raised shift: center col 0 sits at src x=8, row 1 (y=8) shifts up to output (0, 8)
+        v1_frames = {
+            "main": [0, 0, 80, 72],
+            "eyeOpen": [96, 48, 32, 16],
+            "eyeClosed": [96, 64, 32, 16],
+            "mouthClosed": [0, 80, 32, 16],
+        }
+        fmt_v1 = np.zeros((112, 128), dtype=np.uint8)
+        fmt_v1[0, 8] = 1
+        fmt_v1[8, 8] = 2
+        ts_v1 = render_portraits._pack_formatted_sheet_to_tileset(fmt_v1, v1_frames)
+        v1_rai = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v1, pal, tsa_rai, 3, 4, raised=True))
+        self.assertEqual(tuple(v1_rai[0, 8]), (0, 0, 255, 255))
 
         # 4. Real portrait rendering across both custom Grado (ODO, REVA) & shipped FE8 (AMELIA, DUESSEL, CORMAG)
         prenderer = render_portraits.CharacterPortraitRenderer(self.game)
+        # Class-card portrait IDs ("0" tileset) must raise a clean RuntimeError, never FileNotFoundError
+        with self.assertRaises(RuntimeError):
+            prenderer.render_portrait_image(114)
         rendered_arrays: dict[str, np.ndarray] = {}
         for slug_k in ("AMELIA", "DUESSEL", "CORMAG", "ODO", "REVA"):
             pc = self.game.playable_by_slug[slug_k]
