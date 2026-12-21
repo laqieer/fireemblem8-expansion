@@ -230,6 +230,18 @@ AC_ARG_ENABLE(
         [AC_MSG_ERROR([--enable-ezflash-omega accepts only yes or no])])],
     [fe8_ezflash_omega=])
 
+AC_ARG_ENABLE(
+    [unit-stat-debug-menu],
+    [AS_HELP_STRING(
+        [--enable-unit-stat-debug-menu],
+        [enable map-phase in-RAM unit stat balance debug menu for Blue/Red/Green/4P units])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_unit_stat_debug_menu=1],
+        [no], [fe8_unit_stat_debug_menu=0],
+        [AC_MSG_ERROR([--enable-unit-stat-debug-menu accepts only yes or no])])],
+    [fe8_unit_stat_debug_menu=])
+
 AC_ARG_WITH(
     [bgm-continuation-policy],
     [AS_HELP_STRING(
@@ -386,6 +398,10 @@ AS_IF(
     [test -n "$fe8_ezflash_omega"],
     [FE8_CFG_EZFLASH_OMEGA="EXPANSION_EZFLASH_OMEGA := $fe8_ezflash_omega"],
     [FE8_CFG_EZFLASH_OMEGA=])
+AS_IF(
+    [test -n "$fe8_unit_stat_debug_menu"],
+    [FE8_CFG_UNIT_STAT_DEBUG_MENU="EXPANSION_UNIT_STAT_DEBUG_MENU := $fe8_unit_stat_debug_menu"],
+    [FE8_CFG_UNIT_STAT_DEBUG_MENU=])
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 AS_IF(
@@ -435,6 +451,7 @@ AC_SUBST([FE8_CFG_AUTOPLAY_PLANNER])
 AC_SUBST([FE8_CFG_DISABLE_AUTOSAVE])
 AC_SUBST([FE8_CFG_FLASHCART_SAFE_HEADER])
 AC_SUBST([FE8_CFG_EZFLASH_OMEGA])
+AC_SUBST([FE8_CFG_UNIT_STAT_DEBUG_MENU])
 AC_SUBST([FE8_CFG_MODERN_CONFIG])
 AC_SUBST([FE8_AUTOTOOLS_DEFAULT_GOAL])
 AC_SUBST([FE8_CFG_BGM_CONTINUATION_POLICY])
@@ -508,6 +525,7 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --disable-autosave "$fe8_disable_autosave" \
     --flashcart-safe-header "$fe8_flashcart_safe_header" \
     --ezflash-omega "$fe8_ezflash_omega" \
+    --unit-stat-debug-menu "$fe8_unit_stat_debug_menu" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

@@ -77,7 +77,8 @@
       "grado-title-opening-op",
       "flashcart-autosave-suppression",
       "flashcart-safe-rom-header",
-      "ezflash-omega-profile"
+      "ezflash-omega-profile",
+      "map-unit-stat-debug-menu"
     ],
     "deferred_issues": []
   },
@@ -1168,6 +1169,18 @@
       "status": "current",
       "required_cases": [
         "TC-FLASHCART-003"
+      ]
+    },
+    {
+      "id": "map-unit-stat-debug-menu",
+      "title": "Feature-gated map unit stat debug menu for Blue/Red/Green/4P units in RAM",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/578"
+      ],
+      "reference": "docs/unit_stat_debug_menu.md",
+      "status": "current",
+      "required_cases": [
+        "TC-UNITSTAT-001"
       ]
     }
   ],
@@ -6958,6 +6971,43 @@
         {
           "command": "make expansion-modern-flashcart-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_flashcart_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-UNITSTAT-001",
+      "title": "Tweak Blue, Red, Green, and 4P unit stats in RAM on the live map",
+      "feature_id": "map-unit-stat-debug-menu",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/578"
+      ],
+      "document": "docs/test-cases/unit-stat-debug-menu.md",
+      "anchor": "tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map",
+      "profiles": [
+        "Modern AAPCS debug and release ROMs configured with --enable-unit-stat-debug-menu / EXPANSION_UNIT_STAT_DEBUG_MENU=1",
+        "Matching EXPANSION_UNIT_STAT_DEBUG_MENU=0 negative controls"
+      ],
+      "purpose": "Verify the default-off map unit stat debug menu opens via SELECT+A in both modern debug and release builds, tweaks all 12 balance stats in RAM for Blue, Red, Green, and 4P/Purple units without mutating SRAM, and compiles out completely when disabled.",
+      "prerequisites": "Repository root with arm-none-eabi toolchain, host C compiler, and headless libmGBA backend.",
+      "actions": "Run python3 -m unittest tools.gba-playtest.tests.test_unit_stat_debug_menu -v and make expansion-modern-unit-stat-debug-menu-check MODERN_CONFIG=debug|release MODERN_ABI=aapcs.",
+      "expected_result": "Host C execution linked against production src/bmunit.c edits all four factions (Blue/Red/Green/4P, editedFactionMask == 0x0F) across all 12 stats with UnitCheckStatCaps and save-bitfield safety; libmGBA debug and release runs open via SELECT+A, ignore reentrancy, edit Blue Eirika and Red O'Neill in RAM via R unit cycling, preserve SRAM hash byte-for-byte, and leave map cursor movement responsive after B exit.",
+      "negative_control": "EXPANSION_UNIT_STAT_DEBUG_MENU=0 physically omits all ExpansionUnitStatDebugMenu* ELF symbols and ignores identical SELECT+A and stat-edit inputs; invalid values, archival builds, colliding hotkey masks, soft-reset chords, empty maps, conflicts, and stale targets fail closed.",
+      "interactions": "Independent of FE8_EXPANSION_DEBUGTOOLS_ENABLED, starter gameplay flags, localization profiles, autoplay, HQ mixer, and flashcart gates; uses BG0 debug font over BG1 UI frame.",
+      "save_compatibility": "Configuration fingerprint only when enabled; zero SRAM writes and no save layout or EXPANSION_SAVE_COMPAT_EPOCH change.",
+      "cleanup": "Remove isolated build artifacts with make clean_fast.",
+      "limitations": "Class/character reassignment, inventory/weapon-rank editing, AI editing, unit spawning, and archival make legacy builds are unsupported.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_unit_stat_debug_menu -v",
+          "evidence": "tools/gba-playtest/tests/test_unit_stat_debug_menu.py"
+        },
+        {
+          "command": "make expansion-modern-unit-stat-debug-menu-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_unit_stat_debug_menu_checks.py"
+        },
+        {
+          "command": "make expansion-modern-unit-stat-debug-menu-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_unit_stat_debug_menu_checks.py"
         }
       ]
     },

@@ -2349,6 +2349,18 @@
       "category": "ui-buffer",
       "reason": null
     },
+    "include/expansion_unit_stat_debug_menu.h|function-signature|unit|ExpansionUnitStatDebugMenu_CollectLiveUnitSlots": {
+      "category": "external-interface",
+      "reason": "collects validated live on-map unit slot indices across Blue, Red, Green, and 4P/Purple pools without owning or generating unit IDs"
+    },
+    "include/expansion_unit_stat_debug_menu.h|struct-field|character|ExpansionUnitStatDebugMenuProbe.activeCharId": {
+      "category": "runtime-struct",
+      "reason": "read-only debug-menu telemetry mirroring the active on-map unit's character ID"
+    },
+    "include/expansion_unit_stat_debug_menu.h|struct-field|class|ExpansionUnitStatDebugMenuProbe.activeClassId": {
+      "category": "runtime-struct",
+      "reason": "read-only debug-menu telemetry mirroring the active on-map unit's class ID"
+    },
     "include/functions.h|function-signature|item|ConvoyMenuProc_MaybeStartSelectConvoyItem": {
       "category": "external-interface",
       "reason": null
@@ -4016,6 +4028,14 @@
     "src/expansion_autoplay_strategies.c|struct-field|chapter|ExpansionAutoplayPendingActivation.chapterId": {
       "category": "runtime-struct",
       "reason": null
+    },
+    "src/expansion_unit_stat_debug_menu.c|struct-field|character|ExpansionUnitStatDebugMenuState.activeCharId": {
+      "category": "runtime-struct",
+      "reason": "session snapshot of the currently bound map unit's character ID for stale-target revalidation"
+    },
+    "src/expansion_unit_stat_debug_menu.c|struct-field|class|ExpansionUnitStatDebugMenuState.activeClassId": {
+      "category": "runtime-struct",
+      "reason": "session snapshot of the currently bound map unit's class ID for stale-target revalidation"
     },
     "src/monstergen_data.c|data-symbol|item|gMonsterItemTable": {
       "category": "lookup-table",

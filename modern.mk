@@ -69,6 +69,9 @@ MODERN_GOALS := \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
 	expansion-modern-flashcart-check \
+	expansion-modern-unit-stat-debug-menu-enabled-rom \
+	expansion-modern-unit-stat-debug-menu-disabled-rom \
+	expansion-modern-unit-stat-debug-menu-check \
 	expansion-modern-udf-check \
 	expansion-modern-bgm-registry-check \
 	expansion-modern-autoplay-check \
@@ -1792,6 +1795,9 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
 	expansion-modern-flashcart-check \
+	expansion-modern-unit-stat-debug-menu-enabled-rom \
+	expansion-modern-unit-stat-debug-menu-disabled-rom \
+	expansion-modern-unit-stat-debug-menu-check \
 	expansion-modern-udf-check \
 	expansion-modern-blue-phase-delegate-profile-rom \
 	expansion-modern-blue-phase-delegate-check \
@@ -1970,6 +1976,7 @@ ifneq (,$(MODERN_EXPANSION_CONFIG_AVAILABLE))
 		--disable-autosave "$(EXPANSION_DISABLE_AUTOSAVE)" \
 		--flashcart-safe-header "$(EXPANSION_FLASHCART_SAFE_HEADER)" \
 		--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
+		--unit-stat-debug-menu "$(EXPANSION_UNIT_STAT_DEBUG_MENU)" \
 		--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
 		--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
 		--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
@@ -2024,6 +2031,7 @@ $(if $(MODERN_EXPANSION_CONFIG_RESOLVED),,\
 	--disable-autosave "$(EXPANSION_DISABLE_AUTOSAVE)" \
 	--flashcart-safe-header "$(EXPANSION_FLASHCART_SAFE_HEADER)" \
 	--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
+	--unit-stat-debug-menu "$(EXPANSION_UNIT_STAT_DEBUG_MENU)" \
 	--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
 	--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
 	--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
@@ -2071,6 +2079,7 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
   MODERN_EXPANSION_DISABLE_AUTOSAVE = $(call modern_config_value,MODERN_EXPANSION_DISABLE_AUTOSAVE)
   MODERN_EXPANSION_FLASHCART_SAFE_HEADER = $(call modern_config_value,MODERN_EXPANSION_FLASHCART_SAFE_HEADER)
   MODERN_EXPANSION_EZFLASH_OMEGA = $(call modern_config_value,MODERN_EXPANSION_EZFLASH_OMEGA)
+  MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU = $(call modern_config_value,MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU)
   MODERN_EXPANSION_ROM_TITLE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_TITLE_MASKED)
   MODERN_EXPANSION_ROM_GAME_CODE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_GAME_CODE_MASKED)
   MODERN_EXPANSION_ROM_TITLE = $(if $(filter 1,$(MODERN_EXPANSION_ROM_TITLE_MASKED)),FE8EXPANSION,$(EXPANSION_ROM_TITLE))
@@ -2118,6 +2127,7 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
 	-DFE8_EXPANSION_DISABLE_AUTOSAVE=$(MODERN_EXPANSION_DISABLE_AUTOSAVE) \
 	-DFE8_EXPANSION_FLASHCART_SAFE_HEADER=$(MODERN_EXPANSION_FLASHCART_SAFE_HEADER) \
 	-DFE8_EXPANSION_EZFLASH_OMEGA=$(MODERN_EXPANSION_EZFLASH_OMEGA) \
+	-DFE8_EXPANSION_UNIT_STAT_DEBUG_MENU=$(MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU) \
 	-DFE8_EXPANSION_BGM_CONTINUATION_POLICY=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY_ID)
   MODERN_CFLAGS = $(MODERN_EXPANSION_BASE_CFLAGS) $(MODERN_EXPANSION_CPPFLAGS)
 
@@ -2422,6 +2432,7 @@ ifneq (,$(MODERN_EXPANSION_DEFINES_ACTIVE))
 		printf '%s\n' 'disable_autosave=$(MODERN_EXPANSION_DISABLE_AUTOSAVE)'; \
 		printf '%s\n' 'flashcart_safe_header=$(MODERN_EXPANSION_FLASHCART_SAFE_HEADER)'; \
 		printf '%s\n' 'ezflash_omega=$(MODERN_EXPANSION_EZFLASH_OMEGA)'; \
+		printf '%s\n' 'unit_stat_debug_menu=$(MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU)'; \
 		printf '%s\n' 'internal_test_defines=$(MODERN_INTERNAL_TEST_DEFINES)'; \
 		printf '%s\n' 'bgm_continuation_policy=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)'; \
 		printf '%s\n' 'modern_build=1'; \
@@ -4067,6 +4078,69 @@ expansion-modern-flashcart-check: expansion-modern-boot-preflight
 		--config "$(MODERN_CONFIG)" \
 		--out-dir "$(MODERN_FLASHCART_RUNTIME_DIR)"
 
+# Issue #578 map unit stat debug menu gate (EXPANSION_UNIT_STAT_DEBUG_MENU=1 vs 0).
+# Enabled profile uses an isolated build root; disabled control reuses the
+# ordinary default build when EXPANSION_UNIT_STAT_DEBUG_MENU=0 or builds a
+# dedicated disabled root when an ambient override enabled the flag.
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT := $(call fe8_project_aux_root,unit-stat-debug-menu-enabled,build/expansion-modern-unit-stat-debug-menu-enabled)
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT)/generated-data)
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROM := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ELF := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_META := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT := $(call fe8_project_aux_root,unit-stat-debug-menu-disabled,build/expansion-modern-unit-stat-debug-menu-disabled)
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT)/generated-data)
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+ifeq ($(EXPANSION_UNIT_STAT_DEBUG_MENU),0)
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_PREREQ := expansion-modern-rom
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROM := $(MODERN_ROM)
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ELF := $(MODERN_ELF)
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META := $(MODERN_GENERATED_DIR)/expansion_build_metadata.json
+else
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_PREREQ := expansion-modern-unit-stat-debug-menu-disabled-rom
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROM := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ELF := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+endif
+MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/unit-stat-debug-menu-runtime
+MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_SCRIPT := tools/gba-playtest/run_unit_stat_debug_menu_checks.py
+
+CLEAN_DIRS += $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT)
+CLEAN_DIRS += $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT)
+
+expansion-modern-unit-stat-debug-menu-enabled-rom:
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_GENERATED_DIR)) \
+		EXPANSION_UNIT_STAT_DEBUG_MENU=1 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-unit-stat-debug-menu-disabled-rom:
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_GENERATED_DIR)) \
+		EXPANSION_UNIT_STAT_DEBUG_MENU=0 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-unit-stat-debug-menu-check: expansion-modern-boot-preflight \
+		$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_PREREQ)
+	+$(modern_recursive_make) expansion-modern-unit-stat-debug-menu-enabled-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
+	@mkdir -p "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)/tmp"
+	TMPDIR="$(abspath $(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)/tmp)" \
+		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
+		"$(PYTHON)" "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_SCRIPT)" \
+		--enabled-rom "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROM)" \
+		--enabled-elf "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ELF)" \
+		--enabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_META)" \
+		--disabled-rom "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROM)" \
+		--disabled-elf "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ELF)" \
+		--disabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)"
+
 MODERN_UDF_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/udf-runtime
 MODERN_UDF_CHECK_SCRIPT := tools/gba-playtest/run_udf_checks.py
 
@@ -5171,6 +5245,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-saveload-check \
 		expansion-modern-hq-mixer-check \
 		expansion-modern-flashcart-check \
+		expansion-modern-unit-stat-debug-menu-check \
 		expansion-modern-udf-check \
 		expansion-modern-savefmt-check \
 		expansion-modern-shifted-check \

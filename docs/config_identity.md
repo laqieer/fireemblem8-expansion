@@ -68,6 +68,7 @@ regenerate the committed `configure` script with `autoreconf -fi`.
 | `EXPANSION_DISABLE_AUTOSAVE` | `0` or `1` | `0` | issue #558 flashcart-safe autosave suppression (fingerprint); skips automatic `WriteAutoSuspendSave` and mid-chapter `PidStatsRecordLoseData` SRAM writes while preserving manual `Suspend` and `WriteGameSave`; save layout/epoch unchanged (see `docs/flashcart.md`) |
 | `EXPANSION_FLASHCART_SAFE_HEADER` | `0` or `1` | `0` | issue #558 flashcart-safe ROM header masking (fingerprint); masks default `BE8E` -> `BE8X` (`0xAC`) and default `FIREEMBLEM2E` -> `FE8EXPANSION` (`0xA0`, preserving project/user titles) so flashcart kernels such as EZ-FLASH OMEGA do not inject vanilla patches; rejects explicit vanilla FE codes/titles |
 | `EXPANSION_EZFLASH_OMEGA` | `0` or `1` | `0` | issue #558 composite EZ-FLASH OMEGA gate (fingerprint); implies `EXPANSION_DISABLE_AUTOSAVE=1` and `EXPANSION_FLASHCART_SAFE_HEADER=1` and rejects contradictions (see `docs/flashcart.md`) |
+| `EXPANSION_UNIT_STAT_DEBUG_MENU` | `0` or `1` | `0` | issue #578 map-phase in-RAM unit stat balance debug menu gate (fingerprint when `1`); enables `SELECT+A` live-map editing across Blue, Red, Green, and 4P/Purple units in modern debug/release builds without changing save layout or epoch (see `docs/unit_stat_debug_menu.md`) |
 | `EXPANSION_BGM_CONTINUATION_POLICY` | `preserve`, `resume`, or `restart` | `preserve` | issues #37/#39 typed BGM continuation policy (fingerprint); never save-compatible |
 
 Every value has a `?=` default, so an explicit `./configure` option, `make`
@@ -239,6 +240,7 @@ compatibility-relevant setting changes.
 | `features.casual_mode` | issue #34 changes defeat handling and therefore runtime behavior. Its marker uses existing serialized unit-state capacity; no save struct or compatibility epoch changes |
 | `features.hq_mixer` | issue #83 selects a different default-off PCM mixer implementation, which changes runtime audio behavior and linked resources but never save layout or the compatibility epoch |
 | `features.disable_autosave`, `features.flashcart_safe_header`, `features.ezflash_omega` | issue #558 flashcart-safety switches; omitted from `fingerprint_fields()` when `0` (preserving the pre-feature default fingerprint) and recorded in metadata; when `1`, `disable_autosave` suppresses automatic SRAM writes, `flashcart_safe_header` masks vanilla FE header identity (`rom_title`/`rom_game_code` also participate above), and `ezflash_omega` composes both; none changes save layout or `EXPANSION_SAVE_COMPAT_EPOCH` |
+| `features.unit_stat_debug_menu` | issue #578 map unit stat debug menu switch; omitted from `fingerprint_fields()` when `0` (preserving the pre-feature default fingerprint) and recorded in metadata; when `1`, links the live-map `SELECT+A` Blue/Red/Green/4P RAM unit stat editor in modern debug/release builds without changing save layout or `EXPANSION_SAVE_COMPAT_EPOCH` |
 | `item_id_cap` | changes the active generated item table and whether expansion content can compile, so builds with different caps must never share an identity |
 
 Settings that are **not** folded into the fingerprint (e.g. the resolved

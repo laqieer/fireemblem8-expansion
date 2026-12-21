@@ -4805,6 +4805,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
                 ),
             )
             ezflash = self._identity(tmp, ezflash_omega="1")
+            unit_stat = self._identity(tmp, unit_stat_debug_menu="1")
 
         expected = {
             key.removeprefix("EXPANSION_").lower()
@@ -4814,6 +4815,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
             set(default.fingerprint_fields()["features"])
             | set(custom_spell.fingerprint_fields()["features"])
             | set(ezflash.fingerprint_fields()["features"])
+            | set(unit_stat.fingerprint_fields()["features"])
             | {"bgm_continuation_policy"}
         )
         self.assertEqual(actual, expected)
@@ -5597,6 +5599,49 @@ class FlashcartSafetyFlagTests(unittest.TestCase):
         for key in ("disable_autosave", "flashcart_safe_header", "ezflash_omega"):
             self.assertNotIn(key, implicit_default.fingerprint_fields()["features"])
             self.assertEqual(implicit_default.to_dict()[key], 0)
+
+
+class UnitStatDebugMenuFlagTests(unittest.TestCase):
+    """Issue #578 permanent default-off map unit stat debug menu build gate."""
+
+    def _identity(self, **kwargs):
+        params = dict(
+            config_mk_path=ROOT / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size="16M",
+            build_id_override="abcdef12",
+        )
+        params.update(kwargs)
+        return ec.load_identity(**params)
+
+    def test_default_preserves_pre_feature_fingerprint_schema(self):
+        implicit_default = self._identity()
+        explicit_default = self._identity(unit_stat_debug_menu=0)
+        enabled = self._identity(unit_stat_debug_menu=1)
+
+        self.assertEqual(implicit_default.unit_stat_debug_menu, 0)
+        self.assertEqual(enabled.unit_stat_debug_menu, 1)
+        self.assertEqual(
+            implicit_default.fingerprint_fields(),
+            explicit_default.fingerprint_fields(),
+        )
+        self.assertEqual(
+            implicit_default.config_fingerprint,
+            explicit_default.config_fingerprint,
+        )
+        self.assertNotIn(
+            "unit_stat_debug_menu", implicit_default.fingerprint_fields()["features"]
+        )
+        self.assertIn(
+            "unit_stat_debug_menu", enabled.fingerprint_fields()["features"]
+        )
+        self.assertNotEqual(
+            implicit_default.config_fingerprint, enabled.config_fingerprint
+        )
+        self.assertEqual(
+            implicit_default.save_compat_epoch, enabled.save_compat_epoch
+        )
 
 
 if __name__ == "__main__":

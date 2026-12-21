@@ -512,6 +512,35 @@
 #pragma GCC diagnostic pop
 #endif
 
+/* --- Map unit stat balance debug menu (issue #578) ---------------------- */
+
+/*
+ * Permanent, default-off modern map-phase unit stat debug menu for tweaking
+ * live unit stats in RAM across all four factions (Blue, Red, Green, and
+ * 4P/Purple) during game balance testing. Compiles out completely at 0.
+ */
+#ifndef FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+#define FE8_EXPANSION_UNIT_STAT_DEBUG_MENU 0
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_UNIT_STAT_DEBUG_MENU != 0) \
+    && (FE8_EXPANSION_UNIT_STAT_DEBUG_MENU != 1)
+#error "FE8_EXPANSION_UNIT_STAT_DEBUG_MENU must be 0 or 1"
+#endif
+
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU && !FE8_EXPANSION_MODERN_BUILD
+#error "FE8_EXPANSION_UNIT_STAT_DEBUG_MENU=1 requires the modern expansion build"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
 /* Defence in depth: the same relationships expansion_config.py rejects at
  * configure time are hard compile errors here, so a hand-passed -D (or a
  * future include-only consumer) can never build a sample with no registry,

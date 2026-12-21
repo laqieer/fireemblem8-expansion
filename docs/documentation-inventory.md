@@ -58,6 +58,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - examples/restoration-of-grado/m9/README.md | laqieer | current | Restoration of Grado M9 economy, 8 progress anchors, 3-difficulty monotonicity, no-grind progression, shops, promotions, and TC-GRADO-M9-001
 - examples/restoration-of-grado/m10/README.md | laqieer | current | Restoration of Grado M10 complete 22-chapter playable Alpha qualification, cross-chapter defect fixes, measured budgets, Beta/RC/Release boundary, and TC-GRADO-M10-001
 - examples/restoration-of-grado/text/README.md | laqieer | current | Optional Grado typed narrative bindings, CH00/CH02 trilingual catalogs, FE8 text adapter, and TC-GRADO-NARRATIVE-001
+- examples/restoration-of-grado/wiki/README.md | laqieer | current | Deterministic trilingual (zh-Hans, en, ja) Restoration of Grado player wiki generator, validator, and TC-GRADO-WIKI-001
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001
 - README.md | laqieer | current | Top-level project overview, quick start, and doc-index pointer
@@ -108,6 +109,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/bgm_routing.md | laqieer | current | Typed BGM context routing, action selectors, and preserve/continue policy
 - docs/audio.md | laqieer | current | Default-off HQ MP2K PCM mixer configuration, resource, and runtime contract (issue #83)
 - docs/flashcart.md | laqieer | current | Flashcart-safety gates for autosave suppression, ROM header masking, and EZ-FLASH OMEGA builds (issue #558)
+- docs/unit_stat_debug_menu.md | laqieer | current | Feature-gated map unit stat balance debug menu for Blue/Red/Green/4P units in RAM (issue #578)
 - docs/ui_presentation_registry.md | laqieer | current | Typed UI presentation manifests and bounded presentation-resource registry
 - docs/test-cases/README.md | laqieer | current | Indexed tester-facing case catalog, schema, and staged coverage lifecycle
 - docs/test-cases/template.md | laqieer | template | Reusable tester-facing case procedure template
@@ -120,6 +122,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/test-cases/optional-gameplay.md | laqieer | current | Indexed optional gameplay procedures, profiles, negatives, save expectations, and automation (issue #55)
 - docs/test-cases/audio.md | laqieer | current | Indexed optional HQ PCM mixer procedure, profiles, negatives, and audio criterion (issue #83)
 - docs/test-cases/flashcart.md | laqieer | current | Indexed flashcart-safety and EZ-FLASH OMEGA tester procedures (issue #558)
+- docs/test-cases/unit-stat-debug-menu.md | laqieer | current | Indexed map unit stat debug menu tester procedure TC-UNITSTAT-001 (issue #578)
 - docs/test-cases/patch-release.md | laqieer | current | Indexed BPS artifact validation/application and fail-closed input procedures (issue #49)
 - docs/test-cases/autoplay.md | laqieer | current | Controller smoke, bounded termination, Charge delegation, and accelerated-fidelity procedures (issues #85/#86/#87/#88)
 - docs/test-cases/asset-authoring.md | laqieer | current | Indexed source-asset adapter procedure, controls, runtime evidence, and cleanup (issue #62)
