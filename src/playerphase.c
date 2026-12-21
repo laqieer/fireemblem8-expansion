@@ -29,6 +29,9 @@
 #include "eventinfo.h"
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
+#ifndef FE8_ARCHIVAL_BUILD
+#include "expansion_unit_stat_debug_menu.h"
+#endif
 #include "expansion_itemtest.h"
 #ifndef FE8_ARCHIVAL_BUILD
 #include "expansion_autoplay_internal.h"
@@ -301,6 +304,12 @@ void PlayerPhase_MainIdle(ProcPtr proc)
 
 #if FE8_EXPANSION_DEBUGTOOLS_ENABLED
     if (DebugTools_QueueMapLaunchHandoff())
+        return;
+#endif
+
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    ExpansionUnitStatDebugMenu_MapHotkeyCheck();
+    if (ExpansionUnitStatDebugMenu_IsActive())
         return;
 #endif
 

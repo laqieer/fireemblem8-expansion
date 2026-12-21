@@ -74,6 +74,8 @@ Flashcart-safety and EZ-FLASH OMEGA procedures are
 [`TC-FLASHCART-001`](flashcart.md#tc-flashcart-001-disable-in-game-autosave-while-preserving-manual-suspend-and-save),
 [`TC-FLASHCART-002`](flashcart.md#tc-flashcart-002-mask-vanilla-gba-rom-header-identity-against-flashcart-kernel-recognition), and
 [`TC-FLASHCART-003`](flashcart.md#tc-flashcart-003-ez-flash-omega-composite-build-gate-and-hardware-check).
+The feature-gated map unit stat debug menu procedure is
+[`TC-UNITSTAT-001`](unit-stat-debug-menu.md#tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map).
 Community asset-adapter procedures are in
 [`asset-authoring.md`](asset-authoring.md), and repository delivery-policy
 procedures are in [`workflow-governance.md`](workflow-governance.md).

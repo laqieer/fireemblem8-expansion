@@ -12,6 +12,9 @@
 #include "uimenu.h"
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+#include "expansion_unit_stat_debug_menu.h"
+#endif
 
 #ifdef MODERN
 /* Issue #18 sprint 3: render-time-only ExpansionMsgId mapping for the
@@ -1351,6 +1354,11 @@ void DebugTools_TitleHotkeyCheck(void)
 void DebugTools_MapHotkeyCheck(void)
 {
     u16 mask = FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK;
+
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    if (ExpansionUnitStatDebugMenu_IsActive())
+        return;
+#endif
 
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST)
     DebugToolsDiagnostics_RuntimeTestMap();
