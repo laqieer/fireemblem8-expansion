@@ -12,10 +12,17 @@ import fcntl
 import glob
 import getopt
 import hashlib
+import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+
+
+MIN_CACHE_ENTRIES = 16
+MAX_CACHE_RECORDS = 16
 
 
 def rreplace(self, old, new, *max):
@@ -23,6 +30,81 @@ def rreplace(self, old, new, *max):
     if max and str(max[0]).isdigit():
         count = max[0]
     return new.join(self.rsplit(old, count))
+
+
+def _ensure_private_temp_subdir(prefix, create=True):
+    uid = os.getuid() if hasattr(os, 'getuid') else 0
+    path = os.path.join(tempfile.gettempdir(), '%s-%d' % (prefix, uid))
+    try:
+        created_here = False
+        if not os.path.lexists(path):
+            if not create:
+                return None
+            try:
+                os.mkdir(path, 0o700)
+                created_here = True
+            except FileExistsError:
+                created_here = False
+        if created_here:
+            os.chmod(path, 0o700)
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return None
+        if hasattr(os, 'getuid') and st.st_uid != uid:
+            return None
+        if (st.st_mode & 0o077) != 0 or stat.S_IMODE(st.st_mode) != 0o700:
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def _read_verified_private_file(path, expected_sha256=None):
+    uid = os.getuid() if hasattr(os, 'getuid') else None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, 'O_NOFOLLOW', 0)
+        | getattr(os, 'O_NONBLOCK', 0)
+    )
+    fd = -1
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if uid is not None and st.st_uid != uid:
+            return None
+        if (st.st_mode & 0o077) != 0:
+            return None
+        if hasattr(os, 'set_blocking'):
+            os.set_blocking(fd, True)
+        max_bytes = 128 * 1024 * 1024
+        if st.st_size > max_bytes:
+            return None
+        digest = hashlib.sha256()
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
+            digest.update(chunk)
+            chunks.append(chunk)
+        hex_digest = digest.hexdigest()
+        if expected_sha256 is not None and hex_digest != expected_sha256:
+            return None
+        return (b''.join(chunks), hex_digest)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def output_lock_path(outputfile):
@@ -33,6 +115,262 @@ def output_lock_path(outputfile):
         tempfile.gettempdir(), 'fe8-arm-linker-locks-%d' % uid)
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
     return os.path.join(lock_dir, digest + '.lock')
+
+
+def _hash_regular_file_nonblocking(path):
+    flags = (
+        os.O_RDONLY
+        | getattr(os, 'O_NOFOLLOW', 0)
+        | getattr(os, 'O_NONBLOCK', 0)
+    )
+    fd = -1
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if hasattr(os, 'set_blocking'):
+            os.set_blocking(fd, True)
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+        return (st.st_size, st.st_mtime_ns, digest.hexdigest())
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _sha256_regular_file(path):
+    hashed = _hash_regular_file_nonblocking(path)
+    return hashed[2] if hashed is not None else None
+
+
+def _tool_identity(token):
+    if not token:
+        return ['']
+    candidate = token
+    if os.sep not in token and (not os.altsep or os.altsep not in token):
+        resolved = shutil.which(token)
+        if not resolved:
+            return None
+        candidate = resolved
+    try:
+        real = os.path.realpath(candidate)
+    except OSError:
+        return None
+    hashed = _hash_regular_file_nonblocking(real)
+    if hashed is None:
+        return None
+    return [real, hashed[0], hashed[1], hashed[2]]
+
+
+def compute_packing_cache_key(obj_list, base_addr, ld, objcopy, compressor):
+    if len(obj_list) < MIN_CACHE_ENTRIES:
+        return None
+    self_sha = _sha256_regular_file(os.path.abspath(__file__))
+    ld_id = _tool_identity(ld)
+    objcopy_id = _tool_identity(objcopy)
+    compressor_id = _tool_identity(compressor) if compressor else ['']
+    if self_sha is None or ld_id is None or objcopy_id is None or compressor_id is None:
+        return None
+    uses_lz = False
+    entries = []
+    for filename, section, comptype in obj_list:
+        file_sha = _sha256_regular_file(filename)
+        if file_sha is None:
+            return None
+        if comptype == 'lz':
+            uses_lz = True
+        label_key = (
+            os.path.basename(filename)
+            if (is_binary(filename) or comptype is not None)
+            else ''
+        )
+        entries.append((label_key, section, comptype or '', file_sha))
+    gbagfx_id = ['']
+    if uses_lz and compressor:
+        gbagfx_id = _tool_identity('tools/gbagfx/gbagfx')
+        if gbagfx_id is None:
+            return None
+    payload = {
+        'schema': 2,
+        'linker_script_sha256': self_sha,
+        'base_addr': base_addr,
+        'ld': ld_id,
+        'objcopy': objcopy_id,
+        'compressor': compressor_id,
+        'gbagfx': gbagfx_id,
+        'entries': entries,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _try_restore_or_touch_cached_output(cache_key, outputfile):
+    if not cache_key:
+        return False
+    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache', create=False)
+    if cache_dir is None:
+        return False
+    meta_path = os.path.join(cache_dir, cache_key + '.json')
+    cached_obj = os.path.join(cache_dir, cache_key + '.o')
+    cached_sym = os.path.join(cache_dir, cache_key + '.sym.o')
+    meta_loaded = _read_verified_private_file(meta_path)
+    if meta_loaded is None:
+        return False
+    try:
+        meta = json.loads(meta_loaded[0].decode('utf-8'))
+    except (UnicodeError, ValueError, RecursionError):
+        return False
+    if not isinstance(meta, dict) or meta.get('cache_key') != cache_key:
+        return False
+    expected_obj_sha = meta.get('output_sha256')
+    expected_sym_sha = meta.get('sym_sha256')
+    if not expected_obj_sha or not expected_sym_sha:
+        return False
+
+    output = os.fspath(outputfile)
+    output_sym = output + '.sym.o'
+    previous, previous_sym = previous_output_paths(output)
+    if (
+        not os.path.lexists(previous)
+        and not os.path.lexists(previous_sym)
+        and _sha256_regular_file(output) == expected_obj_sha
+        and _sha256_regular_file(output_sym) == expected_sym_sha
+    ):
+        try:
+            os.utime(output, None)
+            os.utime(output_sym, None)
+        except OSError:
+            return False
+        try:
+            os.utime(meta_path, None)
+        except OSError:
+            pass
+        return True
+
+    obj_verified = _read_verified_private_file(cached_obj, expected_obj_sha)
+    if obj_verified is None:
+        return False
+    sym_verified = _read_verified_private_file(cached_sym, expected_sym_sha)
+    if sym_verified is None:
+        return False
+    obj_bytes = obj_verified[0]
+    sym_bytes = sym_verified[0]
+
+    def copy_from_cache(staging):
+        with open(staging, 'wb') as out_obj:
+            out_obj.write(obj_bytes)
+        with open(staging + '.sym.o', 'wb') as out_sym:
+            out_sym.write(sym_bytes)
+
+    try:
+        build_and_publish_output(output, copy_from_cache)
+    except OSError:
+        return False
+    try:
+        os.utime(meta_path, None)
+    except OSError:
+        pass
+    return True
+
+
+def _store_cached_output(cache_key, outputfile):
+    if not cache_key:
+        return
+    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache', create=True)
+    if cache_dir is None:
+        return
+    output = os.fspath(outputfile)
+    output_sym = output + '.sym.o'
+    obj_sha = _sha256_regular_file(output)
+    sym_sha = _sha256_regular_file(output_sym)
+    if obj_sha is None or sym_sha is None:
+        return
+    tmp_paths = []
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=cache_dir, prefix='.' + cache_key + '.', suffix='.o.tmp', delete=False
+        ) as handle_obj:
+            tmp_obj = handle_obj.name
+            tmp_paths.append(tmp_obj)
+            os.fchmod(handle_obj.fileno(), 0o600)
+            with open(output, 'rb') as src_obj:
+                shutil.copyfileobj(src_obj, handle_obj)
+        with tempfile.NamedTemporaryFile(
+            dir=cache_dir, prefix='.' + cache_key + '.', suffix='.sym.o.tmp', delete=False
+        ) as handle_sym:
+            tmp_sym = handle_sym.name
+            tmp_paths.append(tmp_sym)
+            os.fchmod(handle_sym.fileno(), 0o600)
+            with open(output_sym, 'rb') as src_sym:
+                shutil.copyfileobj(src_sym, handle_sym)
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=cache_dir,
+            prefix='.' + cache_key + '.',
+            suffix='.json.tmp',
+            delete=False,
+        ) as handle_meta:
+            tmp_meta = handle_meta.name
+            tmp_paths.append(tmp_meta)
+            os.fchmod(handle_meta.fileno(), 0o600)
+            json.dump(
+                {
+                    'cache_key': cache_key,
+                    'output_sha256': obj_sha,
+                    'sym_sha256': sym_sha,
+                },
+                handle_meta,
+                sort_keys=True,
+            )
+        for final_path in (
+            os.path.join(cache_dir, cache_key + '.o'),
+            os.path.join(cache_dir, cache_key + '.sym.o'),
+            os.path.join(cache_dir, cache_key + '.json'),
+        ):
+            if os.path.lexists(final_path):
+                st_dest = os.lstat(final_path)
+                if stat.S_ISLNK(st_dest.st_mode) or not stat.S_ISREG(st_dest.st_mode):
+                    raise OSError('non-regular destination in cache')
+        os.replace(tmp_obj, os.path.join(cache_dir, cache_key + '.o'))
+        os.replace(tmp_sym, os.path.join(cache_dir, cache_key + '.sym.o'))
+        os.replace(tmp_meta, os.path.join(cache_dir, cache_key + '.json'))
+        # Keep the private temp cache bounded.
+        def _lstat_mtime_ns(candidate):
+            try:
+                return os.lstat(candidate).st_mtime_ns
+            except OSError:
+                return 0
+
+        metas = sorted(
+            glob.glob(os.path.join(cache_dir, '*.json')),
+            key=_lstat_mtime_ns,
+            reverse=True,
+        )
+        for old_meta in metas[MAX_CACHE_RECORDS:]:
+            stem = old_meta[:-5]
+            for suffix in ('.json', '.o', '.sym.o'):
+                try:
+                    os.unlink(stem + suffix)
+                except OSError:
+                    pass
+    except (OSError, UnicodeError, ValueError, TypeError):
+        for tmp in tmp_paths:
+            try:
+                if os.path.lexists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
 
 
 @contextmanager
@@ -456,11 +794,20 @@ holding this output lock.\n')
     if objcopy == '':
         objcopy = rreplace(ld, 'ld', 'objcopy', 1)
     with output_lock(outputfile, is_debug):
+        cache_key = compute_packing_cache_key(
+            obj_list, base_addr, ld, objcopy, compressor)
+        if _try_restore_or_touch_cached_output(cache_key, outputfile):
+            if is_debug:
+                print('Reused content-verified packed output: %s' % outputfile,
+                      flush=True)
+            return
+
         def build(staging):
             link_objects(obj_list, staging, base_addr, ld, objcopy, compressor,
                          is_debug)
 
         build_and_publish_output(outputfile, build)
+        _store_cached_output(cache_key, outputfile)
 
 
 if __name__ == "__main__":

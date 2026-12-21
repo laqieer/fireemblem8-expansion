@@ -855,7 +855,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/463",
         "https://github.com/laqieer/fireemblem8-expansion/issues/53",
         "https://github.com/laqieer/fireemblem8-expansion/issues/461",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/503"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/503",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/577"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
       "status": "current",
@@ -867,6 +868,7 @@
         "TC-WORKFLOW-CI-WAIT-001",
         "TC-WORKFLOW-LEGACY-BUILD-BOUNDED-001",
         "TC-WORKFLOW-BUILD-CI-SPLIT-001",
+        "TC-WORKFLOW-BUILD-CI-PERF-001",
         "TC-WORKFLOW-MANUAL-HANDOFF-001",
         "TC-WORKFLOW-STACKED-CI-001",
         "TC-WORKFLOW-BODY-EDIT-001",
@@ -7343,6 +7345,42 @@
         {
           "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-WORKFLOW-BUILD-CI-PERF-001",
+      "title": "Accelerate modern Build CI without coverage loss or stale cache hits",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/577"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-workflow-build-ci-perf-001-accelerate-modern-build-ci-without-coverage-loss-or-stale-cache-hits",
+      "profiles": [
+        "Full candidate and master Build CI on ubuntu-24.04; clean source checkout with Python 3 and GNU Make"
+      ],
+      "purpose": "Reduce the modern Build CI worker wall-clock time well below the 90-minute timeout while preserving every profile, scenario, byte output, and fail-closed cache/topology invariant.",
+      "prerequisites": "Clean candidate checkout with Python 3 and GNU Make for local checks; candidate PR and resulting master Build CI runs for end-to-end wall-clock verification.",
+      "actions": "Run tests.workflows.test_build_ci_perf, tests.workflows.test_build_ci_topology, tests.workflows.test_patch_release_workflow, tests.upstream_port.test_verify, and scripts/texttools/tests/test_multilang_codec*.py; then inspect candidate and master Build CI runs.",
+      "expected_result": "arm_compressing_linker.py reuses SHA-256-verified packed outputs across identical inputs, compiled_inputs.py normalizes build-local linemarkers after INCBIN stripping for cross-root step2_cache hits, admit_english_catalog reuses verified reports with rebound font_metrics inputs, build_game_catalog and multilang_codec produce bit-identical outputs, modern.mk scopes ccache to real non-dry-run default-driver compiles and omits debug-only phase-control profile ROMs in release, Step 16 runs with -j4, and Build CI completes well below 45 minutes with all 11 jobs green.",
+      "negative_control": "Any 1-byte input, base_addr, section, C token, line-number, or source consumer mutation invalidates its cache; symlinked inputs and corrupted cached artifacts are rejected; truncated or malformed Huffman bitstreams return identical error statuses as the reference decoder; workflow/gate-mirror drift fails topology and upstream-port tests.",
+      "interactions": "Preserves the 11-job Build CI graph, branch-protection contexts, metadata/review-first continuity, and master-only patch packaging; shares workflow mirror files and docs/test-cases/registry.json with no feature-flag conflicts.",
+      "save_compatibility": "No game, ROM, EWRAM, IWRAM, generated-data, localization-payload, or save-format/migration changes.",
+      "cleanup": "Unit tests clean up temporary directories on exit and private temp linker cache entries stay bounded to 16 records.",
+      "limitations": "Shared runner contention introduces minor wall-clock variance across runs; no subjective manual judgment applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_perf -v",
+          "evidence": "tests/workflows/test_build_ci_perf.py"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_topology tests.workflows.test_patch_release_workflow tests.upstream_port.test_verify -v",
+          "evidence": "tests/workflows/test_build_ci_topology.py"
+        },
+        {
+          "command": "python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v",
+          "evidence": "scripts/texttools/tests/test_multilang_codec.py"
         }
       ]
     }
