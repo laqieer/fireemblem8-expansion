@@ -146,7 +146,8 @@ class CachedCompilerTests(unittest.TestCase):
             root = Path(tmp)
             cache = root / "cache"
             bad = root / "bad.c"
-            bad.write_text("int broken(void) { return ; }\n", encoding="ascii")
+            # Valid preprocessor input that is a guaranteed backend error on GCC 13/14 without -Werror.
+            bad.write_text("int broken(void) { return undeclared_issue_577_symbol; }\n", encoding="ascii")
             res = self._compile(cache, bad, root / "bad.o", root / "bad.d", ["-O2"], cwd=root)
             self.assertNotEqual(res.returncode, 0)
             self.assertEqual(list(cache.rglob("*.o")), [])
@@ -166,6 +167,59 @@ class CachedCompilerTests(unittest.TestCase):
                 blobs = list(pool.map(worker, range(4)))
             self.assertEqual(len(set(blobs)), 1)
             self.assertEqual(len(list(cache.rglob("*.o"))), 1)
+
+    def test_modern_mk_enables_cache_only_for_non_dry_run_builds(self):
+        # Verify modern_compile_c selects cached_cc.py when MODERN_CC_CACHE_DIR
+        # is non-empty and MODERN_DRY_RUN is empty (ordinary build), while
+        # bypassing the cache when MODERN_DRY_RUN=1 or under `make -n`.
+        with tempfile.TemporaryDirectory(prefix="cached-cc-mk-") as tmp:
+            root = Path(tmp)
+            probe_mk = root / "probe.mk"
+            probe_mk.write_text(
+                "include modern.mk\n"
+                "show-compile-recipe:\n"
+                "\t$(info $(modern_compile_c))\n"
+                "\t@:\n",
+                encoding="ascii",
+            )
+            # 1) Ordinary build: MODERN_DRY_RUN empty, MODERN_CC_CACHE_DIR set -> uses cached_cc.py
+            normal = subprocess.run(
+                [
+                    "make", "--no-print-directory", "-f", str(probe_mk),
+                    "show-compile-recipe",
+                    f"MODERN_CC_CACHE_DIR={root / 'cache'}",
+                    "MODERN_DRY_RUN=",
+                ],
+                cwd=REPO_ROOT, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
+            self.assertIn("scripts/modernize/cached_cc.py", normal.stdout)
+
+            # 2) Context capture (MODERN_DRY_RUN=1): must bypass cache
+            dry = subprocess.run(
+                [
+                    "make", "--no-print-directory", "-f", str(probe_mk),
+                    "show-compile-recipe",
+                    f"MODERN_CC_CACHE_DIR={root / 'cache'}",
+                    "MODERN_DRY_RUN=1",
+                ],
+                cwd=REPO_ROOT, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertNotIn("scripts/modernize/cached_cc.py", dry.stdout)
+
+            # 3) `make -n`: must bypass cache
+            dry_n = subprocess.run(
+                [
+                    "make", "--no-print-directory", "-n", "-f", str(probe_mk),
+                    "show-compile-recipe",
+                    f"MODERN_CC_CACHE_DIR={root / 'cache'}",
+                    "MODERN_DRY_RUN=",
+                ],
+                cwd=REPO_ROOT, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(dry_n.returncode, 0, dry_n.stdout + dry_n.stderr)
+            self.assertNotIn("scripts/modernize/cached_cc.py", dry_n.stdout)
 
 
 if __name__ == "__main__":

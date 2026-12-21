@@ -1050,7 +1050,7 @@ CLEAN_DIRS += build/.modern-cc-cache
 
 define modern_compile_c
 @set -e
-$(if $(and $(strip $(MODERN_CC_CACHE_DIR)),$(filter-out 1,$(MODERN_DRY_RUN))),\
+$(if $(and $(strip $(MODERN_CC_CACHE_DIR)),$(if $(filter 1,$(MODERN_DRY_RUN)),,1),$(if $(findstring n,$(filter-out -%,$(firstword $(MAKEFLAGS)))),,1)),\
 "$(PYTHON)" scripts/modernize/cached_cc.py --cache-dir "$(MODERN_CC_CACHE_DIR)" --cc "$(MODERN_CC)" -- $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@",\
 "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@")
 @mv -f "$(@:.o=.d).tmp" "$(@:.o=.d)"
