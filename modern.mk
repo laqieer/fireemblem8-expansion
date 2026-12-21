@@ -1042,7 +1042,7 @@ endif
 
 define modern_compile_c
 @set -e
-$(if $(and $(strip $(MODERN_CC_LAUNCHER)),$(if $(strip $(MODERN_DRY_RUN)),,1)),CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 "$(MODERN_CC_LAUNCHER)",) "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
+$(if $(and $(strip $(MODERN_CC_LAUNCHER)),$(if $(strip $(MODERN_DRY_RUN)),,1)),CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 CCACHE_COMPILERCHECK=content "$(MODERN_CC_LAUNCHER)",) "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
 @mv -f "$(@:.o=.d).tmp" "$(@:.o=.d)"
 endef
 

@@ -15,9 +15,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import threading
 from typing import Any, Iterable, Mapping, Sequence, TypedDict
 
@@ -19526,27 +19527,125 @@ def _compute_step2_cache_key(
     ).hexdigest()
 
 
-def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
-    path = cache_dir / key[:2] / f"{key}.json"
-    if not path.is_file():
-        return None
+def _ensure_private_cache_dir(
+    cache_root: Path, *subdirs: str, create: bool
+) -> Path | None:
+    uid = os.getuid() if hasattr(os, "getuid") else None
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(doc, dict):
-        return None
-    if doc.get("cache_key") != key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
-        return None
-    step2 = doc.get("step2")
-    if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
-        return None
-    for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
-        if not isinstance(step2[field_name], expected_type):
+        parent = cache_root.parent
+        if not os.path.lexists(parent):
+            if not create:
+                return None
+            parent.mkdir(parents=True, exist_ok=True)
+        parent_st = os.lstat(parent)
+        if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
             return None
+        current = cache_root
+        for step_idx, part in enumerate(("", *subdirs)):
+            if step_idx > 0:
+                current = current / part
+            created_here = False
+            if not os.path.lexists(current):
+                if not create:
+                    return None
+                try:
+                    os.mkdir(current, 0o700)
+                    created_here = True
+                except FileExistsError:
+                    created_here = False
+            if created_here:
+                os.chmod(current, 0o700)
+            st = os.lstat(current)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                return None
+            if uid is not None and st.st_uid != uid:
+                return None
+            if (st.st_mode & 0o077) != 0 or stat.S_IMODE(st.st_mode) != 0o700:
+                return None
+        return current
+    except OSError:
+        return None
+
+
+def _read_private_cache_bytes(shard_dir: Path, filename: str) -> bytes | None:
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    entry_path = shard_dir / filename
+    fd = -1
     try:
+        fd = os.open(entry_path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if uid is not None and st.st_uid != uid:
+            return None
+        if (st.st_mode & 0o077) != 0:
+            return None
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _write_private_cache_bytes(shard_dir: Path, key: str, raw: bytes) -> None:
+    tmp_path: str | None = None
+    try:
+        with NamedTemporaryFile(
+            dir=shard_dir,
+            prefix=f".{key}.{threading.get_ident()}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(raw)
+        dest = shard_dir / f"{key}.json"
+        if os.path.lexists(dest):
+            st_dest = os.lstat(dest)
+            if stat.S_ISLNK(st_dest.st_mode) or not stat.S_ISREG(st_dest.st_mode):
+                os.unlink(tmp_path)
+                return
+        os.replace(tmp_path, dest)
+    except OSError:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
+    shard = _ensure_private_cache_dir(cache_dir, key[:2], create=False)
+    if shard is None:
+        return None
+    raw = _read_private_cache_bytes(shard, f"{key}.json")
+    if raw is None:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict):
+            return None
+        if doc.get("cache_key") != key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
+            return None
+        step2 = doc.get("step2")
+        if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
+            return None
+        for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
+            if not isinstance(step2[field_name], expected_type):
+                return None
         actual_digest = _step2_body_digest(step2)
-    except (ValueError, TypeError):
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
         return None
     if doc.get("step2_sha256") != actual_digest:
         return None
@@ -19554,11 +19653,10 @@ def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
 
 
 def _store_step2_cache(cache_dir: Path, key: str, step2: Mapping[str, Any]) -> None:
-    shard = cache_dir / key[:2]
-    path = shard / f"{key}.json"
-    tmp = shard / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    shard = _ensure_private_cache_dir(cache_dir, key[:2], create=True)
+    if shard is None:
+        return
     try:
-        shard.mkdir(parents=True, exist_ok=True)
         step2_dict = dict(step2)
         raw = json.dumps(
             {
@@ -19571,13 +19669,9 @@ def _store_step2_cache(cache_dir: Path, key: str, step2: Mapping[str, Any]) -> N
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
-        tmp.write_bytes(raw)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        return
+    _write_private_cache_bytes(shard, key, raw)
 
 
 def _assemble_unit_observation(

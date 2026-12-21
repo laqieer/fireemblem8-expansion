@@ -3300,6 +3300,14 @@ def _file_stat_sig(path: Path) -> Tuple[str, str] | None:
 _C_SOURCES_CACHE: Tuple[Any, Tuple[Tuple[str, str], ...]] | None = None
 _MSG_MACROS_CACHE: Tuple[Any, Dict[str, int]] | None = None
 _SOURCE_SCAN_CACHE: Dict[Tuple[str, Any], Any] = {}
+_MAX_SOURCE_SCAN_CACHE_ENTRIES = 64
+
+
+def _store_source_scan_cache(key: Tuple[str, Any], value: Any) -> Any:
+    if len(_SOURCE_SCAN_CACHE) >= _MAX_SOURCE_SCAN_CACHE_ENTRIES:
+        _SOURCE_SCAN_CACHE.clear()
+    _SOURCE_SCAN_CACHE[key] = value
+    return value
 
 
 def _cached_c_sources(repo_root: Path) -> Tuple[Any, Tuple[Tuple[str, str], ...]]:
@@ -3368,9 +3376,7 @@ def _subtitle_help_target_ids(repo_root: Path, target_count: int) -> Mapping[int
             target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
             if target is not None and 0 <= target < target_count:
                 found[target] = f"SubtitleHelp stream consumer in {name}"
-    readonly = MappingProxyType(found)
-    _SOURCE_SCAN_CACHE[cache_key] = readonly
-    return readonly
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
@@ -3402,9 +3408,7 @@ def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, s
             target = int(token, 0)
             if 0 <= target < target_count:
                 found[target] = "SetEventSlotC tutorial-box consumer in ch8-eventscript.h"
-    readonly = MappingProxyType(found)
-    _SOURCE_SCAN_CACHE[cache_key] = readonly
-    return readonly
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
@@ -3440,9 +3444,7 @@ def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int
                     val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                     if val is not None and 0 <= val < target_count:
                         found[val] = f"PutSioText table gLinkArenaStatusMsg consumer in {name}"
-    readonly = MappingProxyType(found)
-    _SOURCE_SCAN_CACHE[cache_key] = readonly
-    return readonly
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
@@ -3579,9 +3581,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                 if val is not None and 0 < val < target_count:
                     found[val] = f"HelpBox getter {gname} consumer in {gfile}"
-    readonly = MappingProxyType(found)
-    _SOURCE_SCAN_CACHE[cache_key] = readonly
-    return readonly
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_cg_target_ids(
@@ -3630,9 +3630,9 @@ def _direct_cg_target_ids(
                     found[val] = f"StartCgText array consumer in {name}"
                     if min_arr_px is not None:
                         widths[val] = min(widths.get(val, min_arr_px), min_arr_px)
-    result = (MappingProxyType(found), MappingProxyType(widths))
-    _SOURCE_SCAN_CACHE[cache_key] = result
-    return result
+    return _store_source_scan_cache(
+        cache_key, (MappingProxyType(found), MappingProxyType(widths))
+    )
 
 
 def _description_target_ids(repo_root: Path, target_count: int) -> frozenset[int]:
@@ -3708,7 +3708,7 @@ def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, 
             if item_s in ("-2", "0xFFFE", "0xfffe", "0xFFFFFFFE", "HB_EXTINFO_SAVEINFO"):
                 prev = limits.get(tid)
                 limits[tid] = 2 if prev is None else min(prev, 2)
-    _SOURCE_SCAN_CACHE[cache_key] = dict(limits)
+    _store_source_scan_cache(cache_key, dict(limits))
     return limits
 
 

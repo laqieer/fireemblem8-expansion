@@ -38,6 +38,8 @@ from scripts.localization.game_locales.fixed_width_labels import (
 from scripts.localization.game_locales.width_contract import (
     DEFAULT_WIDTH_REGISTRY_PATH,
     TextWidthContractError,
+    _cached_c_sources,
+    _file_stat_sig,
     apply_width_contract,
     load_width_registry,
 )
@@ -93,9 +95,12 @@ from .english_source import (
 from .compiled_inputs import (
     _STEP2_OBSERVATION_KEYS,
     _compiler_argv_enables_localized_font,
+    _ensure_private_cache_dir,
     _helpbox_rows_for_item_attributes,
+    _read_private_cache_bytes,
     _resolve_step2_cache_dir,
     _step2_body_digest,
+    _write_private_cache_bytes,
     collect_compiled_observations,
     load_valid_portrait_ids,
     validate_compiled_references,
@@ -2614,6 +2619,9 @@ def _compute_admit_english_cache_key(
         ):
             opt = repo_root / rel
             file_hashes[rel] = _sha256_bytes(opt.read_bytes()) if opt.is_file() else None
+        file_hashes["c_sources_tree"] = _cached_c_sources(repo_root)[0][1]
+        msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+        file_hashes["include/constants/msg.h"] = msg_sig[1] if msg_sig is not None else None
         ev_dir = Path(event_root_path)
         ev_sig: list[tuple[str, str]] = []
         if ev_dir.is_dir():
@@ -2665,7 +2673,7 @@ def _compute_admit_english_cache_key(
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
-    except (OSError, UnicodeError, KeyError, TypeError, ValueError):
+    except (OSError, UnicodeError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
 
@@ -2675,19 +2683,23 @@ def _load_admit_english_cache(
     *,
     font_metrics: Any = None,
 ) -> Dict[str, Any] | None:
-    path = cache_dir / "admit-english" / key[:2] / f"{key}.json"
-    if not path.is_file():
+    shard = _ensure_private_cache_dir(cache_dir, "admit-english", key[:2], create=False)
+    if shard is None:
+        return None
+    raw = _read_private_cache_bytes(shard, f"{key}.json")
+    if raw is None:
         return None
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("cache_key") != key:
+            return None
+        report = doc.get("report")
+        if not isinstance(report, dict):
+            return None
+        actual_sha = _sha256_bytes(canonical_json_bytes(report))
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
         return None
-    if not isinstance(doc, dict) or doc.get("cache_key") != key:
-        return None
-    report = doc.get("report")
-    if not isinstance(report, dict):
-        return None
-    if doc.get("report_sha256") != _sha256_bytes(canonical_json_bytes(report)):
+    if doc.get("report_sha256") != actual_sha:
         return None
     if font_metrics is not None and "inputs" in font_metrics:
         fwl = report.get("fixed_width_labels")
@@ -2704,11 +2716,10 @@ def _load_admit_english_cache(
 
 
 def _store_admit_english_cache(cache_dir: Path, key: str, report: Dict[str, Any]) -> None:
-    shard = cache_dir / "admit-english" / key[:2]
-    path = shard / f"{key}.json"
-    tmp = shard / f".{key}.{os.getpid()}.tmp"
+    shard = _ensure_private_cache_dir(cache_dir, "admit-english", key[:2], create=True)
+    if shard is None:
+        return
     try:
-        shard.mkdir(parents=True, exist_ok=True)
         raw = json.dumps(
             {
                 "cache_key": key,
@@ -2719,13 +2730,9 @@ def _store_admit_english_cache(cache_dir: Path, key: str, report: Dict[str, Any]
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
-        tmp.write_bytes(raw)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        return
+    _write_private_cache_bytes(shard, key, raw)
 
 
 def admit_english_catalog(

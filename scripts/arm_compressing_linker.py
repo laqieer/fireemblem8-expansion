@@ -32,29 +32,66 @@ def rreplace(self, old, new, *max):
     return new.join(self.rsplit(old, count))
 
 
-def _ensure_private_temp_subdir(prefix):
+def _ensure_private_temp_subdir(prefix, create=True):
     uid = os.getuid() if hasattr(os, 'getuid') else 0
     path = os.path.join(tempfile.gettempdir(), '%s-%d' % (prefix, uid))
     try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
+        created_here = False
+        if not os.path.lexists(path):
+            if not create:
+                return None
+            try:
+                os.mkdir(path, 0o700)
+                created_here = True
+            except FileExistsError:
+                created_here = False
+        if created_here:
+            os.chmod(path, 0o700)
         st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
             return None
         if hasattr(os, 'getuid') and st.st_uid != uid:
             return None
-        if stat.S_IMODE(st.st_mode) != 0o700:
-            os.chmod(path, 0o700)
-            st = os.lstat(path)
-            if (
-                stat.S_ISLNK(st.st_mode)
-                or not stat.S_ISDIR(st.st_mode)
-                or (hasattr(os, 'getuid') and st.st_uid != uid)
-                or stat.S_IMODE(st.st_mode) != 0o700
-            ):
-                return None
+        if (st.st_mode & 0o077) != 0 or stat.S_IMODE(st.st_mode) != 0o700:
+            return None
     except OSError:
         return None
     return path
+
+
+def _read_verified_private_file(path, expected_sha256=None):
+    uid = os.getuid() if hasattr(os, 'getuid') else None
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    fd = -1
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if uid is not None and st.st_uid != uid:
+            return None
+        if (st.st_mode & 0o077) != 0:
+            return None
+        digest = hashlib.sha256()
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+            chunks.append(chunk)
+        hex_digest = digest.hexdigest()
+        if expected_sha256 is not None and hex_digest != expected_sha256:
+            return None
+        return (b''.join(chunks), hex_digest)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def output_lock_path(outputfile):
@@ -155,21 +192,18 @@ def compute_packing_cache_key(obj_list, base_addr, ld, objcopy, compressor):
 def _try_restore_or_touch_cached_output(cache_key, outputfile):
     if not cache_key:
         return False
-    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache')
+    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache', create=False)
     if cache_dir is None:
         return False
     meta_path = os.path.join(cache_dir, cache_key + '.json')
     cached_obj = os.path.join(cache_dir, cache_key + '.o')
     cached_sym = os.path.join(cache_dir, cache_key + '.sym.o')
+    meta_loaded = _read_verified_private_file(meta_path)
+    if meta_loaded is None:
+        return False
     try:
-        st_meta = os.lstat(meta_path)
-        if stat.S_ISLNK(st_meta.st_mode) or not stat.S_ISREG(st_meta.st_mode):
-            return False
-        if hasattr(os, 'getuid') and st_meta.st_uid != os.getuid():
-            return False
-        with open(meta_path, 'r', encoding='utf-8') as handle:
-            meta = json.load(handle)
-    except (OSError, ValueError):
+        meta = json.loads(meta_loaded[0].decode('utf-8'))
+    except (UnicodeError, ValueError, RecursionError):
         return False
     if not isinstance(meta, dict) or meta.get('cache_key') != cache_key:
         return False
@@ -198,20 +232,20 @@ def _try_restore_or_touch_cached_output(cache_key, outputfile):
             pass
         return True
 
-    if (
-        _sha256_regular_file(cached_obj) != expected_obj_sha
-        or _sha256_regular_file(cached_sym) != expected_sym_sha
-    ):
+    obj_verified = _read_verified_private_file(cached_obj, expected_obj_sha)
+    if obj_verified is None:
         return False
+    sym_verified = _read_verified_private_file(cached_sym, expected_sym_sha)
+    if sym_verified is None:
+        return False
+    obj_bytes = obj_verified[0]
+    sym_bytes = sym_verified[0]
 
     def copy_from_cache(staging):
-        shutil.copyfile(cached_obj, staging)
-        shutil.copyfile(cached_sym, staging + '.sym.o')
-        if (
-            _sha256_regular_file(staging) != expected_obj_sha
-            or _sha256_regular_file(staging + '.sym.o') != expected_sym_sha
-        ):
-            raise OSError('cached payload changed during copy')
+        with open(staging, 'wb') as out_obj:
+            out_obj.write(obj_bytes)
+        with open(staging + '.sym.o', 'wb') as out_sym:
+            out_sym.write(sym_bytes)
 
     try:
         build_and_publish_output(output, copy_from_cache)
@@ -227,7 +261,7 @@ def _try_restore_or_touch_cached_output(cache_key, outputfile):
 def _store_cached_output(cache_key, outputfile):
     if not cache_key:
         return
-    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache')
+    cache_dir = _ensure_private_temp_subdir('fe8-arm-linker-cache', create=True)
     if cache_dir is None:
         return
     output = os.fspath(outputfile)
@@ -243,6 +277,7 @@ def _store_cached_output(cache_key, outputfile):
         ) as handle_obj:
             tmp_obj = handle_obj.name
             tmp_paths.append(tmp_obj)
+            os.fchmod(handle_obj.fileno(), 0o600)
             with open(output, 'rb') as src_obj:
                 shutil.copyfileobj(src_obj, handle_obj)
         with tempfile.NamedTemporaryFile(
@@ -250,6 +285,7 @@ def _store_cached_output(cache_key, outputfile):
         ) as handle_sym:
             tmp_sym = handle_sym.name
             tmp_paths.append(tmp_sym)
+            os.fchmod(handle_sym.fileno(), 0o600)
             with open(output_sym, 'rb') as src_sym:
                 shutil.copyfileobj(src_sym, handle_sym)
         with tempfile.NamedTemporaryFile(
@@ -262,6 +298,7 @@ def _store_cached_output(cache_key, outputfile):
         ) as handle_meta:
             tmp_meta = handle_meta.name
             tmp_paths.append(tmp_meta)
+            os.fchmod(handle_meta.fileno(), 0o600)
             json.dump(
                 {
                     'cache_key': cache_key,
@@ -271,6 +308,15 @@ def _store_cached_output(cache_key, outputfile):
                 handle_meta,
                 sort_keys=True,
             )
+        for final_path in (
+            os.path.join(cache_dir, cache_key + '.o'),
+            os.path.join(cache_dir, cache_key + '.sym.o'),
+            os.path.join(cache_dir, cache_key + '.json'),
+        ):
+            if os.path.lexists(final_path):
+                st_dest = os.lstat(final_path)
+                if stat.S_ISLNK(st_dest.st_mode) or not stat.S_ISREG(st_dest.st_mode):
+                    raise OSError('non-regular destination in cache')
         os.replace(tmp_obj, os.path.join(cache_dir, cache_key + '.o'))
         os.replace(tmp_sym, os.path.join(cache_dir, cache_key + '.sym.o'))
         os.replace(tmp_meta, os.path.join(cache_dir, cache_key + '.json'))
@@ -287,7 +333,7 @@ def _store_cached_output(cache_key, outputfile):
                     os.unlink(stem + suffix)
                 except OSError:
                     pass
-    except OSError:
+    except (OSError, UnicodeError, ValueError, TypeError):
         for tmp in tmp_paths:
             try:
                 if os.path.exists(tmp):

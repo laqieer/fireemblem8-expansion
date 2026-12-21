@@ -156,12 +156,24 @@ class ArmCompressingLinkerCacheTests(unittest.TestCase):
                 self.assertIsNotNone(key_comp_a)
                 self.assertNotEqual(key_comp_a, key_comp_b)
 
-                # Pre-existing group/world-writable cache dir is tightened to 0o700,
-                # and pre-existing regular file at cache path fails closed to None.
+                # Group/world-writable cache dir is rejected fail-closed (never trusted),
+                # and pre-existing regular file at cache path also fails closed to None.
                 cache_dir.chmod(0o777)
-                restored_dir = banim_linker._ensure_private_temp_subdir("fe8-arm-linker-cache")
-                self.assertEqual(restored_dir, str(cache_dir))
-                self.assertEqual(cache_dir.stat().st_mode & 0o777, 0o700)
+                self.assertIsNone(
+                    banim_linker._ensure_private_temp_subdir(
+                        "fe8-arm-linker-cache", create=False
+                    )
+                )
+                self.assertIsNone(
+                    banim_linker._ensure_private_temp_subdir(
+                        "fe8-arm-linker-cache", create=True
+                    )
+                )
+                cache_dir.chmod(0o700)
+                self.assertEqual(
+                    banim_linker._ensure_private_temp_subdir("fe8-arm-linker-cache"),
+                    str(cache_dir),
+                )
 
                 uid = os.getuid() if hasattr(os, "getuid") else 0
                 blocked = fake_tmp / f"fe8-blocked-cache-{uid}"
@@ -345,9 +357,61 @@ class Step2AndAdmissionCacheTests(unittest.TestCase):
 
             # Tampering with stored report invalidates SHA-256 guard.
             shard_file = cache_dir / "admit-english" / key[:2] / f"{key}.json"
+            self.assertEqual(cache_dir.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((cache_dir / "admit-english").stat().st_mode & 0o777, 0o700)
+            self.assertEqual(shard_file.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(shard_file.stat().st_mode & 0o777, 0o600)
             doc = json.loads(shard_file.read_text(encoding="utf-8"))
             doc["report"]["target_count"] = 9999
             shard_file.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertIsNone(
+                catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
+            )
+
+            # Escaped lone surrogates in corrupted JSON are treated as cache misses
+            # rather than raising UnicodeEncodeError during canonical serialization.
+            shard_file.write_text(
+                '{"cache_key": "' + key + '", "report_sha256": "deadbeef", '
+                '"report": {"kind": "\\ud800"}}\n',
+                encoding="utf-8",
+            )
+            shard_file.chmod(0o600)
+            self.assertIsNone(
+                catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
+            )
+            step2_shard = cache_dir / key[:2]
+            step2_shard.mkdir(mode=0o700, exist_ok=True)
+            step2_file = step2_shard / f"{key}.json"
+            fake_step2_keys = {k: [] for k in compiled_inputs._STEP2_OBSERVATION_KEYS}
+            for fname, ftype in compiled_inputs._STEP2_OBSERVATION_KEY_TYPES.items():
+                fake_step2_keys[fname] = {} if ftype is dict else ([] if ftype is list else 0)
+            fake_step2_keys["direct_calls"] = [{"bad": "\\ud800"}]
+            raw_surrogate = (
+                '{"cache_key": "' + key + '", '
+                f'"schema_version": {compiled_inputs.OBSERVATION_SCHEMA_VERSION}, '
+                '"step2_sha256": "deadbeef", "step2": '
+                + json.dumps(fake_step2_keys).replace("\\\\ud800", "\\ud800")
+                + "}\n"
+            )
+            step2_file.write_text(raw_surrogate, encoding="utf-8")
+            step2_file.chmod(0o600)
+            self.assertIsNone(compiled_inputs._load_step2_cache(cache_dir, key))
+
+            # Symlinked cache entries and group/world-writable cache dirs fail closed.
+            catalog_build._store_admit_english_cache(cache_dir, key, report)
+            self.assertIsNotNone(
+                catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
+            )
+            cache_dir.chmod(0o777)
+            self.assertIsNone(
+                catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
+            )
+            cache_dir.chmod(0o700)
+            outside = Path(tmp) / "outside.json"
+            outside.write_bytes(shard_file.read_bytes())
+            outside.chmod(0o600)
+            shard_file.unlink()
+            shard_file.symlink_to(outside)
             self.assertIsNone(
                 catalog_build._load_admit_english_cache(cache_dir, key, font_metrics=r2_metrics)
             )
@@ -612,6 +676,26 @@ class ModernMakePerfWiringTests(unittest.TestCase):
                 "",
             )
             self.assertEqual(eval_launcher("MODERN_DRY_RUN=1"), "")
+
+            # Real compile recipe passes CCACHE_COMPILERCHECK=content when launcher is active.
+            real_recipe = subprocess.run(
+                [
+                    "make",
+                    "--no-print-directory",
+                    "-n",
+                    f"MODERN_BUILD_ROOT={build_root}",
+                    "NODEP=1",
+                    "MODERN_CC_LAUNCHER=/usr/bin/ccache",
+                    "MODERN_DRY_RUN=",
+                    f"{build_root}/debug/aapcs/src/main.o",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            )
+            self.assertIn("CCACHE_COMPILERCHECK=content", real_recipe.stdout)
 
     def test_release_linker_check_omits_debug_only_phase_control_profile_rom(self):
         debug_db = self._make_db("MODERN_CONFIG=debug", "MODERN_ABI=aapcs")

@@ -8084,9 +8084,9 @@ manual criterion applies.
   `scripts/texttools/multilang_codec/codec.py` produce bit-for-bit identical
   catalogs and decode results as the reference decoder across both shallow and
   deep (`> 8`-bit) Huffman trees.
-- `modern.mk` enables `CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1` only for real
-  default-driver compilations (suppressing `MODERN_CC_LAUNCHER` under
-  `MODERN_DRY_RUN=1` and custom `MODERN_CC` wrappers), schedules
+- `modern.mk` enables `CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 CCACHE_COMPILERCHECK=content`
+  only for real default-driver compilations (suppressing `MODERN_CC_LAUNCHER`
+  under `MODERN_DRY_RUN=1` and custom `MODERN_CC` wrappers), schedules
   `expansion-modern-debugtools-phase-control-profile-rom` only for
   `MODERN_CONFIG=debug`, and `.github/workflows/build.yml` runs
   `make expansion-modern-map-menu-presentation-check -j4` in lockstep with
