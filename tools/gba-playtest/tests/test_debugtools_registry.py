@@ -38,6 +38,7 @@ GAMECONTROL_SRC = REPO_ROOT / "src" / "gamecontrol.c"
 HEADER = REPO_ROOT / "include" / "expansion_debugtools.h"
 TITLESCREEN_SRC = REPO_ROOT / "src" / "titlescreen.c"
 PLAYERPHASE_SRC = REPO_ROOT / "src" / "playerphase.c"
+PREP_MENUPROC_SRC = REPO_ROOT / "src" / "prep_menuproc.c"
 PREP_SALLYCURSOR_SRC = REPO_ROOT / "src" / "prep_sallycursor.c"
 UIMENU_SRC = REPO_ROOT / "src" / "uimenu.c"
 LOCALE_REGISTRY = REPO_ROOT / "texts" / "expansion" / "registry.json"
@@ -788,6 +789,9 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
                 "DebugTools_ReturnToHubAfterMenuEnd",
                 "DebugTools_EndSessionAfterMenuEnd",
                 "DebugTools_IsMenuTransitionScheduled",
+                "DebugTools_MarkPrepMenuRedrawPending",
+                "DebugTools_ConsumePrepMenuRedrawPending",
+                "DebugTools_ClearPrepMenuRedrawPending",
             }
             leaked = forbidden & defined
             self.assertFalse(
@@ -1008,12 +1012,6 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
     def test_legitimate_custom_mask_compiles(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            # A_BUTTON | SELECT_BUTTON: distinct from the default map mask
-            # (SELECT_BUTTON | L_BUTTON, issue #11 slice 2) and the default
-            # prep mask (SELECT_BUTTON | B_BUTTON) that the header now also
-            # cross-checks the title mask against -- L_BUTTON | SELECT_BUTTON
-            # would collide with the map default and is deliberately not
-            # used here.
             rc, out = self._compile_snippet(
                 tmp,
                 "#define FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK (A_BUTTON | SELECT_BUTTON)\n"
@@ -2135,13 +2133,11 @@ class DebugToolsChapter2LaunchLifecycleHostTests(unittest.TestCase):
 
 class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
     """Compiles small snippets against the real include/expansion_debugtools.h
-    to prove the issue #11 slice 2 map-phase and prep-screen hotkey masks'
-    compile-time #error guards fire for the same class of hazards as the
-    title mask (zero, both soft-reset combos), for a collision against
-    each phase's own bare R/L/START vanilla control, for a collision
-    against the title mask, and (prep only) for a collision against the
-    map mask -- and that a legitimate override of either still compiles
-    cleanly. The untouched default title/map/prep compile is covered once by
+    to prove the map-phase and prep-screen hotkey masks' compile-time #error
+    guards fire for zero, both soft-reset combos, and each phase's bare
+    R/L/START vanilla controls, while unified masks across Title, Map, and
+    Prep (issue #583) and custom overrides compile cleanly. The untouched
+    default title/map/prep compile is covered once by
     DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles."""
 
     @classmethod
@@ -2251,30 +2247,30 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
                 "collides with bare START at the prep screen",
             )
 
-    def test_map_mask_collides_with_title_mask_rejected(self):
+    def test_map_mask_matching_title_mask_compiles(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            # The default title mask is SELECT_BUTTON | R_BUTTON.
-            self._assert_rejected(
-                tmp, "#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)",
-                "collides with the title-screen hub mask",
+            # Issue #583: unified SELECT+R across Title and Map is valid.
+            self._assert_compiles(
+                tmp, "#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)"
             )
 
-    def test_prep_mask_collides_with_title_mask_rejected(self):
+    def test_prep_mask_matching_title_mask_compiles(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            self._assert_rejected(
-                tmp, "#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)",
-                "collides with the title-screen hub mask",
+            # Issue #583: unified SELECT+R across Title and Prep is valid.
+            self._assert_compiles(
+                tmp, "#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)"
             )
 
-    def test_prep_mask_collides_with_map_mask_rejected(self):
+    def test_prep_mask_matching_custom_map_mask_compiles(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            # The default map mask is SELECT_BUTTON | L_BUTTON.
-            self._assert_rejected(
-                tmp, "#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | L_BUTTON)",
-                "collides with the map-phase hub mask",
+            # Issue #583: unified custom overrides across Map and Prep are valid.
+            self._assert_compiles(
+                tmp,
+                "#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | L_BUTTON)\n"
+                "#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | L_BUTTON)",
             )
 
     def test_legitimate_custom_map_mask_compiles(self):
@@ -2286,6 +2282,128 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             self._assert_compiles(tmp, "#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | A_BUTTON)")
+
+
+class DebugToolsUnifiedHotkeyHostTests(unittest.TestCase):
+    """Issue #583 behavioral host proof: compiles and executes the real
+    src/debugtools_registry.c and src/prep_menuproc.c against
+    debugtools_unified_hotkey_driver.c across both enabled (debug) and
+    disabled (release) builds. Proves unified SELECT+R opens the hub on
+    Title, Map, and main Prep menu (PrepMenu_CtrlLoop) while consuming
+    newKeys ahead of bare R/B, redraws AtMenu/PrepMapMenu cleanly on close,
+    rejects legacy SELECT+L/SELECT+B and modal/Link-Arena contexts, and
+    remains inert/omitted in release."""
+
+    @classmethod
+    def setUpClass(cls):
+        _skip_if_no_host_compiler()
+
+    def _compile_sectioned(self, work: Path, src: Path, obj_name: str, defines):
+        return _compile(
+            work,
+            src,
+            obj_name,
+            defines=defines,
+            extra_flags=("-std=gnu89", "-ffunction-sections", "-fdata-sections"),
+        )
+
+    def _compile_prep_menuproc_for_host_link(self, work: Path, obj_name: str, defines):
+        wrapper = work / f"{obj_name}.c"
+        wrapper.write_text(
+            '#include "global.h"\n'
+            "#undef CONST_DATA\n"
+            "#define CONST_DATA\n"
+            f'#include "{PREP_MENUPROC_SRC.as_posix()}"\n',
+            encoding="utf-8",
+        )
+        return self._compile_sectioned(work, wrapper, obj_name, defines)
+
+    def test_unified_hotkey_and_main_prep_menu_host_executed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defines = ("FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",)
+            rc, out, registry_obj = self._compile_sectioned(
+                work, REGISTRY_SRC, "registry_unified.o", defines
+            )
+            self.assertEqual(rc, 0, f"compiling registry failed:\n{out}")
+
+            rc, out, prep_obj = self._compile_prep_menuproc_for_host_link(
+                work, "prep_menuproc_unified.o", defines
+            )
+            self.assertEqual(rc, 0, f"compiling prep_menuproc failed:\n{out}")
+
+            rc, out, driver_obj = self._compile_sectioned(
+                work,
+                C_FIXTURES_DIR / "debugtools_unified_hotkey_driver.c",
+                "unified_hotkey_driver.o",
+                defines,
+            )
+            self.assertEqual(rc, 0, f"compiling unified hotkey driver failed:\n{out}")
+
+            rc, out, exe = _link(
+                work,
+                (registry_obj, prep_obj, driver_obj),
+                "unified_hotkey_test",
+                extra_flags=("-Wl,--gc-sections",),
+            )
+            self.assertEqual(rc, 0, f"linking unified hotkey test failed:\n{out}")
+
+            rc, out = _run(exe)
+            self.assertEqual(rc, 0, f"unified hotkey host test failed:\n{out}")
+            self.assertIn("DEBUGTOOLS_UNIFIED_HOTKEY_HOST_TEST: PASS", out)
+
+    def test_main_prep_menu_hotkey_disabled_is_inert_and_omits_redraw(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defines = ("FE8_EXPANSION_DEBUGTOOLS_ENABLED=0",)
+            rc, out, registry_obj = self._compile_sectioned(
+                work, REGISTRY_SRC, "registry_unified_disabled.o", defines
+            )
+            self.assertEqual(rc, 0, f"compiling disabled registry failed:\n{out}")
+
+            rc, out, raw_prep_obj = self._compile_sectioned(
+                work,
+                PREP_MENUPROC_SRC,
+                "prep_menuproc_raw_disabled.o",
+                defines,
+            )
+            self.assertEqual(rc, 0, f"compiling disabled prep_menuproc failed:\n{out}")
+
+            prep_defined = _defined_symbol_names(raw_prep_obj)
+            self.assertNotIn(
+                "PrepMenu_RedrawAfterDebugTools",
+                prep_defined,
+                "release build must physically omit PrepMenu_RedrawAfterDebugTools",
+            )
+
+            rc, out, prep_obj = self._compile_prep_menuproc_for_host_link(
+                work, "prep_menuproc_unified_disabled.o", defines
+            )
+            self.assertEqual(rc, 0, f"compiling wrapped disabled prep_menuproc failed:\n{out}")
+
+            rc, out, driver_obj = self._compile_sectioned(
+                work,
+                C_FIXTURES_DIR / "debugtools_unified_hotkey_driver.c",
+                "unified_hotkey_disabled_driver.o",
+                defines,
+            )
+            self.assertEqual(rc, 0, f"compiling disabled unified hotkey driver failed:\n{out}")
+
+            rc, out, exe = _link(
+                work,
+                (registry_obj, prep_obj, driver_obj),
+                "unified_hotkey_disabled_test",
+                extra_flags=("-Wl,--gc-sections",),
+            )
+            self.assertEqual(rc, 0, f"linking disabled unified hotkey test failed:\n{out}")
+
+            rc, out = _run(exe)
+            self.assertEqual(rc, 0, f"disabled unified hotkey host test failed:\n{out}")
+            self.assertIn("DEBUGTOOLS_UNIFIED_HOTKEY_DISABLED_HOST_TEST: PASS", out)
 
 
 class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
@@ -2315,10 +2433,14 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
         self.assertEqual(len(call_sites), 1, f"expected exactly one call site, found: {call_sites}")
         self.assertTrue(call_sites[0].startswith("playerphase.c:"), call_sites)
 
-    def test_prep_hotkey_check_has_exactly_one_call_site(self):
+    def test_prep_hotkey_check_has_main_menu_and_view_map_call_sites(self):
         call_sites = self._call_sites("DebugTools_PrepHotkeyCheck")
-        self.assertEqual(len(call_sites), 1, f"expected exactly one call site, found: {call_sites}")
-        self.assertTrue(call_sites[0].startswith("prep_sallycursor.c:"), call_sites)
+        files = sorted(site.split(":")[0] for site in call_sites)
+        self.assertEqual(
+            files,
+            ["prep_menuproc.c", "prep_sallycursor.c"],
+            f"expected exactly main Prep menu and Prep View-Map call sites, found: {call_sites}",
+        )
 
     def test_map_hotkey_check_defined_exactly_once_per_config(self):
         text = REGISTRY_SRC.read_text(encoding="utf-8", errors="replace")
@@ -3083,7 +3205,7 @@ class DebugToolsMapPrepScenarioSchemaTests(unittest.TestCase):
         # The prep mirror additionally proves the prep-specific launcher
         # fields (pendingCh4PrepLaunchRequest / ch4PrepLauncherArmed /
         # ch4PrepLaunchRequestConsumedCount / prepScreenObservedCount) are
-        # all-zero: the SELECT+B hotkey and its Ch4-Prep launcher are
+        # all-zero: the SELECT+R hotkey and its Ch4-Prep launcher are
         # compiled out. This release input never reaches a real prep screen
         # (documented honest scope), only the live opening world map.
         self._assert_release_worldmap_negative(
@@ -3116,21 +3238,20 @@ class DebugToolsMapPrepScenarioSchemaTests(unittest.TestCase):
                 f"{name} must append its own hotkey tail after the shared prefix",
             )
 
-    def test_map_and_prep_release_scenarios_use_distinct_hotkey_masks(self):
-        """The map release mirror must exercise SELECT+L and the prep
-        release mirror must exercise SELECT+B -- the two configured,
-        mutually distinct masks -- not the same key combination."""
+    def test_map_and_prep_release_scenarios_use_unified_hotkey_mask(self):
+        """Both map and prep release mirrors must exercise the unified
+        SELECT+R hotkey mask configured across Title, Map, and Prep."""
         _, hub_release_data = self._load("debugtools-hub-modern-release.json")
         prefix_len = len(hub_release_data["frames"])
 
         _, map_data = self._load("debugtools-map-hub-modern-release.json")
         map_tail = map_data["frames"][prefix_len:]
-        map_hotkey_frames = [f for f in map_tail if set(f["keys"]) == {"SELECT", "L"}]
+        map_hotkey_frames = [f for f in map_tail if set(f["keys"]) == {"SELECT", "R"}]
         self.assertEqual(len(map_hotkey_frames), 2)
 
         _, prep_data = self._load("debugtools-prep-hub-modern-release.json")
         prep_tail = prep_data["frames"][prefix_len:]
-        prep_hotkey_frames = [f for f in prep_tail if set(f["keys"]) == {"SELECT", "B"}]
+        prep_hotkey_frames = [f for f in prep_tail if set(f["keys"]) == {"SELECT", "R"}]
         self.assertEqual(len(prep_hotkey_frames), 2)
 
     def test_release_negatives_forbid_any_framebuffer_and_require_semantic_probes(self):

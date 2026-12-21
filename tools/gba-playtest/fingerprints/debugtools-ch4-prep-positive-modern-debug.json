@@ -1,8 +1,8 @@
 {
   "checkpoints": [
     {
-      "frame": 4550,
-      "name": "prep-mapidle-live-before-hotkey",
+      "frame": 3520,
+      "name": "prep-atmenu-live-before-hotkey",
       "probes": [
         {
           "address": "0x020210b2",
@@ -13,6 +13,11 @@
           "address": "0x020210b8",
           "size": 1,
           "value": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "value": "0x02"
         },
         {
           "address": "0x02031614",
@@ -32,13 +37,18 @@
       ]
     },
     {
-      "frame": 4700,
-      "name": "select-b-opens-hub-in-live-prep",
+      "frame": 3620,
+      "name": "select-r-opens-hub-in-main-prep-menu",
       "probes": [
         {
           "address": "0x020210b8",
           "size": 1,
           "value": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "value": "0x03"
         },
         {
           "address": "0x02031614",
@@ -58,13 +68,18 @@
       ]
     },
     {
-      "frame": 4980,
-      "name": "second-select-b-idempotent-and-return-to-prep",
+      "frame": 3800,
+      "name": "main-prep-menu-hub-closed-still-live",
       "probes": [
         {
           "address": "0x020210b8",
           "size": 1,
           "value": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "value": "0x02"
         },
         {
           "address": "0x02031614",
@@ -84,6 +99,94 @@
       ]
     },
     {
+      "frame": 4850,
+      "name": "prep-mapidle-live-before-hotkey",
+      "probes": [
+        {
+          "address": "0x020210b2",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "value": "0x00000002"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "value": "0x00000002"
+        }
+      ]
+    },
+    {
+      "frame": 5000,
+      "name": "select-r-opens-hub-in-live-prep",
+      "probes": [
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "value": "0x00000003"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "value": "0x00000003"
+        }
+      ]
+    },
+    {
+      "frame": 5280,
+      "name": "second-select-r-idempotent-and-return-to-prep",
+      "probes": [
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "value": "0x00"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "value": "0x00000003"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "value": "0x00000004"
+        }
+      ]
+    },
+    {
       "frame": 6000,
       "name": "prep-still-live-and-stable-longrun",
       "probes": [
@@ -98,6 +201,11 @@
           "value": "0x10"
         },
         {
+          "address": "0x020210f1",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
           "address": "0x02031614",
           "size": 1,
           "value": "0x00"
@@ -105,7 +213,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "value": "0x00000002"
+          "value": "0x00000003"
         }
       ]
     }

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "debugtools-map-hub-modern-release",
-  "description": "Release compiled-out mirror for the map-phase SELECT+L hotkey: replays debugtools-hub-modern-release.json's own frame script verbatim, then appends two separated SELECT+L pulses plus a trailing input tail. In a release build the map hotkey is compiled out just like the title hotkey, so gDebugToolsProbe stays all-zero across the pulses (no hub opens on the map). The shared prefix has already driven the vanilla path into the live opening world-map sequence (gPlaySt.chapterIndex==0x10, faction==0x40 (NPC), map cursor==0x0e), and the appended SELECT+L tail leaves every one of those semantic progress scalars unchanged across all four checkpoints -- the concrete evidence that the map hotkey tail is inert on top of a genuinely running, unfrozen world map (the pre-fix -O2 build locked here with chapterIndex stuck at 0x00). The former frozen-framebuffer-hash oracle (d11078d0, vacuously satisfied by the frozen screen) is deleted in favour of these semantic scalars plus the all-zero gDebugToolsProbe. This scenario reaches the opening world-map cinematic, never a debug hub. See docs/debugtools.md.",
+  "description": "Release compiled-out mirror for the map-phase SELECT+R hotkey: replays debugtools-hub-modern-release.json's own frame script verbatim, then appends two separated SELECT+R pulses plus a trailing input tail. In a release build the map hotkey is compiled out just like the title hotkey, so gDebugToolsProbe stays all-zero across the pulses (no hub opens on the map). The shared prefix has already driven the vanilla path into the live opening world-map sequence (gPlaySt.chapterIndex==0x10, faction==0x40 (NPC), map cursor==0x0e), and the appended SELECT+R tail leaves every one of those semantic progress scalars unchanged across all four checkpoints -- the concrete evidence that the map hotkey tail is inert on top of a genuinely running, unfrozen world map (the pre-fix -O2 build locked here with chapterIndex stuck at 0x00). The former frozen-framebuffer-hash oracle (d11078d0, vacuously satisfied by the frozen screen) is deleted in favour of these semantic scalars plus the all-zero gDebugToolsProbe. This scenario reaches the opening world-map cinematic, never a debug hub. See docs/debugtools.md.",
   "frames": [
     {
       "start": 90,
@@ -1816,7 +1816,7 @@
       "end": 14806,
       "keys": [
         "SELECT",
-        "L"
+        "R"
       ]
     },
     {
@@ -1824,7 +1824,7 @@
       "end": 14866,
       "keys": [
         "SELECT",
-        "L"
+        "R"
       ]
     },
     {

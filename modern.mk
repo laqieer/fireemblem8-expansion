@@ -3264,9 +3264,9 @@ expansion-modern-debugtools-check: expansion-modern-boot-preflight expansion-mod
 	@printf 'Modern ROM debugtools-check passed: %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
 
-# Issue #11 slice 2: proves the map-phase SELECT+L hotkey opens the same hub
-# from PlayerPhase_MainIdle on the real, interactive Chapter 2 map (debug
-# build), lets Weather and Fog each be cycled through their bounded
+# Issue #11 slice 2 / issue #583: proves the map-phase SELECT+R hotkey opens
+# the same hub from PlayerPhase_MainIdle on the real, interactive Chapter 2
+# map (debug build), lets Weather and Fog each be cycled through their bounded
 # one-item submenus and returned from, and leaves the map interactive after
 # the hub closes; and that the identical hotkey tail has zero effect on top
 # of debugtools-hub-modern-release.json's own frame script in a release
@@ -3482,10 +3482,11 @@ endif
 # Issue #11 prep-hotkey release negative.
 MODERN_DEBUGTOOLS_PREP_RELEASE_SCENARIO := tools/gba-playtest/scenarios/debugtools-prep-hub-modern-release.json
 MODERN_DEBUGTOOLS_PREP_RELEASE_FINGERPRINT := tools/gba-playtest/fingerprints/debugtools-prep-hub-modern-release.json
-# The debug positive now reaches Chapter 4 through issue #123's ID-4 selector,
-# rests gProcScr_SALLYCURSOR in PrepScreenProc_MapIdle, and fires SELECT+B.
-# It proves prepScreenObservedCount 0->1, idempotent hub reentrancy, and safe
-# return to prep. It boots from blank SRAM and therefore needs no fixture.
+# The debug positive reaches Chapter 4 through issue #123's ID-4 selector,
+# tests unified SELECT+R directly from the main Prep menu (PrepMenu_CtrlLoop)
+# and then from Prep View-Map (PrepScreenProc_MapIdle).
+# It proves prepScreenObservedCount increments, idempotent hub reentrancy, and
+# safe return to prep. It boots from blank SRAM and therefore needs no fixture.
 MODERN_DEBUGTOOLS_PREP_POSITIVE_SCENARIO := tools/gba-playtest/scenarios/debugtools-ch4-prep-positive-modern-debug.json
 MODERN_DEBUGTOOLS_PREP_POSITIVE_FINGERPRINT := tools/gba-playtest/fingerprints/debugtools-ch4-prep-positive-modern-debug.json
 
@@ -3521,7 +3522,7 @@ expansion-modern-debugtools-prep-check: expansion-modern-boot-preflight expansio
 		--scenario "$(MODERN_DEBUGTOOLS_PREP_POSITIVE_SCENARIO)" \
 		--expected "$(MODERN_DEBUGTOOLS_PREP_POSITIVE_FINGERPRINT)" \
 		--policy behavior
-	@printf 'Modern ROM debugtools-prep-check passed (live prep MapIdle SELECT+B hotkey): %s (config=%s abi=%s)\n' \
+	@printf 'Modern ROM debugtools-prep-check passed (live prep main-menu + MapIdle SELECT+R hotkey): %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
 endif
 

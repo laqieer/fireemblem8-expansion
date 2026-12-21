@@ -250,8 +250,8 @@
     {"start":13990,"end":13994,"keys":["A"]},
     {"start":14050,"end":14054,"keys":["A"]},
     {"start":14110,"end":14114,"keys":["A"]},
-    {"start":14200,"end":14206,"keys":["SELECT","L"]},
-    {"start":14260,"end":14266,"keys":["SELECT","L"]},
+    {"start":14200,"end":14206,"keys":["SELECT","R"]},
+    {"start":14260,"end":14266,"keys":["SELECT","R"]},
     {"start":14320,"end":14326,"keys":["DOWN"]},
     {"start":14380,"end":14386,"keys":["DOWN"]},
     {"start":14440,"end":14446,"keys":["DOWN"]},
@@ -259,7 +259,7 @@
     {"start":14560,"end":14566,"keys":["RIGHT"]},
     {"start":14620,"end":14626,"keys":["A"]},
     {"start":16000,"end":16005,"keys":["START"]},
-    {"start":17000,"end":17006,"keys":["SELECT","L"]},
+    {"start":17000,"end":17006,"keys":["SELECT","R"]},
     {"start":17100,"end":17106,"keys":["B"]}
   ],
   "checkpoints": [

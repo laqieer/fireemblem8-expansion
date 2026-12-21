@@ -68,29 +68,28 @@
 #endif
 
 /* --- Map-phase and prep-screen hub hotkeys --------------------------------
- * Issue #11 slice 2. Separate, independently overridable masks -- one
- * per entry point -- called from the single supported map-phase call
- * site (PlayerPhase_MainIdle, src/playerphase.c) and the single
- * supported prep-screen call site (PrepScreenProc_MapIdle,
- * src/prep_sallycursor.c). Both phases already read bare L_BUTTON,
- * R_BUTTON, and (ungated at the prep screen) START_BUTTON for their own
- * vanilla controls (view-unit swap, stat screen, minimap), so each
- * default below is a SELECT-qualified two-button combo distinct from
- * every one of those bare single-button reads, from the title-screen
- * mask above, and from each other. */
+ * Issue #11 slice 2, unified by issue #583. Independently overridable
+ * masks -- one per entry context -- called from the map-phase call site
+ * (PlayerPhase_MainIdle, src/playerphase.c) and the two prep-screen call
+ * sites (PrepMenu_CtrlLoop, src/prep_menuproc.c, for the main Prep menu
+ * and Prep map menu; and PrepScreenProc_MapIdle, src/prep_sallycursor.c,
+ * for Prep View-Map). All three contexts default to the same unified
+ * SELECT+R combo (distinct from every bare single-button R/L/START read
+ * and soft-reset combo; map entry yields to Autoplay's SELECT+START+R),
+ * keeping all three macro names source-compatible for overrides. */
 #ifndef FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK
-#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | L_BUTTON)
+#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)
 #endif
 
 #ifndef FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK
-#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | B_BUTTON)
+#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)
 #endif
 
-/* Same unconditional compile-time guardrails as the title mask above,
- * plus mutual-distinctness checks: no two of the three masks may be
- * equal (a shared combo would make two different debug-hub entry points
- * indistinguishable), and neither new mask may equal a single bare
- * R/L/START read already live in the phase it gates. */
+/* Same unconditional compile-time guardrails as the title mask above:
+ * no mask may be zero or collide with either console soft-reset combo,
+ * and neither the map nor prep mask may equal a single bare R/L/START
+ * read already live in the phase it gates. Unified masks across Title,
+ * Map, and Prep are intentionally permitted. */
 #if (FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK) == 0
 #error "FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK must not be 0 (see docs/debugtools.md)"
 #endif
@@ -108,9 +107,6 @@
 #endif
 #if (FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK) == (START_BUTTON)
 #error "FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK collides with bare START at the map phase (minimap)"
-#endif
-#if (FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK) == (FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK)
-#error "FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK collides with the title-screen hub mask"
 #endif
 
 #if (FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK) == 0
@@ -130,12 +126,6 @@
 #endif
 #if (FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK) == (START_BUTTON)
 #error "FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK collides with bare START at the prep screen (minimap)"
-#endif
-#if (FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK) == (FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK)
-#error "FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK collides with the title-screen hub mask"
-#endif
-#if (FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK) == (FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK)
-#error "FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK collides with the map-phase hub mask"
 #endif
 
 /* --- Registration capacity -------------------------------------------------

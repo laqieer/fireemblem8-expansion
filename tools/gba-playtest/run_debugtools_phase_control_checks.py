@@ -107,7 +107,7 @@ def _release_probes():
 def _positive_frames():
     return [
         *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "L"]},
+        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
             for frame in range(17250, 17610, 60)
@@ -149,7 +149,7 @@ def _phase_selection_frames(down_count):
 
     return [
         *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "L"]},
+        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
             for frame in range(17250, 17610, 60)
@@ -298,7 +298,7 @@ def _release_frames():
             {
                 "start": base_frame + 80,
                 "end": base_frame + 86,
-                "keys": ["SELECT", "L"],
+                "keys": ["SELECT", "R"],
             },
             {
                 "start": base_frame + 180,
@@ -316,7 +316,7 @@ def _positive_data():
         "name": "debugtools-phase-control-modern-debug",
         "description": (
             "TC-DEBUGTOOLS-PROTOTYPE-002 positive: a clean Chapter 2 PLAYER "
-            "map opens the real SELECT+L debug hub, moves to Flag/Chapter, "
+            "map opens the real SELECT+R debug hub, moves to Flag/Chapter, "
             "selects Apply Turn +1, closes the hub, invokes #87's native "
             "one-phase Charge command, then observes the real red boundary "
             "and restored interactive blue map."
@@ -360,7 +360,7 @@ def _positive_data():
 def _blocked_frames():
     return [
         *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "L"]},
+        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
             for frame in range(17250, 17610, 60)

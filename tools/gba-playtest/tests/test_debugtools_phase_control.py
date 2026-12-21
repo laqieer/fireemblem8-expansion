@@ -819,7 +819,7 @@ class DebugToolsPhaseControlRuntimeContractTests(unittest.TestCase):
         )
         frames = module["_positive_frames"]()
         key_sets = [tuple(frame["keys"]) for frame in frames]
-        self.assertIn(("SELECT", "L"), key_sets)
+        self.assertIn(("SELECT", "R"), key_sets)
         self.assertIn(("DOWN",), key_sets)
         self.assertIn(("R",), key_sets)
         self.assertIn(("B",), key_sets)

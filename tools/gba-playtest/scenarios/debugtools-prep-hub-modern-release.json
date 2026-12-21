@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "debugtools-prep-hub-modern-release",
-  "description": "Release compiled-out mirror for the prep-phase SELECT+B hotkey: replays debugtools-hub-modern-release.json's own frame script verbatim, then appends two separated SELECT+B pulses plus a trailing input tail. In a release build the prep hotkey and its 'Fast Boot: Ch4 Prep' launcher are compiled out, so gDebugToolsProbe -- including the prep-specific pendingCh4PrepLaunchRequest / ch4PrepLauncherArmed / ch4PrepLaunchRequestConsumedCount / prepScreenObservedCount fields -- stays all-zero across the pulses. IMPORTANT/HONEST SCOPE: this release input does NOT reach a real prep screen (gPlaySt.chapterStateBits never sets PLAY_FLAG_PREPSCREEN). The shared prefix drives the vanilla path into the live opening world-map sequence (chapterIndex==0x10, faction==0x40 (NPC), map cursor==0x0e); the appended SELECT+B tail leaves those semantic progress scalars unchanged across all four checkpoints -- proving the prep hotkey tail is inert on top of a genuinely running, unfrozen world map, NOT that a prep screen was entered. The former frozen-framebuffer-hash oracle (d11078d0) is deleted in favour of these semantic scalars plus the all-zero gDebugToolsProbe. See docs/debugtools.md 'Remaining #11 scope'.",
+  "description": "Release compiled-out mirror for the prep-phase SELECT+R hotkey: replays debugtools-hub-modern-release.json's own frame script verbatim, then appends two separated SELECT+R pulses plus a trailing input tail. In a release build the prep hotkey and its 'Fast Boot: Ch4 Prep' launcher are compiled out, so gDebugToolsProbe -- including the prep-specific pendingCh4PrepLaunchRequest / ch4PrepLauncherArmed / ch4PrepLaunchRequestConsumedCount / prepScreenObservedCount fields -- stays all-zero across the pulses. IMPORTANT/HONEST SCOPE: this release input does NOT reach a real prep screen (gPlaySt.chapterStateBits never sets PLAY_FLAG_PREPSCREEN). The shared prefix drives the vanilla path into the live opening world-map sequence (chapterIndex==0x10, faction==0x40 (NPC), map cursor==0x0e); the appended SELECT+R tail leaves those semantic progress scalars unchanged across all four checkpoints -- proving the prep hotkey tail is inert on top of a genuinely running, unfrozen world map, NOT that a prep screen was entered. The former frozen-framebuffer-hash oracle (d11078d0) is deleted in favour of these semantic scalars plus the all-zero gDebugToolsProbe. See docs/debugtools.md 'Remaining #11 scope'.",
   "frames": [
     {
       "start": 90,
@@ -1816,7 +1816,7 @@
       "end": 14806,
       "keys": [
         "SELECT",
-        "B"
+        "R"
       ]
     },
     {
@@ -1824,7 +1824,7 @@
       "end": 14866,
       "keys": [
         "SELECT",
-        "B"
+        "R"
       ]
     },
     {
