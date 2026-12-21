@@ -2387,8 +2387,9 @@ are completely unchanged.
 
 ### Automation
 
-- `python3 -m unittest tests.workflows.test_run_parallel_unittest -v`
-  — `tests/workflows/test_run_parallel_unittest.py`.
+- `python3 -m unittest tests.workflows.test_run_parallel_unittest tests.workflows.test_cached_cc -v`
+  — `tests/workflows/test_run_parallel_unittest.py` and
+  `tests/workflows/test_cached_cc.py`.
 - `python3 -m unittest scripts.workflow_pilot.tests.test_review_subjects.GradoNativeDiscoveryTests tests.workflows.test_build_ci_topology -v`
   — `scripts/workflow_pilot/tests/test_review_subjects.py` and
   `tests/workflows/test_build_ci_topology.py`.

@@ -7338,7 +7338,7 @@
       "limitations": "Observed CI wall-clock speedup depends on runner CPU count and load; does not alter workflow job topology.",
       "automation": [
         {
-          "command": "python3 -m unittest tests.workflows.test_run_parallel_unittest -v",
+          "command": "python3 -m unittest tests.workflows.test_run_parallel_unittest tests.workflows.test_cached_cc -v",
           "evidence": "tests/workflows/test_run_parallel_unittest.py"
         },
         {
