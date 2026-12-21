@@ -628,6 +628,7 @@ FE8_CFG_PSEUDO_LOCALE
 FE8_CFG_BGM_CONTINUATION_POLICY
 FE8_AUTOTOOLS_DEFAULT_GOAL
 FE8_CFG_MODERN_CONFIG
+FE8_CFG_UNIT_STAT_DEBUG_MENU
 FE8_CFG_EZFLASH_OMEGA
 FE8_CFG_FLASHCART_SAFE_HEADER
 FE8_CFG_DISABLE_AUTOSAVE
@@ -707,6 +708,7 @@ enable_autoplay_planner
 enable_disable_autosave
 enable_flashcart_safe_header
 enable_ezflash_omega
+enable_unit_stat_debug_menu
 with_bgm_continuation_policy
 enable_pseudo_locale
 with_enabled_locales
@@ -1373,6 +1375,9 @@ Optional Features:
                           flashcart kernel patching
   --enable-ezflash-omega  enable flashcart-safe header and disabled autosave
                           for EZ-FLASH OMEGA
+  --enable-unit-stat-debug-menu
+                          enable map-phase in-RAM unit stat balance debug menu
+                          for Blue/Red/Green/4P units
   --enable-pseudo-locale  enable qps-ploc (also include it in
                           --with-enabled-locales)
 
@@ -2192,6 +2197,22 @@ else $as_nop
 fi
 
 
+# Check whether --enable-unit-stat-debug-menu was given.
+if test ${enable_unit_stat_debug_menu+y}
+then :
+  enableval=$enable_unit_stat_debug_menu; case $enableval in #(
+  yes) :
+    fe8_unit_stat_debug_menu=1 ;; #(
+  no) :
+    fe8_unit_stat_debug_menu=0 ;; #(
+  *) :
+    as_fn_error $? "--enable-unit-stat-debug-menu accepts only yes or no" "$LINENO" 5 ;;
+esac
+else $as_nop
+  fe8_unit_stat_debug_menu=
+fi
+
+
 
 # Check whether --with-bgm-continuation-policy was given.
 if test ${with_bgm_continuation_policy+y}
@@ -2414,6 +2435,12 @@ then :
 else $as_nop
   FE8_CFG_EZFLASH_OMEGA=
 fi
+if test -n "$fe8_unit_stat_debug_menu"
+then :
+  FE8_CFG_UNIT_STAT_DEBUG_MENU="EXPANSION_UNIT_STAT_DEBUG_MENU := $fe8_unit_stat_debug_menu"
+else $as_nop
+  FE8_CFG_UNIT_STAT_DEBUG_MENU=
+fi
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 if test -n "$fe8_bgm_continuation_policy"
@@ -2553,6 +2580,7 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --disable-autosave "$fe8_disable_autosave" \
     --flashcart-safe-header "$fe8_flashcart_safe_header" \
     --ezflash-omega "$fe8_ezflash_omega" \
+    --unit-stat-debug-menu "$fe8_unit_stat_debug_menu" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

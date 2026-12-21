@@ -153,6 +153,7 @@ CONFIG_MK_FEATURE_KEYS = (
     "EXPANSION_DISABLE_AUTOSAVE",
     "EXPANSION_FLASHCART_SAFE_HEADER",
     "EXPANSION_EZFLASH_OMEGA",
+    "EXPANSION_UNIT_STAT_DEBUG_MENU",
     "EXPANSION_BGM_CONTINUATION_POLICY",
 )
 
@@ -839,6 +840,7 @@ class ExpansionIdentity:
         self.disable_autosave: int = 0
         self.flashcart_safe_header: int = 0
         self.ezflash_omega: int = 0
+        self.unit_stat_debug_menu: int = 0
 
     @property
     def version_string(self) -> str:
@@ -887,6 +889,8 @@ class ExpansionIdentity:
             features["flashcart_safe_header"] = self.flashcart_safe_header
         if self.ezflash_omega:
             features["ezflash_omega"] = self.ezflash_omega
+        if self.unit_stat_debug_menu:
+            features["unit_stat_debug_menu"] = self.unit_stat_debug_menu
         fields = {
             "version": [self.version_major, self.version_minor, self.version_patch],
             "abi": self.abi,
@@ -924,6 +928,7 @@ class ExpansionIdentity:
         data["disable_autosave"] = self.disable_autosave
         data["flashcart_safe_header"] = self.flashcart_safe_header
         data["ezflash_omega"] = self.ezflash_omega
+        data["unit_stat_debug_menu"] = self.unit_stat_debug_menu
         data["enabled_locales"] = list(self.enabled_locales)
         data["version_string"] = self.version_string
         data["version_packed"] = self.version_packed
@@ -997,6 +1002,7 @@ def load_identity(
     disable_autosave=None,
     flashcart_safe_header=None,
     ezflash_omega=None,
+    unit_stat_debug_menu=None,
     explicit_rom_title=None,
     explicit_rom_game_code=None,
     explicit_disable_autosave=None,
@@ -1049,6 +1055,12 @@ def load_identity(
         ezflash_omega
         if ezflash_omega not in (None, "")
         else cfg.get("EXPANSION_EZFLASH_OMEGA", "0"),
+    )
+    resolved_unit_stat_debug_menu = validate_feature_flag(
+        "EXPANSION_UNIT_STAT_DEBUG_MENU",
+        unit_stat_debug_menu
+        if unit_stat_debug_menu not in (None, "")
+        else cfg.get("EXPANSION_UNIT_STAT_DEBUG_MENU", "0"),
     )
     cfg_disable_autosave = validate_feature_flag(
         "EXPANSION_DISABLE_AUTOSAVE",
@@ -1337,6 +1349,7 @@ def load_identity(
     identity.disable_autosave = resolved_disable_autosave
     identity.flashcart_safe_header = resolved_flashcart_safe_header
     identity.ezflash_omega = resolved_ezflash_omega
+    identity.unit_stat_debug_menu = resolved_unit_stat_debug_menu
     validate_project_requirements(identity, project_settings)
     identity.config_fingerprint = compute_fingerprint(identity.fingerprint_fields())
     return identity
@@ -1395,6 +1408,7 @@ def generate_metadata_files(output_dir: Path, identity: ExpansionIdentity) -> Di
         f"MODERN_EXPANSION_DISABLE_AUTOSAVE := {identity.disable_autosave}",
         f"MODERN_EXPANSION_FLASHCART_SAFE_HEADER := {identity.flashcart_safe_header}",
         f"MODERN_EXPANSION_EZFLASH_OMEGA := {identity.ezflash_omega}",
+        f"MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU := {identity.unit_stat_debug_menu}",
         f"MODERN_EXPANSION_BGM_CONTINUATION_POLICY := {identity.bgm_continuation_policy}",
         "",
     ]
@@ -1532,6 +1546,11 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="override EXPANSION_EZFLASH_OMEGA (0 or 1)",
     )
     parser.add_argument(
+        "--unit-stat-debug-menu",
+        default=None,
+        help="override EXPANSION_UNIT_STAT_DEBUG_MENU (0 or 1)",
+    )
+    parser.add_argument(
         "--explicit-rom-title",
         default=None,
         choices=("0", "1"),
@@ -1579,6 +1598,7 @@ def _resolve_tokens(identity: ExpansionIdentity) -> str:
         f" MODERN_EXPANSION_DISABLE_AUTOSAVE={identity.disable_autosave}"
         f" MODERN_EXPANSION_FLASHCART_SAFE_HEADER={identity.flashcart_safe_header}"
         f" MODERN_EXPANSION_EZFLASH_OMEGA={identity.ezflash_omega}"
+        f" MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU={identity.unit_stat_debug_menu}"
         f" MODERN_EXPANSION_ROM_TITLE_MASKED={int(identity.rom_title_masked)}"
         f" MODERN_EXPANSION_ROM_GAME_CODE_MASKED={int(identity.rom_game_code_masked)}"
         f" MODERN_EXPANSION_AOE_REFERENCE={identity.aoe_reference}"
@@ -1657,6 +1677,7 @@ def main(argv=None) -> int:
             disable_autosave=args.disable_autosave,
             flashcart_safe_header=args.flashcart_safe_header,
             ezflash_omega=args.ezflash_omega,
+            unit_stat_debug_menu=args.unit_stat_debug_menu,
             explicit_rom_title=args.explicit_rom_title,
             explicit_rom_game_code=args.explicit_rom_game_code,
             explicit_disable_autosave=args.explicit_disable_autosave,

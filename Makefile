@@ -61,6 +61,7 @@ EXPANSION_HQ_MIXER ?= 0
 EXPANSION_DISABLE_AUTOSAVE ?= 0
 EXPANSION_FLASHCART_SAFE_HEADER ?= 0
 EXPANSION_EZFLASH_OMEGA ?= 0
+EXPANSION_UNIT_STAT_DEBUG_MENU ?= 0
 
 # The HQ mixer has a modern GCC/GAS/linker contract and its IWRAM layout is
 # intentionally unavailable to the archival decompilation lane.
@@ -76,6 +77,9 @@ $(error EXPANSION_FLASHCART_SAFE_HEADER=$(EXPANSION_FLASHCART_SAFE_HEADER) is un
 endif
 ifneq ($(or $(strip $(EXPANSION_EZFLASH_OMEGA)),0),0)
 $(error EXPANSION_EZFLASH_OMEGA=$(EXPANSION_EZFLASH_OMEGA) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_EZFLASH_OMEGA=0)
+endif
+ifneq ($(or $(strip $(EXPANSION_UNIT_STAT_DEBUG_MENU)),0),0)
+$(error EXPANSION_UNIT_STAT_DEBUG_MENU=$(EXPANSION_UNIT_STAT_DEBUG_MENU) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_UNIT_STAT_DEBUG_MENU=0)
 endif
 endif
 
@@ -149,6 +153,7 @@ CFILES       := $(filter-out src/expansion_autoplay.c,$(CFILES))
 CFILES       := $(filter-out src/expansion_chapter_objectives.c,$(CFILES))
 CFILES       := $(filter-out src/expansion_autoplay_strategies.c,$(CFILES))
 CFILES       := $(filter-out src/expansion_blue_phase_delegate.c,$(CFILES))
+CFILES       := $(filter-out src/expansion_unit_stat_debug_menu.c,$(CFILES))
 ifeq (,$(findstring $(CFILES_GENERATED),$(CFILES)))
 CFILES       += $(CFILES_GENERATED)
 endif

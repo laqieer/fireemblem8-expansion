@@ -30,6 +30,7 @@ and are checked by CI.
 | Configure casual defeat restoration | [`starter_features.md`](starter_features.md#optional-casual-defeat-policy-issue-34) |
 | Enable the optional high-resolution MP2K PCM mixer | [`audio.md`](audio.md) |
 | Build flashcart-safe or EZ-FLASH OMEGA ROMs (disable autosave / mask vanilla header) | [`flashcart.md`](flashcart.md) |
+| Tweak Blue/Red/Green/4P unit stats in RAM on the game map for balance testing | [`unit_stat_debug_menu.md`](unit_stat_debug_menu.md) |
 | Configure portrait/minimug rules | [`portrait_resolver.md`](portrait_resolver.md) |
 | Run a tester-facing feature procedure | [`test-cases/README.md`](test-cases/README.md) |
 | Audit a community asset format before proposing an adapter | [`community_asset_coverage.md`](community_asset_coverage.md) |
@@ -185,6 +186,8 @@ and
 | [`test-cases/codeql-alerts.md`](test-cases/codeql-alerts.md) | Current | Link Arena and confirmed CodeQL alert regression procedures (issue #84) |
 | [`flashcart.md`](flashcart.md) | Current | Flashcart-safety gates: autosave suppression, header masking, and EZ-FLASH OMEGA profile (issue #558) |
 | [`test-cases/flashcart.md`](test-cases/flashcart.md) | Current | Indexed flashcart-safety and EZ-FLASH OMEGA tester procedures (issue #558) |
+| [`unit_stat_debug_menu.md`](unit_stat_debug_menu.md) | Current | Feature-gated map unit stat debug menu for tweaking Blue/Red/Green/4P stats in RAM (issue #578) |
+| [`test-cases/unit-stat-debug-menu.md`](test-cases/unit-stat-debug-menu.md) | Current | Indexed map unit stat debug menu tester procedure `TC-UNITSTAT-001` (issue #578) |
 | [`game_localization_catalog.md`](game_localization_catalog.md) | Current | Full-game FE8U-indexed CJK catalog generation, runtime bounds, and synthetic link gate |
 | [`documentation-inventory.md`](documentation-inventory.md) | Current | Exact recognized-Markdown inventory |
 | [`external-link-registry.md`](external-link-registry.md) | Current | Offline URL ownership/status coverage |
