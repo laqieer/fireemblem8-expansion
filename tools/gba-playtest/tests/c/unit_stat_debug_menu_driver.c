@@ -531,11 +531,11 @@ int main(void)
     CHECK(sLastBg0X == 4 && sLastBg0Y == 8 && sLastBg1X == 2 && sLastBg1Y == 6,
           "B close must restore saved BG0/BG1 offsets");
     CHECK(sStartSideWindowsCount == 1 && sRefreshEntityCount == 1
-          && sRenderBmMapCount == 1 && sRefreshSpritesCount == 1
+          && sRenderBmMapCount == 5 && sRefreshSpritesCount == 5
           && sEndAllMusCount == 1 && sResetUnitSpriteHoverCount == 1,
-          "open/close must end hover MUs, reset unit sprite hover, restart side windows, and refresh map");
+          "open/switch/close must end hover MUs, rerender on 4 unit switches + close, reset unit sprite hover, and restart side windows");
 
-    /* 7b. Large-map off-screen unit switch snaps gBmSt.camera cleanly (no OAM wrap). */
+    /* 7b. Large-map off-screen unit switch snaps gBmSt.camera and rerenders map/sprites. */
     gBmMapSize.x = 30;
     gBmMapSize.y = 20;
     gBmSt.cameraMax.x = 30 * 16 - DISPLAY_WIDTH;
@@ -551,14 +551,41 @@ int main(void)
           "open on large map must succeed");
     StepLoop(0, 0, 0);
     /* L wraps from Blue (idx 0) to 4P/Purple at (24,16) off-screen! */
-    StepLoop(L_BUTTON, L_BUTTON, 0);
-    CHECK(gExpansionUnitStatDebugMenuProbe.activeSlot == (u8)(FACTION_PURPLE + 1)
-          && gBmSt.playerCursor.x == 24 && gBmSt.playerCursor.y == 16
-          && gBmSt.camera.x == GetCameraCenteredX(24 * 16)
-          && gBmSt.camera.y == GetCameraCenteredY(16 * 16)
-          && gBmSt.cameraPrevious.x == gBmSt.camera.x
-          && gBmSt.cameraPrevious.y == gBmSt.camera.y,
-          "switching to off-screen unit must snap gBmSt.camera and cameraPrevious onto it");
+    {
+        int renderBefore = sRenderBmMapCount;
+        int spritesBefore = sRefreshSpritesCount;
+
+        StepLoop(L_BUTTON, L_BUTTON, 0);
+        CHECK(gExpansionUnitStatDebugMenuProbe.activeSlot == (u8)(FACTION_PURPLE + 1)
+              && gBmSt.playerCursor.x == 24 && gBmSt.playerCursor.y == 16
+              && gBmSt.camera.x == GetCameraCenteredX(24 * 16)
+              && gBmSt.camera.y == GetCameraCenteredY(16 * 16)
+              && gBmSt.cameraPrevious.x == gBmSt.camera.x
+              && gBmSt.cameraPrevious.y == gBmSt.camera.y
+              && sRenderBmMapCount == renderBefore + 1
+              && sRefreshSpritesCount == spritesBefore + 1,
+              "switching to off-screen unit must snap gBmSt.camera and rerender map/sprites");
+    }
+
+    /* 7c. Editing a non-MHP stat on an over-cap Blue unit (61/61 HP) must clamp curHP to 60. */
+    {
+        s8 savedMax = blue->maxHP;
+        s8 savedCur = blue->curHP;
+        s8 savedPow = blue->pow;
+
+        blue->maxHP = 61;
+        blue->curHP = 61;
+        CHECK(ExpansionUnitStatDebugMenu_ApplyFieldDelta(
+                  blue, EXPANSION_UNIT_STAT_FIELD_POW, 1)
+              == EXPANSION_UNIT_STAT_OUTCOME_APPLIED,
+              "editing POW on over-cap Blue unit must succeed");
+        CHECK(blue->maxHP == 60 && blue->curHP == 60
+              && ExpansionUnitStatDebugMenu_IsUnitEligible(blue, FACTION_BLUE + 1),
+              "UnitCheckStatCaps lowering maxHP must also clamp curHP so unit stays eligible");
+        blue->maxHP = savedMax;
+        blue->curHP = savedCur;
+        blue->pow = savedPow;
+    }
     /* Mid-session conflict with active DebugTools hub must NOT wipe BG0/BG1 or spawn side windows. */
     {
         int clearBefore = sClearBg0Bg1Count;

@@ -186,13 +186,17 @@ class UnitStatDebugMenuPreprocessorTests(unittest.TestCase):
         bad_masks = (
             "0",
             "(L_BUTTON|R_BUTTON|A_BUTTON|B_BUTTON)",
+            "(L_BUTTON|R_BUTTON|A_BUTTON|B_BUTTON|SELECT_BUTTON)",
             "(A_BUTTON|B_BUTTON|SELECT_BUTTON|START_BUTTON)",
+            "(A_BUTTON|B_BUTTON|SELECT_BUTTON|START_BUTTON|R_BUTTON)",
             "A_BUTTON",
             "B_BUTTON",
             "L_BUTTON",
             "R_BUTTON",
             "START_BUTTON",
+            "SELECT_BUTTON",
             "(SELECT_BUTTON|L_BUTTON)",
+            "(SELECT_BUTTON|A_BUTTON|L_BUTTON)",
         )
         for mask in bad_masks:
             with self.subTest(mask=mask):

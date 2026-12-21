@@ -595,8 +595,6 @@ enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_ApplyFieldDelta(
         case EXPANSION_UNIT_STAT_FIELD_MAX_HP:
             unit->maxHP = (s8)newVal;
             UnitCheckStatCaps(unit);
-            if (unit->curHP > GetUnitMaxHp(unit))
-                SetUnitHp(unit, GetUnitMaxHp(unit));
             break;
 
         case EXPANSION_UNIT_STAT_FIELD_POW:
@@ -642,6 +640,9 @@ enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_ApplyFieldDelta(
         default:
             return EXPANSION_UNIT_STAT_OUTCOME_REJECTED_INVALID;
     }
+
+    if (unit->curHP > GetUnitMaxHp(unit))
+        SetUnitHp(unit, GetUnitMaxHp(unit));
 
     gExpansionUnitStatDebugMenuProbe.editCount++;
     gExpansionUnitStatDebugMenuProbe.lastField = (u32)field;
@@ -909,6 +910,8 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
     gBmSt.camera.x = GetCameraCenteredX(nextUnit->xPos * 16);
     gBmSt.camera.y = GetCameraCenteredY(nextUnit->yPos * 16);
     gBmSt.cameraPrevious = gBmSt.camera;
+    RenderBmMap();
+    RefreshUnitSprites();
     gExpansionUnitStatDebugMenuProbe.unitSwitchCount++;
     gExpansionUnitStatDebugMenuProbe.lastOutcome =
         EXPANSION_UNIT_STAT_OUTCOME_UNIT_SWITCHED;
