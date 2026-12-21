@@ -153,7 +153,7 @@ in `modern.mk` otherwise (see
 [`docs/framework-support.md`](framework-support.md#build-targets-and-outputs)'s
 "ABI contract" note).
 
-`MODERN_CONFIG=debug` compiles with `-Og -g3` and no `-DNDEBUG`, enabling
+`MODERN_CONFIG=debug` compiles with `-Og -g` and no `-DNDEBUG`, enabling
 `FE8_EXPANSION_DEBUG`/`FE8_EXPANSION_ASSERTIONS_ENABLED`/
 `FE8_EXPANSION_LOGGING_ENABLED` (see "C configuration header" below).
 `MODERN_CONFIG=release` compiles with `-O2 -g0 -DNDEBUG`, disabling all
@@ -346,7 +346,7 @@ to include it (directly or transitively) observes unchanged values.
 
 | | `MODERN_CONFIG=debug` | `MODERN_CONFIG=release` |
 | --- | --- | --- |
-| Optimization / debug info | `-Og -g3` | `-O2 -g0` |
+| Optimization / debug info | `-Og -g` | `-O2 -g0` |
 | `NDEBUG` | not defined | defined |
 | `FE8_EXPANSION_DEBUG` | `1` | `0` |
 | `FE8_EXPANSION_ASSERTIONS_ENABLED` | `1` | `0` |

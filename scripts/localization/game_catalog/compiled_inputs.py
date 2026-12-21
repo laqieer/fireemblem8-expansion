@@ -22273,11 +22273,14 @@ def _build_program_fnptr_resolver(
     carries its `(origin_oi, symbol)` so even cross-TU static helpers are traversed.
     """
     unit_touched_globals: list[set[str]] = []
-    unit_buf_touched: list[set[str]] = []
     candidate_buffers: set[str] = set()
     candidate_globals: set[str] = set()
+    dirty_buffers: set[str] = set()
+    iram_slots_by_buf: dict[str, list[tuple[int, int, str]]] = {}
+    elf_fnptr_by_gname: dict[str, list[tuple[int, Sequence[Any]]]] = {}
+    touched_units_by_gname: dict[str, list[int]] = {}
 
-    for obs in observations:
+    for oi, obs in enumerate(observations):
         touched_g: set[str] = set(obs.get("data_escaped_globals", ()))
         for k in obs.get("unresolved_local_arrays", ()):
             if k.startswith("<scalar_global>::"):
@@ -22292,53 +22295,54 @@ def _build_program_fnptr_resolver(
         for gname in obs.get("global_fnptr_writes", {}):
             touched_g.add(gname)
             candidate_globals.add(gname)
-        for gname in obs.get("elf_fnptr_data_inits", {}):
+        elf_inits_map = obs.get("elf_fnptr_data_inits", {})
+        for gname, elf_inits in elf_inits_map.items():
             candidate_globals.add(gname)
+            elf_fnptr_by_gname.setdefault(gname, []).append((oi, elf_inits))
+            dirty_buffers.add(gname)
+        for gname in touched_g:
+            touched_units_by_gname.setdefault(gname, []).append(oi)
         unit_touched_globals.append(touched_g)
 
-        buf_t = set(touched_g) | set(obs.get("escaped_globals", ())) | set(
-            obs.get("elf_fnptr_data_inits", {})
-        )
-        unit_buf_touched.append(buf_t)
-        candidate_buffers.update(obs.get("iram_clean_buffers", ()))
+        clean_here_set = set(obs.get("iram_clean_buffers", ()))
+        candidate_buffers.update(clean_here_set)
+        buf_t = touched_g | set(obs.get("escaped_globals", ()))
+        dirty_buffers.update(buf_t - clean_here_set)
+        for sk, vals in obs.get("iram_slot_targets", {}).items():
+            sep = sk.find(":")
+            if sep <= 0:
+                continue
+            buf_nm = sk[:sep]
+            try:
+                off_i = int(sk[sep + 1 :], 0)
+            except ValueError:
+                continue
+            slot_list = iram_slots_by_buf.setdefault(buf_nm, [])
+            for v in vals:
+                if v and v[0] == "sym" and len(v) >= 2:
+                    slot_list.append((off_i, oi, str(v[1])))
 
     # 1. Verify IRAM code buffers across all units.
-    program_clean_buffers: set[str] = set()
+    program_clean_buffers: set[str] = candidate_buffers - dirty_buffers
     program_slot_targets: dict[tuple[str, int], list[tuple[int, str]]] = {}
-    for buf in candidate_buffers:
-        all_clean = True
-        for oi, obs in enumerate(observations):
-            clean_here = buf in obs.get("iram_clean_buffers", ())
-            if buf in obs.get("elf_fnptr_data_inits", {}):
-                all_clean = False
-                break
-            if buf in unit_buf_touched[oi] and not clean_here:
-                all_clean = False
-                break
-        if not all_clean:
-            continue
-        program_clean_buffers.add(buf)
-        for oi, obs in enumerate(observations):
-            for sk, vals in obs.get("iram_slot_targets", {}).items():
-                if not sk.startswith(f"{buf}:"):
-                    continue
-                try:
-                    off_i = int(sk.split(":", 1)[1], 0)
-                except ValueError:
-                    continue
-                bucket = program_slot_targets.setdefault((buf, off_i), [])
-                for v in vals:
-                    if v and v[0] == "sym" and len(v) >= 2:
-                        item = (oi, str(v[1]))
-                        if item not in bucket:
-                            bucket.append(item)
+    for buf in sorted(program_clean_buffers):
+        for off_i, oi, sym_nm in iram_slots_by_buf.get(buf, ()):
+            bucket = program_slot_targets.setdefault((buf, off_i), [])
+            item = (oi, sym_nm)
+            if item not in bucket:
+                bucket.append(item)
 
     # 2. Resolve global function-pointer variables across all units.
     resolved_global_fnptrs: dict[str, list[tuple[int, str]]] = {}
     for gname in candidate_globals:
         targets: list[tuple[int, str]] = []
         ok = True
-        for oi, obs in enumerate(observations):
+        relevant_units = sorted(
+            {oi for oi, _ in elf_fnptr_by_gname.get(gname, ())}
+            | set(touched_units_by_gname.get(gname, ()))
+        )
+        for oi in relevant_units:
+            obs = observations[oi]
             elf_inits = obs.get("elf_fnptr_data_inits", {}).get(gname)
             if elf_inits is not None:
                 for et in elf_inits:
@@ -23584,6 +23588,8 @@ def extract_renderer_observations(
                 if ck not in exit_map:
                     # External/unobserved callee: conservative passthrough.
                     continue
+                if exit_map is callee_exit_out and caller_fk is not None and not finalize and caller_fk != ck:
+                    _callee_exit_dependents.setdefault(ck, set()).add(caller_fk)
                 c_out = exit_map[ck]
                 if finalize and not c_out:
                     continue
@@ -23597,50 +23603,65 @@ def extract_renderer_observations(
     callee_exit_out: dict[tuple[int | None, str], frozenset[str]] = {
         fk: frozenset() for fk in _font_summaries
     }
+    _callee_exit_dependents: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
 
-    def _run_callee_exit_fp() -> None:
-        fp_changed = True
-        while fp_changed:
-            fp_changed = False
-            for fk, entries in _font_summaries.items():
-                cur = set(callee_exit_out[fk])
-                for oi, fsum in entries:
-                    if "exit_timelines" in fsum:
-                        for etl in fsum["exit_timelines"]:
-                            cur.update(
-                                _eval_font_timeline(
-                                    oi,
-                                    etl,
-                                    frozenset(("<entry>",)),
-                                    callee_exit_out,
-                                    caller_fk=fk,
-                                )
+    def _run_callee_exit_fp(
+        seeds: Iterable[tuple[int | None, str]] | None = None,
+    ) -> None:
+        q: deque[tuple[int | None, str]] = deque(
+            _font_summaries.keys() if seeds is None else seeds
+        )
+        in_q = set(q)
+        while q:
+            fk = q.popleft()
+            in_q.discard(fk)
+            entries = _font_summaries.get(fk)
+            if not entries:
+                continue
+            cur = set(callee_exit_out[fk])
+            for oi, fsum in entries:
+                if "exit_timelines" in fsum:
+                    for etl in fsum["exit_timelines"]:
+                        cur.update(
+                            _eval_font_timeline(
+                                oi,
+                                etl,
+                                frozenset(("<entry>",)),
+                                callee_exit_out,
+                                caller_fk=fk,
                             )
-                    else:
-                        # Backward compatibility with legacy synthetic summary fixtures.
-                        if fsum.get("sets_talk"):
-                            cur.add("talk")
-                        if fsum.get("sets_system"):
-                            cur.add("system")
-                        if fsum.get("inherits_entry_at_exit", True):
-                            cur.add("<entry>")
-                        for c_nm in fsum.get("exit_pre_callees", ()):
-                            c_out = callee_exit_out.get(_fn_key(oi, c_nm))
-                            if c_out:
-                                cur.update(c_out - {"<entry>"})
-                new_out = frozenset(cur)
-                if new_out != callee_exit_out[fk]:
-                    callee_exit_out[fk] = new_out
-                    fp_changed = True
+                        )
+                else:
+                    # Backward compatibility with legacy synthetic summary fixtures.
+                    if fsum.get("sets_talk"):
+                        cur.add("talk")
+                    if fsum.get("sets_system"):
+                        cur.add("system")
+                    if fsum.get("inherits_entry_at_exit", True):
+                        cur.add("<entry>")
+                    for c_nm in fsum.get("exit_pre_callees", ()):
+                        ck_leg = _fn_key(oi, c_nm)
+                        if ck_leg in callee_exit_out and ck_leg != fk:
+                            _callee_exit_dependents.setdefault(ck_leg, set()).add(fk)
+                        c_out = callee_exit_out.get(ck_leg)
+                        if c_out:
+                            cur.update(c_out - {"<entry>"})
+            new_out = frozenset(cur)
+            if new_out != callee_exit_out[fk]:
+                callee_exit_out[fk] = new_out
+                for dep_fk in _callee_exit_dependents.get(fk, ()):
+                    if dep_fk not in in_q:
+                        in_q.add(dep_fk)
+                        q.append(dep_fk)
 
     _run_callee_exit_fp()
-    _patched_empty_exit = False
+    _patched_exit_deps: set[tuple[int | None, str]] = set()
     for fk, out_val in list(callee_exit_out.items()):
         if not out_val:
             callee_exit_out[fk] = frozenset(("<entry>",))
-            _patched_empty_exit = True
-    if _patched_empty_exit:
-        _run_callee_exit_fp()
+            _patched_exit_deps.update(_callee_exit_dependents.get(fk, ()))
+    if _patched_exit_deps:
+        _run_callee_exit_fp(_patched_exit_deps)
 
     # Seed ONLY actual entry/callback/escaping/external/address-taken roots with System;
     # non-escaping internal/static helpers derive their entry styles strictly from their
@@ -23654,56 +23675,68 @@ def extract_renderer_observations(
         )
         func_entry_styles[fk] = frozenset(("system",)) if is_root else frozenset()
 
-    def _run_entry_style_fp() -> None:
-        fp_changed = True
-        while fp_changed:
-            fp_changed = False
-            for fk, entries in _font_summaries.items():
-                caller_entry = func_entry_styles[fk]
-                if not caller_entry:
-                    continue
-                for oi, fsum in entries:
-                    for edge in fsum.get("call_edges", ()):
-                        ck = _fn_key(oi, edge["callee"])
-                        if ck not in func_entry_styles:
-                            continue
-                        if "timeline" in edge:
-                            edge_styles = _eval_font_timeline(
-                                oi,
-                                edge["timeline"],
-                                caller_entry,
-                                callee_exit_out,
-                                finalize=True,
-                                caller_fk=fk,
-                            )
-                        else:
-                            edge_styles_s: set[str] = set()
-                            if edge.get("local_talk"):
-                                edge_styles_s.add("talk")
-                            if edge.get("local_system"):
-                                edge_styles_s.add("system")
-                            if edge.get("inherits_entry"):
-                                edge_styles_s.update(caller_entry)
-                            for pc in edge.get("pre_callees", ()):
-                                c_out = callee_exit_out.get(_fn_key(oi, pc))
-                                if c_out:
-                                    edge_styles_s.update(c_out - {"<entry>"})
-                            edge_styles = frozenset(edge_styles_s)
-                        merged = func_entry_styles[ck] | edge_styles
-                        if merged != func_entry_styles[ck]:
-                            func_entry_styles[ck] = merged
-                            fp_changed = True
+    def _run_entry_style_fp(
+        seeds: Iterable[tuple[int | None, str]] | None = None,
+    ) -> None:
+        q: deque[tuple[int | None, str]] = deque(
+            (fk for fk, est in func_entry_styles.items() if est)
+            if seeds is None
+            else seeds
+        )
+        in_q = set(q)
+        while q:
+            fk = q.popleft()
+            in_q.discard(fk)
+            caller_entry = func_entry_styles.get(fk)
+            if not caller_entry:
+                continue
+            entries = _font_summaries.get(fk)
+            if not entries:
+                continue
+            for oi, fsum in entries:
+                for edge in fsum.get("call_edges", ()):
+                    ck = _fn_key(oi, edge["callee"])
+                    if ck not in func_entry_styles:
+                        continue
+                    if "timeline" in edge:
+                        edge_styles = _eval_font_timeline(
+                            oi,
+                            edge["timeline"],
+                            caller_entry,
+                            callee_exit_out,
+                            finalize=True,
+                            caller_fk=fk,
+                        )
+                    else:
+                        edge_styles_s: set[str] = set()
+                        if edge.get("local_talk"):
+                            edge_styles_s.add("talk")
+                        if edge.get("local_system"):
+                            edge_styles_s.add("system")
+                        if edge.get("inherits_entry"):
+                            edge_styles_s.update(caller_entry)
+                        for pc in edge.get("pre_callees", ()):
+                            c_out = callee_exit_out.get(_fn_key(oi, pc))
+                            if c_out:
+                                edge_styles_s.update(c_out - {"<entry>"})
+                        edge_styles = frozenset(edge_styles_s)
+                    merged = func_entry_styles[ck] | edge_styles
+                    if merged != func_entry_styles[ck]:
+                        func_entry_styles[ck] = merged
+                        if ck not in in_q:
+                            in_q.add(ck)
+                            q.append(ck)
 
     _run_entry_style_fp()
     # Unreachable dead static cycles (no path from any root) fall back to System so
     # dead-code checks remain deterministic without polluting reachable Talk-only helpers.
-    _patched_dead_entry = False
+    _patched_dead_seeds: list[tuple[int | None, str]] = []
     for fk, est in list(func_entry_styles.items()):
         if not est:
             func_entry_styles[fk] = frozenset(("system",))
-            _patched_dead_entry = True
-    if _patched_dead_entry:
-        _run_entry_style_fp()
+            _patched_dead_seeds.append(fk)
+    if _patched_dead_seeds:
+        _run_entry_style_fp(_patched_dead_seeds)
 
     # Program-wide function-pointer resolver shared by interprocedural CG state and BoxDialogue analyses.
     _box_unit_local_fns: dict[int, set[str]] = {}
@@ -24026,6 +24059,11 @@ def extract_renderer_observations(
     for _pfk, _peff in _BG_PRIMITIVE_FNPTR_EFFECTS.items():
         _bg_exit_effect.setdefault(_pfk, _peff)
 
+    _active_cg_flag_caller: list[tuple[int | None, str] | None] = [None]
+    _cg_flag_dependents: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    _active_bg_caller: list[tuple[int | None, str] | None] = [None]
+    _bg_dependents: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+
     def _resolve_cg_flag_callee_effect(
         oi: int,
         callee_nm: str,
@@ -24037,6 +24075,9 @@ def extract_renderer_observations(
             return ((0,) * 16, f"ambiguous global helper {callee_nm!r}")
         ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
         if ck in _cg_flag_exit_effect:
+            cur_caller = _active_cg_flag_caller[0]
+            if cur_caller is not None and cur_caller != ck:
+                _cg_flag_dependents.setdefault(ck, set()).add(cur_caller)
             return _cg_flag_exit_effect[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
             if callee_nm in _seen_gfnptrs:
@@ -24131,6 +24172,9 @@ def extract_renderer_observations(
             return ((frozenset(), False, f"ambiguous global helper {callee_nm!r}"),) * 4
         ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
         if ck in _bg_exit_effect:
+            cur_bg_caller = _active_bg_caller[0]
+            if cur_bg_caller is not None and cur_bg_caller != ck:
+                _bg_dependents.setdefault(ck, set()).add(cur_bg_caller)
             return _bg_exit_effect[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
             if callee_nm in _seen_gfnptrs:
@@ -24212,80 +24256,117 @@ def extract_renderer_observations(
             return acc
         return _CG_ALL_BG_UNTOUCHED
 
-    def _run_cg_state_exit_fp() -> None:
-        changed = True
-        while changed:
-            changed = False
-            for fk_c, entries_c in _cg_state_summaries.items():
-                if fk_c not in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
-                    old_tbl, old_u = _cg_flag_exit_effect[fk_c]
-                    new_tbl = list(old_tbl)
-                    new_u = old_u
-                    for oi_c, csum_st in entries_c:
-                        c_nodes = csum_st.get("nodes", ())
-                        c_edges = csum_st.get("edges", ())
-                        if not c_nodes:
-                            for i in range(16):
-                                new_tbl[i] |= 1 << i
-                            continue
-                        r_f, out_v, out_u, _, _ = _eval_cg_flags_cfg(
-                            oi_c,
-                            c_nodes,
-                            c_edges,
-                            seed_node=0,
-                            seed_vec=_CG_FLAGS_ID_TABLE,
-                            target_node=len(c_nodes) + 1,
-                            block_on_cg_boundary=False,
-                            resolve_callee=_resolve_cg_flag_call_node,
-                        )
-                        if not r_f:
-                            continue
+    def _run_cg_state_exit_fp(
+        flag_seeds: Iterable[tuple[int | None, str]] | None = None,
+        bg_seeds: Iterable[tuple[int | None, str]] | None = None,
+    ) -> None:
+        flag_q: deque[tuple[int | None, str]] = deque(
+            _cg_state_summaries.keys() if flag_seeds is None else flag_seeds
+        )
+        flag_in_q = set(flag_q)
+        while flag_q:
+            fk_c = flag_q.popleft()
+            flag_in_q.discard(fk_c)
+            if fk_c in _CG_FLAG_PRIMITIVE_FNPTR_EFFECTS:
+                continue
+            entries_c = _cg_state_summaries.get(fk_c)
+            if not entries_c:
+                continue
+            old_tbl, old_u = _cg_flag_exit_effect[fk_c]
+            new_tbl = list(old_tbl)
+            new_u = old_u
+            _active_cg_flag_caller[0] = fk_c
+            try:
+                for oi_c, csum_st in entries_c:
+                    c_nodes = csum_st.get("nodes", ())
+                    c_edges = csum_st.get("edges", ())
+                    if not c_nodes:
                         for i in range(16):
-                            new_tbl[i] |= out_v[i]
-                        if new_u is None and out_u is not None:
-                            new_u = out_u
-                    merged_f = (tuple(new_tbl), new_u)
-                    if merged_f != (old_tbl, old_u):
-                        _cg_flag_exit_effect[fk_c] = merged_f
-                        changed = True
-                if fk_c not in _BG_PRIMITIVE_FNPTR_EFFECTS:
-                    old_bg = _bg_exit_effect[fk_c]
-                    new_bg = old_bg
-                    for oi_c, csum_st in entries_c:
-                        c_nodes = csum_st.get("nodes", ())
-                        c_edges = csum_st.get("edges", ())
-                        if not c_nodes:
-                            new_bg = _merge_bg_state_4(new_bg, _CG_ALL_BG_UNTOUCHED)
-                            continue
-                        r_b, out_b, _ = _eval_bg_pos_cfg(
-                            oi_c,
-                            c_nodes,
-                            c_edges,
-                            seed_node=0,
-                            seed_state=_CG_ALL_BG_UNTOUCHED,
-                            target_node=len(c_nodes) + 1,
-                            block_on_cg_boundary=False,
-                            resolve_callee=_resolve_bg_call_node,
-                        )
-                        if not r_b:
-                            continue
-                        new_bg = _merge_bg_state_4(new_bg, out_b)
-                    if new_bg != old_bg:
-                        _bg_exit_effect[fk_c] = new_bg
-                        changed = True
+                            new_tbl[i] |= 1 << i
+                        continue
+                    r_f, out_v, out_u, _, _ = _eval_cg_flags_cfg(
+                        oi_c,
+                        c_nodes,
+                        c_edges,
+                        seed_node=0,
+                        seed_vec=_CG_FLAGS_ID_TABLE,
+                        target_node=len(c_nodes) + 1,
+                        block_on_cg_boundary=False,
+                        resolve_callee=_resolve_cg_flag_call_node,
+                    )
+                    if not r_f:
+                        continue
+                    for i in range(16):
+                        new_tbl[i] |= out_v[i]
+                    if new_u is None and out_u is not None:
+                        new_u = out_u
+            finally:
+                _active_cg_flag_caller[0] = None
+            merged_f = (tuple(new_tbl), new_u)
+            if merged_f != (old_tbl, old_u):
+                _cg_flag_exit_effect[fk_c] = merged_f
+                for dep_fk in _cg_flag_dependents.get(fk_c, ()):
+                    if dep_fk not in flag_in_q:
+                        flag_in_q.add(dep_fk)
+                        flag_q.append(dep_fk)
+
+        bg_q: deque[tuple[int | None, str]] = deque(
+            _cg_state_summaries.keys() if bg_seeds is None else bg_seeds
+        )
+        bg_in_q = set(bg_q)
+        while bg_q:
+            fk_c = bg_q.popleft()
+            bg_in_q.discard(fk_c)
+            if fk_c in _BG_PRIMITIVE_FNPTR_EFFECTS:
+                continue
+            entries_c = _cg_state_summaries.get(fk_c)
+            if not entries_c:
+                continue
+            old_bg = _bg_exit_effect[fk_c]
+            new_bg = old_bg
+            _active_bg_caller[0] = fk_c
+            try:
+                for oi_c, csum_st in entries_c:
+                    c_nodes = csum_st.get("nodes", ())
+                    c_edges = csum_st.get("edges", ())
+                    if not c_nodes:
+                        new_bg = _merge_bg_state_4(new_bg, _CG_ALL_BG_UNTOUCHED)
+                        continue
+                    r_b, out_b, _ = _eval_bg_pos_cfg(
+                        oi_c,
+                        c_nodes,
+                        c_edges,
+                        seed_node=0,
+                        seed_state=_CG_ALL_BG_UNTOUCHED,
+                        target_node=len(c_nodes) + 1,
+                        block_on_cg_boundary=False,
+                        resolve_callee=_resolve_bg_call_node,
+                    )
+                    if not r_b:
+                        continue
+                    new_bg = _merge_bg_state_4(new_bg, out_b)
+            finally:
+                _active_bg_caller[0] = None
+            if new_bg != old_bg:
+                _bg_exit_effect[fk_c] = new_bg
+                for dep_fk in _bg_dependents.get(fk_c, ()):
+                    if dep_fk not in bg_in_q:
+                        bg_in_q.add(dep_fk)
+                        bg_q.append(dep_fk)
 
     _run_cg_state_exit_fp()
-    _patched_empty_cg_exit = False
+    _patched_flag_deps: set[tuple[int | None, str]] = set()
+    _patched_bg_deps: set[tuple[int | None, str]] = set()
     for _fk_c, (_ct, _cu) in list(_cg_flag_exit_effect.items()):
         if not any(_ct) and _cu is None:
             _cg_flag_exit_effect[_fk_c] = (_CG_FLAGS_ID_TABLE, None)
-            _patched_empty_cg_exit = True
+            _patched_flag_deps.update(_cg_flag_dependents.get(_fk_c, ()))
     for _fk_c, _cb in list(_bg_exit_effect.items()):
         if all(not v and not p and u is None for v, p, u in _cb):
             _bg_exit_effect[_fk_c] = _CG_ALL_BG_UNTOUCHED
-            _patched_empty_cg_exit = True
-    if _patched_empty_cg_exit:
-        _run_cg_state_exit_fp()
+            _patched_bg_deps.update(_bg_dependents.get(_fk_c, ()))
+    if _patched_flag_deps or _patched_bg_deps:
+        _run_cg_state_exit_fp(_patched_flag_deps, _patched_bg_deps)
 
     _cg_caller_sites: dict[
         tuple[int | None, str], list[tuple[int, tuple[int | None, str], int, Mapping[str, Any]]]
@@ -25423,6 +25504,9 @@ def extract_renderer_observations(
     for _pfk, _peff in _BOX_PRIMITIVE_FNPTR_EFFECTS.items():
         _box_exit_effect.setdefault(_pfk, _peff)
 
+    _active_box_caller: list[tuple[int | None, str] | None] = [None]
+    _box_dependents: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+
     def _resolve_box_callee_effect(
         oi: int,
         callee_nm: str,
@@ -25442,6 +25526,10 @@ def extract_renderer_observations(
             )
         ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
         if ck in effect_map:
+            if effect_map is _box_exit_effect:
+                cur_b_caller = _active_box_caller[0]
+                if cur_b_caller is not None and cur_b_caller != ck:
+                    _box_dependents.setdefault(ck, set()).add(cur_b_caller)
             return effect_map[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
             if callee_nm in _seen_gfnptrs:
@@ -25539,17 +25627,27 @@ def extract_renderer_observations(
             return (frozenset(caps_u), pres_u, unres_u)
         return (frozenset(), True, None)
 
-    def _run_box_exit_fp() -> None:
-        changed = True
-        while changed:
-            changed = False
-            for fk_b, entries_b in _box_summaries.items():
-                if fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
-                    continue
-                old_caps, old_pres, old_unres = _box_exit_effect[fk_b]
-                new_caps = set(old_caps)
-                new_pres = old_pres
-                new_unres = old_unres
+    def _run_box_exit_fp(
+        box_seeds: Iterable[tuple[int | None, str]] | None = None,
+    ) -> None:
+        box_q: deque[tuple[int | None, str]] = deque(
+            _box_summaries.keys() if box_seeds is None else box_seeds
+        )
+        box_in_q = set(box_q)
+        while box_q:
+            fk_b = box_q.popleft()
+            box_in_q.discard(fk_b)
+            if fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
+                continue
+            entries_b = _box_summaries.get(fk_b)
+            if not entries_b:
+                continue
+            old_caps, old_pres, old_unres = _box_exit_effect[fk_b]
+            new_caps = set(old_caps)
+            new_pres = old_pres
+            new_unres = old_unres
+            _active_box_caller[0] = fk_b
+            try:
                 for oi_b, bsum in entries_b:
                     b_nodes = bsum.get("nodes", ())
                     b_edges = bsum.get("edges", ())
@@ -25570,19 +25668,24 @@ def extract_renderer_observations(
                     new_pres = new_pres or ep
                     if new_unres is None and eu is not None:
                         new_unres = eu
-                merged = (frozenset(new_caps), new_pres, new_unres)
-                if merged != (old_caps, old_pres, old_unres):
-                    _box_exit_effect[fk_b] = merged
-                    changed = True
+            finally:
+                _active_box_caller[0] = None
+            merged = (frozenset(new_caps), new_pres, new_unres)
+            if merged != (old_caps, old_pres, old_unres):
+                _box_exit_effect[fk_b] = merged
+                for dep_fk in _box_dependents.get(fk_b, ()):
+                    if dep_fk not in box_in_q:
+                        box_in_q.add(dep_fk)
+                        box_q.append(dep_fk)
 
     _run_box_exit_fp()
-    _patched_empty_box_exit = False
+    _patched_box_deps: set[tuple[int | None, str]] = set()
     for _fk_b, (_bc, _bp, _bu) in list(_box_exit_effect.items()):
         if not _bc and not _bp and _bu is None:
             _box_exit_effect[_fk_b] = (frozenset(), True, None)
-            _patched_empty_box_exit = True
-    if _patched_empty_box_exit:
-        _run_box_exit_fp()
+            _patched_box_deps.update(_box_dependents.get(_fk_b, ()))
+    if _patched_box_deps:
+        _run_box_exit_fp(_patched_box_deps)
 
     # Index call sites in every selected summary so wrappers around StartBoxDialogue*
     # (or StartBoxDialogueDrawText) also inherit caller-side config effects.

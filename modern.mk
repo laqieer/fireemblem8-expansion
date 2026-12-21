@@ -263,7 +263,7 @@ MODERN_WARNING_FLAGS := \
 	-Werror=incompatible-pointer-types
 
 ifeq ($(MODERN_CONFIG),debug)
-  MODERN_CONFIG_FLAGS := -Og -g3
+  MODERN_CONFIG_FLAGS := -Og -g
 else
   MODERN_CONFIG_FLAGS := -O2 -g0 -DNDEBUG
 endif
@@ -1037,12 +1037,14 @@ MODERN_DEFAULT_CC_NAME := $(PREFIX)gcc$(EXE)
 MODERN_DEFAULT_CC_PATH := $(shell command -v "$(MODERN_DEFAULT_CC_NAME)" 2>/dev/null)
 ifeq ($(origin MODERN_CC_LAUNCHER),undefined)
   MODERN_DETECTED_CCACHE := $(shell command -v ccache 2>/dev/null)
-  MODERN_CC_LAUNCHER = $(if $(and $(MODERN_DETECTED_CCACHE),$(if $(strip $(MODERN_DRY_RUN)),,1),$(filter $(MODERN_DEFAULT_CC_NAME),$(MODERN_CC)),$(if $(strip $(MODERN_BINUTILS_DIR)),,1),$(filter /usr/bin/$(MODERN_DEFAULT_CC_NAME) /bin/$(MODERN_DEFAULT_CC_NAME),$(MODERN_DEFAULT_CC_PATH))),$(MODERN_DETECTED_CCACHE),)
+  MODERN_CC_LAUNCHER = $(if $(and $(MODERN_DETECTED_CCACHE),$(if $(strip $(MODERN_DRY_RUN)),,1),$(filter $(MODERN_DEFAULT_CC_NAME) /usr/bin/$(MODERN_DEFAULT_CC_NAME) /bin/$(MODERN_DEFAULT_CC_NAME),$(MODERN_CC)),$(if $(strip $(MODERN_BINUTILS_DIR)),,1),$(filter /usr/bin/$(MODERN_DEFAULT_CC_NAME) /bin/$(MODERN_DEFAULT_CC_NAME),$(MODERN_DEFAULT_CC_PATH))),$(MODERN_DETECTED_CCACHE),)
 endif
+
+MODERN_CCACHE_ENV := CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime CCACHE_COMPILERCHECK=content
 
 define modern_compile_c
 @set -e
-$(if $(and $(strip $(MODERN_CC_LAUNCHER)),$(if $(strip $(MODERN_DRY_RUN)),,1)),CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 CCACHE_COMPILERCHECK=content "$(MODERN_CC_LAUNCHER)",) "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
+$(if $(and $(strip $(MODERN_CC_LAUNCHER)),$(if $(strip $(MODERN_DRY_RUN)),,1)),$(MODERN_CCACHE_ENV) "$(MODERN_CC_LAUNCHER)",) "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
 @mv -f "$(@:.o=.d).tmp" "$(@:.o=.d)"
 endef
 

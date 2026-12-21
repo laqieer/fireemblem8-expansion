@@ -704,6 +704,13 @@ class ModernMakePerfWiringTests(unittest.TestCase):
             self.assertEqual(eval_launcher("MODERN_DRY_RUN="), "/usr/bin/ccache")
             self.assertEqual(
                 eval_launcher(
+                    "MODERN_CC=/usr/bin/arm-none-eabi-gcc",
+                    "MODERN_DRY_RUN=",
+                ),
+                "/usr/bin/ccache",
+            )
+            self.assertEqual(
+                eval_launcher(
                     "MODERN_CC=/tmp/custom-arm-gcc-wrapper",
                     "MODERN_DRY_RUN=",
                 ),
@@ -711,7 +718,7 @@ class ModernMakePerfWiringTests(unittest.TestCase):
             )
             self.assertEqual(eval_launcher("MODERN_DRY_RUN=1"), "")
 
-            # Real compile recipe passes CCACHE_COMPILERCHECK=content when launcher is active.
+            # Real compile recipe passes direct-mode sloppiness and CCACHE_COMPILERCHECK=content.
             real_recipe = subprocess.run(
                 [
                     "make",
@@ -730,6 +737,13 @@ class ModernMakePerfWiringTests(unittest.TestCase):
                 timeout=60,
             )
             self.assertIn("CCACHE_COMPILERCHECK=content", real_recipe.stdout)
+            self.assertIn("CCACHE_NOCPP2=1", real_recipe.stdout)
+            self.assertIn(
+                "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime",
+                real_recipe.stdout,
+            )
+            self.assertIn(" -Og -g ", real_recipe.stdout)
+            self.assertNotIn("-g3", real_recipe.stdout)
 
     def test_release_linker_check_omits_debug_only_phase_control_profile_rom(self):
         debug_db = self._make_db("MODERN_CONFIG=debug", "MODERN_ABI=aapcs")
