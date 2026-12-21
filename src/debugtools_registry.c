@@ -12,6 +12,7 @@
 #include "uimenu.h"
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
+#include "expansion_autoplay_internal.h"
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
 #include "expansion_unit_stat_debug_menu.h"
 #endif
@@ -1398,6 +1399,16 @@ void DebugTools_MapHotkeyCheck(void)
         }
     }
 #endif
+
+    /* Yield to the reserved Autoplay activation chord (SELECT+START+R) when
+     * START is also held so DebugTools_MapHotkeyCheck (which runs ahead of
+     * ExpansionAutoplay_TryActivateScenario in PlayerPhase_MainIdle) never
+     * intercepts Autoplay in debug builds. */
+    if (!DebugTools_IsHubActive()
+        && mask != EXPANSION_AUTOPLAY_SCENARIO_HOTKEY_MASK
+        && (gKeyStatusPtr->heldKeys & EXPANSION_AUTOPLAY_SCENARIO_HOTKEY_MASK)
+            == EXPANSION_AUTOPLAY_SCENARIO_HOTKEY_MASK)
+        return;
 
     if ((gKeyStatusPtr->heldKeys & mask) == mask && (gKeyStatusPtr->newKeys & mask) != 0)
         DebugTools_TryOpenFromContext(DEBUGTOOLS_DIAG_CONTEXT_MAP);

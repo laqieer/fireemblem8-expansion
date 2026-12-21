@@ -486,6 +486,17 @@ int main(void)
     DebugTools_ForceSessionCleanup();
     CHECK(!DebugTools_IsHubActive(), "title cleanup must deactivate hub");
 
+    /* 3b. Reserved Autoplay chord (SELECT+START+R) must NOT be intercepted by
+     * DebugTools_MapHotkeyCheck, leaving newKeys intact for Autoplay. */
+    SetKeys(SELECT_BUTTON | START_BUTTON | R_BUTTON, R_BUTTON, 0);
+    DebugTools_MapHotkeyCheck();
+    CHECK(!DebugTools_IsHubActive(),
+          "map SELECT+START+R must yield to Autoplay instead of opening hub");
+    CHECK((gKeyStatusPtr->newKeys & R_BUTTON) == R_BUTTON,
+          "map SELECT+START+R must leave R untouched in newKeys for Autoplay");
+    CHECK(gDebugToolsProbe.hubOpenCount == 1,
+          "map SELECT+START+R must not increment hubOpenCount");
+
     SetKeys(SELECT_BUTTON | R_BUTTON, R_BUTTON, 0);
     DebugTools_MapHotkeyCheck();
     CHECK(DebugTools_IsHubActive(), "SELECT+R must open map hub");
