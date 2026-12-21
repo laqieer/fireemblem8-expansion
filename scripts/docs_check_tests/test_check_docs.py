@@ -1603,6 +1603,13 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v",
                         },
                     },
+                    "TC-WORKFLOW-BUILD-CI-ROM-BUNDLE-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_perf -v",
+                            "python3 -m unittest tools/gba-playtest/tests/test_flashcart_safety.py tools/gba-playtest/tests/test_unit_stat_debug_menu.py scripts.modernize.tests.test_linker_checks -v",
+                        },
+                    },
                 },
             },
         }

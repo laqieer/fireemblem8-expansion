@@ -597,12 +597,15 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
     def check_static_consumers(self, *, selected):
         project = "restoration-of-grado" if selected else "default"
         profile = "primary" if selected else "default"
-        artifact_root = ROOT / "build"
-        if selected:
-            artifact_root = artifact_root / "projects" / project / profile
+        build_root = "build" if selected else "build/expansion-modern"
+        artifact_root = (
+            ROOT / "build" / "projects" / project / profile
+            if selected
+            else ROOT / "build" / "expansion-modern"
+        )
         self.run_command([
             "make", "--no-print-directory", f"-j{max(1, os.cpu_count() or 1)}", "FE8_PROJECT=" + project,
-            "FE8_PROJECT_PROFILE=" + profile, "MODERN_BUILD_ROOT=build",
+            "FE8_PROJECT_PROFILE=" + profile, "MODERN_BUILD_ROOT=" + build_root,
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "expansion-modern-rom",
         ], cwd=ROOT, timeout=900)
         elf = modern_elf("debug", build_root=artifact_root)

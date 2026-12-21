@@ -752,7 +752,7 @@ class ModernMakePerfWiringTests(unittest.TestCase):
         self.assertIsNotNone(debug_header)
         assert debug_header is not None
         self.assertIn("expansion-modern-debugtools-phase-control-check", debug_header)
-        self.assertIn("expansion-modern-debugtools-phase-control-profile-rom", debug_header)
+        self.assertNotIn("expansion-modern-debugtools-phase-control-profile-rom", debug_header)
         for shard_idx in range(1, 5):
             self.assertIn(
                 f"expansion-modern-native-project-shard-{shard_idx}-check",
@@ -792,6 +792,133 @@ class ModernMakePerfWiringTests(unittest.TestCase):
                 collected.extend(tok for tok in after if not tok.startswith("-"))
         self.assertEqual(len(collected), 27)
         self.assertEqual(len(set(collected)), 27)
+
+    def test_orthogonal_profile_rom_bundles_and_warmup_gate(self):
+        debug_db = self._make_db("MODERN_CONFIG=debug", "MODERN_ABI=aapcs")
+        release_db = self._make_db("MODERN_CONFIG=release", "MODERN_ABI=aapcs")
+
+        # 1. Flashcart + Unit Stat Debug Menu share one orthogonal enabled bundle ROM
+        #    and reuse expansion-modern-rom for their un-overridden disabled controls.
+        for cfg, db in (("debug", debug_db), ("release", release_db)):
+            with self.subTest(config=cfg):
+                fc_header = make_database_rule_header(db, "expansion-modern-flashcart-check")
+                us_header = make_database_rule_header(
+                    db, "expansion-modern-unit-stat-debug-menu-check"
+                )
+                self.assertIsNotNone(fc_header)
+                self.assertIsNotNone(us_header)
+                assert fc_header is not None and us_header is not None
+                self.assertIn("expansion-modern-flashcart-unit-stat-bundle-rom", fc_header)
+                self.assertIn("expansion-modern-rom", fc_header)
+                self.assertNotIn("expansion-modern-flashcart-disabled-rom", fc_header)
+                self.assertIn("expansion-modern-flashcart-unit-stat-bundle-rom", us_header)
+                self.assertIn("expansion-modern-rom", us_header)
+                self.assertNotIn("expansion-modern-unit-stat-debug-menu-disabled-rom", us_header)
+
+                bundle_rule = make_database_rule(
+                    db, "expansion-modern-flashcart-unit-stat-bundle-rom"
+                )
+                self.assertIsNotNone(bundle_rule)
+                assert bundle_rule is not None
+                self.assertIn("EXPANSION_EZFLASH_OMEGA=1", bundle_rule)
+                self.assertIn("EXPANSION_UNIT_STAT_DEBUG_MENU=1", bundle_rule)
+
+        # Negative control: explicit flashcart or unit-stat overrides fall back to
+        # dedicated isolated disabled-profile ROMs instead of reusing expansion-modern-rom.
+        override_db = self._make_db(
+            "MODERN_CONFIG=debug",
+            "MODERN_ABI=aapcs",
+            "EXPANSION_EZFLASH_OMEGA=1",
+            "EXPANSION_UNIT_STAT_DEBUG_MENU=1",
+        )
+        fc_override_header = make_database_rule_header(
+            override_db, "expansion-modern-flashcart-check"
+        )
+        us_override_header = make_database_rule_header(
+            override_db, "expansion-modern-unit-stat-debug-menu-check"
+        )
+        assert fc_override_header is not None and us_override_header is not None
+        self.assertIn("expansion-modern-flashcart-disabled-rom", fc_override_header)
+        self.assertIn("expansion-modern-unit-stat-debug-menu-disabled-rom", us_override_header)
+        self.assertIn("expansion-modern-unit-stat-debug-menu-enabled-rom", us_override_header)
+        self.assertNotIn("expansion-modern-flashcart-unit-stat-bundle-rom", us_override_header)
+
+        # Custom FE8_PROJECT or explicit F-prefixed game code keeps unit-stat-debug-menu-check
+        # decoupled from FLASHCART_SAFE_HEADER rejections.
+        project_db = self._make_db(
+            "MODERN_DRY_RUN=1",
+            "MODERN_CONFIG=debug",
+            "MODERN_ABI=aapcs",
+            "FE8_PROJECT=restoration-of-grado",
+            "FE8_PROJECT_PROFILE=primary",
+            "EXPANSION_ROM_GAME_CODE=FE8X",
+        )
+        us_project_header = make_database_rule_header(
+            project_db, "expansion-modern-unit-stat-debug-menu-check"
+        )
+        assert us_project_header is not None
+        self.assertIn("expansion-modern-unit-stat-debug-menu-enabled-rom", us_project_header)
+        self.assertNotIn("expansion-modern-flashcart-unit-stat-bundle-rom", us_project_header)
+
+        # 2. Debug phase-control reuses blue-phase-delegate-profile-rom; release uses default ROM.
+        pc_debug_header = make_database_rule_header(
+            debug_db, "expansion-modern-debugtools-phase-control-check"
+        )
+        pc_release_header = make_database_rule_header(
+            release_db, "expansion-modern-debugtools-phase-control-check"
+        )
+        assert pc_debug_header is not None and pc_release_header is not None
+        self.assertIn("expansion-modern-blue-phase-delegate-profile-rom", pc_debug_header)
+        self.assertNotIn("expansion-modern-debugtools-phase-control-profile-rom", pc_debug_header)
+        self.assertIn("expansion-modern-rom", pc_release_header)
+
+        # 3. Debug internal-probe bundle consolidates passive accelerated-fidelity and
+        #    autoplay-strategy disabled telemetry probes; release omits unused strategy-disabled ROM.
+        for check_target in (
+            "expansion-modern-autoplay-accelerated-fidelity-check",
+            "expansion-modern-autoplay-strategy-runtime-check",
+        ):
+            hdr = make_database_rule_header(debug_db, check_target)
+            self.assertIsNotNone(hdr)
+            assert hdr is not None
+            self.assertIn("expansion-modern-debug-probe-bundle-rom", hdr)
+
+        probe_bundle_rule = make_database_rule(debug_db, "expansion-modern-debug-probe-bundle-rom")
+        assert probe_bundle_rule is not None
+        for define in (
+            "-DFE8_AUTOPLAY_EVENT_TRACE_TEST=1",
+            "-DFE8_AUTOPLAY_STRATEGY_RUNTIME_TEST=1",
+        ):
+            self.assertIn(define, probe_bundle_rule)
+        self.assertNotIn("-DFE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST=1", probe_bundle_rule)
+
+        strat_release_header = make_database_rule_header(
+            release_db, "expansion-modern-autoplay-strategy-runtime-check"
+        )
+        assert strat_release_header is not None
+        self.assertIn("expansion-modern-autoplay-strategy-profile-rom", strat_release_header)
+        self.assertNotIn("expansion-modern-autoplay-strategy-disabled-profile-rom", strat_release_header)
+        self.assertNotIn("expansion-modern-debug-probe-bundle-rom", strat_release_header)
+
+        # 4. Order-only warmup gate activates ONLY when expansion-modern-linker-check is in
+        #    MAKECMDGOALS, never forcing expansion-modern-rom on standalone profile targets.
+        standalone_bundle_hdr = make_database_rule_header(
+            debug_db, "expansion-modern-flashcart-unit-stat-bundle-rom"
+        )
+        assert standalone_bundle_hdr is not None
+        self.assertNotIn("expansion-modern-rom", standalone_bundle_hdr)
+
+        linker_goal_db = self._make_db(
+            "MODERN_DRY_RUN=1",
+            "MODERN_CONFIG=debug",
+            "MODERN_ABI=aapcs",
+            "expansion-modern-linker-check",
+        )
+        linker_bundle_hdr = make_database_rule_header(
+            linker_goal_db, "expansion-modern-flashcart-unit-stat-bundle-rom"
+        )
+        assert linker_bundle_hdr is not None
+        self.assertIn("| expansion-modern-rom", linker_bundle_hdr)
 
 
 class RecursiveWorklistSummaryTests(unittest.TestCase):

@@ -871,6 +871,7 @@
         "TC-WORKFLOW-LEGACY-BUILD-BOUNDED-001",
         "TC-WORKFLOW-BUILD-CI-SPLIT-001",
         "TC-WORKFLOW-BUILD-CI-PERF-001",
+        "TC-WORKFLOW-BUILD-CI-ROM-BUNDLE-001",
         "TC-WORKFLOW-MANUAL-HANDOFF-001",
         "TC-WORKFLOW-STACKED-CI-001",
         "TC-WORKFLOW-BODY-EDIT-001",
@@ -7413,6 +7414,38 @@
         {
           "command": "python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v",
           "evidence": "scripts/texttools/tests/test_multilang_codec.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-WORKFLOW-BUILD-CI-ROM-BUNDLE-001",
+      "title": "Consolidate orthogonal Step-14 profile ROMs and warm caches before fan-out",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/592"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-workflow-build-ci-rom-bundle-001-consolidate-orthogonal-step-14-profile-roms-and-warm-caches-before-fan-out",
+      "profiles": [
+        "Full candidate and master Build CI on ubuntu-24.04; clean source checkout with Python 3 and GNU Make"
+      ],
+      "purpose": "Eliminate redundant and mutually orthogonal auxiliary ROM builds and initial cold-cache stampedes inside expansion-modern-linker-check without dropping any scenario, assertion, or override-isolation guarantee.",
+      "prerequisites": "Clean candidate checkout with Python 3 and GNU Make for local checks; candidate PR and resulting master Build CI runs for end-to-end Step 14 verification.",
+      "actions": "Run tests.workflows.test_build_ci_perf, test_flashcart_safety.py, test_unit_stat_debug_menu.py, and scripts.modernize.tests.test_linker_checks; then verify consolidated target-ROM checks on candidate and master Build CI.",
+      "expected_result": "flashcart-check and unit-stat-debug-menu-check share expansion-modern-flashcart-unit-stat-bundle-rom and reuse un-overridden expansion-modern-rom as their disabled control; debug phase-control-check reuses blue-phase-delegate-profile-rom; debug accelerated-fidelity and autoplay-strategy disabled control share expansion-modern-debug-probe-bundle-rom while debugtools-diagnostics stays isolated and release omits unused strategy-disabled ROMs; auxiliary profile ROMs order behind expansion-modern-rom only under expansion-modern-linker-check; and GradoVisualNativeTests.test_default_static_consumers reuses build/expansion-modern.",
+      "negative_control": "Explicit CLI, environment, or configure overrides to flashcart, header, or unit-stat flags fall back to dedicated isolated disabled-profile ROMs rather than reusing a contaminated default ROM; active map-idle hooks (FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST) and conflicting menu, IWRAM, chapter-fixture, and locale-headroom profiles stay isolated.",
+      "interactions": "Preserves all 11 Build CI jobs, standalone profile-ROM targets, and every runtime/symbol/metadata/SRAM/budget assertion; dependencies and conflicts: none.",
+      "save_compatibility": "No production ROM, EWRAM, IWRAM, configuration-fingerprint, or save-format compatibility changes.",
+      "cleanup": "Unit tests clean up temporary directories on exit and new bundle build roots are listed in CLEAN_DIRS.",
+      "limitations": "Shared runner contention introduces minor wall-clock variance across runs; no manual judgment applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_perf -v",
+          "evidence": "tests/workflows/test_build_ci_perf.py"
+        },
+        {
+          "command": "python3 -m unittest tools/gba-playtest/tests/test_flashcart_safety.py tools/gba-playtest/tests/test_unit_stat_debug_menu.py scripts.modernize.tests.test_linker_checks -v",
+          "evidence": "scripts/modernize/tests/test_linker_checks.py"
         }
       ]
     }
