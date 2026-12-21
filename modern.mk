@@ -5190,7 +5190,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
 		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
-		"$(PYTHON)" -m unittest \
+		"$(PYTHON)" scripts/modernize/run_parallel_unittest.py \
 		scripts.modernize.tests.test_expansion_config.BluePhaseDelegateFlagTests \
 		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_text_context_records_actual_recipes_without_catalog \
 		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_context_keeps_implicit_makefile_with_preloaded_input \
@@ -5225,7 +5225,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
 		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
-		"$(PYTHON)" -m unittest discover \
+		"$(PYTHON)" scripts/modernize/run_parallel_unittest.py discover \
 		-s tools/gba-playtest/tests -p 'test_grado_*_native.py' -v
 endif
 	"$(PYTHON)" scripts/shiftcheck/scan_build_addrs.py \

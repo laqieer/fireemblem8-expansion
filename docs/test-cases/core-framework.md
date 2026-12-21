@@ -2335,3 +2335,69 @@ The unittest cleans its transient build directory automatically. No ROM or
 external asset is needed for the host checks; full ROM integration is covered
 by modern default and Restoration of Grado builds.
 
+## TC-CI-BUILD-OPT-001: Parallelize isolated debug native unittest suites in CI build job
+
+- **Feature / originating issue:** `modern-framework-build` /
+  [#577](https://github.com/laqieer/fireemblem8-expansion/issues/577).
+- **Supported configuration or artifact:** clean source checkout with Python 3
+  and modern `arm-none-eabi` toolchain; `make expansion-modern-linker-check
+  MODERN_CONFIG=debug MODERN_ABI=aapcs -j4` inside `.github/workflows/build.yml`
+  (`build` job).
+- **Prerequisites and clean starting state:** repository root; no base ROM or
+  workflow-topology change required.
+
+### Actions
+
+1. Run `python3 -m unittest tests.workflows.test_run_parallel_unittest -v` to
+   exercise `scripts/modernize/run_parallel_unittest.py` in explicit-target
+   and `discover` modes, verifying concurrent speedup, failing-target
+   propagation, empty-discovery refusal, import-error refusal, zero-test
+   target refusal, and invalid `--workers` rejection.
+2. Run `python3 -m unittest scripts.workflow_pilot.tests.test_review_subjects.GradoNativeDiscoveryTests tests.workflows.test_build_ci_topology -v`
+   to confirm `expansion-modern-linker-check`'s Make database rule and the
+   11-job CI workflow contract remain intact.
+3. Run `make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs -j4`
+   in CI (`build` job) and verify all 45 explicit native tests, all 4
+   discovered `test_grado_*_native.py` modules (reusing
+   `build/expansion-modern` for the default debug ROM in
+   `test_default_static_consumers`), and all subsequent `build` steps pass
+   well within the 90-minute job timeout.
+
+### Expected result
+
+`run_parallel_unittest.py` executes isolated targets concurrently across up
+to `min(4, cpu_count)` workers, prints clean non-interleaved per-target logs
+and wall/cumulative timing summaries, and passes every existing test in
+`expansion-modern-linker-check` with zero dropped coverage while cutting
+~20+ minutes from the CI `build` job. `test_default_static_consumers` reuses
+the already-built `build/expansion-modern/debug/aapcs/fireemblem8.{gba,elf}`
+instead of compiling a second default debug ROM into `build/debug/aapcs/`.
+
+### Negative control
+
+A failing test target, an empty `discover` pattern, a broken module import,
+a target executing 0 tests (`Ran 0 tests`), or `--workers 0` each fail closed
+with a non-zero exit status and clear stderr diagnostic.
+
+### Interactions and save compatibility
+
+Build/test runner optimization only; `.github/workflows/build.yml` job
+topology, required checks, ROM/RAM layout, save schema, and archival builds
+are completely unchanged.
+
+### Automation
+
+- `python3 -m unittest tests.workflows.test_run_parallel_unittest -v`
+  — `tests/workflows/test_run_parallel_unittest.py`.
+- `python3 -m unittest scripts.workflow_pilot.tests.test_review_subjects.GradoNativeDiscoveryTests tests.workflows.test_build_ci_topology -v`
+  — `scripts/workflow_pilot/tests/test_review_subjects.py` and
+  `tests/workflows/test_build_ci_topology.py`.
+
+### Cleanup and limitations
+
+Each test uses a `TemporaryDirectory` cleaned automatically on exit. Observed
+wall-clock speedup depends on runner core count and CPU variance; this change
+optimizes the debug native unittest bottleneck without altering workflow job
+count or timeout policy.
+
+
