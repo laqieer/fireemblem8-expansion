@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
     uint32_t bmapScr = (uint32_t)strtoul(argv[12], NULL, 0);
     uint32_t opinfoScr = (uint32_t)strtoul(argv[13], NULL, 0);
     int test_class_reel = atoi(argv[14]);
+    const char *credit_dump_path = (argc > 15) ? argv[15] : NULL;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom);
@@ -152,6 +153,13 @@ int main(int argc, char **argv) {
     }
     uint32_t ribbon_hash = fnv1a_region(16, 84, 224, 120);
     uint32_t credit_fb_hash = fnv1a_region(24, 148, 216, 156);
+    if (credit_dump_path && credit_dump_path[0]) {
+        FILE *cf = fopen(credit_dump_path, "wb");
+        if (cf) {
+            fwrite(&gFB[148 * 240], sizeof(uint32_t), 240 * 8, cf);
+            fclose(cf);
+        }
+    }
     uint32_t vram_credit_hash = 2166136261u;
     for (uint32_t off = 0; off < 1024u; off++) {
         vram_credit_hash ^= rd8(core, 0x06013000u + off);
@@ -759,18 +767,29 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
         syms = _read_elf_symbols(elf_path)
 
         # 1. Verify exact embedded Grado EN/JA/ZH title banner payloads in the built 32 MiB ROM,
-        # and compute exact expected live OBJ VRAM 0x06013000 (tile 0x180) credit-row hashes.
+        # and compute exact expected live OBJ VRAM 0x06013000 (tile 0x180) credit-row hashes
+        # plus screen-projected source strips for pixel-exact live PPU verification.
         expected_vram_credit_hashes: dict[int, int] = {}
         stock_vram_credit_hashes: dict[int, int] = {}
         expected_white_pixels: dict[int, int] = {}
+        expected_credit_grids: dict[int, tuple[list[list[int]], int, int]] = {}
+        pal_lines = (ROOT / "graphics/titlescreen/title_copyright.pal").read_text(
+            encoding="ascii"
+        ).splitlines()
+        credit_pal_rgb: dict[int, tuple[int, int, int]] = {}
+        for idx in range(16):
+            r8, g8, b8 = (int(v) for v in pal_lines[3 + idx].split())
+            credit_pal_rgb[idx] = tuple(
+                ((ch >> 3) << 3) | ((ch >> 3) >> 2) for ch in (r8, g8, b8)
+            )
         with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-rom-check-") as td:
             work = Path(td)
             checks = [
-                (0, 0, "gGfx_SubtitlePressStart", ROOT / "graphics/titlescreen/grado/title_logos.png", ROOT / "graphics/titlescreen/title_logos.png"),
-                (1, 2, "sLocalizedUiJaTitleLabelsPng", ROOT / "graphics/localized_ui/ja/title/grado_labels.png", ROOT / "graphics/localized_ui/ja/title/labels.png"),
-                (2, 2, "sLocalizedUiZhHansTitleLabelsPng", ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png", ROOT / "graphics/localized_ui/zh-Hans/title/labels.png"),
+                (0, 0, 4, 232, "gGfx_SubtitlePressStart", ROOT / "graphics/titlescreen/grado/title_logos.png", ROOT / "graphics/titlescreen/title_logos.png"),
+                (1, 2, 16, 200, "sLocalizedUiJaTitleLabelsPng", ROOT / "graphics/localized_ui/ja/title/grado_labels.png", ROOT / "graphics/localized_ui/ja/title/labels.png"),
+                (2, 2, 16, 200, "sLocalizedUiZhHansTitleLabelsPng", ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png", ROOT / "graphics/localized_ui/zh-Hans/title/labels.png"),
             ]
-            for loc_idx, tile_row, sym_name, grado_png, stock_png in checks:
+            for loc_idx, tile_row, base_x, oam_w, sym_name, grado_png, stock_png in checks:
                 addr = syms[sym_name]
                 rom_off = addr - 0x08000000
                 g_lz = _gbagfx_compress(grado_png, work, f"{sym_name}_g")
@@ -784,6 +803,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 stock_vram_credit_hashes[loc_idx] = _fnv1a_bytes(s_4bpp[row_off : row_off + 1024])
                 g_grid = _decode_4bpp_tile_row(g_4bpp, tile_row)
                 expected_white_pixels[loc_idx] = sum(1 for row in g_grid for v in row if v == 14)
+                expected_credit_grids[loc_idx] = (g_grid, base_x, oam_w)
 
         if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
             if require_live:
@@ -806,8 +826,35 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     self.fail(msg)
                 self.skipTest(msg)
 
+            def _assert_rendered_credit_matches(
+                fb_rows: list[list[tuple[int, int, int]]],
+                src_grid: list[list[int]],
+                base_x: int,
+                oam_w: int,
+                label: str,
+            ) -> None:
+                mismatches = 0
+                checked_opaque = 0
+                for y in range(8):
+                    for x in range(oam_w):
+                        idx = src_grid[y][x]
+                        if idx == 0:
+                            continue
+                        sx = base_x + x
+                        if 0 <= sx < 240:
+                            checked_opaque += 1
+                            if fb_rows[y][sx] != credit_pal_rgb[idx]:
+                                mismatches += 1
+                self.assertGreater(checked_opaque, 500, f"{label}: too few opaque credit pixels")
+                self.assertEqual(
+                    mismatches,
+                    0,
+                    f"{label}: {mismatches}/{checked_opaque} opaque rendered credit pixels mismatched source strip",
+                )
+
             ribbon_hashes: list[int] = []
             for loc_idx, test_cr in ((0, 1), (1, 0), (2, 0)):
+                credit_dump = work / f"credit_strip_{loc_idx}.rgba"
                 res = subprocess.run(
                     [
                         str(exe), str(rom_path), str(loc_idx),
@@ -816,7 +863,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         hex(syms["ProcScr_OpAnim"]), hex(syms["gProcScr_TitleScreen"]),
                         hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
                         hex(syms["ProcScr_WorldMapWrapper"]), hex(syms["gProc_BMapMain"]),
-                        hex(syms["gProcScr_opinfo"]), str(test_cr),
+                        hex(syms["gProcScr_opinfo"]), str(test_cr), str(credit_dump),
                     ],
                     capture_output=True, text=True, check=True, timeout=60,
                 )
@@ -847,6 +894,33 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertGreaterEqual(obs["credit_white_min_x"], 32, obs)
                 self.assertLessEqual(obs["credit_white_max_x"], 207, obs)
                 self.assertNotEqual(obs["credit_fb_hash"], 0, obs)
+                raw_fb = credit_dump.read_bytes()
+                self.assertEqual(len(raw_fb), 240 * 8 * 4)
+                fb_rows = [
+                    [
+                        (
+                            raw_fb[(y * 240 + x) * 4 + 0],
+                            raw_fb[(y * 240 + x) * 4 + 1],
+                            raw_fb[(y * 240 + x) * 4 + 2],
+                        )
+                        for x in range(240)
+                    ]
+                    for y in range(8)
+                ]
+                src_grid, base_x, oam_w = expected_credit_grids[loc_idx]
+                _assert_rendered_credit_matches(
+                    fb_rows, src_grid, base_x, oam_w, f"locale {loc_idx} live credit"
+                )
+                # Negative control: vertically flipping the rendered strip must fail
+                # exact opaque-pixel geometry comparison even though white-pixel counts match.
+                with self.assertRaises(AssertionError):
+                    _assert_rendered_credit_matches(
+                        list(reversed(fb_rows)),
+                        src_grid,
+                        base_x,
+                        oam_w,
+                        f"locale {loc_idx} flipped negative control",
+                    )
                 ribbon_hashes.append(obs["ribbon_hash"])
                 if test_cr:
                     self.assertEqual(obs["class_reel_class"], CLASS_RECRUIT, obs)
