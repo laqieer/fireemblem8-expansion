@@ -716,6 +716,10 @@ static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
         case TERRAIN_WATER:
         case TERRAIN_BRACE:
         case TERRAIN_MAST:
+        case TERRAIN_TILE_2C:
+        case TERRAIN_TILE_2E:
+        case TERRAIN_BONE:
+        case TERRAIN_DARK:
             return FALSE;
         default:
             return TRUE;

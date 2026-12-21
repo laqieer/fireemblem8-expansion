@@ -1,4 +1,4 @@
-"""Regression tests for Restoration of Grado 22-chapter map, tileset, event, and enemy-name overhaul (TC-GRADO-MAPS-001)."""
+"""Regression tests for Restoration of Grado 22-chapter map, tileset, event, and enemy-name overhaul (TC-GRADO-MAPS-001, TC-GRADO-MAPS-002)."""
 
 from collections import deque
 import json
@@ -466,6 +466,177 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         )
 
         self.assertGreaterEqual(checked_units, 120, "Expected to audit >=120 red UnitDefinitions across 22 chapters")
+
+    def test_tc_grado_maps_002_coherent_multitile_landmarks_shops_and_tile_diversity(self) -> None:
+        map_changes = parse_map_change_tiles()
+
+        def _audit_landmark_grid(ch_key: str, tc_num: int, grid: list[list[int]]) -> list[str]:
+            errs: list[str] = []
+            terrains = self.tile_configs[tc_num]
+            h = len(grid)
+            w = len(grid[0])
+            distinct_mts = {mt for row in grid for mt in row}
+            if len(distinct_mts) < 15:
+                errs.append(f"{ch_key} has only {len(distinct_mts)} distinct metatiles (< 15)")
+            if tc_num == 3:
+                for y, row in enumerate(grid):
+                    for x, mt in enumerate(row):
+                        if mt == 128:
+                            errs.append(f"{ch_key} ({x},{y}) uses outdoor remnant metatile 128 in indoor TC3")
+            for y, row in enumerate(grid):
+                for x, mt in enumerate(row):
+                    if terrains[mt] == "TERRAIN_VILLAGE_REGULAR" and tc_num != 3:
+                        if not (1 <= x <= w - 2 and 2 <= y <= h - 1):
+                            errs.append(f"{ch_key} village gate ({x},{y}) lacks room for 3x3 village block")
+                            continue
+                        block = [grid[vy][vx] for vy in range(y - 2, y + 1) for vx in range(x - 1, x + 2)]
+                        if len(set(block)) < 9:
+                            errs.append(
+                                f"{ch_key} village at ({x},{y}) is not a full 9-tile 3x3 structure: {block}"
+                            )
+            return errs
+
+        for ch_key, tup in EXPECTED_TILESETS.items():
+            tc_num = TILE_CONFIG_ID_TO_NUM[tup[3]]
+            terrains = self.tile_configs[tc_num]
+            grid = load_map_metatiles(ch_key)
+            with self.subTest(chapter=ch_key):
+                self.assertEqual(_audit_landmark_grid(ch_key, tc_num, grid), [])
+
+                # Verify every Vendor(...) and Armory(...) event resolves to matching shop terrain (base or MapChange)
+                ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+                for sm in re.finditer(r"\b(Vendor|Armory)\s*\([^,]+,\s*(\d+)\s*,\s*(\d+)\s*\)", ev_text):
+                    skind = sm.group(1).upper()
+                    sx, sy = int(sm.group(2)), int(sm.group(3))
+                    want_terr = f"TERRAIN_{skind}"
+                    base_terr = terrains[grid[sy][sx]]
+                    # TC5 (CH02 Fort) has no TERRAIN_ARMORY metatile and dispatches (1,10) via GradoCh02_GetArmoryItems
+                    if ch_key == "CH02" and (sx, sy) == (1, 10):
+                        self.assertEqual(base_terr, "TERRAIN_ROAD")
+                        continue
+                    if base_terr != want_terr:
+                        mc_terrs = {
+                            terrains[raw_tile >> 2]
+                            for ox, oy, _, vals in map_changes.get(ch_key, [])
+                            if ox == sx and oy == sy
+                            for raw_tile in vals
+                            if raw_tile != 0
+                        }
+                        self.assertIn(
+                            want_terr,
+                            mc_terrs,
+                            f"{ch_key} {skind} at ({sx},{sy}) has {base_terr} and no {want_terr} MapChange",
+                        )
+
+        # Negative controls: isolated 1x1 village gate and indoor TC3 metatile 128 must fail closed
+        bad_ch01 = [r[:] for r in load_map_metatiles("CH01")]
+        bad_ch01[3][5] = bad_ch01[3][4]  # duplicate roof metatile in 3x3 village block above (5,4)
+        self.assertTrue(_audit_landmark_grid("CH01", 1, bad_ch01))
+
+        bad_ch17 = [r[:] for r in load_map_metatiles("CH17")]
+        bad_ch17[3][10] = 128
+        self.assertTrue(_audit_landmark_grid("CH17", 3, bad_ch17))
+
+    def test_tc_grado_maps_002_ground_infantry_reachability_and_zero_trapped_spawns(self) -> None:
+        movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+        foot_costs: dict[str, int] = next(
+            p["normal"]["values"] for p in movecost_doc["profiles"] if p["profile"] == "CommonT2"
+        )
+
+        classes_doc = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+        flyer_classes = {
+            row["class"]
+            for row in classes_doc["classes"]
+            if any(a in row.get("attributes", []) for a in ("CA_PEGASUS", "CA_WYVERN"))
+            or row["class"] in ("CLASS_GORGON", "CLASS_MOGALL", "CLASS_ARCH_MOGALL", "CLASS_GARGOYLE", "CLASS_DEATHGOYLE", "CLASS_DRACO_ZOMBIE", "CLASS_PHANTOM")
+        }
+
+        map_changes = parse_map_change_tiles()
+        chdata_text = CHAPTERDATA_C.read_text(encoding="utf-8")
+
+        def _reachable_from(
+            terrs_base: list[list[str]],
+            terrs_open: list[list[str]],
+            starts: list[tuple[int, int]],
+        ) -> set[tuple[int, int]]:
+            h = len(terrs_open)
+            w = len(terrs_open[0])
+            seen = set(starts)
+            q = deque(starts)
+            while q:
+                x, y = q.popleft()
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen:
+                        if foot_costs[terrs_base[ny][nx]] > 0 or foot_costs[terrs_open[ny][nx]] > 0:
+                            seen.add((nx, ny))
+                            q.append((nx, ny))
+            return seen
+
+        unit_re = re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.DOTALL)
+        for ch_key, tup in EXPECTED_TILESETS.items():
+            tc_num = TILE_CONFIG_ID_TO_NUM[tup[3]]
+            terrains = self.tile_configs[tc_num]
+            grid = load_map_metatiles(ch_key)
+            w, h = CHAPTER_DIMS[ch_key]
+            base_terrs = [[terrains[grid[y][x]] for x in range(w)] for y in range(h)]
+            open_terrs = [r[:] for r in base_terrs]
+            for ox, oy, _, vals in map_changes.get(ch_key, []):
+                for idx, raw_tile in enumerate(vals):
+                    if raw_tile != 0 and ox + idx < w and oy < h:
+                        open_terrs[oy][ox + idx] = terrains[raw_tile >> 2]
+
+            ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+            blue_starts: list[tuple[int, int]] = []
+            with self.subTest(chapter=ch_key):
+                for bm in unit_re.finditer(ev_text):
+                    blk = bm.group(0)
+                    fm = re.search(r"\.allegiance\s*=\s*(FACTION_ID_[A-Z]+)", blk)
+                    clm = re.search(r"\.classIndex\s*=\s*(CLASS_[A-Z0-9_]+)", blk)
+                    xm = re.search(r"\.xPosition\s*=\s*(\d+)", blk)
+                    ym = re.search(r"\.yPosition\s*=\s*(\d+)", blk)
+                    if not (fm and clm and xm and ym):
+                        continue
+                    fac, cls_id, ux, uy = fm.group(1), clm.group(1), int(xm.group(1)), int(ym.group(1))
+                    self.assertTrue(0 <= ux < w and 0 <= uy < h, f"{ch_key} spawn ({ux},{uy}) out of bounds")
+                    if cls_id not in flyer_classes:
+                        self.assertGreater(
+                            foot_costs[base_terrs[uy][ux]],
+                            0,
+                            f"{ch_key} ground unit ({cls_id}, {fac}) at ({ux},{uy}) stands on impassable {base_terrs[uy][ux]}",
+                        )
+                    if fac == "FACTION_ID_BLUE":
+                        blue_starts.append((ux, uy))
+
+                self.assertTrue(blue_starts, f"{ch_key} must define at least one blue starting unit")
+                reach = _reachable_from(base_terrs, open_terrs, blue_starts)
+
+                for (lx, ly) in parse_location_events(ch_key):
+                    self.assertIn((lx, ly), reach, f"{ch_key} location event ({lx},{ly}) unreachable by foot")
+                for sm in re.finditer(r"\b(Vendor|Armory)\s*\([^,]+,\s*(\d+)\s*,\s*(\d+)\s*\)", ev_text):
+                    sx, sy = int(sm.group(2)), int(sm.group(3))
+                    self.assertIn((sx, sy), reach, f"{ch_key} shop ({sx},{sy}) unreachable by foot")
+
+                ch_suf = ch_key[2:].capitalize() if ch_key != "CHFINAL" else "Final"
+                cdm = re.search(
+                    rf"sGradoCh{ch_suf}ChapterData\s*=\s*\{{(.*?)\n\}};",
+                    chdata_text,
+                    re.DOTALL | re.IGNORECASE,
+                )
+                if cdm and "GOAL_TYPE_SEIZE" in cdm.group(1):
+                    dx = re.search(r"\.destPosX\s*=\s*(\d+)", cdm.group(1))
+                    dy = re.search(r"\.destPosY\s*=\s*(\d+)", cdm.group(1))
+                    if dx and dy:
+                        seize_xy = (int(dx.group(1)), int(dy.group(1)))
+                        self.assertIn(seize_xy, reach, f"{ch_key} Seize tile {seize_xy} unreachable by foot")
+
+        # Negative control: ringing CH-01 village (11,7) with impassable walls must fail ground BFS
+        g01 = load_map_metatiles("CH01")
+        tc1 = self.tile_configs[1]
+        b01 = [[tc1[g01[y][x]] for x in range(17)] for y in range(12)]
+        for wx, wy in ((10, 7), (12, 7), (11, 6), (11, 8)):
+            b01[wy][wx] = "TERRAIN_WALL_REGULAR"
+        self.assertNotIn((11, 7), _reachable_from(b01, b01, [(3, 9)]))
 
 
 if __name__ == "__main__":

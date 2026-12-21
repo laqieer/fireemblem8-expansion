@@ -568,3 +568,84 @@ Temporary generation directories under `build/` are removed automatically by
 `test_grado_visuals.py`. Aesthetic art judgment is verified visually rather
 than by pixel hash.
 
+
+## TC-GRADO-MAPS-002: Coherent multi-tile map arrangement, landmark integrity, and 22-chapter ground walkability
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #593](https://github.com/laqieer/fireemblem8-expansion/issues/593).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`) and
+  default vanilla negative control (`FE8_PROJECT=default`).
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  Pillow, NumPy, the modern `arm-none-eabi` toolchain, and libmGBA for native
+  runtime checks.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul scripts.assets.tests.test_grado_visuals -v`.
+2. Run the Restoration of Grado slice verifiers (`m1`–`m6`, `m9`, `m10`) across
+   `check-maps`, `check-anchors`, `check-assets`, and `check-native`.
+3. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`
+   and run `python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`.
+
+### Expected result
+
+All 22 Restoration of Grado maps (`CH00`–`CHFINAL`, 21 `.mar` layouts plus
+`CH02.tmx`) use coherent learned-adjacency metatile arrangements (`>= 15`
+distinct metatiles per map) rather than single-tile terrain stamping: every
+outdoor `TERRAIN_VILLAGE_REGULAR` gate sits at `(gx, gy)` of a complete 9-tile
+`3x3` gated village structure, every indoor `TC3` castle map omits leftover
+outdoor mini-fort sprite `128` (`TERRAIN_FORT`), `CH17` features an authentic
+`Ch8Map`-derived southwest sunken water basin (`TERRAIN_WATER`) and `CH10`
+places Boss Weiss on an indoor tribunal throne (`624`) so Enemy Phase `Sleep`
+and Player Phase `Restore` execute cleanly, and every `Vendor`/`Armory` event
+resolves to `TERRAIN_VENDOR`/`TERRAIN_ARMORY` (base or `MapChange`). Across all
+22 chapters, zero non-flying blue/green/red spawns stand on impassable
+`MovCost_CommonT2Normal` terrain, every interactive `Village`, `House`, `Chest`,
+`Vendor`, `Armory`, and `Seize` target is reachable by ground infantry from the
+player deployment group, all 20 mandatory chapters pass `M9` chronological
+no-grind economy and legal-turn clearability (`staff_casts >= 1`,
+`restores >= 1`), and all 107 trilingual wiki pages (`zh-Hans`, `en`, `ja`) and
+22 annotated Live Game Map PNGs validate cleanly.
+
+### Negative control
+
+`FE8_PROJECT=default` keeps all stock FE8 maps and chapter data untouched;
+`test_grado_maps_overhaul.py` fails closed when a `3x3` village block has a
+duplicate/1x1 stamp, when indoor `TC3` metatile `128` is reintroduced, or when
+impassable walls isolate a chapter objective from ground infantry.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/map/layout/grado/`. Dependencies and conflicts: none (`none`).
+Preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), `CH-00`/`CH-02`
+native visual sample points and `coordinates.json` contracts, and all default
+vanilla FE8 builds.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`
+  verifies `3x3` multi-tile village blocks, indoor `TC3` tile cleanliness,
+  metatile diversity, shop terrain parity, `MovCost_CommonT2Normal` spawn and
+  BFS reachability across all 22 chapters, and failure-injection negative
+  controls.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native` and
+  `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+  verify 22-chapter tactical clearability, economy/chest/shop invariants, and
+  playable alpha campaign execution.
+- `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+  verifies trilingual (`zh-Hans`, `en`, `ja`) wiki parity and GBA pixel-level
+  map rendering.
+
+### Cleanup and limitations
+
+Temporary build and wiki-validation directories are removed automatically on
+test exit. Subjective map composition aesthetics remain supplementary visual
+inspection alongside the deterministic structural, walkability, combat-balance,
+and pixel-decoding checks.
+
+
