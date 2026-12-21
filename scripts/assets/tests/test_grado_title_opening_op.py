@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -692,6 +693,28 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
 
         self.assertEqual(screen_strips["en"], screen_strips["ja"], "EN vs JA screen credit mismatch")
         self.assertEqual(screen_strips["en"], screen_strips["zh-Hans"], "EN vs ZH-Hans screen credit mismatch")
+
+        # Stable canonical 4bpp bitmap oracle for the exact 176x8
+        # "© 2026 laqieer / fireemblem8-expansion" strip at screen_x=32..207,
+        # ensuring wording/glyph regressions fail instead of matching only shape/palette.
+        expected_credit_4bpp_sha256 = (
+            "b822fb1a09d528c91ed53dbf4e6b8eb41f447871aef36ac17bd567e38568a911"
+        )
+        canonical_strip = bytes(
+            screen_strips["en"][y][sx] for y in range(8) for sx in range(32, 208)
+        )
+        self.assertEqual(
+            hashlib.sha256(canonical_strip).hexdigest(),
+            expected_credit_4bpp_sha256,
+            "decoded 176x8 4bpp credit bitmap drifted from canonical '© 2026 laqieer / fireemblem8-expansion' oracle",
+        )
+        # Negative control: mutating a single pixel invalidates the content oracle.
+        tampered = bytearray(canonical_strip)
+        tampered[0] ^= 0x0F
+        self.assertNotEqual(
+            hashlib.sha256(bytes(tampered)).hexdigest(),
+            expected_credit_4bpp_sha256,
+        )
 
     def test_opening_class_reel_and_face_montage_providers_and_stock_control(self) -> None:
         if shutil.which("arm-none-eabi-gcc") is None:
