@@ -1401,8 +1401,8 @@ void DebugTools_MapHotkeyCheck(void)
 #endif
 
     /* Yield to the reserved Autoplay activation chord (SELECT+START+R) when
-     * START is also held so DebugTools_MapHotkeyCheck (which runs ahead of
-     * ExpansionAutoplay_TryActivateScenario in PlayerPhase_MainIdle) never
+     * START is also held so this map-phase hotkey check, which runs ahead of
+     * ExpansionAutoplay_TryActivateScenario in PlayerPhase_MainIdle, never
      * intercepts Autoplay in debug builds. */
     if (!DebugTools_IsHubActive()
         && mask != EXPANSION_AUTOPLAY_SCENARIO_HOTKEY_MASK
