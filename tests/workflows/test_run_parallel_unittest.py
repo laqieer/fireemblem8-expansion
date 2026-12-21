@@ -196,6 +196,37 @@ class ParallelUnittestRunnerTests(unittest.TestCase):
             self.assertIn("test_selected_native", res.stderr)
             self.assertIn("configured failure from load_tests", res.stderr)
 
+    def test_discover_preserves_pattern_argument_to_load_tests(self):
+        with tempfile.TemporaryDirectory(prefix="parallel-ut-pattern-") as tmp:
+            root = Path(tmp)
+            suite_dir = root / "suite"
+            suite_dir.mkdir()
+            (suite_dir / "support_pat.py").write_text(
+                "import unittest\n"
+                "class PatternCase(unittest.TestCase):\n"
+                "    def __init__(self, methodName='runTest', observed_pattern=None):\n"
+                "        super().__init__(methodName)\n"
+                "        self.observed_pattern = observed_pattern\n"
+                "    def test_check(self):\n"
+                "        if self.observed_pattern == 'test_*_native.py':\n"
+                "            self.fail('pattern-selected failure from load_tests')\n",
+                encoding="utf-8",
+            )
+            (suite_dir / "test_pattern_native.py").write_text(
+                "import unittest\n"
+                "from support_pat import PatternCase\n"
+                "def load_tests(loader, tests, pattern):\n"
+                "    return unittest.TestSuite([PatternCase('test_check', observed_pattern=pattern)])\n",
+                encoding="utf-8",
+            )
+            res = self._run_runner(
+                ["discover", "-s", "suite", "-p", "test_*_native.py", "-v", "--workers", "2"],
+                cwd=root,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("test_pattern_native", res.stderr)
+            self.assertIn("pattern-selected failure from load_tests", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

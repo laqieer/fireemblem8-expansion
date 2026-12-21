@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import importlib
 import os
 from pathlib import Path
 import re
@@ -189,17 +190,41 @@ def _worker_env(extra_pythonpaths: list[str]) -> dict[str, str]:
     return env
 
 
+def _run_discovered_module_worker(module_name: str, pattern: str, verbose: bool) -> int:
+    loader = unittest.TestLoader()
+    module = importlib.import_module(module_name)
+    suite = loader.loadTestsFromModule(module, pattern=pattern)
+    runner = unittest.TextTestRunner(verbosity=2 if verbose else 1)
+    result = runner.run(suite)
+    if result.testsRun == 0:
+        return 5
+    return 0 if result.wasSuccessful() else 1
+
+
 def _run_one(
     target: str,
     *,
     verbose: bool,
     env: dict[str, str],
     cwd: str,
+    discover_pattern: str | None = None,
 ) -> tuple[str, int, float, str, str]:
-    cmd = [sys.executable, "-m", "unittest"]
-    if verbose:
-        cmd.append("-v")
-    cmd.append(target)
+    if discover_pattern is not None:
+        cmd = [
+            sys.executable,
+            os.path.abspath(__file__),
+            "--worker-module",
+            target,
+            "--worker-pattern",
+            discover_pattern,
+        ]
+        if verbose:
+            cmd.append("-v")
+    else:
+        cmd = [sys.executable, "-m", "unittest"]
+        if verbose:
+            cmd.append("-v")
+        cmd.append(target)
     started = time.monotonic()
     completed = subprocess.run(
         cmd,
@@ -231,7 +256,18 @@ def _run_one(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ns = parse_args(sys.argv[1:] if argv is None else argv)
+    raw_argv = sys.argv[1:] if argv is None else argv
+    if "--worker-module" in raw_argv:
+        wp = argparse.ArgumentParser(prog="run_parallel_unittest.py --worker-module")
+        wp.add_argument("--worker-module", required=True)
+        wp.add_argument("--worker-pattern", required=True)
+        wp.add_argument("-v", "--verbose", action="store_true")
+        wns = wp.parse_args(raw_argv)
+        return _run_discovered_module_worker(
+            wns.worker_module, wns.worker_pattern, wns.verbose
+        )
+
+    ns = parse_args(raw_argv)
     cwd = os.getcwd()
     extra_pythonpaths: list[str] = []
 
@@ -283,7 +319,12 @@ def main(argv: list[str] | None = None) -> int:
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
         futures = {
             pool.submit(
-                _run_one, target, verbose=ns.verbose, env=env, cwd=cwd
+                _run_one,
+                target,
+                verbose=ns.verbose,
+                env=env,
+                cwd=cwd,
+                discover_pattern=ns.pattern if ns.mode == "discover" else None,
             ): target
             for target in targets
         }
