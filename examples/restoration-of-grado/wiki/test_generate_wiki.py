@@ -17,6 +17,8 @@ if str(WIKI_DIR) not in sys.path:
 
 import data_loader  # noqa: E402
 import generate_wiki  # noqa: E402
+import render_maps  # noqa: E402
+import render_portraits  # noqa: E402
 
 
 class TestGradoTrilingualWiki(unittest.TestCase):
@@ -26,8 +28,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         cls.pages = generate_wiki.build_all_pages(cls.game)
 
     def test_exact_page_count_and_validation_clean(self) -> None:
-        # Home + _Sidebar + 3 locales * (1 portal + 22 chapters + 11 data/guide pages) = 104
-        self.assertEqual(len(self.pages), 104)
+        # Home + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 107
+        self.assertEqual(len(self.pages), 107)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
 
@@ -36,18 +38,40 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertEqual(self.pages, second)
 
     def test_cli_write_and_validate_in_temp_dir(self) -> None:
+        from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
             rc = generate_wiki.main(["--repo-root", str(REPO_ROOT), "--out-dir", str(out_dir), "--validate"])
             self.assertEqual(rc, 0)
             written = sorted(p.name for p in out_dir.glob("*.md"))
-            self.assertEqual(len(written), 104)
+            self.assertEqual(len(written), 107)
             self.assertIn("Home.md", written)
             self.assertIn("_Sidebar.md", written)
             for slug in ("ZH", "EN", "JA"):
                 self.assertIn(f"Restoration-of-Grado-{slug}.md", written)
+                self.assertIn(f"Restoration-of-Grado-{slug}-Differences.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-Ch00.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-ChFinal.md", written)
+            # Verify all 22 rendered Live Game Map PNGs exist and have exact expected pixel dimensions
+            map_pngs = sorted((out_dir / "images/maps").glob("*.png"))
+            self.assertEqual(len(map_pngs), 22)
+            for ch in self.game.chapters:
+                png_path = out_dir / "images/maps" / f"{ch.key}.png"
+                self.assertTrue(png_path.is_file(), f"Missing rendered map {png_path}")
+                with Image.open(png_path) as im:
+                    exp_w = render_maps.MARGIN_LEFT + ch.width * render_maps.TILE_PX + render_maps.MARGIN_RIGHT
+                    exp_h = render_maps.MARGIN_TOP + ch.height * render_maps.TILE_PX + render_maps.MARGIN_BOTTOM
+                    self.assertEqual(im.size, (exp_w, exp_h))
+                    self.assertEqual(im.mode, "RGB")
+            # Verify all 26 rendered playable character portrait PNGs exist and are 80x72 RGBA
+            portrait_pngs = sorted((out_dir / "images/portraits").glob("*.png"))
+            self.assertEqual(len(portrait_pngs), 26)
+            for pc in self.game.playable:
+                ppath = out_dir / "images/portraits" / f"{pc.slug.lower()}.png"
+                self.assertTrue(ppath.is_file(), f"Missing rendered portrait {ppath}")
+                with Image.open(ppath) as pim:
+                    self.assertEqual(pim.size, (render_portraits.PORTRAIT_W, render_portraits.PORTRAIT_H))
+                    self.assertEqual(pim.mode, "RGBA")
 
     def test_game_data_parity_across_all_three_locales(self) -> None:
         # Verify key playable stats, bosses, shops, gaiden unlocks, and 4 national endings across zh-Hans/en/ja
@@ -84,6 +108,218 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
             for d in ("CENTRAL", "AUTONOMY", "FOREIGN", "RECKONING"):
                 self.assertIn(f"STATE-DIRECTION = {d}", choices_md)
+
+    def test_live_maps_area_events_reinforcement_tables_and_differences(self) -> None:
+        for loc, slug in (("zh-Hans", "ZH"), ("en", "EN"), ("ja", "JA")):
+            # Every chapter has Live Game Map PNG BEFORE Tactical Terrain Map and unit index columns
+            for ch in self.game.chapters:
+                md = self.pages[f"Restoration-of-Grado-{slug}-{ch.slug}.md"]
+                img_pos = md.find(f"images/maps/{ch.key}.png")
+                tact_pos = md.find("```text\n")
+                self.assertGreater(img_pos, 0, f"{ch.key} missing Live Game Map image in {slug}")
+                self.assertGreater(tact_pos, img_pos, f"{ch.key} Live Game Map must precede Tactical Terrain Map in {slug}")
+                self.assertIn("**`P1`**", md)
+                self.assertIn("**`E1`**", md)
+
+            # Ch.00 has Area A (3x2) and Wave 1/2 Reinforcement tables (R1..)
+            ch00_md = self.pages[f"Restoration-of-Grado-{slug}-Ch00.md"]
+            self.assertIn("**`A`**", ch00_md)
+            self.assertIn("(3, 3)–(5, 4)", ch00_md)
+            self.assertIn("**`R1`**", ch00_md)
+
+            # Ch.02 initial Enemy Roster excludes cutscene-only Roderich group (5 Easy, 6 Normal) + Wave 2 is LOCAL-only
+            ch02_md = self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"]
+            self.assertIn("**`E6`**", ch02_md)     # 2 wavering + 4 normal = 6 initial enemies
+            self.assertNotIn("**`E7`**", ch02_md)  # cutscene-only sGradoCh02RoderichGroup excluded
+            self.assertIn("**5**", ch02_md)        # 2 wavering + 3 easy = 5 easy enemies
+            self.assertIn("**`R1`**", ch02_md)
+            wave2_headings = [ln for ln in ch02_md.splitlines() if ln.startswith("#### ") and ("Wave 2" in ln or "第 2 波" in ln or "増援第2波" in ln)]
+            self.assertEqual(len(wave2_headings), 2)
+            for ln in wave2_headings:
+                self.assertNotIn("`COUNCIL`/`LOCAL`", ln)
+                self.assertIn("`LOCAL`", ln)
+
+            # Ch.01 & Ch.03 Prep-screen P# tables use generic deployment slots (no dummy sentinel names)
+            ch00_p_sec = ch00_md.split("###")[1] if "###" in ch00_md else ch00_md
+            self.assertIn(self.game.playable_by_slug["DUESSEL"].names[loc], ch00_md)
+            ch01_md = self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"]
+            ch01_p_lines = [ln for ln in ch01_md.splitlines() if ln.startswith("| **`P")]
+            self.assertTrue(ch01_p_lines)
+            for pln in ch01_p_lines:
+                self.assertNotIn(self.game.playable_by_slug["ODO"].names[loc], pln)
+                self.assertNotIn(self.game.playable_by_slug["PERRIN"].names[loc], pln)
+                self.assertNotIn(self.game.playable_by_slug["REVA"].names[loc], pln)
+            ch03_md = self.pages[f"Restoration-of-Grado-{slug}-Ch03.md"]
+            ch03_p1 = [ln for ln in ch03_md.splitlines() if ln.startswith("| **`P1`**")]
+            self.assertEqual(len(ch03_p1), 1)
+            self.assertNotIn(self.game.playable_by_slug["CORMAG"].names[loc], ch03_p1[0])
+
+            # Ch.03 includes dynamic Turn 3/5/7 Reinforcement tables, Area A banner, and 7 Easy enemies
+            self.assertIn("**`A`**", ch03_md)
+            self.assertIn("**7**", ch03_md)     # 3 wavering + 4 easy = 7 easy enemies
+            self.assertIn("**`R1`**", ch03_md)
+
+            # Ch.12 documents Boss-alive & Turn-6 STATE-TRUTH = FULL suppression
+            ch12_md = self.pages[f"Restoration-of-Grado-{slug}-Ch12.md"]
+            self.assertIn("TRUTH = FULL", ch12_md)
+
+            # Ch.11 resolves GRADO_CH11_DELIVERY_X1..Y2 -> Area A (17, 5)–(19, 7)
+            ch11_md = self.pages[f"Restoration-of-Grado-{slug}-Ch11.md"]
+            self.assertIn("(17, 5)–(19, 7)", ch11_md)
+
+            # Bosses page must NOT list cutscene-only Ch.02 as a Roderich combat appearance
+            bosses_md = self.pages[f"Restoration-of-Grado-{slug}-Bosses.md"]
+            rod_name = generate_wiki.fmt_char_name(self.game, "GRADO_CHAR_RODERICH", loc)
+            rod_lines = [ln for ln in bosses_md.splitlines() if f"| **{rod_name}** |" in ln]
+            self.assertTrue(rod_lines)
+            for rln in rod_lines:
+                self.assertNotIn(f"Restoration-of-Grado-{slug}-Ch02", rln)
+
+            # Ch.18x marks all 5 memory areas A..E
+            ch18x_md = self.pages[f"Restoration-of-Grado-{slug}-Ch18x.md"]
+            for ltr in ("A", "B", "C", "D", "E"):
+                self.assertIn(f"**`{ltr}`**", ch18x_md)
+
+            # Differences page + Portal highlight cover Amelia/Duessel rebalance, exact vanilla recruitment levels, 8 original characters, & Epoch 256
+            diff_md = self.pages[f"Restoration-of-Grado-{slug}-Differences.md"]
+            self.assertIn("CA_LORD", diff_md)
+            self.assertIn("395%", diff_md)
+            self.assertIn("Epoch 256", diff_md)
+            self.assertIn("CHARACTER_GILLIAM", diff_md)
+            # Verify vanilla recruitment levels come from src/events_udefs.c (not characters.json baseLevel)
+            ewan_name = self.game.playable_by_slug["EWAN"].names[loc]
+            ewan_rows = [ln for ln in diff_md.splitlines() if f"**[{ewan_name}]" in ln]
+            self.assertEqual(len(ewan_rows), 1)
+            self.assertIn("Lv.1", ewan_rows[0])
+            self.assertNotIn("Lv.2", ewan_rows[0])
+            knoll_name = self.game.playable_by_slug["KNOLL"].names[loc]
+            knoll_rows = [ln for ln in diff_md.splitlines() if f"**[{knoll_name}]" in ln]
+            self.assertEqual(len(knoll_rows), 1)
+            self.assertIn("Lv.10", knoll_rows[0])
+            saleh_name = self.game.playable_by_slug["SALEH"].names[loc]
+            saleh_rows = [ln for ln in diff_md.splitlines() if f"**[{saleh_name}]" in ln]
+            self.assertEqual(len(saleh_rows), 1)
+            self.assertIn("Lv.1", saleh_rows[0])
+            self.assertIn("Lv.4", saleh_rows[0])
+            duessel_name = self.game.playable_by_slug["DUESSEL"].names[loc]
+            duessel_rows = [ln for ln in diff_md.splitlines() if f"**[{duessel_name}]" in ln]
+            self.assertEqual(len(duessel_rows), 1)
+            self.assertIn("Lv.8", duessel_rows[0])
+            self.assertIn("Lv.10", duessel_rows[0])
+            cormag_name = self.game.playable_by_slug["CORMAG"].names[loc]
+            cormag_rows = [ln for ln in diff_md.splitlines() if f"**[{cormag_name}]" in ln]
+            self.assertEqual(len(cormag_rows), 1)
+            self.assertIn("Lv.9", cormag_rows[0])
+            self.assertIn("Lv.11", cormag_rows[0])
+            portal_md = self.pages[f"Restoration-of-Grado-{slug}.md"]
+            self.assertIn(f"Restoration-of-Grado-{slug}-Differences", portal_md)
+
+    def test_pixel_level_map_decoding_overlays_and_negative_controls(self) -> None:
+        from dataclasses import replace
+        import numpy as np
+        from PIL import Image
+
+        # 1. Synthetic GBA 4bpp decode + palette bank + H/V flip + animated tile 0x100 fixture
+        # Tile 1 has palette index 1 at top-left (0, 0) and index 2 at bottom-right (7, 7);
+        # Animated tile 0x100 has palette index 3 at top-left (0, 0).
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            obj_gray = np.full((16, 256), 255, dtype=np.uint8)  # 255 -> index 0
+            # Tile 1 sits at x=8..15, y=0..7
+            obj_gray[0, 8] = 255 - 1 * 17   # idx 1 at (0, 0)
+            obj_gray[7, 15] = 255 - 2 * 17  # idx 2 at (7, 7)
+            obj_png = tdir / "obj.png"
+            Image.fromarray(obj_gray, mode="L").save(obj_png)
+
+            anim_gray = np.full((8, 256), 255, dtype=np.uint8)
+            anim_gray[0, 0] = 255 - 3 * 17  # idx 3 at (0, 0) of tile 0x100
+            anim_png = tdir / "anim.png"
+            Image.fromarray(anim_gray, mode="L").save(anim_png)
+
+            tiles = render_maps._load_object_tiles(obj_png, anim_png)
+            self.assertEqual(int(tiles[1, 0, 0]), 1)
+            self.assertEqual(int(tiles[1, 7, 7]), 2)
+            self.assertEqual(int(tiles[0x100, 0, 0]), 3)
+
+            palettes = np.zeros((16, 16, 3), dtype=np.uint8)
+            palettes[0, 1] = (10, 20, 30)
+            palettes[0, 2] = (40, 50, 60)
+            palettes[1, 1] = (110, 120, 130)
+            palettes[1, 2] = (140, 150, 160)
+            palettes[2, 3] = (200, 210, 220)
+
+            # Metatile 0:
+            #   TL = tile 1, pal 0 (unflipped) -> (0,0)=pal0[1], (7,7)=pal0[2]
+            #   TR = tile 1, pal 1, H-flip (0x400) -> (0,7) of subtile = (0,15) has pal1[1]
+            #   BL = tile 1, pal 0, V-flip (0x800) -> (7,0) of subtile = (15,0) has pal0[1]
+            #   BR = anim tile 0x100, pal 2 -> (8,8) has pal2[3]
+            tileconfig = [(
+                1 | (0 << 12),
+                1 | 0x400 | (1 << 12),
+                1 | 0x800 | (0 << 12),
+                0x100 | (2 << 12),
+            )]
+            base = render_maps._render_raw_gba_map(tiles, palettes, tileconfig, [[0]])
+            arr = np.asarray(base)
+            self.assertEqual(tuple(arr[0, 0]), (10, 20, 30))
+            self.assertEqual(tuple(arr[7, 7]), (40, 50, 60))
+            self.assertEqual(tuple(arr[0, 15]), (110, 120, 130))
+            self.assertEqual(tuple(arr[7, 8]), (140, 150, 160))
+            self.assertEqual(tuple(arr[15, 0]), (10, 20, 30))
+            self.assertEqual(tuple(arr[8, 8]), (200, 210, 220))
+
+        # 2. Real chapter rendering: tileset richness, exact overlay coordinates, and negative controls
+        renderer = render_maps.ChapterMapRenderer(self.game)
+        ch00 = self.game.chapters_by_key["CH00"]
+        ch02 = self.game.chapters_by_key["CH02"]
+        ch11 = self.game.chapters_by_key["CH11"]
+
+        def tile_patch(arr: np.ndarray, tx: int, ty: int) -> np.ndarray:
+            x0 = render_maps.MARGIN_LEFT + tx * render_maps.TILE_PX
+            y0 = render_maps.MARGIN_TOP + ty * render_maps.TILE_PX
+            return arr[y0 : y0 + render_maps.TILE_PX, x0 : x0 + render_maps.TILE_PX]
+
+        def has_color(patch: np.ndarray, rgb: tuple[int, int, int]) -> bool:
+            return bool(np.any(np.all(patch == np.array(rgb, dtype=np.uint8), axis=-1)))
+
+        arr00 = np.asarray(renderer.render_chapter_image(ch00))
+        map00 = arr00[
+            render_maps.MARGIN_TOP : render_maps.MARGIN_TOP + ch00.height * render_maps.TILE_PX,
+            render_maps.MARGIN_LEFT : render_maps.MARGIN_LEFT + ch00.width * render_maps.TILE_PX,
+        ]
+        # Reject blank/solid canvas: live FE8 tileset must render many distinct RGB colors
+        self.assertGreater(len(np.unique(map00.reshape(-1, 3), axis=0)), 32)
+        # Ch.00 P1 (Amelia) must render Player blue outline (29, 78, 216) at her exact starting tile
+        idx00 = render_maps.assign_chapter_map_indices(self.game, ch00)
+        p1_u = idx00.player_badges[0][1]
+        self.assertTrue(has_color(tile_patch(arr00, p1_u.x, p1_u.y), (29, 78, 216)))
+
+        # Ch.11 Area A (17, 5)-(19, 7) must render crimson rectangle border (220, 20, 60) on top-left & bottom-right tiles
+        arr11 = np.asarray(renderer.render_chapter_image(ch11))
+        self.assertTrue(has_color(tile_patch(arr11, 17, 5), (220, 20, 60)))
+        self.assertTrue(has_color(tile_patch(arr11, 19, 7), (220, 20, 60)))
+
+        # Ch.02 Boss E6 (Drus) must render Boss gold ring (250, 204, 21) & R1 amber (217, 119, 6);
+        # cutscene-only Roderich tile (13, 2) must NOT have a Boss gold ring!
+        arr02 = np.asarray(renderer.render_chapter_image(ch02))
+        idx02 = render_maps.assign_chapter_map_indices(self.game, ch02)
+        self.assertEqual(len(idx02.enemy_badges), 6)
+        boss_matches = [u for _, u, is_boss in idx02.enemy_badges if is_boss]
+        self.assertEqual(len(boss_matches), 1)
+        self.assertTrue(has_color(tile_patch(arr02, boss_matches[0].x, boss_matches[0].y), (250, 204, 21)))
+        self.assertFalse(has_color(tile_patch(arr02, 13, 2), (250, 204, 21)))
+        _, rx, ry = idx02.reinf_badges[0]
+        self.assertTrue(has_color(tile_patch(arr02, rx, ry), (217, 119, 6)))
+
+        # Negative controls:
+        # (a) Stripping all units/areas removes crimson border & blue badge pixels
+        ch11_bare = replace(ch11, area_events=[], player_start_units=[], npc_units=[], initial_enemies_normal=[], reinforcement_waves=[])
+        arr11_bare = np.asarray(renderer.render_chapter_image(ch11_bare))
+        self.assertFalse(has_color(tile_patch(arr11_bare, 17, 5), (220, 20, 60)))
+        # (b) Swapping palette/tileset changes underlying GBA map pixels measurably
+        ch00_alt_pal = replace(ch00, palette_id=ch11.palette_id)
+        arr00_alt = np.asarray(renderer.render_chapter_image(ch00_alt_pal))
+        self.assertFalse(np.array_equal(arr00, arr00_alt))
 
     def test_tactical_map_dimensions_match_live_maps(self) -> None:
         for ch in self.game.chapters:
@@ -177,11 +413,162 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             errs = generate_wiki.validate_pages(mut_leak, self.game)
             self.assertTrue(any("unexpected CJK text" in e for e in errs), f"Expected leakage error on {target_fn}")
 
+        # 5. Unexpected / missing map or portrait image link fails validation
+        mut_img = dict(self.pages)
+        mut_img["Restoration-of-Grado-EN-Ch00.md"] += "\n![Bad](images/maps/NO_SUCH_MAP.png)\n"
+        errs = generate_wiki.validate_pages(mut_img, self.game)
+        self.assertTrue(any("unexpected image link" in e for e in errs))
+
+        mut_bad_portrait = dict(self.pages)
+        mut_bad_portrait["Restoration-of-Grado-EN-Characters-Recruitment.md"] += "\n![Bad](images/portraits/no_such_unit.png)\n"
+        errs = generate_wiki.validate_pages(mut_bad_portrait, self.game)
+        self.assertTrue(any("unexpected image link" in e for e in errs))
+
+        mut_drop_portrait = dict(self.pages)
+        mut_drop_portrait["Restoration-of-Grado-JA-Characters-Recruitment.md"] = (
+            mut_drop_portrait["Restoration-of-Grado-JA-Characters-Recruitment.md"].replace("images/portraits/amelia.png", "")
+        )
+        errs = generate_wiki.validate_pages(mut_drop_portrait, self.game)
+        self.assertTrue(any("missing portrait image images/portraits/amelia.png" in e for e in errs))
+
         # 4. Placeholder token
         mut_todo = dict(self.pages)
         mut_todo["Restoration-of-Grado-ZH-Ch01.md"] += "\nTODO: finish section\n"
         errs = generate_wiki.validate_pages(mut_todo, self.game)
         self.assertTrue(any("placeholder token TODO" in e for e in errs))
+
+    def test_character_portraits_parity_pixel_decoding_and_negative_controls(self) -> None:
+        import struct
+        import numpy as np
+
+        # 1. Every Character Recruitment & Profiles page across ZH/EN/JA pairs every playable character with its portrait
+        for loc, slug in (("zh-Hans", "ZH"), ("en", "EN"), ("ja", "JA")):
+            rec_md = self.pages[f"Restoration-of-Grado-{slug}-Characters-Recruitment.md"]
+            for pc in self.game.playable:
+                img_rel = f"images/portraits/{pc.slug.lower()}.png"
+                row_matches = [
+                    ln for ln in rec_md.splitlines()
+                    if f"| **{generate_wiki.esc_md(pc.names[loc])}** |" in ln
+                ]
+                self.assertEqual(len(row_matches), 1, f"Expected 1 recruitment row for {pc.slug} in {slug}")
+                self.assertIn(f"]({img_rel})", row_matches[0])
+
+        # 2. ShouldFaceBeRaised() parsed from src/face.c + include/constants/faces.h
+        raised_fids = render_portraits._parse_raised_portrait_ids(REPO_ROOT)
+        self.assertEqual(raised_fids, {0x10, 0x19, 0x21, 0x23, 0x26})
+        self.assertIn(self.game.playable_by_slug["AMELIA"].portrait_id, raised_fids)
+        self.assertIn(self.game.playable_by_slug["EWAN"].portrait_id, raised_fids)
+        self.assertIn(self.game.playable_by_slug["DOZLA"].portrait_id, raised_fids)
+        self.assertNotIn(self.game.playable_by_slug["DUESSEL"].portrait_id, raised_fids)
+
+        # 3. Synthetic RGB555 .agbpal + JASC .pal + PutFace80x72 mouth overlay & upper border clearing
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            # RGB555: idx 0 = (31,0,0), idx 1 = (0,31,0), idx 2 = (0,0,31), idx 3 = (31,31,0)
+            agb_path = tdir / "test.agbpal"
+            entries = [31, 31 << 5, 31 << 10, 31 | (31 << 5)] + [0] * 12
+            agb_path.write_bytes(struct.pack("<16H", *entries))
+            pal = render_portraits._load_agbpal_rgba(agb_path)
+            self.assertEqual(tuple(pal[0]), (255, 0, 0, 0))    # index 0 must be transparent
+            self.assertEqual(tuple(pal[1]), (0, 255, 0, 255))
+            self.assertEqual(tuple(pal[2]), (0, 0, 255, 255))
+            self.assertEqual(tuple(pal[3]), (255, 255, 0, 255))
+
+            jasc_path = tdir / "test.pal"
+            # Verify GBA RGB555 round-trip + full-range upconversion: (248>>3)*255//31 == 255
+            jasc_lines = ["JASC-PAL", "0100", "16", "10 20 30", "248 40 64"] + ["0 0 0"] * 14
+            jasc_path.write_text("\n".join(jasc_lines) + "\n", encoding="utf-8")
+            jpal = render_portraits._load_jasc_pal_rgba(jasc_path)
+            self.assertEqual(tuple(jpal[0]), (8, 16, 24, 0))
+            self.assertEqual(tuple(jpal[1]), (255, 41, 65, 255))
+
+        # Synthetic 32x256 portrait tileset:
+        #   tile 0x00 filled with idx 1 (green); tile 0x07 filled with idx 2 (blue) to verify upper border clear;
+        #   closed mouth tile 0x1C filled with idx 3 (yellow).
+        sheet = np.zeros((32, 256), dtype=np.uint8)
+        sheet[0:8, 0:8] = 1                    # tile 0x00
+        sheet[0:8, 7 * 8 : 8 * 8] = 2          # tile 0x07 (used in border cols 0 and 9 of TSA)
+        sheet[0:8, 0x1C * 8 : 0x1D * 8] = 3    # tile 0x1C (top-left of closed mouth)
+        tsa_std = render_portraits._load_tsa_tilemap(REPO_ROOT / "graphics/misc/gBattleForecast_0.tsa.bin")
+        tsa_rai = render_portraits._load_tsa_tilemap(REPO_ROOT / "graphics/misc/gBattleForecast_1.tsa.bin")
+        syn_img = render_portraits._assemble_tileset_portrait_80x72(sheet, pal, tsa_std, x_mouth=3, y_mouth=5, raised=False)
+        syn_arr = np.asarray(syn_img)
+        self.assertEqual(syn_arr.shape, (72, 80, 4))
+        # Upper outer border (row 0, col 0 & col 9) must be cleared to transparent (alpha=0)
+        self.assertEqual(int(syn_arr[0, 0, 3]), 0)
+        self.assertEqual(int(syn_arr[0, 79, 3]), 0)
+        # Tile 0x00 sits at row 0, col 1 (x=8, y=0) -> green
+        self.assertEqual(tuple(syn_arr[0, 8]), (0, 255, 0, 255))
+        # Closed mouth 0x1C placed at (xMouth-1=2, yMouth=5) -> (x=16, y=40) -> yellow
+        self.assertEqual(tuple(syn_arr[40, 16]), (255, 255, 0, 255))
+
+        # Formatted 128x112 v2 (96x80) & v1 (80x72) sheets packed through _pack_formatted_sheet_to_tileset -> PutFace80x72:
+        # verifies upper-margin clearing at (0, 0), raised vertical shift on center column (x=8), and mouthClosed stamping!
+        v2_frames = {
+            "main": [0, 0, 96, 80],
+            "eyeOpen": [96, 48, 32, 16],
+            "eyeClosed": [96, 64, 32, 16],
+            "mouthClosed": [0, 80, 32, 16],
+        }
+        fmt_v2 = np.zeros((112, 128), dtype=np.uint8)
+        fmt_v2[0, 8] = 1    # dropped upper-left outer margin -> must render transparent at (0, 0)
+        fmt_v2[0, 16] = 1   # center col 0, row 0 -> renders green at (0, 8) when standard
+        fmt_v2[8, 16] = 2   # center col 0, row 1 -> renders blue at (0, 8) when raised
+        fmt_v2[80, 0] = 3   # mouthClosed top-left -> stamped at (xMouth-1=2, yMouth=4) => (32, 16)
+        ts_v2 = render_portraits._pack_formatted_sheet_to_tileset(fmt_v2, v2_frames)
+        v2_std = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v2, pal, tsa_std, 3, 4, raised=False))
+        v2_rai = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v2, pal, tsa_rai, 3, 4, raised=True))
+        self.assertEqual(int(v2_std[0, 0, 3]), 0)
+        self.assertEqual(int(v2_rai[0, 0, 3]), 0)
+        self.assertEqual(tuple(v2_std[0, 8]), (0, 255, 0, 255))
+        self.assertEqual(tuple(v2_rai[0, 8]), (0, 0, 255, 255))
+        self.assertEqual(tuple(v2_std[32, 16]), (255, 255, 0, 255))
+        self.assertEqual(tuple(v2_rai[24, 16]), (255, 255, 0, 255))
+
+        # v1 (80x72) raised shift: center col 0 sits at src x=8, row 1 (y=8) shifts up to output (0, 8)
+        v1_frames = {
+            "main": [0, 0, 80, 72],
+            "eyeOpen": [96, 48, 32, 16],
+            "eyeClosed": [96, 64, 32, 16],
+            "mouthClosed": [0, 80, 32, 16],
+        }
+        fmt_v1 = np.zeros((112, 128), dtype=np.uint8)
+        fmt_v1[0, 8] = 1
+        fmt_v1[8, 8] = 2
+        ts_v1 = render_portraits._pack_formatted_sheet_to_tileset(fmt_v1, v1_frames)
+        v1_rai = np.asarray(render_portraits._assemble_tileset_portrait_80x72(ts_v1, pal, tsa_rai, 3, 4, raised=True))
+        self.assertEqual(tuple(v1_rai[0, 8]), (0, 0, 255, 255))
+
+        # 4. Real portrait rendering across both custom Grado (ODO, REVA) & shipped FE8 (AMELIA, DUESSEL, CORMAG)
+        prenderer = render_portraits.CharacterPortraitRenderer(self.game)
+        # Class-card portrait IDs ("0" tileset) must raise a clean RuntimeError, never FileNotFoundError
+        with self.assertRaises(RuntimeError):
+            prenderer.render_portrait_image(114)
+        rendered_arrays: dict[str, np.ndarray] = {}
+        for slug_k in ("AMELIA", "DUESSEL", "CORMAG", "ODO", "REVA"):
+            pc = self.game.playable_by_slug[slug_k]
+            arr = np.asarray(prenderer.render_portrait_image(pc.portrait_id))
+            rendered_arrays[slug_k] = arr
+            self.assertEqual(arr.shape, (72, 80, 4))
+            # Transparent top corners (index 0 -> alpha 0) and rich opaque character bust pixels
+            self.assertEqual(int(arr[0, 0, 3]), 0, f"{slug_k} top-left corner must be transparent")
+            self.assertEqual(int(arr[0, 79, 3]), 0, f"{slug_k} top-right corner must be transparent")
+            opaque = arr[arr[:, :, 3] == 255][:, :3]
+            self.assertGreater(len(opaque), 1500, f"{slug_k} portrait appears empty")
+            self.assertGreater(len(np.unique(opaque, axis=0)), 8, f"{slug_k} portrait lacks GBA palette richness")
+        self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], rendered_arrays["DUESSEL"]))
+        self.assertFalse(np.array_equal(rendered_arrays["ODO"], rendered_arrays["REVA"]))
+
+        # Negative control: rendering raised Amelia with Standard TSA changes pixel output measurably
+        am_entry = prenderer.registry_by_pid[self.game.playable_by_slug["AMELIA"].portrait_id]
+        from PIL import Image
+        with Image.open(REPO_ROOT / "graphics/portrait" / f"{am_entry['img']}.png") as im:
+            am_sheet = np.asarray(im)
+        am_pal = render_portraits._load_agbpal_rgba(REPO_ROOT / "graphics/portrait" / f"{am_entry['pal']}.agbpal")
+        am_wrong_std = np.asarray(render_portraits._assemble_tileset_portrait_80x72(
+            am_sheet, am_pal, prenderer.tsa_standard, int(am_entry["xMouth"]), int(am_entry["yMouth"]), raised=False
+        ))
+        self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], am_wrong_std))
 
 
 if __name__ == "__main__":

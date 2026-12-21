@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 104 GitHub Wiki Markdown pages modeled after fireemblem.net/fe/fe8/index.htm:
+Generates 107 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
+26 playable character portrait PNGs modeled after fireemblem.net/fe/fe8/index.htm:
   - Preserves framework navigation in Home.md and _Sidebar.md while adding
     Restoration of Grado trilingual portals.
-  - Emits 34 player-facing pages in each of the 3 game-supported languages:
+  - Emits 35 player-facing pages in each of the 3 game-supported languages:
       * Simplified Chinese (zh-Hans -> *-ZH*)
       * English (en -> *-EN*)
       * Japanese (ja -> *-JA*)
-    covering the Portal Index, all 22 Chapter Walkthroughs (with decoded terrain
-    maps, rosters, rewards, shops, choices, and strategies), and 11 Detailed
-    Game Data & Story/Play Guides.
+    covering the Portal Index, all 22 Chapter Walkthroughs (with annotated Live
+    Game Maps, decoded Tactical Terrain Maps, rosters, per-phase reinforcement
+    tables, area events, rewards, shops, choices, and strategies), and 12
+    Detailed Game Data, Differences & Story/Play Guides (with 80x72 character
+    portraits on Character Recruitment & Profiles).
 """
 
 from __future__ import annotations
@@ -36,12 +39,15 @@ if str(_THIS_DIR) not in sys.path:
 import chapters_i18n  # noqa: E402
 import data_loader  # noqa: E402
 import i18n  # noqa: E402
+import render_maps  # noqa: E402
+import render_portraits  # noqa: E402
 
 LOCALES = data_loader.LOCALES
 LOCALE_SLUG = data_loader.LOCALE_SLUG
 WPN_RANK_LETTER = data_loader.WPN_RANK_LETTER
 
 DATA_PAGES: tuple[tuple[str, str], ...] = (
+    ("Differences",            "page_differences"),
     ("Characters-Recruitment", "page_recruit"),
     ("Characters-Stats",       "page_stats"),
     ("Characters-Growths",     "page_growths"),
@@ -365,9 +371,9 @@ endings in all **3 supported in-game languages**:
 
 | Language | Player Wiki Portal | Direct Highlights |
 | --- | --- | --- |
-| **简体中文 (Simplified Chinese)** | [《古拉德复兴录》攻略与资料首页](Restoration-of-Grado-ZH) | [全22章攻略](Restoration-of-Grado-ZH) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [全武器道具](Restoration-of-Grado-ZH-Items) · [分支与结局](Restoration-of-Grado-ZH-Choices-Endings) |
-| **English** | [Restoration of Grado — Walkthrough & Data Home](Restoration-of-Grado-EN) | [22-Ch Walkthrough](Restoration-of-Grado-EN) · [Recruitment](Restoration-of-Grado-EN-Characters-Recruitment) · [Weapons & Items](Restoration-of-Grado-EN-Items) · [Choices & Endings](Restoration-of-Grado-EN-Choices-Endings) |
-| **日本語 (Japanese)** | [『グラド復興記』攻略＆データベース トップ](Restoration-of-Grado-JA) | [全22章攻略](Restoration-of-Grado-JA) · [仲間加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [武器・アイテム](Restoration-of-Grado-JA-Items) · [分岐・ED一覧](Restoration-of-Grado-JA-Choices-Endings) |
+| **简体中文 (Simplified Chinese)** | [《古拉德复兴录》攻略与资料首页](Restoration-of-Grado-ZH) | [与原版区别](Restoration-of-Grado-ZH-Differences) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [全武器道具](Restoration-of-Grado-ZH-Items) · [分支与结局](Restoration-of-Grado-ZH-Choices-Endings) |
+| **English** | [Restoration of Grado — Walkthrough & Data Home](Restoration-of-Grado-EN) | [Differences vs FE8](Restoration-of-Grado-EN-Differences) · [Recruitment](Restoration-of-Grado-EN-Characters-Recruitment) · [Weapons & Items](Restoration-of-Grado-EN-Items) · [Choices & Endings](Restoration-of-Grado-EN-Choices-Endings) |
+| **日本語 (Japanese)** | [『グラド復興記』攻略＆データベース トップ](Restoration-of-Grado-JA) | [原作との違い](Restoration-of-Grado-JA-Differences) · [仲間加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [武器・アイテム](Restoration-of-Grado-JA-Items) · [分岐・ED一覧](Restoration-of-Grado-JA-Choices-Endings) |
 
 ## Quick start (Framework)
 
@@ -431,15 +437,15 @@ def render_sidebar_md() -> str:
 **Restoration of Grado Wiki**
 
 - 🇨🇳 [简体中文首页](Restoration-of-Grado-ZH)
-  - [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [能力](Restoration-of-Grado-ZH-Characters-Stats) · [成长](Restoration-of-Grado-ZH-Characters-Growths)
+  - [与原版区别](Restoration-of-Grado-ZH-Differences) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [能力](Restoration-of-Grado-ZH-Characters-Stats) · [成长](Restoration-of-Grado-ZH-Characters-Growths)
   - [职业](Restoration-of-Grado-ZH-Classes) · [道具](Restoration-of-Grado-ZH-Items) · [商店宝箱](Restoration-of-Grado-ZH-Shops-Chests)
   - [支援](Restoration-of-Grado-ZH-Supports) · [公式](Restoration-of-Grado-ZH-Mechanics) · [结局](Restoration-of-Grado-ZH-Choices-Endings)
 - 🇬🇧 [English Home](Restoration-of-Grado-EN)
-  - [Recruits](Restoration-of-Grado-EN-Characters-Recruitment) · [Stats](Restoration-of-Grado-EN-Characters-Stats) · [Growths](Restoration-of-Grado-EN-Characters-Growths)
+  - [Diffs vs FE8](Restoration-of-Grado-EN-Differences) · [Recruits](Restoration-of-Grado-EN-Characters-Recruitment) · [Stats](Restoration-of-Grado-EN-Characters-Stats) · [Growths](Restoration-of-Grado-EN-Characters-Growths)
   - [Classes](Restoration-of-Grado-EN-Classes) · [Items](Restoration-of-Grado-EN-Items) · [Shops/Chests](Restoration-of-Grado-EN-Shops-Chests)
   - [Supports](Restoration-of-Grado-EN-Supports) · [Formulas](Restoration-of-Grado-EN-Mechanics) · [Endings](Restoration-of-Grado-EN-Choices-Endings)
 - 🇯🇵 [日本語トップ](Restoration-of-Grado-JA)
-  - [加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [初期値](Restoration-of-Grado-JA-Characters-Stats) · [成長率](Restoration-of-Grado-JA-Characters-Growths)
+  - [原作との違い](Restoration-of-Grado-JA-Differences) · [加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [初期値](Restoration-of-Grado-JA-Characters-Stats) · [成長率](Restoration-of-Grado-JA-Characters-Growths)
   - [クラス](Restoration-of-Grado-JA-Classes) · [武器道具](Restoration-of-Grado-JA-Items) · [店・宝箱](Restoration-of-Grado-JA-Shops-Chests)
   - [支援](Restoration-of-Grado-JA-Supports) · [計算式](Restoration-of-Grado-JA-Mechanics) · [分岐・ED](Restoration-of-Grado-JA-Choices-Endings)
 
@@ -473,6 +479,15 @@ def render_portal(g: data_loader.GradoGameData, locale: str) -> str:
     ]
     for k, v in i18n.PORTAL_INFO_CARD[locale]:
         lines.append(f"| **{esc_md(k)}** | {v} |")
+
+    # Highlight section: Key Differences from Original Official FE8
+    lines.extend(["", f"## {u['section_differences_highlight']}", ""])
+    for bullet in i18n.DIFFERENCES_PORTAL_BULLETS[locale]:
+        lines.append(f"- {bullet}")
+    lines.extend([
+        "",
+        f"➡️ **[{u['page_differences']}]({page_name(locale, 'Differences')})**",
+    ])
 
     # Walkthrough guide grouped by Act (fireemblem.net/fe/fe8/index.htm style grid!)
     lines.extend(["", f"## {u['section_walkthrough']}", ""])
@@ -525,6 +540,7 @@ def render_portal(g: data_loader.GradoGameData, locale: str) -> str:
 def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, idx: int, locale: str) -> str:
     u = i18n.UI[locale]
     guide = chapters_i18n.CHAPTER_GUIDES[ch.key]
+    map_idx = render_maps.assign_chapter_map_indices(g, ch)
 
     nav_parts = []
     if idx > 0:
@@ -559,6 +575,50 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
         f"| **{u['meta_diff']}** | {diff_str} |",
         f"| **{u['meta_bgm']}** | `{ch.bgm_blue}` / `{ch.bgm_red}` |",
         "",
+        f"## {u['tbl_live_map']}",
+        "",
+        f"![{esc_md(ch.titles[locale])} — {u['tbl_live_map']}](images/maps/{ch.key}.png)",
+        "",
+        f"> {u['tbl_live_map_legend']}",
+    ]
+
+    if map_idx.area_events:
+        lines.extend([
+            "",
+            f"### {u['tbl_area_events']}",
+            "",
+            f"| {u['tbl_idx']} | {u['tbl_area_range']} | {u['tbl_area_desc']} |",
+            "| --- | --- | --- |",
+        ])
+        for ae in map_idx.area_events:
+            aw = ae.x2 - ae.x1 + 1
+            ah = ae.y2 - ae.y1 + 1
+            rng = f"`({ae.x1}, {ae.y1})`" if (aw == 1 and ah == 1) else f"`({ae.x1}, {ae.y1})–({ae.x2}, {ae.y2})` ({aw}×{ah})"
+            lines.append(f"| **`{ae.index}`** | {rng} | {ae.labels[locale]} |")
+
+    if map_idx.player_badges:
+        lines.extend([
+            "",
+            f"### {u['tbl_player_starts']}",
+            "",
+        ])
+        if ch.has_prep:
+            lines.append(u["tbl_prep_slot_note"])
+            lines.append("")
+        col_who = u["tbl_deploy_slot"] if ch.has_prep else u["tbl_char"]
+        lines.extend([
+            f"| {u['tbl_idx']} | {col_who} | {u['tbl_coord']} |",
+            "| --- | --- | --- |",
+        ])
+        for slot_i, (pbadge, pu) in enumerate(map_idx.player_badges, 1):
+            if ch.has_prep:
+                label = u["tbl_slot_leader"] if slot_i == 1 else u["tbl_slot_n"].format(n=slot_i)
+            else:
+                label = esc_md(fmt_char_name(g, pu.char_index, locale))
+            lines.append(f"| **`{pbadge}`** | {label} | `({pu.x}, {pu.y})` |")
+
+    lines.extend([
+        "",
         f"## {u['tbl_tactical_map']}",
         "",
         render_tactical_map(g, ch, locale),
@@ -569,7 +629,7 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
         "",
         f"## {u['tbl_walkthrough']}",
         "",
-    ]
+    ])
     for step_i, step in enumerate(guide["walkthrough"][locale], 1):
         lines.append(f"{step_i}. {step}")
     if guide["tips"][locale]:
@@ -637,66 +697,45 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
             lines.append("")
         lines.append(f"➡️ [{u['page_choices']}]({page_name(locale, 'Choices-Endings')})")
 
-    # NPC Units
-    npc_units: list[data_loader.UnitDef] = []
-    for arr_name, ulist in ch.unit_arrays.items():
-        if any(k in arr_name for k in ("Npc", "Cortege", "Delegates", "Witnesses", "Wagons", "Envoy", "Refugees", "Evacuees", "Civilians", "MedNpc")):
-            for unit in ulist:
-                if unit.allegiance == "FACTION_ID_GREEN":
-                    npc_units.append(unit)
-    if npc_units:
+    # NPC Units (with N# map index)
+    if map_idx.npc_badges:
         lines.extend([
             "",
             f"## {u['tbl_npc_units']}",
             "",
-            f"| {u['tbl_char']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_coord']} | {u['tbl_items']} |",
-            "| --- | --- | ---: | --- | --- |",
+            f"| {u['tbl_idx']} | {u['tbl_char']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_coord']} | {u['tbl_items']} |",
+            "| --- | --- | --- | ---: | --- | --- |",
         ])
-        for nu in npc_units:
+        for nbadge, nu in map_idx.npc_badges:
             it_str = ", ".join(fmt_item(g, it, locale) for it in nu.items) or "—"
             lines.append(
-                f"| {esc_md(fmt_char_name(g, nu.char_index, locale))} | {esc_md(fmt_class(g, nu.class_index, locale))} | {nu.level} | `({nu.x}, {nu.y})` | {esc_md(it_str)} |"
+                f"| **`{nbadge}`** | {esc_md(fmt_char_name(g, nu.char_index, locale))} | {esc_md(fmt_class(g, nu.class_index, locale))} | {nu.level} | `({nu.x}, {nu.y})` | {esc_md(it_str)} |"
             )
 
-    # Enemy Roster (Normal/Hard baseline)
-    normal_enemies: list[data_loader.UnitDef] = []
-    easy_enemies: list[data_loader.UnitDef] = []
-    for arr_name, ulist in ch.unit_arrays.items():
-        if "Deploy" in arr_name or "Fallback" in arr_name or "Reinforce" in arr_name or "R1" in arr_name or "R2" in arr_name or "Wave" in arr_name or "Surge" in arr_name or "Node" in arr_name or "Extra" in arr_name:
-            continue
-        for unit in ulist:
-            if unit.allegiance == "FACTION_ID_RED":
-                if "Easy" in arr_name:
-                    easy_enemies.append(unit)
-                else:
-                    normal_enemies.append(unit)
-
-    if normal_enemies:
+    # Enemy Roster (Normal/Hard baseline, with E# map index)
+    if map_idx.enemy_badges:
         lines.extend([
             "",
             f"## {u['tbl_enemy_roster']}",
             "",
-            f"| {u['tbl_char']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_coord']} | {u['tbl_items']} | {u['tbl_drop']} | {u['tbl_ai']} |",
-            "| --- | --- | ---: | --- | --- | --- | --- |",
+            f"| {u['tbl_idx']} | {u['tbl_char']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_coord']} | {u['tbl_items']} | {u['tbl_drop']} | {u['tbl_ai']} |",
+            "| --- | --- | --- | ---: | --- | --- | --- | --- |",
         ])
-        for eu in normal_enemies:
-            fe8_id = g.grado_to_fe8_char.get(eu.char_index, eu.char_index)
-            crow = g.characters_raw.get(fe8_id)
-            is_boss = bool(crow and "CA_BOSS" in crow.get("attributes", []))
+        for ebadge, eu, is_boss in map_idx.enemy_badges:
             ename = fmt_char_name(g, eu.char_index, locale)
             if is_boss:
                 ename = f"**[Boss] {ename}**"
             it_str = ", ".join(fmt_item(g, it, locale) for it in eu.items) or "—"
             drop_str = u["tbl_yes"] if eu.item_drop else "—"
             lines.append(
-                f"| {esc_md(ename)} | {esc_md(fmt_class(g, eu.class_index, locale))} | {eu.level} | `({eu.x}, {eu.y})` | {esc_md(it_str)} | {drop_str} | {fmt_ai(eu.ai, locale)} |"
+                f"| **`{ebadge}`** | {esc_md(ename)} | {esc_md(fmt_class(g, eu.class_index, locale))} | {eu.level} | `({eu.x}, {eu.y})` | {esc_md(it_str)} | {drop_str} | {fmt_ai(eu.ai, locale)} |"
             )
 
-    if easy_enemies:
+    if ch.initial_enemies_easy:
         easy_note = {
-            "zh-Hans": f"- 简单模式配置：**{len(easy_enemies)}** 名敌军（普通/困难基准 **{len(normal_enemies)}** 名，等级修正 `Easy -{ch.easy_malus} Lv`）。",
-            "en": f"- Easy Mode roster: **{len(easy_enemies)}** units vs Normal/Hard baseline **{len(normal_enemies)}** units (`Easy -{ch.easy_malus} Lv`).",
-            "ja": f"- イージーモード配置：**{len(easy_enemies)}** 体（ノーマル／ハード基準 **{len(normal_enemies)}** 体、補正 `Easy -{ch.easy_malus} Lv`）。",
+            "zh-Hans": f"- 简单模式配置：**{len(ch.initial_enemies_easy)}** 名敌军（普通/困难基准 **{len(ch.initial_enemies_normal)}** 名，等级修正 `Easy -{ch.easy_malus} Lv`）。",
+            "en": f"- Easy Mode roster: **{len(ch.initial_enemies_easy)}** units vs Normal/Hard baseline **{len(ch.initial_enemies_normal)}** units (`Easy -{ch.easy_malus} Lv`).",
+            "ja": f"- イージーモード配置：**{len(ch.initial_enemies_easy)}** 体（ノーマル／ハード基準 **{len(ch.initial_enemies_normal)}** 体、補正 `Easy -{ch.easy_malus} Lv`）。",
         }[locale]
         lines.extend([
             "",
@@ -705,10 +744,31 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
             easy_note,
         ])
 
-    # Reinforcements
+    # Reinforcements: phase overview bullets + detailed per-phase/wave Unit Data Tables (with R# map index!)
     lines.extend(["", f"## {u['tbl_reinforcements']}", ""])
     for rline in guide["reinforcements"][locale]:
         lines.append(f"- {rline}")
+
+    if ch.reinforcement_waves:
+        lines.extend(["", f"### {u['tbl_reinf_tables']}", ""])
+        for wave in ch.reinforcement_waves:
+            lines.extend([
+                f"#### {wave.phase_labels[locale]}",
+                "",
+                f"*{wave.condition_labels[locale]}*",
+                "",
+                f"| {u['tbl_idx']} | {u['tbl_char']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_coord']} | {u['tbl_items']} | {u['tbl_drop']} | {u['tbl_ai']} |",
+                "| --- | --- | --- | ---: | --- | --- | --- | --- |",
+            ])
+            for ru in wave.units:
+                rbadge = map_idx.reinf_coord_to_badge.get((ru.x, ru.y), "R?")
+                rname = fmt_char_name(g, ru.char_index, locale)
+                it_str = ", ".join(fmt_item(g, it, locale) for it in ru.items) or "—"
+                drop_str = u["tbl_yes"] if ru.item_drop else "—"
+                lines.append(
+                    f"| **`{rbadge}`** | {esc_md(rname)} | {esc_md(fmt_class(g, ru.class_index, locale))} | {ru.level} | `({ru.x}, {ru.y})` | {esc_md(it_str)} | {drop_str} | {fmt_ai(ru.ai, locale)} |"
+                )
+            lines.append("")
 
     lines.extend(["", "---", nav_bar, "", f"*{u['footer_note']}*"])
     return "\n".join(lines) + "\n"
@@ -721,16 +781,17 @@ def render_characters_recruitment(g: data_loader.GradoGameData, locale: str) -> 
         "",
         f"{lang_switcher(locale, 'Characters-Recruitment')} · [{u['back_to_portal']}]({page_name(locale)})",
         "",
-        f"| {u['tbl_char']} | {u['tbl_group']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_join_how']} | {u['tbl_defeat_rule']} | {u['tbl_desc']} |",
-        "| --- | --- | --- | --- | ---: | --- | --- | --- |",
+        f"| {u['tbl_char']} | {u['tbl_portrait']} | {u['tbl_group']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_join_how']} | {u['tbl_defeat_rule']} | {u['tbl_desc']} |",
+        "| --- | :---: | --- | --- | --- | ---: | --- | --- | --- |",
     ]
     for pc in g.playable:
         ch = g.chapters_by_key[pc.join_chapter]
         ch_link = f"[{ch.key}]({page_name(locale, ch.slug)})"
         role_str = u[f"role_{pc.role}"]
         defeat_str = u[f"defeat_{pc.defeat_rule}"]
+        portrait_md = f"![{esc_md(pc.names[locale])}](images/portraits/{pc.slug.lower()}.png)"
         lines.append(
-            f"| **{esc_md(pc.names[locale])}** | {role_str} | {ch_link} | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | {i18n.RECRUIT_HOW[pc.slug][locale]} | {defeat_str} | {esc_md(pc.descs[locale])} |"
+            f"| **{esc_md(pc.names[locale])}** | {portrait_md} | {role_str} | {ch_link} | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | {i18n.RECRUIT_HOW[pc.slug][locale]} | {defeat_str} | {esc_md(pc.descs[locale])} |"
         )
     lines.extend(["", "---", f"*{u['footer_note']}*"])
     return "\n".join(lines) + "\n"
@@ -1307,6 +1368,153 @@ def render_bosses(g: data_loader.GradoGameData, locale: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_differences(g: data_loader.GradoGameData, locale: str) -> str:
+    """Render comprehensive Differences from Original Official FE8 page with live-computed roster diffs."""
+    u = i18n.UI[locale]
+    sec = i18n.DIFFERENCES_SECTIONS[locale]
+    sec2_title = {
+        "zh-Hans": "2. 回归角色数值、职业与加入等级变动（对比原版 `src/data/characters.json`）",
+        "en": "2. Returning Character Stat, Growth, Class & Join-Level Changes (vs. Vanilla FE8)",
+        "ja": "2. 再登場キャラクターの能力・成長率・加入クラス変更（原作 FE8 比較）",
+    }[locale]
+    sec3_title = {
+        "zh-Hans": "3. 全 8 名古拉德原创角色一览（取代未回归的原版角色栏位）",
+        "en": "3. The 8 Original Grado Allies (Occupying Non-Returning Vanilla FE8 Slots)",
+        "ja": "3. グラド新キャラクター8名一覧（原作未登場キャラ枠を置換）",
+    }[locale]
+    hdr_vanilla = {"zh-Hans": "原版 FE8 默认数据", "en": "Vanilla FE8 Default", "ja": "原作 FE8 基準"}[locale]
+    hdr_grado = {"zh-Hans": "本作《古拉德复兴录》数据", "en": "Restoration of Grado", "ja": "『グラド復興記』仕様"}[locale]
+    hdr_slot = {"zh-Hans": "替换的原版栏位", "en": "Replaced Vanilla Slot", "ja": "置換元の原作枠"}[locale]
+
+    def _vanilla_stats(vrow: dict[str, Any]) -> dict[str, int]:
+        vcl = g.classes_by_id[vrow["defaultClass"]]
+        cb, pb = vcl.get("base", {}), vrow.get("base", {})
+        st = {s: int(cb.get(s, 0)) + int(pb.get(s, 0)) for s in ("hp", "pow", "skl", "spd", "def", "res", "con")}
+        st["lck"] = int(pb.get("lck", 0))
+        return st
+
+    lines = [
+        f"# {u['page_differences']}",
+        "",
+        f"{lang_switcher(locale, 'Differences')} · [{u['back_to_portal']}]({page_name(locale)})",
+        "",
+        sec["intro"],
+        "",
+        sec["core_table"].strip(),
+        "",
+        f"## {sec2_title}",
+        "",
+        f"| {u['tbl_char']} | {hdr_vanilla} | {hdr_grado} |",
+        "| --- | --- | --- |",
+    ]
+    for pc in g.playable:
+        if pc.role == "original":
+            continue
+        vrow = g.vanilla_characters_raw.get(pc.fe8_char)
+        if not vrow:
+            continue
+        vst = _vanilla_stats(vrow)
+        gst = pc.base_stats
+        vgr = {s: int(vrow.get("growth", {}).get(s, 0)) for s in ("hp", "pow", "skl", "spd", "lck", "def", "res")}
+        ggr = pc.growths
+        v_recruits = g.vanilla_recruits.get(pc.fe8_char, [])
+        if not v_recruits:
+            v_recruits = [data_loader.VanillaRecruitEntry(
+                route="both", class_id=vrow["defaultClass"], level=int(vrow.get("baseLevel", 1)), autolevel=False
+            )]
+        g_cls_name = fmt_class(g, pc.join_class, locale)
+        g_lv = pc.join_level
+        route_names = {
+            "zh-Hans": {"eirika": "艾瑞柯篇", "ephraim": "艾弗拉姆篇"},
+            "en":      {"eirika": "Eirika",   "ephraim": "Ephraim"},
+            "ja":      {"eirika": "エイリーク編", "ephraim": "エフラム編"},
+        }[locale]
+        unique_pairs = {(vr.class_id, vr.level) for vr in v_recruits}
+        if len(unique_pairs) == 1:
+            vr0 = v_recruits[0]
+            v_cls_lv_str = f"{fmt_class(g, vr0.class_id, locale)} Lv.{vr0.level}"
+        else:
+            unique_classes = {vr.class_id for vr in v_recruits}
+            if len(unique_classes) == 1:
+                cls_lbl = fmt_class(g, v_recruits[0].class_id, locale)
+                lv_bits = " / ".join(f"Lv.{vr.level} ({route_names[vr.route]})" for vr in v_recruits)
+                v_cls_lv_str = f"{cls_lbl} {lv_bits}"
+            else:
+                v_cls_lv_str = " / ".join(
+                    f"{fmt_class(g, vr.class_id, locale)} Lv.{vr.level} ({route_names[vr.route]})"
+                    for vr in v_recruits
+                )
+        v_ranks = fmt_ranks(vrow.get("baseRanks", {}), locale)
+        g_ranks = fmt_ranks(pc.weapon_ranks, locale)
+        # Include any character whose stats, growths, joining class/level on any vanilla route, ranks, or defeat/lord rule differs
+        join_differs = any(vr.class_id != pc.join_class or vr.level != g_lv for vr in v_recruits)
+        changed = (
+            vst != {k: gst[k] for k in vst}
+            or vgr != ggr
+            or join_differs
+            or v_ranks != g_ranks
+            or pc.slug in ("AMELIA", "DUESSEL", "LARACHEL")
+        )
+        if not changed:
+            continue
+        v_parts = [v_cls_lv_str]
+        g_parts = [f"{g_cls_name} Lv.{g_lv} ({pc.join_chapter})"]
+        stat_lbls = {
+            "zh-Hans": (("hp", "HP"), ("pow", "力/魔"), ("skl", "技"), ("spd", "速"), ("lck", "运"), ("def", "守"), ("res", "魔防"), ("con", "体格")),
+            "en":      (("hp", "HP"), ("pow", "Pow"),   ("skl", "Skl"), ("spd", "Spd"), ("lck", "Lck"), ("def", "Def"), ("res", "Res"), ("con", "Con")),
+            "ja":      (("hp", "HP"), ("pow", "力/魔"), ("skl", "技"), ("spd", "速"), ("lck", "運"), ("def", "守"), ("res", "魔防"), ("con", "体格")),
+        }[locale]
+        grow_lbl = {"zh-Hans": "成长率", "en": "Growth", "ja": "成長率"}[locale]
+        stat_deltas_v, stat_deltas_g = [], []
+        for sk, slbl in stat_lbls:
+            if vst[sk] != gst[sk]:
+                stat_deltas_v.append(f"{slbl} {vst[sk]}")
+                stat_deltas_g.append(f"{slbl} {gst[sk]}")
+        if stat_deltas_v:
+            v_parts.append(", ".join(stat_deltas_v))
+            g_parts.append(", ".join(stat_deltas_g))
+        if vgr != ggr:
+            v_parts.append(f"{grow_lbl} {sum(vgr.values())}% ({vgr['hp']}/{vgr['pow']}/{vgr['skl']}/{vgr['spd']}/{vgr['lck']}/{vgr['def']}/{vgr['res']})")
+            g_parts.append(f"{grow_lbl} {sum(ggr.values())}% ({ggr['hp']}/{ggr['pow']}/{ggr['skl']}/{ggr['spd']}/{ggr['lck']}/{ggr['def']}/{ggr['res']})")
+        if v_ranks != g_ranks:
+            v_parts.append(v_ranks)
+            g_parts.append(g_ranks)
+        if pc.slug == "AMELIA":
+            g_parts.append("`CA_LORD`")
+        if pc.slug == "LARACHEL":
+            v_parts.append({"zh-Hans": "原版负伤隐退", "en": "Vanilla: retreats", "ja": "原作: 負傷離脱"}[locale])
+            g_parts.append(u["defeat_permadeath"])
+        lines.append(
+            f"| **[{esc_md(pc.names[locale])}]({page_name(locale, 'Characters-Stats')})** | {esc_md(' · '.join(v_parts))} | {esc_md(' · '.join(g_parts))} |"
+        )
+
+    lines.extend([
+        "",
+        f"## {sec3_title}",
+        "",
+        f"| {u['tbl_char']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {hdr_slot} | {u['tbl_desc']} |",
+        "| --- | --- | --- | ---: | --- | --- |",
+    ])
+    for pc in g.playable:
+        if pc.role != "original":
+            continue
+        vrow = g.vanilla_characters_raw.get(pc.fe8_char, {})
+        vname = g.resolver.text_by_id(int(vrow.get("nameTextId", 0)), locale) if vrow else pc.fe8_char
+        ch = g.chapters_by_key[pc.join_chapter]
+        lines.append(
+            f"| **[{esc_md(pc.names[locale])}]({page_name(locale, 'Characters-Stats')})** | [{ch.key}]({page_name(locale, ch.slug)}) | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | `{pc.fe8_char}` ({esc_md(vname)}) | {esc_md(pc.descs[locale])} |"
+        )
+
+    lines.extend([
+        "",
+        sec["unchanged"].strip(),
+        "",
+        "---",
+        f"*{u['footer_note']}*",
+    ])
+    return "\n".join(lines) + "\n"
+
+
 def render_play_guide(locale: str) -> str:
     u = i18n.UI[locale]
     return "\n".join([
@@ -1331,6 +1539,7 @@ def build_all_pages(g: data_loader.GradoGameData) -> dict[str, str]:
         pages[f"{page_name(locale)}.md"] = render_portal(g, locale)
         for idx, ch in enumerate(g.chapters):
             pages[f"{page_name(locale, ch.slug)}.md"] = render_chapter(g, ch, idx, locale)
+        pages[f"{page_name(locale, 'Differences')}.md"] = render_differences(g, locale)
         pages[f"{page_name(locale, 'Characters-Recruitment')}.md"] = render_characters_recruitment(g, locale)
         pages[f"{page_name(locale, 'Characters-Stats')}.md"] = render_characters_stats(g, locale)
         pages[f"{page_name(locale, 'Characters-Growths')}.md"] = render_characters_growths(g, locale)
@@ -1396,9 +1605,13 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
 
     anchors_by_slug = {Path(fn).stem: _extract_page_anchors(content) for fn, content in pages.items()}
 
-    # 2. Check every internal Markdown link (including #fragments), code fence balance, and placeholder hygiene
+    # 2. Check every internal Markdown link (including #fragments), image link, code fence balance, and placeholder hygiene
     link_pat = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)")
+    img_pat = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
     wikilink_pat = re.compile(r"\[\[([^\]]+)\]\]")
+    expected_map_imgs = {f"images/maps/{ch.key}.png" for ch in g.chapters}
+    expected_portrait_imgs = {f"images/portraits/{pc.slug.lower()}.png" for pc in g.playable}
+    expected_imgs = expected_map_imgs | expected_portrait_imgs
     for fn, content in sorted(pages.items()):
         if not content.strip():
             errors.append(f"{fn}: empty page")
@@ -1413,6 +1626,13 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
         for bad in ("TODO", "TBD", "FIXME", "MISSING_TEXT"):
             if re.search(rf"\b{bad}\b", content):
                 errors.append(f"{fn}: contains placeholder token {bad}")
+
+        # Verify image links point to expected rendered chapter maps or character portraits
+        for _alt, img_target in img_pat.findall(content):
+            if img_target.startswith(("http://", "https://")):
+                continue
+            if img_target not in expected_imgs:
+                errors.append(f"{fn}: unexpected image link -> {img_target}")
 
         # Verify all internal links and fragment anchors resolve
         for _lbl, target in link_pat.findall(content):
@@ -1460,6 +1680,7 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
     # 4. Data parity checks across all 3 locales (guard lookups so missing pages report diagnostics, never KeyError)
     for loc in LOCALES:
         # All 26 playable characters present on Recruitment, Stats, Growths, Supports
+        # (and every playable character portrait embedded on Characters-Recruitment)
         for suf in ("Characters-Recruitment", "Characters-Stats", "Characters-Growths", "Supports"):
             fn = f"{page_name(loc, suf)}.md"
             body = pages.get(fn)
@@ -1468,6 +1689,10 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
             for pc in g.playable:
                 if pc.names[loc] not in body:
                     errors.append(f"{fn}: missing character {pc.slug} ({pc.names[loc]})")
+                if suf == "Characters-Recruitment":
+                    img_rel = f"images/portraits/{pc.slug.lower()}.png"
+                    if f"]({img_rel})" not in body:
+                        errors.append(f"{fn}: missing portrait image {img_rel} for {pc.slug}")
         # All 44 support IDs present
         sup_fn = f"{page_name(loc, 'Supports')}.md"
         sup_body = pages.get(sup_fn)
@@ -1490,6 +1715,23 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
                 for sh in ch.shops:
                     if f"({sh.x}, {sh.y})" not in shops_body:
                         errors.append(f"{shops_fn}: missing shop {ch.key} ({sh.x}, {sh.y})")
+
+        # Verify every chapter page embeds Live Game Map BEFORE Tactical Terrain Map,
+        # includes Area Events table when areas exist, and renders Reinforcement tables when waves exist
+        u_loc = i18n.UI[loc]
+        for ch in g.chapters:
+            ch_fn = f"{page_name(loc, ch.slug)}.md"
+            ch_body = pages.get(ch_fn)
+            if ch_body is None:
+                continue
+            live_pos = ch_body.find(f"images/maps/{ch.key}.png")
+            tact_pos = ch_body.find(f"## {u_loc['tbl_tactical_map']}")
+            if live_pos < 0 or tact_pos < 0 or live_pos >= tact_pos:
+                errors.append(f"{ch_fn}: Live Game Map image must appear before Tactical Terrain Map")
+            if ch.area_events and f"### {u_loc['tbl_area_events']}" not in ch_body:
+                errors.append(f"{ch_fn}: missing Area Events table")
+            if ch.reinforcement_waves and f"### {u_loc['tbl_reinf_tables']}" not in ch_body:
+                errors.append(f"{ch_fn}: missing detailed Reinforcement unit tables")
 
     # 5. Cross-locale leakage guard: English pages must not leak CJK outside the language switcher
     #    (and the two literal language-option names on EN Play-Guide); Japanese pages must not leak
@@ -1524,8 +1766,10 @@ def write_pages(pages: dict[str, str], out_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate & validate trilingual Restoration of Grado GitHub Wiki pages.")
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root path")
-    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory to write Markdown wiki pages")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory to write Markdown wiki pages, map PNGs, and portrait PNGs")
     parser.add_argument("--validate", action="store_true", help="Run strict structural, link, and data-parity validation")
+    parser.add_argument("--skip-maps", action="store_true", help="Skip rendering PNG map images when writing to --out-dir")
+    parser.add_argument("--skip-portraits", action="store_true", help="Skip rendering PNG character portraits when writing to --out-dir")
     args = parser.parse_args(argv)
 
     g = data_loader.load_game_data(args.repo_root)
@@ -1541,9 +1785,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.out_dir is not None:
         write_pages(pages, args.out_dir)
-        print(f"OK: wrote {len(pages)} wiki pages to {args.out_dir}")
+        map_count = 0
+        if not args.skip_maps:
+            renderer = render_maps.ChapterMapRenderer(g)
+            written_maps = renderer.render_all_chapters(args.out_dir / "images/maps")
+            map_count = len(written_maps)
+        portrait_count = 0
+        if not args.skip_portraits:
+            prenderer = render_portraits.CharacterPortraitRenderer(g)
+            written_portraits = prenderer.render_all_playable(args.out_dir / "images/portraits")
+            portrait_count = len(written_portraits)
+        print(f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, and {portrait_count} portrait PNGs to {args.out_dir}")
     else:
-        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x 34 pages + Home + _Sidebar)")
+        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home + _Sidebar)")
     return 0
 
 

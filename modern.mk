@@ -68,6 +68,7 @@ MODERN_GOALS := \
 	expansion-modern-hq-mixer-check \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
+	expansion-modern-flashcart-unit-stat-bundle-rom \
 	expansion-modern-flashcart-check \
 	expansion-modern-unit-stat-debug-menu-enabled-rom \
 	expansion-modern-unit-stat-debug-menu-disabled-rom \
@@ -80,6 +81,7 @@ MODERN_GOALS := \
 	expansion-modern-blue-phase-delegate-check \
 	expansion-modern-map-menu-presentation-check \
 	expansion-modern-autoplay-bounds-check \
+	expansion-modern-debug-probe-bundle-rom \
 	expansion-modern-autoplay-accelerated-fidelity-check \
 	expansion-modern-chapter-objectives-profile-rom \
 	expansion-modern-chapter-objectives-profile-boot-check \
@@ -1807,6 +1809,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-hq-mixer-check \
 	expansion-modern-flashcart-enabled-rom \
 	expansion-modern-flashcart-disabled-rom \
+	expansion-modern-flashcart-unit-stat-bundle-rom \
 	expansion-modern-flashcart-check \
 	expansion-modern-unit-stat-debug-menu-enabled-rom \
 	expansion-modern-unit-stat-debug-menu-disabled-rom \
@@ -1818,6 +1821,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-debugtools-phase-control-check \
 	expansion-modern-autoplay-bounds-check \
 	expansion-modern-chapter-objectives-check \
+	expansion-modern-debug-probe-bundle-rom \
 	expansion-modern-autoplay-accelerated-fidelity-check \
 	expansion-modern-aoe-profile-rom \
 	expansion-modern-aoe-check \
@@ -2222,6 +2226,14 @@ MODERN_PATCH_RELEASE_FLAGS := \
 	EXPANSION_BGM_CONTINUATION_POLICY=preserve \
 	FE8_ITEM_ID_CAP=0xCE
 
+# Issue #592: when top-level expansion-modern-linker-check runs under -jN,
+# finish the primary default expansion-modern-rom first so ccache, the battle-
+# animation packing cache, and the English catalog admission cache are warm
+# before fanning out auxiliary profile ROMs. Standalone profile/check targets
+# keep this variable empty so they never build an unrequested default ROM.
+MODERN_LINKER_CHECK_ROM_WARMUP := \
+	$(if $(filter expansion-modern-linker-check,$(MAKECMDGOALS)),expansion-modern-rom)
+
 expansion-modern-localization-profile-en-ja:
 	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_ROM_SIZE=32M MODERN_BUILD_ROOT=$(MODERN_LOCALE_PROFILE_EN_JA_ROOT) \
@@ -2335,7 +2347,7 @@ expansion-modern-all-locales-all-features-patch-check: \
 # They must also retain positive EWRAM headroom and the linker's minimum
 # user-stack margin below __sp_usr; neither gate can be satisfied by a
 # source-only aggregate budget or by physical IWRAM space reserved for stacks.
-expansion-modern-localization-profile-headroom-check:
+expansion-modern-localization-profile-headroom-check: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-localization-profile-en-ja \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
 	READELF="$(MODERN_READELF)" "$(PYTHON)" scripts/linker_report/budget.py \
@@ -3369,10 +3381,37 @@ MODERN_DEBUGTOOLS_DIAGNOSTICS_ROM := \
 MODERN_DEBUGTOOLS_DIAGNOSTICS_ELF := \
 	$(call fe8_project_output_dir,$(MODERN_DEBUGTOOLS_DIAGNOSTICS_BUILD_ROOT),debug,aapcs)/fireemblem8.elf
 
+MODERN_DEBUG_PROBE_BUNDLE_ROOT := \
+	$(call fe8_project_aux_root,debug-probe-bundle,build/expansion-modern-debug-probe-bundle)
+MODERN_DEBUG_PROBE_BUNDLE_OUTPUT_DIR := \
+	$(call fe8_project_output_dir,$(MODERN_DEBUG_PROBE_BUNDLE_ROOT),debug,$(MODERN_ABI))
+MODERN_DEBUG_PROBE_BUNDLE_GENERATED_DIR := \
+	$(if $(filter-out default,$(FE8_PROJECT)),$(MODERN_DEBUG_PROBE_BUNDLE_OUTPUT_DIR)/generated/data,$(MODERN_DEBUG_PROBE_BUNDLE_ROOT)/generated-data)
+MODERN_DEBUG_PROBE_BUNDLE_OBJECTIVES_INVENTORY := \
+	$(call fe8_project_aux_output_dir,$(MODERN_DEBUG_PROBE_BUNDLE_ROOT),debug,$(MODERN_ABI))/generated_data_chapterobjectives_inventory.md
+MODERN_DEBUG_PROBE_BUNDLE_STRATEGIES_INVENTORY := \
+	$(call fe8_project_aux_output_dir,$(MODERN_DEBUG_PROBE_BUNDLE_ROOT),debug,$(MODERN_ABI))/generated_data_autoplaystrategies_inventory.md
+MODERN_DEBUG_PROBE_BUNDLE_ROM := \
+	$(MODERN_DEBUG_PROBE_BUNDLE_OUTPUT_DIR)/fireemblem8.gba
+MODERN_DEBUG_PROBE_BUNDLE_ELF := \
+	$(MODERN_DEBUG_PROBE_BUNDLE_OUTPUT_DIR)/fireemblem8.elf
+
+CLEAN_DIRS += $(MODERN_DEBUG_PROBE_BUNDLE_ROOT)
+
+expansion-modern-debug-probe-bundle-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=debug MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_DEBUG_PROBE_BUNDLE_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_DEBUG_PROBE_BUNDLE_GENERATED_DIR)) \
+		GENERATED_DATA_CHAPTEROBJECTIVES_INVENTORY=$(MODERN_DEBUG_PROBE_BUNDLE_OBJECTIVES_INVENTORY) \
+		GENERATED_DATA_AUTOPLAYSTRATEGIES_INVENTORY=$(MODERN_DEBUG_PROBE_BUNDLE_STRATEGIES_INVENTORY) \
+		EXPANSION_AUTOPLAY_STRATEGIES=0 \
+		MODERN_INTERNAL_TEST_DEFINES="-DFE8_AUTOPLAY_EVENT_TRACE_TEST=1 -DFE8_AUTOPLAY_STRATEGY_RUNTIME_TEST=1"
+
 .PHONY: expansion-modern-debugtools-diagnostics-check
 ifeq ($(MODERN_CONFIG),debug)
 expansion-modern-debugtools-diagnostics-check: expansion-modern-boot-preflight \
-		$(MODERN_DEBUGTOOLS_SRAM_FIXTURE)
+		$(MODERN_DEBUGTOOLS_SRAM_FIXTURE) | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_BUILD_ROOT="$(MODERN_DEBUGTOOLS_DIAGNOSTICS_BUILD_ROOT)" \
 		MODERN_CONFIG=debug MODERN_ABI=aapcs \
@@ -3794,7 +3833,7 @@ MODERN_STARTER_QOL_FINGERPRINT := tools/gba-playtest/fingerprints/starter-danger
 MODERN_STARTER_QOL_NEG_SCENARIO := tools/gba-playtest/scenarios/starter-danger-overlay-negative-modern-$(MODERN_CONFIG).json
 MODERN_STARTER_QOL_NEG_FINGERPRINT := tools/gba-playtest/fingerprints/starter-danger-overlay-negative-modern-$(MODERN_CONFIG).json
 
-expansion-modern-starter-profile-rom:
+expansion-modern-starter-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_STARTER_PROFILE_ROOT) \
@@ -3982,14 +4021,14 @@ CLEAN_DIRS += $(MODERN_HQ_MIXER_PROFILE_ROOT)
 CLEAN_DIRS += $(MODERN_HQ_MIXER_DISABLED_ROOT)
 CLEAN_DIRS += $(MODERN_HQ_MIXER_LISTENING_ROOT)
 
-expansion-modern-hq-mixer-profile-rom:
+expansion-modern-hq-mixer-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_HQ_MIXER_PROFILE_ROOT) \
 		EXPANSION_HQ_MIXER=1 \
 		MODERN_INTERNAL_TEST_DEFINES=-DFE8_HQ_MIXER_TEST_FIXTURE=1
 
-expansion-modern-hq-mixer-disabled-profile-rom:
+expansion-modern-hq-mixer-disabled-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_HQ_MIXER_DISABLED_ROOT) \
@@ -4049,10 +4088,31 @@ MODERN_FLASHCART_DISABLED_META := $(MODERN_FLASHCART_DISABLED_OUTPUT_DIR)/genera
 MODERN_FLASHCART_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/flashcart-runtime
 MODERN_FLASHCART_RUNTIME_SCRIPT := tools/gba-playtest/run_flashcart_checks.py
 
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT := $(call fe8_project_aux_root,flashcart-unit-stat-bundle,build/expansion-modern-flashcart-unit-stat-bundle)
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT)/generated-data)
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROM := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_OUTPUT_DIR)/fireemblem8.gba
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_ELF := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_OUTPUT_DIR)/fireemblem8.elf
+MODERN_FLASHCART_UNIT_STAT_BUNDLE_META := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_OUTPUT_DIR)/generated/expansion_build_metadata.json
+MODERN_FLASHCART_AMBIENT_HEADER_OVERRIDE := \
+	$(if $(filter-out default,$(FE8_PROJECT)),$(filter command line environment environment override,$(origin EXPANSION_ROM_TITLE) $(origin EXPANSION_ROM_GAME_CODE)),$(filter-out FIREEMBLEM2E:BE8E,$(EXPANSION_ROM_TITLE):$(EXPANSION_ROM_GAME_CODE)))
+ifeq ($(wildcard $(AUTOTOOLS_CONFIG_MK)):$(EXPANSION_EZFLASH_OMEGA):$(EXPANSION_DISABLE_AUTOSAVE):$(EXPANSION_FLASHCART_SAFE_HEADER):$(strip $(MODERN_INTERNAL_TEST_DEFINES)):$(strip $(MODERN_FLASHCART_AMBIENT_HEADER_OVERRIDE)),:0:0:0::)
+MODERN_FLASHCART_DISABLED_PREREQ := expansion-modern-rom
+MODERN_FLASHCART_DISABLED_ACTIVE_ROM := $(MODERN_ROM)
+MODERN_FLASHCART_DISABLED_ACTIVE_ELF := $(MODERN_ELF)
+MODERN_FLASHCART_DISABLED_ACTIVE_META := $(MODERN_GENERATED_DIR)/expansion_build_metadata.json
+else
+MODERN_FLASHCART_DISABLED_PREREQ := expansion-modern-flashcart-disabled-rom
+MODERN_FLASHCART_DISABLED_ACTIVE_ROM := $(MODERN_FLASHCART_DISABLED_ROM)
+MODERN_FLASHCART_DISABLED_ACTIVE_ELF := $(MODERN_FLASHCART_DISABLED_ELF)
+MODERN_FLASHCART_DISABLED_ACTIVE_META := $(MODERN_FLASHCART_DISABLED_META)
+endif
+
 CLEAN_DIRS += $(MODERN_FLASHCART_ENABLED_ROOT)
 CLEAN_DIRS += $(MODERN_FLASHCART_DISABLED_ROOT)
+CLEAN_DIRS += $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT)
 
-expansion-modern-flashcart-enabled-rom:
+expansion-modern-flashcart-enabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_FLASHCART_ENABLED_ROOT) \
@@ -4063,7 +4123,19 @@ expansion-modern-flashcart-enabled-rom:
 		EXPANSION_EZFLASH_OMEGA=1 \
 		MODERN_INTERNAL_TEST_DEFINES=
 
-expansion-modern-flashcart-disabled-rom:
+expansion-modern-flashcart-unit-stat-bundle-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_GENERATED_DIR)) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,EXPANSION_ROM_TITLE=FE8EXPANSION EXPANSION_ROM_GAME_CODE=BE8X) \
+		EXPANSION_DISABLE_AUTOSAVE=1 \
+		EXPANSION_FLASHCART_SAFE_HEADER=1 \
+		EXPANSION_EZFLASH_OMEGA=1 \
+		EXPANSION_UNIT_STAT_DEBUG_MENU=1 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-flashcart-disabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_FLASHCART_DISABLED_ROOT) \
@@ -4074,21 +4146,19 @@ expansion-modern-flashcart-disabled-rom:
 		EXPANSION_FLASHCART_SAFE_HEADER=0 \
 		MODERN_INTERNAL_TEST_DEFINES=
 
-expansion-modern-flashcart-check: expansion-modern-boot-preflight
-	+$(modern_recursive_make) expansion-modern-flashcart-enabled-rom \
-		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
-	+$(modern_recursive_make) expansion-modern-flashcart-disabled-rom \
-		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
+expansion-modern-flashcart-check: expansion-modern-boot-preflight \
+		expansion-modern-flashcart-unit-stat-bundle-rom \
+		$(MODERN_FLASHCART_DISABLED_PREREQ)
 	@mkdir -p "$(MODERN_FLASHCART_RUNTIME_DIR)/tmp"
 	TMPDIR="$(abspath $(MODERN_FLASHCART_RUNTIME_DIR)/tmp)" \
 		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
 		"$(PYTHON)" "$(MODERN_FLASHCART_RUNTIME_SCRIPT)" \
-		--enabled-rom "$(MODERN_FLASHCART_ENABLED_ROM)" \
-		--enabled-elf "$(MODERN_FLASHCART_ENABLED_ELF)" \
-		--enabled-metadata "$(MODERN_FLASHCART_ENABLED_META)" \
-		--disabled-rom "$(MODERN_FLASHCART_DISABLED_ROM)" \
-		--disabled-elf "$(MODERN_FLASHCART_DISABLED_ELF)" \
-		--disabled-metadata "$(MODERN_FLASHCART_DISABLED_META)" \
+		--enabled-rom "$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROM)" \
+		--enabled-elf "$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ELF)" \
+		--enabled-metadata "$(MODERN_FLASHCART_UNIT_STAT_BUNDLE_META)" \
+		--disabled-rom "$(MODERN_FLASHCART_DISABLED_ACTIVE_ROM)" \
+		--disabled-elf "$(MODERN_FLASHCART_DISABLED_ACTIVE_ELF)" \
+		--disabled-metadata "$(MODERN_FLASHCART_DISABLED_ACTIVE_META)" \
 		--config "$(MODERN_CONFIG)" \
 		--out-dir "$(MODERN_FLASHCART_RUNTIME_DIR)"
 
@@ -4116,13 +4186,24 @@ MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROM := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABL
 MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ELF := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR)/fireemblem8.elf
 MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META := $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
 endif
+ifeq ($(FE8_PROJECT):$(wildcard $(AUTOTOOLS_CONFIG_MK)):$(EXPANSION_EZFLASH_OMEGA):$(EXPANSION_DISABLE_AUTOSAVE):$(EXPANSION_FLASHCART_SAFE_HEADER):$(strip $(MODERN_FLASHCART_AMBIENT_HEADER_OVERRIDE)),default::0:0:0:)
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_PREREQ := expansion-modern-flashcart-unit-stat-bundle-rom
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ROM := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ROM)
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ELF := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_ELF)
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_META := $(MODERN_FLASHCART_UNIT_STAT_BUNDLE_META)
+else
+MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_PREREQ := expansion-modern-unit-stat-debug-menu-enabled-rom
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ROM := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROM)
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ELF := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ELF)
+MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_META := $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_META)
+endif
 MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/unit-stat-debug-menu-runtime
 MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_SCRIPT := tools/gba-playtest/run_unit_stat_debug_menu_checks.py
 
 CLEAN_DIRS += $(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT)
 CLEAN_DIRS += $(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT)
 
-expansion-modern-unit-stat-debug-menu-enabled-rom:
+expansion-modern-unit-stat-debug-menu-enabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROOT) \
@@ -4130,7 +4211,7 @@ expansion-modern-unit-stat-debug-menu-enabled-rom:
 		EXPANSION_UNIT_STAT_DEBUG_MENU=1 \
 		MODERN_INTERNAL_TEST_DEFINES=
 
-expansion-modern-unit-stat-debug-menu-disabled-rom:
+expansion-modern-unit-stat-debug-menu-disabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROOT) \
@@ -4139,16 +4220,15 @@ expansion-modern-unit-stat-debug-menu-disabled-rom:
 		MODERN_INTERNAL_TEST_DEFINES=
 
 expansion-modern-unit-stat-debug-menu-check: expansion-modern-boot-preflight \
+		$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_PREREQ) \
 		$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_PREREQ)
-	+$(modern_recursive_make) expansion-modern-unit-stat-debug-menu-enabled-rom \
-		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI)
 	@mkdir -p "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)/tmp"
 	TMPDIR="$(abspath $(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)/tmp)" \
 		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
 		"$(PYTHON)" "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_SCRIPT)" \
-		--enabled-rom "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ROM)" \
-		--enabled-elf "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_ELF)" \
-		--enabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_ENABLED_META)" \
+		--enabled-rom "$(MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ROM)" \
+		--enabled-elf "$(MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_ELF)" \
+		--enabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_ACTIVE_ENABLED_META)" \
 		--disabled-rom "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ROM)" \
 		--disabled-elf "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_ELF)" \
 		--disabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META)" \
@@ -4335,7 +4415,7 @@ expansion-modern-autoplay-check: expansion-modern-boot-preflight expansion-moder
 		--config "$(MODERN_CONFIG)" \
 		--out-dir "$(MODERN_AUTOPLAY_RUNTIME_OUTDIR)"
 
-expansion-modern-autoplay-strategy-profile-rom:
+expansion-modern-autoplay-strategy-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_AUTOPLAY_STRATEGY_PROFILE_ROOT) \
@@ -4350,7 +4430,7 @@ expansion-modern-autoplay-strategy-profile-rom:
 		EXPANSION_AUTOPLAY_STRATEGIES=1 \
 		MODERN_INTERNAL_TEST_DEFINES=-DFE8_AUTOPLAY_STRATEGY_RUNTIME_TEST=1
 
-expansion-modern-autoplay-strategy-disabled-profile-rom:
+expansion-modern-autoplay-strategy-disabled-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_AUTOPLAY_STRATEGY_DISABLED_ROOT) \
@@ -4363,20 +4443,19 @@ expansion-modern-autoplay-strategy-disabled-profile-rom:
 ifeq ($(MODERN_CONFIG),debug)
 expansion-modern-autoplay-strategy-runtime-check: expansion-modern-boot-preflight \
 		expansion-modern-autoplay-strategy-profile-rom \
-		expansion-modern-autoplay-strategy-disabled-profile-rom
+		expansion-modern-debug-probe-bundle-rom
 	@mkdir -p "$(MODERN_AUTOPLAY_STRATEGY_RUNTIME_OUTDIR)/tmp"
 	TMPDIR="$(abspath $(MODERN_AUTOPLAY_STRATEGY_RUNTIME_OUTDIR)/tmp)" \
 		"$(PYTHON)" "$(MODERN_AUTOPLAY_STRATEGY_RUNTIME_SCRIPT)" \
 		--enabled-rom "$(MODERN_AUTOPLAY_STRATEGY_PROFILE_ROM)" \
 		--enabled-elf "$(MODERN_AUTOPLAY_STRATEGY_PROFILE_ELF)" \
-		--disabled-rom "$(MODERN_AUTOPLAY_STRATEGY_DISABLED_ROM)" \
-		--disabled-elf "$(MODERN_AUTOPLAY_STRATEGY_DISABLED_ELF)" \
+		--disabled-rom "$(MODERN_DEBUG_PROBE_BUNDLE_ROM)" \
+		--disabled-elf "$(MODERN_DEBUG_PROBE_BUNDLE_ELF)" \
 		--nm "$(MODERN_NM)" \
 		--out-dir "$(MODERN_AUTOPLAY_STRATEGY_RUNTIME_OUTDIR)"
 else
 expansion-modern-autoplay-strategy-runtime-check: \
-		expansion-modern-autoplay-strategy-profile-rom \
-		expansion-modern-autoplay-strategy-disabled-profile-rom
+		expansion-modern-autoplay-strategy-profile-rom
 	@printf 'Modern autoplay strategy runtime check skipped: CpDecide activation is debug-calibrated for config=%s\n' \
 		'$(MODERN_CONFIG)'
 endif
@@ -4395,7 +4474,7 @@ MODERN_BLUE_PHASE_DELEGATE_RUNTIME_SCRIPT := \
 MODERN_BLUE_PHASE_DELEGATE_RUNTIME_OUTDIR := \
 	$(MODERN_BLUE_PHASE_DELEGATE_OUTPUT_DIR)/runtime-check
 
-expansion-modern-blue-phase-delegate-profile-rom:
+expansion-modern-blue-phase-delegate-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_BLUE_PHASE_DELEGATE_ROOT) \
@@ -4431,9 +4510,9 @@ MODERN_DEBUGTOOLS_PHASE_CONTROL_ELF := \
 MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_SCRIPT := \
 	tools/gba-playtest/run_debugtools_phase_control_checks.py
 MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_OUTDIR := \
-	$(MODERN_DEBUGTOOLS_PHASE_CONTROL_OUTPUT_DIR)/runtime-check
+	$(MODERN_OUTPUT_DIR)/debugtools-phase-control-runtime-check
 
-expansion-modern-debugtools-phase-control-profile-rom:
+expansion-modern-debugtools-phase-control-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=debug MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_DEBUGTOOLS_PHASE_CONTROL_ROOT) \
@@ -4441,13 +4520,13 @@ expansion-modern-debugtools-phase-control-profile-rom:
 
 ifeq ($(MODERN_CONFIG),debug)
 expansion-modern-debugtools-phase-control-check: expansion-modern-boot-preflight \
-		expansion-modern-debugtools-phase-control-profile-rom
+		expansion-modern-blue-phase-delegate-profile-rom
 	@mkdir -p "$(MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_OUTDIR)/tmp"
 	TMPDIR="$(abspath $(MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_OUTDIR)/tmp)" \
 		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
 		"$(PYTHON)" "$(MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_SCRIPT)" \
-		--rom "$(MODERN_DEBUGTOOLS_PHASE_CONTROL_ROM)" \
-		--elf "$(MODERN_DEBUGTOOLS_PHASE_CONTROL_ELF)" \
+		--rom "$(MODERN_BLUE_PHASE_DELEGATE_ROM)" \
+		--elf "$(MODERN_BLUE_PHASE_DELEGATE_ELF)" \
 		--config debug \
 		--out-dir "$(MODERN_DEBUGTOOLS_PHASE_CONTROL_RUNTIME_OUTDIR)"
 else
@@ -4514,7 +4593,7 @@ MODERN_AUTOPLAY_ACCELERATED_RUNTIME_OUTDIR := \
 CLEAN_DIRS += $(MODERN_AUTOPLAY_ACCELERATED_PROFILE_ROOT)
 
 ifeq ($(MODERN_CONFIG),debug)
-expansion-modern-autoplay-accelerated-fidelity-profile-rom:
+expansion-modern-autoplay-accelerated-fidelity-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_AUTOPLAY_ACCELERATED_PROFILE_ROOT) \
@@ -4522,13 +4601,13 @@ expansion-modern-autoplay-accelerated-fidelity-profile-rom:
 
 expansion-modern-autoplay-accelerated-fidelity-check: \
 		expansion-modern-boot-preflight \
-		expansion-modern-autoplay-accelerated-fidelity-profile-rom
+		expansion-modern-debug-probe-bundle-rom
 	@mkdir -p "$(MODERN_AUTOPLAY_ACCELERATED_RUNTIME_OUTDIR)/tmp"
 	TMPDIR="$(abspath $(MODERN_AUTOPLAY_ACCELERATED_RUNTIME_OUTDIR)/tmp)" \
 		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
 		"$(PYTHON)" "$(MODERN_AUTOPLAY_ACCELERATED_RUNTIME_SCRIPT)" \
-		--rom "$(MODERN_AUTOPLAY_ACCELERATED_PROFILE_ROM)" \
-		--elf "$(MODERN_AUTOPLAY_ACCELERATED_PROFILE_ELF)" \
+		--rom "$(MODERN_DEBUG_PROBE_BUNDLE_ROM)" \
+		--elf "$(MODERN_DEBUG_PROBE_BUNDLE_ELF)" \
 		--rom-commit "$(MODERN_BUILD_COMMIT)" \
 		--configuration "modern-$(MODERN_CONFIG)/$(MODERN_ABI)" \
 		--out-dir "$(MODERN_AUTOPLAY_ACCELERATED_RUNTIME_OUTDIR)"
@@ -4539,7 +4618,7 @@ expansion-modern-autoplay-accelerated-fidelity-check:
 	@exit 1
 endif
 
-expansion-modern-chapter-objectives-profile-rom:
+expansion-modern-chapter-objectives-profile-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_CHAPTER_OBJECTIVES_PROFILE_ROOT) \
@@ -4549,7 +4628,7 @@ expansion-modern-chapter-objectives-profile-rom:
 		GENERATED_DATA_CHAPTEROBJECTIVES_CHAPTERBUNDLE_SOURCE=$(MODERN_CHAPTER_OBJECTIVES_RUNTIME_CHAPTERBUNDLE_FIXTURE) \
 		MODERN_INTERNAL_TEST_DEFINES=-DFE8_CHAPTER_OBJECTIVES_RUNTIME_TEST=1
 
-expansion-modern-chapter-objectives-profile-boot-check:
+expansion-modern-chapter-objectives-profile-boot-check: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-boot-check \
 		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
 		MODERN_BUILD_ROOT=$(MODERN_CHAPTER_OBJECTIVES_PROFILE_ROOT) \
@@ -4914,7 +4993,7 @@ expansion-modern-localization-runtime-multi-check: expansion-modern-boot-preflig
 		$(MODERN_LOCALE_FIXTURE_DIR)/corrupt.sav \
 		$(MODERN_LOCALE_FIXTURE_DIR)/unknown.sav \
 		$(MODERN_LOCALE_FIXTURE_DIR)/disabled_on_multi.sav \
-		$(MODERN_LOCALE_FIXTURE_DIR)/valid_explicit_en.sav
+		$(MODERN_LOCALE_FIXTURE_DIR)/valid_explicit_en.sav | $(MODERN_LINKER_CHECK_ROM_WARMUP)
 	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=$(MODERN_CONFIG) \
 		MODERN_BUILD_ROOT=$(MODERN_LOCALE_MULTI_BUILD_ROOT) \
 		EXPANSION_ENABLED_LOCALES=en,qps-ploc EXPANSION_PSEUDO_LOCALE=1
@@ -5292,8 +5371,6 @@ expansion-modern-native-project-shard-4-check: | expansion-modern-boot-check
 ifeq ($(MODERN_CONFIG),debug)
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY := \
 		expansion-modern-autoplay-accelerated-fidelity-check
-MODERN_LINKER_CHECK_PHASE_CONTROL_ROM := \
-		expansion-modern-debugtools-phase-control-profile-rom
 MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS := \
 		expansion-modern-native-project-shard-1-check \
 		expansion-modern-native-project-shard-2-check \
@@ -5301,7 +5378,6 @@ MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS := \
 		expansion-modern-native-project-shard-4-check
 else
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY :=
-MODERN_LINKER_CHECK_PHASE_CONTROL_ROM :=
 MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS :=
 endif
 
@@ -5325,7 +5401,6 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-debugtools-tools-check \
 		expansion-modern-debug-save-fixture-check \
 		expansion-modern-debugtools-phase-control-check \
-		$(MODERN_LINKER_CHECK_PHASE_CONTROL_ROM) \
 		expansion-modern-debugtools-diagnostics-check \
 		expansion-modern-debugtools-prep-check \
 		expansion-modern-debugtools-ch4prep-check \

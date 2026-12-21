@@ -32,6 +32,20 @@ UI: dict[str, dict[str, str]] = {
         "page_choices": "全剧情路线、分支抉择与全结局条件",
         "page_bosses": "全章节 Boss 与强敌资料",
         "page_play": "构建、多语言切换与游玩指南",
+        "page_differences": "与原版《圣魔之光石》的主要区别",
+        "tbl_idx": "编号",
+        "tbl_live_map": "实机地图与单位/区域事件标注",
+        "tbl_live_map_legend": "地图标注说明：蓝圈 `1..` = 我方出击/初始位（`P#`），绿圈 `1..` = 友军/中立 NPC（`N#`），红圈 `1..` = 初期敌军（`E#`），实心红金圈 = Boss，橙圈 `R1..` = 增援/条件波出现点（`R#`），红框 `A, B..` = 区域事件触发范围。",
+        "tbl_area_events": "区域事件索引（地图红框 A, B...）",
+        "tbl_player_starts": "我方初期配置 / 出击位置（地图蓝圈 P#）",
+        "tbl_deploy_slot": "出击位",
+        "tbl_prep_slot_note": "> 战前整备关卡按出击顺位依次填入下方坐标（1 号位固定为主角阿米莉娅，其余出击位由玩家在整备界面自由编排）。",
+        "tbl_slot_leader": "1 号出击位（阿米莉娅／主帅）",
+        "tbl_slot_n": "第 {n} 出击位（整备编排）",
+        "tbl_reinf_tables": "各阶段增援与条件敌军详细数据",
+        "tbl_area_range": "坐标范围（宽×高）",
+        "tbl_area_desc": "区域事件说明",
+        "section_differences_highlight": "与原版《圣魔之光石》的核心区别（必读）",
         "tbl_chapter": "章节",
         "tbl_title": "章节名称",
         "tbl_objective": "胜利条件",
@@ -39,6 +53,7 @@ UI: dict[str, dict[str, str]] = {
         "tbl_deploy": "出击数",
         "tbl_recruits": "加入角色",
         "tbl_char": "角色",
+        "tbl_portrait": "头像",
         "tbl_group": "分类",
         "tbl_class": "职业",
         "tbl_lv": "Lv",
@@ -149,6 +164,20 @@ UI: dict[str, dict[str, str]] = {
         "page_choices": "Story Arc, Strategic Choices & All Endings",
         "page_bosses": "Bosses & Antagonists Encyclopedia",
         "page_play": "How to Build, Switch Languages & Play",
+        "page_differences": "Key Differences from Original FE8",
+        "tbl_idx": "#",
+        "tbl_live_map": "Live Game Map (Annotated Units & Area Events)",
+        "tbl_live_map_legend": "Map Markers: Blue circle `1..` = Player start/deploy (`P#`), Green circle `1..` = Allied/Neutral NPC (`N#`), Red circle `1..` = Initial Enemy (`E#`), Solid Red/Gold circle = Boss, Amber circle `R1..` = Reinforcement/Conditional spawn (`R#`), Red box `A, B..` = Area Event zone.",
+        "tbl_area_events": "Area Events Index (Red Boxes A, B...)",
+        "tbl_player_starts": "Player Starting / Deployment Positions (Blue P#)",
+        "tbl_deploy_slot": "Deployment Slot",
+        "tbl_prep_slot_note": "> Prep-screen chapters assign living deployed allies sequentially to these coordinates (Slot 1 is always Amelia; remaining slots are arranged freely on the Prep screen).",
+        "tbl_slot_leader": "Slot 1 (Amelia / Party Leader)",
+        "tbl_slot_n": "Deployment Slot {n} (Prep Screen)",
+        "tbl_reinf_tables": "Detailed Reinforcement & Conditional Wave Unit Data",
+        "tbl_area_range": "Rect Coords (W×H)",
+        "tbl_area_desc": "Area Event Effect",
+        "section_differences_highlight": "Key Differences from Original FE8 (Must-Read for Returning Players)",
         "tbl_chapter": "Chapter",
         "tbl_title": "Title",
         "tbl_objective": "Objective",
@@ -156,6 +185,7 @@ UI: dict[str, dict[str, str]] = {
         "tbl_deploy": "Deploy",
         "tbl_recruits": "Recruits",
         "tbl_char": "Character",
+        "tbl_portrait": "Portrait",
         "tbl_group": "Group",
         "tbl_class": "Class",
         "tbl_lv": "Lv",
@@ -266,6 +296,20 @@ UI: dict[str, dict[str, str]] = {
         "page_choices": "ストーリー展開・重大選択・全エンディング条件",
         "page_bosses": "全章 ボス・強敵データ一覧",
         "page_play": "ビルド手順・多言語切替・プレイガイド",
+        "page_differences": "原作『聖魔の光石』との主な違い",
+        "tbl_idx": "番号",
+        "tbl_live_map": "実機マップ（ユニット番号・エリアイベント表示）",
+        "tbl_live_map_legend": "マップ凡例：青丸 `1..`＝自軍出撃/初期位置（`P#`）、緑丸 `1..`＝友軍/中立NPC（`N#`）、赤丸 `1..`＝初期敵（`E#`）、赤塗金枠＝ボス、橙丸 `R1..`＝増援/条件出現地点（`R#`）、赤枠 `A, B..`＝エリアイベント範囲。",
+        "tbl_area_events": "エリアイベント一覧（マップ赤枠 A, B...）",
+        "tbl_player_starts": "自軍初期配置／出撃枠（マップ青丸 P#）",
+        "tbl_deploy_slot": "出撃枠",
+        "tbl_prep_slot_note": "> 進撃準備ありの章では、編成した生存ユニットが順番に下記座標へ配置されます（1枠目は常にアメリア、2枠目以降は進撃準備画面で自由に変更可能）。",
+        "tbl_slot_leader": "出撃枠 1（アメリア／主将）",
+        "tbl_slot_n": "出撃枠 {n}（進撃準備編成）",
+        "tbl_reinf_tables": "フェイズ別 増援・条件敵ユニット詳細データ",
+        "tbl_area_range": "範囲座標（幅×高）",
+        "tbl_area_desc": "エリアイベント内容",
+        "section_differences_highlight": "原作『聖魔の光石』との主な違い（プレイ前必読）",
         "tbl_chapter": "章",
         "tbl_title": "章タイトル",
         "tbl_objective": "勝利条件",
@@ -273,6 +317,7 @@ UI: dict[str, dict[str, str]] = {
         "tbl_deploy": "出撃枠",
         "tbl_recruits": "加入仲間",
         "tbl_char": "キャラクター",
+        "tbl_portrait": "顔グラフィック",
         "tbl_group": "区分",
         "tbl_class": "クラス",
         "tbl_lv": "Lv",
@@ -860,7 +905,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. 《古拉德复兴录》专属系统规则
 
 1. **阿米莉娅的主角职权**：
-   - **运输队（Supply）**：阿米莉娅本人及与她相邻的我方单位随时可访问运输队。
+   - **运输队（Supply）**：自**第2章**起解锁（含第5章），阿米莉娅本人及与她相邻的我方单位均可存取运输队（序章、第1章暂未开放）。
    - **制压（Seize）**：所有制压关均由阿米莉娅执行制压；**第2章**在杜塞尔未隐退时，杜塞尔也可以制压议事厅裁决台。
    - **败北判定**：只有阿米莉娅阵亡会立即触发 Game Over（第11章粮车全灭、第15章罗斯顿使节阵亡亦会败北）。
 2. **核心4将负伤隐退 vs 其余全员永久阵亡**：
@@ -909,7 +954,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. Restoration of Grado Custom Rules
 
 1. **Amelia's Lord Authority**:
-   - **Convoy (Supply)**: Amelia and any unit adjacent to Amelia can access the Supply convoy on any map.
+   - **Convoy (Supply)**: Unlocks from **Ch.2 onward** (including Ch.5; unavailable in Prologue & Ch.1); Amelia and any unit adjacent to her can access the Supply convoy.
    - **Seize**: Amelia can seize every chapter throne/gate; in **Ch.2**, active **Duessel** can also seize the Assembly Hall dais.
    - **Game Over Conditions**: Amelia's defeat always triggers Game Over. Chapter-specific loss conditions also apply in **Ch.11** (all grain wagons destroyed before delivery) and **Ch.15** (Rausten Envoy defeated).
 2. **Core-4 Retirement vs. Permadeath**:
@@ -958,7 +1003,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. 『グラド復興記』固有のシステム仕様
 
 1. **アメリアの主人公権限**：
-   - **輸送隊**：アメリア本人、およびアメリアに隣接する味方はいつでも輸送隊を利用可能。
+   - **輸送隊**：**第2章以降**（第5章を含む／序章・第1章は未開放）より利用可能。アメリア本人および隣接する味方から輸送隊へアクセスできます。
    - **制圧**：すべての制圧マップはアメリアが制圧可能。**第2章のみ**、デュッセルが現役（未離脱）であればデュッセルでも制圧可能。
    - **敗北条件**：アメリア撃破は常にゲームオーバー（加えて第11章の糧車全滅、第15章のロストン使節撃破も敗北）。
 2. **中核4名の負傷離脱 vs その他21名の完全ロスト**：
@@ -1240,3 +1285,103 @@ There is **no hidden morality meter** and **no single "True Ending."** Instead, 
    - 全 **44 組**の支援ペアのいずれかで **支援A** に到達し双方健在（未離脱）なら専用の **ペアエンディング** が再生され、うち **7組のペアED** と **24種の個人ED** は政策・外伝フラグによる追加差分を持ちます。
 """,
 }
+
+DIFFERENCES_PORTAL_BULLETS: dict[str, list[str]] = {
+    "zh-Hans": [
+        "**主角与运输队变更**：**阿米莉娅**（新人兵 Lv1）取代艾瑞柯/艾弗拉姆成为唯一领主（`CA_LORD`），亲自兼任**运输队（Supply）**与全章**制压者**（第2章活跃状态的**杜塞尔**亦可制压）。",
+        "**阵亡与隐退规则大改（老玩家必看！）**：仅核心4将（**杜塞尔、娜塔莎、克诺鲁、科玛古**）战败触发负伤隐退；原版可隐退的**拉切尔**与占用海因斯栏位的**莱因**在内，其余 21 人均为**永久阵亡（Permadeath）**！",
+        "**角色数值重做与新角色**：阿米莉娅大幅强化为开局主力（HP 20 / 力 7 / 速 8 / 枪 D / 总成长 335%），杜塞尔调整为开局即入队的经典老将（Jagen）但拥有惊人的 395% 总成长（力 75% / 速 85%）；新增 8 名古拉德原创角色，塔娜/拉切尔/尤安等回归角色以更高职业或等级加入。",
+        "**全新支援与多结局系统**：完全替换原版支援表为 **44 组古拉德专属支援**（极快成长：`15/+8` 与 `25/+15`），全配对均有双人结局；新增 **10 项重大政治抉择**、第18章非致命捕缚 Boss、2 章可解锁外传与 **4 大平行国家结局**；无原版双主角分线与维尔尼塔/拉格杜遗迹刷级。",
+        "**三语实时切换与独立存档**：单 32 MiB ROM 内置简中 / 英文 / 日文实时切换，采用独立存档世代 **Epoch 256**（与原版 FE8 存档互不兼容）。",
+    ],
+    "en": [
+        "**New Lord, Convoy & Seize Rules**: **Amelia** (Lv.1 Recruit with `CA_LORD`) replaces Eirika/Ephraim as sole Lord, carries the **Supply Convoy** (accessible by Amelia and adjacent allies), and seizes every gate/throne (active **Duessel** can also seize in Ch.2).",
+        "**Defeat & Permadeath Warning (Critical for Vanilla FE8 Players!)**: ONLY the **4 Core Veterans (Duessel, Natasha, Knoll, Cormag)** retreat wounded (`STATE-RETREAT-*`, blocking future deployment and altering choices/endings). **L'Arachel**, **Rein** (Innes's slot), and all other 19 non-core allies suffer **TRUE PERMADEATH**!",
+        "**Major Roster & Stat Rebalance**: Amelia is heavily buffed (`HP 16→20, Str 4→7, Spd 4→8, Lance E→D`, 335% growth total); Duessel joins in the Prologue as a classic Jagen (`Str 17→12, Spd 12→7`) with massive late-game growths (`Str 75%, Spd 85%`, 395% total). Eight brand-new original Grado allies replace non-returning FE8 slots, while returning allies like **Tana** (Lv.3 Falcon Knight, Lance A) and **L'Arachel** (Lv.3 Valkyrie, Staff/Light C) join pre-promoted.",
+        "**Overhauled Supports, Branching Politics & 4 National Endings**: All vanilla supports are replaced by **44 reciprocal Grado pairs** with much faster turn rates (`9/19/29` and `4/10/16` turns) and 44 paired endings. Features **10 major political choices**, Ch.18 non-lethal Boss capture, 2 optional Gaidens (`CH-05X`, `CH-18X`), Ch.Final consequence waves (`FEAT-DREAM-READ`), and **4 parallel National Endings**—with no Eirika/Ephraim split or Tower/Ruins postgame grind.",
+        "**Trilingual ROM & Isolated Save Epoch 256**: One 32 MiB ROM switches live between English, Japanese, and Simplified Chinese, using Save Epoch `256` (isolated from vanilla FE8 Epoch `2` `.sav` files).",
+    ],
+    "ja": [
+        "**主人公・輸送隊・制圧の変更**：**アメリア**（新人兵 Lv1・`CA_LORD` 付与）がエイリーク／エフラムに代わる唯一主人公となり、**輸送隊**および全章の**制圧**を担当（第2章のみ現役**デュッセル**も制圧可能）。",
+        "**ロスト・負傷離脱ルールの重大変更（原作経験者必見！）**：負傷離脱になるのは中核4名（**デュッセル・ナターシャ・ノール・クーガー**）のみ。原作では離脱扱いだった**ラーチェル**やヒーニアス枠の**ライン**を含むその他21名はすべて**完全ロスト（永久戦死）**となります！",
+        "**能力再調整＆オリジナル8名**：アメリアは序盤から戦えるよう大幅強化（HP20・力7・速8・槍D・成長率計335%）、デュッセルは序章参戦のジェイガン調整つつ驚異の成長率計395%（力75%・速85%）。オリジナル8名が参戦し、**ターナ**（ファルコンナイトLv3・槍A）や**ラーチェル**（ヴァルキュリアLv3・杖/光C）など再登場組も大幅調整。",
+        "**支援刷新・政治分岐・4大国家ED**：原作支援を完全刷新した**44組の専用支援**（所要ターン大幅短縮：`9/19/29`・`4/10/16`）・全組ペアED完備。**10の重大選択**・第18章ボス非殺傷捕縛・外伝2章・終章因果増援・**4種の国家ED**を実装（原作の主人公ルート分岐やヴェルニの塔／ラグドゥ遺跡の稼ぎはなし）。",
+        "**3言語リアルタイム切替＆専用セーブ Epoch 256**：32 MiB ROM 1本で日・英・中を即時切替可能。セーブ互換エポック `256` 採用（原作 FE8 の `.sav` とは非互換）。",
+    ],
+}
+
+DIFFERENCES_SECTIONS: dict[str, dict[str, str]] = {
+    "zh-Hans": {
+        "intro": """如果你熟悉 GBA 官方原版《火焰之纹章：圣魔之光石》（FE8），游玩《古拉德复兴录》前请务必重点关注以下改动！本作基于原版引擎构建，但从战役结构、主角权限、阵亡规则、角色平衡、支援系统到分支结局均进行了深度重制。""",
+        "core_table": """## 1. 核心系统与流程差异总览
+
+| 维度 | 官方原版《圣魔之光石》（FE8） | 《古拉德复兴录》（Restoration of Grado） | 玩家注意事项 |
+| --- | --- | --- | --- |
+| **战役与地图** | 序章 + 第1～20章 + 终章（含第8章后艾瑞柯/艾弗拉姆双路线分歧）；开放自由遭遇战、维尔尼之塔与拉格杜遗迹 | **全 22 章原创战后主线**（序章 + 第1～18章 + **第5章外传** + **第18章外传** + 终章），22 张原创地图，无双线分歧与塔/遗迹刷级 | 属于紧凑的**无刷级设计**，请合理分配经验、善用商店与宝箱，并务必拿齐两个外传触发点！ |
+| **主角与制压** | 艾瑞柯 / 艾弗拉姆；运输队随主帅出击自动解锁 | **阿米莉娅**为唯一领主（`CA_LORD`），自**第2章**起兼任**运输队**（含第5章，本人及相邻队友均可存取），负责全章制压；**第2章**活跃杜塞尔亦可制压 | 不要把阿米莉娅当作原版脆弱的“新人兵”雪藏——她是本作唯一不能阵亡的主角且开局就很强！ |
+| **败北与阵亡判定** | 艾瑞柯/艾弗拉姆阵亡 Game Over；海因斯、拉切尔、梅尔等多名重要角色战败仅负伤隐退 | 仅**阿米莉娅**阵亡直接 Game Over（另：第11章粮车全灭、第15章特使阵亡亦败北）；**仅核心4将（杜塞尔、娜塔莎、克诺鲁、科玛古）负伤隐退**；**拉切尔、莱因（占用海因斯栏位）及全部其余 19 人均为永久阵亡！** | **特别警告**：拉切尔在本作会永久死亡！而核心4将隐退虽不 Game Over，但会永久剥夺出击权并导致第13/15/18章选项降级或关闭。 |
+| **支援系统** | 原版角色支援表；相邻成长极慢（通常需 40～80+ 回合达到 A 级），部分配对无双人结局 | **完全清除原版支援**，重制为 **44 组互惠支援（132 段全新三语对话）**；核心5将每人 5 位对象，其余 21 人每人 3 位；成长极快（`15/+8` 需 9/19/29 回合，后期角色 `25/+15` 仅需 **4/10/16 回合**！），**44 组全部拥有双人结局** | 原版中如阿米莉娅×弗兰兹/内美/尤安等配对已不存在；请按本作[支援表](Restoration-of-Grado-ZH-Supports)规划站位，很容易在通关前刷出多组 A 级支援！ |
+| **抉择与结局** | 单一线性主结局（无政策选项）；除双主角路线外无重大政治分支 | **10 项重大政策抉择**（带防误跳过边界与二次确认）直接影响商店开闭、友军/敌军配置、终章 4 组实名因果波（`FEAT-DREAM-READ`）、**4 大平行国家结局**（各含 14 组动态段落）与 31 项角色结局差分 | 本作**没有唯一“真结局”或隐藏善恶总分**；建议在第18章整备单独留档体验全部 4 种国家结局。 |
+| **Boss 特殊互动** | Boss 仅能击杀或剧情撤退 | 新增**第 18 章非致命捕缚 Boss**（阿米莉娅或杜塞尔与摄政罗德里希对话捕缚，可避免终章殉道者圣骑士增援）、**第 14→18 章救出艾尔温封锁伦德逃跑**、以及第3/7/13章战地说得动摇敌将机制 | 第 18 章千万别直接砍死罗德里希，先看清是否想用对话捕缚！ |
+| **难度平衡机制** | 简单模式部分固定数值 Boss 因原版 `UnitAutolevelPenalty` 机制可能出现意外强化 | 修复了固定数值 Boss 的简单模式降级逻辑，确保三档难度（简单 `-2/-3` < 普通 < 困难 `+2/+3`）全程单调递增，且早期章节增援波次按难度精细分级 | 困难模式前期增援显著更凶猛（如第1/3章额外敌兵、第4/5章多波增援），注意查看每章攻略的增援数据表。 |
+| **特殊地形/商店机制** | 商店固定开放；地图变化以普通开门/毁村为主 | 第2章武器店按合法性抉择延迟开放（T2/T4/T5）；第9章 `(13,3)` 需先**访问**救护站才在同格解锁道具店；第15章若拒绝医疗会**立即关闭** `(4,2)` 道具店；第16章第4回合地震会撕裂中路悬崖，`(16,3)` 秘密武器店**无需会员卡**直接进入！ | 留意各章攻略中的商店解锁/关闭条件与第16章第4回合地形剧变。 |
+| **语言与存档** | 单一语言 16 MiB ROM（日/美/欧分版）；存档世代 Epoch 2 | 单一 **32 MiB 三语 ROM**（选项菜单实时切换**简体中文 / English / 日本語**）；独立存档世代 **Epoch 256** 并内置读档/中断状态预检 | **切勿**将原版 FE8 的 `.sav` 存档直接用于本作，请使用全新存档文件。 |""",
+        "unchanged": """## 4. 与原版《圣魔之光石》保持一致的底层机制
+
+为了让《圣魔之光石》老玩家能够无缝上手，以下经典核心引擎规则**完全保留与原版一致**：
+
+- **全部战斗计算公式**：2RN 真实命中、攻速 `速 - max(0, 重 - 体)`、追击阈值 `+4`、特效 `×3`、必杀 `×3`、治疗与远疗公式 `1–max(5, 魔÷2)`。
+- **武器相克与魔法三角**：剑/枪/斧与理/光/暗均保持 `±15% 命中 / ±1 威力`。
+- **基础职业树、上限与职业特技**：除角色自带属性微调外，所有基础与上位职业的转职分支（`gPromoJidLut`）、转职加成、能力上限、地形回避/防御加成以及职业特技（剑圣/狂战 +15% 必杀、狙击必中、龙骑统帅贯通、将军大盾、暗杀瞬杀、司祭魔物克星、召唤师召唤、盗贼/游侠开锁偷窃、舞者再行动、骑飞再移动）均与原版一致。
+- **标准武器与道具属性**：除部分双圣器与特效武器的获取章节重新分布外，武器威力、命中、必杀、重量、耐久与价格均沿用 `src/data/items.json` 原版标准表。""",
+    },
+    "en": {
+        "intro": """If you already know official GBA *Fire Emblem: The Sacred Stones* (FE8), read this page carefully before starting *Restoration of Grado*! While built on the authentic FE8 combat engine, the campaign makes major changes to protagonist authority, permadeath rules, roster stats, support mechanics, branching politics, and save compatibility.""",
+        "core_table": """## 1. Core System & Campaign Differences
+
+| Category | Original Official FE8 (*The Sacred Stones*) | *Restoration of Grado* | What Players Need to Watch For |
+| --- | --- | --- | --- |
+| **Campaign & Maps** | Prologue + Ch.1–20 + Final with Ch.8 Eirika/Ephraim route split; World Map skirmishes, Tower of Valni, Lagdou Ruins, and Creature Campaign postgame | **22 original post-war chapters** (Prologue + Ch.1–18 + **Ch.5x** + **Ch.18x** + Final) with 22 custom maps; linear campaign with **no route split and no Tower/Ruins grinding** | Designed as a tight **no-grind campaign**—manage XP, chests, and shops carefully, and don't miss the two Gaiden triggers (`Ch.5 (8,2)` and `Ch.17 (10,2)`)! |
+| **Lord, Convoy & Seize** | Eirika / Ephraim; Convoy auto-available from Ch.2 | **Amelia** is the sole Lord (`CA_LORD` on Recruit), carries the **Supply Convoy** from **Ch.2 onward** (incl. Ch.5; Amelia + adjacent allies), and seizes every gate/throne; active **Duessel** can also seize in **Ch.2** | Don't bench Amelia expecting fragile vanilla Recruit stats—she is your mandatory Lord and a strong frontliner from Turn 1! |
+| **Defeat & Permadeath** | Eirika/Ephraim cause Game Over; Innes, L'Arachel, Myrrh, etc. retreat wounded rather than dying | Only **Amelia** triggers standard Game Over (plus Ch.11 all grain wagons lost & Ch.15 Rausten Envoy killed); **ONLY the 4 Core Veterans (Duessel, Natasha, Knoll, Cormag)** retreat wounded (`STATE-RETREAT-*`); **L'Arachel, Rein (Innes's slot), and all 19 other non-core allies suffer TRUE PERMADEATH!** | **Big Vanilla Trap:** L'Arachel permanently dies if defeated! Meanwhile, losing any Core-4 veteran permanently locks them out and degrades/closes Ch.13, Ch.15, and Ch.18 choices. |
+| **Support System** | Vanilla FE8 support pairs; very slow growth (often 40–80+ turns to A-Rank); several pairs lack paired endings | **All vanilla supports stripped** and replaced with **44 authored reciprocal Grado pairs (132 trilingual conversations)**; Core 5 have 5 partners, all other 21 have 3; **dramatically faster growth** (`9/19/29` turns, or **`4/10/16` turns** for late joiners!), and **all 44 pairs have Paired Endings** | Vanilla pairs like Amelia×Franz/Neimi/Ewan do not exist here—check the [Supports](Restoration-of-Grado-EN-Supports) table; reaching A-Rank is fast and rewarding! |
+| **Choices & Endings** | Single linear ending with no policy choices | **10 major strategic/political choices** (protected past Start-skip with 2-step confirmation) alter shops, NPC/enemy spawns, Ch.Final consequence waves (`FEAT-DREAM-READ`), **4 parallel National Endings** (each with 14 dynamic overlays), and 31 character ending variants | There is **no hidden morality score or single "True Ending."** Keep a backup save before Ch.18 to experience all 4 National Endings. |
+| **Unique Boss Interactions** | Bosses are simply defeated or retreat via script | Adds **Ch.18 Non-Lethal Boss Capture** (Amelia or Duessel Talks to Regent Roderich, avoiding Ch.Final's Martyr Paladin wave), **Ch.14→Ch.18 Elwin rescue** trapping Count Lund, and Ch.3/7/13 battlefield persuasion of wavering enemy squads | In Ch.18, think twice before killing Roderich—Talk with Amelia or Duessel to capture him cleanly! |
+| **Difficulty Scaling** | Vanilla Easy `UnitAutolevelPenalty` could inadvertently buff non-autoleveled bosses whose level exceeded `baseLevel` | Fixed Easy scaling applies bounded direct stat drops to fixed-stat bosses so `Easy < Normal < Hard` is strictly monotonic across all 22 chapters; Hard adds extra enemies and reinforcement waves | Check each chapter's new per-phase Reinforcement tables before pushing forward on Hard! |
+| **Dynamic Shops & Map Events** | Shops stay open permanently; Secret Shops require a Member Card | Ch.2 Armory unlocks by legitimacy turn (`T2/T4/T5`); Ch.9 `(13,3)` must be **Visited** first to unlock the Vendor on the same tile; Ch.15 `MED=REFUSE` **closes** Vendor `(4,2)` immediately; Ch.16 Turn 4 quake tears cliff fissures across the center road, and Secret Armory `(16,3)` requires **no Member Card**! | Always review chapter shop unlock/closure triggers and Ch.16's Turn 4 terrain split. |
+| **Languages & Save Format** | Single-language 16 MiB regional ROMs; Save Epoch 2 | Single **32 MiB Trilingual ROM** switching live among **English, Japanese, and Simplified Chinese**; dedicated **Save Compatibility Epoch 256** with preflight integrity checks | **Do not** load vanilla FE8 `.sav` files; start with a fresh save file for *Restoration of Grado*. |""",
+        "unchanged": """## 4. What Remains Identical to Official FE8
+
+Returning *Sacred Stones* veterans can rely on these core engine rules remaining unchanged:
+
+- **Core Combat Formulas**: 2RN True Hit, `AS = Spd - max(0, Wt - Con)`, `+4 AS` doubling threshold, `×3` effectiveness, `×3` critical damage, and dynamic staff range `1–max(5, Mag/2)`.
+- **Weapon Triangle & Trinity of Magic**: `±15% Hit / ±1 Atk` across Sword/Lance/Axe and Anima/Light/Dark.
+- **Class Trees, Caps & Class Skills**: Branching promotions (`gPromoJidLut`), promotion stat gains, class stat caps, terrain bonuses, and class skills (Swordmaster/Berserker +15% Crit, Sniper Sure Shot, Wyvern Knight Pierce, General Great Shield, Assassin Silencer, Bishop Slayer, Summoner Summon, Thief/Rogue Steal & Pick, Dancer Dance, Mounted/Flier Canto) all follow stock FE8 tables.
+- **Weapon & Item Stats**: Stock weapon stats, ranks, uses, prices, and effects come directly from `src/data/items.json` (only where and when items are obtained has been redesigned for Grado's 22-chapter economy).""",
+    },
+    "ja": {
+        "intro": """GBA 原作『ファイアーエムブレム 聖魔の光石』（FE8）をプレイ済みの方向けに、『グラド復興記』における重要な変更点をまとめました。戦闘計算式やクラス体系は原作ベースですが、主人公権限・ロスト規定・能力バランス・支援・政策分岐・セーブ仕様が大きく異なります。""",
+        "core_table": """## 1. システム・キャンペーン構成の主な違い
+
+| 項目 | 原作『聖魔の光石』（FE8） | 『グラド復興記』（Restoration of Grado） | プレイヤー注意点 |
+| --- | --- | --- | --- |
+| **キャンペーン構成** | 序章＋第1〜20章＋終章（第8章後にエイリーク／エフラム編分岐）、フリーマップ・ヴェルニの塔・ラグドゥ遺跡あり | **全22章のオリジナル戦後編**（序章＋第1〜18章＋**第5章外伝**＋**第18章外伝**＋終章）、全22マップ新規設計。ルート分岐・塔/遺跡稼ぎなし | **稼ぎ不要のタイトな構成**です。経験値配分・宝箱・ショップ活用と、外伝2章の解放条件（第5章 `(8,2)`・第17章 `(10,2)`）に要注意！ |
+| **主人公・輸送隊・制圧** | エイリーク／エフラム（第2章以降、主人公出撃で輸送隊利用可） | **アメリア**が唯一主人公（`CA_LORD`）。**第2章以降**（第5章含む）本人および隣接味方から**輸送隊**利用可、全制圧マップを担当（**第2章**は現役**デュッセル**も制圧可） | 原作の非力な新人兵とは別物！最初から主力として育てて問題ありません。 |
+| **敗北・ロスト規定** | 主人公撃破でゲームオーバー。ヒーニアス・ラーチェル・ミルラ等は負傷離脱扱い | ゲームオーバーは**アメリア**撃破（＋第11章糧車全滅・第15章特使撃破）。**負傷離脱は中核4名（デュッセル・ナターシャ・ノール・クーガー）のみ**で、**ラーチェル・ライン（ヒーニアス枠）を含むその他21名は全員完全ロスト（戦死）！** | **最大の落とし穴**：ラーチェルもロストします！また中核4名が離脱すると以後の出撃不可に加え、第13・15・18章の選択肢が制限・縮退します。 |
+| **支援システム** | 原作支援テーブル。非常に遅く（Aまで40〜80ターン超）、ペアEDがない組も多数 | **原作支援を完全刷新し全44組・132会話**を新規収録（中核5名は各5相手、他21名は各3相手）。**成長が大幅高速化**（`9/19/29`T、後半加入組は **`4/10/16`T**！）、**全44組にペアEDあり** | 原作のアメリア×フランツ／ネイミー／ユアン等は存在しません。[支援一覧](Restoration-of-Grado-JA-Supports)を見て計画的に隣接させましょう。 |
+| **分岐・エンディング** | 単一エンディング（政策選択なし） | **10の重大選択**（Startスキップ保護＋2段階確認付き）により店・敵配置・終章因果増援（`FEAT-DREAM-READ`）・**4種の並列国家ED**（各14ドメイン差分）・31種の個人/ペアED差分が変化 | **唯一の「真ED」や隠し好感度スコアはありません**。第18章進撃準備に別セーブを残すと全4種の国家EDを回収できます。 |
+| **ボス特殊イベント** | 基本的に撃破またはイベント撤退 | **第18章ボスの非殺傷捕縛**（アメリア／デュッセルがローデリヒに会話→終章殉教者増援を回避）、**第14→18章エルウィン救出によるルンド逃亡阻止**、第3・7・13章の敵動揺隊説得を導入 | 第18章でローデリヒをそのまま倒すと終章に増援が追加されます。まずは会話捕縛を検討しましょう！ |
+| **難易度補正** | イージーの `UnitAutolevelPenalty` が固定ステータスボスを逆に強化する場合があった | 固定ボスへのイージー下方補正を修正し、全22章で `イージー < ノーマル < ハード` の単調スケーリングを実現。ハードは増援や追加敵も強化 | ハード攻略時は各章のフェイズ別増援テーブルを要チェック！ |
+| **ショップ・地形ギミック** | ショップ常時営業、秘密の店はメンバーカード必須 | 第2章武器屋は選択で開店ターン変化（2T/4T/5T）。第9章 `(13,3)` は**先に訪問**すると同マスに道具屋開店。第15章医療拒否で `(4,2)` 道具屋即閉鎖。第16章4Tに地割れ崖出現、`(16,3)` 秘密の武器屋は**メンバーカード不要**！ | 買い物タイミングと第16章4ターン目の分断に注意。 |
+| **言語・セーブ互換** | 各地域別 16 MiB 単言語ROM・セーブ Epoch 2 | **32 MiB 3言語収録ROM**（設定画面から**日本語／English／简体中文**を即時切替）。専用 **Epoch 256** セーブ（ロード整合性チェック付き） | 原作 FE8 の `.sav` は流用不可です。新規セーブで開始してください。 |""",
+        "unchanged": """## 4. 原作『聖魔の光石』から変更されていない基礎仕様
+
+以下のコアシステムは原作 FE8 と完全に同じ仕様を維持しています：
+
+- **戦闘計算式**：2RN方式・攻速 `速さ - max(0, 重さ - 体格)`・追撃条件 `+4`・特効 `×3`・必殺 `×3`・遠距離杖射程 `1–max(5, 魔力÷2)`。
+- **武器・魔法三すくみ**：剣/槍/斧および理/光/闇とも `命中±15% / 威力±1`。
+- **クラス体系・上限・スキル**：分岐CC（`gPromoJidLut`）・CC補正・能力上限・地形効果・各クラススキル（必殺+15%・必的・貫通・大盾・瞬殺・魔物特効・召喚・盗む/鍵開け・踊る・再移動）はすべて原作準拠。
+- **武器・アイテム基礎性能**：入手章やショップ構成は本作向けに再設計されていますが、武器の威力・命中・重さ・回数・価格自体は `src/data/items.json` の原作データを使用しています。""",
+    },
+}
+
