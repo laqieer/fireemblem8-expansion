@@ -45,11 +45,11 @@ static const struct UnitDefinition sGradoCh17FallbackPlayer[] = {
 /* Five fallen Imperial Generals' distorted phantoms + Roderich Lv12 (retreats wounded to CH-18). */
 static const struct UnitDefinition sGradoCh17Enemies[] = {
     { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 2,  .yPosition = 1, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 16, .yPosition = 4, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 6, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,        .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 15, .yPosition = 6, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,   .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 10, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 9, .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 9,  .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 

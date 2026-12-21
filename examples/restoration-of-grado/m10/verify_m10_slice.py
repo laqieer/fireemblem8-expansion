@@ -1586,6 +1586,7 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "gUnitArrayRed",
     "gUnitArrayGreen",
     "gItemData",
+    "sTrapPool",
     "TerrainMoveCost_Ballista",
     "gPermanentFlagBits",
     "gChapterFlagBits",

@@ -117,8 +117,15 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertEqual(res["no_grind_exp_budget"], res["no_grind_combat_exp"] + res["no_grind_staff_exp"])
         self.assertGreater(res["no_grind_heals_executed"], 0)
         self.assertGreater(res["no_grind_hp_lost_total"], 0)
+        self.assertGreaterEqual(res["no_grind_hp_levelup_gap_total"], 0)
         self.assertGreater(res["no_grind_hp_healed_total"], 0)
-        self.assertLessEqual(res["no_grind_hp_healed_total"], res["no_grind_hp_lost_total"])
+        # In production FE8 (src/bmbattle.c::UpdateUnitFromBattle), level-up changeHP increments
+        # maxHP while curHP stays unchanged, creating an unfilled maxHP-curHP deficit alongside
+        # combat retaliation damage. Total HP restored by AddUnitHp cannot exceed their sum.
+        self.assertLessEqual(
+            res["no_grind_hp_healed_total"],
+            res["no_grind_hp_lost_total"] + res["no_grind_hp_levelup_gap_total"],
+        )
         self.assertEqual(res["no_grind_staff_uses_consumed"], res["no_grind_heals_executed"])
         self.assertEqual(
             res["no_grind_gold_spent"] + res["no_grind_gold_remaining"],

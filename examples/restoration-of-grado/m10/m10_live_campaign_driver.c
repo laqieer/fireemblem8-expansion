@@ -190,6 +190,7 @@ struct Syms {
     uint32_t gUnitArrayRed;
     uint32_t gUnitArrayGreen;
     uint32_t gItemData;
+    uint32_t sTrapPool;
     uint32_t TerrainMoveCost_Ballista;
     uint32_t gPermanentFlagBits;
     uint32_t gChapterFlagBits;
@@ -330,6 +331,7 @@ static bool load_syms(const char * path)
         BIND_SYM(gUnitArrayRed);
         BIND_SYM(gUnitArrayGreen);
         BIND_SYM(gItemData);
+        BIND_SYM(sTrapPool);
         BIND_SYM(TerrainMoveCost_Ballista);
         BIND_SYM(gPermanentFlagBits);
         BIND_SYM(gChapterFlagBits);
@@ -2168,15 +2170,18 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
 struct EnemyThreat {
     int count;
     int x[50], y[50];
-    int pow[50];
-    int might[50];
-    int as[50];
-    uint32_t eff_ptr[50];
-    uint8_t is_magic[50];
-    uint8_t negate_def[50];
-    uint8_t is_brave[50];
+    int n_sub[50];
+    int sub_pow[50][6];
+    int sub_might[50][6];
+    int sub_as[50][6];
+    uint32_t sub_eff_ptr[50][6];
+    uint8_t sub_is_magic[50][6];
+    uint8_t sub_negate_def[50][6];
+    uint8_t sub_is_brave[50][6];
     uint8_t melee_only[50];
     uint8_t stationary[50];
+    uint8_t sub_hit[50][6][MAX_MAP_DIM][MAX_MAP_DIM];
+    uint8_t sub_hit_strict[50][6][MAX_MAP_DIM][MAX_MAP_DIM];
     uint8_t hit[50][MAX_MAP_DIM][MAX_MAP_DIM];
     uint8_t hit_strict[50][MAX_MAP_DIM][MAX_MAP_DIM]; /* respects ai2==3 stationary */
 };
@@ -2210,38 +2215,98 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         if (mov > 10) mov = 10;
         bool is_stat = (rd8(core, e + 0x44u) == 3u);
 
-        const struct WeaponSlot * w0 = &wi.weapons[0];
-        int min_r = w0->min_r, max_r = w0->max_r;
-        for (int k = 1; k < wi.n_weapons; ++k) {
-            if (wi.weapons[k].min_r < min_r) min_r = wi.weapons[k].min_r;
-            if (wi.weapons[k].max_r > max_r) max_r = wi.weapons[k].max_r;
-        }
-
+        int max_r_all = 1;
+        int n_sub = 0;
         int idx = dm->count++;
         dm->x[idx] = ex;
         dm->y[idx] = ey;
-        dm->pow[idx] = (int)rd8(core, e + 0x14u) + w0->pow_bonus;
-        dm->might[idx] = w0->might;
-        dm->as[idx] = unit_attack_speed(core, e, w0->weight, w0->spd_bonus);
-        dm->eff_ptr[idx] = w0->eff_ptr;
-        dm->is_magic[idx] = w0->is_magic ? 1 : 0;
-        dm->negate_def[idx] = w0->negate_def ? 1 : 0;
-        dm->is_brave[idx] = w0->is_brave ? 1 : 0;
-        dm->melee_only[idx] = (max_r == 1) ? 1 : 0;
         dm->stationary[idx] = is_stat ? 1 : 0;
         for (int yy = 0; yy < h; ++yy) {
             memset(dm->hit[idx][yy], 0, (size_t)w);
             memset(dm->hit_strict[idx][yy], 0, (size_t)w);
         }
 
+        int sub_min_r[6], sub_max_r[6], sub_stat_only[6];
+        for (int k = 0; k < wi.n_weapons && n_sub < 5; ++k) {
+            const struct WeaponSlot * wk = &wi.weapons[k];
+            dm->sub_pow[idx][n_sub] = (int)rd8(core, e + 0x14u) + wk->pow_bonus;
+            dm->sub_might[idx][n_sub] = wk->might;
+            dm->sub_as[idx][n_sub] = unit_attack_speed(core, e, wk->weight, wk->spd_bonus);
+            dm->sub_eff_ptr[idx][n_sub] = wk->eff_ptr;
+            dm->sub_is_magic[idx][n_sub] = wk->is_magic ? 1 : 0;
+            dm->sub_negate_def[idx][n_sub] = wk->negate_def ? 1 : 0;
+            dm->sub_is_brave[idx][n_sub] = wk->is_brave ? 1 : 0;
+            sub_min_r[n_sub] = wk->min_r;
+            sub_max_r[n_sub] = wk->max_r;
+            sub_stat_only[n_sub] = 0;
+            if (wk->max_r > max_r_all) max_r_all = wk->max_r;
+            for (int yy = 0; yy < h; ++yy) {
+                memset(dm->sub_hit[idx][n_sub][yy], 0, (size_t)w);
+                memset(dm->sub_hit_strict[idx][n_sub][yy], 0, (size_t)w);
+            }
+            ++n_sub;
+        }
+
+        /* Include armed TRAP_BALLISTA at (ex, ey) when enemy has CA_BALLISTAE (1 << 7). */
+        uint32_t pchar = rd32(core, e);
+        uint32_t cattr = (pchar ? rd32(core, pchar + 0x28u) : 0u)
+                       | (pclass ? rd32(core, pclass + 0x28u) : 0u);
+        if ((cattr & 0x80u) != 0 && gSym.sTrapPool != 0 && n_sub < 6) {
+            for (int t = 0; t < 64; ++t) {
+                uint32_t tr = gSym.sTrapPool + (uint32_t)t * 8u;
+                uint8_t tx = rd8(core, tr + 0u);
+                uint8_t ty = rd8(core, tr + 1u);
+                uint8_t ttype = rd8(core, tr + 2u);
+                uint8_t blst_id = rd8(core, tr + 3u);
+                int8_t uses = (int8_t)rd8(core, tr + 6u);
+                if (ttype == 0u)
+                    break;
+                if (ttype != 1u || (int)tx != ex || (int)ty != ey || uses <= 0 || blst_id == 0u)
+                    continue;
+                uint32_t bidata = gSym.gItemData + (uint32_t)blst_id * ITEM_DATA_STRIDE;
+                uint8_t benc = rd8(core, bidata + 0x19u);
+                int bmin = (benc >> 4) & 0xFu;
+                int bmax = benc & 0xFu;
+                if (bmax == 0) bmax = 10;
+                dm->sub_pow[idx][n_sub] = (int)rd8(core, e + 0x14u);
+                dm->sub_might[idx][n_sub] = (int)rd8(core, bidata + 0x15u);
+                dm->sub_as[idx][n_sub] = -20;
+                dm->sub_eff_ptr[idx][n_sub] = rd32(core, bidata + 0x10u);
+                dm->sub_is_magic[idx][n_sub] = 0;
+                dm->sub_negate_def[idx][n_sub] = 0;
+                dm->sub_is_brave[idx][n_sub] = 0;
+                sub_min_r[n_sub] = bmin;
+                sub_max_r[n_sub] = bmax;
+                sub_stat_only[n_sub] = 1;
+                if (bmax > max_r_all) max_r_all = bmax;
+                for (int yy = 0; yy < h; ++yy) {
+                    memset(dm->sub_hit[idx][n_sub][yy], 0, (size_t)w);
+                    memset(dm->sub_hit_strict[idx][n_sub][yy], 0, (size_t)w);
+                }
+                ++n_sub;
+                break;
+            }
+        }
+        dm->n_sub[idx] = n_sub;
+        dm->melee_only[idx] = (max_r_all == 1) ? 1 : 0;
+
         /* Stationary attack range from (ex, ey) */
-        for (int ry = ey - max_r; ry <= ey + max_r; ++ry) {
-            if (ry < 0 || ry >= h) continue;
-            for (int rx = ex - max_r; rx <= ex + max_r; ++rx) {
-                if (rx < 0 || rx >= w) continue;
-                int md = abs(rx - ex) + abs(ry - ey);
-                if (md >= min_r && md <= max_r)
-                    dm->hit_strict[idx][ry][rx] = 1;
+        for (int s = 0; s < n_sub; ++s) {
+            int smin = sub_min_r[s], smax = sub_max_r[s];
+            for (int ry = ey - smax; ry <= ey + smax; ++ry) {
+                if (ry < 0 || ry >= h) continue;
+                for (int rx = ex - smax; rx <= ex + smax; ++rx) {
+                    if (rx < 0 || rx >= w) continue;
+                    int md = abs(rx - ex) + abs(ry - ey);
+                    if (md >= smin && md <= smax) {
+                        dm->sub_hit_strict[idx][s][ry][rx] = 1;
+                        dm->hit_strict[idx][ry][rx] = 1;
+                        if (sub_stat_only[s]) {
+                            dm->sub_hit[idx][s][ry][rx] = 1;
+                            dm->hit[idx][ry][rx] = 1;
+                        }
+                    }
+                }
             }
         }
 
@@ -2255,15 +2320,23 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         while (qh < qt) {
             int cx = qx[qh], cy = qy[qh]; ++qh;
             int cd = dist[cy][cx];
-            for (int ry = cy - max_r; ry <= cy + max_r; ++ry) {
-                if (ry < 0 || ry >= h) continue;
-                for (int rx = cx - max_r; rx <= cx + max_r; ++rx) {
-                    if (rx < 0 || rx >= w) continue;
-                    int md = abs(rx - cx) + abs(ry - cy);
-                    if (md >= min_r && md <= max_r) {
-                        dm->hit[idx][ry][rx] = 1;
-                        if (!is_stat)
-                            dm->hit_strict[idx][ry][rx] = 1;
+            for (int s = 0; s < n_sub; ++s) {
+                if (sub_stat_only[s])
+                    continue;
+                int smin = sub_min_r[s], smax = sub_max_r[s];
+                for (int ry = cy - smax; ry <= cy + smax; ++ry) {
+                    if (ry < 0 || ry >= h) continue;
+                    for (int rx = cx - smax; rx <= cx + smax; ++rx) {
+                        if (rx < 0 || rx >= w) continue;
+                        int md = abs(rx - cx) + abs(ry - cy);
+                        if (md >= smin && md <= smax) {
+                            dm->sub_hit[idx][s][ry][rx] = 1;
+                            dm->hit[idx][ry][rx] = 1;
+                            if (!is_stat) {
+                                dm->sub_hit_strict[idx][s][ry][rx] = 1;
+                                dm->hit_strict[idx][ry][rx] = 1;
+                            }
+                        }
                     }
                 }
             }
@@ -2287,17 +2360,25 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
 }
 
 static int single_enemy_dmg_to_unit(const struct EnemyThreat * dm, int ti, struct mCore * core,
+                                    int x, int y, bool use_conservative,
                                     int udef, int ures, int uas, uint8_t ujid)
 {
-    int mt = dm->might[ti];
-    if (dm->eff_ptr[ti] && jid_in_rom_list(core, dm->eff_ptr[ti], ujid))
-        mt *= 3;
-    int def_stat = dm->negate_def[ti] ? 0 : (dm->is_magic[ti] ? ures : udef);
-    int per_hit = dm->pow[ti] + mt + 2 - def_stat;
-    if (per_hit < 0) per_hit = 0;
-    int hits = (dm->as[ti] >= uas + 4) ? 2 : 1;
-    if (dm->is_brave[ti]) hits *= 2;
-    return per_hit * hits;
+    int best = 0;
+    for (int s = 0; s < dm->n_sub[ti]; ++s) {
+        if (use_conservative ? !dm->sub_hit[ti][s][y][x] : !dm->sub_hit_strict[ti][s][y][x])
+            continue;
+        int mt = dm->sub_might[ti][s];
+        if (dm->sub_eff_ptr[ti][s] && jid_in_rom_list(core, dm->sub_eff_ptr[ti][s], ujid))
+            mt *= 3;
+        int def_stat = dm->sub_negate_def[ti][s] ? 0 : (dm->sub_is_magic[ti][s] ? ures : udef);
+        int per_hit = dm->sub_pow[ti][s] + mt + 2 - def_stat;
+        if (per_hit < 0) per_hit = 0;
+        int hits = (dm->sub_as[ti][s] >= uas + 4) ? 2 : 1;
+        if (dm->sub_is_brave[ti][s]) hits *= 2;
+        int dmg = per_hit * hits;
+        if (dmg > best) best = dmg;
+    }
+    return best;
 }
 
 static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore * core,
@@ -2322,7 +2403,7 @@ static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore 
         if (use_conservative ? !dm->hit[i][y][x] : !dm->hit_strict[i][y][x])
             continue;
         ++cnt;
-        total += single_enemy_dmg_to_unit(dm, i, core, udef, ures, uas, ujid);
+        total += single_enemy_dmg_to_unit(dm, i, core, x, y, use_conservative, udef, ures, uas, ujid);
     }
     if (out_cnt)
         *out_cnt = cnt;
@@ -3262,10 +3343,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                             for (int ti = 0; ti < dm->count; ++ti) {
                                 if (dm->x[ti] == ex && dm->y[ti] == ey && dm->hit[ti][y][x]) {
                                     int my_u_def = my_def + ((terr == 0x0Au || terr == 0x1Fu) ? 2 : ((terr == 0x0Cu || terr == 0x1Du) ? 1 : 0));
-                                    int ed_one = single_enemy_dmg_to_unit(dm, ti, core, my_u_def, my_res, my_as, my_jid);
+                                    int ed_one = single_enemy_dmg_to_unit(dm, ti, core, x, y, true, my_u_def, my_res, my_as, my_jid);
                                     rem_ep -= ed_one;
                                     if (rem_ep < 0) rem_ep = 0;
-                                    --rem_cnt;
+                                    if (rem_cnt > 0) --rem_cnt;
                                     break;
                                 }
                             }

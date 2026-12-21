@@ -596,27 +596,36 @@ than by pixel hash.
 All 22 Restoration of Grado maps (`CH00`–`CHFINAL`, 21 `.mar` layouts plus
 `CH02.tmx`) use coherent learned-adjacency metatile arrangements (`>= 15`
 distinct metatiles per map) rather than single-tile terrain stamping: every
-outdoor `TERRAIN_VILLAGE_REGULAR` gate sits at `(gx, gy)` of a complete 9-tile
-`3x3` gated village structure, every indoor `TC3` castle map omits leftover
-outdoor mini-fort sprite `128` (`TERRAIN_FORT`), `CH17` features an authentic
-`Ch8Map`-derived southwest sunken water basin (`TERRAIN_WATER`) and `CH10`
-places Boss Weiss on an indoor tribunal throne (`624`) so Enemy Phase `Sleep`
-and Player Phase `Restore` execute cleanly, and every `Vendor`/`Armory` event
-resolves to `TERRAIN_VENDOR`/`TERRAIN_ARMORY` (base or `MapChange`). Across all
-22 chapters, zero non-flying blue/green/red spawns stand on impassable
-`MovCost_CommonT2Normal` terrain, every interactive `Village`, `House`, `Chest`,
-`Vendor`, `Armory`, and `Seize` target is reachable by ground infantry from the
-player deployment group, all 20 mandatory chapters pass `M9` chronological
-no-grind economy and legal-turn clearability (`staff_casts >= 1`,
-`restores >= 1`), and all 107 trilingual wiki pages (`zh-Hans`, `en`, `ja`) and
-22 annotated Live Game Map PNGs validate cleanly.
+outdoor `TERRAIN_VILLAGE_REGULAR` gate sits at the bottom-center `(gx, gy)` of
+its ordered FE8 multi-tile gated village structure (`3x3` in `TC1`/`TC6`, `3x2`
+in `TC2`) with `TERRAIN_TILE_2E` non-gate roof/wall tiles and a matching
+full-footprint `3x3`/`3x2` `TERRAIN_RUINS_REGULAR` pillage `MapChange`, every
+indoor `TC3` castle map omits leftover outdoor mini-fort sprite `128`
+(`TERRAIN_FORT`), `CH17` features an authentic `Ch8Map`-derived southwest
+sunken water basin (`TERRAIN_WATER`) and `CH10` places Boss Weiss on an indoor
+tribunal throne (`624`) so Enemy Phase `Sleep` and Player Phase `Restore`
+execute cleanly, and every `Vendor`/`Armory` event resolves to
+`TERRAIN_VENDOR`/`TERRAIN_ARMORY` (base or 2D `MapChange`). Across all 22
+chapters and all brace-parsed `UnitDefinition` entries, every unit stands on
+passable terrain under its own class's `movCostTable[0]`, every interactive
+`Village`, `House`, `Chest`, `Vendor`, `Armory`, and `Seize` target is
+reachable on starting terrain by ground infantry from the chapter's initial
+player deployment slots (`*DeploySlots` / `sGradoCh00PlayerUnits`), zero
+`AI_B_04`/`AI_B_05` pillagers can destroy a village on Turn 1 Enemy Phase, all
+20 mandatory chapters pass `M9` chronological no-grind economy and legal-turn
+clearability (`staff_casts >= 1`, `restores >= 1`), and all 107 trilingual wiki
+pages (`zh-Hans`, `en`, `ja`, with 100% `TERRAIN_CHAR` coverage) and 22
+annotated Live Game Map PNGs validate cleanly.
 
 ### Negative control
 
 `FE8_PROJECT=default` keeps all stock FE8 maps and chapter data untouched;
-`test_grado_maps_overhaul.py` fails closed when a `3x3` village block has a
-duplicate/1x1 stamp, when indoor `TC3` metatile `128` is reintroduced, or when
-impassable walls isolate a chapter objective from ground infantry.
+`test_grado_maps_overhaul.py` fails closed when two roof tiles inside a
+`3x3`/`3x2` village block are swapped, when a village pillage `MapChange` is
+truncated to `1x2`, when indoor `TC3` metatile `128` is reintroduced, when a
+non-first flat `DeploySlots` unit is placed on impassable terrain, when an
+`AI_B_04` brigand can reach a village in `<= MOV` on Turn 1, or when impassable
+walls isolate a chapter objective from initial ground deployment.
 
 ### Interactions and save compatibility
 
@@ -629,10 +638,12 @@ vanilla FE8 builds.
 ### Automation
 
 - `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`
-  verifies `3x3` multi-tile village blocks, indoor `TC3` tile cleanliness,
-  metatile diversity, shop terrain parity, `MovCost_CommonT2Normal` spawn and
-  BFS reachability across all 22 chapters, and failure-injection negative
-  controls.
+  verifies ordered `3x3`/`3x2` multi-tile village templates and full-footprint
+  ruins `MapChange` blocks, indoor `TC3` tile cleanliness, metatile diversity,
+  2D `MapChange` shop terrain parity, per-class `movCostTable[0]` spawn
+  validity across all `UnitDefinition` arrays, initial-deployment ground BFS
+  reachability, Turn-1 `AI_B_04` pillager counterplay, and failure-injection
+  negative controls.
 - `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native` and
   `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
   verify 22-chapter tactical clearability, economy/chest/shop invariants, and
