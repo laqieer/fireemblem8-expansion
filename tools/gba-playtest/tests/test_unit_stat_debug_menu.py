@@ -195,8 +195,8 @@ class UnitStatDebugMenuPreprocessorTests(unittest.TestCase):
             "R_BUTTON",
             "START_BUTTON",
             "SELECT_BUTTON",
-            "(SELECT_BUTTON|L_BUTTON)",
-            "(SELECT_BUTTON|A_BUTTON|L_BUTTON)",
+            "(SELECT_BUTTON|R_BUTTON)",
+            "(SELECT_BUTTON|A_BUTTON|R_BUTTON)",
         )
         for mask in bad_masks:
             with self.subTest(mask=mask):

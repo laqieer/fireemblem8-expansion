@@ -1056,7 +1056,7 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     }
 
     /* Ignore the DebugTools map-hub chord while active so mutual exclusion
-     * neither opens the hub nor misfires L-switch / SELECT-reset here. */
+     * neither opens the hub nor misfires R-switch / SELECT-reset here. */
     if ((heldKeys & FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK)
             == FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK
         && (newKeys & FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK) != 0)

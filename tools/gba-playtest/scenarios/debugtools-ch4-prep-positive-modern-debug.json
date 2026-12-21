@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "debugtools-ch4-prep-positive-modern-debug",
-  "description": "Issue #11 live prep positive, evolved by issue #123: boots the debug ROM through the ID-4 selector's default Chapter 4 target to the real prep lifecycle, navigates the prep command menu to View Map so gProcScr_SALLYCURSOR rests in PrepScreenProc_MapIdle, then fires SELECT+B. DebugTools_PrepHotkeyCheck increments prepScreenObservedCount only while PLAY_FLAG_PREPSCREEN is set and opens one hub; a second SELECT+B is reentrancy-safe and closes it, returning to the still-live prep. All evidence is relocation-independent semantic EWRAM state; no proc pointer is an oracle.",
+  "description": "Issue #11 live prep positive, evolved by issues #123 and #583: boots the debug ROM through the ID-4 selector's default Chapter 4 target to the real prep lifecycle, proves unified SELECT+R opens the Debug-Tools hub directly from the main Prep menu (AtMenu / PrepMenu_CtrlLoop, gBmSt.lock 2->3->2 while StdEventEngine holds lock 1 and AtMenu holds lock 1) with reentrancy safety and clean return without exiting Prep, then uses ordinary B and A to reach Prep View-Map (PrepScreenProc_MapIdle, gBmSt.lock 1 after AtMenu_UnlockGame) and proves unified SELECT+R also opens the hub there with reentrancy safety and safe return to still-live prep. All evidence is relocation-independent semantic EWRAM state; no proc pointer is an oracle.",
   "frames": [
     {
       "start": 90,
@@ -218,35 +218,58 @@
       "start": 3550,
       "end": 3556,
       "keys": [
+        "SELECT",
+        "R"
+      ]
+    },
+    {
+      "start": 3660,
+      "end": 3666,
+      "keys": [
+        "SELECT",
+        "R"
+      ]
+    },
+    {
+      "start": 3720,
+      "end": 3726,
+      "keys": [
         "B"
       ]
     },
     {
-      "start": 4400,
-      "end": 4401,
+      "start": 3850,
+      "end": 3856,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 4700,
+      "end": 4701,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 4600,
-      "end": 4606,
-      "keys": [
-        "SELECT",
-        "B"
-      ]
-    },
-    {
-      "start": 4800,
-      "end": 4806,
-      "keys": [
-        "SELECT",
-        "B"
-      ]
-    },
-    {
       "start": 4900,
       "end": 4906,
+      "keys": [
+        "SELECT",
+        "R"
+      ]
+    },
+    {
+      "start": 5100,
+      "end": 5106,
+      "keys": [
+        "SELECT",
+        "R"
+      ]
+    },
+    {
+      "start": 5200,
+      "end": 5206,
       "keys": [
         "B"
       ]
@@ -254,9 +277,9 @@
   ],
   "checkpoints": [
     {
-      "frame": 4550,
+      "frame": 3520,
       "framebuffer": false,
-      "name": "prep-mapidle-live-before-hotkey",
+      "name": "prep-atmenu-live-before-hotkey",
       "probes": [
         {
           "address": "0x020210b2",
@@ -267,6 +290,11 @@
           "address": "0x020210b8",
           "size": 1,
           "expected": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "expected": "0x02"
         },
         {
           "address": "0x02031854",
@@ -286,14 +314,19 @@
       ]
     },
     {
-      "frame": 4700,
+      "frame": 3620,
       "framebuffer": false,
-      "name": "select-b-opens-hub-in-live-prep",
+      "name": "select-r-opens-hub-in-main-prep-menu",
       "probes": [
         {
           "address": "0x020210b8",
           "size": 1,
           "expected": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "expected": "0x03"
         },
         {
           "address": "0x02031854",
@@ -313,14 +346,24 @@
       ]
     },
     {
-      "frame": 4980,
+      "frame": 3800,
       "framebuffer": false,
-      "name": "second-select-b-idempotent-and-return-to-prep",
+      "name": "main-prep-menu-hub-closed-still-live",
       "probes": [
         {
           "address": "0x020210b8",
           "size": 1,
           "expected": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "expected": "0x02"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "expected": "0x00000002"
         },
         {
           "address": "0x02031818",
@@ -331,11 +374,97 @@
           "address": "0x02031614",
           "size": 1,
           "expected": "0x00"
+        }
+      ]
+    },
+    {
+      "frame": 4850,
+      "framebuffer": false,
+      "name": "prep-mapidle-live-before-hotkey",
+      "probes": [
+        {
+          "address": "0x020210b2",
+          "size": 1,
+          "expected": "0x04"
+        },
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "expected": "0x10"
+        },
+        {
+          "address": "0x020210f1",
+          "size": 1,
+          "expected": "0x01"
         },
         {
           "address": "0x02031854",
           "size": 4,
           "expected": "0x00000002"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "expected": "0x00000002"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "expected": "0x00"
+        }
+      ]
+    },
+    {
+      "frame": 5000,
+      "framebuffer": false,
+      "name": "select-r-opens-hub-in-live-prep",
+      "probes": [
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "expected": "0x10"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "expected": "0x00000003"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "expected": "0x00000003"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "expected": "0x01"
+        }
+      ]
+    },
+    {
+      "frame": 5280,
+      "framebuffer": false,
+      "name": "second-select-r-idempotent-and-return-to-prep",
+      "probes": [
+        {
+          "address": "0x020210b8",
+          "size": 1,
+          "expected": "0x10"
+        },
+        {
+          "address": "0x02031818",
+          "size": 4,
+          "expected": "0x00000003"
+        },
+        {
+          "address": "0x02031614",
+          "size": 1,
+          "expected": "0x00"
+        },
+        {
+          "address": "0x02031854",
+          "size": 4,
+          "expected": "0x00000004"
         }
       ]
     },
@@ -355,9 +484,14 @@
           "expected": "0x10"
         },
         {
+          "address": "0x020210f1",
+          "size": 1,
+          "expected": "0x01"
+        },
+        {
           "address": "0x02031818",
           "size": 4,
-          "expected": "0x00000002"
+          "expected": "0x00000003"
         },
         {
           "address": "0x02031614",

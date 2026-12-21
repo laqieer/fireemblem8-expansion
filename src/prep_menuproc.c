@@ -20,6 +20,11 @@
 #include "sysutil.h"
 #include "uiutils.h"
 #include "worldmap.h"
+#ifndef FE8_ARCHIVAL_BUILD
+#include "bmlib.h"
+#include "expansion_debugtools.h"
+#include "debugtools_internal.h"
+#endif
 
 #include "constants/chapters.h"
 #include "constants/songs.h"
@@ -389,6 +394,33 @@ void PrepDebugDrawWindowPosition(int a1, int a2)
     BG_EnableSyncByMask(BG0_SYNC_BIT);
 }
 
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+static void PrepMenu_RedrawAfterDebugTools(struct ProcPrepMenu * proc)
+{
+    ClearBg0Bg1();
+
+    if (Proc_Find(ProcScr_AtMenu) != NULL)
+    {
+        Decompress(gTsa_PrepAtMenuRightPanel, gGenericBuffer);
+        CallARM_FillTileRect(
+            TILEMAP_LOCATED(gBG1TilemapBuffer, 0x10, 2),
+            gGenericBuffer,
+            0x1000);
+        Decompress(gTsa_PrepAtMenuLeftPanel, gGenericBuffer);
+        CallARM_FillTileRect(
+            TILEMAP_LOCATED(gBG1TilemapBuffer, 1, 6),
+            gGenericBuffer,
+            0x1000);
+        SetPrepScreenMenuPosition(proc->xPos, proc->yPos);
+        BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+    }
+    else
+    {
+        DrawPrepScreenMenuFrameAt(proc->xPos, proc->yPos);
+    }
+}
+#endif
+
 void PrepMenu_OnInit(struct ProcPrepMenu * proc)
 {
     int i;
@@ -405,6 +437,10 @@ void PrepMenu_OnInit(struct ProcPrepMenu * proc)
     proc->on_PressStart = NULL;
     proc->on_End = NULL;
     proc->do_help = false;
+
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+    DebugTools_ClearPrepMenuRedrawPending();
+#endif
 }
 
 void PrepMenu_CtrlLoop(struct ProcPrepMenu * proc)
@@ -413,6 +449,49 @@ void PrepMenu_CtrlLoop(struct ProcPrepMenu * proc)
     int index = proc->cur_index;
     int xPos = (proc->xPos + 1) * 8 + 4;
     int yPos = (proc->yPos + 1) * 8 + proc->cur_index * 16;
+
+#ifndef FE8_ARCHIVAL_BUILD
+    /*
+     * Issue #583: allow opening the Debug-Tools hub directly from the
+     * idle top-level Prep menu (main Preparations menu and Prep map menu)
+     * with the unified Prep hotkey, ahead of bare R (help box), A, B
+     * (cancel/exit), and START handling. No-op in release builds.
+     */
+    if (DebugTools_IsHubActive())
+        return;
+
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+    if (!CheckInLinkArena() && DebugTools_IsTargetLaunchPending())
+    {
+        ProcPtr atMenu = Proc_Find(ProcScr_AtMenu);
+
+        DebugTools_ClearPrepMenuRedrawPending();
+        if (atMenu != NULL)
+        {
+            Proc_Goto(atMenu, 6);
+            return;
+        }
+        if (DebugTools_QueueMapLaunchHandoff())
+            return;
+    }
+
+    if (DebugTools_ConsumePrepMenuRedrawPending())
+        PrepMenu_RedrawAfterDebugTools(proc);
+#endif
+
+    if (!proc->do_help && !CheckInLinkArena()
+        && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN))
+    {
+        DebugTools_PrepHotkeyCheck();
+        if (DebugTools_IsHubActive())
+        {
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+            DebugTools_MarkPrepMenuRedrawPending();
+#endif
+            return;
+        }
+    }
+#endif
 
     ShowSysHandCursor(xPos, yPos, 6, 0x400);
 

@@ -28,7 +28,8 @@ and
 | `src/debugtools_actions.c` (slice 2) | Built-in Weather/Fog actions: registers each as a bounded one-item submenu whose `MenuItemDef` reuses the dormant `DebugMenu_Weather*`/`DebugMenu_Fog*` functions in `src/bmdebug.c` by pointer, with its own Back/B handling |
 | `src/titlescreen.c` | The title-screen hotkey call site (`Title_IDLE`); also detects the pending launch request after the hub MenuProc closes, before deferred allocator cleanup releases session ownership |
 | `src/playerphase.c` (slice 2) | The map-phase hotkey call site: `PlayerPhase_MainIdle` calls `DebugTools_MapHotkeyCheck()` and returns immediately while the hub is active, as its first statements |
-| `src/prep_sallycursor.c` (slice 2) | The prep-screen hotkey call site: `PrepScreenProc_MapIdle` calls `DebugTools_PrepHotkeyCheck()` and returns immediately while the hub is active, as its first statements |
+| `src/prep_menuproc.c` (issue #583) | The main Prep menu / Prep map menu hotkey call site: `PrepMenu_CtrlLoop` guards against an active hub, calls `DebugTools_PrepHotkeyCheck()` ahead of bare `R`/`A`/`B`/`START` handling when idle (`!proc->do_help && !CheckInLinkArena() && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN)`), and redraws `AtMenu` / `PrepMapMenu` cleanly on hub close |
+| `src/prep_sallycursor.c` (slice 2) | The Prep View-Map hotkey call site: `PrepScreenProc_MapIdle` guards against an active hub, calls `DebugTools_PrepHotkeyCheck()`, and returns immediately while the hub is active |
 | `src/gamecontrol.c` | `GameControl_PostIntro` consumes the pending request exactly once and performs the actual deterministic boot |
 | `src/bm.c`, `src/playerphase.c`, `src/soundwrapper.c` | Narrow, one-shot bootstrap-suppression guards on the automatic per-phase suspend-save calls (`BmMain_SuspendBeforePhase`, `PlayerPhase_Suspend`) and the song-room unlock write (`UnlockSoundRoomSong`) |
 | `tools/gba-playtest/scenarios/debugtools-hub-modern-{debug,release}.json` | Slice 1 title-hub playtest scenarios (input script + probe expectations) |
@@ -41,7 +42,7 @@ and
 | `tools/gba-playtest/scenarios/debugtools-selector-{chapter,skirmish}-modern-debug.json` | Title-origin Chapter 4 and live-map-origin Chapter 4 skirmish routes, including exact-once request/consume/handoff, interactive destinations, and byte-identical pre/post SRAM hashes |
 | `tools/gba-playtest/scenarios/debugtools-selector-modern-release.json` | Exact-input release mirror proving selector/action/request/handoff behavior and the private selector state symbol are omitted while the unchanged modern release debugtools probe stays zero |
 | `src/debugtools_music.c` (issue #126) | Built-in ID 10: authoritative song navigation, localized names, one typed preview owner, exact restoration, telemetry, and forced cleanup |
-| `tools/gba-playtest/scenarios/debugtools-ch4-prep-positive-modern-debug.json` (closure) | Live prep-screen arrival (debug-only): drives the Chapter 4 world-map traversal + the real `PREP` opcode to a live `PrepScreenProc_MapIdle`, then fires the SELECT+B prep hotkey; proves `prepScreenObservedCount` 0->1 and `PLAY_FLAG_PREPSCREEN` held throughout. Gate: DEBUG branch of `expansion-modern-debugtools-prep-check` |
+| `tools/gba-playtest/scenarios/debugtools-ch4-prep-positive-modern-debug.json` (closure + issue #583) | Live prep-screen arrival (debug-only): drives the Chapter 4 world-map traversal + the real `PREP` opcode to both the live main Prep menu (`AtMenu` / `PrepMenu_CtrlLoop`) and live Prep View-Map (`PrepScreenProc_MapIdle`), firing the unified `SELECT+R` prep hotkey at each; proves `prepScreenObservedCount` `0->1->2->3->4`, idempotent reentrancy, `gBmSt.lock` `2->3->2->1`, and `PLAY_FLAG_PREPSCREEN` held throughout. Gate: DEBUG branch of `expansion-modern-debugtools-prep-check` |
 | `tools/gba-playtest/tests/test_debugtools_registry.py` + `tools/gba-playtest/tests/c/*.c` | Host tests (see "Host tests" below) |
 
 This feature deliberately does **not** touch `src/bmdebug.c`, `src/uidebug.c`,
@@ -369,47 +370,61 @@ asserts `hubOpenCount` stays exactly `1` after both; the host test calls
 `DEBUGTOOLS_OK` (count becomes 1) while the second and third both return
 `DEBUGTOOLS_ERR_ALREADY_ACTIVE` (count stays 1).
 
-## Map/prep-screen hub entry points (slice 2)
+## Map/prep-screen hub entry points (slice 2, unified by issue #583)
 
-Slice 2 adds two more, equally narrow, entry paths -- one per phase --
-both routed through the same `DebugTools_OpenHub()` reentrancy guard
-documented above, so no new busy-check is needed at either call site:
+Slice 2 added map-phase and prep-screen entry paths routed through the same
+`DebugTools_OpenHub()` reentrancy guard documented above, and issue #583
+unified the default hotkey across Title, Map, and Prep (both main Prep menu
+and Prep View-Map) to **`SELECT + R`** while preserving all three per-context
+macro names for source-compatible overrides:
 
 ```c
 #ifndef FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK
-#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | L_BUTTON)
+#define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)
 #endif
 #ifndef FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK
-#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | B_BUTTON)
+#define FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)
 #endif
 ```
 
 - `PlayerPhase_MainIdle` (`src/playerphase.c`) calls
   `DebugTools_MapHotkeyCheck()` as its **first** statement, then
   `if (DebugTools_IsHubActive()) return;` immediately after -- before any of
-  its own cursor/menu handling runs -- so a triggering keypress can never
-  also be seen by the ordinary map controls on the same frame.
-- `PrepScreenProc_MapIdle` (`src/prep_sallycursor.c`) follows the identical
-  pattern with `DebugTools_PrepHotkeyCheck()`, ahead of
-  `HandlePlayerCursorMovement()`.
-- Each mask has its own full set of compile-time `#error` guards, checked
-  unconditionally (even in release builds): must not be `0`; must not equal
-  either existing soft-reset combo (`L+R+A+B` or `A+B+SELECT+START`); must
-  not equal bare `R_BUTTON` (map/prep stat screen), bare `L_BUTTON`
-  (view-unit swap), or bare `START_BUTTON` (minimap) at that phase; and must
-  not equal the title mask nor **each other** -- so no two of the three
-  hotkeys can ever be confused for one another by a single keypress.
-- Both defaults (`SELECT+L`, `SELECT+B`) are deliberately distinct from the
-  title mask (`SELECT+R`) and from each other, and from both existing
-  soft-reset combos.
+  its own cursor/menu/stat-screen handling runs -- so a triggering `SELECT+R`
+  can never also fire bare `R` or other map controls on the same frame.
+- `PrepMenu_CtrlLoop` (`src/prep_menuproc.c`) guards `if (DebugTools_IsHubActive()) return;`
+  at the top, then (when idle on a real prep screen: `!proc->do_help && !CheckInLinkArena() && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN)`)
+  calls `DebugTools_PrepHotkeyCheck()` ahead of `ShowSysHandCursor()` and
+  bare `R`/`A`/`B`/`START` handling, returning immediately once the hub opens.
+  When the hub closes, `PrepMenu_CtrlLoop` clears `BG0`/`BG1` and redraws the
+  `AtMenu` panels/labels (or `PrepMapMenu` frame) without allocating new text
+  handles. If a Chapter/Skirmish target launch is queued from `AtMenu`,
+  `PrepMenu_CtrlLoop` exits `AtMenu` through its ordinary label-6 cleanup
+  before `DebugTools_QueueMapLaunchHandoff()` takes over.
+- `PrepScreenProc_MapIdle` (`src/prep_sallycursor.c`) guards
+  `if (DebugTools_IsHubActive()) return;`, calls `DebugTools_PrepHotkeyCheck()`,
+  and returns immediately while the hub is active, ahead of
+  `HandlePlayerCursorMovement()` and bare `R`/`L`/`B`/`A`/`START` handling.
+- Each mask retains its full set of safety compile-time `#error` guards,
+  checked unconditionally (even in release builds): must not be `0`; must not
+  equal either existing soft-reset combo (`L+R+A+B` or `A+B+SELECT+START`);
+  and must not equal bare `R_BUTTON` (map/prep stat screen), bare `L_BUTTON`
+  (view-unit swap), or bare `START_BUTTON` (minimap). Issue #583 removed only
+  the obsolete mutual-inequality `#error`s so Title, Map, and Prep may share
+  the unified `SELECT+R` default (or any unified safe custom override).
+- `DebugTools_TryOpenFromContext()` and `DebugToolsHub_ConsumeEntryCombo()`
+  consume the entry combo bits from `gKeyStatusPtr->newKeys` on both initial
+  open and reentrant repeat presses across Title, Map, and Prep, preventing
+  bare `R` from firing stat screens, help boxes, or unintended hub page flips.
 - Both compile to an empty, explicit disabled/release stub -- no key read,
-  no `DebugTools_OpenHub()` call -- when the subsystem is disabled, exactly
-  like `DebugTools_TitleHotkeyCheck()`.
+  no `DebugTools_OpenHub()` call, and `PrepMenu_RedrawAfterDebugTools`
+  physically omitted -- when the subsystem is disabled, exactly like
+  `DebugTools_TitleHotkeyCheck()`.
 - Registration remains deterministic regardless of which phase opens the
   hub: the registry runs the built-in initialization sequence exactly once,
   in final menu order. Subsequent hub opens do not re-register or perturb
-  `lastRegisterResult`; total registered actions remain exactly the fixed
-  capacity of 9.
+  `lastRegisterResult`. See
+  [`TC-DEBUGTOOLS-HOTKEY-001`](test-cases/debugtools.md#tc-debugtools-hotkey-001-unified-selectr-debug-tools-hotkey-across-title-prep-and-map-screens).
 
 ## Weather/Fog debug actions (slice 2)
 
@@ -1084,16 +1099,24 @@ host/runtime-provable evidence *of the hotkey call site itself*: it can
 never read nonzero unless the hub was opened while a real, live prep
 screen was running. The committed live scenario
 `debugtools-ch4-prep-positive-modern-debug.json` now drives a real prep
-screen far enough to exercise this path: it observes
-`gDebugToolsProbe.prepScreenObservedCount` (`0x02031854`) transition
-`0 -> 1` on the SELECT+B hotkey while `gPlaySt.chapterStateBits`
-(`0x020210b8`) holds `PLAY_FLAG_PREPSCREEN` (`0x10`), the hub opens
-(`hubOpenCount` `0x02031818` `1 -> 2`, `sHubActive` `0x02031614`
-`0 -> 1`), a 2nd SELECT+B is idempotent (`hubOpenCount` stays `2`), and the
-hub owns that input so its prep observation count is exactly `2`, then closes
-(`sHubActive -> 0`) with prep still live -- a safe return to prep. The field
-is always-linked and mirrors every other probe's
-zero-by-default contract in a release build.
+screen far enough to exercise **both** prep entry paths with unified
+`SELECT+R`:
+- On the **main Prep menu (`AtMenu` / `PrepMenu_CtrlLoop`)**:
+  `gDebugToolsProbe.prepScreenObservedCount` (`0x02031854`) transitions
+  `0 -> 1` while `gPlaySt.chapterStateBits` (`0x020210b8`) holds
+  `PLAY_FLAG_PREPSCREEN` (`0x10`) and `gBmSt.lock` (`0x020210f1`) holds `2`
+  (`StdEventEngine` + `AtMenu`), the hub opens (`hubOpenCount` `0x02031818`
+  `1 -> 2`, `sHubActive` `0x02031614` `0 -> 1`, `gBmSt.lock` `2 -> 3`), a 2nd
+  `SELECT+R` is idempotent (`hubOpenCount` stays `2`, `prepScreenObservedCount`
+  `1 -> 2`), and `B` closes back to still-live `AtMenu` (`sHubActive -> 0`,
+  `gBmSt.lock -> 2`).
+- After ordinary `B` exits `AtMenu` (`gBmSt.lock -> 1`) and `A` enters **Prep
+  View-Map (`PrepScreenProc_MapIdle`)**: `SELECT+R` transitions
+  `prepScreenObservedCount` `2 -> 3` and opens the hub (`hubOpenCount` `2 -> 3`,
+  `sHubActive` `0 -> 1`), a 2nd `SELECT+R` is idempotent (`hubOpenCount` stays
+  `3`, `prepScreenObservedCount` `3 -> 4`), and `B` closes cleanly with prep
+  still live. The field is always-linked and mirrors every other probe's
+  zero-by-default contract in a release build.
 
 ## Diagnostics: structured probe/log ring + non-fatal assert record (issue #11 closure)
 
@@ -1489,26 +1512,34 @@ tools" above for what each proves.
 ### Slice 2 host tests: map/prep masks and Weather/Fog actions
 
 - **`DebugToolsMapPrepHotkeyCollisionHostTests`** mirrors
-  `DebugToolsHotkeyCollisionHostTests` for the new
+  `DebugToolsHotkeyCollisionHostTests` for the
   `FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK`/`_PREP_HOTKEY_MASK` guards:
   proves the zero-mask and both soft-reset-combo `#error`s fire for each
   mask, proves each mask's own bare `R`/`L`/`START` collision guard fires
-  (the map/prep phases' own vanilla controls), proves both masks reject a
-  collision against the title mask, proves the prep mask additionally
-  rejects a collision against the map mask, and proves a legitimate custom
-  override of either still compiles cleanly (relying on
+  (the map/prep phases' own vanilla controls), proves unified masks across
+  Title, Map, and Prep compile cleanly (issue #583), and proves a legitimate
+  custom override of either compiles cleanly (relying on
   `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` for the
   shared untouched default compile across all three masks).
+- **`DebugToolsUnifiedHotkeyHostTests`** (issue #583) compiles+links+executes
+  the real, unmodified `src/debugtools_registry.c` and `src/prep_menuproc.c`
+  against `tools/gba-playtest/tests/c/debugtools_unified_hotkey_driver.c` in
+  both enabled and disabled builds, proving unified `SELECT+R` opens the hub
+  on Title, Map, and main Prep menu (`PrepMenu_CtrlLoop`) while consuming
+  `newKeys` ahead of bare `R`/`B`, redraws `AtMenu`/`PrepMapMenu` cleanly on
+  hub close, rejects legacy `SELECT+L`/`SELECT+B`, modal help-box, and
+  Link-Arena contexts, cleanly routes pending selector launches out of
+  `AtMenu`, and stays inert/omits `PrepMenu_RedrawAfterDebugTools` in release.
 - **`DebugToolsMapPrepOneEntryPathTests`** mirrors
-  `DebugToolsOneEntryPathTests` for the two new call sites: greps for
-  exactly one call site each of `DebugTools_MapHotkeyCheck()`
-  (`src/playerphase.c`) and `DebugTools_PrepHotkeyCheck()`
-  (`src/prep_sallycursor.c`), exactly one enabled + one disabled definition
-  of each in `src/debugtools_registry.c`, and -- the WHERE constraint's
-  "first statement, immediately returning while hub active" requirement --
-  parses `PlayerPhase_MainIdle`'s and `PrepScreenProc_MapIdle`'s function
-  bodies to confirm the hotkey check is textually the first statement and
-  `DebugTools_IsHubActive()` appears in the guard immediately after it.
+  `DebugToolsOneEntryPathTests` for the map/prep call sites: verifies
+  exactly one call site of `DebugTools_MapHotkeyCheck()`
+  (`src/playerphase.c`), exactly two call sites of `DebugTools_PrepHotkeyCheck()`
+  (`src/prep_menuproc.c` for main Prep menu / Prep map menu and
+  `src/prep_sallycursor.c` for Prep View-Map), exactly one enabled + one
+  disabled definition of each in `src/debugtools_registry.c`, and parses
+  `PlayerPhase_MainIdle`, `PrepMenu_CtrlLoop`, and `PrepScreenProc_MapIdle`
+  to confirm active-hub input ownership and early return ahead of vanilla
+  controls.
   The shared dormant-menu compiled symbol boundary for `src/bmdebug.c`,
   `src/uidebug.c`, and `src/menu_def.c` is covered once by
   `DebugToolsOneEntryPathTests.test_dormant_tools_untouched`
@@ -1632,19 +1663,21 @@ explicitly, honestly open is narrow:
   the selector's direct Chapter 4 typed request/commit and prep arrival
   (`debugtools-selector-chapter-modern-debug.json`: target `0x1104`,
   exact-once consume, `gPlaySt.chapterIndex == CHAPTER_L_4`, prep bit set,
-  unchanged SRAM), and the SELECT+B prep hotkey
+  unchanged SRAM), and the unified `SELECT+R` prep hotkey
   (`debugtools-ch4-prep-positive-modern-debug.json`, host test
-  `tools/gba-playtest/tests/test_prep_positive_scenario.py`). The positive
-  scenario rests `gProcScr_SALLYCURSOR` in `PrepScreenProc_MapIdle` and fires
-  SELECT+B there: `DebugTools_PrepHotkeyCheck()`'s
-  `PLAY_FLAG_PREPSCREEN` observation
-  (`gDebugToolsProbe.prepScreenObservedCount`, `0x02031854`) is observed
-  `0 -> 1` at runtime while `gPlaySt.chapterStateBits` (`0x020210b8`) holds
-  `PLAY_FLAG_PREPSCREEN` (`0x10`), with an idempotent second SELECT+B and a
-  safe return to the still-live prep. Gate: the DEBUG branch of
-  `expansion-modern-debugtools-prep-check` (RELEASE verifies the
-  compiled-out mirror). Debug-only because the launcher + hotkey are
-  compiled out of a release build.
+  `tools/gba-playtest/tests/test_prep_positive_scenario.py`, tester case
+  [`TC-DEBUGTOOLS-HOTKEY-001`](test-cases/debugtools.md#tc-debugtools-hotkey-001-unified-selectr-debug-tools-hotkey-across-title-prep-and-map-screens)).
+  The positive scenario fires `SELECT+R` directly on the live main Prep menu
+  (`AtMenu` / `PrepMenu_CtrlLoop`, `gBmSt.lock` `2 -> 3 -> 2`) and again on
+  live Prep View-Map (`PrepScreenProc_MapIdle`, `gBmSt.lock == 1`):
+  `DebugTools_PrepHotkeyCheck()`'s `PLAY_FLAG_PREPSCREEN` observation
+  (`gDebugToolsProbe.prepScreenObservedCount`, `0x02031854`) advances
+  `0 -> 1 -> 2 -> 3 -> 4` at runtime while `gPlaySt.chapterStateBits`
+  (`0x020210b8`) holds `PLAY_FLAG_PREPSCREEN` (`0x10`), with idempotent
+  second `SELECT+R` presses and safe returns to still-live prep. Gate: the
+  DEBUG branch of `expansion-modern-debugtools-prep-check` (RELEASE verifies
+  the compiled-out `SELECT+R` mirror). Debug-only because the launcher +
+  hotkey are compiled out of a release build.
 - **A live runtime scenario driving all five bounded tools through the map
   hub -- ACHIEVED.** `debugtools-tools-modern-debug.json` (gate
   `expansion-modern-debugtools-tools-check`, host test

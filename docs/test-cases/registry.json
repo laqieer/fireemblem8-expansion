@@ -736,7 +736,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
         "https://github.com/laqieer/fireemblem8-expansion/issues/456",
         "https://github.com/laqieer/fireemblem8-expansion/issues/457",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/458"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/458",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/583"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -744,7 +745,8 @@
         "TC-CORE-006",
         "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
         "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
-        "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001"
+        "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
+        "TC-DEBUGTOOLS-HOTKEY-001"
       ]
     },
     {
@@ -6404,6 +6406,56 @@
         {
           "command": "python3 -m scripts.generated_data.idspace check",
           "evidence": "scripts/generated_data/idspace.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-HOTKEY-001",
+      "title": "Unified SELECT+R Debug-Tools hotkey across Title, Prep, and Map screens",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/583",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-hotkey-001-unified-selectr-debug-tools-hotkey-across-title-prep-and-map-screens",
+      "profiles": [
+        "MODERN_CONFIG=debug MODERN_ABI=aapcs (positive unified SELECT+R across Title, main Prep menu, Prep View-Map, and Map Phase)",
+        "MODERN_CONFIG=release MODERN_ABI=aapcs (compiled-out all-zero negative control)"
+      ],
+      "purpose": "Verify unified SELECT+R opens the Debug-Tools hub across Title Screen, main Prep menu (AtMenu / PrepMenu_CtrlLoop), Prep View-Map (PrepScreenProc_MapIdle), and Map Phase (PlayerPhase_MainIdle) without firing bare R or B cancel, while keeping all safety compile-time guards and release omission intact.",
+      "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM or generated debugtools-current.sav fixture.",
+      "actions": "Exercise unified SELECT+R in modern debug builds on Title, Chapter 4 main Prep menu (AtMenu), Chapter 4 Prep View-Map (MapIdle), and Chapter 2 Map Phase, verifying reentrancy, clean B close, AtMenu redraw, and post-close interactivity; replay identical SELECT+R release mirrors.",
+      "expected_result": "All three default hotkey macros equal SELECT_BUTTON|R_BUTTON; SELECT+R opens Debug-Tools on Title, main Prep menu (gBmSt.lock 2->3->2, prepScreenObservedCount 0->1->2), Prep View-Map (gBmSt.lock 1, prepScreenObservedCount 2->3->4), and Map Phase with newKeys consumed ahead of bare R/B and clean AtMenu redraw on close.",
+      "negative_control": "Legacy SELECT+L/SELECT+B no longer open Debug-Tools; SELECT+R is blocked during modal Prep help boxes, Link Arena, non-prep state, and active Unit Stat Debug Menu; compile-time guards still reject 0, soft-reset combos, and bare R/L/START; modern release keeps gDebugToolsProbe all-zero and omits PrepMenu_RedrawAfterDebugTools.",
+      "interactions": "Integrates cleanly with issue #11 registry, issue #123 Chapter/Skirmish selector (clean AtMenu teardown before map handoff), and issue #578 opt-in Unit Stat Debug Menu (SELECT+A).",
+      "save_compatibility": "Zero save-format, compatibility-epoch, SRAM, archival-lane, or persistent EWRAM impact; reuses one unused bit in sDebugMenuState.",
+      "cleanup": "Close the hub with B and discard generated test fixtures under build/.",
+      "limitations": "Downstream projects overriding FE8_EXPANSION_DEBUGTOOLS_*_HOTKEY_MASK must keep custom overrides disjoint from their own custom map/prep hotkeys.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsUnifiedHotkeyHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests test_prep_positive_scenario",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-prep-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/scenarios/debugtools-ch4-prep-positive-modern-debug.json"
+        },
+        {
+          "command": "make expansion-modern-debugtools-prep-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/scenarios/debugtools-prep-hub-modern-release.json"
+        },
+        {
+          "command": "make expansion-modern-debugtools-map-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/scenarios/debugtools-map-hub-modern-debug.json"
+        },
+        {
+          "command": "make expansion-modern-debugtools-map-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/scenarios/debugtools-map-hub-modern-release.json"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
         }
       ]
     },

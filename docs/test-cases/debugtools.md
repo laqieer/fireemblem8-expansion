@@ -29,11 +29,11 @@
    Chapter 4. Advance the real beginning event until the prep screen is
    interactive.
 5. Return to the deterministic Chapter 2 live-map fixture through **Fast
-   Boot: Chapter 2**. At stable Player Phase press Select+L, move down three
+   Boot: Chapter 2**. At stable Player Phase press Select+R, move down three
    rows, press A, press Right once to the adjacent Chapter 4 skirmish, and
    press A.
 6. Observe one deferred BMap-to-GameControl handoff, reach skirmish prep, press
-   Start, and wait for the blue Player Phase. Press Select+L once more; the hub
+   Start, and wait for the blue Player Phase. Press Select+R once more; the hub
    must reopen from the skirmish map, proving the destination remains
    interactive. Press B to close it.
 7. Repeat the title procedure but press B in the selector, repeat the entry
@@ -129,7 +129,7 @@ dormant prototype menu.
 1. At the title screen, press `SELECT+R`, choose **Fast Boot: Chapter 2**, and
    wait for the stable live map. The scenario cursor begins at `(6,3)` over
    canonical slot 1 (character 6, class `0x48`) with `17/17` HP.
-2. Press `SELECT+L`, move down four hub rows, and choose **Unit Inspect**.
+2. Press `SELECT+R`, move down four hub rows, and choose **Unit Inspect**.
    Read the disabled Unit/Class and State rows plus the HP/status/AI summary;
    press no edit confirmation yet.
 3. Choose **Edit HP**, press Left once so Current HP previews `16`, then press
@@ -244,7 +244,7 @@ addresses are deliberately unsupported.
 3. Press `B` to return to the hub, then `B` to close the debug session.
    Confirm ordinary title input remains responsive.
 4. Reset, use the Chapter 2 debug fixture to reach an interactive player
-   phase, and open the hub with `SELECT+L`. Repeat steps 1-3, then move the map
+   phase, and open the hub with `SELECT+R`. Repeat steps 1-3, then move the map
    cursor once after the hub closes.
 5. Run the same input fixtures against a modern release build.
 
@@ -420,8 +420,8 @@ fixture after testing.
   in `DebugToolsMapPrepHotkeyCollisionHostTests`), all passing in GNU C11 mode:
   the retained `test_default_mask_compiles` compiles the untouched header with
   all three default-mask guard sets active, and every separate title, map, and
-  prep invalid-mask (`0`, soft-reset combos, bare `R`/`L`/`START`,
-  cross-mask collisions) and custom-mask test passes.
+  prep invalid-mask (`0`, soft-reset combos, bare `R`/`L`/`START`), unified
+  cross-context mask, and custom-mask test passes.
 - Step 2 discovers the retained default compile and all separate invalid/custom
   mask cases under the Build host-only configuration.
 - Step 3 passes on the comment-only header inside the disposable checkout.
@@ -527,12 +527,12 @@ or a material CI speedup from removing one small duplicate compile.
 
 ### Expected result
 
-- Step 1 runs 9 host tests (3 in `DebugToolsOneEntryPathTests` and 6 in
+- Step 1 runs 10 host tests (3 in `DebugToolsOneEntryPathTests` and 7 in
   `DebugToolsMapPrepOneEntryPathTests`), all passing: `test_dormant_tools_untouched`
   compiles all 3 real sources across all 4 build modes (12 object compiles),
   verifies expected baseline and mode-specific symbols are emitted, and proves
   none defines or references any `DebugTools` symbol.
-- Step 2 discovers `test_dormant_tools_untouched` and all 8 title/map/prep
+- Step 2 discovers `test_dormant_tools_untouched` and all 9 title/map/prep
   entry-path tests without `test_dormant_tools_still_untouched`.
 - Step 3 passes on the comment-only copy (`/* DebugTools_ note */`) for all 3
   files and all 4 build modes.
@@ -710,3 +710,117 @@ evidence only: regex parsing covers the explicit
 parse arbitrary C syntax or preprocessor expressions. Host evidence is reported
 separately from target-ROM execution and does not claim a measured CI
 performance win.
+
+## TC-DEBUGTOOLS-HOTKEY-001: Unified SELECT+R Debug-Tools hotkey across Title, Prep, and Map screens
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #583](https://github.com/laqieer/fireemblem8-expansion/issues/583)
+  (unifying [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)'s
+  Title, Prep, and Map hub hotkeys and hooking the main Prep menu).
+- **Supported configuration or artifact:** source-built modern AAPCS debug
+  ROM (`MODERN_CONFIG=debug MODERN_ABI=aapcs`) for positive routes; matching
+  modern AAPCS release ROM (`MODERN_CONFIG=release MODERN_ABI=aapcs`) for the
+  compiled-out negative control. No downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with the
+  modern `arm-none-eabi` toolchain, host C compiler, and libmGBA available.
+  Start from blank SRAM (or the generated `debugtools-current.sav` fixture for
+  the title/selector targets) and reset between runs.
+
+### Actions
+
+1. Start the modern debug ROM at the **Title Screen** (`Title_IDLE`), press
+   `SELECT+R`, confirm the Debug-Tools hub opens, press `SELECT+R` again to
+   verify reentrancy, then choose **Chapter/Skirmish** (default Chapter 4) and
+   advance the beginning event to the **main Prep menu** (`Preparations`:
+   Pick Units / Items / Support / Check Map / Save).
+2. On the **main Prep menu** (`AtMenu` / `PrepMenu_CtrlLoop`), press
+   `SELECT+R`. Confirm Debug-Tools opens without exiting Prep or opening a
+   help box / stat screen, press `SELECT+R` a second time (reentrancy no-op),
+   then press `B` to close Debug-Tools and verify the main Prep menu redraws
+   cleanly and stays live.
+3. Press ordinary `B` on the main Prep menu to reach the Prep Map menu and
+   press `A` on **View Map** (`PrepScreenProc_MapIdle`). Press `SELECT+R`,
+   confirm Debug-Tools opens without opening a unit stat screen, press
+   `SELECT+R` again (reentrancy no-op), then press `B` to return to live Prep.
+4. Boot to an interactive **Map Phase** (`PlayerPhase_MainIdle`, e.g. Chapter 2
+   via **Fast Boot: Chapter 2**), press `SELECT+R`, confirm Debug-Tools opens
+   without opening a unit stat screen, press `SELECT+R` again (reentrancy
+   no-op), press `B` to close, and move the map cursor to confirm map input
+   remains responsive.
+5. Run the matching modern release ROM checks (`MODERN_CONFIG=release`) with
+   identical `SELECT+R` input scripts on Title, Map, and Prep mirrors.
+
+### Expected result
+
+- All three default hotkey macros (`FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK`,
+  `FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK`,
+  `FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK`) equal `(SELECT_BUTTON | R_BUTTON)`
+  while remaining independently overridable.
+- `SELECT+R` opens Debug-Tools on Title, main Prep menu (`gBmSt.lock`
+  `2 -> 3 -> 2`, `prepScreenObservedCount` `0 -> 1 -> 2`), Prep View-Map
+  (`gBmSt.lock == 1`, `prepScreenObservedCount` `2 -> 3 -> 4`), and Map Phase,
+  consuming `newKeys` so bare `R` (stat screen / help box / unintended page
+  flip) and `B` (cancel / exit Prep) never fire alongside the entry chord.
+- Closing Debug-Tools on the main Prep menu clears `BG0`/`BG1` and redraws the
+  `AtMenu` panels and labels cleanly; ordinary `B` still exits `AtMenu` to
+  View Map afterward.
+- Bare `R` without `SELECT` continues to open vanilla Prep help boxes, unit
+  stat screens, and hub page cycling (`DebugToolsHub_NextPage`).
+
+### Negative control
+
+- Legacy `SELECT+L` and `SELECT+B` no longer open Debug-Tools under the
+  unified default; `SELECT+R` does not open Debug-Tools when a Prep help box
+  is modal (`proc->do_help != 0`), in Link Arena (`CheckInLinkArena() != 0`),
+  when `PLAY_FLAG_PREPSCREEN` is unset, or while the optional Unit Stat Debug
+  Menu (`SELECT+A`, issue #578) is active.
+- Compile-time `#error` guards continue to reject `0`, soft-reset combos
+  (`L+R+A+B`, `A+B+SELECT+START`), and bare `R`/`L`/`START` on Map and Prep.
+- In modern `release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`), `SELECT+R`
+  leaves `gDebugToolsProbe` all-zero across Title, Map, and Prep release
+  scenarios and physically omits `PrepMenu_RedrawAfterDebugTools` and
+  `DebugTools_*PrepMenuRedrawPending`.
+
+### Interactions and save compatibility
+
+Depends on issue #11's Debug-Tools registry, `PrepMenu_CtrlLoop`
+(`src/prep_menuproc.c`), `PrepScreenProc_MapIdle` (`src/prep_sallycursor.c`),
+`PlayerPhase_MainIdle` (`src/playerphase.c`), and `Title_IDLE`
+(`src/titlescreen.c`). Compatible with issue #578's opt-in Unit Stat Debug
+Menu (`SELECT+A`, disjoint from `SELECT+R`) and issue #123's Chapter/Skirmish
+selector (pending launches from `AtMenu` exit `AtMenu` via label 6 before
+queuing `DebugTools_QueueMapLaunchHandoff()`). Adds zero persistent EWRAM
+bytes (reuses one unused bit in `sDebugMenuState`), zero release overhead,
+zero archival-lane impact (`FE8_ARCHIVAL_BUILD`), and zero save-format,
+epoch, or SRAM changes.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsUnifiedHotkeyHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests test_prep_positive_scenario`
+  — compiles and executes real `src/debugtools_registry.c` and
+  `src/prep_menuproc.c` for enabled/disabled unified `SELECT+R` behavior,
+  compile-time safety guards, call-site ordering, and scenario schema checks.
+- `make expansion-modern-debugtools-prep-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and `make expansion-modern-debugtools-prep-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — live libmGBA proof of unified `SELECT+R` on both main Prep menu (`AtMenu`)
+  and Prep View-Map (`PrepScreenProc_MapIdle`) in debug, plus all-zero
+  compiled-out negative in release.
+- `make expansion-modern-debugtools-map-check MODERN_CONFIG=debug MODERN_ABI=aapcs`,
+  `make expansion-modern-debugtools-map-check MODERN_CONFIG=release MODERN_ABI=aapcs`,
+  `make expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs`,
+  `make expansion-modern-debugtools-selector-check MODERN_CONFIG=debug MODERN_ABI=aapcs`,
+  and `make expansion-modern-debugtools-phase-control-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  — live libmGBA proof of unified `SELECT+R` on Map Phase across Weather/Fog,
+  Music Preview, bounded tools/unit editor, Chapter/Skirmish selector, and
+  phase-control routes.
+- `python3 scripts/check_docs.py --check` — verifies catalog indexing,
+  anchors, and cross-references.
+
+No manual-only visual, audio, or UX criterion remains unresolved.
+
+### Cleanup and limitations
+
+Close the hub with `B` and discard generated test fixtures under `build/`.
+Custom downstream projects overriding `FE8_EXPANSION_DEBUGTOOLS_*_HOTKEY_MASK`
+remain responsible for keeping their chosen overrides disjoint from any
+custom map/prep hotkeys they introduce.

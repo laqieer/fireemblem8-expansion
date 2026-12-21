@@ -825,10 +825,11 @@ void PrepScreenProc_SetupMapIdle(struct ProcPrepSallyCursor * proc)
 void PrepScreenProc_MapIdle(struct ProcPrepSallyCursor * proc)
 {
 #ifndef FE8_ARCHIVAL_BUILD
-    /* Issue #11 slice 2: the single supported prep-screen debug hub
-     * entry point (see include/expansion_debugtools.h). Checked before
-     * any of this function's own vanilla key handling, and this function
-     * returns immediately while the hub is active so a hotkey combo that
+    /* Issue #11 slice 2 / issue #583: Prep View-Map debug hub entry point
+     * (paired with PrepMenu_CtrlLoop in src/prep_menuproc.c; see
+     * include/expansion_debugtools.h). Checked before any of this
+     * function's own vanilla key handling, and this function returns
+     * immediately while the hub is active so a hotkey combo that
      * completes this frame can never also be read by the L/R/B/A/START
      * handling below on the same frame -- a no-op in a release build. */
     if (DebugTools_IsHubActive())

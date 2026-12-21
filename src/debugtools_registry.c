@@ -130,7 +130,8 @@ enum
     DEBUGTOOLS_STATE_SESSION_ACTIVE = (1 << 0),
     DEBUGTOOLS_STATE_HUB_ACTIVE = (1 << 1),
     DEBUGTOOLS_STATE_TRANSITION_SCHEDULED = (1 << 2),
-    DEBUGTOOLS_STATE_BUILTINS_INITIALIZED = (1 << 3)
+    DEBUGTOOLS_STATE_BUILTINS_INITIALIZED = (1 << 3),
+    DEBUGTOOLS_STATE_PREP_MENU_REDRAW = (1 << 4)
 };
 
 struct DebugToolsMenuTransitionProc
@@ -1263,6 +1264,25 @@ int DebugTools_IsHubActive(void)
     return sDebugMenuState & DEBUGTOOLS_STATE_SESSION_ACTIVE;
 }
 
+void DebugTools_MarkPrepMenuRedrawPending(void)
+{
+    sDebugMenuState |= DEBUGTOOLS_STATE_PREP_MENU_REDRAW;
+}
+
+int DebugTools_ConsumePrepMenuRedrawPending(void)
+{
+    if (!(sDebugMenuState & DEBUGTOOLS_STATE_PREP_MENU_REDRAW))
+        return 0;
+
+    sDebugMenuState &= ~DEBUGTOOLS_STATE_PREP_MENU_REDRAW;
+    return 1;
+}
+
+void DebugTools_ClearPrepMenuRedrawPending(void)
+{
+    sDebugMenuState &= ~DEBUGTOOLS_STATE_PREP_MENU_REDRAW;
+}
+
 void DebugToolsDiagnostics_OnSessionRestored(void)
 {
 #ifndef FE8_ARCHIVAL_BUILD
@@ -1291,15 +1311,16 @@ static void DebugTools_TryOpenFromContext(
 
     if (DebugTools_IsHubActive())
     {
-        if (DebugTools_OpenHub() == DEBUGTOOLS_ERR_ALREADY_ACTIVE
-            && context != DEBUGTOOLS_DIAG_CONTEXT_PREP)
+        if (DebugTools_OpenHub() == DEBUGTOOLS_ERR_ALREADY_ACTIVE)
             gKeyStatusPtr->newKeys &= (u16)~mask;
         return;
     }
 
     DebugToolsDiagnostics_SetSessionContext(context);
     result = DebugTools_OpenHub();
-    if (result != DEBUGTOOLS_OK)
+    if (result == DEBUGTOOLS_OK)
+        gKeyStatusPtr->newKeys &= (u16)~mask;
+    else
         DebugToolsDiagnostics_ClearSessionContext();
 }
 

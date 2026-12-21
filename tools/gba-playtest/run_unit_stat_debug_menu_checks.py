@@ -177,7 +177,7 @@ def _build_scenario_data(config: str, include_enabled_probes: bool) -> dict[str,
     #   3520: before-open checkpoint (after Prologue Turn 1 init in both debug and release)
     #   3540: SELECT+A opens on Blue unit at cursor (Eirika, slot 0x02 = gUnitArrayBlue[1])
     #   3570: Reentrant SELECT+A pulse (must reject cleanly without editing stats)
-    #   3600: SELECT+L DebugTools map-hub pulse while active (must NOT open DebugTools hub or switch unit)
+    #   3600: SELECT+R DebugTools map-hub pulse while active (must NOT open DebugTools hub or switch unit)
     #   3630: RIGHT on LV (+1)
     #   3655: DOWN x4 -> STR (row 4)
     #   3755: A (+5 STR on Blue Eirika)
@@ -192,7 +192,7 @@ def _build_scenario_data(config: str, include_enabled_probes: bool) -> dict[str,
         [
             {"start": 3540, "end": 3546, "keys": ["SELECT", "A"]},
             {"start": 3570, "end": 3576, "keys": ["SELECT", "A"]},
-            {"start": 3600, "end": 3606, "keys": ["SELECT", "L"]},
+            {"start": 3600, "end": 3606, "keys": ["SELECT", "R"]},
             {"start": 3630, "end": 3634, "keys": ["RIGHT"]},
             {"start": 3655, "end": 3659, "keys": ["DOWN"]},
             {"start": 3680, "end": 3684, "keys": ["DOWN"]},
@@ -395,7 +395,7 @@ def _verify_runtime(
         )
 
     # Opened once on Eirika (slot 0x02); reentrant SELECT+A rejected with zero edits;
-    # SELECT+L while active must NOT open DebugTools hub or switch unit.
+    # SELECT+R while active must NOT open DebugTools hub or switch unit.
     if (
         en_open["gExpansionUnitStatDebugMenuProbe+0x00"] != 1
         or en_open["gExpansionUnitStatDebugMenuProbe+0x08"] != 0
