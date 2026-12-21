@@ -257,11 +257,94 @@ vanilla FE8 build outputs.
 ### Cleanup and limitations
 
 Temporary build-local test directories under `build/` are removed automatically
-on test exit. Full-screen hand-drawn anime cut-ins in `ProcScr_OpAnim`
-(Ephraim/Eirika/Joshua/L'Arachel/Seth/Myrrh/Saleh/Tethys) are retained to
-preserve visual polish and BGM timing; portrait cameos in all 12 Face Montage
-segments and the Opening Class Reel are replaced with Restoration of Grado's
-cast using authentic FE8 assets.
+on test exit. Full-screen vanilla hero anime cut-ins in `ProcScr_OpAnim`
+(Ephraim/Eirika/Joshua/L'Arachel/Seth/Myrrh/Saleh/Tethys) and the redundant
+vanilla `gProcScr_OpSubtitle` ancient-legend monologue are removed for
+Restoration of Grado non-reference profiles under
+`TC-GRADO-OPENING-CLEAN-001` ([#585](https://github.com/laqieer/fireemblem8-expansion/issues/585));
+all 12 Face Montage portrait segments and the Opening Class Reel showcase
+Restoration of Grado's cast using authentic FE8 assets.
+
+## TC-GRADO-OPENING-CLEAN-001: Restoration of Grado opening skips vanilla OpSubtitle legend monologue and vanilla hero anime cut-ins
+
+- **Feature / originating issue:** `grado-title-opening-op` /
+  [issue #585](https://github.com/laqieer/fireemblem8-expansion/issues/585).
+- **Supported configuration or artifact:** modern AAPCS source checkout with
+  `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`,
+  `zh-Hans-backup`), Python 3, the supported ARM toolchain, and headless
+  libmGBA; negative controls use `FE8_PROJECT=default` and
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** run from the repository root.
+  Build the Restoration of Grado `primary` ROM
+  (`make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`)
+  before running live libmGBA assertions with `GRADO_REQUIRE_LIVE_ROM=1`.
+
+### Actions
+
+1. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`.
+2. Run
+   `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+   (omit `GRADO_REQUIRE_LIVE_ROM=1` for host-only Make/ARM-object checks
+   without a built ROM).
+
+### Expected result
+
+In `examples/restoration-of-grado/providers/gamecontrol.c`,
+`GameCtrlStartIntroMonologue` omits any relocation to `StartIntroMonologue`
+while `gProcScr_GameControl` remains bound to `GameCtrlStartIntroMonologue`.
+In `examples/restoration-of-grado/providers/data_opanim.c` (wired via
+`FE8_PROJECT_CODE_REPLACEMENTS` in `examples/restoration-of-grado/project.mk`),
+`ProcScr_OpAnim` omits all eight vanilla hero full-screen anime cut-in
+sequences (Ephraim, Eirika, Joshua, L'Arachel, Seth, Myrrh, Saleh, Tethys) and
+their child procs (`ProcScr_OpAnimScrollBg3`, `ProcScr_OpAnimDarkenBg2In`,
+`ProcScr_OpAnimDarkenBg2Out`), keeps `PROC_LABEL(99)` for button skip, and
+routes from the Magvel World Map + fog prelude through
+`GradoOpAnim_PrepareMontagePrelude` (which ends any trailing
+`ProcScr_OpAnimFadeIn`, clears BG0 tile 0, and loads `Img_OpAnimShiningRing` /
+`Tsa_OpAnimShiningRing`) -> `OpAnimGatherUnits*` -> all 12 Grado Face Montage
+segments -> `OpAnimFaceMontageBlendOut` -> `OpAnimFadeToWhite` ->
+`GradoOpAnim_FadeOutBgm` -> `OpAnimEnd`.
+In headless libmGBA on the built `primary` ROM, booting idle completes
+`ProcScr_OpAnim` cleanly without invoking any vanilla hero cut-in callback or
+child proc (`cutin_cb_hits == 0`, `cutin_proc_hits == 0`), reaches
+`gProcScr_TitleScreen` (`gProcScr_DrawTitleSprites`) and the Grado Class Reel
+(`CLASS_RECRUIT`), and starting New Game across EN, JA, and ZH-Hans never
+spawns `gProcScr_OpSubtitle` (`saw_opsubtitle == false`) while flowing directly
+into `EventScrWM_Prologue_Beginning` -> CH-00 (`gProc_BMapMain`,
+`gPlaySt.chapterIndex == 0`).
+
+### Negative control
+
+`FE8_PROJECT=default` and
+`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference` omit both
+`providers/gamecontrol.c` and `providers/data_opanim.c` (and
+`providers/opanim-main.c`), and stock `src/gamecontrol.c` / `src/data/opanim.c`
+retain `StartIntroMonologue` and all eight vanilla hero anime cut-ins
+untouched.
+
+### Interactions and save compatibility
+
+Strictly project-scoped under `examples/restoration-of-grado/project.mk` and
+`examples/restoration-of-grado/providers/`. Makes zero changes to `src/`,
+preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), and preserves
+button-skip (`PROC_LABEL(99)`) and attract-mode looping between `ProcScr_OpAnim`,
+`gProcScr_TitleScreen`, and `gProcScr_opinfo`.
+
+### Automation
+
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+  verifies Make profile isolation, ARM ELF relocations and binary `ProcCmd`
+  layout for both Grado and stock negative controls, and live headless libmGBA
+  execution of unskipped `ProcScr_OpAnim` -> Title -> Class Reel and
+  trilingual New Game -> World Map OP -> CH-00 with zero `gProcScr_OpSubtitle`
+  or vanilla hero cut-in execution.
+
+### Cleanup and limitations
+
+Temporary build-local test directories under `build/` are removed automatically
+on test exit. Subjective pacing and audio mix aesthetics remain supplementary
+manual review; live libmGBA verification enforces proc-level execution,
+frame-bounded completion, and framebuffer transitions deterministically.
 
 ## TC-GRADO-TITLE-CREDIT-001: Restoration of Grado trilingual title screen bottom credit line
 

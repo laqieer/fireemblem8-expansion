@@ -1,4 +1,4 @@
-"""Focused verification for Restoration of Grado title banners, bottom credit line, opening showcase, and World Map OP (#565 / TC-GRADO-TITLE-OP-001, #586 / TC-GRADO-TITLE-CREDIT-001)."""
+"""Focused verification for Restoration of Grado title banners, bottom credit line, opening showcase, opening cleanup, and World Map OP (#565 / #585 / #586 / TC-GRADO-TITLE-OP-001 / TC-GRADO-OPENING-CLEAN-001 / TC-GRADO-TITLE-CREDIT-001)."""
 
 from __future__ import annotations
 
@@ -39,6 +39,53 @@ CLASS_SOLDIER = 0x4E
 CHARACTER_AMELIA = 0x12
 WM_NODE_BORDER_MULAN = 0
 CHAPTER_L_PROLOGUE = 0
+
+VANILLA_HERO_CUTIN_CALLBACK_SYMBOLS = (
+    "OpAnimPreparefxEphraim",
+    "OpAnimPreparefxEirika",
+    "OpAnimJoshuaScrollIn",
+    "OpAnimScrollInLArachel",
+    "OpAnimScrollInSeth",
+    "OpAnimScrollInMyrrh",
+    "OpAnimScrollInSaleh",
+    "OpAnimScrollInTethys",
+    "OpAnimCharacterFlyIn1",
+)
+
+VANILLA_HERO_CUTIN_CHILD_PROC_SYMBOLS = (
+    "ProcScr_OpAnimScrollBg3",
+    "ProcScr_OpAnimDarkenBg2In",
+    "ProcScr_OpAnimDarkenBg2Out",
+    "ProcScr_OpAnimMergeBG",
+    "ProcScr_Opanim_0",
+)
+
+VANILLA_HERO_CUTIN_SCRIPT_RELOCS = {
+    "OpAnimPreparefxEphraim",
+    "OpAnimEphraimfxFlyIn",
+    "OpAnimEphraimDisplayName",
+    "OpAnimPreparefxEirika",
+    "OpAnimEirikafxFlyIn",
+    "OpAnimEirikaDisplayName",
+    "OpAnimJoshuaScrollIn",
+    "OpAnimSetupJoshuaScroll",
+    "OpAnimScrollInLArachel",
+    "OpAnimSetupLArachelScroll",
+    "OpAnimScrollInSeth",
+    "OpAnimSetupSethScroll",
+    "OpAnimScrollInMyrrh",
+    "OpAnimSetupMyrrhScroll",
+    "OpAnimScrollInSaleh",
+    "OpAnimSetupSalehScroll",
+    "OpAnimScrollInTethys",
+    "OpAnimSetupTethysScroll",
+    "OpAnimCharacterFlyIn1",
+    "OpAnimCharacterFlyIn2",
+    "OpAnimCharacterFlyOut",
+    "ProcScr_OpAnimScrollBg3",
+    "ProcScr_OpAnimDarkenBg2In",
+    "ProcScr_OpAnimDarkenBg2Out",
+}
 
 LIBMGBA_PROBE_SOURCE = r"""
 #include <mgba/core/core.h>
@@ -97,8 +144,16 @@ static uint32_t fnv1a_region(int x0, int y0, int x1, int y1) {
     return h;
 }
 
+static bool has_addr(uint32_t val, const uint32_t *arr, int count) {
+    for (int i = 0; i < count; i++) {
+        if (arr[i] != 0 && arr[i] == val)
+            return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 15)
+    if (argc < 26)
         return 2;
     const char *rom = argv[1];
     int loc = atoi(argv[2]);
@@ -108,13 +163,34 @@ int main(int argc, char **argv) {
     uint32_t langScr = (uint32_t)strtoul(argv[6], NULL, 0);
     uint32_t opAnimScr = (uint32_t)strtoul(argv[7], NULL, 0);
     uint32_t titleScr = (uint32_t)strtoul(argv[8], NULL, 0);
-    uint32_t saveScr = (uint32_t)strtoul(argv[9], NULL, 0);
-    uint32_t subScr = (uint32_t)strtoul(argv[10], NULL, 0);
-    uint32_t wmScr = (uint32_t)strtoul(argv[11], NULL, 0);
-    uint32_t bmapScr = (uint32_t)strtoul(argv[12], NULL, 0);
-    uint32_t opinfoScr = (uint32_t)strtoul(argv[13], NULL, 0);
-    int test_class_reel = atoi(argv[14]);
-    const char *credit_dump_path = (argc > 15) ? argv[15] : NULL;
+    uint32_t drawTitleScr = (uint32_t)strtoul(argv[9], NULL, 0);
+    uint32_t saveScr = (uint32_t)strtoul(argv[10], NULL, 0);
+    uint32_t subScr = (uint32_t)strtoul(argv[11], NULL, 0);
+    uint32_t wmScr = (uint32_t)strtoul(argv[12], NULL, 0);
+    uint32_t bmapScr = (uint32_t)strtoul(argv[13], NULL, 0);
+    uint32_t opinfoScr = (uint32_t)strtoul(argv[14], NULL, 0);
+    int test_class_reel = atoi(argv[15]);
+    int watch_opanim_idle = atoi(argv[16]);
+    const char *credit_dump_path = argv[17];
+    uint32_t preludeCb = (uint32_t)strtoul(argv[18], NULL, 0) & ~1u;
+    uint32_t gatherCb = (uint32_t)strtoul(argv[19], NULL, 0) & ~1u;
+    uint32_t montageBeginCb = (uint32_t)strtoul(argv[20], NULL, 0) & ~1u;
+    uint32_t montageEndCb = (uint32_t)strtoul(argv[21], NULL, 0) & ~1u;
+    uint32_t blendOutCb = (uint32_t)strtoul(argv[22], NULL, 0) & ~1u;
+    uint32_t fadeWhiteCb = (uint32_t)strtoul(argv[23], NULL, 0) & ~1u;
+    int cutin_cb_count = atoi(argv[24]);
+    int cutin_proc_count = atoi(argv[25]);
+    if (argc < 26 + cutin_cb_count + cutin_proc_count)
+        return 2;
+
+    uint32_t cutin_cbs[32];
+    uint32_t cutin_procs[32];
+    if (cutin_cb_count > 32 || cutin_proc_count > 32)
+        return 2;
+    for (int i = 0; i < cutin_cb_count; i++)
+        cutin_cbs[i] = (uint32_t)strtoul(argv[26 + i], NULL, 0) & ~1u;
+    for (int i = 0; i < cutin_proc_count; i++)
+        cutin_procs[i] = (uint32_t)strtoul(argv[26 + cutin_cb_count + i], NULL, 0);
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom);
@@ -141,12 +217,37 @@ int main(int argc, char **argv) {
     }
 
     bool reached_title = false;
-    for (int f = 0; f < 2400; f++) {
+    bool op_started = false, op_completed_idle = false;
+    bool saw_prelude = false, saw_gather = false, saw_montage_begin = false;
+    bool saw_montage_end = false, saw_blend_out = false, saw_fade_white = false;
+    int op_frames = 0, cutin_cb_hits = 0, cutin_proc_hits = 0;
+
+    for (int f = 0; f < 3000; f++) {
         step(core, 0, 1);
-        if (find_proc(core, pa, opAnimScr))
-            tap(core, KEY_START, 2, 15);
-        if (find_proc(core, pa, titleScr)) {
-            step(core, 0, 180);
+        uint32_t op = find_proc(core, pa, opAnimScr);
+        if (op) {
+            op_started = true;
+            op_frames++;
+            uint32_t cb = rd32(core, op + 0x0Cu) & ~1u;
+            if (cb == preludeCb) saw_prelude = true;
+            if (cb == gatherCb) saw_gather = true;
+            if (cb == montageBeginCb) saw_montage_begin = true;
+            if (cb == montageEndCb) saw_montage_end = true;
+            if (cb == blendOutCb) saw_blend_out = true;
+            if (cb == fadeWhiteCb) saw_fade_white = true;
+            if (has_addr(cb, cutin_cbs, cutin_cb_count))
+                cutin_cb_hits++;
+            for (int j = 0; j < cutin_proc_count; j++) {
+                if (find_proc(core, pa, cutin_procs[j]))
+                    cutin_proc_hits++;
+            }
+            if (!watch_opanim_idle)
+                tap(core, KEY_START, 2, 15);
+        } else if (watch_opanim_idle && op_started && !op_completed_idle) {
+            op_completed_idle = true;
+        }
+        if (find_proc(core, pa, titleScr) && find_proc(core, pa, drawTitleScr)) {
+            step(core, 0, 60);
             reached_title = true;
             break;
         }
@@ -198,9 +299,11 @@ int main(int argc, char **argv) {
         }
     }
 
-    bool in_wm = false, exited_wm = false, reached_bmap = false;
+    bool in_wm = false, exited_wm = false, reached_bmap = false, saw_opsubtitle = false;
     int wm_frames = 0, lord_id = -1, lord_loc = -1, chapter_index = -1;
     for (int iter = 0; iter < 2000; iter++) {
+        if (find_proc(core, pa, subScr))
+            saw_opsubtitle = true;
         if (find_proc(core, pa, bmapScr)) {
             reached_bmap = true;
             chapter_index = (int8_t)rd8(core, gPlaySt + 0x0Eu);
@@ -208,7 +311,11 @@ int main(int argc, char **argv) {
         }
         if (find_proc(core, pa, wmScr)) {
             in_wm = true;
-            step(core, 0, 6);
+            for (int sf = 0; sf < 6; sf++) {
+                step(core, 0, 1);
+                if (find_proc(core, pa, subScr))
+                    saw_opsubtitle = true;
+            }
             wm_frames += 6;
             int lid = (int16_t)rd16(core, gGMData + 0x12u);
             if (lid != 0) {
@@ -222,35 +329,62 @@ int main(int argc, char **argv) {
         }
         if (in_wm && !exited_wm)
             exited_wm = true;
-        if (find_proc(core, pa, subScr)) {
-            tap(core, KEY_START, 2, 10);
-            continue;
-        }
         if (find_proc(core, pa, saveScr)) {
-            tap(core, KEY_A, 2, 15);
+            core->setKeys(core, KEY_A);
+            for (int sf = 0; sf < 2; sf++) {
+                core->runFrame(core);
+                if (find_proc(core, pa, subScr))
+                    saw_opsubtitle = true;
+            }
+            core->setKeys(core, 0);
+            for (int sf = 0; sf < 15; sf++) {
+                core->runFrame(core);
+                if (find_proc(core, pa, subScr))
+                    saw_opsubtitle = true;
+            }
             continue;
         }
         if (find_proc(core, pa, titleScr) || find_proc(core, pa, opAnimScr)) {
             tap(core, KEY_START, 2, 15);
             continue;
         }
-        tap(core, KEY_A, 2, 8);
+        core->setKeys(core, KEY_A);
+        for (int sf = 0; sf < 2; sf++) {
+            core->runFrame(core);
+            if (find_proc(core, pa, subScr))
+                saw_opsubtitle = true;
+        }
+        core->setKeys(core, 0);
+        for (int sf = 0; sf < 8; sf++) {
+            core->runFrame(core);
+            if (find_proc(core, pa, subScr))
+                saw_opsubtitle = true;
+        }
     }
 
     printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,"
            "\"vram_credit_hash\":%u,\"credit_fb_hash\":%u,"
            "\"credit_white_count\":%d,\"credit_white_min_x\":%d,\"credit_white_max_x\":%d,"
            "\"class_reel_class\":%d,"
+           "\"op_completed_idle\":%s,\"op_frames\":%d,\"saw_prelude\":%s,\"saw_gather\":%s,"
+           "\"saw_montage_begin\":%s,\"saw_montage_end\":%s,\"saw_blend_out\":%s,\"saw_fade_white\":%s,"
+           "\"cutin_cb_hits\":%d,\"cutin_proc_hits\":%d,\"saw_opsubtitle\":%s,"
            "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
            "\"reached_bmap\":%s,\"chapter_index\":%d}\n",
            loc, reached_title ? "true" : "false", ribbon_hash,
            vram_credit_hash, credit_fb_hash,
            credit_white_count, credit_white_min_x, credit_white_max_x,
            cr_class,
+           op_completed_idle ? "true" : "false", op_frames,
+           saw_prelude ? "true" : "false", saw_gather ? "true" : "false",
+           saw_montage_begin ? "true" : "false", saw_montage_end ? "true" : "false",
+           saw_blend_out ? "true" : "false", saw_fade_white ? "true" : "false",
+           cutin_cb_hits, cutin_proc_hits, saw_opsubtitle ? "true" : "false",
            in_wm ? "true" : "false", exited_wm ? "true" : "false",
            wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false", chapter_index);
     core->deinit(core);
-    return (reached_title && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
+    return (reached_title && !saw_opsubtitle && cutin_cb_hits == 0 && cutin_proc_hits == 0
+            && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
 }
 """
 
@@ -463,6 +597,8 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
         expected_repls = {
             "src/data/data_titlescreen.c=examples/restoration-of-grado/providers/data_titlescreen.c",
             "src/data/localized_ui_graphics.c=examples/restoration-of-grado/providers/localized_ui_graphics.c",
+            "src/data/opanim.c=examples/restoration-of-grado/providers/data_opanim.c",
+            "src/gamecontrol.c=examples/restoration-of-grado/providers/gamecontrol.c",
             "src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c",
             "src/opinfo.c=examples/restoration-of-grado/providers/opinfo.c",
         }
@@ -536,13 +672,13 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertGreaterEqual(min_x, 0, loc)
                 self.assertLess(max_x, oam_w, f"{loc}: credit pixel clips past OAM width {oam_w}: max_x={max_x}")
 
-                # Centered on the 240px GBA screen (midpoint 119.5).
+                # Exact frozen 176px centered footprint on the 240px GBA screen (x=32..207).
                 scr_min_x = base_x + min_x
                 scr_max_x = base_x + max_x
-                self.assertLessEqual(
-                    abs((scr_min_x + scr_max_x) / 2.0 - 119.5),
-                    1.0,
-                    f"{loc}: credit strip not screen-centered: screen x=[{scr_min_x}..{scr_max_x}]",
+                self.assertEqual(
+                    (scr_min_x, scr_max_x),
+                    (32, 207),
+                    f"{loc}: credit strip screen bounds must be exact [32..207] (176px), got [{scr_min_x}..{scr_max_x}]",
                 )
 
                 # Project into 240x8 GBA screen coordinates for exact cross-locale visual parity.
@@ -642,6 +778,87 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
 
             grado_finale_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageLyonGroup"))
             self.assertTrue({"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel"}.issubset(grado_finale_refs))
+
+    def test_opening_cleanup_bypasses_opsubtitle_and_vanilla_hero_cutins_with_stock_controls(self) -> None:
+        if shutil.which("arm-none-eabi-gcc") is None:
+            self.skipTest("arm-none-eabi-gcc unavailable")
+
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-op-clean-arm-") as td:
+            work = Path(td)
+            # 1. GameCtrlStartIntroMonologue bypasses StartIntroMonologue in Grado,
+            # while stock src/gamecontrol.c (used by default & reference) retains it.
+            grado_gc_o = work / "grado_gamecontrol.o"
+            stock_gc_o = work / "stock_gamecontrol.o"
+            _arm_compile(GRADO_DIR / "providers/gamecontrol.c", grado_gc_o)
+            _arm_compile(ROOT / "src/gamecontrol.c", stock_gc_o)
+
+            grado_mono_refs = set(_read_object_relocs_for_symbol(grado_gc_o, "GameCtrlStartIntroMonologue"))
+            stock_mono_refs = set(_read_object_relocs_for_symbol(stock_gc_o, "GameCtrlStartIntroMonologue"))
+            grado_gc_script_refs = set(_read_object_relocs_for_symbol(grado_gc_o, "gProcScr_GameControl"))
+            self.assertNotIn("StartIntroMonologue", grado_mono_refs)
+            self.assertIn("GameCtrlStartIntroMonologue", grado_gc_script_refs)
+            self.assertNotIn("GradoNative_GameCtrlStartIntroMonologue", grado_gc_script_refs)
+            # Negative control: stock GameCtrlStartIntroMonologue still invokes StartIntroMonologue.
+            self.assertIn("StartIntroMonologue", stock_mono_refs)
+
+            # 2. Grado ProcScr_OpAnim omits all eight vanilla hero anime cut-ins and
+            # preserves the clean prelude -> GatherUnits -> 12-segment Face Montage ->
+            # BlendOut -> FadeToWhite -> skip label 99 -> OpAnimEnd pipeline.
+            grado_data_opanim_o = work / "grado_data_opanim.o"
+            stock_data_opanim_o = work / "stock_data_opanim.o"
+            grado_opanim_main_o = work / "grado_opanim_main.o"
+            _arm_compile(GRADO_DIR / "providers/data_opanim.c", grado_data_opanim_o)
+            _arm_compile(ROOT / "src/data/opanim.c", stock_data_opanim_o)
+            _arm_compile(GRADO_DIR / "providers/opanim-main.c", grado_opanim_main_o)
+
+            grado_scr_refs = set(_read_object_relocs_for_symbol(grado_data_opanim_o, "ProcScr_OpAnim"))
+            stock_scr_refs = set(_read_object_relocs_for_symbol(stock_data_opanim_o, "ProcScr_OpAnim"))
+            self.assertTrue(
+                grado_scr_refs.isdisjoint(VANILLA_HERO_CUTIN_SCRIPT_RELOCS),
+                f"unexpected vanilla cut-in symbols in Grado ProcScr_OpAnim: "
+                f"{sorted(grado_scr_refs & VANILLA_HERO_CUTIN_SCRIPT_RELOCS)}",
+            )
+            required_grado_opanim_refs = {
+                "OpAnimInit",
+                "SetupOpAnimWorldMapfx",
+                "OpAnimWorldMapfxMain",
+                "OpAnimSetupCharacterScene",
+                "GradoOpAnim_PrepareMontagePrelude",
+                "OpAnimGatherUnitsBegin",
+                "OpAnimGatherUnitsMain",
+                "OpAnimGatherUnitsEnd",
+                "OpAnimFaceMontageBegin",
+                "OpAnimFaceMontageLyonGroup",
+                "OpAnimFaceMontageBlendOut",
+                "OpAnimFadeToWhite",
+                "GradoOpAnim_FadeOutBgm",
+                "OpAnimEnd",
+            }
+            self.assertTrue(required_grado_opanim_refs.issubset(grado_scr_refs))
+            # Negative control: stock src/data/opanim.c retains all vanilla hero cut-ins.
+            self.assertTrue(VANILLA_HERO_CUTIN_SCRIPT_RELOCS.issubset(stock_scr_refs))
+
+            # Verify binary ProcScr_OpAnim preserves PROC_LABEL(99) for OpAnimfxTerminatorMain skip.
+            scr_bytes = _read_object_symbol_bytes(grado_data_opanim_o, "ProcScr_OpAnim")
+            self.assertEqual(len(scr_bytes) % 8, 0)
+            cmds = [struct.unpack_from("<HHI", scr_bytes, off) for off in range(0, len(scr_bytes), 8)]
+            self.assertIn((0x0B, 99, 0), cmds, "PROC_LABEL(99) missing from Grado ProcScr_OpAnim")
+            self.assertEqual(cmds[-1], (0x00, 0, 0), "PROC_END missing from Grado ProcScr_OpAnim")
+
+            # Verify GradoOpAnim_PrepareMontagePrelude populates BG1 ShiningRing assets
+            # and terminates any trailing ProcScr_OpAnimFadeIn child.
+            prelude_refs = set(
+                _read_object_relocs_for_symbol(grado_opanim_main_o, "GradoOpAnim_PrepareMontagePrelude")
+            )
+            self.assertTrue(
+                {
+                    "Proc_EndEach",
+                    "SetDefaultColorEffects",
+                    "Decompress",
+                    "Img_OpAnimShiningRing",
+                    "Tsa_OpAnimShiningRing",
+                }.issubset(prelude_refs)
+            )
 
     def test_sequel_worldmap_op_narration_glyphs_widths_and_bytecode(self) -> None:
         text_dir = GRADO_DIR / "text"
@@ -853,7 +1070,9 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 )
 
             ribbon_hashes: list[int] = []
-            for loc_idx, test_cr in ((0, 1), (1, 0), (2, 0)):
+            cutin_cb_hex = [hex(syms[name]) for name in VANILLA_HERO_CUTIN_CALLBACK_SYMBOLS]
+            cutin_proc_hex = [hex(syms[name]) for name in VANILLA_HERO_CUTIN_CHILD_PROC_SYMBOLS]
+            for loc_idx, test_cr, watch_idle in ((0, 1, 1), (1, 0, 0), (2, 0, 0)):
                 credit_dump = work / f"credit_strip_{loc_idx}.rgba"
                 res = subprocess.run(
                     [
@@ -861,14 +1080,27 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         hex(syms["sProcArray"]), hex(syms["gPlaySt"]), hex(syms["gGMData"]),
                         hex(syms["ProcScr_ExpansionLanguageSelector"]),
                         hex(syms["ProcScr_OpAnim"]), hex(syms["gProcScr_TitleScreen"]),
+                        hex(syms["gProcScr_DrawTitleSprites"]),
                         hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
                         hex(syms["ProcScr_WorldMapWrapper"]), hex(syms["gProc_BMapMain"]),
-                        hex(syms["gProcScr_opinfo"]), str(test_cr), str(credit_dump),
+                        hex(syms["gProcScr_opinfo"]), str(test_cr), str(watch_idle),
+                        str(credit_dump),
+                        hex(syms["GradoOpAnim_PrepareMontagePrelude"]),
+                        hex(syms["OpAnimGatherUnitsMain"]),
+                        hex(syms["OpAnimFaceMontageBegin"]),
+                        hex(syms["OpAnimFaceMontageLyonGroup"]),
+                        hex(syms["OpAnimFaceMontageBlendOut"]),
+                        hex(syms["OpAnimFadeToWhite"]),
+                        str(len(cutin_cb_hex)), str(len(cutin_proc_hex)),
+                        *cutin_cb_hex, *cutin_proc_hex,
                     ],
                     capture_output=True, text=True, check=True, timeout=60,
                 )
                 obs = json.loads(res.stdout.strip())
                 self.assertTrue(obs["reached_title"], obs)
+                self.assertEqual(obs["cutin_cb_hits"], 0, obs)
+                self.assertEqual(obs["cutin_proc_hits"], 0, obs)
+                self.assertFalse(obs["saw_opsubtitle"], obs)
                 self.assertTrue(obs["in_wm"], obs)
                 self.assertTrue(obs["exited_wm"], obs)
                 self.assertTrue(obs["reached_bmap"], obs)
@@ -922,6 +1154,16 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         f"locale {loc_idx} flipped negative control",
                     )
                 ribbon_hashes.append(obs["ribbon_hash"])
+                if watch_idle:
+                    self.assertTrue(obs["op_completed_idle"], obs)
+                    self.assertGreaterEqual(obs["op_frames"], 800, obs)
+                    self.assertLessEqual(obs["op_frames"], 1500, obs)
+                    self.assertTrue(obs["saw_prelude"], obs)
+                    self.assertTrue(obs["saw_gather"], obs)
+                    self.assertTrue(obs["saw_montage_begin"], obs)
+                    self.assertTrue(obs["saw_montage_end"], obs)
+                    self.assertTrue(obs["saw_blend_out"], obs)
+                    self.assertTrue(obs["saw_fade_white"], obs)
                 if test_cr:
                     self.assertEqual(obs["class_reel_class"], CLASS_RECRUIT, obs)
 
