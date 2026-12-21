@@ -8089,9 +8089,9 @@ manual criterion applies.
   `#define` dumps) and enables
   `CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime CCACHE_COMPILERCHECK=content`
   only for real default-driver compilations (suppressing `MODERN_CC_LAUNCHER`
-  under `MODERN_DRY_RUN=1` and custom `MODERN_CC` wrappers), schedules
-  `expansion-modern-debugtools-phase-control-profile-rom` only for
-  `MODERN_CONFIG=debug`, and `.github/workflows/build.yml` runs
+  under `MODERN_DRY_RUN=1` and custom `MODERN_CC` wrappers), reuses
+  `expansion-modern-blue-phase-delegate-profile-rom` for debug
+  `expansion-modern-debugtools-phase-control-check`, and `.github/workflows/build.yml` runs
   `make expansion-modern-map-menu-presentation-check -j4` in lockstep with
   `scripts/upstream_port/verify.py`.
 
@@ -8146,5 +8146,102 @@ directory are bounded to 16 entries. Shared GitHub-hosted runner CPU contention
 can vary wall-clock minutes slightly across runs, so verify comfortable margin
 below the 90-minute timeout rather than asserting a fixed second count. No
 manual judgment is required.
+
+
+## TC-WORKFLOW-BUILD-CI-ROM-BUNDLE-001: Consolidate orthogonal Step-14 profile ROMs and warm caches before fan-out
+
+- **Feature or bug:**
+  [issue #592](https://github.com/laqieer/fireemblem8-expansion/issues/592) —
+  consolidate mutually non-interfering feature and internal-probe profile ROMs,
+  reuse default/identical negative-control ROMs, and eliminate the initial
+  cold-cache stampede in `expansion-modern-linker-check`.
+- **Supported configuration or artifact:** full candidate and master `Build CI`
+  runs on `ubuntu-24.04`, plus clean local checkouts with Python 3 and GNU
+  Make.
+- **Prerequisites and clean starting state:** start at the repository root on
+  the candidate revision with Python 3 and GNU Make installed.
+
+### Actions
+
+1. Run the Make-DAG bundling, override-fallback, and warmup-gate regression
+   suite:
+   `python3 -m unittest tests.workflows.test_build_ci_perf -v`.
+2. Run the flashcart, unit-stat debug menu, and modern linker dry-run suites:
+   `python3 -m unittest tools/gba-playtest/tests/test_flashcart_safety.py tools/gba-playtest/tests/test_unit_stat_debug_menu.py scripts.modernize.tests.test_linker_checks -v`.
+3. Inspect the exact candidate PR and post-merge `master` `Build CI` runs to
+   confirm every consolidated check (`flashcart`, `unit-stat-debug-menu`,
+   `autoplay-accelerated-fidelity`, `autoplay-strategy-runtime`,
+   `blue-phase-delegate`, and `debugtools-phase-control`) passes with reduced
+   ROM build count and all eleven `Build CI` jobs green.
+
+### Expected result
+
+- `expansion-modern-flashcart-check` and
+  `expansion-modern-unit-stat-debug-menu-check` share one orthogonal enabled
+  bundle ROM (`expansion-modern-flashcart-unit-stat-bundle-rom`:
+  `EXPANSION_EZFLASH_OMEGA=1`, `EXPANSION_DISABLE_AUTOSAVE=1`,
+  `EXPANSION_FLASHCART_SAFE_HEADER=1`, `EXPANSION_UNIT_STAT_DEBUG_MENU=1`) and
+  reuse `expansion-modern-rom` as their disabled control when ambient settings
+  match defaults, while retaining standalone
+  `expansion-modern-flashcart-enabled-rom` and
+  `expansion-modern-unit-stat-debug-menu-enabled-rom` targets.
+- `expansion-modern-debugtools-phase-control-check` (`MODERN_CONFIG=debug`)
+  reuses `expansion-modern-blue-phase-delegate-profile-rom` rather than
+  compiling a second `EXPANSION_BLUE_PHASE_DELEGATE=1` ROM.
+- `expansion-modern-autoplay-accelerated-fidelity-check` and
+  `expansion-modern-autoplay-strategy-runtime-check`'s disabled control
+  (`MODERN_CONFIG=debug`) share `expansion-modern-debug-probe-bundle-rom`
+  (`-DFE8_AUTOPLAY_EVENT_TRACE_TEST=1 -DFE8_AUTOPLAY_STRATEGY_RUNTIME_TEST=1`),
+  while `FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST=1` remains in its own isolated
+  build root because its map-idle hook actively opens/closes the DebugTools hub,
+  and `MODERN_CONFIG=release` omits the unused
+  `expansion-modern-autoplay-strategy-disabled-profile-rom` build.
+- Auxiliary profile-ROM targets carry an order-only
+  `| expansion-modern-rom` prerequisite when `expansion-modern-linker-check`
+  is in `MAKECMDGOALS` (warming `ccache`, battle-animation packing, and
+  `admit_english_catalog` caches before fan-out) while leaving standalone
+  target invocations free of extra default-ROM builds, and
+  `GradoVisualNativeTests.test_default_static_consumers` reuses
+  `build/expansion-modern`.
+
+### Negative control
+
+- Explicit CLI, environment, or `./configure` (`config.autotools.mk`) overrides
+  to `EXPANSION_EZFLASH_OMEGA`, `EXPANSION_DISABLE_AUTOSAVE`,
+  `EXPANSION_FLASHCART_SAFE_HEADER`, `EXPANSION_ROM_TITLE`,
+  `EXPANSION_ROM_GAME_CODE`, or `EXPANSION_UNIT_STAT_DEBUG_MENU` automatically
+  switch `flashcart-check` / `unit-stat-debug-menu-check` back to their
+  dedicated isolated disabled-profile ROM targets instead of reusing a
+  contaminated `expansion-modern-rom`.
+- Conflicting macro families that alter `gMapMenuItems[]` row indices
+  (`DANGER_OVERLAY_MENU` vs `BLUE_PHASE_DELEGATE` vs `flashcart`), IWRAM static
+  end addresses (`HQ_MIXER`), chapter JSON fixtures (`chapter-objectives` /
+  `autoplay-strategy`), or 32 MiB locale headroom budgets remain in isolated
+  build roots.
+
+### Interactions and save compatibility
+
+Preserves every scenario, symbol, metadata, header, SRAM, and linker-budget
+assertion across all 11 `Build CI` jobs. Dependencies and conflicts: `none`.
+No production ROM, EWRAM, IWRAM, configuration-fingerprint, or save-format
+compatibility changes.
+
+### Automation
+
+- `python3 -m unittest tests.workflows.test_build_ci_perf -v`
+  -- `tests/workflows/test_build_ci_perf.py`: verifies Make rule headers,
+  bundle definitions, override fallback to isolated disabled ROMs, and
+  `MAKECMDGOALS`-scoped order-only warmup wiring.
+- `python3 -m unittest tools/gba-playtest/tests/test_flashcart_safety.py tools/gba-playtest/tests/test_unit_stat_debug_menu.py scripts.modernize.tests.test_linker_checks -v`
+  -- verifies configure/CLI isolation, standalone ROM dry-runs, and full
+  `expansion-modern-linker-check` dry-run wiring across `debug` and `release`.
+
+### Cleanup and limitations
+
+Unit tests use temporary directories cleaned up automatically on exit;
+auxiliary bundle build roots are registered in `CLEAN_DIRS`. Shared
+GitHub-hosted runner CPU variance still applies across CI runs. No manual
+judgment is required.
+
 
 

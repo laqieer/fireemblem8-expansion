@@ -746,12 +746,19 @@ class HostOnlyClassificationTests(unittest.TestCase):
         class SelectionObserved(Exception):
             pass
 
-        for selected, project, profile, output in (
-            (False, "default", "default", REPO_ROOT / "build/debug/aapcs"),
+        for selected, project, profile, expected_build_root, output in (
+            (
+                False,
+                "default",
+                "default",
+                "build/expansion-modern",
+                REPO_ROOT / "build/expansion-modern/debug/aapcs",
+            ),
             (
                 True,
                 "restoration-of-grado",
                 "primary",
+                "build",
                 REPO_ROOT / "build/projects/restoration-of-grado/primary/debug/aapcs",
             ),
         ):
@@ -768,7 +775,7 @@ class HostOnlyClassificationTests(unittest.TestCase):
                 command = run.call_args.args[0]
                 self.assertIn(f"FE8_PROJECT={project}", command)
                 self.assertIn(f"FE8_PROJECT_PROFILE={profile}", command)
-                self.assertIn("MODERN_BUILD_ROOT=build", command)
+                self.assertIn(f"MODERN_BUILD_ROOT={expected_build_root}", command)
                 check.assert_called_once_with(
                     output / "fireemblem8.elf", output / "fireemblem8.gba", selected
                 )
