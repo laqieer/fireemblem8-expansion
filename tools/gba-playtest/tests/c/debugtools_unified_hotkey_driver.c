@@ -62,6 +62,8 @@ static int sDecompressCalls = 0;
 static int sFillTileRectCalls = 0;
 static int sDrawUiFrame2Calls = 0;
 static int sProcGotoCalls = 0;
+static int sProcGotoLabels[8] = {0};
+static ProcPtr sProcGotoTargets[8] = {0};
 static int sLastProcGotoLabel = -1;
 static ProcPtr sLastProcGotoTarget = NULL;
 static struct ProcPrepMenu* sActivePrepMenu = NULL;
@@ -276,6 +278,11 @@ void Proc_End(ProcPtr proc)
 
 void Proc_Goto(ProcPtr proc, int label)
 {
+    if (sProcGotoCalls < 8)
+    {
+        sProcGotoTargets[sProcGotoCalls] = proc;
+        sProcGotoLabels[sProcGotoCalls] = label;
+    }
     sProcGotoCalls++;
     sLastProcGotoTarget = proc;
     sLastProcGotoLabel = label;
@@ -587,15 +594,19 @@ int main(void)
     CHECK(sClearBgCalls == 1 && sDrawUiFrame2Calls == 1,
           "returning to PrepMapMenu after hub close must redraw menu frame");
 
-    /* 10. Pending Chapter/Skirmish launch from AtMenu tears down AtMenu via label 6 first. */
+    /* 10. Pending Chapter/Skirmish launch from AtMenu parks PrepMenu at idle
+     * label 2 before redirecting AtMenu to label 6, so AtMenu's multi-yield
+     * teardown runs once without PrepMenu_CtrlLoop resetting label 6 every tick. */
     sAtMenuAlive = 1;
     sTargetLaunchPending = 1;
     sProcGotoCalls = 0;
     sMapHandoffCalls = 0;
     PrepMenu_CtrlLoop(&prepMenu);
-    CHECK(sProcGotoCalls == 1 && sLastProcGotoTarget == (ProcPtr)&sFakeAtMenuProc
-          && sLastProcGotoLabel == 6 && sMapHandoffCalls == 0,
-          "pending selector launch in AtMenu must cleanly exit AtMenu via label 6");
+    CHECK(sProcGotoCalls == 2
+          && sProcGotoTargets[0] == (ProcPtr)&prepMenu && sProcGotoLabels[0] == 2
+          && sProcGotoTargets[1] == (ProcPtr)&sFakeAtMenuProc && sProcGotoLabels[1] == 6
+          && sMapHandoffCalls == 0,
+          "pending selector launch in AtMenu must park PrepMenu at label 2 before AtMenu label 6");
 
     /* Once AtMenu is gone, PrepMenu_CtrlLoop queues the map launch handoff. */
     sAtMenuAlive = 0;
