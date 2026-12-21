@@ -84,6 +84,118 @@ IMPASSABLE_FOOT_TERRAINS = frozenset({
 })
 
 
+def load_tile_quads(tc_num: int) -> list[tuple[int, int, int, int]]:
+    text = (ROOT / f"graphics/map/TileConfiguration{tc_num}.S").read_text(encoding="utf-8")
+    quads = [
+        tuple((int(tok.strip(), 0) & 0x0FFF) for tok in m.group(1).split(","))
+        for m in re.finditer(r"\bmetatile\s+([^\n]+)", text)
+    ]
+    assert len(quads) == 1024, f"TileConfiguration{tc_num}.S expected 1024 metatiles, got {len(quads)}"
+    return quads
+
+
+def build_vanilla_fe8_directional_edges(
+    tile_configs: dict[int, list[str]],
+    quads_by_tc: dict[int, list[tuple[int, int, int, int]]],
+) -> tuple[dict[int, set[tuple[tuple[int, int], tuple[int, int]]]], dict[int, set[tuple[tuple[int, int], tuple[int, int]]]]]:
+    horiz_ok: dict[int, set[tuple[tuple[int, int], tuple[int, int]]]] = {n: set() for n in quads_by_tc}
+    vert_ok: dict[int, set[tuple[tuple[int, int], tuple[int, int]]]] = {n: set() for n in quads_by_tc}
+
+    for tc_num, qs in quads_by_tc.items():
+        tcs = tile_configs[tc_num]
+        for mt, (tl, tr, bl, br) in enumerate(qs):
+            if tcs[mt] == "TERRAIN_NONE":
+                continue
+            horiz_ok[tc_num].add(((tl, bl), (tr, br)))
+            vert_ok[tc_num].add(((tl, tr), (bl, br)))
+
+    def _ingest_grid(tc_num: int, grid: list[list[int]]) -> None:
+        qs = quads_by_tc[tc_num]
+        h, w = len(grid), len(grid[0])
+        for y in range(h):
+            for x in range(w):
+                tl1, tr1, bl1, br1 = qs[grid[y][x]]
+                if x + 1 < w:
+                    tl2, _tr2, bl2, _br2 = qs[grid[y][x + 1]]
+                    horiz_ok[tc_num].add(((tr1, br1), (tl2, bl2)))
+                if y + 1 < h:
+                    tl2, tr2, _bl2, _br2 = qs[grid[y + 1][x]]
+                    vert_ok[tc_num].add(((bl1, br1), (tl2, tr2)))
+
+    c8b = (ROOT / "src/data/data_8B363C.c").read_text(encoding="utf-8")
+    arr_m = re.search(r"gChapterDataAssetTable\[\]\s*=\s*\{(.*?)\n\};", c8b, re.DOTALL)
+    assert arr_m is not None
+    asset_syms = [
+        re.sub(r"/\*.*?\*/", "", tok).strip()
+        for tok in arr_m.group(1).split(",")
+        if re.sub(r"/\*.*?\*/", "", tok).strip()
+    ]
+    ch_settings = json.loads((ROOT / "src/data/chapter_settings.json").read_text(encoding="utf-8"))["chapters"]
+
+    mc_asm = (ROOT / "src/data/map/data_map_change.s").read_text(encoding="utf-8")
+    mc_arrays: dict[str, list[int]] = {}
+    cur_lbl: str | None = None
+    for ln in mc_asm.splitlines():
+        lm = re.match(r"^([A-Za-z0-9_]+):", ln)
+        if lm:
+            cur_lbl = lm.group(1)
+            mc_arrays.setdefault(cur_lbl, [])
+        elif cur_lbl and ".2byte" in ln:
+            mc_arrays[cur_lbl].extend(
+                int(t.strip(), 0)
+                for t in ln.split(".2byte", 1)[1].split("@")[0].split(",")
+                if t.strip()
+            )
+
+    for ch in ch_settings:
+        mp = ch["map"]
+        tc_id = mp["tileConfigId"]
+        if tc_id not in TILE_CONFIG_ID_TO_NUM:
+            continue
+        tc_num = TILE_CONFIG_ID_TO_NUM[tc_id]
+        main_sym = asset_syms[mp["mainLayerId"]]
+        mar_p = ROOT / f"graphics/map/layout/{main_sym}.mar"
+        json_p = ROOT / f"graphics/map/layout/{main_sym}.json"
+        if not mar_p.exists() or not json_p.exists():
+            continue
+        meta = json.loads(json_p.read_text(encoding="utf-8"))
+        w, h = int(meta["width"]), int(meta["height"])
+        raw = mar_p.read_bytes()
+        base = [[struct.unpack_from("<H", raw, 2 * (y * w + x))[0] >> 5 for x in range(w)] for y in range(h)]
+        _ingest_grid(tc_num, base)
+        chg_id = mp["changeLayerId"]
+        if 0 < chg_id < len(asset_syms):
+            chg_json = ROOT / f"src/data/map/change/{asset_syms[chg_id]}.json"
+            if chg_json.exists():
+                for mc in json.loads(chg_json.read_text(encoding="utf-8")).get("changes", []):
+                    vals = mc_arrays.get(mc["tiles"], []) if isinstance(mc["tiles"], str) else mc["tiles"]
+                    if not vals:
+                        continue
+                    g2 = [r[:] for r in base]
+                    ox, oy, xs, ys = mc["x"], mc["y"], mc["w"], mc["h"]
+                    for idx, val in enumerate(vals):
+                        if val != 0 and 0 <= ox + idx % xs < w and 0 <= oy + idx // xs < h:
+                            g2[oy + idx // xs][ox + idx % xs] = val >> 2
+                    _ingest_grid(tc_num, g2)
+
+    for extra_tc, extra_sym in (
+        (3, "Ch14EphraimMap"),
+        (3, "GradoPrisonMap"),
+        *[(8, f"LagdouRuins{i}Map") for i in range(1, 11)],
+    ):
+        mar_p = ROOT / f"graphics/map/layout/{extra_sym}.mar"
+        json_p = ROOT / f"graphics/map/layout/{extra_sym}.json"
+        if mar_p.exists() and json_p.exists():
+            meta = json.loads(json_p.read_text(encoding="utf-8"))
+            w, h = int(meta["width"]), int(meta["height"])
+            raw = mar_p.read_bytes()
+            _ingest_grid(
+                extra_tc,
+                [[struct.unpack_from("<H", raw, 2 * (y * w + x))[0] >> 5 for x in range(w)] for y in range(h)],
+            )
+    return horiz_ok, vert_ok
+
+
 def load_tile_config(tc_num: int) -> list[str]:
     text = (ROOT / f"graphics/map/TileConfiguration{tc_num}.S").read_text(encoding="utf-8")
     terrains = [
@@ -291,6 +403,10 @@ class GradoMapsOverhaulTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tilesets = parse_chapter_tilesets()
         cls.tile_configs = {tc_num: load_tile_config(tc_num) for tc_num in set(TILE_CONFIG_ID_TO_NUM.values())}
+        cls.tile_quads = {tc_num: load_tile_quads(tc_num) for tc_num in cls.tile_configs}
+        cls.horiz_edges_ok, cls.vert_edges_ok = build_vanilla_fe8_directional_edges(
+            cls.tile_configs, cls.tile_quads
+        )
 
     def test_all_22_chapters_use_authentic_setting_matched_tilesets(self) -> None:
         self.assertEqual(set(self.tilesets.keys()), set(EXPECTED_TILESETS.keys()))
@@ -556,6 +672,21 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             6: ((949, 950, 951), (981, 982, 983), (1013, 1014, 1015)),
         }
 
+        expected_oasis_2x2 = ((636, 597), (692, 598))
+        structural_terrains = frozenset({
+            "TERRAIN_RIVER", "TERRAIN_WATER", "TERRAIN_SEA", "TERRAIN_LAKE", "TERRAIN_BRIDGE_REGULAR",
+            "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_ROOF",
+            "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_CLIFF",
+        })
+        stamp_landmarks = frozenset({
+            "TERRAIN_HOUSE", "TERRAIN_CHEST_FULL", "TERRAIN_FORT", "TERRAIN_THRONE", "TERRAIN_PILLAR",
+            "TERRAIN_GATE_CASTLE", "TERRAIN_TILE_2E", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_VENDOR", "TERRAIN_ARMORY",
+        })
+        # Pre-existing wall/brace joins on hand-authored CH02.tmx (locked by coordinates.json)
+        ch02_legacy_seams = frozenset({
+            ("V", 11, 1), ("V", 12, 3), ("V", 15, 4), ("H", 5, 8), ("H", 3, 9),
+        })
+
         def _audit_landmark_grid(
             ch_key: str,
             tc_num: int,
@@ -564,6 +695,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ) -> list[str]:
             errs: list[str] = []
             terrains = self.tile_configs[tc_num]
+            quads = self.tile_quads[tc_num]
+            horiz_ok = self.horiz_edges_ok[tc_num]
+            vert_ok = self.vert_edges_ok[tc_num]
             h = len(grid)
             w = len(grid[0])
             distinct_mts = {mt for row in grid for mt in row}
@@ -574,9 +708,34 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     for x, mt in enumerate(row):
                         if mt == 128:
                             errs.append(f"{ch_key} ({x},{y}) uses outdoor remnant metatile 128 in indoor TC3")
+
+            landmark_cells: set[tuple[int, int]] = set()
+            oasis_covered: set[tuple[int, int]] = set()
             for y, row in enumerate(grid):
                 for x, mt in enumerate(row):
-                    if terrains[mt] == "TERRAIN_VILLAGE_REGULAR" and tc_num != 3:
+                    terr = terrains[mt]
+                    if terr in stamp_landmarks:
+                        landmark_cells.add((x, y))
+                    if terr == "TERRAIN_THRONE" and tc_num in (2, 3):
+                        for dy in range(-2, 1):
+                            for dx in range(-1, 2):
+                                landmark_cells.add((x + dx, y + dy))
+                    if terr == "TERRAIN_GATE_CASTLE" and tc_num in (2, 6):
+                        for dy in range(-2, 1):
+                            for dx in range(-1, 2):
+                                landmark_cells.add((x + dx, y + dy))
+                    if terr == "TERRAIN_LAKE" and tc_num == 6 and (x, y) not in oasis_covered:
+                        if x + 1 >= w or y + 1 >= h:
+                            errs.append(f"{ch_key} incomplete desert oasis at ({x},{y})")
+                        else:
+                            actual_oasis = ((grid[y][x], grid[y][x + 1]), (grid[y + 1][x], grid[y + 1][x + 1]))
+                            if actual_oasis != expected_oasis_2x2:
+                                errs.append(f"{ch_key} oasis at ({x},{y}) {actual_oasis} != {expected_oasis_2x2}")
+                            for ody in (0, 1):
+                                for odx in (0, 1):
+                                    oasis_covered.add((x + odx, y + ody))
+                                    landmark_cells.add((x + odx, y + ody))
+                    if terr == "TERRAIN_VILLAGE_REGULAR" and tc_num != 3:
                         if tc_num not in expected_village_templates:
                             errs.append(f"{ch_key} unexpected outdoor village tileset TC{tc_num}")
                             continue
@@ -613,6 +772,31 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             errs.append(
                                 f"{ch_key} village ({x},{y}) missing full 3x{th} TERRAIN_RUINS_REGULAR MapChange at {want_origin[:2]}"
                             )
+
+            # Directional metatile 8x8 border-edge adjacency check across all non-landmark structural transitions
+            for y in range(h):
+                for x in range(w):
+                    m1 = grid[y][x]
+                    t1 = terrains[m1]
+                    tl1, tr1, bl1, br1 = quads[m1]
+                    if x + 1 < w and (x, y) not in landmark_cells and (x + 1, y) not in landmark_cells:
+                        m2 = grid[y][x + 1]
+                        t2 = terrains[m2]
+                        tl2, _tr2, bl2, _br2 = quads[m2]
+                        if ({t1, t2} & structural_terrains) and ((tr1, br1), (tl2, bl2)) not in horiz_ok:
+                            if not (ch_key == "CH02" and ("H", x, y) in ch02_legacy_seams):
+                                errs.append(
+                                    f"{ch_key} broken horizontal transition at ({x},{y})->({x+1},{y}): {m1} ({t1}) -> {m2} ({t2})"
+                                )
+                    if y + 1 < h and (x, y) not in landmark_cells and (x, y + 1) not in landmark_cells:
+                        m2 = grid[y + 1][x]
+                        t2 = terrains[m2]
+                        tl2, tr2, _bl2, _br2 = quads[m2]
+                        if ({t1, t2} & structural_terrains) and ((bl1, br1), (tl2, tr2)) not in vert_ok:
+                            if not (ch_key == "CH02" and ("V", x, y) in ch02_legacy_seams):
+                                errs.append(
+                                    f"{ch_key} broken vertical transition at ({x},{y})->({x},{y+1}): {m1} ({t1}) -> {m2} ({t2})"
+                                )
             return errs
 
         for ch_key, tup in EXPECTED_TILESETS.items():
@@ -673,6 +857,39 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_ch17 = [r[:] for r in load_map_metatiles("CH17")]
         bad_ch17[3][10] = 128
         self.assertTrue(_audit_landmark_grid("CH17", 3, bad_ch17, map_changes.get("CH17", [])))
+
+        # 5. Terrain-preserving broken directional transitions (same terrain, walkability, and >=15 diversity):
+        # 5a. Swapping left riverbank (9,4) with right riverbank (10,4) on CH11 (both TERRAIN_RIVER)
+        bad_ch11_river = [r[:] for r in load_map_metatiles("CH11")]
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][9]], "TERRAIN_RIVER")
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][10]], "TERRAIN_RIVER")
+        bad_ch11_river[4][9], bad_ch11_river[4][10] = bad_ch11_river[4][10], bad_ch11_river[4][9]
+        self.assertTrue(
+            any("broken" in e for e in _audit_landmark_grid("CH11", 1, bad_ch11_river, map_changes.get("CH11", [])))
+        )
+
+        # 5b. Swapping incompatible mountain slope metatiles on CH01 (both TERRAIN_MOUNTAIN)
+        bad_ch01_mtn = [r[:] for r in load_map_metatiles("CH01")]
+        mtn_cells = [
+            (x, y)
+            for y in range(12)
+            for x in range(17)
+            if self.tile_configs[1][bad_ch01_mtn[y][x]] == "TERRAIN_MOUNTAIN"
+        ]
+        (mx1, my1), (mx2, my2) = mtn_cells[0], mtn_cells[-1]
+        bad_ch01_mtn[my1][mx1], bad_ch01_mtn[my2][mx2] = bad_ch01_mtn[my2][mx2], bad_ch01_mtn[my1][mx1]
+        self.assertTrue(
+            any("broken" in e for e in _audit_landmark_grid("CH01", 1, bad_ch01_mtn, map_changes["CH01"]))
+        )
+
+        # 5c. Swapping incompatible indoor wall variants (2,1) and (3,1) on CH05 (both TERRAIN_WALL_REGULAR)
+        bad_ch05_wall = [r[:] for r in load_map_metatiles("CH05")]
+        self.assertEqual(self.tile_configs[3][bad_ch05_wall[1][2]], "TERRAIN_WALL_REGULAR")
+        self.assertEqual(self.tile_configs[3][bad_ch05_wall[1][3]], "TERRAIN_WALL_REGULAR")
+        bad_ch05_wall[1][2], bad_ch05_wall[1][3] = bad_ch05_wall[1][3], bad_ch05_wall[1][2]
+        self.assertTrue(
+            any("broken" in e for e in _audit_landmark_grid("CH05", 3, bad_ch05_wall, map_changes["CH05"]))
+        )
 
     def test_tc_grado_maps_002_ground_infantry_reachability_and_zero_trapped_spawns(self) -> None:
         movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))

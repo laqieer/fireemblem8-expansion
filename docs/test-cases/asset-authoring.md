@@ -595,11 +595,14 @@ than by pixel hash.
 
 All 22 Restoration of Grado maps (`CH00`–`CHFINAL`, 21 `.mar` layouts plus
 `CH02.tmx`) use coherent learned-adjacency metatile arrangements (`>= 15`
-distinct metatiles per map) rather than single-tile terrain stamping: every
-outdoor `TERRAIN_VILLAGE_REGULAR` gate sits at the bottom-center `(gx, gy)` of
-its ordered FE8 multi-tile gated village structure (`3x3` in `TC1`/`TC6`, `3x2`
-in `TC2`) with `TERRAIN_TILE_2E` non-gate roof/wall tiles and a matching
-full-footprint `3x3`/`3x2` `TERRAIN_RUINS_REGULAR` pillage `MapChange`, every
+distinct metatiles per map and `0` broken directional 8x8 border-edge
+transitions across all 21 `.mar` maps against the vanilla FE8 tileset corpus)
+rather than single-tile terrain stamping: every outdoor
+`TERRAIN_VILLAGE_REGULAR` gate sits at the bottom-center `(gx, gy)` of its
+ordered FE8 multi-tile gated village structure (`3x3` in `TC1`/`TC6`, `3x2` in
+`TC2`) with `TERRAIN_TILE_2E` non-gate roof/wall tiles and a matching
+full-footprint `3x3`/`3x2` `TERRAIN_RUINS_REGULAR` pillage `MapChange`, `CH08`
+uses ordered `2x2` desert oasis pools (`((636, 597), (692, 598))`), every
 indoor `TC3` castle map omits leftover outdoor mini-fort sprite `128`
 (`TERRAIN_FORT`), `CH17` features an authentic `Ch8Map`-derived southwest
 sunken water basin (`TERRAIN_WATER`) and `CH10` places Boss Weiss on an indoor
@@ -621,11 +624,13 @@ annotated Live Game Map PNGs validate cleanly.
 
 `FE8_PROJECT=default` keeps all stock FE8 maps and chapter data untouched;
 `test_grado_maps_overhaul.py` fails closed when two roof tiles inside a
-`3x3`/`3x2` village block are swapped, when a village pillage `MapChange` is
-truncated to `1x2`, when indoor `TC3` metatile `128` is reintroduced, when a
-non-first flat `DeploySlots` unit is placed on impassable terrain, when an
-`AI_B_04` brigand can reach a village in `<= MOV` on Turn 1, or when impassable
-walls isolate a chapter objective from initial ground deployment.
+`3x3`/`3x2` village block are swapped, when terrain-preserving river, mountain,
+or indoor-wall metatiles are swapped into a broken directional transition, when
+a village pillage `MapChange` is truncated to `1x2`, when indoor `TC3` metatile
+`128` is reintroduced, when a non-first flat `DeploySlots` unit is placed on
+impassable terrain, when an `AI_B_04` brigand can reach a village in `<= MOV`
+on Turn 1, or when impassable walls isolate a chapter objective from initial
+ground deployment.
 
 ### Interactions and save compatibility
 
