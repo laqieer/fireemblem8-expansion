@@ -19368,6 +19368,110 @@ def _executable_identity(token: str, *, source_root: Path) -> list[Any] | None:
     return identity
 
 
+_LINEMARKER_RE = re.compile(rb'^(#[ \t]+\d+[ \t]+")([^"]+)("[^\r\n]*)$', re.MULTILINE)
+
+
+def _extract_build_local_prefixes(
+    unit: CompileUnit,
+    *,
+    source_root: Path,
+    source_override: Path | None = None,
+    generated_catalog_dir: Path | None = None,
+) -> tuple[tuple[bytes, bytes], ...]:
+    build_root_rel = "build/"
+    build_root_abs = str((source_root / "build").resolve()) + "/"
+    replacements: list[tuple[bytes, bytes]] = []
+    seen: set[bytes] = set()
+
+    def _add_exact_or_dir(raw_path: str, tag: str, *, is_dir: bool) -> None:
+        norm = raw_path.rstrip("/") if is_dir else raw_path
+        if not norm:
+            return
+        resolved_str: str | None = None
+        try:
+            resolved_str = str((source_root / norm).resolve())
+        except OSError:
+            resolved_str = None
+        is_build_local = (
+            norm.startswith(build_root_rel)
+            or norm == "build"
+            or (resolved_str is not None and resolved_str.startswith(build_root_abs))
+        )
+        if not is_build_local:
+            return
+        for candidate in (norm, resolved_str):
+            if not candidate:
+                continue
+            key = (candidate + ("/" if is_dir else "")).encode("utf-8")
+            val = (tag + ("/" if is_dir else "")).encode("utf-8")
+            if key not in seen:
+                seen.add(key)
+                replacements.append((key, val))
+
+    if source_override is not None:
+        _add_exact_or_dir(str(source_override), "<SOURCE_OVERRIDE>", is_dir=False)
+    if generated_catalog_dir is not None:
+        _add_exact_or_dir(
+            str(Path(generated_catalog_dir).resolve()),
+            "<GENERATED_CATALOG_DIR>",
+            is_dir=True,
+        )
+    _add_exact_or_dir(
+        unit["compiler_input"],
+        f"<COMPILER_INPUT>/{unit['logical_source']}",
+        is_dir=False,
+    )
+
+    inc_idx = 0
+    args_iter = iter(unit.get("compiler_argv", ()))
+    for arg in args_iter:
+        inc_val: str | None = None
+        if arg in ("-I", "-iquote"):
+            inc_val = next(args_iter, None)
+        elif arg.startswith("-I") and len(arg) > 2:
+            inc_val = arg[2:]
+        elif arg.startswith("-iquote") and len(arg) > 7:
+            inc_val = arg[7:]
+        if inc_val:
+            _add_exact_or_dir(inc_val, f"<BUILD_INC_{inc_idx}>", is_dir=True)
+            inc_idx += 1
+
+    # Longest prefix first so nested build paths match their most specific include dir.
+    replacements.sort(key=lambda pair: len(pair[0]), reverse=True)
+    return tuple(replacements)
+
+
+def _normalize_preprocessed_for_step2_cache(
+    raw_bytes: bytes,
+    *,
+    unit: CompileUnit,
+    source_root: Path,
+    source_override: Path | None = None,
+    generated_catalog_dir: Path | None = None,
+) -> bytes:
+    """Normalize only build-local directory prefixes inside `# <line> "<path>"` linemarkers."""
+    prefixes = _extract_build_local_prefixes(
+        unit,
+        source_root=source_root,
+        source_override=source_override,
+        generated_catalog_dir=generated_catalog_dir,
+    )
+    if not prefixes:
+        return raw_bytes
+
+    def _replace_marker(match: re.Match[bytes]) -> bytes:
+        head, path_bytes, tail = match.groups()
+        for prefix, token in prefixes:
+            if prefix.endswith(b"/"):
+                if path_bytes.startswith(prefix):
+                    return head + token + path_bytes[len(prefix):] + tail
+            elif path_bytes == prefix:
+                return head + token + tail
+        return match.group(0)
+
+    return _LINEMARKER_RE.sub(_replace_marker, raw_bytes)
+
+
 def _compute_step2_cache_key(
     *,
     raw_preprocessed_bytes: bytes,
@@ -19380,6 +19484,7 @@ def _compute_step2_cache_key(
     logical_source: str,
     source_root: Path,
     char_sign_flags: Sequence[str],
+    incbin_stubbed_symbols: Iterable[str] = (),
 ) -> str | None:
     if not step2_cmd:
         return None
@@ -19409,6 +19514,7 @@ def _compute_step2_cache_key(
         "readelf": readelf_id,
         "cmd": norm_cmd,
         "char_sign_flags": list(char_sign_flags),
+        "incbin_stubbed_symbols": sorted(incbin_stubbed_symbols),
         "preprocessed_sha256": hashlib.sha256(raw_preprocessed_bytes).hexdigest(),
     }
     return hashlib.sha256(
@@ -19574,7 +19680,14 @@ def observe_compile_unit(
                 f"{unit['selected_source']}: native observation preprocess failed:\n"
                 + preprocessed.stdout + preprocessed.stderr
             )
-        raw_preprocessed_bytes = pre_path.read_bytes()
+        incbin_stubbed_symbols = _extract_and_strip_incbin_stubs(pre_path)
+        raw_preprocessed_bytes = _normalize_preprocessed_for_step2_cache(
+            pre_path.read_bytes(),
+            unit=unit,
+            source_root=source_root,
+            source_override=source_override,
+            generated_catalog_dir=generated_catalog_dir,
+        )
         cmd = _observation_compile_preprocessed_command(
             unit,
             preprocessed_input=pre_path,
@@ -19599,6 +19712,7 @@ def observe_compile_unit(
                 logical_source=unit["logical_source"],
                 source_root=source_root,
                 char_sign_flags=char_sign_flags,
+                incbin_stubbed_symbols=incbin_stubbed_symbols,
             )
             if cache_dir is not None
             else None
@@ -19617,8 +19731,6 @@ def observe_compile_unit(
                 use_preprocessed=use_preprocessed,
                 step2=step2_result,
             )
-
-        incbin_stubbed_symbols = _extract_and_strip_incbin_stubs(pre_path)
 
         # Step 2: Compile the exact preprocessed stream at -O0 -g2 so static const
         # tables/structs and DWARF types remain intact without altering #ifdef branches.
@@ -27035,14 +27147,18 @@ def validate_compiled_references(
     generated_catalog_dir: Path | None = None,
     exclude_logical_sources: Iterable[str] = (),
     return_renderer_observations: bool = False,
+    preloaded_observations: list[dict[str, Any]] | None = None,
 ):
     """Validate all compiler-selected message/portrait/event references."""
-    _context, observations = collect_compiled_observations(
-        context_path,
-        observations_dir=observations_dir,
-        generated_catalog_dir=generated_catalog_dir,
-        exclude_logical_sources=exclude_logical_sources,
-    )
+    if preloaded_observations is not None:
+        observations = preloaded_observations
+    else:
+        _context, observations = collect_compiled_observations(
+            context_path,
+            observations_dir=observations_dir,
+            generated_catalog_dir=generated_catalog_dir,
+            exclude_logical_sources=exclude_logical_sources,
+        )
 
     # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >
     # weak (STB_WEAK) precedence so cross-unit joins are strictly order-independent

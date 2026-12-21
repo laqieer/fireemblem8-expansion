@@ -51,8 +51,12 @@ from scripts.localization.game_locales.raw_providers import (
     load_ja_raw_providers,
     resolve_ja_raw_text,
 )
+from scripts.texttools import textprocess
 from scripts.texttools.multilang_codec import build_catalog
-from scripts.texttools.multilang_codec.codec import BIT_FRAMED_SCHEMA as CODEC_SCHEMA
+from scripts.texttools.multilang_codec.codec import (
+    BIT_FRAMED_SCHEMA as CODEC_SCHEMA,
+    _validate_message,
+)
 
 from .c_emitter import render_config_header, render_declarations, render_header, render_source
 from .constants import (
@@ -87,7 +91,12 @@ from .english_source import (
     validate_english_source_header,
 )
 from .compiled_inputs import (
+    _STEP2_OBSERVATION_KEYS,
+    _compiler_argv_enables_localized_font,
     _helpbox_rows_for_item_attributes,
+    _resolve_step2_cache_dir,
+    _step2_body_digest,
+    collect_compiled_observations,
     load_valid_portrait_ids,
     validate_compiled_references,
 )
@@ -811,6 +820,7 @@ def _build_locale_bundle(
     english_definitions: Mapping[str, Tuple[int, ...]],
     portrait_map,
     suffix_share: bool,
+    build_huffman: bool = True,
 ) -> LocaleCatalogBundle:
     entries = tuple(
         _entry_for_locale(
@@ -826,7 +836,13 @@ def _build_locale_bundle(
         for row in mapping.rows
     )
     messages = tuple(entry.encoded_bytes for entry in entries)
-    catalog = build_catalog(messages, suffix_share=suffix_share, bit_framed=True)
+    if build_huffman:
+        catalog = build_catalog(messages, suffix_share=suffix_share, bit_framed=True)
+    else:
+        for message in messages:
+            if message is not None:
+                _validate_message(message, bit_framed=True)
+        catalog = None  # type: ignore[assignment]
     return LocaleCatalogBundle(locale=locale, entries=entries, catalog=catalog)
 
 
@@ -838,6 +854,7 @@ def _build_eu_locale_bundle(
     authored_records: Mapping[str, str],
     english_entries: Sequence,
     suffix_share: bool,
+    build_huffman: bool = True,
 ) -> LocaleCatalogBundle:
     entries = []
     for target_id, row in enumerate(mapping_rows):
@@ -906,12 +923,19 @@ def _build_eu_locale_bundle(
 
     entries_tuple = tuple(entries)
     messages = tuple(entry.encoded_bytes for entry in entries_tuple)
+    if build_huffman:
+        catalog = build_catalog(
+            messages, suffix_share=suffix_share, bit_framed=True
+        )
+    else:
+        for message in messages:
+            if message is not None:
+                _validate_message(message, bit_framed=True)
+        catalog = None  # type: ignore[assignment]
     return LocaleCatalogBundle(
         locale=locale,
         entries=entries_tuple,
-        catalog=build_catalog(
-            messages, suffix_share=suffix_share, bit_framed=True
-        ),
+        catalog=catalog,
     )
 
 
@@ -1780,6 +1804,7 @@ def compose_game_catalog(
     suffix_share: bool = True,
     ja_raw_expected_repository: str | None = PINNED_SOURCE_REPOSITORY,
     ja_raw_expected_revision: str | None = PINNED_SOURCE_REVISION,
+    _build_locale_huffman: bool = True,
 ) -> ComposedGameCatalog:
     """Compose selected English and enabled locale bundles before font/width qualification."""
     repo_root = (
@@ -1866,6 +1891,7 @@ def compose_game_catalog(
                     authored_records=eu_authored_records[locale],
                     english_entries=english_entries,
                     suffix_share=suffix_share,
+                    build_huffman=_build_locale_huffman,
                 )
             )
         else:
@@ -1880,6 +1906,7 @@ def compose_game_catalog(
                     english_definitions=english_definitions,
                     portrait_map=portrait_map,
                     suffix_share=suffix_share,
+                    build_huffman=_build_locale_huffman,
                 )
             )
     return ComposedGameCatalog(
@@ -1947,6 +1974,7 @@ def build_game_catalog(
         suffix_share=suffix_share,
         ja_raw_expected_repository=ja_raw_expected_repository,
         ja_raw_expected_revision=ja_raw_expected_revision,
+        _build_locale_huffman=False,
     )
     if schema_inputs is not None:
         if (
@@ -2504,6 +2532,210 @@ def build_game_catalog(
     )
 
 
+def _admit_sources_digest() -> str:
+    here = Path(__file__).resolve().parent
+    locales_dir = here.parent / "game_locales"
+    texttools_dir = here.parent.parent / "texttools"
+    digest = hashlib.sha256()
+    for path in (
+        here / "build.py",
+        here / "compiled_inputs.py",
+        here / "control_streams.py",
+        here / "english_source.py",
+        here / "model.py",
+        here / "constants.py",
+        locales_dir / "width_contract.py",
+        locales_dir / "fixed_width_labels.py",
+        locales_dir / "ending_metrics.py",
+        locales_dir / "coverage.py",
+        locales_dir / "controls.py",
+        texttools_dir / "textprocess.py",
+    ):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _compute_admit_english_cache_key(
+    *,
+    repo_root: Path,
+    english_texts_path: Path,
+    english_definitions_path: Path,
+    target_header_path: Path,
+    fixed_width_aliases_path: Path,
+    width_registry_path: Path,
+    portrait_map_path: Path,
+    portrait_root_path: Path,
+    event_root_path: Path,
+    font_metrics: Any,
+    max_storage_bytes: int,
+    observations: Sequence[Mapping[str, Any]],
+) -> str | None:
+    alias_path = Path(fixed_width_aliases_path)
+    if not alias_path.is_absolute():
+        alias_path = repo_root / alias_path
+    registry_path = Path(width_registry_path)
+    if not registry_path.is_absolute():
+        registry_path = repo_root / registry_path
+    portrait_registry = Path(portrait_root_path) / "assets" / "portrait_registry.json"
+
+    required_files = (
+        ("english_texts", Path(english_texts_path)),
+        ("english_definitions", Path(english_definitions_path)),
+        ("target_header", Path(target_header_path)),
+        ("fixed_width_aliases", alias_path),
+        ("width_registry", registry_path),
+        ("portrait_map", Path(portrait_map_path)),
+        ("portrait_registry", portrait_registry),
+    )
+    file_hashes: dict[str, Any] = {}
+    try:
+        for label, path in required_files:
+            if not path.is_file():
+                return None
+            file_hashes[label] = _sha256_bytes(path.read_bytes())
+        visited_text_files: set[str] = set()
+        textprocess.parse_source_messages(
+            english_texts_path,
+            strict_directives=True,
+            visited_files=visited_text_files,
+        )
+        file_hashes["english_texts_tree"] = [
+            (
+                os.path.relpath(p, repo_root) if os.path.isabs(p) else p,
+                _sha256_bytes(Path(p).read_bytes()),
+            )
+            for p in sorted(visited_text_files)
+        ]
+        for rel in (
+            "src/data/characters.json",
+            "src/data/classes.json",
+            "src/data/items.json",
+            "src/data_characters.c",
+            "src/data_classes.c",
+            "src/data_items.c",
+            "src/data/fonts/glyphs_1.h",
+            "src/data/fonts/glyphs_2.h",
+            "src/sio_tactician.c",
+        ):
+            opt = repo_root / rel
+            file_hashes[rel] = _sha256_bytes(opt.read_bytes()) if opt.is_file() else None
+        ev_dir = Path(event_root_path)
+        ev_sig: list[tuple[str, str]] = []
+        if ev_dir.is_dir():
+            for p in sorted(ev_dir.rglob("*")):
+                if p.is_file():
+                    ev_sig.append((str(p.relative_to(ev_dir)), _sha256_bytes(p.read_bytes())))
+        obs_digests = []
+        for obs in observations:
+            sel_src = str(obs.get("selected_source", ""))
+            has_dest_buf = any(
+                (
+                    "dest_buffer_limit" in c
+                    or "dest_buffer_limit_refs" in c
+                    or "dest_buffer_unresolved" in c
+                )
+                for c in (*obs.get("direct_calls", ()), *obs.get("unresolved_calls", ()))
+            )
+            sel_key = (
+                sel_src
+                if (not sel_src.startswith("build/") or has_dest_buf)
+                else f"<build>/{Path(sel_src).name}"
+            )
+            obs_digests.append(
+                (
+                    str(obs["logical_source"]),
+                    sel_key,
+                    bool(_compiler_argv_enables_localized_font(obs.get("compiler_argv", ()))),
+                    _step2_body_digest({k: obs[k] for k in _STEP2_OBSERVATION_KEYS}),
+                )
+            )
+        font_semantic = (
+            None
+            if font_metrics is None
+            else {
+                "ascii": font_metrics.get("ascii"),
+                "localized": font_metrics.get("localized"),
+                "locale_mask": font_metrics.get("inputs", {}).get("locale_mask"),
+            }
+        )
+        payload = {
+            "schema": 2,
+            "sources_sha256": _admit_sources_digest(),
+            "files": file_hashes,
+            "event_sig": ev_sig,
+            "max_storage_bytes": max_storage_bytes,
+            "font_metrics": font_semantic,
+            "observations": obs_digests,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    except (OSError, UnicodeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _load_admit_english_cache(
+    cache_dir: Path,
+    key: str,
+    *,
+    font_metrics: Any = None,
+) -> Dict[str, Any] | None:
+    path = cache_dir / "admit-english" / key[:2] / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("cache_key") != key:
+        return None
+    report = doc.get("report")
+    if not isinstance(report, dict):
+        return None
+    if doc.get("report_sha256") != _sha256_bytes(canonical_json_bytes(report)):
+        return None
+    if font_metrics is not None and "inputs" in font_metrics:
+        fwl = report.get("fixed_width_labels")
+        if isinstance(fwl, dict):
+            f_inputs = fwl.get("font_inputs")
+            if isinstance(f_inputs, dict):
+                raw_inputs = dict(font_metrics["inputs"])
+                if isinstance(raw_inputs.get("font_objects"), tuple):
+                    raw_inputs["font_objects"] = list(raw_inputs["font_objects"])
+                for entry in f_inputs.values():
+                    if isinstance(entry, dict) and "native" in entry:
+                        entry["native"] = dict(raw_inputs)
+    return report
+
+
+def _store_admit_english_cache(cache_dir: Path, key: str, report: Dict[str, Any]) -> None:
+    shard = cache_dir / "admit-english" / key[:2]
+    path = shard / f"{key}.json"
+    tmp = shard / f".{key}.{os.getpid()}.tmp"
+    try:
+        shard.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(
+            {
+                "cache_key": key,
+                "report_sha256": _sha256_bytes(canonical_json_bytes(report)),
+                "report": report,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def admit_english_catalog(
     *,
     english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
@@ -2534,6 +2766,55 @@ def admit_english_catalog(
         Path(engine_root_path).resolve()
         if engine_root_path is not None else Path(__file__).resolve().parents[3]
     )
+    preloaded_obs: list[dict[str, Any]] | None = None
+    admit_cache_dir: Path | None = None
+    admit_cache_key: str | None = None
+    if (
+        compile_context_path is not None
+        and schema_inputs is None
+        and all(
+            override is None
+            for override in (
+                item_name_targets,
+                item_article_kinds,
+                character_name_targets,
+                special_transform_targets,
+                unconditional_special_transform_targets,
+                conditional_special_transform_targets,
+                tact_transform_targets,
+                dest_buffer_limits,
+            )
+        )
+    ):
+        _ctx, preloaded_obs = collect_compiled_observations(
+            compile_context_path,
+            observations_dir=observations_dir,
+        )
+        admit_cache_dir = _resolve_step2_cache_dir(repo_root)
+        if admit_cache_dir is not None:
+            admit_cache_key = _compute_admit_english_cache_key(
+                repo_root=repo_root,
+                english_texts_path=english_texts_path,
+                english_definitions_path=english_definitions_path,
+                target_header_path=target_header_path,
+                fixed_width_aliases_path=fixed_width_aliases_path,
+                width_registry_path=width_registry_path,
+                portrait_map_path=portrait_map_path,
+                portrait_root_path=portrait_root_path,
+                event_root_path=event_root_path,
+                font_metrics=font_metrics,
+                max_storage_bytes=max_storage_bytes,
+                observations=preloaded_obs,
+            )
+            if admit_cache_key is not None:
+                cached_report = _load_admit_english_cache(
+                    admit_cache_dir,
+                    admit_cache_key,
+                    font_metrics=font_metrics,
+                )
+                if cached_report is not None:
+                    return cached_report
+
     target_count = len(load_fe8u_target_ids(target_header_path))
     english_entries = load_native_english_source_entries(
         english_texts_path,
@@ -2571,6 +2852,7 @@ def admit_english_catalog(
                 valid_portrait_ids=valid_portrait_ids,
                 observations_dir=observations_dir,
                 return_renderer_observations=True,
+                preloaded_observations=preloaded_obs,
             )
         )
 
@@ -2983,6 +3265,8 @@ def admit_english_catalog(
     }
     if reference_validation is not None:
         report["reference_admission"] = reference_validation
+    if admit_cache_dir is not None and admit_cache_key is not None:
+        _store_admit_english_cache(admit_cache_dir, admit_cache_key, report)
     return report
 
 

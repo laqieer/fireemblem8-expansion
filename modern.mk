@@ -1033,9 +1033,16 @@ _expansion-modern-text-object-plan: $$(filter-out expansion-modern-text-inputs $
 	@: fe8-selected-text-assembly $(foreach object,$(sort $(MODERN_ALL_ASM_OBJECTS) $(MODERN_ELF_EXTRA_ASM_OBJECTS) $(MODERN_FE6SIO_OBJ)),"$(object)")
 	@: fe8-selected-text-linker-default "$(MODERN_LD)"
 
+MODERN_DEFAULT_CC_NAME := $(PREFIX)gcc$(EXE)
+MODERN_DEFAULT_CC_PATH := $(shell command -v "$(MODERN_DEFAULT_CC_NAME)" 2>/dev/null)
+ifeq ($(origin MODERN_CC_LAUNCHER),undefined)
+  MODERN_DETECTED_CCACHE := $(shell command -v ccache 2>/dev/null)
+  MODERN_CC_LAUNCHER = $(if $(and $(MODERN_DETECTED_CCACHE),$(if $(strip $(MODERN_DRY_RUN)),,1),$(filter $(MODERN_DEFAULT_CC_NAME),$(MODERN_CC)),$(if $(strip $(MODERN_BINUTILS_DIR)),,1),$(filter /usr/bin/$(MODERN_DEFAULT_CC_NAME) /bin/$(MODERN_DEFAULT_CC_NAME),$(MODERN_DEFAULT_CC_PATH))),$(MODERN_DETECTED_CCACHE),)
+endif
+
 define modern_compile_c
 @set -e
-"$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
+$(if $(and $(strip $(MODERN_CC_LAUNCHER)),$(if $(strip $(MODERN_DRY_RUN)),,1)),CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1 "$(MODERN_CC_LAUNCHER)",) "$(MODERN_CC)" $(MODERN_CFLAGS) -MMD -MP -MF "$(@:.o=.d).tmp" -MQ "$@" -c "$<" -o "$@"
 @mv -f "$(@:.o=.d).tmp" "$(@:.o=.d)"
 endef
 
@@ -5139,8 +5146,11 @@ expansion-modern-review-arm-check: expansion-modern-toolchain-check
 ifeq ($(MODERN_CONFIG),debug)
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY := \
 		expansion-modern-autoplay-accelerated-fidelity-check
+MODERN_LINKER_CHECK_PHASE_CONTROL_ROM := \
+		expansion-modern-debugtools-phase-control-profile-rom
 else
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY :=
+MODERN_LINKER_CHECK_PHASE_CONTROL_ROM :=
 endif
 
 expansion-modern-linker-check: expansion-modern-review-arm-check \
@@ -5162,7 +5172,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-debugtools-tools-check \
 		expansion-modern-debug-save-fixture-check \
 		expansion-modern-debugtools-phase-control-check \
-		expansion-modern-debugtools-phase-control-profile-rom \
+		$(MODERN_LINKER_CHECK_PHASE_CONTROL_ROM) \
 		expansion-modern-debugtools-diagnostics-check \
 		expansion-modern-debugtools-prep-check \
 		expansion-modern-debugtools-ch4prep-check \

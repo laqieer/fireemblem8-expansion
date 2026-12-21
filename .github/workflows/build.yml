@@ -1501,7 +1501,7 @@ jobs:
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
       run: |
         sudo apt-get update
-        sudo apt-get install -y build-essential binutils-arm-none-eabi libpng-dev pkg-config gcc-arm-none-eabi libnewlib-arm-none-eabi libmgba-dev gdb-multiarch mgba-sdl
+        sudo apt-get install -y build-essential binutils-arm-none-eabi ccache libpng-dev pkg-config gcc-arm-none-eabi libnewlib-arm-none-eabi libmgba-dev gdb-multiarch mgba-sdl
         python3 -m pip install --require-hashes --only-binary=:all: --no-deps -r .github/requirements/build.txt
 
     - name: Build tools
@@ -1602,7 +1602,7 @@ jobs:
 
     - name: Build and verify all-locales/all-features map menu (issues #49/#168)
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
-      run: make expansion-modern-map-menu-presentation-check -j1
+      run: make expansion-modern-map-menu-presentation-check -j4
 
     - name: Create and verify patch artifact
       if: ${{ success() && github.event_name == 'push' && github.repository == 'laqieer/fireemblem8-expansion' && github.ref == 'refs/heads/master' && needs.event-identity.result == 'success' && needs.event-identity.outputs.fallback_kind == 'push' && needs.event-identity.outputs.fallback_sha == github.event.after && needs.event-identity.outputs.fallback_sha == github.sha }}
@@ -1647,7 +1647,7 @@ jobs:
         test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"
 
     - name: Install extended host dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev pkg-config python3-venv
+      run: sudo apt-get update && sudo apt-get install -y build-essential binutils-arm-none-eabi ccache gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev pkg-config python3-venv
 
     - name: Run CJK font gates
       run: make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test

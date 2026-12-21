@@ -16,6 +16,7 @@ import json
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
+from functools import lru_cache
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 LEAF_MASK = 0xFFFF0000
@@ -382,37 +383,106 @@ def build_huffman_model(symbols: Iterable[int]) -> HuffmanModel:
     return HuffmanModel(frequencies, nodes, root_index, codes)
 
 
+def _pack_code_entry(bits: Sequence[int]) -> Tuple[int, int]:
+    if not bits:
+        raise ValueError("empty Huffman code is not encodable")
+    packed_val = 0
+    for index, bit in enumerate(bits):
+        if bit not in (0, 1):
+            raise ValueError("Huffman code bits must be zero or one")
+        if bit:
+            packed_val |= 1 << index
+    return packed_val, len(bits)
+
+
+def _compress_symbols_packed(
+    symbols: Iterable[int],
+    packed_table: Mapping[int, Tuple[int, int]],
+    code_table: Optional[Mapping[int, Sequence[int]]] = None,
+) -> Tuple[bytes, int]:
+    output = bytearray()
+    acc = 0
+    used_bits = 0
+    total_bits = 0
+
+    for symbol in symbols:
+        entry = packed_table.get(symbol)
+        if entry is None:
+            if code_table is None or symbol not in code_table:
+                raise ValueError(
+                    "symbol 0x{:04X} is absent from the code table".format(symbol)
+                )
+            entry = _pack_code_entry(code_table[symbol])
+            if isinstance(packed_table, dict):
+                packed_table[symbol] = entry
+        packed_val, bit_len = entry
+        acc |= packed_val << used_bits
+        used_bits += bit_len
+        total_bits += bit_len
+        while used_bits >= 64:
+            output.extend((acc & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little"))
+            acc >>= 64
+            used_bits -= 64
+
+    while used_bits >= 8:
+        output.append(acc & 0xFF)
+        acc >>= 8
+        used_bits -= 8
+    if used_bits:
+        output.append(acc)
+    return bytes(output), total_bits
+
+
 def compress_symbols(
     symbols: Iterable[int],
     code_table: Mapping[int, Sequence[int]],
 ) -> Tuple[bytes, int]:
     """Compress one message, restarting at bit zero for byte alignment."""
 
-    output = bytearray()
-    current_byte = 0
-    used_bits = 0
-    total_bits = 0
+    return _compress_symbols_packed(symbols, {}, code_table)
 
-    for symbol in symbols:
-        if symbol not in code_table:
-            raise ValueError("symbol 0x{:04X} is absent from the code table".format(symbol))
-        bits = code_table[symbol]
-        if not bits:
-            raise ValueError("empty Huffman code is not encodable")
-        for bit in bits:
-            if bit not in (0, 1):
-                raise ValueError("Huffman code bits must be zero or one")
-            current_byte |= bit << used_bits
-            used_bits += 1
-            total_bits += 1
-            if used_bits == 8:
-                output.append(current_byte)
-                current_byte = 0
-                used_bits = 0
 
-    if used_bits:
-        output.append(current_byte)
-    return bytes(output), total_bits
+@lru_cache(maxsize=8)
+def _build_fast_root_table(
+    nodes: Tuple[int, ...],
+    node_count: int,
+    root_index: int,
+) -> Tuple[Optional[Tuple[int, int, int]], ...]:
+    """Precompute 8-bit root decode steps: (low, high, bits) or (next_node, -1, 8)."""
+
+    table: List[Optional[Tuple[int, int, int]]] = [None] * 256
+    for byte_val in range(256):
+        cur = root_index
+        valid = True
+        leaf_entry: Optional[Tuple[int, int, int]] = None
+        for bit_pos in range(8):
+            word = nodes[cur]
+            if word & LEAF_MASK == LEAF_MASK:
+                valid = False
+                break
+            bit = (byte_val >> bit_pos) & 1
+            child = (word >> 16) & 0xFFFF if bit else word & 0xFFFF
+            if child >= node_count:
+                valid = False
+                break
+            cur = child
+            cword = nodes[cur]
+            if cword & LEAF_MASK == LEAF_MASK:
+                sym = cword & 0xFFFF
+                low = sym & 0xFF
+                high = (sym >> 8) & 0xFF
+                if high and low == 0:
+                    valid = False
+                else:
+                    leaf_entry = (low, high, bit_pos + 1)
+                break
+        if not valid:
+            table[byte_val] = None
+        elif leaf_entry is not None:
+            table[byte_val] = leaf_entry
+        else:
+            table[byte_val] = (cur, -1, 8)
+    return tuple(table)
 
 
 def _decode_result(
@@ -460,9 +530,52 @@ def decompress_bounded(
     if nodes[root_index] & LEAF_MASK == LEAF_MASK:
         return _decode_result(DecodeStatus.INVALID_ROOT, output, byte_index, bit_index)
 
+    fast_table = (
+        _build_fast_root_table(nodes, node_count, root_index)
+        if isinstance(nodes, tuple)
+        else None
+    )
     current_index = root_index
     while True:
-        if byte_index * 8 + bit_index >= input_bit_length:
+        consumed_bits = byte_index * 8 + bit_index
+        if (
+            fast_table is not None
+            and current_index == root_index
+            and input_bit_length - consumed_bits >= 8
+            and output_capacity - len(output) >= 2
+        ):
+            if bit_index == 0:
+                next8 = compressed[byte_index]
+            else:
+                next8 = (
+                    (compressed[byte_index] >> bit_index)
+                    | (compressed[byte_index + 1] << (8 - bit_index))
+                ) & 0xFF
+            step = fast_table[next8]
+            if step is not None:
+                a, b, nbits = step
+                if b == -1:
+                    byte_index += 1
+                    current_index = a
+                    continue
+                bit_index += nbits
+                if bit_index >= 8:
+                    bit_index -= 8
+                    byte_index += 1
+                output.append(a)
+                if b:
+                    output.append(b)
+                elif a == 0 and not bit_framed:
+                    status = (
+                        DecodeStatus.OK
+                        if byte_index * 8 + bit_index == input_bit_length
+                        else DecodeStatus.TRAILING_DATA
+                    )
+                    return _decode_result(status, output, byte_index, bit_index)
+                current_index = root_index
+                continue
+
+        if consumed_bits >= input_bit_length:
             if current_index != root_index:
                 status = DecodeStatus.TRUNCATED_INPUT
             elif bit_framed and output and output[-1] == 0:
@@ -604,7 +717,10 @@ def build_catalog(
         )
 
     model = build_huffman_model(all_symbols)
-    code_map = model.code_map()
+    packed_code_map = {
+        code.symbol: (code.packed_lsb_value, code.bit_length)
+        for code in model.codes
+    }
     compressed_messages: List[Optional[bytes]] = []
     bit_lengths: List[int] = []
 
@@ -613,7 +729,7 @@ def build_catalog(
             compressed_messages.append(None)
             bit_lengths.append(0)
         else:
-            compressed, bit_length = compress_symbols(symbols, code_map)
+            compressed, bit_length = _compress_symbols_packed(symbols, packed_code_map)
             compressed_messages.append(compressed)
             bit_lengths.append(bit_length)
 

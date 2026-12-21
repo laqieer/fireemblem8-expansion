@@ -1595,6 +1595,14 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v",
                         },
                     },
+                    "TC-WORKFLOW-BUILD-CI-PERF-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_perf -v",
+                            "python3 -m unittest tests.workflows.test_build_ci_topology tests.workflows.test_patch_release_workflow tests.upstream_port.test_verify -v",
+                            "python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v",
+                        },
+                    },
                 },
             },
         }

@@ -8043,3 +8043,105 @@ semantics against real local Git checkouts and parsed workflow contracts, not
 live GitHub Actions runner availability or target-ROM behavior. No subjective
 manual criterion applies.
 
+## TC-WORKFLOW-BUILD-CI-PERF-001: Accelerate modern Build CI without coverage loss or stale cache hits
+
+- **Feature / originating issue:** `workflow-governance` /
+  [issue #577](https://github.com/laqieer/fireemblem8-expansion/issues/577).
+- **Supported configuration or artifact:** full candidate and master `Build CI`
+  runs on `ubuntu-24.04`, plus clean local checkouts with Python 3 and GNU
+  Make (no ROM, emulator, or GitHub credentials required for the host checks).
+- **Prerequisites and clean starting state:** start at the repository root on
+  the candidate revision with Python 3 and GNU Make installed.
+
+### Actions
+
+1. Run the behavioral cache, codec-equivalence, and Make-wiring suite:
+   `python3 -m unittest tests.workflows.test_build_ci_perf -v`.
+2. Run the workflow topology, patch-packaging, upstream gate-mirror, and
+   multilang codec suites:
+   `python3 -m unittest tests.workflows.test_build_ci_topology tests.workflows.test_patch_release_workflow tests.upstream_port.test_verify -v`
+   and `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`.
+3. Inspect the exact candidate PR and post-merge `master` `Build CI` runs to
+   verify that `build` completes well below the 90-minute ceiling (`<= 45m`
+   target) while all eleven jobs (`event-identity`, `event-router`,
+   `event-classifier`, `host-tests`, `workflow-pilot-tests`, `build`,
+   `extended-host-tests`, `ownership-probe-tests`, `game-localization-tests`,
+   `legacy`, and `summary`) remain intact and green.
+
+### Expected result
+
+- `scripts/arm_compressing_linker.py` reuses verified packed `.o` and `.sym.o`
+  outputs across identical inputs and `base_addr` without re-spawning per-item
+  link/compression commands, advancing timestamps on in-place hits and
+  publishing atomically to new output directories.
+- `scripts/localization/game_catalog/compiled_inputs.py` normalizes build-local
+  `# <line> "build/<root>/..."` linemarkers after stripping `INCBIN` stubs so
+  unchanged units hit `step2_cache` across isolated `MODERN_BUILD_ROOT`
+  directories, while `admit_english_catalog` reuses verified reports and
+  rebinds current `font_metrics["inputs"]`.
+- `scripts/localization/game_catalog/build.py`,
+  `scripts/localization/game_locales/width_contract.py`, and
+  `scripts/texttools/multilang_codec/codec.py` produce bit-for-bit identical
+  catalogs and decode results as the reference decoder across both shallow and
+  deep (`> 8`-bit) Huffman trees.
+- `modern.mk` enables `CCACHE_NOHASHDIR=1 CCACHE_NOCPP2=1` only for real
+  default-driver compilations (suppressing `MODERN_CC_LAUNCHER` under
+  `MODERN_DRY_RUN=1` and custom `MODERN_CC` wrappers), schedules
+  `expansion-modern-debugtools-phase-control-profile-rom` only for
+  `MODERN_CONFIG=debug`, and `.github/workflows/build.yml` runs
+  `make expansion-modern-map-menu-presentation-check -j4` in lockstep with
+  `scripts/upstream_port/verify.py`.
+
+### Negative control
+
+- Any 1-byte input mutation, `base_addr` change, section/compression change,
+  symlinked input, or corrupted cached `.o`/`.sym.o` payload in
+  `arm_compressing_linker.py` misses/rejects fail-closed without publishing
+  corrupted bytes.
+- Any C token edit, header line-number shift, or string-literal path inside C
+  code changes `_normalize_preprocessed_for_step2_cache`; tampering with a
+  cached `admit_english_catalog` JSON report fails `report_sha256` verification;
+  editing a `src/*.c` consumer invalidates `width_contract`'s content-keyed
+  source cache.
+- Truncated bitstreams, `TRAILING_DATA`, `OUTPUT_OVERFLOW` (including `< 2`
+  remaining output bytes), `INVALID_NODE`, and `INVALID_SYMBOL` return the
+  exact same `DecodeResult` on the fast root-table path and slow bit-by-bit
+  path.
+- Drift between `.github/workflows/build.yml` and `scripts/upstream_port/verify.py`
+  fails `test_verify.py` and `test_build_ci_topology.py`.
+
+### Interactions and save compatibility
+
+Preserves the 11-job `Build CI` graph, required branch-protection contexts,
+classifier/metadata/review-first continuity, and master-only patch packaging.
+Dependencies and conflicts: shares workflow gate-mirror files
+(`.github/workflows/build.yml`, `scripts/upstream_port/verify.py`,
+`tests/workflows/test_build_ci_topology.py`,
+`tests/workflows/test_patch_release_workflow.py`,
+`tests/upstream_port/test_verify.py`) and `docs/test-cases/registry.json`; no
+feature-flag dependencies or conflicts exist. Zero ROM, EWRAM, IWRAM,
+generated-data, localization-payload, or save-format/migration changes.
+
+### Automation
+
+- `python3 -m unittest tests.workflows.test_build_ci_perf -v`
+  -- `tests/workflows/test_build_ci_perf.py`: exercises positive cache reuse
+  and fail-closed invalidation across `arm_compressing_linker.py`,
+  `compiled_inputs.py`, `admit_english_catalog`, `width_contract.py`,
+  `multilang_codec/codec.py`, and `modern.mk`.
+- `python3 -m unittest tests.workflows.test_build_ci_topology tests.workflows.test_patch_release_workflow tests.upstream_port.test_verify -v`
+  -- verifies the `-j4` presentation gate mirror, `ccache` setup step, and
+  unchanged 11-job workflow contract.
+- `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`
+  -- verifies host and C89 native Huffman round-trip and error parity.
+
+### Cleanup and limitations
+
+All unit tests run inside temporary directories cleaned up automatically on
+exit; private `arm_compressing_linker.py` cache entries under the system temp
+directory are bounded to 16 entries. Shared GitHub-hosted runner CPU contention
+can vary wall-clock minutes slightly across runs, so verify comfortable margin
+below the 90-minute timeout rather than asserting a fixed second count. No
+manual judgment is required.
+
+
