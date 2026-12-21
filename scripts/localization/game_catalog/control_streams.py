@@ -316,7 +316,7 @@ class _RawTokenizeError(Exception):
     """Internal source-name-agnostic tokenization error for caching."""
 
 
-@lru_cache(maxsize=16384)
+@lru_cache(maxsize=65536)
 def _tokenize_payload_cached(
     payload: bytes,
     native_english: bool,

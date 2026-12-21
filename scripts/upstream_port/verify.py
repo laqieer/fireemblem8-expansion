@@ -2748,7 +2748,11 @@ def gates(jobs: int = 4) -> List[Gate]:
         ),
         Gate(
             name="modern-all-locales-all-features-profile",
-            command=["make", "expansion-modern-map-menu-presentation-check", "-j1"],
+            command=[
+                "make",
+                "expansion-modern-map-menu-presentation-check",
+                f"-j{jobs}",
+            ],
             applicable_note=(
                 "issue #49 trusted-patch preflight: builds and validates the "
                 "isolated release/AAPCS 32 MiB all-production-locales and "

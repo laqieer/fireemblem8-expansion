@@ -4,11 +4,23 @@
 #include "ending_credits.h"
 #include "ending_details.h"
 
-/* Function-like macro leaves PROC_CALL(CallGameEndingEvent) in gProcScr_GameControl
- * pointing to our project override below while renaming the stock definition. */
+/* Function-like macros leave PROC_CALL(...) entries in gProcScr_GameControl
+ * pointing to our project overrides below while renaming the stock definitions. */
 #define CallGameEndingEvent(proc) GradoNative_CallGameEndingEvent(proc)
+#define GameCtrlStartIntroMonologue(proc) GradoNative_GameCtrlStartIntroMonologue(proc)
 #include "../../../src/gamecontrol.c"
+#undef GameCtrlStartIntroMonologue
 #undef CallGameEndingEvent
+
+/* Restoration of Grado continues as a post-war sequel after vanilla FE8's
+ * Sacred Stones legend. Bypass stock StartIntroMonologue (gProcScr_OpSubtitle)
+ * so New Game flows directly into EventScrWM_Prologue_Beginning -> CH-00.
+ * SaveMenu already fades out via NewFadeOut(4) and WorldMap_Init resets all
+ * BG/palette/display state and fades menu BGM. */
+void GameCtrlStartIntroMonologue(struct GameCtrlProc * proc)
+{
+    (void)proc;
+}
 
 static CONST_DATA EventScr EventScr_Grado_GameEnd[] = {
     EVBIT_F(2)

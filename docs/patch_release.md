@@ -73,7 +73,7 @@ part of this contract. The retired isolation proposals are superseded, not
 claimed to have passed their tests.
 
 The sole canonical invocation is
-`make expansion-modern-map-menu-presentation-check -j1` in the normal `build`
+`make expansion-modern-map-menu-presentation-check -j4` in the normal `build`
 job. Packaging consumes these existing outputs:
 
 ```text
