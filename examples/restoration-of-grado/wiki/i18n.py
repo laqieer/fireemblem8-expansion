@@ -629,9 +629,9 @@ CHOICES_MATRIX: list[dict[str, Any]] = [
                 "ja": "即時 **+2,000G** 獲得、さらに第11章で **+1,000G** 補助支給。国家EDの外交節に反映。",
             }),
             ("CHOICE-CH06-RENAIS-LIMITED-LABEL", {
-                "zh-Hans": "立即获得 **+1,000G** 援助金，第11章同样获得补贴，保留对等主权立场。",
-                "en": "Immediate **+1,000G** grant plus Ch.11 subsidy while preserving equal-sovereignty terms.",
-                "ja": "即時 **+1,000G** 獲得＋第11章補助。対等な主権立場を維持。",
+                "zh-Hans": "立即获得 **+1,000G** 援助金（无第11章追加补贴），保留对等主权立场。",
+                "en": "Immediate **+1,000G** grant (no Ch.11 subsidy) while preserving equal-sovereignty terms.",
+                "ja": "即時 **+1,000G** 獲得（第11章補助なし）。対等な主権立場を維持。",
             }),
             ("CHOICE-CH06-RENAIS-DECLINE-LABEL", {
                 "zh-Hans": "不领取鲁内斯资金（0G），体现独立重建路线（第6章加入的4名使节仍留队参战）。",
@@ -847,7 +847,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 | 职业 | 特技 / 机制 | 触发条件与效果 |
 | --- | --- | --- |
 | **剑圣 / 狂战士** | 必杀强化 | 常驻必杀率 **+15%** |
-| **狙击手** | 必中（Sure Shot） | 以 `等级%` 概率发动，攻击必定命中且伤害 **×1.5** |
+| **狙击手** | 必中（Sure Shot） | 以 `等级%` 概率发动，跳过命中判定必定命中（普通伤害，弩车不触发） |
 | **龙骑统帅（Wyvern Knight）** | 贯通（Pierce） | 以 `等级%` 概率发动，无视敌方防御（仅限近战或投枪，弓/魔法除外） |
 | **将军（General）** | 大盾（Great Shield） | 以 `敌方等级%` 概率发动，将本次受到的伤害完全无效化（0 伤害） |
 | **暗杀者（Assassin）** | 瞬杀（Silencer） | 发动必杀时以 **50%** 概率直接秒杀非 Boss 敌人（对最终 Boss 无效） |
@@ -896,7 +896,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 | Class | Skill / Action | Trigger & Effect |
 | --- | --- | --- |
 | **Swordmaster / Berserker** | Crit Boost | Passive **+15% Critical** rate |
-| **Sniper** | Sure Shot | `Level%` activation: guaranteed hit and **×1.5** damage |
+| **Sniper** | Sure Shot | `Level%` activation: bypasses the hit roll for a guaranteed hit (normal damage; excluded on ballistae) |
 | **Wyvern Knight** | Pierce | `Level%` activation: ignores enemy Defense completely |
 | **General** | Great Shield | `Enemy Level%` activation: negates all incoming damage (0 dmg) |
 | **Assassin** | Silencer | **50%** chance on a critical hit to instantly KO non-boss foes |
@@ -945,7 +945,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 | クラス | スキル・特性 | 発動条件と効果 |
 | --- | --- | --- |
 | **ソードマスター / バーサーカー** | 必殺補正 | 常時 必殺 **+15%** |
-| **スナイパー** | 必的（Sure Shot） | `レベル%` で発動、攻撃が必ず命中しダメージ **×1.5** |
+| **スナイパー** | 必的（Sure Shot） | `レベル%` で発動、命中判定をスキップして必ず命中（通常ダメージ・シューター対象外） |
 | **ワイバーンナイト** | 貫通（Pierce） | `レベル%` で発動、相手の守備を無視してダメージ |
 | **ジェネラル** | 大盾（Great Shield） | `敵レベル%` で発動、受けるダメージを完全に 0 に無効化 |
 | **アサシン** | 瞬殺（Silencer） | 必殺発動時に **50%** でボス以外の敵を即死させる |

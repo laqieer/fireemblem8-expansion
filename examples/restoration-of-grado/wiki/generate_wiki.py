@@ -975,9 +975,20 @@ def render_items(g: data_loader.GradoGameData, locale: str) -> str:
                 rank_l = "★"
             rng_d = it.get("range", {})
             rmin, rmax = int(rng_d.get("min", 0)), int(rng_d.get("max", 0))
-            rng_s = f"{rmin}" if rmin == rmax else f"{rmin}–{rmax}"
-            if rmin == 0 and rmax == 0:
+            if rmin == 15 and rmax == 15:
+                rng_s = {"zh-Hans": "全图", "en": "All", "ja": "全体"}[locale]
+            elif rmin > 0 and rmax == 0:
+                rng_s = {
+                    "zh-Hans": f"{rmin}–max(5, 魔÷2)",
+                    "en": f"{rmin}–max(5, Mag/2)",
+                    "ja": f"{rmin}–max(5, 魔力÷2)",
+                }[locale]
+            elif rmin == 0 and rmax == 0:
                 rng_s = "—"
+            elif rmin == rmax:
+                rng_s = f"{rmin}"
+            else:
+                rng_s = f"{rmin}–{rmax}"
             wt = int(it.get("weight", 0))
             mt = int(it.get("might", 0))
             hit = int(it.get("hit", 0))
@@ -1395,40 +1406,55 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
                 if f"]({other_slug})" not in content:
                     errors.append(f"{fn}: missing language switcher link to {other_slug}")
 
-    # 4. Data parity checks across all 3 locales
+    # 4. Data parity checks across all 3 locales (guard lookups so missing pages report diagnostics, never KeyError)
     for loc in LOCALES:
         # All 26 playable characters present on Recruitment, Stats, Growths, Supports
         for suf in ("Characters-Recruitment", "Characters-Stats", "Characters-Growths", "Supports"):
-            body = pages[f"{page_name(loc, suf)}.md"]
+            fn = f"{page_name(loc, suf)}.md"
+            body = pages.get(fn)
+            if body is None:
+                continue
             for pc in g.playable:
                 if pc.names[loc] not in body:
-                    errors.append(f"{page_name(loc, suf)}.md: missing character {pc.slug} ({pc.names[loc]})")
+                    errors.append(f"{fn}: missing character {pc.slug} ({pc.names[loc]})")
         # All 44 support IDs present
-        sup_body = pages[f"{page_name(loc, 'Supports')}.md"]
-        for pair in g.support_policy["pairs"]:
-            if pair["support_id"] not in sup_body:
-                errors.append(f"{page_name(loc, 'Supports')}.md: missing support {pair['support_id']}")
+        sup_fn = f"{page_name(loc, 'Supports')}.md"
+        sup_body = pages.get(sup_fn)
+        if sup_body is not None:
+            for pair in g.support_policy["pairs"]:
+                if pair["support_id"] not in sup_body:
+                    errors.append(f"{sup_fn}: missing support {pair['support_id']}")
         # All 22 chapter titles linked from portal
-        portal_body = pages[f"{page_name(loc)}.md"]
-        for ch in g.chapters:
-            if f"]({page_name(locale=loc, suffix=ch.slug)})" not in portal_body:
-                errors.append(f"{page_name(loc)}.md: missing portal link to {ch.slug}")
+        portal_fn = f"{page_name(loc)}.md"
+        portal_body = pages.get(portal_fn)
+        if portal_body is not None:
+            for ch in g.chapters:
+                if f"]({page_name(locale=loc, suffix=ch.slug)})" not in portal_body:
+                    errors.append(f"{portal_fn}: missing portal link to {ch.slug}")
         # Verify all 7 shops listed on Shops-Chests
-        shops_body = pages[f"{page_name(loc, 'Shops-Chests')}.md"]
-        for ch in g.chapters:
-            for sh in ch.shops:
-                if f"({sh.x}, {sh.y})" not in shops_body:
-                    errors.append(f"{page_name(loc, 'Shops-Chests')}.md: missing shop {ch.key} ({sh.x}, {sh.y})")
+        shops_fn = f"{page_name(loc, 'Shops-Chests')}.md"
+        shops_body = pages.get(shops_fn)
+        if shops_body is not None:
+            for ch in g.chapters:
+                for sh in ch.shops:
+                    if f"({sh.x}, {sh.y})" not in shops_body:
+                        errors.append(f"{shops_fn}: missing shop {ch.key} ({sh.x}, {sh.y})")
 
-    # 5. Cross-locale leakage guard: English pages must not leak CJK outside the language switcher / Play-Guide language names;
-    #    Japanese pages must not leak Simplified-Chinese-only coord labels.
+    # 5. Cross-locale leakage guard: English pages must not leak CJK outside the language switcher
+    #    (and the two literal language-option names on EN Play-Guide); Japanese pages must not leak
+    #    Simplified-Chinese-only coord labels.
     cjk_pat = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+    play_guide_en_allowed = ("日本語 (Japanese)", "简体中文 (Simplified Chinese)")
     for fn, content in sorted(pages.items()):
-        if fn.startswith("Restoration-of-Grado-EN") and fn != "Restoration-of-Grado-EN-Play-Guide.md":
+        if fn.startswith("Restoration-of-Grado-EN"):
             for ln_no, ln in enumerate(content.splitlines(), 1):
                 if ln.startswith("🌐 "):
                     continue
-                if cjk_pat.search(ln):
+                scan_ln = ln
+                if fn == "Restoration-of-Grado-EN-Play-Guide.md":
+                    for allowed in play_guide_en_allowed:
+                        scan_ln = scan_ln.replace(allowed, "")
+                if cjk_pat.search(scan_ln):
                     errors.append(f"{fn}:{ln_no}: unexpected CJK text on English page: {ln[:80]}")
         if fn.startswith("Restoration-of-Grado-JA"):
             for bad_zh in ("`开场`", "`过关`", "`对话罗德里希`", "`终局`", "`5处记忆点`"):

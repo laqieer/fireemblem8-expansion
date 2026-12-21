@@ -92,6 +92,35 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn(border, md)
             self.assertIn(f"`{ch.width} × {ch.height}`", md)
 
+    def test_dynamic_staff_ranges_and_mechanics_accuracy(self) -> None:
+        # Physic/status staves must show dynamic Mag/2 range, never "1–0"; Latona shows full-map range.
+        for slug, dyn_lbl, all_lbl in (
+            ("ZH", "1–max(5, 魔÷2)", "全图"),
+            ("EN", "1–max(5, Mag/2)", "All"),
+            ("JA", "1–max(5, 魔力÷2)", "全体"),
+        ):
+            items_md = self.pages[f"Restoration-of-Grado-{slug}-Items.md"]
+            self.assertNotIn("| 1–0 |", items_md)
+            self.assertIn(f"| {dyn_lbl} |", items_md)
+            self.assertIn(f"| {all_lbl} |", items_md)
+
+            # Sure Shot must not claim a 1.5x damage multiplier
+            mech_md = self.pages[f"Restoration-of-Grado-{slug}-Mechanics.md"]
+            self.assertNotIn("×1.5", mech_md)
+
+            # Ch.17: 3,000G belongs to Master Seal chest (16, 11), not Garm chest (3, 2); Gleipnir has no monster eff
+            ch17_md = self.pages[f"Restoration-of-Grado-{slug}-Ch17.md"]
+            self.assertIn("(16, 11)", ch17_md)
+            for line in ch17_md.splitlines():
+                if "`(3, 2)`" in line:
+                    self.assertNotIn("3,000G", line)
+                if "`(16, 11)`" in line:
+                    self.assertIn("3,000G", line)
+                if "Gleipnir" in line or "格莱普尼尔" in line or "グレイプニル" in line:
+                    self.assertNotIn("Monster-effective", line)
+                    self.assertNotIn("魔物特效", line)
+                    self.assertNotIn("魔物特効", line)
+
     def test_negative_controls_fail_loudly(self) -> None:
         # 1. Broken internal wiki link
         mut_link = dict(self.pages)
@@ -99,17 +128,25 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         errs = generate_wiki.validate_pages(mut_link, self.game)
         self.assertTrue(any("broken internal link" in e for e in errs))
 
-        # 2. Missing locale counterpart page
-        mut_missing = dict(self.pages)
-        del mut_missing["Restoration-of-Grado-JA-Items.md"]
-        errs = generate_wiki.validate_pages(mut_missing, self.game)
-        self.assertTrue(any("Restoration-of-Grado-JA-Items" in e for e in errs))
+        # 2. Missing counterpart pages (including parity-checked pages!) must report errors, never raise KeyError
+        for deleted_fn in (
+            "Restoration-of-Grado-JA-Items.md",
+            "Restoration-of-Grado-EN-Characters-Stats.md",
+            "Restoration-of-Grado-EN.md",
+            "Restoration-of-Grado-ZH-Shops-Chests.md",
+            "Restoration-of-Grado-JA-Supports.md",
+        ):
+            mut_missing = dict(self.pages)
+            del mut_missing[deleted_fn]
+            errs = generate_wiki.validate_pages(mut_missing, self.game)
+            self.assertTrue(any(deleted_fn[:-3] in e for e in errs), f"Expected diagnostic for missing {deleted_fn}")
 
-        # 3. Unexpected CJK leakage on an English page
-        mut_leak = dict(self.pages)
-        mut_leak["Restoration-of-Grado-EN-Ch00.md"] += "\n| `开场` | leaked |\n"
-        errs = generate_wiki.validate_pages(mut_leak, self.game)
-        self.assertTrue(any("unexpected CJK text" in e for e in errs))
+        # 3. Unexpected CJK leakage on English pages, INCLUDING Restoration-of-Grado-EN-Play-Guide.md
+        for target_fn in ("Restoration-of-Grado-EN-Ch00.md", "Restoration-of-Grado-EN-Play-Guide.md"):
+            mut_leak = dict(self.pages)
+            mut_leak[target_fn] += "\n| `开场` | leaked |\n"
+            errs = generate_wiki.validate_pages(mut_leak, self.game)
+            self.assertTrue(any("unexpected CJK text" in e for e in errs), f"Expected leakage error on {target_fn}")
 
         # 4. Placeholder token
         mut_todo = dict(self.pages)
