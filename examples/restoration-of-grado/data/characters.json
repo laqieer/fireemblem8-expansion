@@ -590,25 +590,26 @@
       "sortOrder": 19,
       "baseLevel": 1,
       "base": {
-        "hp": 3,
-        "pow": 1,
-        "skl": 3,
-        "spd": 3,
-        "def": 2,
-        "res": 2,
-        "lck": 6
+        "hp": 7,
+        "pow": 4,
+        "skl": 7,
+        "spd": 7,
+        "def": 5,
+        "res": 3,
+        "con": 1,
+        "lck": 8
       },
       "baseRanks": {
-        "ITYPE_LANCE": "WPN_EXP_E"
+        "ITYPE_LANCE": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 60,
-        "pow": 35,
-        "skl": 40,
-        "spd": 40,
-        "def": 30,
-        "res": 15,
-        "lck": 50
+        "hp": 70,
+        "pow": 45,
+        "skl": 50,
+        "spd": 55,
+        "def": 35,
+        "res": 25,
+        "lck": 55
       },
       "attributes": [
         "CA_FEMALE",
@@ -943,12 +944,12 @@
       "sortOrder": 30,
       "baseLevel": 8,
       "base": {
-        "hp": 20,
-        "pow": 9,
+        "hp": 19,
+        "pow": 4,
         "skl": 8,
-        "spd": 6,
+        "spd": 1,
         "def": 6,
-        "res": 6,
+        "res": 7,
         "con": 2,
         "lck": 8
       },
@@ -959,12 +960,12 @@
       },
       "growth": {
         "hp": 85,
-        "pow": 55,
-        "skl": 40,
-        "spd": 30,
+        "pow": 75,
+        "skl": 45,
+        "spd": 85,
         "def": 45,
-        "res": 30,
-        "lck": 20
+        "res": 35,
+        "lck": 25
       },
       "visitGroup": 4,
       "supportData": "SupportData_Duessel"
@@ -2916,15 +2917,6 @@
       "miniPortrait": 6,
       "affinity": "UNIT_AFFIN_THUNDER",
       "baseLevel": 1,
-      "base": {
-        "hp": 2,
-        "pow": 2,
-        "skl": 2,
-        "spd": 2,
-        "def": 2,
-        "res": 2,
-        "lck": 2
-      },
       "growth": {
         "hp": 60,
         "pow": 20,

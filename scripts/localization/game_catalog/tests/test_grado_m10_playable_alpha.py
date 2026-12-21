@@ -109,8 +109,8 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pa["chapters_cleared"], 22)
         self.assertEqual(pa["optional_chapters_cleared"], ["CH-05X", "CH-18X"])
         self.assertEqual(pa["playable_roster_recruited"], 26)
-        self.assertEqual(pa["ch18_gold"], 40800)
-        self.assertEqual(pa["final_gold"], 42300)
+        self.assertEqual(pa["ch18_gold"], 42300)
+        self.assertEqual(pa["final_gold"], 43800)
         self.assertEqual(pa["shops_verified"], 7)
         self.assertEqual(pa["scripted_chests_verified"], 19)
         self.assertEqual(pa["villages_closed_via_event"], 12)
@@ -121,7 +121,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         pb = res["path_b_20_chapters_retreat_matrix"]
         self.assertEqual(pb["chapters_cleared"], 20)
         self.assertEqual(pb["optional_chapters_skipped"], ["CH-05X", "CH-18X"])
-        self.assertEqual(pb["final_gold"], 39800)
+        self.assertEqual(pb["final_gold"], 41300)
         self.assertEqual(pb["core_axes_retired"], 4)
         self.assertTrue(pb["falk_cleanly_skipped_without_cormag"])
         self.assertTrue(pb["ch15_natasha_knoll_absent_verified"])
@@ -140,6 +140,9 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["support_chains_verified"], 44)
         self.assertEqual(res["support_conversations_verified"], 132)
         self.assertEqual(res["ending_scenes_total"], 74)
+        self.assertTrue(res["armory_shop_plan_verified"])
+        self.assertEqual(res["armory_zero_owned_final_elixirs"], 2)
+        self.assertEqual(res["armory_one_owned_final_elixirs"], 2)
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)
@@ -574,7 +577,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         for loc in ("en", "ja", "zh-Hans"):
             s1 = res["stage1_ch00_new_game_trilingual"][loc]
             self.assertEqual(s1["chapter_index"], 0)
-            self.assertEqual(s1["starting_gold"], 0)
+            self.assertEqual(s1["starting_gold"], 1500)
             self.assertEqual(s1["active_blue_squad_loaded"], 3)
 
         # Stage 2: Carried-forward SRAM CH-05 -> CH-05X -> CH-06, shop, chest MapChange, CH-16 title fix

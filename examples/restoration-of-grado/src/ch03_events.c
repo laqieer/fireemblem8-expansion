@@ -92,7 +92,7 @@ static const struct UnitDefinition sGradoCh03PlayerDeploySlots[] = {
         .level = 1,
         .xPosition = 7,
         .yPosition = 10,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_DUESSEL,
@@ -101,7 +101,7 @@ static const struct UnitDefinition sGradoCh03PlayerDeploySlots[] = {
         .level = 8,
         .xPosition = 8,
         .yPosition = 10,
-        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_NATASHA,
@@ -163,7 +163,7 @@ static const struct UnitDefinition sGradoCh03FallbackParty[] = {
         .level = 1,
         .xPosition = 7,
         .yPosition = 10,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_DUESSEL,
@@ -172,7 +172,7 @@ static const struct UnitDefinition sGradoCh03FallbackParty[] = {
         .level = 8,
         .xPosition = 8,
         .yPosition = 10,
-        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_NATASHA,
@@ -762,6 +762,28 @@ LABEL(0x1)
     ENDA
 };
 
+static CONST_DATA EventScr EventScr_GradoCh03_TalkKahnByAmelia[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA)
+    TEXTEND
+    REMA
+    ASMC(GradoCh03_ApplyFactionSwitch)
+    BEQ(0x1, EVT_SLOT_7, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
+    TEXTEND
+    REMA
+    BEQ(0x1, EVT_SLOT_8, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
+    TEXTEND
+    REMA
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
 static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
     ASMC(GradoCh03_CanActiveBlueCaptureBanner)
     BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
@@ -863,7 +885,9 @@ static CONST_DATA EventListScr sGradoCh03TurnEvents[] = {
 };
 
 static CONST_DATA EventListScr sGradoCh03CharacterEvents[] = {
+    /* Both Cormag and Amelia can speak with Kahn using recruiter-specific dialogue. */
     CHAR(EVFLAG_TMP(20), EventScr_GradoCh03_TalkKahn, GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH03_KAHN)
+    CHAR(EVFLAG_TMP(20), EventScr_GradoCh03_TalkKahnByAmelia, GRADO_CHAR_AMELIA, GRADO_CHAR_NPC_CH03_KAHN)
     END_MAIN
 };
 

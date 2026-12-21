@@ -37,6 +37,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "m10_armory_shop_plan.h"
+
 #if BYTES_PER_PIXEL != 4
 #error "m10_live_campaign_driver requires libmGBA 32-bit color_t build"
 #endif
@@ -103,6 +105,7 @@
 #define IA_NEGATE_DEFENSE        (1u << 17)
 
 #define ITEM_SWORD_IRON          0x01u
+#define ITEM_SWORD_STEEL         0x03u
 #define ITEM_SWORD_SILVER        0x04u
 #define ITEM_LANCE_IRON          0x14u
 #define ITEM_LANCE_SILVER        0x17u
@@ -2496,56 +2499,20 @@ static bool legal_select_target_uid(struct mCore * core, uint8_t target_uid)
 static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch_idx,
                                       uint8_t out_items[4])
 {
-    int n = 0;
+    uint8_t inv[5];
+    int s;
     uint8_t pid = rd8(core, rd32(core, unit) + 4u);
     uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
     uint8_t lance_rank = rd8(core, unit + 0x28u + 1u);
     uint8_t axe_rank = rd8(core, unit + 0x28u + 2u);
+    int is_promoted = unit_is_promoted(core, unit) ? 1 : 0;
+    int level = (int)rd8(core, unit + 0x08u);
 
-    if (ch_idx == 15) { /* CH-14 Armory (5, 10) */
-        if (pid == PID_CORMAG) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_KILLER) && lance_rank >= 71u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_KILLER;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 2400u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-        } else if (pid == PID_DUESSEL) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 2200u)
-                out_items[n++] = ITEM_AXE_SILVER;
-        } else if (pid == PID_TANA) {
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-        }
-    } else if (ch_idx == 17) { /* CH-16 Secret Armory (16, 3) */
-        if (pid == PID_CORMAG) {
-            if (!unit_is_promoted(core, unit) && !unit_has_item_id(core, unit, ITEM_MASTERSEAL)
-                && (int)rd8(core, unit + 0x08u) >= 10 && gold >= 20000u)
-                out_items[n++] = ITEM_MASTERSEAL;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && gold >= 1200u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4200u)
-                out_items[n++] = ITEM_ELIXIR;
-        } else if (pid == PID_DUESSEL) {
-            if (!unit_has_item_id(core, unit, ITEM_CHESTKEY) && !unit_has_item_id(core, unit, ITEM_AXE_GARM) && gold >= 300u)
-                out_items[n++] = ITEM_CHESTKEY;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3300u)
-                out_items[n++] = ITEM_ELIXIR;
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 4300u)
-                out_items[n++] = ITEM_AXE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_LANCE_SILVER) && lance_rank >= 181u && gold >= 5500u)
-                out_items[n++] = ITEM_LANCE_SILVER;
-        } else if (pid == PID_DOZLA) {
-            if (!unit_has_item_id(core, unit, ITEM_AXE_SILVER) && axe_rank >= 181u && gold >= 1000u)
-                out_items[n++] = ITEM_AXE_SILVER;
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 4000u)
-                out_items[n++] = ITEM_ELIXIR;
-        } else if (pid == PID_SALEH) {
-            if (!unit_has_item_id(core, unit, ITEM_ELIXIR) && gold >= 3000u)
-                out_items[n++] = ITEM_ELIXIR;
-        }
-    }
-    return n;
+    for (s = 0; s < 5; ++s)
+        inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+
+    return m10_build_armory_shopping_list(
+        pid, ch_idx, gold, lance_rank, axe_rank, is_promoted, level, inv, out_items);
 }
 
 static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
@@ -2587,8 +2554,15 @@ static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
 
 static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
 {
+    uint8_t start_inv[5];
     uint8_t want[4];
-    int n_want = build_armory_shopping_list(core, unit, ch_idx, want);
+    int s;
+    int n_want;
+
+    for (s = 0; s < 5; ++s)
+        start_inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+
+    n_want = build_armory_shopping_list(core, unit, ch_idx, want);
     if (n_want <= 0)
         return false;
 
@@ -2611,34 +2585,30 @@ static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
         if (!shop)
             return true;
 
-        /* Advance past items already owned or unaffordable or absent from shop. */
+        /* Advance past items already fulfilled (starting inventory + requested purchases),
+         * unaffordable, or absent from shop. */
         uint8_t shop_cnt = rd8(core, shop + 0x5Au);
         uint8_t unit_cnt = rd8(core, shop + 0x5Bu);
         uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
-        int target_shop_idx = -1;
-        while (want_pos < n_want) {
-            uint8_t wid = want[want_pos];
-            if (unit_has_item_id(core, unit, wid)) {
-                ++want_pos;
-                continue;
-            }
-            int found_idx = -1;
-            for (int i = 0; i < (int)shop_cnt && i < 20; ++i) {
-                uint16_t si = rd16(core, shop + 0x30u + (uint32_t)i * 2u);
-                if ((uint8_t)(si & 0xFFu) == wid) {
-                    uint32_t idata = gSym.gItemData + (uint32_t)wid * ITEM_DATA_STRIDE;
-                    uint32_t price = (uint32_t)rd16(core, idata + 0x1Au) * (uint32_t)rd8(core, idata + 0x14u);
-                    if (price <= gold)
-                        found_idx = i;
-                    break;
-                }
-            }
-            if (found_idx >= 0) {
-                target_shop_idx = found_idx;
-                break;
-            }
-            ++want_pos;
+        uint8_t cur_inv[5];
+        uint8_t shop_items[20];
+        uint32_t shop_prices[20];
+        int i;
+        int target_shop_idx;
+
+        for (s = 0; s < 5; ++s)
+            cur_inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+        for (i = 0; i < (int)shop_cnt && i < 20; ++i) {
+            uint16_t si = rd16(core, shop + 0x30u + (uint32_t)i * 2u);
+            uint8_t sid = (uint8_t)(si & 0xFFu);
+            uint32_t idata = gSym.gItemData + (uint32_t)sid * ITEM_DATA_STRIDE;
+            shop_items[i] = sid;
+            shop_prices[i] = (uint32_t)rd16(core, idata + 0x1Au) * (uint32_t)rd8(core, idata + 0x14u);
         }
+
+        target_shop_idx = m10_armory_select_next_purchase(
+            start_inv, cur_inv, want, n_want, &want_pos,
+            shop_items, shop_prices, (int)shop_cnt, gold);
 
         int sell_slot = (target_shop_idx >= 0 && unit_cnt >= 5) ? find_sellable_junk_slot(core, unit) : -1;
         bool need_sell = (target_shop_idx >= 0 && unit_cnt >= 5 && sell_slot >= 0);
@@ -2896,10 +2866,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             } else if (!(ast & (US_RESCUED | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16))
                        && !(st & US_RESCUING)
                        && my_pid != PID_DUESSEL && my_pid != PID_CORMAG
-                       && !amelia_has_safe_tile(core, amelia_u, w, h, dm)) {
+                       && (ch_idx == 18 || !amelia_has_safe_tile(core, amelia_u, w, h, dm))) {
                 uint32_t pclass = rd32(core, unit + 4u);
                 uint32_t cattr = pclass ? rd32(core, pclass + 0x28u) : 0u;
-                if ((cattr & 0x01u) && (ch_idx >= 18)) {
+                if ((cattr & 0x01u) && (ch_idx >= 18) && (ch_idx != 18 || my_pid == 0x22u)) {
                     rescue_amelia_target = amelia_u;
                 }
             }
@@ -3415,7 +3385,15 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                     sc += 250000;
                 if (ep_dmg >= my_hp - 4) sc -= 300000;
             } else {
-                sc = 10000 - gdist * 750 + terr_bonus - ep_dmg * (is_amelia ? 8000 : (is_fragile_support ? 1200 : 280));
+                int ep_w = is_amelia ? 8000 : (is_fragile_support ? 1200 : 280);
+                int gd_w = 750;
+                if (ch_idx == 12 && !is_amelia && !is_fragile_support && wi.has_weapon
+                    && dm->count <= 2 && ep_dmg < my_hp - 8) {
+                    /* Allow sturdy 5-Mov foot fighters to step through Krahl's 3-range Longbow zone. */
+                    ep_w = 80;
+                    gd_w = 2200;
+                }
+                sc = 10000 - gdist * gd_w + terr_bonus - ep_dmg * ep_w;
                 if (is_amelia) {
                     if (ep_dmg >= my_hp - 6 || (my_max_hp < 32 && ep_cnt > 0))
                         sc -= 600000;
@@ -3804,12 +3782,16 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             }
             else if (wi.has_promo_item)
                 p = 1500;
+            else if (ch_idx == 17 && pid == PID_DUESSEL && !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u))))
+                p = 1480; /* Duessel shops FIRST at CH-16 Secret Armory for Chest Key + Elixir before Cormag spends 20kG! */
             else if (ch_idx == 17 && pid == PID_CORMAG && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))))
-                p = 1450; /* Cormag shops FIRST at CH-16 Secret Armory for Master Seal + Silver Lance! */
+                p = 1450; /* Cormag shops at CH-16 Secret Armory for Master Seal + Silver Lance! */
             else if (mode == MODE_LEGAL_FULL && ch_idx == 5 && wi.has_chest_key && read_perm_flag(core, 224) == 0)
                 p = 1300;
             else if (ch_idx >= 18 && (st & US_RESCUING))
                 p = -200;
+            else if (ch_idx == 18 && pid == 0x22u)
+                p = 95; /* Act right after Duessel/Cormag vacate adjacent tiles to rescue Amelia on Turn 1! */
             else if (ch_idx == 21 && wi.has_heal_staff && (pid == PID_SALEH || pid == PID_LARACHEL))
                 p = -30; /* On CH-FINAL, Mend healers act right AFTER Duessel steps out of BOSS-DREAM range! */
             else if (wi.has_heal_staff && any_ally_hurt && (!wi.has_weapon || pid == PID_LARACHEL))

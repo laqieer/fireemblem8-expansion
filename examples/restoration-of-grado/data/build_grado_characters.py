@@ -88,11 +88,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     amelia["affinity"] = "UNIT_AFFIN_THUNDER"
     amelia["baseLevel"] = 1
     amelia["base"] = _personal_base(
-        {"hp": 16, "pow": 4, "skl": 3, "spd": 4, "lck": 6, "def": 2, "res": 3, "con": 6},
+        {"hp": 20, "pow": 7, "skl": 7, "spd": 8, "lck": 8, "def": 5, "res": 4, "con": 7},
         cls_bases["CLASS_RECRUIT"],
     )
-    amelia["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_E"}
-    amelia["growth"] = {"hp": 60, "pow": 35, "skl": 40, "spd": 40, "def": 30, "res": 15, "lck": 50}
+    amelia["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_D"}
+    amelia["growth"] = {"hp": 70, "pow": 45, "skl": 50, "spd": 55, "def": 35, "res": 25, "lck": 55}
     amelia["attributes"] = ["CA_FEMALE", "CA_LORD"]
 
     duessel = by_id["CHARACTER_DUESSEL"]
@@ -102,7 +102,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     duessel["affinity"] = "UNIT_AFFIN_ANIMA"
     duessel["baseLevel"] = 8
     duessel["base"] = _personal_base(
-        {"hp": 41, "pow": 17, "skl": 12, "spd": 12, "lck": 8, "def": 17, "res": 9, "con": 15},
+        {"hp": 40, "pow": 12, "skl": 12, "spd": 7, "lck": 8, "def": 17, "res": 10, "con": 15},
         cls_bases["CLASS_GREAT_KNIGHT"],
     )
     duessel["baseRanks"] = {
@@ -110,6 +110,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
         "ITYPE_LANCE": "WPN_EXP_A",
         "ITYPE_AXE": "WPN_EXP_A",
     }
+    duessel["growth"] = {"hp": 85, "pow": 75, "skl": 45, "spd": 85, "def": 45, "res": 35, "lck": 25}
 
     natasha = by_id["CHARACTER_NATASHA"]
     natasha["nameTextId"] = msg_ids["UI-NAME-CHAR-NATASHA"]
@@ -248,13 +249,15 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     cortege["nameTextId"] = msg_ids["UI-NAME-NPC-CH00-CORTEGE"]
     cortege["descTextId"] = msg_ids["UI-DESC-NPC-CH00-CORTEGE"]
 
-    # Replace misleading stock Carcino-bandit descriptions and inherited portraits
-    # (0x66 previously pointed at portrait 76 = Dream; 0x67 at unused man 77) so
-    # generic CH-00 banner-guard soldiers display authentic FE8 Class Cards (#566).
+    # Replace misleading stock Carcino-bandit descriptions, stale +2-all-stats
+    # Chapter 5 personal bases on CHARACTER_BANDIT_CH5 (#568), and inherited
+    # portraits (0x66->76 Dream, 0x67->77 unused man) so generic CH-00
+    # banner-guard soldiers display authentic FE8 Class Cards (#566).
     for ch00_enemy in (by_id["CHARACTER_BANDIT_CH5"], by_cid[0x67]):
         ch00_enemy["nameTextId"] = 0x024D  # Soldier
         ch00_enemy["descTextId"] = msg_ids["UI-DESC-ENEMY-CH00-RAIDER"]
         ch00_enemy["portrait"] = 0
+        ch00_enemy.pop("base", None)
 
     # 4. M2 (CH01 / CH03 / CH04) Bosses, Antagonist, NPCs, and CH04 Civilians.
     garr = by_id["CHARACTER_BONE"]

@@ -30,7 +30,8 @@
  * CH-00: Funeral of an Empire (DOC-CH00)
  *   - Map: 16x12 graphics/map/layout/grado/CH00.mar (Fort tileset 60/0/61/62)
  *   - No Prep screen; fixed 3-unit player squad (Amelia, Duessel, Natasha)
- *   - 0 Gold starting treasury; starting supplies: Iron Lance, Heal, Vulnerary x2
+ *   - 1,500 Gold starting treasury; Amelia starts with Slim Lance + Javelin + Vulnerary,
+ *     Duessel starts as a classic FE Jagen with Steel Sword chip + Steel Axe + Silver Lance + Vulnerary
  *   - Only Amelia's defeat triggers Game Over; Duessel & Natasha retire via #327 state
  *   - Cortege NPC loss degrades secondary reward (GRADO_FLAG_CH00_CORTEGE_LOST), no Game Over
  *   - Finite, difficulty-scaled reinforcements R1/R2 with Turn-2 fair warning
@@ -160,7 +161,7 @@ static const struct UnitDefinition sGradoCh00PlayerUnits[] = {
         .level = 1,
         .xPosition = 2,
         .yPosition = 5,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_DUESSEL,
@@ -169,7 +170,7 @@ static const struct UnitDefinition sGradoCh00PlayerUnits[] = {
         .level = 8,
         .xPosition = 2,
         .yPosition = 4,
-        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY },
     },
     {
         .charIndex = GRADO_CHAR_NATASHA,
@@ -543,8 +544,8 @@ static const struct UnitDefinition sGradoCh00Reinforce2Hard[] = {
 
 void GradoCh00_InitOpeningState(void)
 {
-    /* Anchor A: 0 Gold starting treasury; fixed 3-unit squad + Cortege NPCs + enemies. */
-    gPlaySt.partyGoldAmount = 0;
+    /* Anchor A: 1,500 Gold starting treasury; fixed 3-unit squad + Cortege NPCs + enemies. */
+    gPlaySt.partyGoldAmount = 1500;
     GradoState_WriteSymbol(GRADO_FLAG_CH00_OPENED, CHAPTER_L_PROLOGUE, 1);
 
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)

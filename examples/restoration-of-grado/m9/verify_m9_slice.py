@@ -49,7 +49,7 @@ _M9_EMU_CONFIG_FAST = (3 << 5) | (1 << 7) | (1 << 17) | (1 << 21)
 
 _CHAPTER_SPEC: tuple[tuple[str, str, int, int, int, bool], ...] = (
     # (suffix, map_name, ch_idx, min_deploy, spec_gold, is_optional)
-    ("00",    "CH00",    0,  3,    0, False),
+    ("00",    "CH00",    0,  3, 1500, False),
     ("01",    "CH01",    1,  6, 1500, False),
     ("02",    "CH02",    2,  7, 2000, False),
     ("03",    "CH03",    3,  7, 1500, False),

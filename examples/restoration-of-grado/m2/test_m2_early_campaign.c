@@ -3372,13 +3372,19 @@ static void RunTestRound6ReviewRegressions(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
 
         /* Sibling: Cormag talks to Kahn AFTER Baldric already withdrew -> switches squad,
-         * shows TALK_KAHN + FACTION_SWITCH_ALIVE, does NOT replay BALDRIC_WITHDRAW! */
+         * shows TALK_KAHN (not TALK_KAHN_AMELIA) + FACTION_SWITCH_ALIVE, does NOT replay BALDRIC_WITHDRAW! */
         sDisplayedMsgCount = 0;
         RunChapterCharEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH03_KAHN);
         EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_TALK_KAHN));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA));
         EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
         EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
+
+        /* Shared EVFLAG_TMP(20): Amelia cannot re-trigger Kahn Talk after Cormag already spoke. */
+        sDisplayedMsgCount = 0;
+        RunChapterCharEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_NPC_CH03_KAHN);
+        EXPECT(sDisplayedMsgCount == 0);
 
         /* Sibling: Capturing Command Banner (8,2) AFTER Cormag already switched the squad ->
          * displays ONLY OMEN_BANNER, never replays FACTION_SWITCH_ALIVE or BALDRIC_WITHDRAW! */
@@ -3392,6 +3398,31 @@ static void RunTestRound6ReviewRegressions(void)
         EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_OMEN_BANNER));
         EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
         EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW));
+
+        /* Finding 2 regression: Amelia talks to Kahn even when Cormag is retired/absent ->
+         * displays recruiter-specific TALK_KAHN_AMELIA (never Cormag's TALK_KAHN), switches
+         * wavering squad, and sets shared EVFLAG_TMP(20). */
+        ResetTestWorld(CHAPTER_L_3, 0);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, CHAPTER_L_3, 1);
+        GradoCh03_InitOpeningState();
+        {
+            struct Unit * cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+            if (cormag != NULL)
+                ClearUnit(cormag);
+        }
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_CORMAG) == NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN) != NULL);
+        sDisplayedMsgCount = 0;
+        RunChapterCharEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_NPC_CH03_KAHN);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA));
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_TALK_KAHN));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+        EXPECT(CheckFlag(EVFLAG_TMP(20)));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
+        sDisplayedMsgCount = 0;
+        RunChapterCharEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH03_KAHN);
+        EXPECT(sDisplayedMsgCount == 0);
 
         /* Early withdrawal before Turn 2 via lethal defeat event -> Turn 2 skips warning,
          * and subsequent Banner capture switches squad without replaying BALDRIC_WITHDRAW! */

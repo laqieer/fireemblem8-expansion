@@ -56,7 +56,7 @@
     "SCN-CH02-OPEN-01.PART1": "帝都议事厅。停战、军队、[NL]治安，三道令悬着六个月，[A][NL2]没人敢落笔。[A][X]",
     "SCN-CH02-OPEN-01.DUESSEL_ACTIVE": "[OpenRight][LoadFace][FID_GradoIngrid]将军，地方代表都到了。[....][NL]可他们更想知道——[A][NL2]是谁在替古拉德说话。[A][OpenFarLeft][LoadFace][FID_Duessel]那就由我暂持。[....]不是等谁认可，[NL]是不能再拖。[A][OpenMidLeft][LoadFace][FID_Amelia]将军，这样……大家会服吗？[A][OpenFarLeft][LoadFace][FID_Duessel]看好了，阿米莉娅。[....]这一课，[NL]比战场难得多。[A][X]",
     "SCN-CH02-OPEN-01.DUESSEL_RETIRED": "[OpenRight][LoadFace][FID_GradoIngrid]代表们都到了。[....]可黑曜石将军，[NL]不在了。[A][NL2]这三道令，只能由我一个文官，[NL]先按下印。[A][OpenMidLeft][LoadFace][FID_Amelia]英格丽……他们肯听你的吗？[A][OpenRight][LoadFace][FID_GradoIngrid]少了将军的名分，[NL]令从落笔就轻了。[....]可不能再拖。[A][X]",
-    "SCN-CH02-OPEN-01.PART4": "目标：制压议事厅裁决台。[A][X]",
+    "SCN-CH02-OPEN-01.PART4": "目标：制压议事厅裁决台。[NL]可与奥多、佩兰对话招降。[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE": "[OpenFarRight][LoadFace][FID_GradoRoderich]黑曜石将军。[....]六将只剩你一人，[A][NL2]你却把权柄借给一群吵嚷的代[NL]表。[A][OpenFarLeft][LoadFace][FID_Duessel]罗德里希……[NL]你没有资格站在这台上。[....][A][NL2]第七将，从来就没有过。[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED": "[OpenFarRight][LoadFace][FID_GradoRoderich]连黑曜石将军，都倒下了。[....][NL]你们把权柄，[A][NL2]交给一个记账的文官？[A][OpenRight][LoadFace][FID_GradoIngrid]将军不在，令也得有人签。[....][NL]轮不到你来定谁有资格。[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.PART3": "[OpenFarRight][LoadFace][FID_GradoRoderich]刚玉将军守住了帝都的粮，[NL]让人没饿死。[....]这资格，[A][NL2]是我挣来的。[A][NL2]临时会议是软弱。[....]古拉德要活，[NL]就得有人重新戴上皇冠、[A][NL2]重立誓言。[A][X]",
@@ -170,7 +170,7 @@
     "SCN-CH01-END-01.PART1": "[OpenMidRight][LoadFace][FID_VillagerMan2]……这回，是真来护村的。[....][NL]可军装，我们还是怕。[A][OpenMidLeft][LoadFace][FID_Amelia]护住一个村，不够。[....][NL]要让全古拉德的村子，[A][NL2]都不用再怕军装。[A][X]",
     "SCN-CH01-END-01.DUESSEL_ACTIVE": "[OpenFarLeft][LoadFace][FID_Duessel]那得先回帝都。[....][NL]弄清楚谁还能替古拉德下命令。[A][X]",
     "SCN-CH01-END-01.DUESSEL_RETIRED": "队伍折返帝都。[NL]议事厅里，正等着回答：[A][NL2]如今谁还能替古拉德下令。[A][X]",
-    "SCN-CH03-OPEN-01.NARRATION": "高原的飞龙营分作两半：[NL]一半想回家，[A][NL2]一半不肯放下长枪。[A][X]",
+    "SCN-CH03-OPEN-01.NARRATION": "高原的飞龙营分作两半：[NL]一半想回家，一半不肯放枪。[A][NL2]科玛古或阿米莉娅可劝卡恩，[NL]或至北面军旗劝降动摇飞龙。[A][X]",
     "SCN-CH03-OPEN-01.TALK": "[OpenFarLeft][LoadFace][FID_Cormag]瓦尔特留下的毒还在。[....][NL]这些兄弟，是被荣耀困住了。[A][OpenMidLeft][LoadFace][FID_Amelia]科玛古，要不要我去劝？[A][OpenFarLeft]不。[....]这一趟，得我自己去。[NL]我是格伦的弟弟——[A][NL2]可我不替他继承什么。[A][X]",
     "SCN-CH03-OPEN-01.LOCAL": "中枢的号令太远，[NL]皇誓军对飞龙的争夺，[A][NL2]比别处更凶。[A][X]",
     "SCN-CH03-REINFORCE-WARN": "[OpenFarRight][LoadFace][FID_GradoBaldric]科玛古，再拖下去——[....][NL]北营的兄弟就都被我说动了。[A][X]",
@@ -1007,6 +1007,7 @@
     "SCN-ENDING-CH18X-ABSENT": "有些私话，[NL]这一世没说出口。[A][X]",
     "SCN-ENDING-RETREAT-KNOLL": "往后少了他解读，[NL]辨清幻影更艰难。[A][X]",
     "SCN-ENDING-RETREAT-CORMAG": "他无法再亲自领飞，[NL]既定使命更难延续。[A][X]",
-    "SCN-WM-PROLOGUE-OP": "玛基·维尔大陆。[A][NL2][NL]半年前，围绕圣石的大战[NL]撕裂了这片大地。[A][NL2][NL][BreakTalk]在暗影笼罩的王座驱使下，[NL]古拉德帝国进犯了昔日盟友鲁内斯。[A][NL2][NL]艾瑞珂与伊弗列姆两路反击，[NL]击溃了古拉德大军。[A][NL2][NL]两人悼念逝去的王子利昂，[NL]并再次将魔王封印。[A][NL2][NL][BreakTalk]各国重归安宁之际，[NL]唯有古拉德帝国支离破碎。[A][NL2][NL]帝都化为废墟，诸将非死即散，[A][NL2][NL]百姓在旧军残党与盗匪横行之地[NL]忍饥挨饿。[A][NL2][NL][BreakTalk]战后六个月——[NL]数道身影聚于帝国皇陵之前，[A][NL2][NL]只为送别先帝彼加尔德与王子利昂，[NL]令父子二人得以安息。[A][NL2][NL][BreakTalk]杜塞尔将军、修女娜塔莎，[NL]以及年轻的新兵阿米莉娅并肩而立，[A][NL2][NL]正欲迈出古拉德复兴的第一步……[A][X]"
+    "SCN-WM-PROLOGUE-OP": "玛基·维尔大陆。[A][NL2][NL]半年前，围绕圣石的大战[NL]撕裂了这片大地。[A][NL2][NL][BreakTalk]在暗影笼罩的王座驱使下，[NL]古拉德帝国进犯了昔日盟友鲁内斯。[A][NL2][NL]艾瑞珂与伊弗列姆两路反击，[NL]击溃了古拉德大军。[A][NL2][NL]两人悼念逝去的王子利昂，[NL]并再次将魔王封印。[A][NL2][NL][BreakTalk]各国重归安宁之际，[NL]唯有古拉德帝国支离破碎。[A][NL2][NL]帝都化为废墟，诸将非死即散，[A][NL2][NL]百姓在旧军残党与盗匪横行之地[NL]忍饥挨饿。[A][NL2][NL][BreakTalk]战后六个月——[NL]数道身影聚于帝国皇陵之前，[A][NL2][NL]只为送别先帝彼加尔德与王子利昂，[NL]令父子二人得以安息。[A][NL2][NL][BreakTalk]杜塞尔将军、修女娜塔莎，[NL]以及年轻的新兵阿米莉娅并肩而立，[A][NL2][NL]正欲迈出古拉德复兴的第一步……[A][X]",
+    "SCN-CH03-TALK-KAHN.AMELIA": "[OpenMidRight][LoadFace][FID_GradoKahn]古拉德的年轻士兵？[....][NL]你一个人来，是要我们解甲认输？[A][OpenMidLeft][LoadFace][FID_Amelia]不是认输。[....]我叫阿米莉娅。[NL]请别再为已亡的旧帝国白白送命。[A][NL2]古拉德还需要活着的骑士，[NL]去守护山下还在等家的百姓。[A][OpenMidRight]……小姑娘倒比老兵看得清。[....][NL]动摇的这一队，我带回去。[A][X]"
   }
 }

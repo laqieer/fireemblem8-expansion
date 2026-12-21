@@ -636,3 +636,99 @@ Every flag changes the config fingerprint but none changes save structure,
 Use `make clean_fast` to remove profile artifacts; use `make distclean` only
 to remove generated Autoconf state. This case proves supported composition,
 not an all-feature release artifact or a new complete-coverage catalog mode.
+
+## TC-GRADO-BALANCE-001: Restoration of Grado Amelia viability, Duessel Jagen tuning, early funds, recruitment clarity, Support roster alignment, and 22-chapter difficulty balance
+
+- **Feature / originating issue:** `grado-m9-economy-difficulty` /
+  [#568](https://github.com/laqieer/fireemblem8-expansion/issues/568).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (en, ja, zh-Hans; default en; 32M; epoch 256);
+  negative control `FE8_PROJECT=default`.
+- **Prerequisites and clean starting state:** Repository root with Python 3,
+  modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM verification.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`.
+2. Run `examples/restoration-of-grado/m1/verify_m1_slice.py check-all`,
+   `m2/verify_m2_slice.py check-all`, `m7/verify_m7_slice.py check-all`,
+   `m9/verify_m9_slice.py check-anchors`, `m9/verify_m9_slice.py check-native`,
+   `m9/verify_m9_slice.py check-m9-emulator`, and
+   `m10/verify_m10_slice.py check-assets` / `check-native`.
+3. Build and boot-verify the 32 MiB primary release ROM via
+   `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`.
+
+### Expected result
+
+Amelia starts as a capable Lord (`HP=20, Str=7, Skl=7, Spd=8, Lck=8, Def=5,
+Res=4, Con=7`, Lance rank `D`, growths `70/45/50/55/35/25/55`, carrying
+`Slim Lance` + `Javelin` + `Vulnerary`), incurring 0 AS penalty with
+`Slim Lance` and doubling and surviving CH-00 Easy enemies across 64 seeded
+`Grado_LoadUnitWithDifficulty` runs in the native `src/bmbattle.c` evaluator
+(with stale vanilla `+2` Chapter 5 bandit stats cleared from
+`CHARACTER_BANDIT_CH5`). Against CH-02 Normal Throne Boss Drus (`HP=34`, Throne
+`Def +3`, `+3 HP/turn` recovery), level-1 Amelia with `Heavy Spear` deals
+`17 dmg` per hit (`AS 1` vs Drus `AS 5`) — so she cannot solo Drus unassisted
+across enemy phases (Drus doubles and kills her on counter, and his `+3 HP`
+throne recovery raises him to `20 HP > 17 dmg`), and instead executes a clean
+0-damage lethal `Heavy Spear` finisher on CH-02's sole walkable range-1 throne
+attack tile `(14,2)` in real assisted team sequences (such as Odo `Heavy Spear`
+`18 dmg` at `(14,2)` -> Perrin at `(13,2)` legal adjacent `Trade` + mounted
+`Rescue` (`Aid 15 >= Con 15`) vacating `(14,2)` -> Amelia steps onto `(14,2)`,
+adjacent `Trade`s `Heavy Spear`, and finishes Drus same-phase; or 2 full PP+EP
+cycles of Duessel `Steel Axe` chip at `(14,2)` executing `+6 HP` enemy-phase
+throne recovery and 2 Drus `AI_A_03` stationary enemy-phase attacks/counters to
+`12 HP` -> Turn-3 Duessel step-aside to `(13,2)` -> Amelia finishes on `(14,2)`).
+Duessel functions as a true FE Jagen
+(`HP=40, Str=12, Skl=12, Spd=7, Lck=8, Def=17, Res=10, Con=15`, slot 0
+`Steel Sword` + `Steel Axe` + `Silver Lance` + `Vulnerary`), chipping standard
+CH-00/CH-01 soldiers into `1..7 HP` kill range across 64 seeded `InitRN`
+autolevel rolls (observing real FE8 `GetStatIncrease` randomized rounding, e.g.
+`21..22 HP` on CH-00 Normal Lv3 Fighter) while taking `0` damage from early
+soldiers and retaining emergency boss-killer weapons. CH-00 starts with
+`1,500G` (`5,000G` available by CH-02 Armory). CH-02 supports dual-recruiter
+Talk triggers (`Amelia` or `Duessel` -> `Odo`/`Perrin`) and CH-03 supports
+recruiter-specific Talk branches (`Cormag` -> `SCN-CH03-TALK-KAHN` and `Amelia`
+-> `SCN-CH03-TALK-KAHN.AMELIA` with `[FID_GradoKahn]`/`[FID_Amelia]`, never
+`[FID_Cormag]`, even when Cormag is retired), accompanied by trilingual
+in-chapter recruitment hints. All 26 playable `SupportData_*` tables in
+`supports.json`, `characters.json`, `grado_support_tables.inc`, and the linked
+32 MiB ROM ELF align field-for-field (`pSupportData` pointer, decoded partner
+IDs, `supportExpBase`, `supportExpGrowth`, `supportCount`, zero-padding) to
+Restoration of Grado's 26 playable characters with 44 reciprocal pairs and zero
+vanilla non-Grado leaks. All 22 chapters scale monotonically
+(`Easy < Normal < Hard`, Easy `-2` on bespoke Easy chapters `CH-00..CH-04` and
+`-3` on `CH-05..CH-FINAL`) and pass all 20/20 M9 legal-turn clears.
+
+### Negative control
+
+Default vanilla FE8 (`src/data/characters.json`, `src/data/supports.json`)
+remains untouched (vanilla Amelia keeps `HP=16, Str=4` and vanilla
+`SupportData_Amelia` still lists `Franz`/`Neimi`/`Ewan`); unassisted level-1
+Amelia vs full-HP Throne Drus fails in `BattleGenerateReal` (killed by Drus's
+2 counters, and Drus's `+3 HP` throne heal survives a second 17-dmg hit); and
+non-Amelia binary corruption negative controls (mutating `CHARACTER_DUESSEL`'s
+`pSupportData` pointer, `SupportData_Cormag`'s partner byte, `SupportData_Knoll`
+EXP/count fields, or a non-playable row's `pSupportData`) fail closed in the
+full 26-owner linked-ROM audit.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`; preserves Grado schema
+v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256` with no save-format change and zero
+vanilla FE8 modifications.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`
+  — `scripts/localization/game_catalog/tests/test_grado_balance_supports.py`.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  — `examples/restoration-of-grado/m9/verify_m9_slice.py`.
+
+### Cleanup and limitations
+
+Disposable build artifacts stay under gitignored `build/`. Automated checks
+establish exact combat math, binary ROM/ELF table integrity, 66-run difficulty
+monotonicity, 20/20 legal-turn clearability, and live `libmGBA` execution;
+subjective pacing feel remains supplementary human playtesting.

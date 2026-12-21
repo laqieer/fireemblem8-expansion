@@ -19085,6 +19085,25 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-WM-PROLOGUE-OP.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1142",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH03-TALK-KAHN.AMELIA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#568:examples/restoration-of-grado/src/ch03_events.c#EventScr_GradoCh03_TalkKahnByAmelia",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA",
+        "source_key": "SCN-CH03-TALK-KAHN.AMELIA",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH03-TALK-KAHN.AMELIA.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1004,
+  "segment_count": 1005,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -57,7 +57,7 @@
     "SCN-CH02-OPEN-01.PART1": "The capital's council hall.[NL]A truce. The army. Public order.[A][NL2]Three decrees have waited six months.[NL]No one dares sign.[A][X]",
     "SCN-CH02-OPEN-01.DUESSEL_ACTIVE": "[OpenRight][LoadFace][FID_GradoIngrid]General, the delegates have arrived.[....][NL]But what they really want to know...[A][NL2]is who speaks for Grado.[A][OpenFarLeft][LoadFace][FID_Duessel]Then I will hold that charge for now.[....][NL]Not to wait for their approval.[A][NL2]Because we cannot wait any longer.[A][OpenMidLeft][LoadFace][FID_Amelia]General... Will they accept that?[A][OpenFarLeft][LoadFace][FID_Duessel]Watch closely, Amelia.[....][NL]This lesson is harder[A][NL2]than any on a battlefield.[A][X]",
     "SCN-CH02-OPEN-01.DUESSEL_RETIRED": "[OpenRight][LoadFace][FID_GradoIngrid]The delegates are here.[....][NL]But the Obsidian General[A][NL2]is absent.[A][NL2]These three decrees...[NL]A mere civil official[A][NL2]must put her seal to them first.[A][OpenMidLeft][LoadFace][FID_Amelia]Ingrid... Will they listen to you?[A][OpenRight][LoadFace][FID_GradoIngrid]Without the general's standing,[NL]the orders carry less weight.[....][A][NL2]But we cannot wait.[A][X]",
-    "SCN-CH02-OPEN-01.PART4": "Seize the council dais.[A][X]",
+    "SCN-CH02-OPEN-01.PART4": "Seize the council dais.[NL]Amelia/Duessel: talk to Odo & Perrin.[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE": "[OpenFarRight][LoadFace][FID_GradoRoderich]The Obsidian.[....] The last of the Six.[NL]And you lend your authority[A][NL2]to a mob of squabbling delegates.[A][OpenFarLeft][LoadFace][FID_Duessel]Roderich...[NL]You have no right to stand there.[....][A][NL2]There never was a seventh general.[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED": "[OpenFarRight][LoadFace][FID_GradoRoderich]Even the Obsidian has fallen.[....][NL]And you hand his authority[A][NL2]to a clerk who keeps accounts?[A][OpenRight][LoadFace][FID_GradoIngrid]Without him, someone must still sign.[....][NL]You do not decide who has that right.[A][X]",
     "SCN-CH02-RODERICH-CHALLENGE.PART3": "[OpenFarRight][LoadFace][FID_GradoRoderich]The Corundum kept the capital fed![NL]I kept its people from starving.[....][A][NL2]I earned that right.[A][NL2]This council is weakness.[....][NL]If Grado is to live,[A][NL2]someone must wear the crown again[NL]and renew the oath.[A][X]",
@@ -156,7 +156,7 @@
     "SCN-CH03-BATTLE-BALDRIC.OTHER": "[OpenFarRight][LoadFace][FID_GradoBaldric]You have no right to define the[NL]honor of the wyvern corps![A][X]",
     "SCN-CH01-OPEN-01.NARRATION": "The inland valley.[NL]Where Amelia grew up,[A][NL2]now rises with smoke.[A][X]",
     "SCN-CH01-DEATH-REVA": "[OpenLeft][LoadFace][FID_GradoReva]Who'll feed half the village now...[....][NL]Amelia... take care of them...[A][X]",
-    "SCN-CH03-OPEN-01.NARRATION": "The highland wyvern camp is split[NL]in two: those who want to go home,[A][NL2]and those who will not lay down[NL]their lances.[A][X]",
+    "SCN-CH03-OPEN-01.NARRATION": "The wyvern camp is split:[NL]some want home, others hold lances.[A][NL2]Cormag or Amelia can talk to Kahn,[NL]or reach the north banner to rally.[A][X]",
     "UI-TITLE-CH-03": "Ch.3: Wyverns Return[X]",
     "SCN-CH03-END-01.HIGH": "Many wyvern riders return to the[NL]fold. Grado's skies have a shield[A][NL2]once more. (1,500G reorganization)[A][X]",
     "SCN-CH04-RETREAT-DUESSEL": "[OpenFarLeft][LoadFace][FID_Duessel]The evacuation is yours, Amelia.[....][NL]Don't let go of those you can save.[A][X]",
@@ -1008,6 +1008,7 @@
     "SCN-ENDING-CH18X-ABSENT": "Some private words[NL]went unspoken in this lifetime.[A][X]",
     "SCN-ENDING-RETREAT-KNOLL": "Without his insight in later years,[NL]understanding the phantoms grew[A][NL2]harder.[A][X]",
     "SCN-ENDING-RETREAT-CORMAG": "He could no longer lead the flights[NL]himself. Carrying on their chosen[A][NL2]mission grew harder.[A][X]",
-    "SCN-WM-PROLOGUE-OP": "The continent of Magvel.[A][NL2][NL]Six months ago, the War of the Stones[NL]tore across these lands.[A][NL2][NL][BreakTalk]Under a shadowed throne, Grado invaded[NL]its longtime ally, Renais.[A][NL2][NL]Eirika and Ephraim struck back on two[NL]fronts, broke Grado's armies,[A][NL2][NL]mourned the fallen Prince Lyon, and[NL]sealed the Demon King once more.[A][NL2][NL][BreakTalk]Peace returned to the other realms,[NL]yet Grado itself lay shattered.[A][NL2][NL]Its capital fell to ruin, its generals[NL]dead or scattered,[A][NL2][NL]and its people starved amid imperial[NL]remnants and roaming bandits.[A][NL2][NL][BreakTalk]Six months after the war's end, mourners[NL]gather at the imperial tombs[A][NL2][NL]to lay Emperor Vigarde and Prince Lyon[NL]at last to rest.[A][NL2][NL][BreakTalk]General Duessel, Cleric Natasha, and[NL]the young recruit Amelia stand together[A][NL2][NL]to take the first step toward[NL]the restoration of Grado...[A][X]"
+    "SCN-WM-PROLOGUE-OP": "The continent of Magvel.[A][NL2][NL]Six months ago, the War of the Stones[NL]tore across these lands.[A][NL2][NL][BreakTalk]Under a shadowed throne, Grado invaded[NL]its longtime ally, Renais.[A][NL2][NL]Eirika and Ephraim struck back on two[NL]fronts, broke Grado's armies,[A][NL2][NL]mourned the fallen Prince Lyon, and[NL]sealed the Demon King once more.[A][NL2][NL][BreakTalk]Peace returned to the other realms,[NL]yet Grado itself lay shattered.[A][NL2][NL]Its capital fell to ruin, its generals[NL]dead or scattered,[A][NL2][NL]and its people starved amid imperial[NL]remnants and roaming bandits.[A][NL2][NL][BreakTalk]Six months after the war's end, mourners[NL]gather at the imperial tombs[A][NL2][NL]to lay Emperor Vigarde and Prince Lyon[NL]at last to rest.[A][NL2][NL][BreakTalk]General Duessel, Cleric Natasha, and[NL]the young recruit Amelia stand together[A][NL2][NL]to take the first step toward[NL]the restoration of Grado...[A][X]",
+    "SCN-CH03-TALK-KAHN.AMELIA": "[OpenMidRight][LoadFace][FID_GradoKahn]A young Grado soldier?[....][NL]Did you come to demand our surrender?[A][OpenMidLeft][LoadFace][FID_Amelia]Not surrender.[....] I'm Amelia.[NL]Please stop dying for a fallen throne.[A][NL2]Grado still needs living riders[NL]to protect the people below.[A][OpenMidRight]...Fair enough, recruit.[....][NL]The wavering squad will stand down.[A][X]"
   }
 }

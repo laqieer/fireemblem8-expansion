@@ -44,6 +44,7 @@
 #include "../include/grado_ending_rules.h"
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
+#include "m10_armory_shop_plan.h"
 
 /* Real generated Grado support & character tables (26 playable owners, 44 pairs). */
 #include "grado_m10_generated_tables.inc"
@@ -2035,7 +2036,7 @@ static void RunPathA_Full22Chapters(void)
         gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
         VerifyChapterSurface(CHAPTER_L_PROLOGUE, "GRADO_CH00", NULL, 0, NULL, 0, &wmId);
         GradoCh00_InitOpeningState();
-        EXPECT(gPlaySt.partyGoldAmount == 0);
+        EXPECT(gPlaySt.partyGoldAmount == 1500u);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_DUESSEL) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_NATASHA) != NULL);
@@ -2109,7 +2110,7 @@ static void RunPathA_Full22Chapters(void)
         GradoCh03_WithdrawBaldric();
         TriggerDefeatAllClear(&tr);
         EXPECT(tr.mnc2Target == CHAPTER_L_4);
-        EXPECT(gPlaySt.partyGoldAmount == 5000u);
+        EXPECT(gPlaySt.partyGoldAmount == 6500u);
         EXPECT(SaveAndReloadBetweenChapters(CHAPTER_L_4));
         sChReports[3] = (struct ChapterAlphaReport){ "CH-03", 3, "GRADO_CH03", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2157,7 +2158,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(GradoCh05_IsCh05xUnlocked() == 1);
         TriggerSeizeClear(15, 5, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05X);
-        EXPECT(gPlaySt.partyGoldAmount == 9500u);
+        EXPECT(gPlaySt.partyGoldAmount == 11000u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH05X));
         sChReports[5] = (struct ChapterAlphaReport){ "CH-05", 5, "GRADO_CH05", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2247,7 +2248,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuSalt, 2);
         TriggerSeizeClear(13, 4, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
-        EXPECT(gPlaySt.partyGoldAmount == 18300u);
+        EXPECT(gPlaySt.partyGoldAmount == 19800u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
         sChReports[9] = (struct ChapterAlphaReport){ "CH-08", 9, "GRADO_CH08", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2320,7 +2321,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuRation, 2);
         TriggerSeizeClear(18, 6, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
-        EXPECT(gPlaySt.partyGoldAmount == 23800u);
+        EXPECT(gPlaySt.partyGoldAmount == 25300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
         sChReports[12] = (struct ChapterAlphaReport){ "CH-11", 12, "GRADO_CH11", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2386,7 +2387,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuVil, 2);
         TriggerSeizeClear(16, 2, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
-        EXPECT(gPlaySt.partyGoldAmount == 30800u);
+        EXPECT(gPlaySt.partyGoldAmount == 32300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
         sChReports[15] = (struct ChapterAlphaReport){ "CH-14", 15, "GRADO_CH14", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2448,7 +2449,7 @@ static void RunPathA_Full22Chapters(void)
         sPathAChestsVerified++;
         TriggerCh16WestEscapeClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
-        EXPECT(gPlaySt.partyGoldAmount == 35800u);
+        EXPECT(gPlaySt.partyGoldAmount == 37300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH17));
         sChReports[17] = (struct ChapterAlphaReport){ "CH-16", 17, "GRADO_CH16", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2487,7 +2488,7 @@ static void RunPathA_Full22Chapters(void)
         QueueMenus(menuDir, 2);
         TriggerTurnSurvivalClear(10, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18X);
-        EXPECT(gPlaySt.partyGoldAmount == 40800u);
+        EXPECT(gPlaySt.partyGoldAmount == 42300u);
         sPathACh18Gold = gPlaySt.partyGoldAmount;
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_DIR_CENTRAL);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18X));
@@ -2505,7 +2506,7 @@ static void RunPathA_Full22Chapters(void)
         sPathAChestsVerified++;
         TriggerCh18xMemoriesClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
-        EXPECT(gPlaySt.partyGoldAmount == 42300u);
+        EXPECT(gPlaySt.partyGoldAmount == 43800u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CHFINAL));
         sChReports[20] = (struct ChapterAlphaReport){ "CH-18X", 20, "GRADO_CH18X", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2548,7 +2549,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(totalCards == 26);
         EXPECT(deadEp == 0);
         sPathAFinalGold = gPlaySt.partyGoldAmount;
-        EXPECT(sPathAFinalGold == 42300u);
+        EXPECT(sPathAFinalGold == 43800u);
         EXPECT(sPathAShopsVerified == 7);
         EXPECT(sPathAChestsVerified == 19); /* CH-04 (1) + 18 in grado_chest_dispatch.c = 19 total scripted chests */
         EXPECT(sPathAVillagesClosedViaEvent == 12); /* All 12 villages closed through registered village event + TileConfiguration1 */
@@ -2836,7 +2837,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_ENDING_RECKONING_RETREAT_NATASHA) == 1);
     sPathBRetreatOverlays = 4;
     sPathBFinalGold = gPlaySt.partyGoldAmount;
-    EXPECT(sPathBFinalGold == 39800u);
+    EXPECT(sPathBFinalGold == 41300u);
 
     /* Verify production BWL SRAM serialization & RAM-wipe reload preserved every
      * ordinary-permadeath death location across 20 chapters of inter-chapter saves! */
@@ -3096,6 +3097,176 @@ static void RunPathC_FourDirectionsAndFullTables(void)
     }
 }
 
+static int sArmoryShopPlanVerified = 0;
+static int sArmoryZeroOwnedFinalElixirs = 0;
+static int sArmoryOneOwnedFinalElixirs = 0;
+
+static void RunSimulatedArmorySession(
+    uint8_t pid,
+    int ch_idx,
+    uint32_t * io_gold,
+    uint8_t lance_rank,
+    uint8_t axe_rank,
+    int is_promoted,
+    int level,
+    uint8_t inv[5],
+    const uint8_t shop_items[20],
+    const uint32_t shop_prices[20],
+    int shop_cnt,
+    int * out_buys)
+{
+    uint8_t start_inv[5];
+    uint8_t want[4];
+    int n_want;
+    int want_pos = 0;
+    int buys = 0;
+    int guard;
+
+    memcpy(start_inv, inv, sizeof(start_inv));
+    n_want = m10_build_armory_shopping_list(
+        pid, ch_idx, *io_gold, lance_rank, axe_rank, is_promoted, level, inv, want);
+
+    for (guard = 0; guard < 16; ++guard)
+    {
+        int idx = m10_armory_select_next_purchase(
+            start_inv, inv, want, n_want, &want_pos,
+            shop_items, shop_prices, shop_cnt, *io_gold);
+        int free_slot = -1;
+        int s;
+
+        if (idx < 0)
+            break;
+        EXPECT(shop_prices[idx] <= *io_gold);
+        for (s = 0; s < 5; ++s)
+        {
+            if (inv[s] == 0)
+            {
+                free_slot = s;
+                break;
+            }
+        }
+        EXPECT(free_slot >= 0);
+        inv[free_slot] = shop_items[idx];
+        *io_gold -= shop_prices[idx];
+        ++buys;
+    }
+    EXPECT(guard < 16);
+    if (out_buys != NULL)
+        *out_buys = buys;
+}
+
+static void RunArmoryShoppingPlanRegressions(void)
+{
+    static const uint8_t kCh16ShopItems[20] = {
+        ITEM_LANCE_SILVER, ITEM_AXE_SILVER, ITEM_CHESTKEY, ITEM_ELIXIR, ITEM_MASTERSEAL
+    };
+    static const uint32_t kCh16ShopPrices[20] = {
+        1200u, 1000u, 300u, 3000u, 20000u
+    };
+    int buys = 0;
+
+    /* Verify shared header item/PID constants match real FE8 constants. */
+    EXPECT(M10_SHOP_ITEM_LANCE_SILVER == ITEM_LANCE_SILVER);
+    EXPECT(M10_SHOP_ITEM_LANCE_KILLER == ITEM_LANCE_KILLER);
+    EXPECT(M10_SHOP_ITEM_AXE_SILVER == ITEM_AXE_SILVER);
+    EXPECT(M10_SHOP_ITEM_CHESTKEY == ITEM_CHESTKEY);
+    EXPECT(M10_SHOP_ITEM_ELIXIR == ITEM_ELIXIR);
+    EXPECT(M10_SHOP_ITEM_MASTERSEAL == ITEM_MASTERSEAL);
+    EXPECT(M10_SHOP_ITEM_AXE_GARM == ITEM_AXE_GARM);
+    EXPECT(M10_SHOP_PID_CORMAG == GRADO_CHAR_CORMAG);
+    EXPECT(M10_SHOP_PID_SALEH == GRADO_CHAR_SALEH);
+    EXPECT(M10_SHOP_PID_DOZLA == GRADO_CHAR_DOZLA);
+    EXPECT(M10_SHOP_PID_DUESSEL == GRADO_CHAR_DUESSEL);
+    EXPECT(M10_SHOP_PID_TANA == GRADO_CHAR_TANA);
+
+    /* Case 1: Duessel starts with 0 Elixirs and sufficient funds -> requests 2, buys 2, ends with 2. */
+    {
+        uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, 0, 0 };
+        uint8_t want[4];
+        uint32_t gold = 12000u;
+        int n_want = m10_build_armory_shopping_list(
+            GRADO_CHAR_DUESSEL, 17, gold, 181u, 181u, 1, 15, inv, want);
+
+        EXPECT(n_want == 2);
+        EXPECT(want[0] == ITEM_ELIXIR && want[1] == ITEM_ELIXIR);
+        EXPECT(m10_armory_target_count_for_want(inv, want, 0) == 1);
+        EXPECT(m10_armory_target_count_for_want(inv, want, 1) == 2);
+
+        RunSimulatedArmorySession(
+            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        EXPECT(buys == 2);
+        sArmoryZeroOwnedFinalElixirs = m10_armory_count_item(inv, ITEM_ELIXIR);
+        EXPECT(sArmoryZeroOwnedFinalElixirs == 2);
+        EXPECT(gold == 6000u);
+    }
+
+    /* Case 2 (Finding 1): Duessel starts with 1 Elixir and sufficient funds ->
+     * shopping list requests 1 additional Elixir, target count is 1 + 1 = 2, buys 1, ends with 2. */
+    {
+        uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, ITEM_ELIXIR, 0 };
+        uint8_t want[4];
+        uint32_t gold = 12000u;
+        int n_want = m10_build_armory_shopping_list(
+            GRADO_CHAR_DUESSEL, 17, gold, 181u, 181u, 1, 15, inv, want);
+
+        EXPECT(n_want == 1);
+        EXPECT(want[0] == ITEM_ELIXIR);
+        EXPECT(m10_armory_target_count_for_want(inv, want, 0) == 2);
+
+        RunSimulatedArmorySession(
+            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        EXPECT(buys == 1);
+        sArmoryOneOwnedFinalElixirs = m10_armory_count_item(inv, ITEM_ELIXIR);
+        EXPECT(sArmoryOneOwnedFinalElixirs == 2);
+        EXPECT(gold == 9000u);
+    }
+
+    /* Case 3: Duessel starts with 1 Elixir and also needs Silver Axe + Silver Lance -> buys all 3, ends with 2 Elixirs. */
+    {
+        uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_ELIXIR, 0, 0, 0 };
+        uint32_t gold = 9500u;
+
+        RunSimulatedArmorySession(
+            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        EXPECT(buys == 3);
+        EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
+        EXPECT(gold == 4300u);
+    }
+
+    /* Case 4: Duessel already owns 2 Elixirs -> requests 0 Elixirs, buys nothing. */
+    {
+        uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, ITEM_ELIXIR, ITEM_ELIXIR };
+        uint32_t gold = 12000u;
+
+        RunSimulatedArmorySession(
+            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        EXPECT(buys == 0);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
+        EXPECT(gold == 12000u);
+    }
+
+    /* Case 5: Duessel starts with 0 Elixirs and only enough gold for 1 (3500G) -> buys 1, exits cleanly. */
+    {
+        uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, 0, 0 };
+        uint32_t gold = 3500u;
+
+        RunSimulatedArmorySession(
+            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        EXPECT(buys == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 1);
+        EXPECT(gold == 500u);
+    }
+
+    sArmoryShopPlanVerified = 1;
+}
+
 int main(void)
 {
     int i;
@@ -3103,6 +3274,7 @@ int main(void)
     RunPathA_Full22Chapters();
     RunPathB_20ChaptersRetreatMatrix();
     RunPathC_FourDirectionsAndFullTables();
+    RunArmoryShoppingPlanRegressions();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -3146,6 +3318,9 @@ int main(void)
     printf("  \"support_chains_verified\": %d,\n", sSupportChainsVerified);
     printf("  \"support_conversations_verified\": %d,\n", sSupportConversationsVerified);
     printf("  \"ending_scenes_total\": %d,\n", sEndingScenesTotal);
+    printf("  \"armory_shop_plan_verified\": %s,\n", sArmoryShopPlanVerified ? "true" : "false");
+    printf("  \"armory_zero_owned_final_elixirs\": %d,\n", sArmoryZeroOwnedFinalElixirs);
+    printf("  \"armory_one_owned_final_elixirs\": %d,\n", sArmoryOneOwnedFinalElixirs);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

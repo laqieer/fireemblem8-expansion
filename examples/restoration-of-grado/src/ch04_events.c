@@ -45,8 +45,8 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  */
 
 static const struct UnitDefinition sGradoCh04PlayerDeploySlots[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 2, .yPosition = 4, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 3, .yPosition = 4, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 2, .yPosition = 4, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 3, .yPosition = 4, .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY } },
     { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
     { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 3, .yPosition = 5, .items = { ITEM_STAFF_HEAL } },
     { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 6, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
@@ -57,8 +57,8 @@ static const struct UnitDefinition sGradoCh04PlayerDeploySlots[] = {
 };
 
 static const struct UnitDefinition sGradoCh04FallbackParty[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 2, .yPosition = 4, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 3, .yPosition = 4, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 2, .yPosition = 4, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 3, .yPosition = 4, .items = { ITEM_SWORD_STEEL, ITEM_AXE_STEEL, ITEM_LANCE_SILVER, ITEM_VULNERARY } },
     { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
     { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 3, .yPosition = 5, .items = { ITEM_STAFF_HEAL } },
     { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 6, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
