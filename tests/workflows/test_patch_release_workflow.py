@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/build.yml"
 PACKAGER = ROOT / "scripts/modernize/package_ci_patch.sh"
 RELEASE = Path("build/expansion-modern-all-locales-all-features/release/aapcs")
-BUILD_COMMAND = ("make", "expansion-modern-map-menu-presentation-check", "-j1")
+BUILD_COMMAND = ("make", "expansion-modern-map-menu-presentation-check", "-j4")
 PACKAGING_NAMES = ("Create and verify patch artifact", "Upload patch-only artifact")
 
 
@@ -188,7 +188,7 @@ class PatchReleaseWorkflowTests(unittest.TestCase):
     def test_mirrored_contract_rejects_publication_drift(self):
         workflow = WORKFLOW.read_text()
         for old, new in (
-            ("bash scripts/modernize/package_ci_patch.sh", "make expansion-modern-map-menu-presentation-check -j1"),
+            ("bash scripts/modernize/package_ci_patch.sh", "make expansion-modern-map-menu-presentation-check -j4"),
             ("${{ secrets.BASEROM_URL }}", "${{ github.token }}"),
             ("path: ${{ runner.temp }}/patch-artifact", "path: build"),
             ("retention-days: 30", "retention-days: 90"),
