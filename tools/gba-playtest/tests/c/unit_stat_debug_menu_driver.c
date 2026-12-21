@@ -69,8 +69,8 @@ CONST_DATA struct ClassData gClassData[8] = {
     },
 };
 
-static u8 sMapUnitBacking[16][16];
-static u8* sMapUnitRows[16];
+static u8 sMapUnitBacking[24][32];
+static u8* sMapUnitRows[24];
 static u16 sBg0Map[32 * 32];
 static u16 sBg1Map[32 * 32];
 
@@ -94,6 +94,7 @@ static int sEndSideWindowsCount = 0;
 static int sEndAllMusCount = 0;
 static int sStartSideWindowsCount = 0;
 static int sResetUnitSpriteHoverCount = 0;
+static int sResetIconGraphicsCount = 0;
 static int sClearBg0Bg1Count = 0;
 static int sDrawUiFrameCount = 0;
 static int sSetupDebugFontCount = 0;
@@ -209,6 +210,7 @@ void EndAllMus(void) { sEndAllMusCount++; }
 void EndPlayerPhaseSideWindows(void) { sEndSideWindowsCount++; }
 void StartPlayerPhaseSideWindows(void) { sStartSideWindowsCount++; }
 void ResetUnitSpriteHover(void) { sResetUnitSpriteHoverCount++; }
+void ResetIconGraphics(void) { sResetIconGraphicsCount++; }
 void RefreshEntityBmMaps(void) { sRefreshEntityCount++; }
 void RenderBmMap(void) { sRenderBmMapCount++; }
 void RefreshUnitSprites(void) { sRefreshSpritesCount++; }
@@ -258,7 +260,7 @@ static void InitMapAndUnits(void)
     memset(sMapUnitBacking, 0, sizeof(sMapUnitBacking));
     memset(&gExpansionUnitStatDebugMenuProbe, 0, sizeof(gExpansionUnitStatDebugMenuProbe));
 
-    for (y = 0; y < 16; ++y)
+    for (y = 0; y < 24; ++y)
         sMapUnitRows[y] = sMapUnitBacking[y];
     gBmMapUnit = sMapUnitRows;
     gBmMapSize.x = 15;
@@ -532,8 +534,9 @@ int main(void)
           "B close must restore saved BG0/BG1 offsets");
     CHECK(sStartSideWindowsCount == 1 && sRefreshEntityCount == 1
           && sRenderBmMapCount == 5 && sRefreshSpritesCount == 5
-          && sEndAllMusCount == 1 && sResetUnitSpriteHoverCount == 1,
-          "open/switch/close must end hover MUs, rerender on 4 unit switches + close, reset unit sprite hover, and restart side windows");
+          && sEndAllMusCount == 1 && sResetUnitSpriteHoverCount == 1
+          && sResetIconGraphicsCount == 1,
+          "open/switch/close must end hover MUs, rerender on 4 unit switches + close, reset icon cache and unit sprite hover, and restart side windows");
 
     /* 7b. Large-map off-screen unit switch snaps gBmSt.camera and rerenders map/sprites. */
     gBmMapSize.x = 30;
@@ -586,10 +589,12 @@ int main(void)
         blue->curHP = savedCur;
         blue->pow = savedPow;
     }
-    /* Mid-session conflict with active DebugTools hub must NOT wipe BG0/BG1 or spawn side windows. */
+    /* Mid-session conflict with active DebugTools hub must NOT wipe BG0/BG1 or spawn side windows,
+     * but must still invalidate the overwritten icon tile cache. */
     {
         int clearBefore = sClearBg0Bg1Count;
         int sideBefore = sStartSideWindowsCount;
+        int iconResetBefore = sResetIconGraphicsCount;
 
         sDebugHubActive = 1;
         StepLoop(0, 0, 0);
@@ -599,7 +604,37 @@ int main(void)
               "mid-session active DebugTools hub must close with REJECTED_CONFLICT");
         CHECK(sClearBg0Bg1Count == clearBefore && sStartSideWindowsCount == sideBefore,
               "conflict close with competing display owner must not clear BG0/BG1 or spawn side windows");
+        CHECK(sResetIconGraphicsCount == iconResetBefore + 1,
+              "conflict close must still invalidate overwritten icon cache via ResetIconGraphics");
         sDebugHubActive = 0;
+    }
+
+    /* 7d. Single-unit map: L/R must be a no-op and preserve the entry snapshot for SELECT reset. */
+    {
+        u32 switchesBefore = gExpansionUnitStatDebugMenuProbe.unitSwitchCount;
+        s8 origLevel = purple->level;
+
+        blue->state |= US_HIDDEN;
+        red->state |= US_HIDDEN;
+        green->state |= US_HIDDEN;
+        gBmSt.playerCursor.x = purple->xPos;
+        gBmSt.playerCursor.y = purple->yPos;
+        CHECK(ExpansionUnitStatDebugMenu_Open() == EXPANSION_UNIT_STAT_OUTCOME_OPENED,
+              "single-unit open on 4P must succeed");
+        StepLoop(0, 0, 0);
+        StepLoop(DPAD_RIGHT, DPAD_RIGHT, DPAD_RIGHT);
+        CHECK(purple->level == origLevel + 1, "single-unit LV RIGHT must increment");
+        StepLoop(R_BUTTON, R_BUTTON, 0);
+        StepLoop(L_BUTTON, L_BUTTON, 0);
+        CHECK(gExpansionUnitStatDebugMenuProbe.unitSwitchCount == switchesBefore,
+              "L/R on single-unit map must not count as a unit switch");
+        StepLoop(SELECT_BUTTON, SELECT_BUTTON, 0);
+        CHECK(purple->level == origLevel,
+              "SELECT after L/R on single-unit map must restore original pre-edit snapshot");
+        StepLoop(B_BUTTON, B_BUTTON, 0);
+        blue->state &= ~US_HIDDEN;
+        red->state &= ~US_HIDDEN;
+        green->state &= ~US_HIDDEN;
     }
     purple->xPos = 9;
     purple->yPos = 5;

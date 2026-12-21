@@ -15,6 +15,7 @@
 #include "event.h"
 #include "fontgrp.h"
 #include "hardware.h"
+#include "icon.h"
 #include "mu.h"
 #include "player_interface.h"
 #include "playerphase.h"
@@ -884,7 +885,7 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
     int i;
     struct Unit* nextUnit;
 
-    if (count <= 0)
+    if (count <= 1)
         return NULL;
 
     for (i = 0; i < count; ++i)
@@ -900,6 +901,9 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
         nextIdx = 0;
     else
         nextIdx = (curIdx + direction + count) % count;
+
+    if (slots[nextIdx] == sUnitStatMenuState.activeSlot)
+        return NULL;
 
     nextUnit = GetUnit(slots[nextIdx]);
     if (!ExpansionUnitStatDebugMenu_IsUnitEligible(nextUnit, slots[nextIdx]))
@@ -951,6 +955,11 @@ static void ExpansionUnitStatDebugMenu_CleanupDisplay(
     sUnitStatMenuState.active = 0;
     sUnitStatMenuState.entryComboHeld = 0;
     gExpansionUnitStatDebugMenuProbe.active = 0;
+
+    /* SetupDebugFontForBG(0, 0) uploads into VRAM 0x5800-0x5FFF, overlapping
+     * cached item icon tiles (src/icon.c:GetIconGfxTileIndex). Always
+     * invalidate the icon cache on exit so subsequent UI reloads icon GFX. */
+    ResetIconGraphics();
 
     displayOwnedByOther =
         (closeOutcome == EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT)
