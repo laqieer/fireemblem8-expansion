@@ -91,6 +91,10 @@ MODERN_GOALS := \
 	expansion-modern-aoe-profile-rom \
 	expansion-modern-aoe-check \
 	expansion-modern-idspace-active-check \
+	expansion-modern-native-project-shard-1-check \
+	expansion-modern-native-project-shard-2-check \
+	expansion-modern-native-project-shard-3-check \
+	expansion-modern-native-project-shard-4-check \
 	expansion-modern-clean
 
 MODERN_CONFIG ?= debug
@@ -5145,14 +5149,85 @@ expansion-modern-review-arm-check: expansion-modern-toolchain-check
 	MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" MODERN_SIZE="$(MODERN_SIZE)" \
 		"$(PYTHON)" -m unittest scripts.workflow_pilot.tests.arm_review_subjects -v
 
+expansion-modern-native-project-shard-1-check: | expansion-modern-boot-check
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
+		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
+		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
+		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
+		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
+		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
+		"$(PYTHON)" -m unittest \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_catalog_tracks_selected_raw_font_assets_for_direct_and_parent_goals \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_default_catalog_header_aliases_resolve_cjk_locales -v
+
+expansion-modern-native-project-shard-2-check: | expansion-modern-boot-check
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
+		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
+		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
+		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
+		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
+		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
+		"$(PYTHON)" -m unittest \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_translation_and_mapping_use_the_real_engine_root \
+		scripts.localization.game_catalog.tests.test_modern_integration.ModernGameLocalizationIntegrationTests.test_modern_generation_passes_the_selected_catalog_profile \
+		scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontNativeTests -v
+
+expansion-modern-native-project-shard-3-check: | expansion-modern-boot-check
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
+		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
+		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
+		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
+		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
+		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
+		"$(PYTHON)" -m unittest \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_text_metrics_read_selected_private_font_objects \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_warm_presplit_dependencies_use_rebuilt_font_metrics \
+		scripts.localization.game_catalog.tests.test_build_fixture.FixtureBuildTests.test_generated_cjk_storage_has_one_measured_native_owner \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionRomTests \
+		scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests -v
+
+expansion-modern-native-project-shard-4-check: | expansion-modern-boot-check
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
+		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
+		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
+		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
+		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
+		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
+		"$(PYTHON)" -m unittest \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_text_context_records_actual_recipes_without_catalog \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_context_keeps_implicit_makefile_with_preloaded_input \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_context_captures_target_specific_native_tools \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_data_dependencies_follow_target_specific_tools \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_public_build_entrypoints_capture_only_c_without_execution \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_cleanup_does_not_import_the_catalog_migrator \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_english_object_does_not_force_declarations \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_payload_preserves_selected_declarations_on_source_mismatch \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_cjk_fonts_bootstrap_without_payload_generation \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_regional_metrics_and_cross_slot_relocations_are_native \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_code_is_compiled_in_the_original_logical_object_slot \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_english_source_generates_and_compiles_its_own_message_header \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_font_binary_is_preprocessed_and_compiled_in_its_existing_slot \
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_modern_project_link_preparation_builds_real_shared_assembly \
+		scripts.localization.game_catalog.tests.runtime.initial_cache_native -v
+
 ifeq ($(MODERN_CONFIG),debug)
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY := \
 		expansion-modern-autoplay-accelerated-fidelity-check
 MODERN_LINKER_CHECK_PHASE_CONTROL_ROM := \
 		expansion-modern-debugtools-phase-control-profile-rom
+MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS := \
+		expansion-modern-native-project-shard-1-check \
+		expansion-modern-native-project-shard-2-check \
+		expansion-modern-native-project-shard-3-check \
+		expansion-modern-native-project-shard-4-check
 else
 MODERN_LINKER_CHECK_ACCELERATED_FIDELITY :=
 MODERN_LINKER_CHECK_PHASE_CONTROL_ROM :=
+MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS :=
 endif
 
 expansion-modern-linker-check: expansion-modern-review-arm-check \
@@ -5166,6 +5241,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-blue-phase-delegate-check \
 		expansion-modern-starter-runtime-check \
 		expansion-modern-boot-check \
+		$(MODERN_LINKER_CHECK_NATIVE_PROJECT_SHARDS) \
 		expansion-modern-title-check \
 		expansion-modern-debugtools-check \
 		expansion-modern-debugtools-timer-check \
@@ -5204,32 +5280,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
 		"$(PYTHON)" -m unittest \
 		scripts.modernize.tests.test_expansion_config.BluePhaseDelegateFlagTests \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_text_context_records_actual_recipes_without_catalog \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_context_keeps_implicit_makefile_with_preloaded_input \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_context_captures_target_specific_native_tools \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_parallel_capture_reads_only_complete_dependency_products \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_data_dependencies_follow_target_specific_tools \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_public_build_entrypoints_capture_only_c_without_execution \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_text_metrics_read_selected_private_font_objects \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_warm_presplit_dependencies_use_rebuilt_font_metrics \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_cleanup_does_not_import_the_catalog_migrator \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_english_object_does_not_force_declarations \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_catalog_tracks_selected_raw_font_assets_for_direct_and_parent_goals \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_default_catalog_header_aliases_resolve_cjk_locales \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_payload_preserves_selected_declarations_on_source_mismatch \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_cjk_fonts_bootstrap_without_payload_generation \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_regional_metrics_and_cross_slot_relocations_are_native \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_translation_and_mapping_use_the_real_engine_root \
-		scripts.localization.game_catalog.tests.test_modern_integration.ModernGameLocalizationIntegrationTests.test_modern_generation_passes_the_selected_catalog_profile \
-		scripts.localization.game_catalog.tests.test_build_fixture.FixtureBuildTests.test_generated_cjk_storage_has_one_measured_native_owner \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_code_is_compiled_in_the_original_logical_object_slot \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_english_source_generates_and_compiles_its_own_message_header \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_selected_font_binary_is_preprocessed_and_compiled_in_its_existing_slot \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_modern_project_link_preparation_builds_real_shared_assembly \
-		scripts.modernize.tests.test_expansion_config.ProjectSelectionRomTests \
-		scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontNativeTests \
-		scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests \
-		scripts.localization.game_catalog.tests.runtime.initial_cache_native -v
+		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_parallel_capture_reads_only_complete_dependency_products -v
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
 		-u GBA_PLAYTEST_HOST_ONLY \
 		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
@@ -5249,6 +5300,10 @@ endif
 		'$(MODERN_CONFIG)' '$(MODERN_ABI)'
 
 .PHONY: \
+	expansion-modern-native-project-shard-1-check \
+	expansion-modern-native-project-shard-2-check \
+	expansion-modern-native-project-shard-3-check \
+	expansion-modern-native-project-shard-4-check \
 	expansion-modern-title-check \
 	expansion-modern-debugtools-check \
 	expansion-modern-debugtools-timer-check \

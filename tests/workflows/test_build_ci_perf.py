@@ -17,6 +17,7 @@ from scripts.localization.game_catalog import build as catalog_build
 from scripts.localization.game_catalog import compiled_inputs
 from scripts.localization.game_locales import width_contract
 from scripts.modernize.tests.make_database import (
+    make_database_rule,
     make_database_rule_header,
     make_database_variable,
 )
@@ -752,6 +753,11 @@ class ModernMakePerfWiringTests(unittest.TestCase):
         assert debug_header is not None
         self.assertIn("expansion-modern-debugtools-phase-control-check", debug_header)
         self.assertIn("expansion-modern-debugtools-phase-control-profile-rom", debug_header)
+        for shard_idx in range(1, 5):
+            self.assertIn(
+                f"expansion-modern-native-project-shard-{shard_idx}-check",
+                debug_header,
+            )
 
         release_db = self._make_db("MODERN_CONFIG=release", "MODERN_ABI=aapcs")
         release_header = make_database_rule_header(release_db, "expansion-modern-linker-check")
@@ -759,6 +765,33 @@ class ModernMakePerfWiringTests(unittest.TestCase):
         assert release_header is not None
         self.assertIn("expansion-modern-debugtools-phase-control-check", release_header)
         self.assertNotIn("expansion-modern-debugtools-phase-control-profile-rom", release_header)
+        for shard_idx in range(1, 5):
+            self.assertNotIn(
+                f"expansion-modern-native-project-shard-{shard_idx}-check",
+                release_header,
+            )
+
+        # Exact 27-target bijection across the 4 parallel debug shards + linker-check recipe.
+        collected: list[str] = []
+        for target_name in (
+            "expansion-modern-native-project-shard-1-check",
+            "expansion-modern-native-project-shard-2-check",
+            "expansion-modern-native-project-shard-3-check",
+            "expansion-modern-native-project-shard-4-check",
+            "expansion-modern-linker-check",
+        ):
+            rule = make_database_rule(debug_db, target_name)
+            self.assertIsNotNone(rule)
+            assert rule is not None
+            for line in rule.replace("\\\n", " ").splitlines():
+                if not line.startswith("\t") or " -m unittest " not in line:
+                    continue
+                if " discover " in line:
+                    continue
+                after = line.split(" -m unittest ", 1)[1].split()
+                collected.extend(tok for tok in after if not tok.startswith("-"))
+        self.assertEqual(len(collected), 27)
+        self.assertEqual(len(set(collected)), 27)
 
 
 class RecursiveWorklistSummaryTests(unittest.TestCase):
