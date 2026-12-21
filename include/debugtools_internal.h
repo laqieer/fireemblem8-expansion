@@ -25,6 +25,7 @@ int DebugTools_RegisterBuiltinAction(const struct DebugToolsAction* action);
 void DebugToolsActions_ForceCleanup(void);
 void DebugTools_EndSessionAfterMenuEnd(struct MenuProc* menu);
 int DebugTools_IsMenuTransitionScheduled(void);
+s8 DebugTools_ClearMenuTransitionSurface(ProcPtr proc);
 void DebugTools_RunMenuTransition(ProcPtr proc);
 void DebugTools_QueueSubmenuTransitionWithBuilder(
     struct MenuProc* menu,
@@ -101,6 +102,7 @@ void DebugToolsDiagnostics_DrawStatusText(
     struct MenuProc* menu,
     const char* text);
 void DebugToolsDiagnostics_ClearOwnedSurface(void);
+void DebugToolsTitle_SyncLiveTilemaps(void);
 void DebugToolsTitle_EnterOverlay(void);
 void DebugToolsTitle_ExitOverlay(void);
 enum DebugToolsResult DebugToolsDiagnostics_RefreshSnapshot(void);

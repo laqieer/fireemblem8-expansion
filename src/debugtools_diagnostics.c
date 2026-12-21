@@ -83,6 +83,7 @@ struct DebugToolsDisplayOwnerProc
     u8 endMode;
     u8 hasStatusText;
     u8 restartSideWindows;
+    u8 titleOverlayActive;
 };
 
 struct DebugToolsDiagnosticsScratchProc
@@ -214,7 +215,7 @@ static int DebugToolsDiagnostics_HasLiveSideWindows(void)
 }
 
 static u32 DebugToolsDiagnostics_RestoreDisplay(
-    const struct DebugToolsDisplayOwnerProc* owner)
+    struct DebugToolsDisplayOwnerProc* owner)
 {
     u32 mismatch = 0;
     int bg;
@@ -222,9 +223,11 @@ static u32 DebugToolsDiagnostics_RestoreDisplay(
     int y;
     int index = 0;
 
-    if (DebugToolsDiagnostics_GetSessionContext()
-        == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+    if (owner->titleOverlayActive)
+    {
         DebugToolsTitle_ExitOverlay();
+        owner->titleOverlayActive = 0;
+    }
 
     if (owner->restartSideWindows)
     {
@@ -545,6 +548,7 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
     displayOwner->endMode = DEBUGTOOLS_END_EXTERNAL;
     displayOwner->hasStatusText = 0;
     displayOwner->restartSideWindows = 0;
+    displayOwner->titleOverlayActive = 0;
     displayOwner->statusMenu = NULL;
     displayOwner->statusChr = 0;
     displayOwner->restoreFont = gActiveFont;
@@ -576,10 +580,13 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
         DebugToolsDiagnostics_Hash(
             BG_GetMapBuffer(2), 32 * 32 * sizeof(u16));
     memset(&scratch->scratch, 0, sizeof(scratch->scratch));
+    if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        DebugToolsTitle_SyncLiveTilemaps();
     DebugToolsDiagnostics_CaptureDisplay();
     if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
     {
         DebugToolsTitle_EnterOverlay();
+        displayOwner->titleOverlayActive = 1;
     }
     else if ((context == DEBUGTOOLS_DIAG_CONTEXT_MAP
             || context == DEBUGTOOLS_DIAG_CONTEXT_PREP)

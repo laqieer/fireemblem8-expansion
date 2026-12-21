@@ -382,8 +382,16 @@ void Menu_OnIdle(struct MenuProc* proc)
 
     if (proc->state & MENU_STATE_FROZEN)
     {
+#ifndef FE8_ARCHIVAL_BUILD
+        if (!(proc->state & MENU_STATE_NOCURSOR))
+        {
+            GetMenuCursorPosition(proc, &x, &y);
+            DisplayFrozenUiHand(x, y);
+        }
+#else
         GetMenuCursorPosition(proc, &x, &y);
         DisplayFrozenUiHand(x, y);
+#endif
 
         return;
     }

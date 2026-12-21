@@ -145,6 +145,7 @@ struct DebugToolsMenuTransitionProc
     /* 38 */ struct Font* restoreFont;
     /* 3C */ u16 textBase;
     /* 3E */ u8 target;
+    /* 3F */ u8 surfaceCleared;
 };
 
 static int DebugTools_StartMenuTransition(
@@ -195,52 +196,63 @@ static int DebugToolsHub_IsEnginePage(void)
 
 static u8 DebugToolsHub_SwitchPage(struct MenuProc* menu, int delta);
 
+static u16 DebugToolsHub_GetContextHotkeyMask(
+    enum DebugToolsDiagnosticsContext context)
+{
+    switch (context)
+    {
+    case DEBUGTOOLS_DIAG_CONTEXT_TITLE:
+        return FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK;
+
+    case DEBUGTOOLS_DIAG_CONTEXT_MAP:
+        return FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK;
+
+    case DEBUGTOOLS_DIAG_CONTEXT_PREP:
+        return FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK;
+
+    default:
+        return 0;
+    }
+}
+
 static u8 DebugToolsHub_ConsumeEntryCombo(
     struct MenuProc* menu,
     struct MenuItemProc* item)
 {
     enum DebugToolsDiagnosticsContext context =
         DebugToolsDiagnostics_GetSessionContext();
-    u16 mask;
+    u16 mask = DebugToolsHub_GetContextHotkeyMask(context);
 
     (void)item;
 
+    /* Check the active context's entry combo BEFORE L pagination so a held
+     * SELECT + new L under a SELECT+L Map/Prep hotkey override always acts
+     * as a reentrant no-op instead of flipping pages. */
+    if (mask != 0
+        && (gKeyStatusPtr->heldKeys & mask) == mask
+        && (gKeyStatusPtr->newKeys & mask) != 0)
+    {
+        if (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
+            && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN))
+            gDebugToolsProbe.prepScreenObservedCount++;
+
+        DebugTools_OpenHub();
+        gKeyStatusPtr->newKeys = 0;
+        return 0;
+    }
+
     if ((gKeyStatusPtr->newKeys & L_BUTTON) != 0
+        && (gKeyStatusPtr->heldKeys
+            & (SELECT_BUTTON | START_BUTTON | R_BUTTON
+                | A_BUTTON | B_BUTTON)) == 0
         && (gKeyStatusPtr->newKeys
-            & (A_BUTTON | B_BUTTON | R_BUTTON | SELECT_BUTTON)) == 0)
+            & (SELECT_BUTTON | START_BUTTON | R_BUTTON
+                | A_BUTTON | B_BUTTON)) == 0)
     {
         gKeyStatusPtr->newKeys &= (u16)~L_BUTTON;
         return DebugToolsHub_SwitchPage(menu, -1);
     }
 
-    switch (context)
-    {
-    case DEBUGTOOLS_DIAG_CONTEXT_TITLE:
-        mask = FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK;
-        break;
-
-    case DEBUGTOOLS_DIAG_CONTEXT_MAP:
-        mask = FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK;
-        break;
-
-    case DEBUGTOOLS_DIAG_CONTEXT_PREP:
-        mask = FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK;
-        break;
-
-    default:
-        return 0;
-    }
-
-    if ((gKeyStatusPtr->heldKeys & mask) != mask
-        || (gKeyStatusPtr->newKeys & mask) == 0)
-        return 0;
-
-    if (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN))
-        gDebugToolsProbe.prepScreenObservedCount++;
-
-    DebugTools_OpenHub();
-    gKeyStatusPtr->newKeys = 0;
     return 0;
 }
 
@@ -277,6 +289,10 @@ static u8 DebugToolsHub_SwitchPage(struct MenuProc* menu, int delta)
 
 static u8 DebugToolsHub_NextPage(struct MenuProc* menu)
 {
+    if ((gKeyStatusPtr->heldKeys
+            & (SELECT_BUTTON | START_BUTTON | L_BUTTON)) != 0)
+        return 0;
+
     return DebugToolsHub_SwitchPage(menu, 1);
 }
 
@@ -675,12 +691,6 @@ static void DebugToolsHub_RuntimeTestViews(ProcPtr proc)
             return;
         }
 
-        sDebugToolsRuntimeViewStage = 2;
-        return;
-
-    case 2:
-        if (menu == NULL || !DebugToolsHub_IsDiagnosticsPage())
-            return;
         DebugToolsHub_RefreshSelected(menu, NULL);
         DebugToolsHub_NextPage(menu);
         sDebugToolsRuntimeEngineWait = 0;
@@ -1139,6 +1149,7 @@ static int DebugTools_StartMenuTransition(
     proc->restoreFont = sMenuTextScope.restoreFont;
     proc->textBase = sMenuTextScope.counterBase;
     proc->target = target;
+    proc->surfaceCleared = 0;
 
     sDebugMenuState |= DEBUGTOOLS_STATE_TRANSITION_SCHEDULED;
     return 1;
@@ -1217,21 +1228,44 @@ static enum DebugToolsResult DebugTools_OpenHubInternal(void)
     return DEBUGTOOLS_OK;
 }
 
-void DebugTools_RunMenuTransition(ProcPtr proc)
+/* Phase 1 (PROC_CALL_2): for SUBMENU/HUB transitions, end any deferred menu,
+ * clear the owned BG0/BG1 EWRAM tilemaps, and return FALSE (0) to yield across
+ * VBlank so hardware VRAM tilemaps flush before Phase 2 rewinds chr_counter
+ * and calls InitText(). For final CLEANUP, return TRUE (1) so teardown runs
+ * on the established close frame without an extra inter-menu VBlank delay. */
+s8 DebugTools_ClearMenuTransitionSurface(ProcPtr proc)
 {
     struct DebugToolsMenuTransitionProc* transition = proc;
-    const struct MenuDef* submenuDef = transition->menuDef;
     int target = transition->target;
 
     if (transition->menuToEnd != NULL)
+    {
         EndMenu(transition->menuToEnd);
+        transition->menuToEnd = NULL;
+    }
 
     if (target == DEBUGTOOLS_TRANSITION_HUB)
         DebugToolsSaveState_OnHubReturn();
 
     if (target == DEBUGTOOLS_TRANSITION_SUBMENU
         || target == DEBUGTOOLS_TRANSITION_HUB)
+    {
         DebugToolsDiagnostics_ClearOwnedSurface();
+        transition->surfaceCleared = 1;
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+void DebugTools_RunMenuTransition(ProcPtr proc)
+{
+    struct DebugToolsMenuTransitionProc* transition = proc;
+    const struct MenuDef* submenuDef = transition->menuDef;
+    int target = transition->target;
+
+    if (!transition->surfaceCleared)
+        DebugTools_ClearMenuTransitionSurface(proc);
 
     if (transition->textOwnerFont != NULL)
         transition->textOwnerFont->chr_counter = transition->textBase;
@@ -1273,6 +1307,7 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
 struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] =
 {
     PROC_YIELD,
+    PROC_CALL_2(DebugTools_ClearMenuTransitionSurface),
     PROC_CALL(DebugTools_RunMenuTransition),
     PROC_END
 };

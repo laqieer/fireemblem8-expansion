@@ -494,6 +494,10 @@ void DebugToolsDiagnostics_OnSessionRestored(void)
     sRestoredCount++;
 }
 
+void DebugToolsTitle_SyncLiveTilemaps(void)
+{
+}
+
 void DebugToolsTitle_EnterOverlay(void)
 {
 }

@@ -218,6 +218,11 @@ static void DebugToolsTools_FormatFlagStatus(
     char* values,
     char* redMode,
     char* greenMode);
+static void DebugToolsTools_FormatOwnedFlagStatus(
+    char* out,
+    const char* redMode,
+    const char* greenMode);
+static void DebugToolsTools_ShowStatusLine(const char* text);
 static void DebugToolsTools_DrawFlagStatus(
     const char* values,
     const char* redMode,
@@ -267,7 +272,11 @@ static void DebugToolsTools_FlagMenuOnInit(struct MenuProc* menu)
     DebugToolsTools_FormatFlagStatus(values, redMode, greenMode);
     if (DebugToolsDiagnostics_GetActiveMenu() != NULL)
     {
-        DebugToolsDiagnostics_DrawStatusText(menu, values);
+        char ownedStatus[64];
+
+        DebugToolsTools_FormatOwnedFlagStatus(ownedStatus, redMode, greenMode);
+        DebugToolsTools_ShowStatusLine(ownedStatus);
+        DebugToolsDiagnostics_DrawStatusText(menu, ownedStatus);
         return;
     }
 
@@ -361,6 +370,19 @@ static void DebugToolsTools_FormatFlagStatus(
     sprintf(redMode, "R:%d", (int)gDebugToolsProbe.phaseControlRedModeSample);
     sprintf(greenMode, "G:%d", (int)gDebugToolsProbe.phaseControlGreenModeSample);
 #endif
+}
+
+static void DebugToolsTools_FormatOwnedFlagStatus(
+    char* out,
+    const char* redMode,
+    const char* greenMode)
+{
+    sprintf(out, "T%d/%d/%d %s %s",
+        (int)gDebugToolsProbe.phaseControlTurnSample,
+        (int)gDebugToolsProbe.chapterIndexSample,
+        (int)gDebugToolsProbe.debugFlagLastValue,
+        redMode,
+        greenMode);
 }
 
 static void DebugToolsTools_DrawFlagStatus(
@@ -2354,6 +2376,45 @@ CONST_DATA static struct MenuItemDef sDebugToolsConvoyMenuItems[] = {
     { 0 },
 };
 
+#ifdef MODERN
+static int DebugToolsFlag_ModeMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int isActive = 0;
+
+    DebugToolsPhaseControl_Sample();
+    if (item->def->overrideId == DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID)
+        isActive = gDebugToolsProbe.phaseControlRedModeSample
+            == DEBUGTOOLS_PHASE_CONTROL_COMPUTER;
+    else if (item->def->overrideId == DEBUGTOOLS_RED_BLOCKED_OVERRIDE_ID)
+        isActive = gDebugToolsProbe.phaseControlRedModeSample
+            == DEBUGTOOLS_PHASE_CONTROL_BLOCKED;
+    else if (item->def->overrideId == DEBUGTOOLS_GREEN_COMPUTER_OVERRIDE_ID)
+        isActive = gDebugToolsProbe.phaseControlGreenModeSample
+            == DEBUGTOOLS_PHASE_CONTROL_COMPUTER;
+    else if (item->def->overrideId == DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID)
+        isActive = gDebugToolsProbe.phaseControlGreenModeSample
+            == DEBUGTOOLS_PHASE_CONTROL_BLOCKED;
+
+    if (item->availability == MENU_DISABLED)
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
+    else if (isActive)
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GREEN);
+
+    Text_DrawString(
+        &item->text,
+        ExpansionLocale_ResolveCurrent((ExpansionMsgId)item->def->helpMsgId));
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+    return 0;
+}
+#endif
+
 CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
     DEBUGTOOLS_ROM_MENU_ITEM(
         "Confirm Toggle Flag",
@@ -2370,26 +2431,42 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
         EXP_MSG_DEBUG_CONFIRM_TURN_DECREMENT,
         DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID,
         DebugToolsPhaseControl_ConfirmTurnDecrement),
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply R CPU",
-        EXP_MSG_DEBUG_CONFIRM_RED_COMPUTER,
-        DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmRedComputer),
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply R Block",
-        EXP_MSG_DEBUG_CONFIRM_RED_BLOCKED,
-        DEBUGTOOLS_RED_BLOCKED_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmRedBlocked),
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply G CPU",
-        EXP_MSG_DEBUG_CONFIRM_GREEN_COMPUTER,
-        DEBUGTOOLS_GREEN_COMPUTER_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmGreenComputer),
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply G Block",
-        EXP_MSG_DEBUG_CONFIRM_GREEN_BLOCKED,
-        DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmGreenBlocked),
+    {
+        .name = "Apply R CPU",
+        .overrideId = DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsPhaseControl_ConfirmRedComputer,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_RED_COMPUTER,
+            DebugToolsFlag_ModeMenuItemDraw)
+    },
+    {
+        .name = "Apply R Block",
+        .overrideId = DEBUGTOOLS_RED_BLOCKED_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsPhaseControl_ConfirmRedBlocked,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_RED_BLOCKED,
+            DebugToolsFlag_ModeMenuItemDraw)
+    },
+    {
+        .name = "Apply G CPU",
+        .overrideId = DEBUGTOOLS_GREEN_COMPUTER_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsPhaseControl_ConfirmGreenComputer,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_GREEN_COMPUTER,
+            DebugToolsFlag_ModeMenuItemDraw)
+    },
+    {
+        .name = "Apply G Block",
+        .overrideId = DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsPhaseControl_ConfirmGreenBlocked,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_GREEN_BLOCKED,
+            DebugToolsFlag_ModeMenuItemDraw)
+    },
     DEBUGTOOLS_ROM_MENU_ITEM(
         "Back",
         EXP_MSG_FRAMEWORK_BACK,
@@ -2549,9 +2626,16 @@ static u8 DebugToolsActions_FlagInspectSelected(struct MenuProc* menu, struct Me
     DebugTools_LogEvent(DEBUGTOOLS_LOG_FLAG_INSPECT,
         gDebugToolsProbe.chapterIndexSample, gDebugToolsProbe.debugFlagLastValue);
     if (DebugToolsDiagnostics_GetActiveMenu() != NULL)
-        DebugToolsTools_ShowStatusLine(values);
+    {
+        char ownedStatus[64];
+
+        DebugToolsTools_FormatOwnedFlagStatus(ownedStatus, redMode, greenMode);
+        DebugToolsTools_ShowStatusLine(ownedStatus);
+    }
     else
+    {
         DebugToolsTools_DrawFlagStatus(values, redMode, greenMode);
+    }
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsFlagMenuDef);
 

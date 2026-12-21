@@ -65,7 +65,7 @@
     },
     {
       "frame": 1330,
-      "framebuffer_hash": "fnv1a64-rgb24:d23d7bfe19fd0101",
+      "framebuffer_hash": "fnv1a64-rgb24:2dcaeeea86597cb6",
       "name": "volatile-armed",
       "probes": [
         {

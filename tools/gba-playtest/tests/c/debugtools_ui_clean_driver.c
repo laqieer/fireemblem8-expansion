@@ -116,8 +116,11 @@ static int sEndSideWindowsCalls;
 static int sStartSideWindowsCalls;
 static int sTitleEnterCalls;
 static int sTitleExitCalls;
+static int sTitleSyncCalls;
 static int sWeatherIdleCalls;
 static int sPutTextCalls;
+static int sInitTextCalls;
+static int sLastBgSyncMask;
 static char sLastDrawnStrings[16][64];
 static int sLastDrawnStringCount;
 static char sSharedLocaleBuf[64];
@@ -252,7 +255,7 @@ void BG_SetPosition(u16 bg, u16 x, u16 y)
     gLCDControlBuffer.bgoffset[bg & 3].y = y;
 }
 
-void BG_EnableSyncByMask(int mask) { (void)mask; }
+void BG_EnableSyncByMask(int mask) { sLastBgSyncMask |= mask; }
 void EnablePaletteSync(void) {}
 void LockGame(void) { gBmSt.lock++; }
 void UnlockGame(void) { gBmSt.lock--; }
@@ -276,11 +279,13 @@ void EndPlayerPhaseSideWindows(void)
     ClearBg0Bg1();
 }
 
+void DebugToolsTitle_SyncLiveTilemaps(void) { sTitleSyncCalls++; }
 void DebugToolsTitle_EnterOverlay(void) { sTitleEnterCalls++; }
 void DebugToolsTitle_ExitOverlay(void) { sTitleExitCalls++; }
 
 void InitText(struct Text* text, int tileWidth)
 {
+    sInitTextCalls++;
     memset(text, 0, sizeof(*text));
     text->chr_position = gActiveFont->chr_counter;
     text->tile_width = (u8)tileWidth;
@@ -463,13 +468,69 @@ int DebugMenu_FogDraw(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (v
 u8 DebugMenu_FogEffect(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
 u8 DebugMenu_FogIdle(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
 
+static void RunPendingTransitionTwoPhase(int expectSurfaceClear)
+{
+    u16 chrBefore;
+    int initTextBefore;
+
+    if (sTransitionProc.proc_script != gProcScr_DebugToolsMenuTransition)
+        return;
+
+    chrBefore = gActiveFont->chr_counter;
+    initTextBefore = sInitTextCalls;
+    sLastBgSyncMask = 0;
+
+    /* Phase 1 (PROC_CALL_2): clears owned BG0/BG1 tilemaps, queues VBlank sync,
+     * and returns FALSE (0) to yield across VBlank WITHOUT rewinding chr_counter
+     * or calling InitText()! For final CLEANUP, returns TRUE (1) immediately. */
+    {
+        s8 cont = DebugTools_ClearMenuTransitionSurface(&sTransitionProc);
+
+        if (expectSurfaceClear && cont != FALSE)
+        {
+            fprintf(stderr,
+                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 did not yield across VBlank\n");
+            sInitTextCalls = -999999;
+        }
+        if (!expectSurfaceClear && cont != TRUE)
+        {
+            fprintf(stderr,
+                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: cleanup phase 1 unexpectedly yielded\n");
+            sInitTextCalls = -999999;
+        }
+    }
+
+    if (expectSurfaceClear)
+    {
+        if (gActiveFont->chr_counter != chrBefore)
+        {
+            fprintf(stderr,
+                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 rewound chr_counter before VBlank\n");
+            sInitTextCalls = -999999;
+        }
+        if (sInitTextCalls != initTextBefore)
+        {
+            fprintf(stderr,
+                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 called InitText before VBlank\n");
+            sInitTextCalls = -999999;
+        }
+        if ((sLastBgSyncMask & (BG0_SYNC_BIT | BG1_SYNC_BIT))
+            != (BG0_SYNC_BIT | BG1_SYNC_BIT))
+        {
+            fprintf(stderr,
+                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 did not queue BG0|BG1 VBlank sync\n");
+            sInitTextCalls = -999999;
+        }
+    }
+
+    /* Simulate VBlank between phase 1 and phase 2, then run phase 2. */
+    sTransitionProc.proc_script = NULL;
+    DebugTools_RunMenuTransition(&sTransitionProc);
+}
+
 static void RunPendingTransition(void)
 {
-    if (sTransitionProc.proc_script == gProcScr_DebugToolsMenuTransition)
-    {
-        sTransitionProc.proc_script = NULL;
-        DebugTools_RunMenuTransition(&sTransitionProc);
-    }
+    RunPendingTransitionTwoPhase(0);
 }
 
 static void ResetMapContext(void)
@@ -534,16 +595,32 @@ int main(void)
     sMapActive = 0;
     sPlayerPhaseActive = 0;
     sSideWindowsActive = 0;
+    sTitleSyncCalls = 0;
     sTitleEnterCalls = 0;
     sTitleExitCalls = 0;
     DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_TITLE);
     CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "title hub must open");
+    CHECK(sTitleSyncCalls == 1, "title hub must sync live VRAM tilemaps before capture");
     CHECK(sTitleEnterCalls == 1, "title hub must enter isolated Title overlay");
     CHECK((sActiveMenu.state & MENU_STATE_NOCURSOR) != 0,
           "title hub must suppress broken logo-tile hand sprite");
     CHECK(sActiveMenu.rect.y == 2, "hub menu must start at row 2");
     CHECK(sActiveMenu.rect.y + sActiveMenu.rect.h <= 20,
           "title hub page 1 must fit inside 20 tile rows");
+
+    /* Finding 7: verify gProcScr_DebugToolsMenuTransition separates clearing
+     * the owned surface from chr_counter rewind + InitText across a PROC_YIELD. */
+    CHECK(gProcScr_DebugToolsMenuTransition[0].opcode == 0x0E
+          && gProcScr_DebugToolsMenuTransition[0].dataImm == 0
+          && gProcScr_DebugToolsMenuTransition[1].opcode == 0x16
+          && gProcScr_DebugToolsMenuTransition[1].dataPtr
+              == (const void*)DebugTools_ClearMenuTransitionSurface
+          && gProcScr_DebugToolsMenuTransition[2].opcode == 0x02
+          && gProcScr_DebugToolsMenuTransition[2].dataPtr
+              == (const void*)DebugTools_RunMenuTransition
+          && gProcScr_DebugToolsMenuTransition[3].opcode == 0x00,
+          "gProcScr_DebugToolsMenuTransition must yield across VBlank via PROC_CALL_2 between clear and InitText");
+
     EndMenu(&sActiveMenu);
     RunPendingTransition();
     CHECK(sTitleExitCalls == 1, "title hub close must restore Title overlay");
@@ -619,11 +696,14 @@ int main(void)
         if (page < 3)
         {
             /* Paint sentinel garbage on BG0/BG1 row 18 to verify transition
-             * clears the full owned surface before opening the next page. */
+             * clears the full owned surface BEFORE VBlank and only rewinds
+             * chr_counter + calls InitText AFTER VBlank. */
             gBG0TilemapBuffer[TILEMAP_INDEX(5, 18)] = 0xBEEF;
             gBG1TilemapBuffer[TILEMAP_INDEX(5, 18)] = 0xCAFE;
             gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
-            RunPendingTransition();
+            RunPendingTransitionTwoPhase(1);
+            CHECK(sInitTextCalls > 0,
+                  "two-phase page transition must clear before VBlank and InitText after VBlank");
             CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(5, 18)] == 0
                   && gBG1TilemapBuffer[TILEMAP_INDEX(5, 18)] == 0,
                   "page transition must clear owned BG0/BG1 surface");
@@ -633,14 +713,38 @@ int main(void)
     for (i = 1; i <= 10; ++i)
         CHECK(seenBuiltins[i] == 1, "all 10 built-ins must be reachable across pagination");
 
+    /* Finding 6: held SELECT + new L must NEVER paginate (under both default
+     * SELECT+R and SELECT+L Map/Prep hotkey override!). */
+    sKeyStatus.heldKeys = SELECT_BUTTON | L_BUTTON;
+    sKeyStatus.newKeys = L_BUTTON;
+    sActiveMenu.menuItems[sActiveMenu.itemCurrent]->def->onIdle(
+        &sActiveMenu, sActiveMenu.menuItems[sActiveMenu.itemCurrent]);
+    CHECK(!DebugTools_IsMenuTransitionScheduled(),
+          "held SELECT + new L must NOT trigger L pagination");
+#if (FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK) == (SELECT_BUTTON | L_BUTTON)
+    CHECK(sKeyStatus.newKeys == 0,
+          "SELECT+L Map override must consume reentrant held SELECT + new L");
+#endif
+    sKeyStatus.heldKeys = SELECT_BUTTON | R_BUTTON;
+    sKeyStatus.newKeys = R_BUTTON;
+    sActiveMenu.menuItems[sActiveMenu.itemCurrent]->def->onIdle(
+        &sActiveMenu, sActiveMenu.menuItems[sActiveMenu.itemCurrent]);
+    CHECK(!DebugTools_IsMenuTransitionScheduled(),
+          "held SELECT + new R must NOT trigger R pagination");
+    sKeyStatus.heldKeys = 0;
+    sKeyStatus.newKeys = 0;
+
     /* Bidirectional L pagination: Engine (3) -> State (2) -> Page 2 (1) -> Page 1 (0) */
     for (page = 0; page < 3; ++page)
     {
+        sKeyStatus.heldKeys = L_BUTTON;
         sKeyStatus.newKeys = L_BUTTON;
         sActiveMenu.menuItems[sActiveMenu.itemCurrent]->def->onIdle(
             &sActiveMenu, sActiveMenu.menuItems[sActiveMenu.itemCurrent]);
         CHECK((sKeyStatus.newKeys & L_BUTTON) == 0, "L pagination must consume L_BUTTON");
-        RunPendingTransition();
+        sKeyStatus.heldKeys = 0;
+        RunPendingTransitionTwoPhase(1);
+        CHECK(sInitTextCalls > 0, "L page transition must preserve two-phase VBlank ordering");
     }
     CHECK(strcmp(sActiveMenu.menuItems[0]->def->name, "Fast Boot: Chapter 2") == 0,
           "three L presses from Engine must return to Page 1");
@@ -654,7 +758,8 @@ int main(void)
     }
     sActiveMenu.menuItems[1]->def->onSelected(&sActiveMenu, sActiveMenu.menuItems[1]);
     EndMenu(&sActiveMenu);
-    RunPendingTransition();
+    RunPendingTransitionTwoPhase(1);
+    CHECK(sInitTextCalls > 0, "submenu transition must preserve two-phase VBlank ordering");
     CHECK(sActiveMenu.def == &gDebugToolsWeatherMenuDef,
           "selecting row 1 must transition to Weather submenu");
     CHECK(sActiveMenu.rect.y == 2 && sActiveMenu.rect.y + sActiveMenu.rect.h <= 20,
@@ -689,6 +794,34 @@ int main(void)
     CHECK(!DebugTools_IsHubActive(), "closing Hub must end session");
     CHECK(sStartSideWindowsCalls == 1 && sSideWindowsActive == 1,
           "closing Map Hub must cleanly restart PlayerPhaseSideWindows");
+
+    /* === 4. Finding 6 (Prep context): held SELECT + new L must NOT paginate === */
+    ResetMapContext();
+    sPlayerPhaseActive = 0;
+    sPrepActive = 1;
+    sSideWindowsActive = 0;
+    gPlaySt.chapterStateBits = PLAY_FLAG_PREPSCREEN;
+    gDebugToolsProbe.prepScreenObservedCount = 0;
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "prep hub must open");
+    gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
+    RunPendingTransitionTwoPhase(1);
+    sKeyStatus.heldKeys = SELECT_BUTTON | L_BUTTON;
+    sKeyStatus.newKeys = L_BUTTON;
+    sActiveMenu.menuItems[sActiveMenu.itemCurrent]->def->onIdle(
+        &sActiveMenu, sActiveMenu.menuItems[sActiveMenu.itemCurrent]);
+    CHECK(!DebugTools_IsMenuTransitionScheduled(),
+          "Prep: held SELECT + new L must NOT paginate");
+#if (FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK) == (SELECT_BUTTON | L_BUTTON)
+    CHECK(sKeyStatus.newKeys == 0
+          && gDebugToolsProbe.prepScreenObservedCount == 1,
+          "Prep SELECT+L override must consume reentrant combo and observe prep");
+#endif
+    sKeyStatus.heldKeys = 0;
+    sKeyStatus.newKeys = 0;
+    EndMenu(&sActiveMenu);
+    RunPendingTransition();
+    CHECK(!DebugTools_IsHubActive(), "prep hub must close cleanly");
 
     printf("DEBUGTOOLS_UI_CLEAN_HOST_TEST: PASS\n");
     return 0;

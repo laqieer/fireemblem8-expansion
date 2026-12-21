@@ -881,19 +881,29 @@ No manual-only visual, audio, or UX criterion remains unresolved.
   reachable via bidirectional `R`/`L` pagination.
 - State and Engine diagnostics resolve each localized token independently with
   zero `ExpansionLocale_ResolveCurrent` static-buffer aliasing.
-- On Title Screen (`en` and `zh-Hans`), `DebugToolsTitle_EnterOverlay()` hosts
-  the UI frame and isolated text font in unused upper VRAM (`0x06008000..0x0600F7FF`)
-  while displaying untouched Title layers on `BG2`/`BG3` and lowering Title
-  sprites to priority 2; closing restores the static Title region `(0,0)-(240,115)`
-  byte-for-byte identically with zero black/yellow corruption.
+- On Title Screen (`en` and `zh-Hans`, including unskipped `mode == 1`
+  `StartTitleScreen_FlagTrue` and prior `0xAA` `ewram_overlay_banim` clobber of
+  `sDebugToolsTitleOverlay`), `DebugToolsTitle_SyncLiveTilemaps()` +
+  `DebugToolsTitle_EnterOverlay()` (gated strictly by
+  `DebugToolsDisplayOwnerProc::titleOverlayActive`) preserve live
+  `VRAM + 0x6800` Dragon Foreground untouched, host the UI frame and isolated
+  text font in unused upper VRAM (`0x06008000..0x0600F7FF`) while displaying
+  untouched Title layers on `BG2`/`BG3` and lowering Title sprites to priority
+  2, keep `Menu_OnIdle` `MENU_STATE_FROZEN` free of `oam2 == 0` logo-tile hand
+  sprites across `R`/`L` page transitions, and restore `VRAM + 0x6800` plus the
+  static Title region `(0,0)-(240,115)` byte-for-byte identically on close.
 - On Map Phase (`en` and `zh-Hans`), `DebugToolsDiagnostics_BeginSession()`
   owns every Hub open, tears down and restarts `PlayerPhaseSideWindows` cleanly,
-  and `DebugTools_RunMenuTransition()` clears the owned `18x20` `BG0`/`BG1`
-  surface before every transition: smaller submenus (`Weather`, `Music Preview`)
-  leave zero stale Hub tiles (`gBG0TilemapBuffer`/`gBG1TilemapBuffer` row 10 ==
-  `0x0000`), closing restores the map and side windows cleanly with zero stuck
-  blue boxes or `花屏`, and `Weather` produces 1 unique text-region hash across
-  6 consecutive idle frames (zero flicker).
+  and `gProcScr_DebugToolsMenuTransition` separates
+  `DebugTools_ClearMenuTransitionSurface()` from `DebugTools_RunMenuTransition()`
+  across VBlank (`PROC_CALL_2` yield) before rewinding `chr_counter` and calling
+  `InitText()`: smaller submenus (`Weather`, `Music Preview`) leave zero stale
+  Hub tiles (`gBG0TilemapBuffer`/`gBG1TilemapBuffer` row 10 == `0x0000`),
+  owned `Flag/Chapter` visibly displays both `redMode` and `greenMode` in the
+  `y=0..1` banner and green active-mode rows without touching `BG2`, closing
+  restores the map and side windows cleanly with zero stuck blue boxes or `花屏`,
+  and `Weather` produces 1 unique text-region hash across 6 consecutive idle
+  frames (zero flicker).
 
 ### Negative control
 
@@ -901,22 +911,28 @@ No manual-only visual, audio, or UX criterion remains unresolved.
   zero times (proving zero idle `ClearText` VRAM redraws), while `DPAD_LEFT`
   and `DPAD_RIGHT` still delegate directly to dormant `DebugMenu_WeatherIdle`
   without editing `src/bmdebug.c`.
+- A synthetic 9-row menu (`y=2`, `real_h=20`, `bottom=22 > 20`) fails the same
+  compiled `CheckMenuFitsScreen()` guard used across all 16 real `MenuDef`s;
+  held `SELECT` + new `L` never paginates (under both default `SELECT+R` and
+  `SELECT+L` Map/Prep hotkey overrides).
 - In modern `release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`),
-  `DebugToolsTitle_EnterOverlay`, `DebugToolsTitle_ExitOverlay`,
-  `sDebugToolsTitleOverlay`, `sDebugToolsDisplayBackup`, and
-  `DebugToolsWeather_OnIdle` are physically omitted from the linked ELF and
-  all release playtest checks remain all-zero.
+  `DebugToolsTitle_SyncLiveTilemaps`, `DebugToolsTitle_EnterOverlay`,
+  `DebugToolsTitle_ExitOverlay`, `sDebugToolsTitleOverlay`,
+  `sDebugToolsDisplayBackup`, `DebugTools_ClearMenuTransitionSurface`,
+  `DebugToolsFlag_ModeMenuItemDraw`, and `DebugToolsWeather_OnIdle` are
+  physically omitted from the linked ELF and all release playtest checks remain
+  all-zero.
 
 ### Interactions and save compatibility
 
 Depends on `src/debugtools_registry.c`, `src/debugtools_diagnostics.c`,
 `src/debugtools_actions.c`, `src/debugtools_tools.c`, `src/debugtools_music.c`,
-`src/debugtools_selector.c`, and `src/titlescreen.c`. Preserves
-`DEBUGTOOLS_HUB_MENU_SLOTS == 11`, exact `gDebugToolsProbe` EWRAM address
-(`0x02031818`), `ewram_overlay_debugtools <= 0x630` (`0x5A0` display backup +
-`0x80` Title overlay = `0x620`), `debugtools_diagnostics_data <= 0x70`,
-`FE8_ARCHIVAL_BUILD` exclusion, and zero save-format, compatibility-epoch, or
-SRAM impact.
+`src/debugtools_selector.c`, `src/titlescreen.c`, and `src/uimenu.c`
+(`#ifndef FE8_ARCHIVAL_BUILD`). Preserves `DEBUGTOOLS_HUB_MENU_SLOTS == 11`,
+exact `gDebugToolsProbe` EWRAM address (`0x02031818`),
+`ewram_overlay_debugtools <= 0x630` (`0x5A0` display backup + `0x7C` Title
+overlay = `0x61C`), `debugtools_diagnostics_data <= 0x70`, `FE8_ARCHIVAL_BUILD`
+exclusion, and zero save-format, compatibility-epoch, or SRAM impact.
 
 ### Automation
 

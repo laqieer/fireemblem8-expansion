@@ -30,6 +30,10 @@
  * layers on BG2/BG3 while hosting the opaque UI frame + isolated text font
  * on BG0/BG1 in 0x06008000..0x0600F7FF, then restore every BG/palette/map
  * cell cleanly on exit. Lives inside ewram_overlay_debugtools (<= 0x630).
+ *
+ * Session entry/exit is gated strictly by the freshly allocated
+ * DebugToolsDisplayOwnerProc::titleOverlayActive flag rather than any byte
+ * inside this NOLOAD overlay, which is shared with ewram_overlay_banim.
  */
 struct DebugToolsTitleOverlayState
 {
@@ -40,17 +44,24 @@ struct DebugToolsTitleOverlayState
     struct BgCnt savedBgCnt[4];
     struct BlendCnt savedBldcnt;
     struct BgCoords savedBgOffset[2];
-    u8 active;
-    u8 reserved[3];
 };
 
 EWRAM_OVERLAY(debugtools) static struct DebugToolsTitleOverlayState
     sDebugToolsTitleOverlay;
 
+/* Live VRAM 0x6800/0x7000 hold the authoritative Title Screen tilemaps
+ * (including unskipped mode==1 where gBG0TilemapBuffer retains stale
+ * intro-effect TSA). Sync VRAM -> EWRAM before capturing display backup
+ * and never overwrite live Title Screen VRAM from EWRAM. */
+void DebugToolsTitle_SyncLiveTilemaps(void)
+{
+    CpuFastCopy((void*)(VRAM + 0x6800), gBG0TilemapBuffer, 0x800);
+    CpuFastCopy((void*)(VRAM + 0x7000), gBG1TilemapBuffer, 0x800);
+}
+
 void DebugToolsTitle_EnterOverlay(void)
 {
-    if (sDebugToolsTitleOverlay.active)
-        return;
+    memset(&sDebugToolsTitleOverlay, 0, sizeof(sDebugToolsTitleOverlay));
 
     sDebugToolsTitleOverlay.savedDispcnt = gLCDControlBuffer.dispcnt;
     sDebugToolsTitleOverlay.savedBgCnt[0] = gLCDControlBuffer.bg0cnt;
@@ -68,11 +79,6 @@ void DebugToolsTitle_EnterOverlay(void)
         sDebugToolsTitleOverlay.savedPalBg1,
         PAL_BG(BGPAL_WINDOW_FRAME),
         sizeof(sDebugToolsTitleOverlay.savedPalBg1));
-
-    /* Ensure the Title Screen BG0/BG1 maps in VRAM 0x6800/0x7000 match the
-     * current EWRAM buffers before BG2/BG3 display them unchanged. */
-    CpuFastCopy(gBG0TilemapBuffer, (void*)(VRAM + 0x6800), 0x800);
-    CpuFastCopy(gBG1TilemapBuffer, (void*)(VRAM + 0x7000), 0x800);
 
     SetBackgroundTileDataOffset(2, 0x0000);
     SetBackgroundMapDataOffset(2, 0x6800);
@@ -118,15 +124,10 @@ void DebugToolsTitle_EnterOverlay(void)
     gLCDControlBuffer.dispcnt.bg3_on = 1;
     SetBlendTargetB(0, 0, 1, 1, 0);
     EnablePaletteSync();
-
-    sDebugToolsTitleOverlay.active = 1;
 }
 
 void DebugToolsTitle_ExitOverlay(void)
 {
-    if (!sDebugToolsTitleOverlay.active)
-        return;
-
     CpuFastCopy((void*)(VRAM + 0x6800), gBG0TilemapBuffer, 0x800);
     CpuFastCopy((void*)(VRAM + 0x7000), gBG1TilemapBuffer, 0x800);
 
@@ -158,8 +159,6 @@ void DebugToolsTitle_ExitOverlay(void)
         sizeof(sDebugToolsTitleOverlay.savedPalBg1));
     EnablePaletteSync();
     BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
-
-    sDebugToolsTitleOverlay.active = 0;
 }
 #endif
 
