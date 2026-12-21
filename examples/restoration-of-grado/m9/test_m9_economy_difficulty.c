@@ -10650,13 +10650,40 @@ static int sBalanceDrusAmeliaSingleDmg = 0;
 static int sBalanceDrusAmeliaUnassistedKilled = 0;
 static int sBalanceDrusThroneHealSurvivesSecondHit = 0;
 static int sBalanceDrusOdoAmeliaSamePhaseKilled = 0;
+static int sBalanceDrusOdoRelayAdjacentVerified = 0;
 static int sBalanceDrusOdoEndHp = 0;
 static int sBalanceDrusAmeliaEndHpOdoCombo = 0;
 static int sBalanceDrusDuesselChipTurns = 0;
+static int sBalanceDrusDuesselEnemyPhaseAttacks = 0;
 static int sBalanceDrusDuesselThroneHealedTotal = 0;
 static int sBalanceDrusDuesselEndHp = 0;
 static int sBalanceDrusDuesselAmeliaKilled = 0;
 static int sBalanceDrusAmeliaEndHpDuesselCombo = 0;
+
+static int LegalAdjacentTradeSlot0(struct Unit * a, struct Unit * b)
+{
+    int dx;
+    int dy;
+    u16 tmp;
+
+    if (a == NULL || b == NULL)
+        return 0;
+    if (UNIT_FACTION(a) != UNIT_FACTION(b))
+        return 0;
+    dx = a->xPos - b->xPos;
+    if (dx < 0)
+        dx = -dx;
+    dy = a->yPos - b->yPos;
+    if (dy < 0)
+        dy = -dy;
+    /* MakeTradeTargetList (src/bmtarget.c:343) permits only orthogonally adjacent allies. */
+    if (dx + dy != 1)
+        return 0;
+    tmp = a->items[0];
+    a->items[0] = b->items[0];
+    b->items[0] = tmp;
+    return 1;
+}
 
 static struct Unit * FindRedUnitAt(int x, int y, u8 classId, int level)
 {
@@ -10896,26 +10923,43 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         sBalanceDrusThroneHealSurvivesSecondHit = 1;
     }
 
-    /* 3b. Assisted Team Takedown #1 (Same-Phase Odo Heavy Spear -> Trade -> Lv1 Amelia Finisher):
-     * Zero Enemy Phase throne heal between hits, zero counter damage taken by Amelia! */
+    /* 3b. Assisted Team Takedown #1 (Same-Phase Odo Heavy Spear from sole range-1 tile (14,2) ->
+     * Perrin at (13,2) legal adjacent Trade + legal mounted Rescue (Aid 15 >= Odo Con 15) to
+     * vacate (14,2) -> Lv1 Amelia moves onto (14,2), adjacent Trades Heavy Spear from Perrin,
+     * and finishes Drus at 0 counter damage on the exact same Player Phase!): */
     {
         struct Unit * amelia;
         struct Unit * odo;
+        struct Unit * perrin;
         struct Unit * drus;
-        u16 heavySpearItem;
+        const s8 * moveCostPerrin;
+        const s8 * moveCostAmelia;
 
         ResetWorld(CHAPTER_L_2, 0, 1);
         GradoCh02_InitOpeningState();
         GradoCh02_RecruitOdo();
+        GradoCh02_RecruitPerrin();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         odo    = GetUnitFromCharId(GRADO_CHAR_ODO);
+        perrin = GetUnitFromCharId(GRADO_CHAR_PERRIN);
         drus   = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
-        EXPECT(amelia != NULL && odo != NULL && drus != NULL);
-        EXPECT(UNIT_FACTION(odo) == FACTION_BLUE);
+        EXPECT(amelia != NULL && odo != NULL && perrin != NULL && drus != NULL);
+        EXPECT(UNIT_FACTION(odo) == FACTION_BLUE && UNIT_FACTION(perrin) == FACTION_BLUE);
         EXPECT(GetItemIndex(odo->items[1]) == ITEM_LANCE_HEAVYSPEAR);
         EquipUnitItemSlot(odo, 1);
         EXPECT(GetItemIndex(odo->items[0]) == ITEM_LANCE_HEAVYSPEAR);
 
+        /* Verify exact CH-02 throne-room geometry: (14,2) and (13,2) are walkable floor,
+         * while (13,1) and (15,1) are impassable walls so (14,2) is the sole range-1 attack tile. */
+        moveCostPerrin = GetUnitMovementCost(perrin);
+        moveCostAmelia = GetUnitMovementCost(amelia);
+        EXPECT(moveCostPerrin[gBmMapTerrain[2][14]] > 0);
+        EXPECT(moveCostPerrin[gBmMapTerrain[2][13]] > 0);
+        EXPECT(moveCostAmelia[gBmMapTerrain[2][14]] > 0);
+        EXPECT(moveCostAmelia[gBmMapTerrain[1][13]] < 0);
+        EXPECT(moveCostAmelia[gBmMapTerrain[1][15]] < 0);
+
+        /* Step 1: Odo attacks Drus (14,1) from (14,2) with Heavy Spear -> Drus 34 -> 16 HP. */
         odo->xPos = 14;
         odo->yPos = 2;
         ExecuteDeterministicRealBattle(odo, drus, allHitNoCritSeed);
@@ -10924,12 +10968,30 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         EXPECT(odo->curHP == 11);
         sBalanceDrusOdoEndHp = odo->curHP;
 
-        /* Same Player Phase: trade Heavy Spear from Odo to Lv1 Amelia for lethal KO before counter */
-        heavySpearItem = odo->items[0];
-        odo->items[0] = amelia->items[0];
-        amelia->items[0] = heavySpearItem;
-        amelia->xPos = 13;
-        amelia->yPos = 1;
+        /* Step 2: Perrin moves to adjacent walkable (13,2), legally Trades Heavy Spear from Odo
+         * (dist 1), and legally Rescues Odo (Cavalier Aid 15 >= Knight Con 15) to vacate (14,2). */
+        perrin->xPos = 13;
+        perrin->yPos = 2;
+        EXPECT(LegalAdjacentTradeSlot0(perrin, odo) == 1);
+        EXPECT(GetItemIndex(perrin->items[0]) == ITEM_LANCE_HEAVYSPEAR);
+        EXPECT(GetUnitAid(perrin) == 15);
+        EXPECT(UNIT_CON(odo) == 15);
+        EXPECT(GetUnitAid(perrin) >= UNIT_CON(odo));
+        perrin->state |= US_RESCUING;
+        perrin->rescue = odo->index;
+        odo->state |= US_RESCUED;
+        odo->rescue = perrin->index;
+        odo->xPos = perrin->xPos;
+        odo->yPos = perrin->yPos;
+
+        /* Step 3: Amelia steps onto vacated (14,2) (adjacent to both Perrin (13,2) and Drus (14,1)),
+         * legally Trades Heavy Spear from Perrin (dist 1), and kills 16-HP Drus before counter. */
+        amelia->xPos = 14;
+        amelia->yPos = 2;
+        EXPECT(LegalAdjacentTradeSlot0(amelia, perrin) == 1);
+        EXPECT(GetItemIndex(amelia->items[0]) == ITEM_LANCE_HEAVYSPEAR);
+        sBalanceDrusOdoRelayAdjacentVerified = 1;
+
         ExecuteDeterministicRealBattle(amelia, drus, allHitNoCritSeed);
         EXPECT(drus->curHP == 0);
         EXPECT(amelia->curHP == 20);
@@ -10937,13 +10999,15 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         sBalanceDrusAmeliaEndHpOdoCombo = amelia->curHP;
     }
 
-    /* 3c. Assisted Team Takedown #2 (Multi-Turn Duessel Steel Axe Chip WITH Explicit +3 HP/Turn
-     * Enemy-Phase Throne Healing -> Same-Phase Lv1 Amelia Heavy Spear Finisher): */
+    /* 3c. Assisted Team Takedown #2 (Multi-Turn Duessel Steel Axe Chip on (14,2) WITH Explicit
+     * +3 HP/Turn Enemy-Phase Throne Healing AND Drus's AI_A_03 Stationary Enemy-Phase Attacks ->
+     * Turn-3 Duessel Step-Aside (14,2)->(13,2) -> Lv1 Amelia (14,2) Heavy Spear Finisher): */
     {
         struct Unit * amelia;
         struct Unit * duessel;
         struct Unit * drus;
         int turns = 0;
+        int epAttacks = 0;
         int throneHealedTotal = 0;
 
         ResetWorld(CHAPTER_L_2, 0, 1);
@@ -10958,27 +11022,38 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
 
         duessel->xPos = 14;
         duessel->yPos = 2;
-        while (turns < 6)
+        /* Execute 2 full Player Phase + Enemy Phase cycles while Duessel holds sole tile (14,2):
+         * Steel Axe deals 7 dmg/hit vs Throne Drus (Drus deals 4 dmg/hit vs Duessel):
+         * Turn 1 PP: 34->27 (Duessel 40->36); Turn 1 EP: +3->30, Drus AI_A_03 -> 30->23 (Duessel 36->32).
+         * Turn 2 PP: 23->16 (Duessel 32->28); Turn 2 EP: +3->19, Drus AI_A_03 -> 19->12 (Duessel 28->24). */
+        while (turns < 2)
         {
             turns++;
             ExecuteDeterministicRealBattle(duessel, drus, allHitNoCritSeed);
             EXPECT(duessel->curHP > 0);
-            if (drus->curHP <= sBalanceDrusAmeliaSingleDmg)
-                break;
             throneHealedTotal += LegalApplyStartOfPhaseTerrainRecovery(FACTION_RED, NULL);
+            EXPECT(drus->ai1 == 3);
+            ExecuteDeterministicRealBattle(drus, duessel, allHitNoCritSeed);
+            epAttacks++;
+            EXPECT(duessel->curHP > 0);
         }
-        EXPECT(turns == 4);
-        EXPECT(throneHealedTotal == 9);
-        EXPECT(drus->curHP == 15);
+        EXPECT(turns == 2);
+        EXPECT(epAttacks == 2);
+        EXPECT(throneHealedTotal == 6);
+        EXPECT(drus->curHP == 12);
         EXPECT(duessel->curHP == 24);
         sBalanceDrusDuesselChipTurns = turns;
+        sBalanceDrusDuesselEnemyPhaseAttacks = epAttacks;
         sBalanceDrusDuesselThroneHealedTotal = throneHealedTotal;
         sBalanceDrusDuesselEndHp = duessel->curHP;
 
-        /* Same Player Phase: Lv1 Amelia deals 17 >= 15 lethal KO with Heavy Spear before counter */
+        /* Turn 3 Player Phase: Duessel legally steps aside (14,2) -> walkable (13,2),
+         * freeing sole attack tile (14,2) for Lv1 Amelia to deal 17 >= 12 lethal KO before counter. */
+        duessel->xPos = 13;
+        duessel->yPos = 2;
         amelia->items[0] = (u16)MakeNewItem(ITEM_LANCE_HEAVYSPEAR);
-        amelia->xPos = 13;
-        amelia->yPos = 1;
+        amelia->xPos = 14;
+        amelia->yPos = 2;
         ExecuteDeterministicRealBattle(amelia, drus, allHitNoCritSeed);
         EXPECT(drus->curHP == 0);
         EXPECT(amelia->curHP == 20);
@@ -11283,9 +11358,11 @@ int main(void)
         "      \"unassisted_amelia_killed_by_counters\": %s,\n"
         "      \"throne_heal_survives_second_unassisted_hit\": %s,\n"
         "      \"odo_then_amelia_same_phase_killed\": %s,\n"
+        "      \"odo_relay_adjacent_verified\": %s,\n"
         "      \"odo_end_hp\": %d,\n"
         "      \"amelia_end_hp_odo_combo\": %d,\n"
         "      \"duessel_chip_turns\": %d,\n"
+        "      \"duessel_enemy_phase_attacks\": %d,\n"
         "      \"duessel_throne_healed_total\": %d,\n"
         "      \"duessel_end_hp\": %d,\n"
         "      \"duessel_then_amelia_killed\": %s,\n"
@@ -11301,9 +11378,11 @@ int main(void)
         sBalanceDrusAmeliaUnassistedKilled ? "true" : "false",
         sBalanceDrusThroneHealSurvivesSecondHit ? "true" : "false",
         sBalanceDrusOdoAmeliaSamePhaseKilled ? "true" : "false",
+        sBalanceDrusOdoRelayAdjacentVerified ? "true" : "false",
         sBalanceDrusOdoEndHp,
         sBalanceDrusAmeliaEndHpOdoCombo,
         sBalanceDrusDuesselChipTurns,
+        sBalanceDrusDuesselEnemyPhaseAttacks,
         sBalanceDrusDuesselThroneHealedTotal,
         sBalanceDrusDuesselEndHp,
         sBalanceDrusDuesselAmeliaKilled ? "true" : "false",

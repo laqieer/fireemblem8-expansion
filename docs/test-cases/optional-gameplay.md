@@ -672,10 +672,15 @@ Res=4, Con=7`, Lance rank `D`, growths `70/45/50/55/35/25/55`, carrying
 `17 dmg` per hit (`AS 1` vs Drus `AS 5`) — so she cannot solo Drus unassisted
 across enemy phases (Drus doubles and kills her on counter, and his `+3 HP`
 throne recovery raises him to `20 HP > 17 dmg`), and instead executes a clean
-0-damage lethal `Heavy Spear` finisher in real assisted team sequences (such as
-Odo `Heavy Spear` `18 dmg` -> same-phase Trade -> Amelia finisher, or 4-turn
-Duessel `Steel Axe` chip accounting for `+9 HP` total enemy-phase throne
-recovery -> same-phase Amelia finisher). Duessel functions as a true FE Jagen
+0-damage lethal `Heavy Spear` finisher on CH-02's sole walkable range-1 throne
+attack tile `(14,2)` in real assisted team sequences (such as Odo `Heavy Spear`
+`18 dmg` at `(14,2)` -> Perrin at `(13,2)` legal adjacent `Trade` + mounted
+`Rescue` (`Aid 15 >= Con 15`) vacating `(14,2)` -> Amelia steps onto `(14,2)`,
+adjacent `Trade`s `Heavy Spear`, and finishes Drus same-phase; or 2 full PP+EP
+cycles of Duessel `Steel Axe` chip at `(14,2)` executing `+6 HP` enemy-phase
+throne recovery and 2 Drus `AI_A_03` stationary enemy-phase attacks/counters to
+`12 HP` -> Turn-3 Duessel step-aside to `(13,2)` -> Amelia finishes on `(14,2)`).
+Duessel functions as a true FE Jagen
 (`HP=40, Str=12, Skl=12, Spd=7, Lck=8, Def=17, Res=10, Con=15`, slot 0
 `Steel Sword` + `Steel Axe` + `Silver Lance` + `Vulnerary`), chipping standard
 CH-00/CH-01 soldiers into `1..7 HP` kill range across 64 seeded `InitRN`

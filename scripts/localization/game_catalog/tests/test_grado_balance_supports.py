@@ -367,9 +367,13 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         # + real CH-02 Throne terrain Def +3 and Enemy Phase start-of-turn +3 HP recovery):
         # 1) Unassisted Lv1 Amelia with Heavy Spear (AS 1 vs Drus AS 5) deals 17 dmg but is doubled
         #    and killed by Drus's counters, and Drus's +3 HP throne heal leaves him at 20 > 17 HP.
-        # 2) Assisted team sequences (Odo Heavy Spear -> same-phase Trade -> Amelia finisher; OR
-        #    4-turn Duessel Steel Axe chip accounting for +9 HP throne regen -> Amelia finisher)
-        #    secure a clean lethal KO with 0 counter damage taken by Amelia.
+        # 2) Assisted team sequences on CH-02's real sole range-1 attack tile (14,2) (since
+        #    (13,1) and (15,1) are walls): Odo Heavy Spear at (14,2) -> Perrin at (13,2) legal
+        #    adjacent Trade + mounted Rescue (Aid 15 >= Con 15) vacating (14,2) -> Amelia steps
+        #    onto (14,2), adjacent Trades Heavy Spear, and kills Drus same-phase; OR 2 full PP+EP
+        #    cycles of Duessel Steel Axe chip on (14,2) (+6 HP throne regen + 2 Drus AI_A_03 EP
+        #    attacks/counters -> Drus 12 HP, Duessel 24 HP) -> Turn-3 Duessel step-aside to (13,2)
+        #    -> Amelia finishes on (14,2) at 0 counter damage.
         drus = self.native_balance["ch02_drus_throne_combat"]
         self.assertEqual(drus["throne_def_bonus"], 3)
         self.assertEqual(drus["throne_heal_per_turn"], 3)
@@ -379,11 +383,13 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertTrue(drus["unassisted_amelia_killed_by_counters"])
         self.assertTrue(drus["throne_heal_survives_second_unassisted_hit"])
         self.assertTrue(drus["odo_then_amelia_same_phase_killed"])
+        self.assertTrue(drus["odo_relay_adjacent_verified"])
         self.assertGreater(drus["odo_end_hp"], 0)
         self.assertEqual(drus["amelia_end_hp_odo_combo"], stats["hp"])
-        self.assertEqual(drus["duessel_chip_turns"], 4)
-        self.assertEqual(drus["duessel_throne_healed_total"], 9)
-        self.assertGreater(drus["duessel_end_hp"], 0)
+        self.assertEqual(drus["duessel_chip_turns"], 2)
+        self.assertEqual(drus["duessel_enemy_phase_attacks"], 2)
+        self.assertEqual(drus["duessel_throne_healed_total"], 6)
+        self.assertEqual(drus["duessel_end_hp"], 24)
         self.assertTrue(drus["duessel_then_amelia_killed"])
         self.assertEqual(drus["amelia_end_hp_duessel_combo"], stats["hp"])
 
