@@ -21204,7 +21204,7 @@
       "domain": "unit",
       "key": "src/debugtools_tools.c|struct-field|unit|DebugToolsPhaseControlRequest.faction",
       "kind": "struct-field",
-      "line": 464,
+      "line": 525,
       "path": "src/debugtools_tools.c",
       "reason": "queued phase faction base only: stores FACTION_BLUE 0x00, FACTION_GREEN 0x40, or FACTION_RED 0x80 for phase routing, not a deployment-slot unit ID",
       "record_count": null,
@@ -21829,7 +21829,7 @@
   "contract_note": "Committed DEFAULT contract: the vanilla cap/count every checkout and the archival lane compile against. It is deliberately env-independent -- a build that opts into FE8_ITEM_ID_CAP>=0xCE reads the build-local ACTIVE contract (build/generated/data/id_space_active_audit.json and id_space_active.h) instead, and never rewrites this file.",
   "default_item_cap": 205,
   "default_item_record_count": 206,
-  "digest": "1d7f8726e14c931c6ff6940fbdffef71d4d88c65768752d4da196e86eab8226d",
+  "digest": "ff28510e39642522dac63dc2c1986b37ada4811be302555d24dc2495ed450f3f",
   "domain_record_counts": {
     "chapter": {
       "default_record_count": null,

@@ -216,7 +216,11 @@ void PlayerPhase_MainIdle(ProcPtr proc) { (void)proc; }
 int GetConvoyItemCount(void) { return 5; }
 int AddItemToConvoy(int item) { (void)item; return 5; }
 int GetChapterFlagBitsSize(void) { return 5; }
-bool CheckFlag(int id) { (void)id; return false; }
+static bool sDebugFlagValue = false;
+static const char* sModeComputerStr = "CPU";
+static const char* sModeBlockedStr = "BLOCK";
+
+bool CheckFlag(int id) { (void)id; return sDebugFlagValue; }
 void SetFlag(int id) { (void)id; }
 void ClearFlag(int id) { (void)id; }
 void SetLCGRNValue(s32 seed) { (void)seed; }
@@ -289,8 +293,8 @@ const char* ExpansionLocale_ResolveCurrent(ExpansionMsgId msgId)
     switch (msgId)
     {
     case EXP_MSG_DEBUG_STATUS_TURN: s = "TURN"; break;
-    case EXP_MSG_DEBUG_MODE_COMPUTER: s = "CPU"; break;
-    case EXP_MSG_DEBUG_MODE_BLOCKED: s = "BLOCK"; break;
+    case EXP_MSG_DEBUG_MODE_COMPUTER: s = sModeComputerStr; break;
+    case EXP_MSG_DEBUG_MODE_BLOCKED: s = sModeBlockedStr; break;
     case EXP_MSG_DEBUG_CONFIRM_RED_COMPUTER: s = "Apply R CPU"; break;
     case EXP_MSG_DEBUG_CONFIRM_RED_BLOCKED: s = "Apply R Block"; break;
     case EXP_MSG_DEBUG_CONFIRM_GREEN_COMPUTER: s = "Apply G CPU"; break;
@@ -804,8 +808,8 @@ int main(void)
     RunTransition();
     CHECK(sActiveMenu.def == &gDebugToolsFlagMenuDef, "Flag/Chapter menu must open");
     CHECK(sBg2WriteCount == 0, "owned Flag/Chapter must NEVER write to BG2");
-    CHECK(strcmp(sLastStatusText, "T7/2/0 R:BLOCK G:CPU") == 0,
-          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:BLOCK + G:CPU");
+    CHECK(strcmp(sLastStatusText, "T7/2/0 R:BLOC G:CPU") == 0,
+          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:BLOC + G:CPU");
     CHECK(sRowColors[3] == TEXT_COLOR_SYSTEM_WHITE
           && sRowColors[4] == TEXT_COLOR_SYSTEM_GREEN
           && sRowColors[5] == TEXT_COLOR_SYSTEM_GREEN
@@ -826,8 +830,8 @@ int main(void)
     EndMenu(&sActiveMenu);
     RunTransition();
     CHECK(sBg2WriteCount == 0, "owned Flag/Chapter (green blocked) must NEVER write to BG2");
-    CHECK(strcmp(sLastStatusText, "T7/2/0 R:CPU G:BLOCK") == 0,
-          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:CPU + G:BLOCK");
+    CHECK(strcmp(sLastStatusText, "T7/2/0 R:CPU G:BLOC") == 0,
+          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:CPU + G:BLOC");
     CHECK(sRowColors[3] == TEXT_COLOR_SYSTEM_GREEN
           && sRowColors[4] == TEXT_COLOR_SYSTEM_WHITE
           && sRowColors[5] == TEXT_COLOR_SYSTEM_WHITE
@@ -835,6 +839,57 @@ int main(void)
           "owned Flag/Chapter must highlight active R:CPU and G:BLOCK rows in green");
     EndMenu(&sActiveMenu);
     RunTransition();
+
+    /* Worst-case Turn 999 / Chapter 127 / Flag 1 with BOTH factions blocked
+     * across every authored locale (including Italian BLOCCO & French BLOQUE). */
+    {
+        static const struct
+        {
+            const char* locale;
+            const char* computer;
+            const char* blocked;
+        } kLocaleCases[] = {
+            { "en", "CPU", "BLOCK" },
+            { "ja", "CPU", "BLOCK" },
+            { "de", "CPU", "BLOCK" },
+            { "es", "CPU", "BLOQ" },
+            { "it", "CPU", "BLOCCO" },
+            { "fr", "CPU", "BLOQUE" },
+            { "zh-Hans", "\xE7\x94\xB5\xE8\x84\x91", "\xE9\x98\xBB\xE6\xAD\xA2" },
+        };
+        size_t li;
+
+        gPlaySt.chapterTurnNumber = 999;
+        gPlaySt.chapterIndex = 127;
+        sDebugFlagValue = true;
+        DebugToolsPhaseControl_Reset();
+        CHECK(DebugToolsPhaseControl_RequestFactionMode(
+                  FACTION_RED, DEBUGTOOLS_PHASE_CONTROL_BLOCKED)
+              == DEBUGTOOLS_PHASE_CONTROL_OK,
+              "queuing RED BLOCKED for worst-case banner check must succeed");
+        DebugToolsPhaseControl_ApplyAtPhaseStart(FACTION_RED);
+        CHECK(DebugToolsPhaseControl_RequestFactionMode(
+                  FACTION_GREEN, DEBUGTOOLS_PHASE_CONTROL_BLOCKED)
+              == DEBUGTOOLS_PHASE_CONTROL_OK,
+              "queuing GREEN BLOCKED for worst-case banner check must succeed");
+
+        for (li = 0; li < sizeof(kLocaleCases) / sizeof(kLocaleCases[0]); ++li)
+        {
+            sModeComputerStr = kLocaleCases[li].computer;
+            sModeBlockedStr = kLocaleCases[li].blocked;
+            sLastStatusText[0] = '\0';
+            flagAction->onSelected(&sActiveMenu, sActiveMenu.menuItems[0]);
+            EndMenu(&sActiveMenu);
+            RunTransition();
+            CHECK(sLastStatusText[0] != '\0',
+                  "worst-case locale banner must be populated");
+            printf("OWNED_FLAG_BANNER %s %s\n",
+                   kLocaleCases[li].locale,
+                   sLastStatusText);
+            EndMenu(&sActiveMenu);
+            RunTransition();
+        }
+    }
 
     EndMenu(&sActiveMenu);
     RunTransitionTwoPhase(0);

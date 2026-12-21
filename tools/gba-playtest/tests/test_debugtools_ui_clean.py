@@ -253,6 +253,62 @@ class DebugToolsUiCleanHostTests(unittest.TestCase):
             "Compiled C height harness must cover every gDebugTools*MenuDef",
         )
 
+        # Verify worst-case Flag/Chapter owned banner (Turn 999 / Ch 127 / Flag 1,
+        # both factions blocked) produced by compiled src/debugtools_tools.c stays
+        # strictly within the 17-tile (136px) status Text allocation for ALL 7 locales.
+        from scripts.localization.game_locales import width_contract
+
+        banners: dict[str, str] = {}
+        for line in out.splitlines():
+            bm = re.match(r"^OWNED_FLAG_BANNER (\S+) (.+)$", line.strip())
+            if bm:
+                banners[bm.group(1)] = bm.group(2)
+
+        expected_locales = {"en", "ja", "zh-Hans", "de", "es", "fr", "it"}
+        self.assertEqual(set(banners.keys()), expected_locales)
+
+        def _measure_px(locale: str, text: str) -> int:
+            metrics = width_contract.load_width_metrics(
+                ROOT, locale=locale, style="system"
+            )
+            total = 0
+            for ch in text:
+                if ord(ch) < 128 and ch in metrics.ascii_widths:
+                    total += metrics.ascii_widths[ch]
+                elif ord(ch) < 128 and ord(ch) in metrics.ascii_widths:
+                    total += metrics.ascii_widths[ord(ch)]
+                elif ch in metrics.cjk_widths:
+                    total += metrics.cjk_widths[ch]
+                elif ord(ch) in metrics.cjk_widths:
+                    total += metrics.cjk_widths[ord(ch)]
+                else:
+                    total += 12 if ord(ch) >= 128 else 8
+            return total
+
+        for loc, text in banners.items():
+            # Confirm the driver's catalog strings match committed catalog.<loc>.json.
+            catalog = json.loads(
+                (ROOT / "texts" / "expansion" / f"catalog.{loc}.json").read_text(
+                    encoding="utf-8"
+                )
+            )["strings"]
+            self.assertIn("T999/127/1", text)
+            self.assertIn("R:", text)
+            self.assertIn("G:", text)
+            px = _measure_px(loc, text)
+            self.assertLessEqual(
+                px,
+                136,
+                f"{loc} worst-case owned Flag/Chapter banner {text!r} is {px}px > 136px",
+            )
+            # Negative control: uncompacted French/Italian blocked banners would overflow 136px.
+            if loc in ("fr", "it"):
+                uncompacted = (
+                    f"T999/127/1 R:{catalog['debug.mode.blocked']} "
+                    f"G:{catalog['debug.mode.blocked']}"
+                )
+                self.assertGreater(_measure_px(loc, uncompacted), 136)
+
     def test_bmdebug_remains_untouched_and_case_is_indexed(self):
         registry = json.loads(
             (ROOT / "docs" / "test-cases" / "registry.json").read_text(

@@ -372,17 +372,78 @@ static void DebugToolsTools_FormatFlagStatus(
 #endif
 }
 
+static void DebugToolsTools_CopyCompactModeToken(
+    char* dst,
+    size_t dstSize,
+    const char* src)
+{
+    size_t out = 0;
+    size_t i = 0;
+    int maxCodepoints;
+    int count = 0;
+
+    if (dstSize == 0)
+        return;
+    if (src == NULL)
+    {
+        dst[0] = '\0';
+        return;
+    }
+
+    /* Preserve the two-byte faction prefix ("R:" / "G:"). */
+    while (i < 2 && src[i] != '\0' && out + 1 < dstSize)
+        dst[out++] = src[i++];
+
+    /* Keep worst-case "T999/127/1 R:XXXX G:XXXX" strictly <= 136px (17 tiles)
+     * across every authored locale: cap Latin/ASCII mode words at 4 codepoints
+     * (BLOCCO->BLOC, BLOQUE->BLOQ, BLOCK->BLOC) and CJK words at 2 codepoints
+     * (never splitting multibyte UTF-8 sequences). */
+    maxCodepoints = (((unsigned char)src[i]) >= 0xE0u) ? 2 : 4;
+    while (src[i] != '\0' && count < maxCodepoints)
+    {
+        unsigned char c = (unsigned char)src[i];
+        size_t seqLen = 1;
+
+        if ((c & 0xF8u) == 0xF0u)
+            seqLen = 4;
+        else if ((c & 0xF0u) == 0xE0u)
+            seqLen = 3;
+        else if ((c & 0xE0u) == 0xC0u)
+            seqLen = 2;
+
+        if (out + seqLen >= dstSize)
+            break;
+
+        while (seqLen > 0 && src[i] != '\0')
+        {
+            dst[out++] = src[i++];
+            seqLen--;
+        }
+        count++;
+    }
+
+    dst[out] = '\0';
+}
+
 static void DebugToolsTools_FormatOwnedFlagStatus(
     char* out,
     const char* redMode,
     const char* greenMode)
 {
+    char redCompact[16];
+    char greenCompact[16];
+
+    DebugToolsTools_CopyCompactModeToken(
+        redCompact, sizeof(redCompact), redMode);
+    DebugToolsTools_CopyCompactModeToken(
+        greenCompact, sizeof(greenCompact), greenMode);
+
     sprintf(out, "T%d/%d/%d %s %s",
         (int)gDebugToolsProbe.phaseControlTurnSample,
         (int)gDebugToolsProbe.chapterIndexSample,
         (int)gDebugToolsProbe.debugFlagLastValue,
-        redMode,
-        greenMode);
+        redCompact,
+        greenCompact);
 }
 
 static void DebugToolsTools_DrawFlagStatus(
