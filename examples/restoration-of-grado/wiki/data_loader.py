@@ -436,6 +436,14 @@ class TrilingualResolver:
 
 
 @dataclass
+class VanillaRecruitEntry:
+    route: str      # "both", "eirika", or "ephraim"
+    class_id: str
+    level: int
+    autolevel: bool
+
+
+@dataclass
 class GradoGameData:
     repo_root: Path
     resolver: TrilingualResolver
@@ -443,6 +451,7 @@ class GradoGameData:
     grado_to_fe8_char: dict[str, str]
     fe8_char_to_cid: dict[str, int]
     vanilla_characters_raw: dict[str, dict[str, Any]]
+    vanilla_recruits: dict[str, list[VanillaRecruitEntry]]
     characters_raw: dict[str, dict[str, Any]]
     characters_by_cid: dict[int, dict[str, Any]]
     classes: list[dict[str, Any]]
@@ -841,6 +850,102 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
          {"zh-Hans": "第 18 章直接击杀罗德里希时额外生成", "en": "Spawns when Regent Roderich was killed in Ch.18", "ja": "第18章でローデリヒを討伐した場合に出現"}),
     ],
 }
+
+
+# Canonical vanilla FE8 recruitment UnitDefinition symbols for all 18 returning characters.
+# Parsed live from src/events_udefs.c & src/events/ch1-eventudefs.h instead of relying on
+# characters.json `baseLevel` (which is only the autolevel reference, e.g. Ewan baseLevel=2
+# vs actual Lv.1 join, Knoll baseLevel=9 vs actual Lv.10 join, route-split Saleh/Duessel/Cormag).
+VANILLA_RECRUIT_UDEFS: dict[str, list[tuple[str, str, str]]] = {
+    "CHARACTER_AMELIA":   [("eirika",  "src/events_udefs.c", "UnitDef_Ch9AEnemy_8"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch9BEnemy_2")],
+    "CHARACTER_DUESSEL":  [("ephraim", "src/events_udefs.c", "UnitDef_Ch10BNPC_0"),
+                           ("eirika",  "src/events_udefs.c", "UnitDef_Ch15AAlly_1")],
+    "CHARACTER_NATASHA":  [("both",    "src/events_udefs.c", "UnitDef_Ch5Ally_0")],
+    "CHARACTER_KNOLL":    [("ephraim", "src/events_udefs.c", "UnitDef_Ch14BAlly_1"),
+                           ("eirika",  "src/events_udefs.c", "UnitDef_Ch15AAlly_1")],
+    "CHARACTER_CORMAG":   [("ephraim", "src/events_udefs.c", "UnitDef_Ch10BEnemy_6"),
+                           ("eirika",  "src/events_udefs.c", "UnitDef_Ch13AEnemy_9")],
+    "CHARACTER_VANESSA":  [("both",    "src/events_udefs.c", "UnitDef_Ch2Ally")],
+    "CHARACTER_FRANZ":    [("both",    "src/events/ch1-eventudefs.h", "UnitDef_Event_Ch1AllyReinforce")],
+    "CHARACTER_NEIMI":    [("both",    "src/events_udefs.c", "UnitDef_Event_Ch3Ally")],
+    "CHARACTER_COLM":     [("both",    "src/events_udefs.c", "UnitDef_Ch3NPC")],
+    "CHARACTER_ARTUR":    [("both",    "src/events_udefs.c", "UnitDef_Ch4Ally_1")],
+    "CHARACTER_GERIK":    [("eirika",  "src/events_udefs.c", "UnitDef_Ch10ANPC"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch13BAlly_1")],
+    "CHARACTER_TETHYS":   [("eirika",  "src/events_udefs.c", "UnitDef_Ch10ANPC"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch13BAlly_1")],
+    "CHARACTER_MARISA":   [("eirika",  "src/events_udefs.c", "UnitDef_Ch10AEnemy_0"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch12BEnemy_0")],
+    "CHARACTER_SALEH":    [("eirika",  "src/events_udefs.c", "UnitDef_Ch12AAlly_1"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch15BAlly_1")],
+    "CHARACTER_EWAN":     [("eirika",  "src/events_udefs.c", "UnitDef_Ch12AAlly_0"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch12BAlly_1")],
+    "CHARACTER_TANA":     [("eirika",  "src/events_udefs.c", "UnitDef_Ch9AAlly_0"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch9BMixed_0")],
+    "CHARACTER_LARACHEL": [("eirika",  "src/events_udefs.c", "UnitDef_Ch11ANPC"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch11BNPC")],
+    "CHARACTER_DOZLA":    [("eirika",  "src/events_udefs.c", "UnitDef_Ch11ANPC"),
+                           ("ephraim", "src/events_udefs.c", "UnitDef_Ch11BNPC")],
+}
+
+
+def _load_vanilla_recruits(repo_root: Path) -> dict[str, list[VanillaRecruitEntry]]:
+    """Parse exact vanilla FE8 recruitment class/level from UnitDefinition arrays."""
+    file_cache: dict[str, str] = {}
+    out: dict[str, list[VanillaRecruitEntry]] = {}
+    for char_id, specs in VANILLA_RECRUIT_UDEFS.items():
+        entries: list[VanillaRecruitEntry] = []
+        for route, rel_path, arr_name in specs:
+            if rel_path not in file_cache:
+                file_cache[rel_path] = (repo_root / rel_path).read_text(encoding="utf-8")
+            txt = file_cache[rel_path]
+            m = re.search(rf"struct\s+UnitDefinition\s+{re.escape(arr_name)}\s*\[\]\s*=\s*\{{", txt)
+            if not m:
+                raise RuntimeError(f"Vanilla recruitment UnitDefinition {arr_name} not found in {rel_path}")
+            i = m.end()
+            depth = 1
+            while i < len(txt) and depth > 0:
+                if txt[i] == "{":
+                    depth += 1
+                elif txt[i] == "}":
+                    depth -= 1
+                i += 1
+            body = txt[m.end() : i - 1]
+            # Walk top-level { ... } structs inside the array
+            found = False
+            j = 0
+            while j < len(body):
+                if body[j] == "{":
+                    k = j + 1
+                    d = 1
+                    while k < len(body) and d > 0:
+                        if body[k] == "{":
+                            d += 1
+                        elif body[k] == "}":
+                            d -= 1
+                        k += 1
+                    blk = body[j + 1 : k - 1]
+                    cm = re.search(r"\.charIndex\s*=\s*(\w+)", blk)
+                    if cm and cm.group(1) == char_id:
+                        clsm = re.search(r"\.classIndex\s*=\s*(\w+)", blk)
+                        lvlm = re.search(r"\.level\s*=\s*(\d+)", blk)
+                        autom = re.search(r"\.autolevel\s*=\s*(\w+)", blk)
+                        entries.append(VanillaRecruitEntry(
+                            route=route,
+                            class_id=clsm.group(1) if clsm else "",
+                            level=int(lvlm.group(1)) if lvlm else 1,
+                            autolevel=(autom.group(1) in ("1", "TRUE")) if autom else False,
+                        ))
+                        found = True
+                        break
+                    j = k
+                else:
+                    j += 1
+            if not found:
+                raise RuntimeError(f"Character {char_id} not found inside {arr_name} ({rel_path})")
+        out[char_id] = entries
+    return out
 
 
 # Cutscene-only UnitDefinition arrays that are loaded and immediately removed via ClearUnit()
@@ -1356,6 +1461,8 @@ def load_game_data(repo_root: Path) -> GradoGameData:
 
     bosses = [boss_map[k] for k in boss_order]
 
+    vanilla_recruits = _load_vanilla_recruits(repo_root)
+
     return GradoGameData(
         repo_root=repo_root,
         resolver=resolver,
@@ -1363,6 +1470,7 @@ def load_game_data(repo_root: Path) -> GradoGameData:
         grado_to_fe8_char=grado_to_fe8,
         fe8_char_to_cid=fe8_to_cid,
         vanilla_characters_raw=vanilla_chars_raw,
+        vanilla_recruits=vanilla_recruits,
         characters_raw=chars_raw,
         characters_by_cid=chars_by_cid,
         classes=classes_list,

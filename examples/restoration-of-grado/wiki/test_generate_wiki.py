@@ -170,12 +170,37 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             for ltr in ("A", "B", "C", "D", "E"):
                 self.assertIn(f"**`{ltr}`**", ch18x_md)
 
-            # Differences page + Portal highlight cover Amelia/Duessel rebalance, 8 original characters, & Epoch 256
+            # Differences page + Portal highlight cover Amelia/Duessel rebalance, exact vanilla recruitment levels, 8 original characters, & Epoch 256
             diff_md = self.pages[f"Restoration-of-Grado-{slug}-Differences.md"]
             self.assertIn("CA_LORD", diff_md)
             self.assertIn("395%", diff_md)
             self.assertIn("Epoch 256", diff_md)
             self.assertIn("CHARACTER_GILLIAM", diff_md)
+            # Verify vanilla recruitment levels come from src/events_udefs.c (not characters.json baseLevel)
+            ewan_name = self.game.playable_by_slug["EWAN"].names[loc]
+            ewan_rows = [ln for ln in diff_md.splitlines() if f"**[{ewan_name}]" in ln]
+            self.assertEqual(len(ewan_rows), 1)
+            self.assertIn("Lv.1", ewan_rows[0])
+            self.assertNotIn("Lv.2", ewan_rows[0])
+            knoll_name = self.game.playable_by_slug["KNOLL"].names[loc]
+            knoll_rows = [ln for ln in diff_md.splitlines() if f"**[{knoll_name}]" in ln]
+            self.assertEqual(len(knoll_rows), 1)
+            self.assertIn("Lv.10", knoll_rows[0])
+            saleh_name = self.game.playable_by_slug["SALEH"].names[loc]
+            saleh_rows = [ln for ln in diff_md.splitlines() if f"**[{saleh_name}]" in ln]
+            self.assertEqual(len(saleh_rows), 1)
+            self.assertIn("Lv.1", saleh_rows[0])
+            self.assertIn("Lv.4", saleh_rows[0])
+            duessel_name = self.game.playable_by_slug["DUESSEL"].names[loc]
+            duessel_rows = [ln for ln in diff_md.splitlines() if f"**[{duessel_name}]" in ln]
+            self.assertEqual(len(duessel_rows), 1)
+            self.assertIn("Lv.8", duessel_rows[0])
+            self.assertIn("Lv.10", duessel_rows[0])
+            cormag_name = self.game.playable_by_slug["CORMAG"].names[loc]
+            cormag_rows = [ln for ln in diff_md.splitlines() if f"**[{cormag_name}]" in ln]
+            self.assertEqual(len(cormag_rows), 1)
+            self.assertIn("Lv.9", cormag_rows[0])
+            self.assertIn("Lv.11", cormag_rows[0])
             portal_md = self.pages[f"Restoration-of-Grado-{slug}.md"]
             self.assertIn(f"Restoration-of-Grado-{slug}-Differences", portal_md)
 

@@ -34,7 +34,8 @@ are extracted directly from the repository's live sources:
 - `examples/restoration-of-grado/text/` (`bindings.json`, `catalog.{en,ja,zh-Hans}.json`,
   `release_texts.txt`, `release_mapping.json`, `release_authored_{ja,zh_hans}.json`)
 - `src/data/` (`characters.json`, `classes.json`, `items.json`, `weapontriangle.json`,
-  `terrainstats.json`, `movecost.json`, `data_8B363C.c`), `src/classchg-data.c`,
+  `terrainstats.json`, `movecost.json`, `data_8B363C.c`), `src/events_udefs.c`,
+  `src/events/ch1-eventudefs.h`, `src/classchg-data.c`,
   `src/bmreliance-data.c`, `src/data_itembonus.c`
 - `graphics/map/layout/grado/CH*.mar`, `examples/restoration-of-grado/assets/maps/CH02.tmx`,
   `graphics/map/ObjectType*.png`, `graphics/map/TileAnimations*_frame_0.png`,

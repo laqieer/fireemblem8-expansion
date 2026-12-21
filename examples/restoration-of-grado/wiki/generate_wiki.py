@@ -1412,24 +1412,47 @@ def render_differences(g: data_loader.GradoGameData, locale: str) -> str:
         gst = pc.base_stats
         vgr = {s: int(vrow.get("growth", {}).get(s, 0)) for s in ("hp", "pow", "skl", "spd", "lck", "def", "res")}
         ggr = pc.growths
-        v_cls_name = fmt_class(g, vrow["defaultClass"], locale)
+        v_recruits = g.vanilla_recruits.get(pc.fe8_char, [])
+        if not v_recruits:
+            v_recruits = [data_loader.VanillaRecruitEntry(
+                route="both", class_id=vrow["defaultClass"], level=int(vrow.get("baseLevel", 1)), autolevel=False
+            )]
         g_cls_name = fmt_class(g, pc.join_class, locale)
-        v_lv = int(vrow.get("baseLevel", 1))
         g_lv = pc.join_level
+        route_names = {
+            "zh-Hans": {"eirika": "艾瑞柯篇", "ephraim": "艾弗拉姆篇"},
+            "en":      {"eirika": "Eirika",   "ephraim": "Ephraim"},
+            "ja":      {"eirika": "エイリーク編", "ephraim": "エフラム編"},
+        }[locale]
+        unique_pairs = {(vr.class_id, vr.level) for vr in v_recruits}
+        if len(unique_pairs) == 1:
+            vr0 = v_recruits[0]
+            v_cls_lv_str = f"{fmt_class(g, vr0.class_id, locale)} Lv.{vr0.level}"
+        else:
+            unique_classes = {vr.class_id for vr in v_recruits}
+            if len(unique_classes) == 1:
+                cls_lbl = fmt_class(g, v_recruits[0].class_id, locale)
+                lv_bits = " / ".join(f"Lv.{vr.level} ({route_names[vr.route]})" for vr in v_recruits)
+                v_cls_lv_str = f"{cls_lbl} {lv_bits}"
+            else:
+                v_cls_lv_str = " / ".join(
+                    f"{fmt_class(g, vr.class_id, locale)} Lv.{vr.level} ({route_names[vr.route]})"
+                    for vr in v_recruits
+                )
         v_ranks = fmt_ranks(vrow.get("baseRanks", {}), locale)
         g_ranks = fmt_ranks(pc.weapon_ranks, locale)
-        # Include any character whose stats, growths, class, level, ranks, or defeat/lord rule differs from vanilla
+        # Include any character whose stats, growths, joining class/level on any vanilla route, ranks, or defeat/lord rule differs
+        join_differs = any(vr.class_id != pc.join_class or vr.level != g_lv for vr in v_recruits)
         changed = (
             vst != {k: gst[k] for k in vst}
             or vgr != ggr
-            or vrow["defaultClass"] != pc.join_class
-            or v_lv != g_lv
+            or join_differs
             or v_ranks != g_ranks
             or pc.slug in ("AMELIA", "DUESSEL", "LARACHEL")
         )
         if not changed:
             continue
-        v_parts = [f"{v_cls_name} Lv.{v_lv}"]
+        v_parts = [v_cls_lv_str]
         g_parts = [f"{g_cls_name} Lv.{g_lv} ({pc.join_chapter})"]
         stat_lbls = {
             "zh-Hans": (("hp", "HP"), ("pow", "力/魔"), ("skl", "技"), ("spd", "速"), ("lck", "运"), ("def", "守"), ("res", "魔防"), ("con", "体格")),
