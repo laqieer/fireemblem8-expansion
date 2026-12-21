@@ -235,7 +235,7 @@ SUMMARY_RESULTS = (
     '"$LEGACY_RESULT"',
 )
 MAP_MENU_PRESENTATION_GATE = (
-    "make expansion-modern-map-menu-presentation-check -j1"
+    "make expansion-modern-map-menu-presentation-check -j4"
 )
 WORKFLOW_PILOT_DISCOVERY_GUARD = (
     '"$GITHUB_WORKSPACE/build/host-python/bin/python3" -I -c '

@@ -134,21 +134,26 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
                         verify_mod._parse_workflow_structure_text(workflow, target)
 
     def test_all_locales_gate_mirrors_required_presentation_target(self):
-        gate = next(
+        gate_j2 = next(
             gate
             for gate in verify_mod.gates(jobs=2)
             if gate.name == "modern-all-locales-all-features-profile"
         )
         self.assertEqual(
-            gate.command,
-            ["make", "expansion-modern-map-menu-presentation-check", "-j1"],
+            gate_j2.command,
+            ["make", "expansion-modern-map-menu-presentation-check", "-j2"],
+        )
+        gate_j4 = next(
+            gate
+            for gate in verify_mod.gates(jobs=4)
+            if gate.name == "modern-all-locales-all-features-profile"
         )
         workflow_commands = dict(_parse_workflow_gate_commands())
         self.assertEqual(
             workflow_commands[
                 "Build and verify all-locales/all-features map menu (issues #49/#168)"
             ],
-            gate.command,
+            gate_j4.command,
         )
         self.assertNotIn(
             ["make", "expansion-modern-all-locales-all-features-check", "-j1"],

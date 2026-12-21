@@ -281,7 +281,7 @@ own directory) as one `.o`/`.d` pair per cohort source file; reproduce the
 current C, assembly, and combined object counts against this worktree with
 `make print-MODERN_COHORT_C_OBJECTS`, `make print-MODERN_COHORT_ASM_OBJECTS`,
 and `make print-MODERN_COHORT_OBJECTS` rather than trusting a number written
-here. Select `MODERN_CONFIG=debug` (`-Og -g3`, the default) or `MODERN_CONFIG=release`
+here. Select `MODERN_CONFIG=debug` (`-Og -g`, the default) or `MODERN_CONFIG=release`
 (`-O2 -g0 -DNDEBUG`). Select `MODERN_ABI=aapcs` (GCC's default ABI, the
 supported choice for linked outputs) or `MODERN_ABI=apcs-gnu` (compile-only
 layout comparison, incompatible with EABI5 runtime libraries).

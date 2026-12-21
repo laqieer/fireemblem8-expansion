@@ -17,6 +17,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Sequence, Tuple
 
 if TYPE_CHECKING:
@@ -3289,11 +3290,66 @@ def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, 
     return found
 
 
+def _file_stat_sig(path: Path) -> Tuple[str, str] | None:
+    try:
+        if not path.is_file():
+            return None
+        return (str(path.resolve()), hashlib.sha256(path.read_bytes()).hexdigest())
+    except OSError:
+        return None
+
+
+_C_SOURCES_CACHE: Tuple[Any, Tuple[Tuple[str, str], ...]] | None = None
+_MSG_MACROS_CACHE: Tuple[Any, Dict[str, int]] | None = None
+_SOURCE_SCAN_CACHE: Dict[Tuple[str, Any], Any] = {}
+_MAX_SOURCE_SCAN_CACHE_ENTRIES = 64
+
+
+def _store_source_scan_cache(key: Tuple[str, Any], value: Any) -> Any:
+    if len(_SOURCE_SCAN_CACHE) >= _MAX_SOURCE_SCAN_CACHE_ENTRIES:
+        _SOURCE_SCAN_CACHE.clear()
+    _SOURCE_SCAN_CACHE[key] = value
+    return value
+
+
+def _cached_c_sources(repo_root: Path) -> Tuple[Any, Tuple[Tuple[str, str], ...]]:
+    global _C_SOURCES_CACHE
+    src_dir = repo_root / "src"
+    if not src_dir.is_dir():
+        return (str(repo_root), ""), ()
+    paths = sorted(src_dir.glob("*.c"))
+    tree_digest = hashlib.sha256()
+    raw_entries: list[Tuple[str, bytes]] = []
+    for p in paths:
+        if not p.is_file():
+            continue
+        data = p.read_bytes()
+        tree_digest.update(p.name.encode("utf-8"))
+        tree_digest.update(b"\0")
+        tree_digest.update(hashlib.sha256(data).digest())
+        raw_entries.append((p.name, data))
+    sig = (str(repo_root.resolve()), tree_digest.hexdigest())
+    if _C_SOURCES_CACHE is not None and _C_SOURCES_CACHE[0] == sig:
+        return _C_SOURCES_CACHE
+    loaded = tuple((name, data.decode("utf-8", errors="replace")) for name, data in raw_entries)
+    _C_SOURCES_CACHE = (sig, loaded)
+    return _C_SOURCES_CACHE
+
+
+def _strip_c_comments(source: str) -> str:
+    cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", cleaned)
+
+
 def _msg_macro_values(repo_root: Path) -> Dict[str, int]:
+    global _MSG_MACROS_CACHE
     header = repo_root / "include/constants/msg.h"
-    if not header.is_file():
+    sig = _file_stat_sig(header)
+    if sig is None:
         return {}
-    return {
+    if _MSG_MACROS_CACHE is not None and _MSG_MACROS_CACHE[0] == sig:
+        return dict(_MSG_MACROS_CACHE[1])
+    parsed = {
         m.group(1): int(m.group(2), 0)
         for m in re.finditer(
             r"^\s*#define\s+(MSG_[A-Za-z0-9_]+)\s+(0[xX][0-9A-Fa-f]+|\d+)\b",
@@ -3301,13 +3357,21 @@ def _msg_macro_values(repo_root: Path) -> Dict[str, int]:
             re.MULTILINE,
         )
     }
+    _MSG_MACROS_CACHE = (sig, parsed)
+    return dict(parsed)
 
 
 def _subtitle_help_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    cache_key = ("subtitle_help", (c_sig, msg_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return _SOURCE_SCAN_CACHE[cache_key]
     found: Dict[int, str] = {}
     macros = _msg_macro_values(repo_root)
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8")
+    for name, source in c_sources:
+        if "StartSubtitleHelp" not in source:
+            continue
         for token in re.findall(
             r"\bStartSubtitleHelp\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
             r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)",
@@ -3315,15 +3379,23 @@ def _subtitle_help_target_ids(repo_root: Path, target_count: int) -> Mapping[int
         ):
             target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
             if target is not None and 0 <= target < target_count:
-                found[target] = f"SubtitleHelp stream consumer in {path.name}"
-    return found
+                found[target] = f"SubtitleHelp stream consumer in {name}"
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    ch8 = repo_root / "src/events/ch8-eventscript.h"
+    ch8_sig = _file_stat_sig(ch8)
+    cache_key = ("direct_box", (c_sig, msg_sig, ch8_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return _SOURCE_SCAN_CACHE[cache_key]
     found: Dict[int, str] = {}
     macros = _msg_macro_values(repo_root)
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8")
+    for name, source in c_sources:
+        if "StartBoxDialogue" not in source:
+            continue
         for token in re.findall(
             r"\bStartBoxDialogue(?:Ext)?\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*"
             r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
@@ -3331,9 +3403,8 @@ def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, s
         ):
             target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
             if target is not None and 0 <= target < target_count:
-                found[target] = f"StartBoxDialogue consumer in {path.name}"
-    ch8 = repo_root / "src/events/ch8-eventscript.h"
-    if ch8.is_file():
+                found[target] = f"StartBoxDialogue consumer in {name}"
+    if ch8_sig is not None:
         for token in re.findall(
             r"\bSetEventSlotC\s*\(\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
             ch8.read_text(encoding="utf-8"),
@@ -3341,11 +3412,16 @@ def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, s
             target = int(token, 0)
             if 0 <= target < target_count:
                 found[target] = "SetEventSlotC tutorial-box consumer in ch8-eventscript.h"
-    return found
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
     """Fallback source scan for explicit System-font direct Text consumers."""
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    cache_key = ("direct_system", (c_sig, msg_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return _SOURCE_SCAN_CACHE[cache_key]
     found: Dict[int, str] = {}
     macros = _msg_macro_values(repo_root)
     call_patterns = (
@@ -3353,16 +3429,16 @@ def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int
         ("NewPopup_VerySimple", r"\bNewPopup_VerySimple\s*\(\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
         ("SetPrepScreenMenuItem", r"\bSetPrepScreenMenuItem\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
     )
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8", errors="replace")
+    for name, source in c_sources:
         for fn_name, pattern in call_patterns:
+            if fn_name not in source:
+                continue
             for token in re.findall(pattern, source):
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 <= target < target_count:
-                    found[target] = f"{fn_name} system consumer in {path.name}"
+                    found[target] = f"{fn_name} system consumer in {name}"
         if "PutSioText" in source or "gLinkArenaStatusMsg" in source:
-            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
-            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            cleaned = _strip_c_comments(source)
             for arr_match in re.finditer(
                 r"\bgLinkArenaStatusMsg\s*\[[^\]]*\]\s*=\s*\{([^}]+)\}",
                 cleaned,
@@ -3371,12 +3447,17 @@ def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int
                 for tok in re.findall(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", arr_match.group(1)):
                     val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                     if val is not None and 0 <= val < target_count:
-                        found[val] = f"PutSioText table gLinkArenaStatusMsg consumer in {path.name}"
-    return found
+                        found[val] = f"PutSioText table gLinkArenaStatusMsg consumer in {name}"
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
     """Fallback source scan for StartHelpBox*, StartPrepErrorHelpbox, SetPrepScreenMenuItem help, and menu/list help fields."""
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    cache_key = ("direct_helpbox", (c_sig, msg_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return _SOURCE_SCAN_CACHE[cache_key]
     found: Dict[int, str] = {}
     macros = _msg_macro_values(repo_root)
     call_patterns = (
@@ -3388,16 +3469,28 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
         ("StartBonusClaimHelpBox", r"\bStartBonusClaimHelpBox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
         ("SetPrepScreenMenuItem", r"\bSetPrepScreenMenuItem\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
     )
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8", errors="replace")
+    cleaned_cache: Dict[str, str] = {}
+
+    def _get_cleaned(fname: str, src: str) -> str:
+        val = cleaned_cache.get(fname)
+        if val is None:
+            val = _strip_c_comments(src)
+            cleaned_cache[fname] = val
+        return val
+
+    getter_names_needed: List[str] = []
+    seen_getters: set[str] = set()
+    for name, source in c_sources:
         for fn_name, pattern in call_patterns:
+            if fn_name not in source:
+                continue
             for token in re.findall(pattern, source):
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 < target < target_count:
-                    found[target] = f"{fn_name} consumer in {path.name}"
+                    found[target] = f"{fn_name} consumer in {name}"
         if "MenuItemDef" in source or "gUnitListScreenFields" in source:
             for field_name in ("helpMsgId", "helpTextId"):
-                if path.name in ("uiconfig.c", "expansion_ui_prefs.c", "debugtools_tools.c", "debugtools_registry.c"):
+                if name in ("uiconfig.c", "expansion_ui_prefs.c", "debugtools_tools.c", "debugtools_registry.c"):
                     continue
                 for token in re.findall(
                     rf"\.{field_name}\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
@@ -3405,8 +3498,8 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 ):
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
-                        found[target] = f"{field_name} help-box consumer in {path.name}"
-            if path.name == "menu_def.c":
+                        found[target] = f"{field_name} help-box consumer in {name}"
+            if name == "menu_def.c":
                 for token in re.findall(
                     r'\{\s*"[^"]*"\s*,\s*(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,\s*'
                     r'(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,',
@@ -3414,7 +3507,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 ):
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
-                        found[target] = f"MenuItemDef.helpMsgId help-box consumer in {path.name}"
+                        found[target] = f"MenuItemDef.helpMsgId help-box consumer in {name}"
         if "HelpBoxProc" in source or "HelpBoxInfo" in source or "DECL_INFO" in source:
             for token in re.findall(
                 r"(?:->|\.)mid\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
@@ -3422,7 +3515,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
             ):
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 < target < target_count:
-                    found[target] = f"HelpBoxProc.mid help-box consumer in {path.name}"
+                    found[target] = f"HelpBoxProc.mid help-box consumer in {name}"
             if target_count == 3414:
                 for hb_body in re.findall(
                     r"\b(?:DECL_INFO|struct\s+HelpBoxInfo(?:\s+CONST_DATA)?)\s+[A-Za-z_]\w*\s*=\s*\{([^}]+)\}",
@@ -3435,16 +3528,17 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                         if re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", tok):
                             target = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                             if target is not None and 0 < target < target_count:
-                                found[target] = f"HelpBoxInfo.mid help-box consumer in {path.name}"
+                                found[target] = f"HelpBoxInfo.mid help-box consumer in {name}"
         if "StartHelpBox" in source or "MenuFrozenHelpBox" in source:
-            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
-            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            cleaned = _get_cleaned(name, source)
             hb_syms = (
                 ("gSupplyHelpTextIndexLookup", "msg_list", "gHelpTextIds_PrepItemScreen", "gHelpTextIds_GMapItemScreen")
                 if target_count == 3414
                 else ("gSupplyHelpTextIndexLookup", "msg_list")
             )
             for sym in hb_syms:
+                if sym not in cleaned:
+                    continue
                 for arr_match in re.finditer(
                     rf"\b{sym}\s*\[[^\]]*\]\s*=\s*\{{([^}}]+)\}}",
                     cleaned,
@@ -3453,7 +3547,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                     for tok in re.findall(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", arr_match.group(1)):
                         val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                         if val is not None and 0 < val < target_count:
-                            found[val] = f"StartHelpBox table {sym} consumer in {path.name}"
+                            found[val] = f"StartHelpBox table {sym} consumer in {name}"
             # Follow finite message-ID getter helpers passed directly to HelpBox consumers
             # (e.g. SaveCompatMenu_GetDiagnosticMsgId -> StartHelpBoxExt_Unk,
             # GetItemCantUseMsgid -> MenuFrozenHelpBox).
@@ -3463,44 +3557,51 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 cleaned,
             ):
                 gname = getter_fn[0] or getter_fn[1]
-                if not gname:
-                    continue
-                for gpath in sorted((repo_root / "src").glob("*.c")):
-                    gsrc = gpath.read_text(encoding="utf-8", errors="replace")
-                    if gname not in gsrc:
-                        continue
-                    gclean = re.sub(r"/\*.*?\*/", "", gsrc, flags=re.DOTALL)
-                    gclean = re.sub(r"//[^\n]*", "", gclean)
-                    gm = re.search(rf"\b{re.escape(gname)}\s*\([^;{{}}]*\)\s*\{{", gclean)
-                    if not gm:
-                        continue
-                    depth = 1
-                    pos = gm.end()
-                    while pos < len(gclean) and depth > 0:
-                        if gclean[pos] == "{":
-                            depth += 1
-                        elif gclean[pos] == "}":
-                            depth -= 1
-                        pos += 1
-                    body = gclean[gm.end() : pos - 1]
-                    for tok in re.findall(
-                        r"\breturn\s+(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*;",
-                        body,
-                    ):
-                        val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
-                        if val is not None and 0 < val < target_count:
-                            found[val] = f"HelpBox getter {gname} consumer in {gpath.name}"
-    return found
+                if gname and gname not in seen_getters:
+                    seen_getters.add(gname)
+                    getter_names_needed.append(gname)
+
+    for gname in getter_names_needed:
+        for gfile, gsrc in c_sources:
+            if gname not in gsrc:
+                continue
+            gclean = _get_cleaned(gfile, gsrc)
+            gm = re.search(rf"\b{re.escape(gname)}\s*\([^;{{}}]*\)\s*\{{", gclean)
+            if not gm:
+                continue
+            depth = 1
+            pos = gm.end()
+            while pos < len(gclean) and depth > 0:
+                if gclean[pos] == "{":
+                    depth += 1
+                elif gclean[pos] == "}":
+                    depth -= 1
+                pos += 1
+            body = gclean[gm.end() : pos - 1]
+            for tok in re.findall(
+                r"\breturn\s+(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*;",
+                body,
+            ):
+                val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                if val is not None and 0 < val < target_count:
+                    found[val] = f"HelpBox getter {gname} consumer in {gfile}"
+    return _store_source_scan_cache(cache_key, MappingProxyType(found))
 
 
 def _direct_cg_target_ids(
     repo_root: Path, target_count: int
 ) -> Tuple[Mapping[int, str], Mapping[int, int]]:
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    cache_key = ("direct_cg", (c_sig, msg_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return _SOURCE_SCAN_CACHE[cache_key]
     found: Dict[int, str] = {}
     widths: Dict[int, int] = {}
     macros = _msg_macro_values(repo_root)
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8")
+    for name, source in c_sources:
+        if "StartCgText" not in source:
+            continue
         for width_tok, token in re.findall(
             r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+),\s*[^,;{}]+,\s*"
             r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
@@ -3509,33 +3610,33 @@ def _direct_cg_target_ids(
             target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
             w_px = int(width_tok, 0) * 8
             if target is not None and 0 <= target < target_count:
-                found[target] = f"StartCgText consumer in {path.name}"
+                found[target] = f"StartCgText consumer in {name}"
                 if w_px > 0:
                     widths[target] = min(widths.get(target, w_px), w_px)
-        if "StartCgText" in source:
-            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
-            cleaned = re.sub(r"//[^\n]*", "", cleaned)
-            arr_widths = [
-                int(m.group(1), 0) * 8
-                for m in re.finditer(
-                    r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+),\s*[^,;{}]+,\s*msgs\s*\[",
-                    cleaned,
-                )
-                if int(m.group(1), 0) > 0
-            ]
-            min_arr_px = min(arr_widths) if arr_widths else None
-            for arr_match in re.finditer(
-                r"\b(?:const\s+)?u(?:8|16|32)\s+msgs\s*\[\s*\d*\s*\]\s*=\s*\{([^}]+)\}",
+        cleaned = _strip_c_comments(source)
+        arr_widths = [
+            int(m.group(1), 0) * 8
+            for m in re.finditer(
+                r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+),\s*[^,;{}]+,\s*msgs\s*\[",
                 cleaned,
-                re.DOTALL,
-            ):
-                for tok in re.findall(r"-?(?:0[xX][0-9A-Fa-f]+|\d+)", arr_match.group(1)):
-                    val = int(tok, 0)
-                    if 0 <= val < target_count:
-                        found[val] = f"StartCgText array consumer in {path.name}"
-                        if min_arr_px is not None:
-                            widths[val] = min(widths.get(val, min_arr_px), min_arr_px)
-    return found, widths
+            )
+            if int(m.group(1), 0) > 0
+        ]
+        min_arr_px = min(arr_widths) if arr_widths else None
+        for arr_match in re.finditer(
+            r"\b(?:const\s+)?u(?:8|16|32)\s+msgs\s*\[\s*\d*\s*\]\s*=\s*\{([^}]+)\}",
+            cleaned,
+            re.DOTALL,
+        ):
+            for tok in re.findall(r"-?(?:0[xX][0-9A-Fa-f]+|\d+)", arr_match.group(1)):
+                val = int(tok, 0)
+                if 0 <= val < target_count:
+                    found[val] = f"StartCgText array consumer in {name}"
+                    if min_arr_px is not None:
+                        widths[val] = min(widths.get(val, min_arr_px), min_arr_px)
+    return _store_source_scan_cache(
+        cache_key, (MappingProxyType(found), MappingProxyType(widths))
+    )
 
 
 def _description_target_ids(repo_root: Path, target_count: int) -> frozenset[int]:
@@ -3563,8 +3664,14 @@ def _is_canonical_english_box_exception(target_id: int, payload: bytes) -> bool:
 def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, int]:
     """Compute remaining HelpBoxTextScroll rows for stock ItemData.descTextId entries."""
     items_path = repo_root / "src/data/items.json"
-    if not items_path.is_file():
+    items_sig = _file_stat_sig(items_path)
+    if items_sig is None:
         return {}
+    c_sig, c_sources = _cached_c_sources(repo_root)
+    msg_sig = _file_stat_sig(repo_root / "include/constants/msg.h")
+    cache_key = ("stock_item_desc_max_lines", (items_sig, c_sig, msg_sig, target_count))
+    if cache_key in _SOURCE_SCAN_CACHE:
+        return dict(_SOURCE_SCAN_CACHE[cache_key])
     doc = json.loads(items_path.read_text(encoding="utf-8"))
     rows = doc.get("records") or doc.get("items") or next(
         (v for v in doc.values() if isinstance(v, list)), ()
@@ -3591,8 +3698,9 @@ def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, 
         limits[did] = cap if prev is None else min(prev, cap)
     # Also scan static StartHelpBoxTextInit(0xFFFE / -2, msg) calls (HB_EXTINFO_SAVEINFO -> 2 rows).
     macros = _msg_macro_values(repo_root)
-    for path in sorted((repo_root / "src").glob("*.c")):
-        source = path.read_text(encoding="utf-8", errors="replace")
+    for _name, source in c_sources:
+        if "StartHelpBoxTextInit" not in source:
+            continue
         for item_tok, msg_tok in re.findall(
             r"\bStartHelpBoxTextInit\s*\(\s*([^,;{}]+?)\s*,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)",
             source,
@@ -3604,6 +3712,7 @@ def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, 
             if item_s in ("-2", "0xFFFE", "0xfffe", "0xFFFFFFFE", "HB_EXTINFO_SAVEINFO"):
                 prev = limits.get(tid)
                 limits[tid] = 2 if prev is None else min(prev, 2)
+    _store_source_scan_cache(cache_key, dict(limits))
     return limits
 
 

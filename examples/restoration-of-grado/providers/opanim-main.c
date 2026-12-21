@@ -2,10 +2,11 @@
 #include "opanim.h"
 
 /* Restoration of Grado Opening Animation provider.
- * Preserves the exact frame timings, BGM synchronization, and polished anime
- * full-screen cuts from stock ProcScr_OpAnim while replacing all 12 Opening
- * Face Montage portrait groups (loaded by src/data/opanim.c) with Restoration
- * of Grado's cast and Imperial legacy using authentic FE8 OpAnimFace assets. */
+ * Paired with providers/data_opanim.c (which omits vanilla Ephraim/Eirika/
+ * Joshua/L'Arachel/Seth/Myrrh/Saleh/Tethys full-screen anime cut-ins from
+ * ProcScr_OpAnim), provides the clean World-Map-to-Montage prelude transition,
+ * BGM fade-out helper, and all 12 Opening Face Montage portrait groups
+ * showcasing Restoration of Grado's cast and Imperial legacy. */
 
 #define OpAnimFaceMontageBegin GradoNative_OpAnimFaceMontageBegin
 #define OpAnimFaceMontageEwanGroup GradoNative_OpAnimFaceMontageEwanGroup
@@ -390,4 +391,62 @@ void OpAnimFaceMontageLyonGroup(struct ProcOpAnim * proc)
     }
     else
         proc->timer++;
+}
+
+/* Smoothly transition from the white-faded Magvel World Map prelude into the
+ * dark GatherUnits + Grado Face Montage sequence without executing vanilla hero
+ * anime cut-ins. Preserves OBJ palettes (including Pal_OpAnimDivlEye at 0x260),
+ * clears BG0 tile 0 against stale VRAM on attract-mode loops, and loads the
+ * BG1 ShiningRing tiles/tilemap previously populated by OpAnimJoshuaScrollIn. */
+void GradoOpAnim_PrepareMontagePrelude(struct ProcOpAnim * proc)
+{
+    int i;
+    int c;
+    u16 * vram;
+
+    if (proc->timer == 0)
+    {
+        Proc_EndEach(ProcScr_OpAnimFadeIn);
+        SetDefaultColorEffects();
+        SetDispEnable(0, 0, 0, 0, 0);
+        CpuFastFill16(0, gPaletteBuffer, 0x200);
+        CpuFastFill(0, (void *)BG_VRAM, 0x20);
+    }
+
+    c = Interpolate(INTERPOLATE_LINEAR, 0x1F, 0, proc->timer, 16);
+    gPaletteBuffer[0] = (u16)((c << 10) | (c << 5) | c);
+    EnablePaletteSync();
+
+    switch (proc->timer)
+    {
+        case 1:
+            Decompress(Img_OpAnimShiningRing, (void *)0x06004000);
+            break;
+
+        case 2:
+            Decompress(Tsa_OpAnimShiningRing, (void *)0x0600F000);
+            vram = (u16 *)0x0600F000;
+            for (i = 0; i < 0x280; i++, vram++)
+                *vram = (u16)(*vram + 0x8000);
+            break;
+    }
+
+    if (proc->timer == 16)
+    {
+        gOpAnimSt.pal = 0;
+        gPaletteBuffer[0] = 0;
+        EnablePaletteSync();
+        proc->timer = 0;
+        Proc_Break(proc);
+    }
+    else
+        proc->timer++;
+}
+
+/* Smoothly fade SONG_THE_VALIANT out during the white-out before TitleScreen
+ * starts SONG_MAIN_THEME_EXT; button skips jump directly to PROC_LABEL(99). */
+void GradoOpAnim_FadeOutBgm(struct ProcOpAnim * proc)
+{
+    (void)proc;
+    Sound_FadeOutBGM(4);
 }
