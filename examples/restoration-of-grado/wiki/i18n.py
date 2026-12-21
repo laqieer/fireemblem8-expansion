@@ -38,6 +38,10 @@ UI: dict[str, dict[str, str]] = {
         "tbl_live_map_legend": "地图标注说明：蓝圈 `1..` = 我方出击/初始位（`P#`），绿圈 `1..` = 友军/中立 NPC（`N#`），红圈 `1..` = 初期敌军（`E#`），实心红金圈 = Boss，橙圈 `R1..` = 增援/条件波出现点（`R#`），红框 `A, B..` = 区域事件触发范围。",
         "tbl_area_events": "区域事件索引（地图红框 A, B...）",
         "tbl_player_starts": "我方初期配置 / 出击位置（地图蓝圈 P#）",
+        "tbl_deploy_slot": "出击位",
+        "tbl_prep_slot_note": "> 战前整备关卡按出击顺位依次填入下方坐标（1 号位固定为主角阿米莉娅，其余出击位由玩家在整备界面自由编排）。",
+        "tbl_slot_leader": "1 号出击位（阿米莉娅／主帅）",
+        "tbl_slot_n": "第 {n} 出击位（整备编排）",
         "tbl_reinf_tables": "各阶段增援与条件敌军详细数据",
         "tbl_area_range": "坐标范围（宽×高）",
         "tbl_area_desc": "区域事件说明",
@@ -165,6 +169,10 @@ UI: dict[str, dict[str, str]] = {
         "tbl_live_map_legend": "Map Markers: Blue circle `1..` = Player start/deploy (`P#`), Green circle `1..` = Allied/Neutral NPC (`N#`), Red circle `1..` = Initial Enemy (`E#`), Solid Red/Gold circle = Boss, Amber circle `R1..` = Reinforcement/Conditional spawn (`R#`), Red box `A, B..` = Area Event zone.",
         "tbl_area_events": "Area Events Index (Red Boxes A, B...)",
         "tbl_player_starts": "Player Starting / Deployment Positions (Blue P#)",
+        "tbl_deploy_slot": "Deployment Slot",
+        "tbl_prep_slot_note": "> Prep-screen chapters assign living deployed allies sequentially to these coordinates (Slot 1 is always Amelia; remaining slots are arranged freely on the Prep screen).",
+        "tbl_slot_leader": "Slot 1 (Amelia / Party Leader)",
+        "tbl_slot_n": "Deployment Slot {n} (Prep Screen)",
         "tbl_reinf_tables": "Detailed Reinforcement & Conditional Wave Unit Data",
         "tbl_area_range": "Rect Coords (W×H)",
         "tbl_area_desc": "Area Event Effect",
@@ -292,6 +300,10 @@ UI: dict[str, dict[str, str]] = {
         "tbl_live_map_legend": "マップ凡例：青丸 `1..`＝自軍出撃/初期位置（`P#`）、緑丸 `1..`＝友軍/中立NPC（`N#`）、赤丸 `1..`＝初期敵（`E#`）、赤塗金枠＝ボス、橙丸 `R1..`＝増援/条件出現地点（`R#`）、赤枠 `A, B..`＝エリアイベント範囲。",
         "tbl_area_events": "エリアイベント一覧（マップ赤枠 A, B...）",
         "tbl_player_starts": "自軍初期配置／出撃枠（マップ青丸 P#）",
+        "tbl_deploy_slot": "出撃枠",
+        "tbl_prep_slot_note": "> 進撃準備ありの章では、編成した生存ユニットが順番に下記座標へ配置されます（1枠目は常にアメリア、2枠目以降は進撃準備画面で自由に変更可能）。",
+        "tbl_slot_leader": "出撃枠 1（アメリア／主将）",
+        "tbl_slot_n": "出撃枠 {n}（進撃準備編成）",
         "tbl_reinf_tables": "フェイズ別 増援・条件敵ユニット詳細データ",
         "tbl_area_range": "範囲座標（幅×高）",
         "tbl_area_desc": "エリアイベント内容",
@@ -890,7 +902,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. 《古拉德复兴录》专属系统规则
 
 1. **阿米莉娅的主角职权**：
-   - **运输队（Supply）**：阿米莉娅本人及与她相邻的我方单位随时可访问运输队。
+   - **运输队（Supply）**：自**第2章**起解锁（含第5章），阿米莉娅本人及与她相邻的我方单位均可存取运输队（序章、第1章暂未开放）。
    - **制压（Seize）**：所有制压关均由阿米莉娅执行制压；**第2章**在杜塞尔未隐退时，杜塞尔也可以制压议事厅裁决台。
    - **败北判定**：只有阿米莉娅阵亡会立即触发 Game Over（第11章粮车全灭、第15章罗斯顿使节阵亡亦会败北）。
 2. **核心4将负伤隐退 vs 其余全员永久阵亡**：
@@ -939,7 +951,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. Restoration of Grado Custom Rules
 
 1. **Amelia's Lord Authority**:
-   - **Convoy (Supply)**: Amelia and any unit adjacent to Amelia can access the Supply convoy on any map.
+   - **Convoy (Supply)**: Unlocks from **Ch.2 onward** (including Ch.5; unavailable in Prologue & Ch.1); Amelia and any unit adjacent to her can access the Supply convoy.
    - **Seize**: Amelia can seize every chapter throne/gate; in **Ch.2**, active **Duessel** can also seize the Assembly Hall dais.
    - **Game Over Conditions**: Amelia's defeat always triggers Game Over. Chapter-specific loss conditions also apply in **Ch.11** (all grain wagons destroyed before delivery) and **Ch.15** (Rausten Envoy defeated).
 2. **Core-4 Retirement vs. Permadeath**:
@@ -988,7 +1000,7 @@ MECHANICS_SECTIONS: dict[str, str] = {
 ## 3. 『グラド復興記』固有のシステム仕様
 
 1. **アメリアの主人公権限**：
-   - **輸送隊**：アメリア本人、およびアメリアに隣接する味方はいつでも輸送隊を利用可能。
+   - **輸送隊**：**第2章以降**（第5章を含む／序章・第1章は未開放）より利用可能。アメリア本人および隣接する味方から輸送隊へアクセスできます。
    - **制圧**：すべての制圧マップはアメリアが制圧可能。**第2章のみ**、デュッセルが現役（未離脱）であればデュッセルでも制圧可能。
    - **敗北条件**：アメリア撃破は常にゲームオーバー（加えて第11章の糧車全滅、第15章のロストン使節撃破も敗北）。
 2. **中核4名の負傷離脱 vs その他21名の完全ロスト**：
@@ -1303,7 +1315,7 @@ DIFFERENCES_SECTIONS: dict[str, dict[str, str]] = {
 | 维度 | 官方原版《圣魔之光石》（FE8） | 《古拉德复兴录》（Restoration of Grado） | 玩家注意事项 |
 | --- | --- | --- | --- |
 | **战役与地图** | 序章 + 第1～20章 + 终章（含第8章后艾瑞柯/艾弗拉姆双路线分歧）；开放自由遭遇战、维尔尼之塔与拉格杜遗迹 | **全 22 章原创战后主线**（序章 + 第1～18章 + **第5章外传** + **第18章外传** + 终章），22 张原创地图，无双线分歧与塔/遗迹刷级 | 属于紧凑的**无刷级设计**，请合理分配经验、善用商店与宝箱，并务必拿齐两个外传触发点！ |
-| **主角与制压** | 艾瑞柯 / 艾弗拉姆；运输队随主帅出击自动解锁 | **阿米莉娅**为唯一领主（`CA_LORD`），随时自带**运输队**（阿米莉娅本人及相邻队友均可存取），负责全章制压；**第2章**活跃杜塞尔亦可制压 | 不要把阿米莉娅当作原版脆弱的“新人兵”雪藏——她是本作唯一不能阵亡的主角且开局就很强！ |
+| **主角与制压** | 艾瑞柯 / 艾弗拉姆；运输队随主帅出击自动解锁 | **阿米莉娅**为唯一领主（`CA_LORD`），自**第2章**起兼任**运输队**（含第5章，本人及相邻队友均可存取），负责全章制压；**第2章**活跃杜塞尔亦可制压 | 不要把阿米莉娅当作原版脆弱的“新人兵”雪藏——她是本作唯一不能阵亡的主角且开局就很强！ |
 | **败北与阵亡判定** | 艾瑞柯/艾弗拉姆阵亡 Game Over；海因斯、拉切尔、梅尔等多名重要角色战败仅负伤隐退 | 仅**阿米莉娅**阵亡直接 Game Over（另：第11章粮车全灭、第15章特使阵亡亦败北）；**仅核心4将（杜塞尔、娜塔莎、克诺鲁、科玛古）负伤隐退**；**拉切尔、莱因（占用海因斯栏位）及全部其余 19 人均为永久阵亡！** | **特别警告**：拉切尔在本作会永久死亡！而核心4将隐退虽不 Game Over，但会永久剥夺出击权并导致第13/15/18章选项降级或关闭。 |
 | **支援系统** | 原版角色支援表；相邻成长极慢（通常需 40～80+ 回合达到 A 级），部分配对无双人结局 | **完全清除原版支援**，重制为 **44 组互惠支援（132 段全新三语对话）**；核心5将每人 5 位对象，其余 21 人每人 3 位；成长极快（`15/+8` 需 9/19/29 回合，后期角色 `25/+15` 仅需 **4/10/16 回合**！），**44 组全部拥有双人结局** | 原版中如阿米莉娅×弗兰兹/内美/尤安等配对已不存在；请按本作[支援表](Restoration-of-Grado-ZH-Supports)规划站位，很容易在通关前刷出多组 A 级支援！ |
 | **抉择与结局** | 单一线性主结局（无政策选项）；除双主角路线外无重大政治分支 | **10 项重大政策抉择**（带防误跳过边界与二次确认）直接影响商店开闭、友军/敌军配置、终章 4 组实名因果波（`FEAT-DREAM-READ`）、**4 大平行国家结局**（各含 14 组动态段落）与 31 项角色结局差分 | 本作**没有唯一“真结局”或隐藏善恶总分**；建议在第18章整备单独留档体验全部 4 种国家结局。 |
@@ -1327,7 +1339,7 @@ DIFFERENCES_SECTIONS: dict[str, dict[str, str]] = {
 | Category | Original Official FE8 (*The Sacred Stones*) | *Restoration of Grado* | What Players Need to Watch For |
 | --- | --- | --- | --- |
 | **Campaign & Maps** | Prologue + Ch.1–20 + Final with Ch.8 Eirika/Ephraim route split; World Map skirmishes, Tower of Valni, Lagdou Ruins, and Creature Campaign postgame | **22 original post-war chapters** (Prologue + Ch.1–18 + **Ch.5x** + **Ch.18x** + Final) with 22 custom maps; linear campaign with **no route split and no Tower/Ruins grinding** | Designed as a tight **no-grind campaign**—manage XP, chests, and shops carefully, and don't miss the two Gaiden triggers (`Ch.5 (8,2)` and `Ch.17 (10,2)`)! |
-| **Lord, Convoy & Seize** | Eirika / Ephraim; Convoy auto-available with Lord | **Amelia** is the sole Lord (`CA_LORD` on Recruit), carries the **Supply Convoy** (Amelia + adjacent allies), and seizes every gate/throne; active **Duessel** can also seize in **Ch.2** | Don't bench Amelia expecting fragile vanilla Recruit stats—she is your mandatory Lord and a strong frontliner from Turn 1! |
+| **Lord, Convoy & Seize** | Eirika / Ephraim; Convoy auto-available from Ch.2 | **Amelia** is the sole Lord (`CA_LORD` on Recruit), carries the **Supply Convoy** from **Ch.2 onward** (incl. Ch.5; Amelia + adjacent allies), and seizes every gate/throne; active **Duessel** can also seize in **Ch.2** | Don't bench Amelia expecting fragile vanilla Recruit stats—she is your mandatory Lord and a strong frontliner from Turn 1! |
 | **Defeat & Permadeath** | Eirika/Ephraim cause Game Over; Innes, L'Arachel, Myrrh, etc. retreat wounded rather than dying | Only **Amelia** triggers standard Game Over (plus Ch.11 all grain wagons lost & Ch.15 Rausten Envoy killed); **ONLY the 4 Core Veterans (Duessel, Natasha, Knoll, Cormag)** retreat wounded (`STATE-RETREAT-*`); **L'Arachel, Rein (Innes's slot), and all 19 other non-core allies suffer TRUE PERMADEATH!** | **Big Vanilla Trap:** L'Arachel permanently dies if defeated! Meanwhile, losing any Core-4 veteran permanently locks them out and degrades/closes Ch.13, Ch.15, and Ch.18 choices. |
 | **Support System** | Vanilla FE8 support pairs; very slow growth (often 40–80+ turns to A-Rank); several pairs lack paired endings | **All vanilla supports stripped** and replaced with **44 authored reciprocal Grado pairs (132 trilingual conversations)**; Core 5 have 5 partners, all other 21 have 3; **dramatically faster growth** (`9/19/29` turns, or **`4/10/16` turns** for late joiners!), and **all 44 pairs have Paired Endings** | Vanilla pairs like Amelia×Franz/Neimi/Ewan do not exist here—check the [Supports](Restoration-of-Grado-EN-Supports) table; reaching A-Rank is fast and rewarding! |
 | **Choices & Endings** | Single linear ending with no policy choices | **10 major strategic/political choices** (protected past Start-skip with 2-step confirmation) alter shops, NPC/enemy spawns, Ch.Final consequence waves (`FEAT-DREAM-READ`), **4 parallel National Endings** (each with 14 dynamic overlays), and 31 character ending variants | There is **no hidden morality score or single "True Ending."** Keep a backup save before Ch.18 to experience all 4 National Endings. |
@@ -1351,7 +1363,7 @@ Returning *Sacred Stones* veterans can rely on these core engine rules remaining
 | 項目 | 原作『聖魔の光石』（FE8） | 『グラド復興記』（Restoration of Grado） | プレイヤー注意点 |
 | --- | --- | --- | --- |
 | **キャンペーン構成** | 序章＋第1〜20章＋終章（第8章後にエイリーク／エフラム編分岐）、フリーマップ・ヴェルニの塔・ラグドゥ遺跡あり | **全22章のオリジナル戦後編**（序章＋第1〜18章＋**第5章外伝**＋**第18章外伝**＋終章）、全22マップ新規設計。ルート分岐・塔/遺跡稼ぎなし | **稼ぎ不要のタイトな構成**です。経験値配分・宝箱・ショップ活用と、外伝2章の解放条件（第5章 `(8,2)`・第17章 `(10,2)`）に要注意！ |
-| **主人公・輸送隊・制圧** | エイリーク／エフラム（主人公出撃で輸送隊自動利用） | **アメリア**が唯一主人公（`CA_LORD`）。本人および隣接味方から**輸送隊**利用可、全制圧マップを担当（**第2章**は現役**デュッセル**も制圧可） | 原作の非力な新人兵とは別物！最初から主力として育てて問題ありません。 |
+| **主人公・輸送隊・制圧** | エイリーク／エフラム（第2章以降、主人公出撃で輸送隊利用可） | **アメリア**が唯一主人公（`CA_LORD`）。**第2章以降**（第5章含む）本人および隣接味方から**輸送隊**利用可、全制圧マップを担当（**第2章**は現役**デュッセル**も制圧可） | 原作の非力な新人兵とは別物！最初から主力として育てて問題ありません。 |
 | **敗北・ロスト規定** | 主人公撃破でゲームオーバー。ヒーニアス・ラーチェル・ミルラ等は負傷離脱扱い | ゲームオーバーは**アメリア**撃破（＋第11章糧車全滅・第15章特使撃破）。**負傷離脱は中核4名（デュッセル・ナターシャ・ノール・クーガー）のみ**で、**ラーチェル・ライン（ヒーニアス枠）を含むその他21名は全員完全ロスト（戦死）！** | **最大の落とし穴**：ラーチェルもロストします！また中核4名が離脱すると以後の出撃不可に加え、第13・15・18章の選択肢が制限・縮退します。 |
 | **支援システム** | 原作支援テーブル。非常に遅く（Aまで40〜80ターン超）、ペアEDがない組も多数 | **原作支援を完全刷新し全44組・132会話**を新規収録（中核5名は各5相手、他21名は各3相手）。**成長が大幅高速化**（`9/19/29`T、後半加入組は **`4/10/16`T**！）、**全44組にペアEDあり** | 原作のアメリア×フランツ／ネイミー／ユアン等は存在しません。[支援一覧](Restoration-of-Grado-JA-Supports)を見て計画的に隣接させましょう。 |
 | **分岐・エンディング** | 単一エンディング（政策選択なし） | **10の重大選択**（Startスキップ保護＋2段階確認付き）により店・敵配置・終章因果増援（`FEAT-DREAM-READ`）・**4種の並列国家ED**（各14ドメイン差分）・31種の個人/ペアED差分が変化 | **唯一の「真ED」や隠し好感度スコアはありません**。第18章進撃準備に別セーブを残すと全4種の国家EDを回収できます。 |

@@ -207,15 +207,15 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "reinforcements": {
             "zh-Hans": [
                 "**第 3 回合敌方阶段**：第 1 波增援（选 `CENTRAL` 或简单模式为单兵轻装波，否则按普通/困难刷新）。",
-                "**第 4、5 回合**：若未选 `CENTRAL`，依次触发第 2 波增援与武器店开放提示。",
+                "**第 4、5 回合我方阶段**：仅选择 `LOCAL` 时刷新第 2 波增援（简单模式仅第 4 回合；`COUNCIL` 不刷新），同时按选择于第 4 回合（`COUNCIL`）或第 5 回合（`LOCAL`）开放武器店。",
             ],
             "en": [
                 "**Turn 3 Enemy Phase**: Wave 1 (single-unit wave on `CENTRAL` or Easy; fuller waves on Normal/Hard).",
-                "**Turns 4–5**: Wave 2 reinforcements (unless `CENTRAL`) and Armory unlock notices.",
+                "**Turns 4–5 Player Phase**: Wave 2 reinforcements spawn only on `LOCAL` (Easy: Turn 4 only; never on `COUNCIL`), alongside Armory unlock notices (`COUNCIL` Turn 4, `LOCAL` Turn 5).",
             ],
             "ja": [
                 "**3T 敵軍フェイズ**：増援第1波（`CENTRAL` またはイージーでは軽量1体）。",
-                "**4・5T**：`CENTRAL` 以外は第2波増援＋武器屋開放イベント。",
+                "**4・5T 自軍フェイズ**：`LOCAL` 選択時のみ第2波増援が出現（イージーは4Tのみ／`COUNCIL` では出現せず）、あわせて武器屋開放（`COUNCIL` は4T、`LOCAL` は5T）。",
             ],
         },
         "special_defeat": None,
@@ -772,9 +772,9 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "cond": {"zh-Hans": "击破王子影", "en": "Defeat Shadow", "ja": "王子の影を撃破"}},
         ],
         "reinforcements": {
-            "zh-Hans": ["**第 3 / 6 回合敌方阶段**：殿堂召唤暗影魔物增援。"],
-            "en": ["**Turns 3 & 6 Enemy Phase**: Summoned shade reinforcements."],
-            "ja": ["**3・6T 敵軍フェイズ**：亡霊・魔物の召喚増援。"],
+            "zh-Hans": ["**第 3 / 6 回合敌方阶段**：Boss 王子影存活时殿堂召唤暗影魔物增援（若第 10 章选择 `TRUTH = FULL` 全面公开，则免除第 6 回合增援）。"],
+            "en": ["**Turns 3 & 6 Enemy Phase**: Summoned shade reinforcements while Boss Shadow is alive (Turn 6 wave is suppressed if Ch.10 `STATE-TRUTH = FULL`)."],
+            "ja": ["**3・6T 敵軍フェイズ**：ボス「王子の影」生存中、亡霊・魔物の召喚増援（第10章で `STATE-TRUTH = FULL` 選択時は6T目が免除）。"],
         },
         "special_defeat": None,
     },

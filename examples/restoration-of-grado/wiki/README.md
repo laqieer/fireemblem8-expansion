@@ -81,9 +81,11 @@ No built ROM, emulator, save file, or network access is required.
 4. Confirm positive parity against live game tables (26 playable characters,
    vanilla-vs-Grado diffs, 22 chapters with Live Game Map preceding Tactical
    Terrain Map, indexed `P#`/`N#`/`E#`/`R#` unit tables and `A..` area-event
-   tables, per-phase reinforcement tables, 7 shops, 44 support pairs, 10
-   strategic choices, both Gaiden unlocks, and all 4 parallel national endings)
-   and negative controls failing loudly on broken links/fragments/images,
+   tables, pixel-level GBA 4bpp/palette/flip/animated-tile decoding and exact
+   overlay/badge coordinates, per-phase reinforcement tables, 7 shops, 44
+   support pairs, 10 strategic choices, both Gaiden unlocks, and all 4 parallel
+   national endings) and negative controls failing loudly on broken
+   links/fragments/images, blank/swapped tilesets or dropped map overlays,
    missing locale pages, placeholder tokens, and cross-locale CJK leakage on
    English pages.
 

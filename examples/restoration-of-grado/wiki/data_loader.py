@@ -672,9 +672,9 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "秘密の武器屋マス（銀武器・特効薬・鍵・マスタープルフ）",
     },
     "EventScr_GradoCh16_WestEscape": {
-        "zh-Hans": "西侧裂谷撤离区（难民与我方全军撤退出口）",
-        "en": "West Rift Escape Zone (evacuee & player escape exit)",
-        "ja": "西側脱出エリア（避難民＆自軍の撤退出口）",
+        "zh-Hans": "西侧裂谷撤离区（难民或救出搬运者可于此撤离；阿米莉娅踏入即刻胜利过关）",
+        "en": "West Rift Escape Zone (evacuees / Rescue drop-off exit; Amelia stepping in clears chapter)",
+        "ja": "西側脱出エリア（避難民・救出輸送の離脱地点／アメリア到達で即クリア）",
     },
     "EventScr_GradoCh18_LundEscapeArea": {
         "zh-Hans": "伦德伯爵逃脱区（第5回合起若未救出艾尔温则伦德由此潜逃）",
@@ -758,11 +758,11 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
          {"zh-Hans": "第 3 回合敌方阶段 — 第 1 波（困难模式，非 `CENTRAL`）", "en": "Turn 3 Enemy Phase — Wave 1 (Hard, `COUNCIL`/`LOCAL`)", "ja": "3T 敵軍フェイズ — 増援第1波（ハード・`COUNCIL`/`LOCAL`）"},
          {"zh-Hans": "困难模式选择 `COUNCIL` 或 `LOCAL`", "en": "Hard mode with `COUNCIL` or `LOCAL`", "ja": "ハードで `COUNCIL` / `LOCAL` 選択時"}),
         ("sGradoCh02R2Normal",
-         {"zh-Hans": "第 4 / 5 回合 — 第 2 波（普通模式，非 `CENTRAL`）", "en": "Turns 4 / 5 — Wave 2 (Normal, `COUNCIL`/`LOCAL`)", "ja": "4・5T — 増援第2波（ノーマル・`COUNCIL`/`LOCAL`）"},
-         {"zh-Hans": "普通模式非 `CENTRAL`（简单模式仅 T4）", "en": "Normal mode when not `CENTRAL` (Easy: T4 only)", "ja": "ノーマル非 `CENTRAL` 時（イージーは4Tのみ）"}),
+         {"zh-Hans": "第 4 / 5 回合我方阶段 — 第 2 波（普通模式，仅 `LOCAL`）", "en": "Turns 4 / 5 Player Phase — Wave 2 (Normal, `LOCAL` only)", "ja": "4・5T 自軍フェイズ — 増援第2波（ノーマル・`LOCAL` 限定）"},
+         {"zh-Hans": "仅第 2 章选择地方让步（`STATE-LEGITIMACY = LOCAL`）时触发（简单模式仅 T4；`COUNCIL` 不刷新）", "en": "Spawns only when `STATE-LEGITIMACY = LOCAL` (Easy: T4 only; never on `COUNCIL`)", "ja": "`STATE-LEGITIMACY = LOCAL` 選択時のみ（イージーは4Tのみ／`COUNCIL` では出現せず）"}),
         ("sGradoCh02R2Hard",
-         {"zh-Hans": "第 4 / 5 回合 — 第 2 波（困难模式，非 `CENTRAL`）", "en": "Turns 4 / 5 — Wave 2 (Hard, `COUNCIL`/`LOCAL`)", "ja": "4・5T — 増援第2波（ハード・`COUNCIL`/`LOCAL`）"},
-         {"zh-Hans": "困难模式非 `CENTRAL`", "en": "Hard mode when not `CENTRAL`", "ja": "ハード非 `CENTRAL` 時"}),
+         {"zh-Hans": "第 4 / 5 回合我方阶段 — 第 2 波（困难模式，仅 `LOCAL`）", "en": "Turns 4 / 5 Player Phase — Wave 2 (Hard, `LOCAL` only)", "ja": "4・5T 自軍フェイズ — 増援第2波（ハード・`LOCAL` 限定）"},
+         {"zh-Hans": "仅困难模式且选择 `STATE-LEGITIMACY = LOCAL` 时触发（`COUNCIL` 不刷新）", "en": "Hard mode only when `STATE-LEGITIMACY = LOCAL` (never on `COUNCIL`)", "ja": "ハードかつ `STATE-LEGITIMACY = LOCAL` 選択時のみ（`COUNCIL` では出現せず）"}),
     ],
     "CH03": [
         ("sGradoCh03HardExtraHoldout",
@@ -808,8 +808,8 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
     ],
     "CH12": [
         ("sGradoCh12SummonWave",
-         {"zh-Hans": "第 3 / 6 回合敌方阶段 — 暗影召唤增援", "en": "Turns 3 & 6 Enemy Phase — Summoned Shade Wave", "ja": "3・6T 敵軍フェイズ — 召喚亡霊増援"},
-         {"zh-Hans": "第 3 回合与第 6 回合各刷 1 波", "en": "Spawns on both Turn 3 and Turn 6 Enemy Phase", "ja": "3ターン目と6ターン目にそれぞれ出現"}),
+         {"zh-Hans": "第 3 / 6 回合敌方阶段 — 暗影召唤增援（Boss 存活；第 6 回合需非 `TRUTH = FULL`）", "en": "Turns 3 & 6 Enemy Phase — Summoned Shade Wave (Boss alive; T6 skipped if `TRUTH = FULL`)", "ja": "3・6T 敵軍フェイズ — 召喚亡霊増援（ボス生存時／6T目は `TRUTH = FULL` で免除）"},
+         {"zh-Hans": "需 Boss 王子影存活；若第 10 章选择全面公开（`STATE-TRUTH = FULL`）则免除第 6 回合召唤波", "en": "Requires Boss Shadow alive; Turn 6 wave is suppressed if Ch.10 choice was `STATE-TRUTH = FULL`", "ja": "ボス「王子の影」生存中のみ発生。第10章で全面公開（`STATE-TRUTH = FULL`）選択時は6T目が免除"}),
     ],
     "CH13": [
         ("sGradoCh13RuinSurge",
@@ -841,6 +841,13 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
          {"zh-Hans": "第 18 章直接击杀罗德里希时额外生成", "en": "Spawns when Regent Roderich was killed in Ch.18", "ja": "第18章でローデリヒを討伐した場合に出現"}),
     ],
 }
+
+
+# Cutscene-only UnitDefinition arrays that are loaded and immediately removed via ClearUnit()
+# inside the same non-interactive event scene (never fightable on the map).
+CUTSCENE_ONLY_UNIT_ARRAYS: frozenset[str] = frozenset({
+    "sGradoCh02RoderichGroup",
+})
 
 
 def _build_ch03_dynamic_waves() -> list[ReinforcementWave]:
@@ -1119,12 +1126,23 @@ def load_game_data(repo_root: Path) -> GradoGameData:
         if ch_key == "CH03":
             reinforcement_waves.extend(_build_ch03_dynamic_waves())
 
-        # Initial enemy rosters (Normal/Hard baseline vs Easy; Wavering squads load on ALL difficulties!)
+        # Initial enemy rosters (Normal/Hard baseline vs Easy; Wavering squads load on ALL difficulties,
+        # while cutscene-only arrays like sGradoCh02RoderichGroup are excluded!)
         initial_enemies_normal: list[UnitDef] = []
         initial_enemies_easy: list[UnitDef] = []
-        has_easy_array = any("Easy" in k and k not in reinf_array_names for k in unit_arrays)
+        has_easy_array = any(
+            "Easy" in k and k not in reinf_array_names and k not in CUTSCENE_ONLY_UNIT_ARRAYS
+            for k in unit_arrays
+        )
         for arr_name, ulist in unit_arrays.items():
-            if arr_name in reinf_array_names or "Deploy" in arr_name or "Fallback" in arr_name or "InitialPlayer" in arr_name or "Join" in arr_name:
+            if (
+                arr_name in reinf_array_names
+                or arr_name in CUTSCENE_ONLY_UNIT_ARRAYS
+                or "Deploy" in arr_name
+                or "Fallback" in arr_name
+                or "InitialPlayer" in arr_name
+                or "Join" in arr_name
+            ):
                 continue
             for unit in ulist:
                 if unit.allegiance == "FACTION_ID_RED":
@@ -1268,7 +1286,12 @@ def load_game_data(repo_root: Path) -> GradoGameData:
     boss_order: list[str] = []
     for ch in chapters:
         for arr_name, ulist in ch.unit_arrays.items():
-            if "Easy" in arr_name or "Deploy" in arr_name or "Fallback" in arr_name:
+            if (
+                arr_name in CUTSCENE_ONLY_UNIT_ARRAYS
+                or "Easy" in arr_name
+                or "Deploy" in arr_name
+                or "Fallback" in arr_name
+            ):
                 continue
             for u in ulist:
                 if u.allegiance != "FACTION_ID_RED":

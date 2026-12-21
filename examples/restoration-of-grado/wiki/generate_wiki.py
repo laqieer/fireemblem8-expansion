@@ -597,11 +597,21 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
             "",
             f"### {u['tbl_player_starts']}",
             "",
-            f"| {u['tbl_idx']} | {u['tbl_char']} | {u['tbl_coord']} |",
+        ])
+        if ch.has_prep:
+            lines.append(u["tbl_prep_slot_note"])
+            lines.append("")
+        col_who = u["tbl_deploy_slot"] if ch.has_prep else u["tbl_char"]
+        lines.extend([
+            f"| {u['tbl_idx']} | {col_who} | {u['tbl_coord']} |",
             "| --- | --- | --- |",
         ])
-        for pbadge, pu in map_idx.player_badges:
-            lines.append(f"| **`{pbadge}`** | {esc_md(fmt_char_name(g, pu.char_index, locale))} | `({pu.x}, {pu.y})` |")
+        for slot_i, (pbadge, pu) in enumerate(map_idx.player_badges, 1):
+            if ch.has_prep:
+                label = u["tbl_slot_leader"] if slot_i == 1 else u["tbl_slot_n"].format(n=slot_i)
+            else:
+                label = esc_md(fmt_char_name(g, pu.char_index, locale))
+            lines.append(f"| **`{pbadge}`** | {label} | `({pu.x}, {pu.y})` |")
 
     lines.extend([
         "",
