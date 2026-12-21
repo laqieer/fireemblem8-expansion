@@ -2274,13 +2274,17 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
 
         if (armed_blst_id != 0u && n_sub < 6) {
             uint32_t bidata = gSym.gItemData + (uint32_t)armed_blst_id * ITEM_DATA_STRIDE;
+            uint32_t bbonus_ptr = rd32(core, bidata + 0x0Cu);
+            int bpow_bonus = bbonus_ptr ? (int)(int8_t)rd8(core, bbonus_ptr + 1u) : 0;
+            int bspd_bonus = bbonus_ptr ? (int)(int8_t)rd8(core, bbonus_ptr + 3u) : 0;
+            uint8_t bwt = rd8(core, bidata + 0x17u);
             uint8_t benc = rd8(core, bidata + 0x19u);
             int bmin = (benc >> 4) & 0xFu;
             int bmax = benc & 0xFu;
             if (bmax == 0) bmax = 10;
-            dm->sub_pow[idx][n_sub] = (int)rd8(core, e + 0x14u);
+            dm->sub_pow[idx][n_sub] = (int)rd8(core, e + 0x14u) + bpow_bonus;
             dm->sub_might[idx][n_sub] = (int)rd8(core, bidata + 0x15u);
-            dm->sub_as[idx][n_sub] = -20;
+            dm->sub_as[idx][n_sub] = unit_attack_speed(core, e, bwt, bspd_bonus);
             dm->sub_eff_ptr[idx][n_sub] = rd32(core, bidata + 0x10u);
             dm->sub_is_magic[idx][n_sub] = 0;
             dm->sub_negate_def[idx][n_sub] = 0;
@@ -2389,8 +2393,9 @@ static int single_enemy_dmg_to_unit(const struct EnemyThreat * dm, int ti, struc
     return best;
 }
 
-static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore * core,
-                                    uint32_t unit, int x, int y, bool use_conservative, int * out_cnt)
+static int estimate_enemy_phase_dmg_excluding(const struct EnemyThreat * dm, struct mCore * core,
+                                              uint32_t unit, int x, int y, bool use_conservative,
+                                              uint32_t exclude_unit_addr, int * out_cnt)
 {
     int udef = (int)rd8(core, unit + 0x17u);
     int ures = (int)rd8(core, unit + 0x18u);
@@ -2408,6 +2413,8 @@ static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore 
     int total = 0;
     int cnt = 0;
     for (int i = 0; i < dm->count; ++i) {
+        if (exclude_unit_addr != 0u && dm->unit_addr[i] == exclude_unit_addr)
+            continue;
         if (use_conservative ? !dm->hit[i][y][x] : !dm->hit_strict[i][y][x])
             continue;
         ++cnt;
@@ -2416,6 +2423,26 @@ static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore 
     if (out_cnt)
         *out_cnt = cnt;
     return total;
+}
+
+static int estimate_enemy_phase_dmg(const struct EnemyThreat * dm, struct mCore * core,
+                                    uint32_t unit, int x, int y, bool use_conservative, int * out_cnt)
+{
+    return estimate_enemy_phase_dmg_excluding(dm, core, unit, x, y, use_conservative, 0u, out_cnt);
+}
+
+static int compute_post_orko_ep_dmg(const struct EnemyThreat * dm, struct mCore * core,
+                                    uint32_t unit, int x, int y, bool use_cons,
+                                    bool carrying_amelia, int raw_ep_dmg, int ep_cnt,
+                                    bool orko, uint32_t killed_enemy_addr, int * out_rem_cnt)
+{
+    int rem_cnt = ep_cnt;
+    int rem_raw = orko
+                ? estimate_enemy_phase_dmg_excluding(dm, core, unit, x, y, use_cons, killed_enemy_addr, &rem_cnt)
+                : raw_ep_dmg;
+    if (out_rem_cnt)
+        *out_rem_cnt = rem_cnt;
+    return carrying_amelia ? ((rem_raw * 3) / 2) : rem_raw;
 }
 
 static void compute_bfs_goal_dist(struct mCore * core, uint32_t unit, int w, int h,
@@ -3052,9 +3079,6 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     uint8_t best_target_uid = 0;
     int best_wslot = wi.slot;
     int best_item_slot = wi.heal_item_slot;
-    int ep_uas = wi.has_weapon
-               ? unit_attack_speed(core, unit, wi.weapons[0].weight, wi.weapons[0].spd_bonus)
-               : unit_attack_speed(core, unit, 0, 0);
 
     bool is_fragile_support = (!wi.has_weapon || (my_max_hp < 24 && my_def < 8));
 
@@ -3068,7 +3092,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             int ep_cnt = 0;
             bool use_cons = (is_amelia || carrying_amelia || (is_fragile_support && ch_idx != 21))
                           && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4);
-            int raw_ep_dmg = estimate_enemy_phase_dmg(dm, core, unit, x, y, use_cons, &ep_cnt);
+            int raw_ep_dmg = estimate_enemy_phase_dmg_excluding(dm, core, unit, x, y, use_cons, 0u, &ep_cnt);
             int ep_dmg = carrying_amelia ? ((raw_ep_dmg * 3) / 2) : raw_ep_dmg;
             uint8_t terr = bm_map_terrain_get(core, x, y);
             int terr_bonus = 0;
@@ -3346,25 +3370,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                         }
                         int counter = ohko ? 0 : raw_counter;
 
-                        /* Remaining enemy-phase threat excluding e if we kill e (using the exact same
-                         * use_cons range mode and ep_uas as raw_ep_dmg so stationary multi-weapon foes
-                         * never subtract conservative-only weapon damage from a strict ep_dmg)! */
-                        int rem_raw = raw_ep_dmg;
                         int rem_cnt = ep_cnt;
-                        if (orko) {
-                            for (int ti = 0; ti < dm->count; ++ti) {
-                                bool ti_hits = use_cons ? (dm->hit[ti][y][x] != 0) : (dm->hit_strict[ti][y][x] != 0);
-                                if (dm->unit_addr[ti] == e && ti_hits) {
-                                    int my_u_def = my_def + ((terr == 0x0Au || terr == 0x1Fu) ? 2 : ((terr == 0x0Cu || terr == 0x1Du) ? 1 : 0));
-                                    int ed_one = single_enemy_dmg_to_unit(dm, ti, core, x, y, use_cons, my_u_def, my_res, ep_uas, my_jid);
-                                    rem_raw -= ed_one;
-                                    if (rem_raw < 0) rem_raw = 0;
-                                    if (rem_cnt > 0) --rem_cnt;
-                                    break;
-                                }
-                            }
-                        }
-                        int rem_ep = carrying_amelia ? ((rem_raw * 3) / 2) : rem_raw;
+                        int rem_ep = compute_post_orko_ep_dmg(
+                            dm, core, unit, x, y, use_cons, carrying_amelia,
+                            raw_ep_dmg, ep_cnt, orko, e, &rem_cnt);
                         int risk = counter + rem_ep;
 
                         /* HARD SURVIVAL RULE FOR AMELIA: zero tolerance for lethal or multi-enemy exposure! */
@@ -3956,32 +3965,54 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
     uint32_t mov_tbl = get_unit_mov_cost_table(core, amelia);
     bool all_ok = true;
 
-    /* Verify strict vs conservative multi-weapon subtraction & unarmed-ballista sub-slot math:
-     * Enemy 0 (stationary): sub 0 heavy weapon hits conservative-only (not strict) for 25 dmg,
-     *   sub 1 light weapon hits both strict and conservative for 8 dmg.
-     * Enemy 1 (surviving): sub 0 hits both strict and conservative for 14 dmg.
-     * Under use_cons == false: total strict dmg == 8 + 14 == 22; subtracting killed Enemy 0
-     * must subtract 8 (leaving exact 14 for Enemy 1), NEVER 25! */
+    /* Exercise the shared production estimate_enemy_phase_dmg_excluding helper on real booted Amelia:
+     * - Enemy 0 (stationary, addr 0x0202CF00): sub 0 heavy weapon hits conservative-only, sub 1 light weapon
+     *   hits both strict and conservative.
+     * - Enemy 1 (fast unarmed ballista archer, addr 0x0202CF48): sub_as = 40 (>= amelia_as + 4) so ballista
+     *   follow-up doubles (2x hits)!
+     * Under strict ranges (use_cons == false), excluding killed Enemy 0 via estimate_enemy_phase_dmg_excluding
+     * must return Enemy 1's exact doubled ballista damage (rem_cnt == 1), never discounting Enemy 1! */
     static struct EnemyThreat sTestDm;
     memset(&sTestDm, 0, sizeof(sTestDm));
     sTestDm.count = 2;
+    sTestDm.unit_addr[0] = 0x0202CF00u;
     sTestDm.n_sub[0] = 2;
-    sTestDm.sub_pow[0][0] = 20; sTestDm.sub_might[0][0] = 10; sTestDm.sub_as[0][0] = 0;
+    sTestDm.sub_pow[0][0] = 25; sTestDm.sub_might[0][0] = 10; sTestDm.sub_as[0][0] = 0;
     sTestDm.sub_hit[0][0][3][3] = 1; sTestDm.sub_hit_strict[0][0][3][3] = 0;
     sTestDm.sub_pow[0][1] = 8;  sTestDm.sub_might[0][1] = 5;  sTestDm.sub_as[0][1] = 0;
     sTestDm.sub_hit[0][1][3][3] = 1; sTestDm.sub_hit_strict[0][1][3][3] = 1;
     sTestDm.hit[0][3][3] = 1; sTestDm.hit_strict[0][3][3] = 1;
 
-    sTestDm.n_sub[1] = 1; /* Unarmed archer's single ballista sub-slot */
-    sTestDm.sub_pow[1][0] = 9; sTestDm.sub_might[1][0] = 8; sTestDm.sub_as[1][0] = -20;
+    sTestDm.unit_addr[1] = 0x0202CF48u;
+    sTestDm.n_sub[1] = 1;
+    sTestDm.sub_pow[1][0] = 9; sTestDm.sub_might[1][0] = 8; sTestDm.sub_as[1][0] = 40;
     sTestDm.sub_hit[1][0][3][3] = 1; sTestDm.sub_hit_strict[1][0][3][3] = 1;
     sTestDm.hit[1][3][3] = 1; sTestDm.hit_strict[1][3][3] = 1;
 
-    int strict_e0 = single_enemy_dmg_to_unit(&sTestDm, 0, core, 3, 3, false, 7, 0, 5, 0);
-    int cons_e0   = single_enemy_dmg_to_unit(&sTestDm, 0, core, 3, 3, true,  7, 0, 5, 0);
-    int strict_e1 = single_enemy_dmg_to_unit(&sTestDm, 1, core, 3, 3, false, 7, 0, 5, 0);
-    bool danger_ok = (strict_e0 == 8 && cons_e0 == 25 && strict_e1 == 12
-                      && (strict_e0 + strict_e1) - strict_e0 == strict_e1);
+    int tot_strict_cnt = 0, tot_cons_cnt = 0, rem_strict_cnt = 0;
+    int tot_strict = estimate_enemy_phase_dmg_excluding(&sTestDm, core, amelia, 3, 3, false, 0u, &tot_strict_cnt);
+    int tot_cons   = estimate_enemy_phase_dmg_excluding(&sTestDm, core, amelia, 3, 3, true,  0u, &tot_cons_cnt);
+    int rem_strict = compute_post_orko_ep_dmg(
+        &sTestDm, core, amelia, 3, 3, false, false,
+        tot_strict, tot_strict_cnt, true, 0x0202CF00u, &rem_strict_cnt);
+
+    /* Independent 1-enemy ground truth containing ONLY surviving Enemy 1 */
+    static struct EnemyThreat sTestDmE1Only;
+    memset(&sTestDmE1Only, 0, sizeof(sTestDmE1Only));
+    sTestDmE1Only.count = 1;
+    sTestDmE1Only.unit_addr[0] = 0x0202CF48u;
+    sTestDmE1Only.n_sub[0] = 1;
+    sTestDmE1Only.sub_pow[0][0] = 9; sTestDmE1Only.sub_might[0][0] = 8; sTestDmE1Only.sub_as[0][0] = 40;
+    sTestDmE1Only.sub_hit[0][0][3][3] = 1; sTestDmE1Only.sub_hit_strict[0][0][3][3] = 1;
+    sTestDmE1Only.hit[0][3][3] = 1; sTestDmE1Only.hit_strict[0][3][3] = 1;
+    int e1_truth_double = estimate_enemy_phase_dmg_excluding(&sTestDmE1Only, core, amelia, 3, 3, false, 0u, NULL);
+    sTestDmE1Only.sub_as[0][0] = 0;
+    int e1_truth_single = estimate_enemy_phase_dmg_excluding(&sTestDmE1Only, core, amelia, 3, 3, false, 0u, NULL);
+    bool danger_ok = (tot_strict_cnt == 2 && tot_cons_cnt == 2 && rem_strict_cnt == 1
+                      && tot_cons > tot_strict
+                      && e1_truth_single > 0
+                      && e1_truth_double == 2 * e1_truth_single
+                      && rem_strict == e1_truth_double);
     if (!danger_ok)
         all_ok = false;
 
