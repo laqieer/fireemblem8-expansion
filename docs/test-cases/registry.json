@@ -274,14 +274,16 @@
     },
     {
       "id": "grado-title-opening-op",
-      "title": "Restoration of Grado trilingual title banners, opening cast showcase, and sequel World Map intro OP",
+      "title": "Restoration of Grado trilingual title banners, bottom credit line, opening cast showcase, and sequel World Map intro OP",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/565"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/565",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/586"
       ],
       "reference": "docs/test-cases/asset-authoring.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-TITLE-OP-001"
+        "TC-GRADO-TITLE-OP-001",
+        "TC-GRADO-TITLE-CREDIT-001"
       ]
     },
     {
@@ -7028,7 +7030,7 @@
       "purpose": "Verify Restoration of Grado embeds custom EN/JA/ZH-Hans title screen banners, reorders the Opening Class Reel and Opening Face Montage around Grado's core cast, and plays a 5-beat trilingual sequel World Map intro OP with CHARACTER_AMELIA cleanly into CH-00 without altering default vanilla FE8.",
       "prerequisites": "Repository root with Python 3, Pillow, tools/gbagfx/gbagfx, modern arm-none-eabi toolchain, and headless libmGBA; build the primary ROM before live emulator verification.",
       "actions": "Run GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v (after building the primary ROM; omit GRADO_REQUIRE_LIVE_ROM=1 for host-only checks) and python3 examples/restoration-of-grado/text/adapter.py validate && python3 examples/restoration-of-grado/text/adapter.py check-release.",
-      "expected_result": "EN/JA/ZH-Hans Grado title banner PNGs preserve non-ribbon pixels, compress cleanly via gbagfx to distinct .4bpp.lz payloads, and match the built primary ROM at gGfx_SubtitlePressStart, sLocalizedUiJaTitleLabelsPng, and sLocalizedUiZhHansTitleLabelsPng; opinfo.c Class Set 0 leads with Amelia Recruit, Duessel Great Knight, Natasha Cleric, Knoll Shaman, and Cormag Wyvern Rider with zero Eirika/Ephraim Lords; opanim-main.c Face Montage opens with Amelia/Duessel/Natasha; SCN-WM-PROLOGUE-OP passes talk-font glyph, 212px width, 4 BreakTalk/TEXTCONT parity, and >=32-frame STAL portrait-stagger checks; headless libmGBA renders 3 distinct locale title ribbons, launches Class Reel with CLASS_RECRUIT, and finishes an unskipped A-button playthrough of EventScrWM_Prologue_Beginning with CHARACTER_AMELIA on WM_NODE_BorderMulan cleanly into CH-00 with gPlaySt.chapterIndex == 0; GRADO_REQUIRE_LIVE_ROM=1 fails closed when the built ROM/ELF is absent.",
+      "expected_result": "EN/JA/ZH-Hans Grado title banner PNGs preserve non-ribbon/non-credit pixels (CJK logo shadow, FIREEMBLEM, Press Start/start, ribbon silhouette), carry the updated 2026 laqieer credit strip per TC-GRADO-TITLE-CREDIT-001, compress cleanly via gbagfx to distinct .4bpp.lz payloads, and match the built primary ROM at gGfx_SubtitlePressStart, sLocalizedUiJaTitleLabelsPng, and sLocalizedUiZhHansTitleLabelsPng; opinfo.c Class Set 0 leads with Amelia Recruit, Duessel Great Knight, Natasha Cleric, Knoll Shaman, and Cormag Wyvern Rider with zero Eirika/Ephraim Lords; opanim-main.c Face Montage opens with Amelia/Duessel/Natasha; SCN-WM-PROLOGUE-OP passes talk-font glyph, 212px width, 4 BreakTalk/TEXTCONT parity, and >=32-frame STAL portrait-stagger checks; headless libmGBA renders 3 distinct locale title ribbons, launches Class Reel with CLASS_RECRUIT, and finishes an unskipped A-button playthrough of EventScrWM_Prologue_Beginning with CHARACTER_AMELIA on WM_NODE_BorderMulan cleanly into CH-00 with gPlaySt.chapterIndex == 0; GRADO_REQUIRE_LIVE_ROM=1 fails closed when the built ROM/ELF is absent.",
       "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference omit all four visual/opening providers and retain vanilla THE SACRED STONES / 聖魔の光石 / 圣魔之光石 banners, stock CLASS_EIRIKA_LORD Class Set 0, stock Rennac/L'Arachel/Dozla montage, and stock CHARACTER_EIRIKA + 0x08DB EventScrWM_Prologue_Beginning.",
       "interactions": "Isolated under examples/restoration-of-grado/project.mk and examples/restoration-of-grado/text/; preserves static_guide_worldmap.c stock-header native length checks and all default framework builds.",
       "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout change.",
@@ -7042,6 +7044,36 @@
         {
           "command": "python3 examples/restoration-of-grado/text/adapter.py check-release",
           "evidence": "examples/restoration-of-grado/text/adapter.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-TITLE-CREDIT-001",
+      "title": "Restoration of Grado trilingual title screen bottom credit line",
+      "feature_id": "grado-title-opening-op",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/586"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-title-credit-001-restoration-of-grado-trilingual-title-screen-bottom-credit-line",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Make-evaluated backup release profiles en-backup, ja-backup, zh-Hans-backup",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Verify all three trilingual Restoration of Grado title screen PNGs replace the vanilla 2004 Nintendo / Intelligent Systems bottom credit strip with the crisp centered 2026 laqieer credit line while preserving ribbon, logo, and Press Start geometry, 4bpp palette indices, gbagfx compression, default/reference isolation, and live libmGBA rendering across EN, JA, and ZH-Hans.",
+      "prerequisites": "Repository root with Python 3, Pillow, tools/gbagfx/gbagfx, modern arm-none-eabi toolchain, and headless libmGBA; build the primary ROM before live emulator verification.",
+      "actions": "Run GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v (after building the primary ROM; omit GRADO_REQUIRE_LIVE_ROM=1 for host-only checks) and inspect live EN/JA/ZH-Hans Title Screen captures at y=148..155.",
+      "expected_result": "EN/JA/ZH-Hans Grado title PNGs replace the bottom credit row (EN y=0..7, JA/ZH-Hans y=16..23) with centered 176x8 credit text using strictly 4bpp indices {0, 11, 14, 15}, fit unclipped inside EN (0..231) and CJK (0..199) OAM sprite windows at identical screen_x=32..207, preserve 100% of non-ribbon/non-credit pixels (CJK logo shadow, FIREEMBLEM, Press Start/start, ribbon silhouette), compress cleanly via gbagfx to valid .4bpp.lz streams embedded byte-for-byte in the built primary ROM, and load/render distinctly in live libmGBA OBJ VRAM (0x06013000) and PPU framebuffers across EN, JA, and ZH-Hans.",
+      "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference omit the Grado title graphics providers and keep vanilla graphics/titlescreen/title_logos.png and graphics/localized_ui/{ja,zh-Hans}/title/labels.png (including their 2004 Nintendo / Intelligent Systems credit rows) untouched.",
+      "interactions": "Project-scoped to the three Grado title PNGs via examples/restoration-of-grado/project.mk; zero changes to default or reference builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout change.",
+      "cleanup": "Disposable temporary directories under build/ are removed automatically on test exit.",
+      "limitations": "Subjective typography legibility on the animated GBA title background is supplemented by visual screenshot inspection.",
+      "automation": [
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v",
+          "evidence": "scripts/assets/tests/test_grado_title_opening_op.py"
         }
       ]
     },

@@ -200,8 +200,9 @@ byte identity is not claimed.
 All three Grado title banner PNGs (`graphics/titlescreen/grado/title_logos.png`,
 `graphics/localized_ui/ja/title/grado_labels.png`, and
 `graphics/localized_ui/zh-Hans/title/grado_labels.png`) preserve exact
-non-ribbon regions (copyright, `FIREEMBLEM`, `Press Start` / `Press start`,
-and ribbon silhouette), compress cleanly via `gbagfx` to valid `.4bpp.lz`
+non-ribbon, non-credit regions (CJK logo shadow, `FIREEMBLEM`, `Press Start` /
+`Press start`, and ribbon silhouette), replace the bottom credit line per
+`TC-GRADO-TITLE-CREDIT-001`, compress cleanly via `gbagfx` to valid `.4bpp.lz`
 streams, and link byte-for-byte into the Restoration of Grado `primary` ROM at
 `gGfx_SubtitlePressStart`, `sLocalizedUiJaTitleLabelsPng`, and
 `sLocalizedUiZhHansTitleLabelsPng`. Grado's `opinfo.c` Class Reel leads Class
@@ -261,6 +262,85 @@ on test exit. Full-screen hand-drawn anime cut-ins in `ProcScr_OpAnim`
 preserve visual polish and BGM timing; portrait cameos in all 12 Face Montage
 segments and the Opening Class Reel are replaced with Restoration of Grado's
 cast using authentic FE8 assets.
+
+## TC-GRADO-TITLE-CREDIT-001: Restoration of Grado trilingual title screen bottom credit line
+
+- **Feature / originating issue:** `grado-title-opening-op` /
+  [issue #586](https://github.com/laqieer/fireemblem8-expansion/issues/586).
+- **Supported configuration or artifact:** modern AAPCS source checkout with
+  `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`,
+  `zh-Hans-backup`), Python 3, Pillow, `tools/gbagfx/gbagfx`, the supported
+  ARM toolchain, and headless libmGBA; negative controls use
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** run from the repository root
+  with `tools/gbagfx/gbagfx` built. Build the Restoration of Grado `primary`
+  ROM (`make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`)
+  before running the embedded-ROM and live libmGBA assertions.
+
+### Actions
+
+1. Run
+   `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+   (after building the `primary` ROM; omit `GRADO_REQUIRE_LIVE_ROM=1` for
+   host-only PNG/gbagfx/profile checks without a built ROM).
+2. Boot the built `primary` ROM in mGBA/libmGBA across `en`, `ja`, and
+   `zh-Hans`, advance to the Title Screen, and visually inspect the bottom
+   credit strip at `y=148..155` alongside `FIREEMBLEM`, the Grado ribbon
+   banner, and `Press Start` / `Press start`.
+
+### Expected result
+
+All three Grado title PNGs (`graphics/titlescreen/grado/title_logos.png`,
+`graphics/localized_ui/ja/title/grado_labels.png`, and
+`graphics/localized_ui/zh-Hans/title/grado_labels.png`) replace the vanilla
+2004 Nintendo / Intelligent Systems bottom credit row (`y=0..7` in EN,
+`y=16..23` in JA/ZH-Hans) with the centered outlined pixel-font credit
+`© 2026 laqieer / fireemblem8-expansion` (`176x8`, `screen_x=32..207`,
+EN `png_x=28..203`, JA/ZH-Hans `png_x=16..191`). Every credit pixel uses only
+the four `title_copyright.pal` 4bpp indices (`0` transparent, `11` anti-alias
+gray, `14` pure white fill, `15` dark outline), stays strictly inside the EN
+(`0..231`) and CJK (`0..199`) OAM copyright sprite bounds with zero clipping,
+and decodes via `gbagfx` to the exact same screen-aligned 4bpp strip across
+all three locales. All non-ribbon, non-credit pixels (`FIREEMBLEM`,
+`Press Start` / `Press start`, CJK logo shadow `y=0..15`, and ribbon
+silhouette) remain 100% pixel-identical to stock. The `gbagfx`-compressed
+`.4bpp.lz` payloads link byte-for-byte into the built `primary` ROM at
+`gGfx_SubtitlePressStart`, `sLocalizedUiJaTitleLabelsPng`, and
+`sLocalizedUiZhHansTitleLabelsPng`. In live `libmGBA` across `en`, `ja`, and
+`zh-Hans`, OBJ VRAM tile `0x180` (`0x06013000..0x060133FF`) matches the exact
+Grado 4bpp credit strip (never the vanilla 2004 strip) and the PPU framebuffer
+renders crisp centered credit pixels across `screen_x=32..207, y=148..155`.
+
+### Negative control
+
+`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+omit the Grado title graphics providers and keep vanilla
+`graphics/titlescreen/title_logos.png`, `graphics/localized_ui/ja/title/labels.png`,
+and `graphics/localized_ui/zh-Hans/title/labels.png` (and their original
+2004 Nintendo / Intelligent Systems credit rows) completely untouched.
+
+### Interactions and save compatibility
+
+Strictly project-scoped to the three Restoration of Grado title PNGs wired via
+`examples/restoration-of-grado/project.mk`. No C provider changes, no save
+layout or compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`), and
+zero impact on `FE8_PROJECT=default` or `FE8_PROJECT_PROFILE=reference`.
+
+### Automation
+
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+  verifies PNG dimensions/modes/palettes, credit-row 4bpp palette indices and
+  OAM centering/non-clipping, exact cross-locale 4bpp parity, non-credit pixel
+  preservation, `gbagfx` `.4bpp.lz` compression, default/reference profile
+  isolation, exact ROM symbol payload embedding, live `libmGBA` OBJ VRAM
+  `0x06013000` verification, and rendered PPU credit-strip checks across EN,
+  JA, and ZH-Hans.
+
+### Cleanup and limitations
+
+Temporary build-local test directories under `build/` are removed automatically
+on test exit. Subjective typography/legibility aesthetics on the live GBA
+title background are additionally verified by visual screenshot inspection.
 
 ## TC-GRADO-MAPS-001: Restoration of Grado 22-chapter maps, tilesets, interactive landmarks, and enemy faction names
 

@@ -1,4 +1,4 @@
-"""Focused verification for Restoration of Grado title banners, opening showcase, and World Map OP (#565 / TC-GRADO-TITLE-OP-001)."""
+"""Focused verification for Restoration of Grado title banners, bottom credit line, opening showcase, and World Map OP (#565 / TC-GRADO-TITLE-OP-001, #586 / TC-GRADO-TITLE-CREDIT-001)."""
 
 from __future__ import annotations
 
@@ -151,6 +151,24 @@ int main(int argc, char **argv) {
         }
     }
     uint32_t ribbon_hash = fnv1a_region(16, 84, 224, 120);
+    uint32_t credit_fb_hash = fnv1a_region(24, 148, 216, 156);
+    uint32_t vram_credit_hash = 2166136261u;
+    for (uint32_t off = 0; off < 1024u; off++) {
+        vram_credit_hash ^= rd8(core, 0x06013000u + off);
+        vram_credit_hash *= 16777619u;
+    }
+    int credit_white_count = 0, credit_white_min_x = 240, credit_white_max_x = -1;
+    for (int y = 148; y < 156; y++) {
+        for (int x = 0; x < 240; x++) {
+            uint32_t c = gFB[y * 240 + x];
+            uint32_t r = c & 0xFFu, g = (c >> 8) & 0xFFu, b = (c >> 16) & 0xFFu;
+            if (r >= 248u && g >= 248u && b >= 248u) {
+                credit_white_count++;
+                if (x < credit_white_min_x) credit_white_min_x = x;
+                if (x > credit_white_max_x) credit_white_max_x = x;
+            }
+        }
+    }
 
     int cr_class = -1;
     if (test_class_reel) {
@@ -211,10 +229,16 @@ int main(int argc, char **argv) {
         tap(core, KEY_A, 2, 8);
     }
 
-    printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,\"class_reel_class\":%d,"
+    printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,"
+           "\"vram_credit_hash\":%u,\"credit_fb_hash\":%u,"
+           "\"credit_white_count\":%d,\"credit_white_min_x\":%d,\"credit_white_max_x\":%d,"
+           "\"class_reel_class\":%d,"
            "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
            "\"reached_bmap\":%s,\"chapter_index\":%d}\n",
-           loc, reached_title ? "true" : "false", ribbon_hash, cr_class,
+           loc, reached_title ? "true" : "false", ribbon_hash,
+           vram_credit_hash, credit_fb_hash,
+           credit_white_count, credit_white_min_x, credit_white_max_x,
+           cr_class,
            in_wm ? "true" : "false", exited_wm ? "true" : "false",
            wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false", chapter_index);
     core->deinit(core);
@@ -240,6 +264,32 @@ def _eval_make_var(var: str, project: str, profile: str | None = None) -> list[s
         cmd.append(f"FE8_PROJECT_PROFILE={profile}")
     res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
     return res.stdout.split()
+
+
+def _fnv1a_bytes(data: bytes) -> int:
+    h = 2166136261
+    for b in data:
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def _gbagfx_to_4bpp(png_path: Path, work_dir: Path, stem: str) -> bytes:
+    raw_4bpp = work_dir / f"{stem}.4bpp"
+    subprocess.run([str(GBAGFX), str(png_path), str(raw_4bpp)], check=True, timeout=30)
+    return raw_4bpp.read_bytes()
+
+
+def _decode_4bpp_tile_row(raw_4bpp: bytes, tile_row: int) -> list[list[int]]:
+    grid = [[0] * 256 for _ in range(8)]
+    for tx in range(32):
+        toff = (tile_row * 32 + tx) * 32
+        for ty in range(8):
+            for px in range(4):
+                byte = raw_4bpp[toff + ty * 4 + px]
+                grid[ty][tx * 8 + px * 2] = byte & 0xF
+                grid[ty][tx * 8 + px * 2 + 1] = (byte >> 4) & 0xF
+    return grid
 
 
 def _gbagfx_compress(png_path: Path, work_dir: Path, stem: str) -> bytes:
@@ -357,14 +407,18 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
     def test_trilingual_title_banners_geometry_gbagfx_and_default_isolation(self) -> None:
         self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
 
-        # 1. Verify EN/JA/ZH-Hans PNG geometry, modes, non-ribbon preservation, and ribbon replacement.
+        # 1. Verify EN/JA/ZH-Hans PNG geometry, modes, non-ribbon/non-credit preservation,
+        # and ribbon + bottom credit replacement.
         en_stock = Image.open(ROOT / "graphics/titlescreen/title_logos.png")
         en_grado = Image.open(ROOT / "graphics/titlescreen/grado/title_logos.png")
         self.assertEqual(en_grado.size, (256, 40))
         self.assertEqual(en_grado.mode, "L")
-        self.assertEqual(en_grado.crop((0, 0, 256, 8)).tobytes(), en_stock.crop((0, 0, 256, 8)).tobytes())
+        # Press Start and ribbon silhouette outside interior (30, 13, 177, 25) stay pixel-identical.
         self.assertEqual(en_grado.crop((208, 8, 256, 40)).tobytes(), en_stock.crop((208, 8, 256, 40)).tobytes())
+        for box in ((0, 8, 208, 13), (0, 25, 208, 40), (0, 13, 30, 25), (177, 13, 208, 25)):
+            self.assertEqual(en_grado.crop(box).tobytes(), en_stock.crop(box).tobytes(), f"EN box {box}")
         self.assertNotEqual(en_grado.crop((30, 13, 177, 25)).tobytes(), en_stock.crop((30, 13, 177, 25)).tobytes())
+        self.assertNotEqual(en_grado.crop((0, 0, 256, 8)).tobytes(), en_stock.crop((0, 0, 256, 8)).tobytes())
 
         for loc in ("ja", "zh-Hans"):
             stock = Image.open(ROOT / f"graphics/localized_ui/{loc}/title/labels.png")
@@ -372,11 +426,14 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             self.assertEqual(grado.size, (256, 64), loc)
             self.assertEqual(grado.mode, "P", loc)
             self.assertEqual(grado.getpalette(), stock.getpalette(), loc)
-            # Copyright row, FIREEMBLEM, and Press start must remain byte-identical.
-            self.assertEqual(grado.crop((0, 0, 256, 24)).tobytes(), stock.crop((0, 0, 256, 24)).tobytes(), loc)
+            # CJK main-logo shadow (y=0..15), FIREEMBLEM, Press start, and ribbon silhouette stay byte-identical.
+            self.assertEqual(grado.crop((0, 0, 256, 16)).tobytes(), stock.crop((0, 0, 256, 16)).tobytes(), loc)
             self.assertEqual(grado.crop((128, 24, 256, 64)).tobytes(), stock.crop((128, 24, 256, 64)).tobytes(), loc)
-            # Subtitle ribbon interior must differ from stock FE8J/FE8CN.
+            for box in ((0, 24, 128, 28), (0, 41, 128, 64), (0, 28, 28, 41), (99, 28, 128, 41)):
+                self.assertEqual(grado.crop(box).tobytes(), stock.crop(box).tobytes(), f"{loc} box {box}")
+            # Subtitle ribbon interior and bottom credit row (y=16..23) must differ from stock FE8J/FE8CN.
             self.assertNotEqual(grado.crop((28, 28, 99, 41)).tobytes(), stock.crop((28, 28, 99, 41)).tobytes(), loc)
+            self.assertNotEqual(grado.crop((0, 16, 256, 24)).tobytes(), stock.crop((0, 16, 256, 24)).tobytes(), loc)
 
         # 2. Verify real gbagfx 4bpp + LZ77 conversion produces valid, distinct payloads.
         with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-title-gfx-") as td:
@@ -409,6 +466,88 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
         ref_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
         self.assertTrue(expected_repls.isdisjoint(default_repls))
         self.assertTrue(expected_repls.isdisjoint(ref_repls))
+
+    def test_trilingual_title_credit_strip_palette_oam_bounds_and_parity(self) -> None:
+        """TC-GRADO-TITLE-CREDIT-001: verify 4bpp palette indices, OAM bounds, centering, and EN/JA/ZH-Hans parity."""
+        self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
+
+        # (locale, grado_png, stock_png, tile_row, screen_base_x, oam_max_width)
+        specs = [
+            (
+                "en",
+                ROOT / "graphics/titlescreen/grado/title_logos.png",
+                ROOT / "graphics/titlescreen/title_logos.png",
+                0,
+                4,
+                232,  # gSprite_Title_CopyrightInfo: 7x(32x8) + 1x(8x8)
+            ),
+            (
+                "ja",
+                ROOT / "graphics/localized_ui/ja/title/grado_labels.png",
+                ROOT / "graphics/localized_ui/ja/title/labels.png",
+                2,
+                16,
+                200,  # sLocalizedUiTitleCopyright: 6x(32x8) + 1x(8x8)
+            ),
+            (
+                "zh-Hans",
+                ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png",
+                ROOT / "graphics/localized_ui/zh-Hans/title/labels.png",
+                2,
+                16,
+                200,  # sLocalizedUiTitleCopyright: 6x(32x8) + 1x(8x8)
+            ),
+        ]
+        allowed_indices = {0, 11, 14, 15}
+        screen_strips: dict[str, list[list[int]]] = {}
+
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-credit-4bpp-") as td:
+            work = Path(td)
+            for loc, grado_png, stock_png, tile_row, base_x, oam_w in specs:
+                g_4bpp = _gbagfx_to_4bpp(grado_png, work, f"{loc}_g")
+                s_4bpp = _gbagfx_to_4bpp(stock_png, work, f"{loc}_s")
+                g_grid = _decode_4bpp_tile_row(g_4bpp, tile_row)
+                s_grid = _decode_4bpp_tile_row(s_4bpp, tile_row)
+
+                self.assertNotEqual(g_grid, s_grid, f"{loc}: credit strip still matches stock")
+                used = {v for row in g_grid for v in row}
+                self.assertEqual(used, allowed_indices, f"{loc}: unexpected 4bpp indices {sorted(used)}")
+
+                # Top and bottom rows (y=0, y=7) hold only transparent (0) or dark outline (15).
+                for edge_y in (0, 7):
+                    self.assertTrue(
+                        set(g_grid[edge_y]).issubset({0, 15}),
+                        f"{loc}: non-outline pixel on credit edge y={edge_y}",
+                    )
+                    self.assertIn(15, g_grid[edge_y], f"{loc}: missing outline on y={edge_y}")
+
+                # All non-zero pixels stay strictly inside the locale's OAM copyright sprite width.
+                nz_x = [x for row in g_grid for x, v in enumerate(row) if v != 0]
+                self.assertTrue(nz_x, f"{loc}: empty credit strip")
+                min_x, max_x = min(nz_x), max(nz_x)
+                self.assertGreaterEqual(min_x, 0, loc)
+                self.assertLess(max_x, oam_w, f"{loc}: credit pixel clips past OAM width {oam_w}: max_x={max_x}")
+
+                # Centered on the 240px GBA screen (midpoint 119.5).
+                scr_min_x = base_x + min_x
+                scr_max_x = base_x + max_x
+                self.assertLessEqual(
+                    abs((scr_min_x + scr_max_x) / 2.0 - 119.5),
+                    1.0,
+                    f"{loc}: credit strip not screen-centered: screen x=[{scr_min_x}..{scr_max_x}]",
+                )
+
+                # Project into 240x8 GBA screen coordinates for exact cross-locale visual parity.
+                scr = [[0] * 240 for _ in range(8)]
+                for y in range(8):
+                    for x in range(oam_w):
+                        sx = base_x + x
+                        if 0 <= sx < 240:
+                            scr[y][sx] = g_grid[y][x]
+                screen_strips[loc] = scr
+
+        self.assertEqual(screen_strips["en"], screen_strips["ja"], "EN vs JA screen credit mismatch")
+        self.assertEqual(screen_strips["en"], screen_strips["zh-Hans"], "EN vs ZH-Hans screen credit mismatch")
 
     def test_opening_class_reel_and_face_montage_providers_and_stock_control(self) -> None:
         if shutil.which("arm-none-eabi-gcc") is None:
@@ -619,21 +758,32 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
         rom_bytes = rom_path.read_bytes()
         syms = _read_elf_symbols(elf_path)
 
-        # 1. Verify exact embedded Grado EN/JA/ZH title banner payloads in the built 32 MiB ROM.
+        # 1. Verify exact embedded Grado EN/JA/ZH title banner payloads in the built 32 MiB ROM,
+        # and compute exact expected live OBJ VRAM 0x06013000 (tile 0x180) credit-row hashes.
+        expected_vram_credit_hashes: dict[int, int] = {}
+        stock_vram_credit_hashes: dict[int, int] = {}
+        expected_white_pixels: dict[int, int] = {}
         with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-rom-check-") as td:
             work = Path(td)
             checks = [
-                ("gGfx_SubtitlePressStart", ROOT / "graphics/titlescreen/grado/title_logos.png", ROOT / "graphics/titlescreen/title_logos.png"),
-                ("sLocalizedUiJaTitleLabelsPng", ROOT / "graphics/localized_ui/ja/title/grado_labels.png", ROOT / "graphics/localized_ui/ja/title/labels.png"),
-                ("sLocalizedUiZhHansTitleLabelsPng", ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png", ROOT / "graphics/localized_ui/zh-Hans/title/labels.png"),
+                (0, 0, "gGfx_SubtitlePressStart", ROOT / "graphics/titlescreen/grado/title_logos.png", ROOT / "graphics/titlescreen/title_logos.png"),
+                (1, 2, "sLocalizedUiJaTitleLabelsPng", ROOT / "graphics/localized_ui/ja/title/grado_labels.png", ROOT / "graphics/localized_ui/ja/title/labels.png"),
+                (2, 2, "sLocalizedUiZhHansTitleLabelsPng", ROOT / "graphics/localized_ui/zh-Hans/title/grado_labels.png", ROOT / "graphics/localized_ui/zh-Hans/title/labels.png"),
             ]
-            for sym_name, grado_png, stock_png in checks:
+            for loc_idx, tile_row, sym_name, grado_png, stock_png in checks:
                 addr = syms[sym_name]
                 rom_off = addr - 0x08000000
                 g_lz = _gbagfx_compress(grado_png, work, f"{sym_name}_g")
                 s_lz = _gbagfx_compress(stock_png, work, f"{sym_name}_s")
                 self.assertEqual(rom_bytes[rom_off : rom_off + len(g_lz)], g_lz, f"ROM mismatch at {sym_name}")
                 self.assertNotEqual(rom_bytes[rom_off : rom_off + len(s_lz)], s_lz, f"stock leaked at {sym_name}")
+                g_4bpp = (work / f"{sym_name}_g.4bpp").read_bytes()
+                s_4bpp = (work / f"{sym_name}_s.4bpp").read_bytes()
+                row_off = tile_row * 32 * 32
+                expected_vram_credit_hashes[loc_idx] = _fnv1a_bytes(g_4bpp[row_off : row_off + 1024])
+                stock_vram_credit_hashes[loc_idx] = _fnv1a_bytes(s_4bpp[row_off : row_off + 1024])
+                g_grid = _decode_4bpp_tile_row(g_4bpp, tile_row)
+                expected_white_pixels[loc_idx] = sum(1 for row in g_grid for v in row if v == 14)
 
         if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
             if require_live:
@@ -679,6 +829,24 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertEqual(obs["lord_id"], CHARACTER_AMELIA, obs)
                 self.assertEqual(obs["lord_loc"], WM_NODE_BORDER_MULAN, obs)
                 self.assertGreater(obs["wm_frames"], 600, obs)
+                self.assertEqual(
+                    obs["vram_credit_hash"],
+                    expected_vram_credit_hashes[loc_idx],
+                    f"live OBJ VRAM 0x06013000 credit mismatch for locale {loc_idx}: {obs}",
+                )
+                self.assertNotEqual(
+                    obs["vram_credit_hash"],
+                    stock_vram_credit_hashes[loc_idx],
+                    f"stock 2004 copyright leaked into live OBJ VRAM for locale {loc_idx}: {obs}",
+                )
+                self.assertEqual(
+                    obs["credit_white_count"],
+                    expected_white_pixels[loc_idx],
+                    f"live PPU credit stroke count mismatch for locale {loc_idx}: {obs}",
+                )
+                self.assertGreaterEqual(obs["credit_white_min_x"], 32, obs)
+                self.assertLessEqual(obs["credit_white_max_x"], 207, obs)
+                self.assertNotEqual(obs["credit_fb_hash"], 0, obs)
                 ribbon_hashes.append(obs["ribbon_hash"])
                 if test_cr:
                     self.assertEqual(obs["class_reel_class"], CLASS_RECRUIT, obs)
