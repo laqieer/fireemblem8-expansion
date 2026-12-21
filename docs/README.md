@@ -6,8 +6,11 @@ GCC/AAPCS release framework**; the original agbcc-based decompilation
 workflow is preserved as an explicit, clearly separated **archival** lane.
 See [`../README.md`](../README.md) for the top-level project overview.
 The [project wiki](https://github.com/laqieer/fireemblem8-expansion/wiki)
-provides a concise navigation portal; the versioned files indexed here remain
-the authoritative technical documentation and are checked by CI.
+provides a navigation portal and hosts the generated trilingual player
+walkthrough/data wiki for `examples/restoration-of-grado`
+([generator guide](../examples/restoration-of-grado/wiki/README.md)); the
+versioned files indexed here remain the authoritative technical documentation
+and are checked by CI.
 
 ## Start here
 

@@ -58,6 +58,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - examples/restoration-of-grado/m9/README.md | laqieer | current | Restoration of Grado M9 economy, 8 progress anchors, 3-difficulty monotonicity, no-grind progression, shops, promotions, and TC-GRADO-M9-001
 - examples/restoration-of-grado/m10/README.md | laqieer | current | Restoration of Grado M10 complete 22-chapter playable Alpha qualification, cross-chapter defect fixes, measured budgets, Beta/RC/Release boundary, and TC-GRADO-M10-001
 - examples/restoration-of-grado/text/README.md | laqieer | current | Optional Grado typed narrative bindings, CH00/CH02 trilingual catalogs, FE8 text adapter, and TC-GRADO-NARRATIVE-001
+- examples/restoration-of-grado/wiki/README.md | laqieer | current | Deterministic trilingual (zh-Hans, en, ja) Restoration of Grado player wiki generator, validator, and TC-GRADO-WIKI-001
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001
 - README.md | laqieer | current | Top-level project overview, quick start, and doc-index pointer
