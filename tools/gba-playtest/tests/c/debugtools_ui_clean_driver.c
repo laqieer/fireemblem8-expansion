@@ -21,6 +21,7 @@
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "global.h"
@@ -49,7 +50,7 @@
     do { \
         if (!(cond)) { \
             fprintf(stderr, "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: %s\n", msg); \
-            return 1; \
+            exit(1); \
         } \
     } while (0)
 
@@ -112,6 +113,7 @@ static int sMapActive;
 static int sPlayerPhaseActive;
 static int sPrepActive;
 static int sSideWindowsActive;
+static int sPrepSideWindowsActive;
 static int sEndSideWindowsCalls;
 static int sStartSideWindowsCalls;
 static int sTitleEnterCalls;
@@ -269,12 +271,15 @@ void ClearBg0Bg1(void)
 void StartPlayerPhaseSideWindows(void)
 {
     sSideWindowsActive = 1;
+    if (sPrepActive)
+        sPrepSideWindowsActive = 1;
     sStartSideWindowsCalls++;
 }
 
 void EndPlayerPhaseSideWindows(void)
 {
     sSideWindowsActive = 0;
+    sPrepSideWindowsActive = 0;
     sEndSideWindowsCalls++;
     ClearBg0Bg1();
 }
@@ -404,6 +409,7 @@ ProcPtr Proc_Find(const struct ProcCmd* script)
     if (script == gProcScr_PlayerPhase) return sPlayerPhaseActive ? &sPlayerPhaseProc : NULL;
     if (script == gProcScr_SALLYCURSOR) return sPrepActive ? &sPrepProc : NULL;
     if (script == gProcScr_UnitDisplay_MinimugBox) return sSideWindowsActive ? &sSideWinProc : NULL;
+    if (script == gProcScr_PrepMap_MenuButtonDisplay) return sPrepSideWindowsActive ? &sSideWinProc : NULL;
     return NULL;
 }
 
@@ -472,55 +478,40 @@ static void RunPendingTransitionTwoPhase(int expectSurfaceClear)
 {
     u16 chrBefore;
     int initTextBefore;
+    int startSideWindowsBefore;
+    s8 cont;
 
-    if (sTransitionProc.proc_script != gProcScr_DebugToolsMenuTransition)
-        return;
+    CHECK(sTransitionProc.proc_script == gProcScr_DebugToolsMenuTransition,
+          "expected pending menu transition");
 
     chrBefore = gActiveFont->chr_counter;
     initTextBefore = sInitTextCalls;
+    startSideWindowsBefore = sStartSideWindowsCalls;
     sLastBgSyncMask = 0;
 
-    /* Phase 1 (PROC_CALL_2): clears owned BG0/BG1 tilemaps, queues VBlank sync,
-     * and returns FALSE (0) to yield across VBlank WITHOUT rewinding chr_counter
-     * or calling InitText()! For final CLEANUP, returns TRUE (1) immediately. */
-    {
-        s8 cont = DebugTools_ClearMenuTransitionSurface(&sTransitionProc);
-
-        if (expectSurfaceClear && cont != FALSE)
-        {
-            fprintf(stderr,
-                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 did not yield across VBlank\n");
-            sInitTextCalls = -999999;
-        }
-        if (!expectSurfaceClear && cont != TRUE)
-        {
-            fprintf(stderr,
-                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: cleanup phase 1 unexpectedly yielded\n");
-            sInitTextCalls = -999999;
-        }
-    }
+    /* Phase 1 (PROC_CALL_2): for SUBMENU/HUB transitions and Map/View-Map
+     * side-window CLEANUP, clears owned BG0/BG1 tilemaps, queues VBlank sync,
+     * and returns FALSE (0) to yield across VBlank WITHOUT rewinding
+     * chr_counter, calling InitText(), or restarting side windows. For
+     * non-side-window CLEANUP, returns TRUE (1) immediately. */
+    cont = DebugTools_ClearMenuTransitionSurface(&sTransitionProc);
 
     if (expectSurfaceClear)
     {
-        if (gActiveFont->chr_counter != chrBefore)
-        {
-            fprintf(stderr,
-                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 rewound chr_counter before VBlank\n");
-            sInitTextCalls = -999999;
-        }
-        if (sInitTextCalls != initTextBefore)
-        {
-            fprintf(stderr,
-                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 called InitText before VBlank\n");
-            sInitTextCalls = -999999;
-        }
-        if ((sLastBgSyncMask & (BG0_SYNC_BIT | BG1_SYNC_BIT))
-            != (BG0_SYNC_BIT | BG1_SYNC_BIT))
-        {
-            fprintf(stderr,
-                "DEBUGTOOLS_UI_CLEAN_HOST_TEST: FAIL: phase 1 did not queue BG0|BG1 VBlank sync\n");
-            sInitTextCalls = -999999;
-        }
+        CHECK(cont == FALSE, "phase 1 must yield across VBlank");
+        CHECK(gActiveFont->chr_counter == chrBefore,
+              "phase 1 must not rewind chr_counter before VBlank");
+        CHECK(sInitTextCalls == initTextBefore,
+              "phase 1 must not call InitText before VBlank");
+        CHECK(sStartSideWindowsCalls == startSideWindowsBefore,
+              "phase 1 must not restart side windows before VBlank");
+        CHECK((sLastBgSyncMask & (BG0_SYNC_BIT | BG1_SYNC_BIT))
+              == (BG0_SYNC_BIT | BG1_SYNC_BIT),
+              "phase 1 must queue BG0|BG1 VBlank sync");
+    }
+    else
+    {
+        CHECK(cont == TRUE, "non-side-window cleanup phase 1 must not yield");
     }
 
     /* Simulate VBlank between phase 1 and phase 2, then run phase 2. */
@@ -528,7 +519,7 @@ static void RunPendingTransitionTwoPhase(int expectSurfaceClear)
     DebugTools_RunMenuTransition(&sTransitionProc);
 }
 
-static void RunPendingTransition(void)
+static void RunPendingTransitionNoYield(void)
 {
     RunPendingTransitionTwoPhase(0);
 }
@@ -576,9 +567,13 @@ static void ResetMapContext(void)
     sPlayerPhaseActive = 1;
     sPrepActive = 0;
     sSideWindowsActive = 1;
+    sPrepSideWindowsActive = 0;
     sEndSideWindowsCalls = 0;
     sStartSideWindowsCalls = 0;
     sWeatherIdleCalls = 0;
+    sInitTextCalls = 0;
+    sPutTextCalls = 0;
+    sLastBgSyncMask = 0;
 }
 
 int main(void)
@@ -622,17 +617,39 @@ int main(void)
           "gProcScr_DebugToolsMenuTransition must yield across VBlank via PROC_CALL_2 between clear and InitText");
 
     EndMenu(&sActiveMenu);
-    RunPendingTransition();
+    RunPendingTransitionNoYield();
     CHECK(sTitleExitCalls == 1, "title hub close must restore Title overlay");
     CHECK(!DebugTools_IsHubActive(), "title hub must be inactive after close");
 
-    /* === 2. Map Phase: header/Item-0 non-overlap, side-window ownership,
-     *        <=20-tile fit across all pages, bidirectional L/R pagination,
-     *        and Diagnostics formatting without buffer aliasing === */
+    /* === 2. Map Phase: VBlank-deferred initial open while side windows flush,
+     *        header/Item-0 non-overlap, side-window ownership, <=20-tile fit
+     *        across all pages, bidirectional L/R pagination, and Diagnostics
+     *        formatting without buffer aliasing === */
     ResetMapContext();
+    gBG0TilemapBuffer[TILEMAP_INDEX(22, 2)] = 0x4321;
+    gBG1TilemapBuffer[TILEMAP_INDEX(22, 2)] = 0x8765;
     DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_MAP);
     CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "map hub must open");
     CHECK(sEndSideWindowsCalls == 1, "map hub open must tear down live side windows");
+    CHECK(DebugTools_IsHubActive(),
+          "map hub must report active immediately on opening frame to block vanilla input");
+    CHECK(DebugTools_IsMenuTransitionScheduled(),
+          "map hub initial open with live side windows must defer across VBlank");
+    CHECK(gActiveFont->chr_counter == 20,
+          "initial map entry must NOT rewind chr_counter before VBlank flushes cleared side windows");
+    CHECK(sInitTextCalls == 0,
+          "initial map entry must NOT call InitText before VBlank flushes cleared side windows");
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_ERR_ALREADY_ACTIVE,
+          "reentrant OpenHub during deferred VBlank entry must stay idempotent");
+    RunPendingTransitionTwoPhase(1);
+    CHECK(sInitTextCalls > 0, "deferred map entry must allocate hub text after VBlank");
+    CHECK(sActiveMenu.def == &gDebugToolsHubMenuDef,
+          "deferred map entry must open Hub menu after VBlank");
+    CHECK(sActiveMenu.menuItems[0]->text.chr_position == 0,
+          "deferred map entry must reset chr_counter to 0 after VBlank");
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(22, 2)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(22, 2)] == 0,
+          "initial map entry must clear side-window tiles across full BG0/BG1");
 
     /* Bug 1: status header occupies BG0/BG1 rows 0..1 ONLY; row 2 (top border)
      * and row 3..4 (Item 0) must NEVER be touched by DrawStatusText. */
@@ -784,26 +801,80 @@ int main(void)
     CHECK(sWeatherIdleCalls == 2,
           "LEFT and RIGHT in Weather submenu must delegate to DebugMenu_WeatherIdle");
 
-    /* Close Weather -> Hub -> Close Hub -> side windows restarted cleanly */
+    /* Close Weather -> Hub (VBlank surface-clear yield) -> Close Hub (VBlank
+     * surface-clear yield BEFORE StartPlayerPhaseSideWindows overwrites 0x100) */
     EndMenu(&sActiveMenu);
-    RunPendingTransition();
+    RunPendingTransitionTwoPhase(1);
     CHECK(sActiveMenu.def == &gDebugToolsHubMenuDef,
           "closing Weather must return cleanly to Hub");
-    EndMenu(&sActiveMenu);
-    RunPendingTransition();
-    CHECK(!DebugTools_IsHubActive(), "closing Hub must end session");
-    CHECK(sStartSideWindowsCalls == 1 && sSideWindowsActive == 1,
-          "closing Map Hub must cleanly restart PlayerPhaseSideWindows");
 
-    /* === 4. Finding 6 (Prep context): held SELECT + new L must NOT paginate === */
+    gBG0TilemapBuffer[TILEMAP_INDEX(4, 10)] = 0xABCD;
+    gBG1TilemapBuffer[TILEMAP_INDEX(4, 10)] = 0xDCBA;
+    EndMenu(&sActiveMenu);
+    CHECK(DebugTools_IsHubActive(),
+          "closing Map Hub must retain session active across close VBlank barrier");
+    CHECK(sStartSideWindowsCalls == 0,
+          "closing Map Hub must NOT restart side windows before VBlank flushes cleared Hub");
+    RunPendingTransitionTwoPhase(1);
+    CHECK(!DebugTools_IsHubActive(), "closing Hub must end session after VBlank");
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(4, 10)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(4, 10)] == 0,
+          "closing Map Hub must clear outgoing Hub BG0/BG1 tiles before side-window restart");
+    CHECK(sStartSideWindowsCalls == 1 && sSideWindowsActive == 1,
+          "closing Map Hub must cleanly restart PlayerPhaseSideWindows after VBlank");
+
+    /* === 4. Prep View-Map (live side windows): initial entry AND final close
+     *        must BOTH yield across VBlank, while forced cleanup stays sync === */
     ResetMapContext();
     sPlayerPhaseActive = 0;
     sPrepActive = 1;
     sSideWindowsActive = 0;
+    sPrepSideWindowsActive = 1;
+    gPlaySt.chapterStateBits = PLAY_FLAG_PREPSCREEN;
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "prep view-map hub must open");
+    CHECK(sEndSideWindowsCalls == 1,
+          "prep view-map open must tear down live Prep side windows");
+    CHECK(DebugTools_IsHubActive() && DebugTools_IsMenuTransitionScheduled(),
+          "prep view-map open must stay active and defer across VBlank");
+    CHECK(gActiveFont->chr_counter == 20 && sInitTextCalls == 0,
+          "prep view-map open must not reset chr_counter or call InitText before VBlank");
+    RunPendingTransitionTwoPhase(1);
+    CHECK(sActiveMenu.def == &gDebugToolsHubMenuDef
+          && sActiveMenu.menuItems[0]->text.chr_position == 0,
+          "prep view-map hub must allocate from chr_counter=0 after VBlank");
+    EndMenu(&sActiveMenu);
+    CHECK(sStartSideWindowsCalls == 0,
+          "prep view-map close must not restart side windows before VBlank");
+    RunPendingTransitionTwoPhase(1);
+    CHECK(!DebugTools_IsHubActive() && sStartSideWindowsCalls == 1 && sPrepSideWindowsActive == 1,
+          "prep view-map close must flush outgoing surface before restarting side windows");
+
+    /* Synchronous forced cleanup during a deferred Map entry must cancel the
+     * pending transition immediately and restore cleanly. */
+    ResetMapContext();
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_MAP);
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "deferred map hub open for force-cleanup must succeed");
+    CHECK(DebugTools_IsMenuTransitionScheduled(), "transition must be pending before force cleanup");
+    DebugTools_ForceSessionCleanup();
+    CHECK(!DebugTools_IsHubActive() && !DebugTools_IsMenuTransitionScheduled(),
+          "force cleanup must cancel pending deferred open synchronously");
+    CHECK(sStartSideWindowsCalls == 1 && sSideWindowsActive == 1,
+          "force cleanup must synchronously restart side windows");
+
+    /* === 5. Finding 6 (Prep main menu, no side windows): held SELECT + new L
+     *        must NOT paginate, and non-side-window close does not yield === */
+    ResetMapContext();
+    sPlayerPhaseActive = 0;
+    sPrepActive = 1;
+    sSideWindowsActive = 0;
+    sPrepSideWindowsActive = 0;
     gPlaySt.chapterStateBits = PLAY_FLAG_PREPSCREEN;
     gDebugToolsProbe.prepScreenObservedCount = 0;
     DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
     CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "prep hub must open");
+    CHECK(!DebugTools_IsMenuTransitionScheduled(),
+          "prep main menu without live side windows must open synchronously");
     gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
     RunPendingTransitionTwoPhase(1);
     sKeyStatus.heldKeys = SELECT_BUTTON | L_BUTTON;
@@ -820,7 +891,7 @@ int main(void)
     sKeyStatus.heldKeys = 0;
     sKeyStatus.newKeys = 0;
     EndMenu(&sActiveMenu);
-    RunPendingTransition();
+    RunPendingTransitionNoYield();
     CHECK(!DebugTools_IsHubActive(), "prep hub must close cleanly");
 
     printf("DEBUGTOOLS_UI_CLEAN_HOST_TEST: PASS\n");

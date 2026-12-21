@@ -592,10 +592,13 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
             || context == DEBUGTOOLS_DIAG_CONTEXT_PREP)
         && DebugToolsDiagnostics_HasLiveSideWindows())
     {
+        /* EndPlayerPhaseSideWindows() queues a BG0/BG1 EWRAM->VRAM tilemap
+         * clear; do not reset chr_counter here while hardware BG0/BG1 still
+         * reference side-window glyphs before VBlank. DebugTools_OpenHub()
+         * defers chr_counter=0 and StartOwnedMenu() across VBlank via
+         * gProcScr_DebugToolsMenuTransition. */
         displayOwner->restartSideWindows = 1;
         EndPlayerPhaseSideWindows();
-        if (gActiveFont != NULL)
-            gActiveFont->chr_counter = 0;
     }
     Proc_SetEndCb(owner, DebugToolsDisplayOwner_OnEnd);
     if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
@@ -694,6 +697,14 @@ char* DebugToolsDiagnostics_GetStatusBuffer(void)
     return scratch == NULL ? NULL : scratch->scratch.statusLine;
 }
 
+int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
+{
+    struct DebugToolsDisplayOwnerProc* owner =
+        DebugToolsDiagnostics_FindOwner();
+
+    return owner != NULL && owner->restartSideWindows != 0;
+}
+
 void DebugToolsDiagnostics_ClearOwnedSurface(void)
 {
     struct DebugToolsDisplayOwnerProc* owner =
@@ -712,6 +723,13 @@ void DebugToolsDiagnostics_ClearOwnedSurface(void)
     {
         owner->hasStatusText = 0;
         owner->statusMenu = NULL;
+    }
+
+    if (owner != NULL && owner->restartSideWindows)
+    {
+        ClearBg0Bg1();
+        BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+        return;
     }
 
     for (bg = 0; bg < 2; ++bg)

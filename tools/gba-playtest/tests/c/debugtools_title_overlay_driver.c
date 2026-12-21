@@ -52,7 +52,7 @@ struct ProcCmd gProcScr_TitleScreen[] = {{0}};
     do { \
         if (!(cond)) { \
             fprintf(stderr, "DEBUGTOOLS_TITLE_OVERLAY_HOST_TEST: FAIL: %s\n", msg); \
-            return 1; \
+            exit(1); \
         } \
     } while (0)
 

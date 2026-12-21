@@ -14,6 +14,7 @@
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "global.h"
@@ -58,7 +59,7 @@
     do { \
         if (!(cond)) { \
             fprintf(stderr, "DEBUGTOOLS_MENUS_AND_FLAG_HOST_TEST: FAIL: %s\n", msg); \
-            return 1; \
+            exit(1); \
         } \
     } while (0)
 
@@ -549,14 +550,24 @@ int DebugMenu_FogDraw(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (v
 u8 DebugMenu_FogEffect(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
 u8 DebugMenu_FogIdle(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
 
+static void RunTransitionTwoPhase(int expectSurfaceClear)
+{
+    s8 cont;
+
+    CHECK(sTransitionProc.proc_script == gProcScr_DebugToolsMenuTransition,
+          "expected pending menu transition");
+    cont = DebugTools_ClearMenuTransitionSurface(&sTransitionProc);
+    if (expectSurfaceClear)
+        CHECK(cont == FALSE, "surface-clearing transition must yield across VBlank");
+    else
+        CHECK(cont == TRUE, "non-side-window cleanup must not yield");
+    sTransitionProc.proc_script = NULL;
+    DebugTools_RunMenuTransition(&sTransitionProc);
+}
+
 static void RunTransition(void)
 {
-    if (sTransitionProc.proc_script == gProcScr_DebugToolsMenuTransition)
-    {
-        DebugTools_ClearMenuTransitionSurface(&sTransitionProc);
-        sTransitionProc.proc_script = NULL;
-        DebugTools_RunMenuTransition(&sTransitionProc);
-    }
+    RunTransitionTwoPhase(1);
 }
 
 /* Shared real height guard mirroring StartMenuCore in src/uimenu.c:
@@ -826,7 +837,7 @@ int main(void)
     RunTransition();
 
     EndMenu(&sActiveMenu);
-    RunTransition();
+    RunTransitionTwoPhase(0);
 
     printf("DEBUGTOOLS_MENUS_AND_FLAG_HOST_TEST: PASS\n");
     return 0;

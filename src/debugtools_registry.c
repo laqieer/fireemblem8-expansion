@@ -1089,7 +1089,7 @@ enum DebugToolsResult DebugTools_GetLastRegistrationResult(void)
     return sLastResult;
 }
 
-static int DebugTools_HasTextCapacity(void)
+static int DebugTools_HasTextCapacityFrom(u16 chrCounter)
 {
     int firstTile;
     int capacity;
@@ -1100,7 +1100,7 @@ static int DebugTools_HasTextCapacity(void)
     firstTile = gActiveFont->tileref & 0x3FF;
     capacity = (0x400 - firstTile) / 2;
 
-    if (gActiveFont->chr_counter + DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET > capacity)
+    if (chrCounter + DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET > capacity)
         return 0;
 
     return 1;
@@ -1127,6 +1127,10 @@ static struct MenuProc* DebugTools_StartOwnedMenu(const struct MenuDef* menuDef)
     DebugToolsDiagnostics_SetActiveMenu(menu);
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST)
     sDebugToolsRuntimeMenu = menu;
+    if (menu != NULL
+        && sDebugToolsRuntimeViewStarted
+        && !gDebugToolsDiagnosticsProbe.viewRuntimeComplete)
+        menu->state |= MENU_STATE_FROZEN;
 #endif
     return menu;
 }
@@ -1228,11 +1232,13 @@ static enum DebugToolsResult DebugTools_OpenHubInternal(void)
     return DEBUGTOOLS_OK;
 }
 
-/* Phase 1 (PROC_CALL_2): for SUBMENU/HUB transitions, end any deferred menu,
- * clear the owned BG0/BG1 EWRAM tilemaps, and return FALSE (0) to yield across
- * VBlank so hardware VRAM tilemaps flush before Phase 2 rewinds chr_counter
- * and calls InitText(). For final CLEANUP, return TRUE (1) so teardown runs
- * on the established close frame without an extra inter-menu VBlank delay. */
+/* Phase 1 (PROC_CALL_2): for SUBMENU/HUB transitions and Map/View-Map
+ * side-window CLEANUP, end any deferred menu, clear the owned BG0/BG1
+ * EWRAM tilemaps, and return FALSE (0) to yield across VBlank so hardware
+ * VRAM tilemaps flush before Phase 2 rewinds chr_counter / calls InitText()
+ * or restarts PlayerPhaseSideWindows (which immediately decompresses tiles
+ * at 0x100 when no map fade is active). For non-side-window CLEANUP, return
+ * TRUE (1) so teardown runs on the established close frame. */
 s8 DebugTools_ClearMenuTransitionSurface(ProcPtr proc)
 {
     struct DebugToolsMenuTransitionProc* transition = proc;
@@ -1248,7 +1254,9 @@ s8 DebugTools_ClearMenuTransitionSurface(ProcPtr proc)
         DebugToolsSaveState_OnHubReturn();
 
     if (target == DEBUGTOOLS_TRANSITION_SUBMENU
-        || target == DEBUGTOOLS_TRANSITION_HUB)
+        || target == DEBUGTOOLS_TRANSITION_HUB
+        || (target == DEBUGTOOLS_TRANSITION_CLEANUP
+            && DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier()))
     {
         DebugToolsDiagnostics_ClearOwnedSurface();
         transition->surfaceCleared = 1;
@@ -1315,6 +1323,7 @@ struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] =
 enum DebugToolsResult DebugTools_OpenHub(void)
 {
     int beganSession = 0;
+    int deferSideWindowOpen = 0;
 
     /* Single authoritative reentrancy guard. A release-and-repress of
      * the title hotkey (or any other future caller) while the hub is
@@ -1341,7 +1350,13 @@ enum DebugToolsResult DebugTools_OpenHub(void)
             return DebugTools_SetLastResult(diagResult);
     }
 
-    if (!DebugTools_HasTextCapacity())
+    deferSideWindowOpen =
+        beganSession && DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier();
+
+    if (!DebugTools_HasTextCapacityFrom(
+            deferSideWindowOpen
+                ? 0
+                : (gActiveFont == NULL ? 0 : gActiveFont->chr_counter)))
     {
         if (beganSession)
             DebugToolsDiagnostics_EndSession(0);
@@ -1350,6 +1365,25 @@ enum DebugToolsResult DebugTools_OpenHub(void)
 
     sHubPage = 0;
     sDebugMenuState |= DEBUGTOOLS_STATE_SESSION_ACTIVE;
+
+    if (deferSideWindowOpen)
+    {
+        /* EndPlayerPhaseSideWindows() only queued a BG0/BG1 EWRAM->VRAM
+         * tilemap sync; hardware BG0/BG1 still reference side-window glyphs
+         * until VBlank. Keep SESSION_ACTIVE set immediately so Map/Prep
+         * idle loops block vanilla input and reentrant hotkeys stay
+         * idempotent, while deferring chr_counter=0 and StartOwnedMenu()
+         * until the cleared tilemaps flush at VBlank. */
+        sMenuTextScope.ownerFont = gActiveFont;
+        sMenuTextScope.restoreFont = gActiveFont;
+        sMenuTextScope.counterBase = 0;
+        if (DebugTools_StartMenuTransition(
+                NULL, DEBUGTOOLS_TRANSITION_HUB, NULL, 0))
+            return DEBUGTOOLS_OK;
+        if (gActiveFont != NULL)
+            gActiveFont->chr_counter = 0;
+    }
+
     return DebugTools_OpenHubInternal();
 }
 

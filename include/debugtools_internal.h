@@ -102,6 +102,7 @@ void DebugToolsDiagnostics_DrawStatusText(
     struct MenuProc* menu,
     const char* text);
 void DebugToolsDiagnostics_ClearOwnedSurface(void);
+int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void);
 void DebugToolsTitle_SyncLiveTilemaps(void);
 void DebugToolsTitle_EnterOverlay(void);
 void DebugToolsTitle_ExitOverlay(void);

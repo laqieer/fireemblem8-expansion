@@ -136,6 +136,11 @@ class DebugToolsUiCleanHostTests(unittest.TestCase):
                 0,
                 f"{exe_name} failed:\n{res.stdout}{res.stderr}",
             )
+            self.assertEqual(
+                res.stderr,
+                "",
+                f"{exe_name} produced unexpected stderr:\n{res.stderr}",
+            )
             return res.stdout
 
     def test_real_registry_diagnostics_and_actions_ui_invariants(self):
@@ -410,6 +415,21 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
             "width": 144,
             "height": 16,
         }
+        flag_static_rows_region = {
+            "name": "flag-static-rows",
+            "x": 16,
+            "y": 40,
+            "width": 128,
+            "height": 32,
+        }
+        flag_red_rows_region = {
+            "name": "flag-red-rows",
+            "x": 16,
+            "y": 72,
+            "width": 128,
+            "height": 32,
+        }
+        close_t = t + 1150
         frames = list(prefix_frames) + [
             {"start": t, "end": t + 5, "keys": ["SELECT", "R"]},
             {"start": t + 60, "end": t + 65, "keys": ["DOWN"]},
@@ -429,24 +449,27 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
             {"start": t + 590, "end": t + 595, "keys": ["DOWN"]},
             {"start": t + 610, "end": t + 615, "keys": ["DOWN"]},
             {"start": t + 630, "end": t + 635, "keys": ["A"]},
-            # Inside Flag/Chapter: select Apply R Block (row 4: 4x DOWN, A)
+            # Inside Flag/Chapter: select Apply R Block (row 4: 4x DOWN, A),
+            # which calls DebugTools_EndSessionAfterMenuEnd() (CLEANUP).
             {"start": t + 690, "end": t + 695, "keys": ["DOWN"]},
             {"start": t + 710, "end": t + 715, "keys": ["DOWN"]},
             {"start": t + 730, "end": t + 735, "keys": ["DOWN"]},
             {"start": t + 750, "end": t + 755, "keys": ["DOWN"]},
             {"start": t + 770, "end": t + 775, "keys": ["A"]},
-            # Re-open Flag/Chapter (back on Hub Page 1: 6x DOWN, A)
-            {"start": t + 830, "end": t + 835, "keys": ["DOWN"]},
-            {"start": t + 850, "end": t + 855, "keys": ["DOWN"]},
-            {"start": t + 870, "end": t + 875, "keys": ["DOWN"]},
+            # Reopen Debug-Tools with SELECT+R, then navigate back into
+            # Flag/Chapter (Hub Page 1 row 6: 6x DOWN, A).
+            {"start": t + 830, "end": t + 835, "keys": ["SELECT", "R"]},
             {"start": t + 890, "end": t + 895, "keys": ["DOWN"]},
             {"start": t + 910, "end": t + 915, "keys": ["DOWN"]},
             {"start": t + 930, "end": t + 935, "keys": ["DOWN"]},
-            {"start": t + 950, "end": t + 955, "keys": ["A"]},
+            {"start": t + 950, "end": t + 955, "keys": ["DOWN"]},
+            {"start": t + 970, "end": t + 975, "keys": ["DOWN"]},
+            {"start": t + 990, "end": t + 995, "keys": ["DOWN"]},
+            {"start": t + 1010, "end": t + 1015, "keys": ["A"]},
             # Close Flag/Chapter -> Hub -> Close Hub -> move map cursor
-            {"start": t + 1010, "end": t + 1015, "keys": ["B"]},
-            {"start": t + 1060, "end": t + 1065, "keys": ["B"]},
-            {"start": t + 1120, "end": t + 1125, "keys": ["RIGHT"]},
+            {"start": t + 1090, "end": t + 1095, "keys": ["B"]},
+            {"start": close_t, "end": close_t + 5, "keys": ["B"]},
+            {"start": t + 1210, "end": t + 1215, "keys": ["RIGHT"]},
         ]
         # Probe BG0/BG1 tiles in lower menu rows (y=10, x=5) to verify zero stuck blue boxes
         bg1_mid_probe = {"address": "gBG1TilemapBuffer+0x28a", "size": 2}
@@ -455,18 +478,103 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         bg0_hdr_probe = {"address": "gBG0TilemapBuffer+0x04", "size": 2}
         bg2_hdr_probe = {"address": "gBG2TilemapBuffer+0x42", "size": 2}
         cursor_x_probe = {"address": "gBmSt+0x14", "size": 1}
+        menu_state_probe = {"address": "sDebugMenuState", "size": 4}
+        hub_open_probe = {"address": "gDebugToolsProbe+0x00", "size": 4}
+        red_mode_probe = {"address": "gDebugToolsProbe+0x90", "size": 4}
+        chr_counter_probe = {"address": "gDefaultFont+0x12", "size": 2}
+
+        # Hardware VRAM + EWRAM probes for Map entry/close VBlank barrier checks:
+        # libmGBA captures each checkpoint at scanline 160 (end of active
+        # display, immediately BEFORE that frame's OnVBlank() flushes EWRAM
+        # tilemaps to hardware VRAM).
+        # - 0x06006000 / 0x06006800: hardware BG0/BG1 tilemaps
+        # - 0x06001008..0x060013E8: gDefaultFont glyph pixel rows (chr 0x80..0x9F)
+        # - 0x06002008..0x060023E8: BG_CHR_ADDR(0x100) pixel rows overwritten by
+        #   InitPlayerPhaseInterface() when side windows restart
+        vram_hub_map_addrs = (
+            "0x06006004",
+            "0x06006804",
+            "0x0600628a",
+            "0x06006a8a",
+        )
+        ewram_hub_map_addrs = (
+            "gBG0TilemapBuffer+0x04",
+            "gBG1TilemapBuffer+0x04",
+            "gBG0TilemapBuffer+0x28a",
+            "gBG1TilemapBuffer+0x28a",
+        )
+        vram_sidewin_map_addrs = (
+            "0x06006086",
+            "0x060060b4",
+            "0x06006406",
+            "0x06006434",
+            "0x06006886",
+            "0x060068b4",
+            "0x06006c06",
+            "0x06006c34",
+        )
+        ewram_sidewin_map_addrs = (
+            "gBG0TilemapBuffer+0x86",
+            "gBG0TilemapBuffer+0xb4",
+            "gBG0TilemapBuffer+0x406",
+            "gBG0TilemapBuffer+0x434",
+            "gBG1TilemapBuffer+0x86",
+            "gBG1TilemapBuffer+0xb4",
+            "gBG1TilemapBuffer+0x406",
+            "gBG1TilemapBuffer+0x434",
+        )
+        vram_font_glyph_addrs = tuple(
+            f"0x{0x06001000 + off:08x}" for off in range(0x008, 0x400, 0x20)
+        )
+        vram_iface_tile_addrs = tuple(
+            f"0x{0x06002000 + off:08x}" for off in range(0x008, 0x400, 0x20)
+        )
+        entry_vram_probes = (
+            [menu_state_probe, hub_open_probe, chr_counter_probe]
+            + [{"address": a, "size": 2} for a in vram_hub_map_addrs]
+            + [{"address": a, "size": 2} for a in ewram_hub_map_addrs]
+            + [{"address": a, "size": 2} for a in vram_sidewin_map_addrs]
+            + [{"address": a, "size": 2} for a in ewram_sidewin_map_addrs]
+            + [{"address": a, "size": 4} for a in vram_font_glyph_addrs]
+        )
+        close_vram_probes = (
+            [menu_state_probe]
+            + [{"address": a, "size": 2} for a in vram_hub_map_addrs]
+            + [{"address": a, "size": 2} for a in ewram_hub_map_addrs]
+            + [{"address": a, "size": 4} for a in vram_iface_tile_addrs]
+        )
+        flag_probes = [
+            menu_state_probe,
+            hub_open_probe,
+            red_mode_probe,
+            bg0_hdr_probe,
+            bg1_hdr_probe,
+            bg1_mid_probe,
+            bg2_hdr_probe,
+        ]
 
         checkpoints = [
-            {"name": "map-hub-p1", "frame": t + 40, "framebuffer": True, "regions": [lower_menu_region], "probes": [bg0_hdr_probe, bg1_hdr_probe, bg1_mid_probe]},
+            {"name": "entry-before", "frame": t - 1, "framebuffer": False, "probes": entry_vram_probes},
+            *[
+                {"name": f"entry-{i}", "frame": t + i, "framebuffer": False, "probes": entry_vram_probes}
+                for i in range(6)
+            ],
+            {"name": "map-hub-p1", "frame": t + 40, "framebuffer": True, "regions": [status_banner_region, lower_menu_region], "probes": [bg0_hdr_probe, bg1_hdr_probe, bg1_mid_probe]},
             *[
                 {"name": f"weather-idle-{i}", "frame": t + 140 + i, "framebuffer": True, "regions": [weather_text_region, lower_menu_region], "probes": [bg0_mid_probe, bg1_mid_probe]}
                 for i in range(6)
             ],
             {"name": "music-preview", "frame": t + 390, "framebuffer": True, "regions": [lower_menu_region], "probes": [bg0_mid_probe, bg1_mid_probe]},
-            {"name": "flag-cpu", "frame": t + 670, "framebuffer": True, "regions": [status_banner_region], "probes": [bg2_hdr_probe]},
-            {"name": "flag-red-block", "frame": t + 990, "framebuffer": True, "regions": [status_banner_region], "probes": [bg2_hdr_probe]},
-            {"name": "after-close", "frame": t + 1100, "framebuffer": False, "probes": [bg0_hdr_probe, bg1_hdr_probe, bg0_mid_probe, bg1_mid_probe, cursor_x_probe]},
-            {"name": "after-move", "frame": t + 1140, "framebuffer": False, "probes": [cursor_x_probe]},
+            {"name": "flag-cpu", "frame": t + 670, "framebuffer": True, "regions": [status_banner_region, flag_static_rows_region, flag_red_rows_region], "probes": flag_probes},
+            {"name": "after-apply-red-block", "frame": t + 810, "framebuffer": False, "probes": [menu_state_probe, red_mode_probe]},
+            {"name": "flag-red-block", "frame": t + 1050, "framebuffer": True, "regions": [status_banner_region, flag_static_rows_region, flag_red_rows_region], "probes": flag_probes},
+            {"name": "close-before", "frame": close_t - 1, "framebuffer": False, "probes": close_vram_probes},
+            *[
+                {"name": f"close-{i}", "frame": close_t + i, "framebuffer": False, "probes": close_vram_probes}
+                for i in range(6)
+            ],
+            {"name": "after-close", "frame": t + 1190, "framebuffer": False, "probes": [bg0_hdr_probe, bg1_hdr_probe, bg0_mid_probe, bg1_mid_probe, cursor_x_probe]},
+            {"name": "after-move", "frame": t + 1230, "framebuffer": False, "probes": [cursor_x_probe]},
         ]
         cps = _capture_live_regions(
             rom,
@@ -478,6 +586,94 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
                 "frames": frames,
                 "checkpoints": checkpoints,
             },
+        )
+
+        # Entry VBlank ordering (Copilot #5001819295): on the opening frame
+        # (captured at scanline 160 before that frame's VBlank), hardware
+        # BG0/BG1 VRAM STILL displays the side windows while EWRAM BG0/BG1 is
+        # cleared and queued for VBlank; chr_counter and glyph VRAM 0x06001000..
+        # MUST stay untouched on that frame. Only on the next frame (AFTER
+        # VBlank flushed hardware BG0/BG1 VRAM to 0x0000) may Hub InitText()
+        # reset chr_counter and overwrite glyph VRAM 0x06001000..
+        p_entry_before = _probe_map(cps["entry-before"])
+        before_state = int(p_entry_before["sDebugMenuState"], 16)
+        before_chr = int(p_entry_before["gDefaultFont+0x12"], 16)
+        before_hub_open = int(p_entry_before["gDebugToolsProbe+0x00"], 16)
+        self.assertEqual(before_state & 0x07, 0, f"Hub must be inactive before entry ({tag})")
+        self.assertGreater(before_chr, 0, f"Live side windows must hold allocated glyphs before entry ({tag})")
+        self.assertTrue(
+            any(p_entry_before[a] != "0x0000" for a in vram_sidewin_map_addrs),
+            f"Live side windows must be visible in hardware BG0/BG1 VRAM before entry ({tag})",
+        )
+        open_idx = None
+        for i in range(4):
+            st = int(_probe_map(cps[f"entry-{i}"])["sDebugMenuState"], 16)
+            if (st & 0x01) != 0:
+                open_idx = i
+                break
+        self.assertIsNotNone(open_idx, f"SELECT+R did not activate Debug-Tools session ({tag})")
+        ready_idx = None
+        for i in range(open_idx, 6):
+            p_cur = _probe_map(cps[f"entry-{i}"])
+            st = int(p_cur["sDebugMenuState"], 16) & 0x07
+            if st == 0x05:
+                self.assertEqual(
+                    int(p_cur["gDebugToolsProbe+0x00"], 16),
+                    before_hub_open,
+                    f"Deferred entry frame +{i} must not open Hub before VBlank ({tag})",
+                )
+                self.assertEqual(
+                    int(p_cur["gDefaultFont+0x12"], 16),
+                    before_chr,
+                    f"Deferred entry frame +{i} must not rewind chr_counter before VBlank ({tag})",
+                )
+                self.assertTrue(
+                    any(p_cur[a] != "0x0000" for a in vram_sidewin_map_addrs),
+                    f"Deferred entry frame +{i} active display still shows side windows in hardware VRAM ({tag})",
+                )
+                for addr in ewram_sidewin_map_addrs:
+                    self.assertEqual(
+                        p_cur[addr],
+                        "0x0000",
+                        f"Deferred entry frame +{i} must keep EWRAM side-window tilemap {addr} cleared ({tag})",
+                    )
+                for addr in vram_font_glyph_addrs:
+                    self.assertEqual(
+                        p_cur[addr],
+                        p_entry_before[addr],
+                        f"Deferred entry frame +{i} overwrote glyph VRAM {addr} while side windows were live ({tag})",
+                    )
+            else:
+                ready_idx = i
+                break
+        self.assertIsNotNone(
+            ready_idx, f"Deferred entry never transitioned to active Hub ({tag})"
+        )
+        self.assertGreater(
+            ready_idx,
+            open_idx,
+            f"Map entry with live side windows must defer across at least 1 VBlank ({tag})",
+        )
+        p_open_ready = _probe_map(cps[f"entry-{ready_idx}"])
+        self.assertEqual(
+            int(p_open_ready["sDebugMenuState"], 16) & 0x07,
+            0x03,
+            f"Post-VBlank entry frame must open Hub (SESSION_ACTIVE|HUB_ACTIVE) ({tag})",
+        )
+        self.assertEqual(
+            int(p_open_ready["gDebugToolsProbe+0x00"], 16),
+            before_hub_open + 1,
+            f"Post-VBlank entry frame must increment hubOpenCount once ({tag})",
+        )
+        for addr in vram_sidewin_map_addrs:
+            self.assertEqual(
+                p_open_ready[addr],
+                "0x0000",
+                f"Post-VBlank entry frame must have flushed side-window VRAM {addr} to 0x0000 before Hub allocation ({tag})",
+            )
+        self.assertTrue(
+            any(p_open_ready[a] != p_entry_before[a] for a in vram_font_glyph_addrs),
+            f"Post-VBlank entry frame must write Hub glyphs to 0x06001000.. after VRAM flush ({tag})",
         )
 
         # Hub Page 1 must render both header (y=0) and lower menu frame (y=10)
@@ -505,25 +701,171 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         self.assertEqual(p_music["gBG0TilemapBuffer+0x28a"], "0x0000")
         self.assertEqual(p_music["gBG1TilemapBuffer+0x28a"], "0x0000")
 
-        # Finding 8: Flag/Chapter owned BG0/BG1 status banner visibly reflects
-        # queued R:BLOCK vs R:CPU without touching BG2!
-        r_flag_cpu = _region_map(cps["flag-cpu"])["status-banner"]
-        r_flag_blk = _region_map(cps["flag-red-block"])["status-banner"]
-        self.assertNotEqual(
-            r_flag_cpu,
-            r_flag_blk,
-            f"Flag/Chapter owned banner must visibly change when R:BLOCK is queued ({tag})",
+        # Finding 8 + Copilot #5001819448: Apply R Block ends the session
+        # (CLEANUP), then SELECT+R reopens Debug-Tools and navigates back into
+        # Flag/Chapter, proving the owned BG0/BG1 banner + row highlights
+        # visibly reflect queued R:BLOCK vs R:CPU with zero BG2 writes.
+        p_flag_cpu = _probe_map(cps["flag-cpu"])
+        p_after_apply = _probe_map(cps["after-apply-red-block"])
+        p_flag_blk = _probe_map(cps["flag-red-block"])
+        self.assertEqual(
+            int(p_flag_cpu["sDebugMenuState"], 16) & 0x07,
+            0x01,
+            f"flag-cpu must be inside active Flag/Chapter submenu ({tag})",
+        )
+        self.assertEqual(int(p_flag_cpu["gDebugToolsProbe+0x90"], 16), 0)
+        self.assertNotEqual(p_flag_cpu["gBG0TilemapBuffer+0x04"], "0x0000")
+        self.assertNotEqual(p_flag_cpu["gBG1TilemapBuffer+0x04"], "0x0000")
+        self.assertNotEqual(p_flag_cpu["gBG1TilemapBuffer+0x28a"], "0x0000")
+        self.assertEqual(p_flag_cpu["gBG2TilemapBuffer+0x42"], "0x0000")
+
+        self.assertEqual(
+            int(p_after_apply["sDebugMenuState"], 16) & 0x07,
+            0x00,
+            f"Apply R Block must close the Debug-Tools session via CLEANUP ({tag})",
         )
         self.assertEqual(
-            _probe_map(cps["flag-red-block"])["gBG2TilemapBuffer+0x42"],
+            int(p_after_apply["gDebugToolsProbe+0x90"], 16),
+            2,
+            f"Apply R Block must queue RED BLOCKED mode (2) ({tag})",
+        )
+
+        self.assertEqual(
+            int(p_flag_blk["sDebugMenuState"], 16) & 0x07,
+            0x01,
+            f"flag-red-block must be inside reopened Flag/Chapter submenu ({tag})",
+        )
+        self.assertEqual(
+            int(p_flag_blk["gDebugToolsProbe+0x00"], 16),
+            int(p_flag_cpu["gDebugToolsProbe+0x00"], 16) + 1,
+            f"SELECT+R after Apply R Block must reopen Hub once ({tag})",
+        )
+        self.assertEqual(int(p_flag_blk["gDebugToolsProbe+0x90"], 16), 2)
+        self.assertNotEqual(p_flag_blk["gBG0TilemapBuffer+0x04"], "0x0000")
+        self.assertNotEqual(p_flag_blk["gBG1TilemapBuffer+0x04"], "0x0000")
+        self.assertNotEqual(p_flag_blk["gBG1TilemapBuffer+0x28a"], "0x0000")
+        self.assertEqual(
+            p_flag_blk["gBG2TilemapBuffer+0x42"],
             "0x0000",
             f"Owned Flag/Chapter status must not write to BG2 ({tag})",
         )
 
-        # Bug 4: closing Hub restores BG0/BG1 cleanly with zero stuck header/menu boxes and live map cursor
+        r_hub_banner = _region_map(cps["map-hub-p1"])["status-banner"]
+        r_flag_cpu_map = _region_map(cps["flag-cpu"])
+        r_flag_blk_map = _region_map(cps["flag-red-block"])
+        self.assertEqual(
+            r_flag_blk_map["flag-static-rows"],
+            r_flag_cpu_map["flag-static-rows"],
+            f"Reopened flag-red-block must render the same Flag/Chapter menu rows 1..2 ({tag})",
+        )
+        self.assertNotEqual(
+            r_flag_blk_map["flag-red-rows"],
+            r_flag_cpu_map["flag-red-rows"],
+            f"Flag/Chapter active green highlight must move from Apply R CPU to Apply R Block ({tag})",
+        )
+        self.assertNotEqual(
+            r_flag_cpu_map["status-banner"],
+            r_hub_banner,
+            f"Flag/Chapter owned banner must differ from Hub banner ({tag})",
+        )
+        self.assertNotEqual(
+            r_flag_blk_map["status-banner"],
+            r_hub_banner,
+            f"Reopened Flag/Chapter owned banner must differ from Hub banner ({tag})",
+        )
+        self.assertNotEqual(
+            r_flag_cpu_map["status-banner"],
+            r_flag_blk_map["status-banner"],
+            f"Flag/Chapter owned banner must visibly change when R:BLOCK is queued ({tag})",
+        )
+
+        # Close VBlank ordering (Copilot #5001819371): on the close-initiation
+        # frame (scanline 160 before VBlank), hardware BG0/BG1 VRAM STILL
+        # displays Hub glyphs while EWRAM BG0/BG1 is cleared for VBlank;
+        # BG_CHR_ADDR(0x100) (0x06002000..) MUST stay untouched on that frame.
+        # Only on the next frame (AFTER VBlank flushed hardware BG0/BG1 VRAM
+        # to 0x0000) may StartPlayerPhaseSideWindows() / InitPlayerPhaseInterface()
+        # decompress side-window graphics into 0x06002000..
+        p_close_before = _probe_map(cps["close-before"])
+        self.assertEqual(
+            int(p_close_before["sDebugMenuState"], 16) & 0x07,
+            0x03,
+            f"Hub must be open immediately before final B close ({tag})",
+        )
+        self.assertNotEqual(p_close_before["0x06006004"], "0x0000")
+        self.assertNotEqual(p_close_before["0x06006804"], "0x0000")
+        self.assertNotEqual(p_close_before["0x06006a8a"], "0x0000")
+        close_idx = None
+        for i in range(4):
+            st = int(_probe_map(cps[f"close-{i}"])["sDebugMenuState"], 16)
+            if (st & 0x07) == 0x05:
+                close_idx = i
+                break
+        self.assertIsNotNone(
+            close_idx,
+            f"Map Hub close did not yield across VBlank (expected SESSION_ACTIVE|TRANSITION_SCHEDULED) ({tag})",
+        )
+        done_idx = None
+        for i in range(close_idx, 6):
+            p_cur = _probe_map(cps[f"close-{i}"])
+            st = int(p_cur["sDebugMenuState"], 16) & 0x07
+            if st == 0x05:
+                self.assertNotEqual(
+                    p_cur["0x06006004"],
+                    "0x0000",
+                    f"Deferred close frame +{i} active display still shows Hub in hardware VRAM ({tag})",
+                )
+                for addr in ewram_hub_map_addrs:
+                    self.assertEqual(
+                        p_cur[addr],
+                        "0x0000",
+                        f"Deferred close frame +{i} must clear EWRAM Hub tilemap {addr} for VBlank sync ({tag})",
+                    )
+                for addr in vram_iface_tile_addrs:
+                    self.assertEqual(
+                        p_cur[addr],
+                        p_close_before[addr],
+                        f"Deferred close frame +{i} overwrote BG_CHR_ADDR(0x100) VRAM {addr} while Hub was live ({tag})",
+                    )
+            else:
+                done_idx = i
+                break
+        self.assertIsNotNone(
+            done_idx, f"Deferred close never completed teardown ({tag})"
+        )
+        self.assertGreater(
+            done_idx,
+            close_idx,
+            f"Map Hub close must defer across at least 1 VBlank ({tag})",
+        )
+        p_close_done = _probe_map(cps[f"close-{done_idx}"])
+        self.assertEqual(
+            int(p_close_done["sDebugMenuState"], 16) & 0x07,
+            0x00,
+            f"Post-VBlank close frame must complete session teardown ({tag})",
+        )
+        for addr in vram_hub_map_addrs:
+            self.assertEqual(
+                p_close_done[addr],
+                "0x0000",
+                f"Post-VBlank close frame must have flushed Hub tilemap VRAM {addr} to 0x0000 before 0x100 write ({tag})",
+            )
+        self.assertTrue(
+            any(p_close_done[a] != p_close_before[a] for a in vram_iface_tile_addrs),
+            f"Post-VBlank close frame must restart side windows and decompress 0x100 tiles after VRAM flush ({tag})",
+        )
+
+        # Bug 4: closing Hub restores pre-open BG0/BG1 side-window state cleanly
+        # with zero stuck header/menu boxes and live map cursor
         p_closed = _probe_map(cps["after-close"])
-        self.assertEqual(p_closed["gBG0TilemapBuffer+0x04"], "0x0000")
-        self.assertEqual(p_closed["gBG1TilemapBuffer+0x04"], "0x0000")
+        self.assertEqual(
+            p_closed["gBG0TilemapBuffer+0x04"],
+            p_entry_before["gBG0TilemapBuffer+0x04"],
+        )
+        self.assertEqual(
+            p_closed["gBG1TilemapBuffer+0x04"],
+            p_entry_before["gBG1TilemapBuffer+0x04"],
+        )
         self.assertEqual(p_closed["gBG0TilemapBuffer+0x28a"], "0x0000")
         self.assertEqual(p_closed["gBG1TilemapBuffer+0x28a"], "0x0000")
 
@@ -550,12 +892,12 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         self._assert_title_clean(DEBUG_ROM, DEBUG_ELF, title_prefix, 600, "en")
 
         map_scen = json.loads(
-            (PLAYTEST_DIR / "scenarios" / "debugtools-map-hub-modern-debug.json").read_text(
+            (PLAYTEST_DIR / "scenarios" / "savesuspend-resume-modern-debug.json").read_text(
                 encoding="utf-8"
             )
         )
-        ch2_prefix = [f for f in map_scen["frames"] if f["end"] <= 14164]
-        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, ch2_prefix, 14200, "en")
+        map_prefix = [f for f in map_scen["frames"] if f["end"] <= 16986]
+        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, map_prefix, 17150, "en")
 
     def test_title_overlay_0xaa_poison_and_natural_mode1_dragon_foreground_live(self):
         host_mode.require_built_rom(DEBUG_ROM, "modern debug ROM for Title mode 1 / 0xAA check")

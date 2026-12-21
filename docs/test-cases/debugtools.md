@@ -896,14 +896,19 @@ No manual-only visual, audio, or UX criterion remains unresolved.
   owns every Hub open, tears down and restarts `PlayerPhaseSideWindows` cleanly,
   and `gProcScr_DebugToolsMenuTransition` separates
   `DebugTools_ClearMenuTransitionSurface()` from `DebugTools_RunMenuTransition()`
-  across VBlank (`PROC_CALL_2` yield) before rewinding `chr_counter` and calling
-  `InitText()`: smaller submenus (`Weather`, `Music Preview`) leave zero stale
-  Hub tiles (`gBG0TilemapBuffer`/`gBG1TilemapBuffer` row 10 == `0x0000`),
-  owned `Flag/Chapter` visibly displays both `redMode` and `greenMode` in the
-  `y=0..1` banner and green active-mode rows without touching `BG2`, closing
-  restores the map and side windows cleanly with zero stuck blue boxes or `花屏`,
-  and `Weather` produces 1 unique text-region hash across 6 consecutive idle
-  frames (zero flicker).
+  across VBlank (`PROC_CALL_2` yield) on initial Map/View-Map entry (flushing
+  cleared side-window tilemaps before resetting `chr_counter` and calling
+  `InitText()`), on inter-menu `SUBMENU`/`HUB` transitions, and on final
+  Map/View-Map close (flushing cleared Hub tilemaps before
+  `StartPlayerPhaseSideWindows()` overwrites tiles at `0x100`): smaller
+  submenus (`Weather`, `Music Preview`) leave zero stale Hub tiles
+  (`gBG0TilemapBuffer`/`gBG1TilemapBuffer` row 10 == `0x0000`), owned
+  `Flag/Chapter` (reopened via `SELECT+R` after `Apply R Block` completes its
+  `CLEANUP`) visibly displays both `redMode` and `greenMode` in the `y=0..1`
+  banner and green active-mode rows without touching `BG2`, closing restores
+  the map and side windows cleanly with zero stuck blue boxes or `花屏`, and
+  `Weather` produces 1 unique text-region hash across 6 consecutive idle frames
+  (zero flicker).
 
 ### Negative control
 
@@ -919,6 +924,7 @@ No manual-only visual, audio, or UX criterion remains unresolved.
   `DebugToolsTitle_SyncLiveTilemaps`, `DebugToolsTitle_EnterOverlay`,
   `DebugToolsTitle_ExitOverlay`, `sDebugToolsTitleOverlay`,
   `sDebugToolsDisplayBackup`, `DebugTools_ClearMenuTransitionSurface`,
+  `DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier`,
   `DebugToolsFlag_ModeMenuItemDraw`, and `DebugToolsWeather_OnIdle` are
   physically omitted from the linked ELF and all release playtest checks remain
   all-zero.
