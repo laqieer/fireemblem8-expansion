@@ -230,6 +230,7 @@ class PlayableCharacter:
     join_level: int
     default_class: str
     base_level: int
+    portrait_id: int
     affinity: str
     base_stats: dict[str, int]  # hp, pow, skl, spd, lck, def, res, con, mov (exact joining stats!)
     growths: dict[str, int]     # hp, pow, skl, spd, lck, def, res
@@ -1375,6 +1376,7 @@ def load_game_data(repo_root: Path) -> GradoGameData:
             join_level=join_udef.level,
             default_class=crow["defaultClass"],
             base_level=int(crow.get("baseLevel", 1)),
+            portrait_id=int(crow.get("portrait", 0)),
             affinity=crow.get("affinity", ""),
             base_stats=base_stats,
             growths=growths,

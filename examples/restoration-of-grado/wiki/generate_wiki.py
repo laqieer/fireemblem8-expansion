@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 104 GitHub Wiki Markdown pages modeled after fireemblem.net/fe/fe8/index.htm:
+Generates 107 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
+26 playable character portrait PNGs modeled after fireemblem.net/fe/fe8/index.htm:
   - Preserves framework navigation in Home.md and _Sidebar.md while adding
     Restoration of Grado trilingual portals.
-  - Emits 34 player-facing pages in each of the 3 game-supported languages:
+  - Emits 35 player-facing pages in each of the 3 game-supported languages:
       * Simplified Chinese (zh-Hans -> *-ZH*)
       * English (en -> *-EN*)
       * Japanese (ja -> *-JA*)
-    covering the Portal Index, all 22 Chapter Walkthroughs (with decoded terrain
-    maps, rosters, rewards, shops, choices, and strategies), and 11 Detailed
-    Game Data & Story/Play Guides.
+    covering the Portal Index, all 22 Chapter Walkthroughs (with annotated Live
+    Game Maps, decoded Tactical Terrain Maps, rosters, per-phase reinforcement
+    tables, area events, rewards, shops, choices, and strategies), and 12
+    Detailed Game Data, Differences & Story/Play Guides (with 80x72 character
+    portraits on Character Recruitment & Profiles).
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ import chapters_i18n  # noqa: E402
 import data_loader  # noqa: E402
 import i18n  # noqa: E402
 import render_maps  # noqa: E402
+import render_portraits  # noqa: E402
 
 LOCALES = data_loader.LOCALES
 LOCALE_SLUG = data_loader.LOCALE_SLUG
@@ -777,16 +781,17 @@ def render_characters_recruitment(g: data_loader.GradoGameData, locale: str) -> 
         "",
         f"{lang_switcher(locale, 'Characters-Recruitment')} · [{u['back_to_portal']}]({page_name(locale)})",
         "",
-        f"| {u['tbl_char']} | {u['tbl_group']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_join_how']} | {u['tbl_defeat_rule']} | {u['tbl_desc']} |",
-        "| --- | --- | --- | --- | ---: | --- | --- | --- |",
+        f"| {u['tbl_char']} | {u['tbl_portrait']} | {u['tbl_group']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_join_how']} | {u['tbl_defeat_rule']} | {u['tbl_desc']} |",
+        "| --- | :---: | --- | --- | --- | ---: | --- | --- | --- |",
     ]
     for pc in g.playable:
         ch = g.chapters_by_key[pc.join_chapter]
         ch_link = f"[{ch.key}]({page_name(locale, ch.slug)})"
         role_str = u[f"role_{pc.role}"]
         defeat_str = u[f"defeat_{pc.defeat_rule}"]
+        portrait_md = f"![{esc_md(pc.names[locale])}](images/portraits/{pc.slug.lower()}.png)"
         lines.append(
-            f"| **{esc_md(pc.names[locale])}** | {role_str} | {ch_link} | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | {i18n.RECRUIT_HOW[pc.slug][locale]} | {defeat_str} | {esc_md(pc.descs[locale])} |"
+            f"| **{esc_md(pc.names[locale])}** | {portrait_md} | {role_str} | {ch_link} | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | {i18n.RECRUIT_HOW[pc.slug][locale]} | {defeat_str} | {esc_md(pc.descs[locale])} |"
         )
     lines.extend(["", "---", f"*{u['footer_note']}*"])
     return "\n".join(lines) + "\n"
@@ -1605,6 +1610,8 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
     img_pat = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
     wikilink_pat = re.compile(r"\[\[([^\]]+)\]\]")
     expected_map_imgs = {f"images/maps/{ch.key}.png" for ch in g.chapters}
+    expected_portrait_imgs = {f"images/portraits/{pc.slug.lower()}.png" for pc in g.playable}
+    expected_imgs = expected_map_imgs | expected_portrait_imgs
     for fn, content in sorted(pages.items()):
         if not content.strip():
             errors.append(f"{fn}: empty page")
@@ -1620,11 +1627,11 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
             if re.search(rf"\b{bad}\b", content):
                 errors.append(f"{fn}: contains placeholder token {bad}")
 
-        # Verify image links point to expected rendered chapter maps
+        # Verify image links point to expected rendered chapter maps or character portraits
         for _alt, img_target in img_pat.findall(content):
             if img_target.startswith(("http://", "https://")):
                 continue
-            if img_target not in expected_map_imgs:
+            if img_target not in expected_imgs:
                 errors.append(f"{fn}: unexpected image link -> {img_target}")
 
         # Verify all internal links and fragment anchors resolve
@@ -1673,6 +1680,7 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
     # 4. Data parity checks across all 3 locales (guard lookups so missing pages report diagnostics, never KeyError)
     for loc in LOCALES:
         # All 26 playable characters present on Recruitment, Stats, Growths, Supports
+        # (and every playable character portrait embedded on Characters-Recruitment)
         for suf in ("Characters-Recruitment", "Characters-Stats", "Characters-Growths", "Supports"):
             fn = f"{page_name(loc, suf)}.md"
             body = pages.get(fn)
@@ -1681,6 +1689,10 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
             for pc in g.playable:
                 if pc.names[loc] not in body:
                     errors.append(f"{fn}: missing character {pc.slug} ({pc.names[loc]})")
+                if suf == "Characters-Recruitment":
+                    img_rel = f"images/portraits/{pc.slug.lower()}.png"
+                    if f"]({img_rel})" not in body:
+                        errors.append(f"{fn}: missing portrait image {img_rel} for {pc.slug}")
         # All 44 support IDs present
         sup_fn = f"{page_name(loc, 'Supports')}.md"
         sup_body = pages.get(sup_fn)
@@ -1754,9 +1766,10 @@ def write_pages(pages: dict[str, str], out_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate & validate trilingual Restoration of Grado GitHub Wiki pages.")
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root path")
-    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory to write Markdown wiki pages and map PNGs")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory to write Markdown wiki pages, map PNGs, and portrait PNGs")
     parser.add_argument("--validate", action="store_true", help="Run strict structural, link, and data-parity validation")
     parser.add_argument("--skip-maps", action="store_true", help="Skip rendering PNG map images when writing to --out-dir")
+    parser.add_argument("--skip-portraits", action="store_true", help="Skip rendering PNG character portraits when writing to --out-dir")
     args = parser.parse_args(argv)
 
     g = data_loader.load_game_data(args.repo_root)
@@ -1777,7 +1790,12 @@ def main(argv: list[str] | None = None) -> int:
             renderer = render_maps.ChapterMapRenderer(g)
             written_maps = renderer.render_all_chapters(args.out_dir / "images/maps")
             map_count = len(written_maps)
-        print(f"OK: wrote {len(pages)} wiki pages and {map_count} map PNGs to {args.out_dir}")
+        portrait_count = 0
+        if not args.skip_portraits:
+            prenderer = render_portraits.CharacterPortraitRenderer(g)
+            written_portraits = prenderer.render_all_playable(args.out_dir / "images/portraits")
+            portrait_count = len(written_portraits)
+        print(f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, and {portrait_count} portrait PNGs to {args.out_dir}")
     else:
         print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home + _Sidebar)")
     return 0

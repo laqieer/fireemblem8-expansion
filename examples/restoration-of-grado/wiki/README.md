@@ -17,7 +17,8 @@ wiki with a direct language-switcher bar on every page:
 - **Japanese (`ja`)**: `Restoration-of-Grado-JA` (35 pages)
 - Plus root navigation `Home.md` and `_Sidebar.md` (preserving all framework
   portal links) — **107 Markdown pages + 22 rendered Live Game Map PNGs
-  (`images/maps/CH00.png`..`CHFINAL.png`)**.
+  (`images/maps/CH00.png`..`CHFINAL.png`) + 26 playable character portrait PNGs
+  (`images/portraits/<slug>.png`)**.
 
 ## Authoritative data sources
 
@@ -41,9 +42,12 @@ are extracted directly from the repository's live sources:
   `graphics/map/ObjectType*.png`, `graphics/map/TileAnimations*_frame_0.png`,
   `graphics/map/MapPalette*.pal`, `graphics/map/LagdouRuins8Palette.pal`,
   and `graphics/map/TileConfiguration{1,2,3,4,5,6,8}.S`
+- `examples/restoration-of-grado/assets/manifest.json`, `assets/portrait_registry.json`,
+  `graphics/portraits/grado/<name>/`, `graphics/portrait/`,
+  `graphics/misc/gBattleForecast_{0,1}.tsa.bin`, `src/face.c`, and `include/constants/faces.h`
 
-Rendered map PNGs are emitted only into `--out-dir/images/maps/` when publishing
-to the external wiki repository and are never committed to the main source tree.
+Rendered map and portrait PNGs are emitted only into `--out-dir/images/{maps,portraits}/`
+when publishing to the external wiki repository and are never committed to the main source tree.
 
 ## Usage
 
@@ -78,17 +82,21 @@ No built ROM, emulator, save file, or network access is required.
 3. Confirm all 107 Markdown pages emit deterministically (`Home.md`,
    `_Sidebar.md`, and 35 symmetric pages per locale: portal, 22 chapter
    walkthroughs, and 12 detailed game-data/differences/story/play guides) plus
-   all 22 annotated Live Game Map PNGs (`images/maps/CH00.png`..`CHFINAL.png`).
-4. Confirm positive parity against live game tables (26 playable characters,
-   vanilla-vs-Grado diffs, 22 chapters with Live Game Map preceding Tactical
-   Terrain Map, indexed `P#`/`N#`/`E#`/`R#` unit tables and `A..` area-event
-   tables, pixel-level GBA 4bpp/palette/flip/animated-tile decoding and exact
-   overlay/badge coordinates, per-phase reinforcement tables, 7 shops, 44
-   support pairs, 10 strategic choices, both Gaiden unlocks, and all 4 parallel
-   national endings) and negative controls failing loudly on broken
-   links/fragments/images, blank/swapped tilesets or dropped map overlays,
-   missing locale pages, placeholder tokens, and cross-locale CJK leakage on
-   English pages.
+   all 22 annotated Live Game Map PNGs (`images/maps/CH00.png`..`CHFINAL.png`)
+   and all 26 playable character 80×72 RGBA portrait PNGs
+   (`images/portraits/<slug>.png`).
+4. Confirm positive parity against live game tables (26 playable characters
+   with embedded portraits on Character Recruitment & Profiles, vanilla-vs-Grado
+   diffs, 22 chapters with Live Game Map preceding Tactical Terrain Map,
+   indexed `P#`/`N#`/`E#`/`R#` unit tables and `A..` area-event tables,
+   pixel-level GBA 4bpp/palette/flip/animated-tile map decoding, pixel-level
+   FE8 `PutFace80x72` / formatted-sheet portrait decoding, exact overlay/badge
+   coordinates, per-phase reinforcement tables, 7 shops, 44 support pairs, 10
+   strategic choices, both Gaiden unlocks, and all 4 parallel national endings)
+   and negative controls failing loudly on broken links/fragments/images,
+   missing portrait links, blank/swapped tilesets or dropped map overlays,
+   wrong portrait Standard/Raised TSA assembly, missing locale pages,
+   placeholder tokens, and cross-locale CJK leakage on English pages.
 
 **Expected result:** Every unit test and `--validate` exits `0` with zero
 errors; negative controls detect injected defects deterministically.
