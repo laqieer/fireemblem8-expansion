@@ -757,7 +757,8 @@ performance win.
   `FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK`) equal `(SELECT_BUTTON | R_BUTTON)`
   while remaining independently overridable.
 - `SELECT+R` opens Debug-Tools on Title, main Prep menu (`gBmSt.lock`
-  `2 -> 3 -> 2`, `prepScreenObservedCount` `0 -> 1 -> 2`), Prep View-Map
+  preserved at `2` by the owned blocking display session,
+  `prepScreenObservedCount` `0 -> 1 -> 2`), Prep View-Map
   (`gBmSt.lock == 1`, `prepScreenObservedCount` `2 -> 3 -> 4`), and Map Phase,
   consuming `newKeys` so bare `R` (stat screen / help box / unintended page
   flip) and `B` (cancel / exit Prep) never fire alongside the entry chord.
@@ -817,6 +818,154 @@ epoch, or SRAM changes.
   anchors, and cross-references.
 
 No manual-only visual, audio, or UX criterion remains unresolved.
+
+## TC-DEBUGTOOLS-UI-CLEAN-001: Debug-Tools UI cleanliness across Title, Prep, and Map (English and CJK)
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #584](https://github.com/laqieer/fireemblem8-expansion/issues/584)
+  (fixing header overlap, 20-tile screen overflow, Title Screen missing frame
+  and BG/VRAM corruption, Map/submenu `BG0`/`BG1`/side-window corruption, and
+  Weather submenu idle flicker).
+- **Supported configuration or artifact:** source-built default modern AAPCS
+  debug ROM (`MODERN_CONFIG=debug MODERN_ABI=aapcs`, English), default modern
+  release ROM (`MODERN_CONFIG=release MODERN_ABI=aapcs`, compiled-out negative
+  control), and Restoration of Grado `primary` debug ROM
+  (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs`,
+  `zh-Hans` CJK). No downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with the
+  modern `arm-none-eabi` toolchain, host C compiler, and libmGBA available.
+  Start from blank SRAM and reset between runs.
+
+### Actions
+
+1. Run the host-only UI cleanliness regression suite:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_debugtools_ui_clean.DebugToolsUiCleanHostTests
+   ```
+
+2. Run the live libmGBA PPU verification suite against both the default modern
+   debug ROM (`en`) and the Restoration of Grado `primary` debug ROM
+   (`zh-Hans` CJK):
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_debugtools_ui_clean
+   ```
+
+3. On **Title Screen** (both English and `zh-Hans`), open the Debug-Tools hub
+   with `SELECT+R`, verify an opaque UI window frame renders over the intact
+   Title backdrop/logo with the status banner at rows `0..1` cleanly above
+   Item 0 at rows `3..4`, press `R` to Page 2 (`2/2`), press `L` back to Page 1
+   (`1/2`), and press `B` to close.
+4. On **Map Phase** (both English Chapter 2 and `zh-Hans` Grado Chapter 0),
+   open the Debug-Tools hub with `SELECT+R`, enter **Weather** (`天气`) and
+   observe 6+ consecutive idle frames, press `B` back to the Hub, press `R` to
+   Page 2, enter **Music Preview** (`音乐预览`), press `B` back to Page 2,
+   press `L` back to Page 1, enter **Unit Inspect** (`单位查看`), press `B`
+   back to Page 1, press `B` to close the Hub, and move the map cursor.
+5. Re-run the modern `release` debugtools gates (`MODERN_CONFIG=release`) and
+   confirm every new Title overlay and Debug-Tools symbol remains omitted and
+   `gDebugToolsProbe` stays all-zero.
+
+### Expected result
+
+- Every one of the 16 `gDebugTools*MenuDef` windows starts at `rect.y == 2`
+  with its status header drawn in a dedicated opaque top banner at rows `0..1`
+  (`header_bottom_tile == 1 < item0_top_tile == 3`, zero overlap).
+- With `DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 7` and compact 6-row State/Engine
+  diagnostics pages (plus `Refresh` and `Back`), every Hub page and submenu
+  satisfies `rect.y + rect.h <= 20` (strict 20-tile GBA screen fit, zero
+  clipping or vertical overflow), and all 10 built-in actions (`1..10`) are
+  reachable via bidirectional `R`/`L` pagination.
+- State and Engine diagnostics resolve each localized token independently with
+  zero `ExpansionLocale_ResolveCurrent` static-buffer aliasing.
+- On Title Screen (`en` and `zh-Hans`, including unskipped `mode == 1`
+  `StartTitleScreen_FlagTrue` and prior `0xAA` `ewram_overlay_banim` clobber of
+  `sDebugToolsTitleOverlay`), `DebugToolsTitle_SyncLiveTilemaps()` +
+  `DebugToolsTitle_EnterOverlay()` (gated strictly by
+  `DebugToolsDisplayOwnerProc::titleOverlayActive`) preserve live
+  `VRAM + 0x6800` Dragon Foreground untouched, host the UI frame and isolated
+  text font in unused upper VRAM (`0x06008000..0x0600F7FF`) while displaying
+  untouched Title layers on `BG2`/`BG3` and lowering Title sprites to priority
+  2, keep `Menu_OnIdle` `MENU_STATE_FROZEN` free of `oam2 == 0` logo-tile hand
+  sprites across `R`/`L` page transitions, and restore `VRAM + 0x6800` plus the
+  static Title region `(0,0)-(240,115)` byte-for-byte identically on close.
+- On Map Phase (`en` and `zh-Hans`), `DebugToolsDiagnostics_BeginSession()`
+  owns every Hub open, tears down and restarts `PlayerPhaseSideWindows` cleanly,
+  and `gProcScr_DebugToolsMenuTransition` separates
+  `DebugTools_ClearMenuTransitionSurface()` from `DebugTools_RunMenuTransition()`
+  across VBlank (`PROC_CALL_2` yield) on initial Map/View-Map entry (flushing
+  cleared side-window tilemaps before resetting `chr_counter` and calling
+  `InitText()`), on inter-menu `SUBMENU`/`HUB` transitions, and on final
+  Map/View-Map close (flushing cleared Hub tilemaps before
+  `StartPlayerPhaseSideWindows()` overwrites tiles at `0x100`): smaller
+  submenus (`Weather`, `Music Preview`) leave zero stale Hub tiles
+  (`gBG0TilemapBuffer`/`gBG1TilemapBuffer` row 10 == `0x0000`), owned
+  `Flag/Chapter` (reopened via `SELECT+R` after `Apply R Block` completes its
+  `CLEANUP`) visibly displays both `redMode` and `greenMode` in the `y=0..1`
+  banner and green active-mode rows without touching `BG2`, closing restores
+  the map and side windows cleanly with zero stuck blue boxes or `花屏`, and
+  `Weather` produces 1 unique text-region hash across 6 consecutive idle frames
+  (zero flicker).
+
+### Negative control
+
+- Idle ticks (`newKeys == 0`) inside `Weather` invoke `DebugMenu_WeatherIdle`
+  zero times (proving zero idle `ClearText` VRAM redraws), while `DPAD_LEFT`
+  and `DPAD_RIGHT` still delegate directly to dormant `DebugMenu_WeatherIdle`
+  without editing `src/bmdebug.c`.
+- A synthetic 9-row menu (`y=2`, `real_h=20`, `bottom=22 > 20`) fails the same
+  compiled `CheckMenuFitsScreen()` guard used across all 16 real `MenuDef`s;
+  held `SELECT` + new `L` never paginates (under both default `SELECT+R` and
+  `SELECT+L` Map/Prep hotkey overrides).
+- In modern `release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`),
+  `DebugToolsTitle_SyncLiveTilemaps`, `DebugToolsTitle_EnterOverlay`,
+  `DebugToolsTitle_ExitOverlay`, `sDebugToolsTitleOverlay`,
+  `sDebugToolsDisplayBackup`, `DebugTools_ClearMenuTransitionSurface`,
+  `DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier`,
+  `DebugToolsFlag_ModeMenuItemDraw`, and `DebugToolsWeather_OnIdle` are
+  physically omitted from the linked ELF and all release playtest checks remain
+  all-zero.
+
+### Interactions and save compatibility
+
+Depends on `src/debugtools_registry.c`, `src/debugtools_diagnostics.c`,
+`src/debugtools_actions.c`, `src/debugtools_tools.c`, `src/debugtools_music.c`,
+`src/debugtools_selector.c`, `src/titlescreen.c`, and `src/uimenu.c`
+(`#ifndef FE8_ARCHIVAL_BUILD`). Preserves `DEBUGTOOLS_HUB_MENU_SLOTS == 11`,
+exact `gDebugToolsProbe` EWRAM address (`0x02031818`),
+`ewram_overlay_debugtools <= 0x630` (`0x5A0` display backup + `0x7C` Title
+overlay = `0x61C`), `debugtools_diagnostics_data <= 0x70`, `FE8_ARCHIVAL_BUILD`
+exclusion, and zero save-format, compatibility-epoch, or SRAM impact.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean.DebugToolsUiCleanHostTests`
+  — `tools/gba-playtest/tests/test_debugtools_ui_clean.py` +
+  `tools/gba-playtest/tests/c/debugtools_ui_clean_driver.c` (compiles and
+  executes real `src/debugtools_registry.c`, `src/debugtools_diagnostics.c`,
+  and `src/debugtools_actions.c` to prove header/Item-0 non-overlap, `<=20`-row
+  height across every page and all 16 `MenuDef`s, `L`/`R` pagination,
+  diagnostics token formatting, surface clearing, and Weather zero-idle-redraw).
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean`
+  — `tools/gba-playtest/tests/test_debugtools_ui_clean.py` (live libmGBA PPU
+  region-hash and tilemap-probe verification on both English modern debug ROM
+  and Restoration of Grado `zh-Hans` CJK debug ROM).
+- `make expansion-modern-debugtools-check expansion-modern-debugtools-map-check expansion-modern-debugtools-music-check expansion-modern-debugtools-tools-check expansion-modern-debugtools-selector-check expansion-modern-debugtools-prep-check expansion-modern-debugtools-diagnostics-check expansion-modern-debugtools-phase-control-check expansion-modern-debug-save-fixture-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and matching `MODERN_CONFIG=release` checks.
+- `python3 scripts/check_docs.py --check`,
+  `python3 -m scripts.generated_data.idspace check`, and
+  `python3 scripts/artifact_guard.py --index`.
+
+### Cleanup and limitations
+
+Temporary host-compile artifacts live under gitignored `build/` and are removed
+automatically by `tempfile.TemporaryDirectory`. Close the hub with `B` after
+manual testing. Dormant `ProcScr_DebugMonitor` in unmodified `src/bmdebug.c`
+remains untouched per repository policy.
+
 
 ### Cleanup and limitations
 

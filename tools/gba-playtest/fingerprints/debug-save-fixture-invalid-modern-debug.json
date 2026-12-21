@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 1220,
-      "framebuffer_hash": "fnv1a64-rgb24:1e32d960ea368a1f",
+      "framebuffer_hash": "fnv1a64-rgb24:9319006e60024da6",
       "name": "invalid-target-rejected",
       "probes": [
         {

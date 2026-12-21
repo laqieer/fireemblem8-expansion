@@ -134,24 +134,29 @@
  * documented nine successful registrations in their own slots.
  *
  * MENU_ITEM_MAX is 11 (include/uimenu.h) and StartMenuCore (src/uimenu.c)
- * has no bounds check when it appends to MenuProc::menuItems. The hub
- * therefore renders at most nine actions per page plus Back (10 live rows),
- * leaving one MenuProc::menuItems slot as a safety margin. Pressing R queues
- * a page transition and freezes the current menu; a deferred Proc ends it
- * only after ProcessMenuSelectInput/Menu_OnIdle finish the current dispatch,
- * then starts the next bounded page. DEBUGTOOLS_HUB_MENU_SLOTS includes the
- * all-zero MenuItemsEnd terminator, which is not a live row. */
+ * has no bounds check when it appends to MenuProc::menuItems. On the
+ * 20-tile-tall (160px) GBA screen with the dedicated 2-tile status header
+ * at rows 0-1 and the menu window starting at row 2, each hub page renders
+ * at most seven actions plus Back (8 live rows -> 18 tiles, rows 2-19),
+ * guaranteeing zero header/item overlap and zero vertical screen overflow
+ * while keeping three MenuProc::menuItems slots as a safety margin.
+ * Pressing R (next) or L (previous) queues a page transition and freezes
+ * the current menu; a deferred Proc ends it only after
+ * ProcessMenuSelectInput/Menu_OnIdle finish the current dispatch, clears
+ * the owned BG0/BG1 surface, then starts the next bounded page.
+ * DEBUGTOOLS_HUB_MENU_SLOTS remains 11 so the established EWRAM layout and
+ * gDebugToolsProbe address stay unchanged. */
 enum
 {
     DEBUGTOOLS_BUILTIN_ACTION_MAX = 10,
     DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX = 9,
     DEBUGTOOLS_ACTION_MAX = 19,
-    DEBUGTOOLS_HUB_PAGE_ACTION_MAX = 9,
+    DEBUGTOOLS_HUB_PAGE_ACTION_MAX = 7,
     DEBUGTOOLS_HUB_PAGE_MAX = 3,
     DEBUGTOOLS_DIAGNOSTICS_PAGE_COUNT = 2,
     DEBUGTOOLS_HUB_VIEW_MAX =
         DEBUGTOOLS_HUB_PAGE_MAX + DEBUGTOOLS_DIAGNOSTICS_PAGE_COUNT,
-    DEBUGTOOLS_HUB_MENU_SLOTS = 11, /* nine actions + Back + terminator */
+    DEBUGTOOLS_HUB_MENU_SLOTS = 11, /* fixed EWRAM slot count (>= 7 actions + Back + terminator) */
     DEBUGTOOLS_MENU_WIDTH_TILES = 18,
     DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES = 17,
     DEBUGTOOLS_FLAG_STATUS_CJK_WIDTH_TILES = 24,
@@ -164,11 +169,11 @@ enum
     /* The default BG text font starts at tile 0x80 and Text uses two
      * 8x8 tiles per allocated text column. Tile indices are 10 bits, so
      * the allocator has (0x400 - 0x80) / 2 == 448 columns available.
-     * Each maximum-size page uses ten 17-column rows (nine actions + Back)
+     * Each maximum-size page uses eight 17-column rows (seven actions + Back)
      * plus one 17-column localized status line. Transitions reclaim this
-     * bounded 187-column scope only after the old menu has ended. */
+     * bounded 153-column scope only after the old menu has ended. */
     DEBUGTOOLS_TEXT_ALLOC_CAPACITY = 448,
-    DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET = 187,
+    DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET = 153,
 
     /* Issue #11 closure: explicit policy bound on a contributor label's
      * length (excluding the NUL terminator). Not a hard memory-safety

@@ -319,6 +319,15 @@ void DebugToolsDiagnostics_ForceCloseSession(void)
 {
 }
 
+void DebugToolsDiagnostics_ClearOwnedSurface(void)
+{
+}
+
+int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
+{
+    return 0;
+}
+
 void DebugToolsDiagnostics_SetSessionContext(
     enum DebugToolsDiagnosticsContext context)
 {

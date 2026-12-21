@@ -96,17 +96,24 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
 
 - `MENU_ITEM_MAX` is 11, and `StartMenuCore` has **no bounds check** when it
   appends to `MenuProc::menuItems` -- writing a 12th live item would corrupt
-  adjacent `MenuProc` fields. Each hub page therefore renders at most
-  `DEBUGTOOLS_HUB_PAGE_ACTION_MAX` (9) actions plus Back/Exit, leaving 1 of
-  the 11 live slots as an untouched safety margin. The shipped built-ins
-  occupy page one; pressing R queues the contributor page when present.
+  adjacent `MenuProc` fields. On the 20-tile-tall (`160px`) GBA screen, every
+  debugtools menu window starts at `rect.y = 2` directly below a dedicated
+  opaque 2-tile status banner at rows `0..1` (`header_bottom_tile = 1 <
+  item0_top_tile = 3`), and each hub page therefore renders at most
+  `DEBUGTOOLS_HUB_PAGE_ACTION_MAX` (7) actions plus Back/Exit (8 live rows ->
+  18 tiles, rows `2..19`), guaranteeing zero header overlap and zero vertical
+  overflow while leaving 3 of the 11 live slots as a safety margin. Built-ins
+  1-7 occupy page one and built-ins 8-10 (plus contributors when present)
+  occupy pages two and three; pressing `R` (next) or `L` (previous) cycles
+  across action pages and compact 6-row State/Engine diagnostics pages.
   `ProcessMenuSelectInput()` intentionally ignores `onRPress`'s return
   value, and `Menu_OnIdle()` continues using the current `MenuProc` after
   that callback. The hub therefore only records the target page, schedules
-  its transition Proc, and freezes input in `onRPress`; after the current
-  dispatcher call returns, the Proc's leading yield reaches a safe point,
-  ends the old menu, and starts the next page. It never calls `EndMenu()`
-  synchronously from `onRPress`.
+  its transition Proc, and freezes input in `onRPress`/`onIdle`; after the
+  current dispatcher call returns, the Proc's leading yield reaches a safe
+  point, ends the old menu, clears the owned `18x20` `BG0`/`BG1` surface, and
+  starts the next page. It never calls `EndMenu()` synchronously from
+  `onRPress`.
 - Contributors register through `DebugTools_RegisterAction()` only -- they
   never edit an engine-owned `const MenuItemDef` table. A RAM-resident
   `MenuItemDef` adapter (`sHubMenuItemDefs`, sized
@@ -217,13 +224,21 @@ guard remains active across submenus and the one-frame transition.
 
 The default BG font has 448 allocator columns available from tile `0x80`
 through tile index `0x3FF` (two 8x8 tiles per text column). Each maximum hub
-page uses `10 * 18 = 180` columns for nine actions plus Back; the largest
-CJK status line adds 24, for a checked worst-case budget of 204. Opening is
-rejected with `DEBUGTOOLS_ERR_TEXT_CAPACITY` if the current baseline plus
-that budget would exceed the active font's capacity. Host tests fill all
-18 registrations, page between both full rows, execute 64
-hub→submenu→hub/page cycles, and prove every reopened page returns to the
-same 204-column peak while final cleanup restores the original baseline.
+page uses `8 * 17 = 136` columns for seven actions plus Back; the localized
+status banner adds 17, for a checked worst-case budget of
+`DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET = 153` columns. Opening is rejected with
+`DEBUGTOOLS_ERR_TEXT_CAPACITY` if the current baseline plus that budget would
+exceed the active font's capacity. Every ordinary `DebugTools_OpenHub()`
+starts the display-owner session (`DebugToolsDiagnostics_BeginSession()`):
+on Title Screen it isolates `BG0`/`BG1` UI frame and text tiles into unused
+upper VRAM (`0x06008000..0x0600F7FF`) while presenting untouched Title layers
+on `BG2`/`BG3` and restoring every Title register, palette, and map on close;
+on Map and Prep View-Map it cleanly ends and restarts
+`PlayerPhaseSideWindows()` so side-window font/portrait VRAM (`0xF0..0x17F`)
+is never corrupted. Host tests fill all 19 registrations, page across every
+page, execute 64 hub->submenu->hub/page cycles, and prove every reopened page
+returns to the same 153-column peak while final cleanup restores the original
+baseline.
 
 ### Contributor submenu contract
 

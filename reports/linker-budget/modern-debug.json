@@ -69,7 +69,7 @@
     {
       "name": "ewram_overlay_debugtools",
       "address": 33554432,
-      "size_bytes": 131464,
+      "size_bytes": 131444,
       "is_overlay": true,
       "region": "ewram"
     },
@@ -169,7 +169,7 @@
     {
       "name": "ewram_overlay_debugtools",
       "address": 33554432,
-      "size_bytes": 131464,
+      "size_bytes": 131444,
       "peak_bytes": 131468,
       "region": "ewram"
     },
@@ -266,7 +266,7 @@
     },
     {
       "name": "__debugtools_display_backup_end",
-      "address": 33685896,
+      "address": 33685876,
       "expression": ".",
       "region": "ewram"
     },
@@ -1129,7 +1129,7 @@
         "name": "ewram_overlay_debugtools",
         "type": "NOBITS",
         "address": 33554432,
-        "size_bytes": 131464,
+        "size_bytes": 131444,
         "flags": "WA"
       },
       {

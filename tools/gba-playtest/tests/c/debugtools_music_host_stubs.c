@@ -141,6 +141,13 @@ u8 MenuCancelSelect(struct MenuProc * menu, struct MenuItemProc * item)
     return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_END | MENU_ACT_SND6B;
 }
 
+u8 DebugTools_CancelMenu(struct MenuProc * menu, struct MenuItemProc * item)
+{
+    (void)menu;
+    (void)item;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B;
+}
+
 int DebugTools_RegisterBuiltinAction(const struct DebugToolsAction * action)
 {
     gDebugToolsMusicStubRegisteredAction = *action;

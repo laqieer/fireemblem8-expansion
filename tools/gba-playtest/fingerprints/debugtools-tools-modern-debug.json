@@ -276,7 +276,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "value": "0x00000007"
+          "value": "0x00000008"
         },
         {
           "address": "0x02031890",
@@ -339,7 +339,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "value": "0x00000009"
+          "value": "0x0000000a"
         },
         {
           "address": "0x02031898",
@@ -385,7 +385,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "value": "0x00000009"
+          "value": "0x0000000a"
         }
       ],
       "sram_hash": "fnv1a64-sram-normalized:67a611338530fd11"
@@ -479,7 +479,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "value": "0x0000000b"
+          "value": "0x0000000c"
         },
         {
           "address": "gDebugToolsUnitEditorProbe+0x20",
@@ -525,7 +525,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "value": "0x0000000c"
+          "value": "0x0000000d"
         },
         {
           "address": "gDebugToolsProbe+0x5c",
@@ -581,7 +581,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "value": "0x0000000d"
+          "value": "0x0000000e"
         },
         {
           "address": "gDebugToolsProbe+0x50",

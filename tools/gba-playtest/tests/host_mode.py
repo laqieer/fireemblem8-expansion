@@ -79,6 +79,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 PLAYTEST_DIR = REPO_ROOT / "tools" / "gba-playtest"
 MODERN_BUILD_ROOT = REPO_ROOT / "build" / "expansion-modern"
 MODERN_STARTER_BUILD_ROOT = REPO_ROOT / "build" / "expansion-modern-starter"
+GRADO_PRIMARY_BUILD_ROOT = (
+    REPO_ROOT / "build" / "projects" / "restoration-of-grado" / "primary"
+)
 MODERN_ABI = "aapcs"
 MODERN_CONFIGS = ("debug", "release")
 
@@ -116,6 +119,10 @@ LIVE_ARTIFACTS = (
         modern_elf(config, build_root=MODERN_STARTER_BUILD_ROOT)
         for config in MODERN_CONFIGS
     )
+    + (
+        modern_rom("debug", build_root=GRADO_PRIMARY_BUILD_ROOT),
+        modern_elf("debug", build_root=GRADO_PRIMARY_BUILD_ROOT),
+    )
 )
 
 # Backend/toolchain unavailability diagnostics that mean *this environment
@@ -133,6 +140,7 @@ BACKEND_UNAVAILABLE_MARKERS = (
 LIVE_TEST_CLASSES = (
     ("test_combat_scenario", "CombatRuntimeTests"),
     ("test_debug_save_fixture", "DebugSaveFixtureLayoutEmissionTests"),
+    ("test_debugtools_ui_clean", "DebugToolsUiCleanRuntimeTests"),
     ("test_grado_save_menu_selected_native", "GradoSelectedSaveMenuTests"),
     ("test_grado_visuals_native", "GradoVisualNativeTests"),
     ("test_new_game_scenario", "NewGameRuntimeTests"),
@@ -209,7 +217,15 @@ def require_built_rom(rom, label: str) -> None:
         raise unittest.SkipTest(f"{label} not built: {rom}")
 
 
-def capture_live_or_skip(rom, scenario, sram_image=None, *, label: str, retries: int = 0):
+def capture_live_or_skip(
+    rom,
+    scenario,
+    sram_image=None,
+    *,
+    label: str,
+    retries: int = 0,
+    scheduled_write=None,
+):
     """gba_playtest.capture() against a *repository* ROM.
 
     Defense in depth: even if a live TestCase were to lose its class
@@ -219,9 +235,12 @@ def capture_live_or_skip(rom, scenario, sram_image=None, *, label: str, retries:
     """
     guard(label)
     try:
+        kwargs = {"retries": retries}
+        if scheduled_write is not None:
+            kwargs["scheduled_write"] = scheduled_write
         if sram_image is None:
-            return gba_playtest.capture(rom, scenario, retries=retries)
-        return gba_playtest.capture(rom, scenario, sram_image, retries=retries)
+            return gba_playtest.capture(rom, scenario, **kwargs)
+        return gba_playtest.capture(rom, scenario, sram_image, **kwargs)
     except gba_playtest.PlaytestError as exc:
         if any(marker in str(exc) for marker in BACKEND_UNAVAILABLE_MARKERS):
             raise unittest.SkipTest(

@@ -326,7 +326,7 @@
         {
           "address": "0x020210f1",
           "size": 1,
-          "expected": "0x03"
+          "expected": "0x02"
         },
         {
           "address": "0x02031854",

@@ -1988,6 +1988,13 @@
       ]
     },
     {
+      "start": 16330,
+      "end": 16336,
+      "keys": [
+        "R"
+      ]
+    },
+    {
       "start": 16360,
       "end": 16366,
       "keys": [
@@ -2051,6 +2058,13 @@
       ]
     },
     {
+      "start": 16870,
+      "end": 16876,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
       "start": 16900,
       "end": 16906,
       "keys": [
@@ -2095,27 +2109,6 @@
     {
       "start": 17260,
       "end": 17266,
-      "keys": [
-        "DOWN"
-      ]
-    },
-    {
-      "start": 17320,
-      "end": 17326,
-      "keys": [
-        "DOWN"
-      ]
-    },
-    {
-      "start": 17380,
-      "end": 17386,
-      "keys": [
-        "DOWN"
-      ]
-    },
-    {
-      "start": 17440,
-      "end": 17446,
       "keys": [
         "DOWN"
       ]
@@ -2622,7 +2615,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "expected": "0x00000007"
+          "expected": "0x00000008"
         },
         {
           "address": "0x02031614",
@@ -2688,7 +2681,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "expected": "0x00000009"
+          "expected": "0x0000000a"
         },
         {
           "address": "0x02031614",
@@ -2720,7 +2713,7 @@
         {
           "address": "0x02031818",
           "size": 4,
-          "expected": "0x00000009"
+          "expected": "0x0000000a"
         },
         {
           "address": "0x02031614",
@@ -2847,7 +2840,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "expected": "0x0000000b"
+          "expected": "0x0000000c"
         },
         {
           "address": "0x02031614",
@@ -2899,7 +2892,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "expected": "0x0000000c"
+          "expected": "0x0000000d"
         },
         {
           "address": "gDebugToolsProbe+0x5c",
@@ -2956,7 +2949,7 @@
         {
           "address": "gDebugToolsProbe+0x00",
           "size": 4,
-          "expected": "0x0000000d"
+          "expected": "0x0000000e"
         },
         {
           "address": "gDebugToolsProbe+0x50",

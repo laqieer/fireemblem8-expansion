@@ -741,7 +741,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/456",
         "https://github.com/laqieer/fireemblem8-expansion/issues/457",
         "https://github.com/laqieer/fireemblem8-expansion/issues/458",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/583"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/583",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/584"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -750,7 +751,8 @@
         "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
         "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
         "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
-        "TC-DEBUGTOOLS-HOTKEY-001"
+        "TC-DEBUGTOOLS-HOTKEY-001",
+        "TC-DEBUGTOOLS-UI-CLEAN-001"
       ]
     },
     {
@@ -4902,7 +4904,7 @@
       "purpose": "Prove every emulated frame remains real core execution while existing game-speed/BANIM-off settings reduce the focused fixture's frame count without changing its semantic outcome.",
       "prerequisites": "Repository root with Python 3.10+, host C compiler, libmGBA development files, and modern ARM toolchain; clean boot with no save or savestate.",
       "actions": "Run the focused profile/backend test and the debug-only accelerated-fidelity Make target, then inspect its ignored benchmark JSON.",
-      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17135 frames and accelerated is 16869 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
+      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17139 frames and accelerated is 16870 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
       "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. An in-place overwrite or empty benchmark is rejected; capture and semantic failures must not leave a success report. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
       "interactions": "Depends on #85 telemetry, #86 bounded terminal semantics, and tester-case catalog #54. #91 consumes this profile for deterministic batch reports; later external planner and campaign experiments may also consume it. Conflicts with visual, audio, or presentation-timing acceptance cases, which remain normal fidelity.",
       "save_compatibility": "The dedicated accelerated debug test ROM alone adds 1,316 EWRAM bytes for transition/policy telemetry; ordinary debug/release, starter/HQ, and archival builds omit it. No saved field, preference, migration, epoch, generated data, localization, configuration identity, or archival behavior changes.",
@@ -6433,7 +6435,7 @@
       "purpose": "Verify unified SELECT+R opens the Debug-Tools hub across Title Screen, main Prep menu (AtMenu / PrepMenu_CtrlLoop), Prep View-Map (PrepScreenProc_MapIdle), and Map Phase (PlayerPhase_MainIdle) without firing bare R or B cancel, while keeping all safety compile-time guards and release omission intact.",
       "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM or generated debugtools-current.sav fixture.",
       "actions": "Exercise unified SELECT+R in modern debug builds on Title, Chapter 4 main Prep menu (AtMenu), Chapter 4 Prep View-Map (MapIdle), and Chapter 2 Map Phase, verifying reentrancy, clean B close, AtMenu redraw, and post-close interactivity; replay identical SELECT+R release mirrors.",
-      "expected_result": "All three default hotkey macros equal SELECT_BUTTON|R_BUTTON; SELECT+R opens Debug-Tools on Title, main Prep menu (gBmSt.lock 2->3->2, prepScreenObservedCount 0->1->2), Prep View-Map (gBmSt.lock 1, prepScreenObservedCount 2->3->4), and Map Phase with newKeys consumed ahead of bare R/B and clean AtMenu redraw on close.",
+      "expected_result": "All three default hotkey macros equal SELECT_BUTTON|R_BUTTON; SELECT+R opens Debug-Tools on Title, main Prep menu (gBmSt.lock preserved at 2 by owned blocking display session, prepScreenObservedCount 0->1->2), Prep View-Map (gBmSt.lock 1, prepScreenObservedCount 2->3->4), and Map Phase with newKeys consumed ahead of bare R/B and clean AtMenu redraw on close.",
       "negative_control": "Legacy SELECT+L/SELECT+B no longer open Debug-Tools; SELECT+R is blocked during modal Prep help boxes, Link Arena, non-prep state, and active Unit Stat Debug Menu; compile-time guards still reject 0, soft-reset combos, and bare R/L/START; modern release keeps gDebugToolsProbe all-zero and omits PrepMenu_RedrawAfterDebugTools.",
       "interactions": "Integrates cleanly with issue #11 registry, issue #123 Chapter/Skirmish selector (clean AtMenu teardown before map handoff), and issue #578 opt-in Unit Stat Debug Menu (SELECT+A).",
       "save_compatibility": "Zero save-format, compatibility-epoch, SRAM, archival-lane, or persistent EWRAM impact; reuses one unused bit in sDebugMenuState.",
@@ -7466,6 +7468,50 @@
         {
           "command": "python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v",
           "evidence": "scripts/texttools/tests/test_multilang_codec.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-UI-CLEAN-001",
+      "title": "Debug-Tools UI cleanliness across Title, Prep, and Map (English and CJK)",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/584",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/127"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-ui-clean-001-debug-tools-ui-cleanliness-across-title-prep-and-map-english-and-cjk",
+      "profiles": [
+        "MODERN_CONFIG=debug MODERN_ABI=aapcs (English live Title and Map PPU verification)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs (zh-Hans CJK live Title and Map PPU verification)",
+        "MODERN_CONFIG=release MODERN_ABI=aapcs (compiled-out symbol-omission and all-zero negative control)"
+      ],
+      "purpose": "Verify all five Issue #584 Debug-Tools UI root-cause fixes: dedicated y=0..1 status banner above rect.y=2 (zero Item-0 overlap), <=20-tile screen fit across all pages and 16 submenus with L/R pagination across all 10 built-ins, isolated Title Screen opaque UI frame and pixel-perfect close restoration, clean Map/submenu BG0/BG1 and PlayerPhaseSideWindows lifecycle (zero stuck blue boxes or CJK VRAM garbage), and zero-flicker Weather idle guard.",
+      "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM.",
+      "actions": "Run DebugToolsUiCleanHostTests (real compiled registry/diagnostics/actions host driver + 16-menu geometry check) and DebugToolsUiCleanRuntimeTests (live libmGBA PPU region-hash and BG0/BG1 tilemap verification across Title and Map in both English and Grado zh-Hans CJK), plus debug/release debugtools Make gates.",
+      "expected_result": "Status header draws strictly at rows 0..1 above Item 0 at row 3; every hub page and submenu satisfies rect.y + rect.h <= 20; R/L pagination reaches all 10 built-ins and State/Engine diagnostics without locale buffer aliasing; Title Screen restores static region (0,0)-(240,115) byte-for-byte identically on close in both en and zh-Hans; Map transitions leave zero stale BG0/BG1 tiles, restart side windows cleanly on close, and keep Weather text-region hashes identical across 6 consecutive idle frames.",
+      "negative_control": "Idle Weather ticks invoke DebugMenu_WeatherIdle zero times while LEFT/RIGHT still delegate to unmodified src/bmdebug.c; modern release omits DebugToolsTitle_*Overlay, sDebugToolsDisplayBackup, and DebugToolsWeather_OnIdle and keeps gDebugToolsProbe all-zero.",
+      "interactions": "Preserves DEBUGTOOLS_HUB_MENU_SLOTS=11, gDebugToolsProbe EWRAM address 0x02031818, ewram_overlay_debugtools <= 0x630, debugtools_diagnostics_data <= 0x70, and FE8_ARCHIVAL_BUILD exclusion.",
+      "save_compatibility": "Zero save-format, compatibility-epoch, SRAM, or persistent EWRAM impact.",
+      "cleanup": "Close the hub with B and discard temporary host-compile artifacts under build/.",
+      "limitations": "Dormant ProcScr_DebugMonitor in unmodified src/bmdebug.c remains untouched per repository policy.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean.DebugToolsUiCleanHostTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
         }
       ]
     },

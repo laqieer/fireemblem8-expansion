@@ -341,7 +341,7 @@ pointer-free telemetry. It binds progress and action count to
 `committedActionCount`, work expected to `COMPUTER_PHASE`, turn count to
 `gPlaySt.chapterTurnNumber`, objective failure to the typed failure state, and
 success to the first failure-free `COMPUTER_PHASE_COMPLETE`. The checked
-capture stops at frame 17134 with turn 2, six actions, one start/completion,
+capture stops at frame 17138 with turn 2, six actions, one start/completion,
 104 red-hostile checks, 56 green-allied checks, and no invalid/failure record.
 The equivalent fixed scenario previously observed its later checkpoint at
 frame 18000.

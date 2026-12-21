@@ -150,9 +150,10 @@ class PrepPositiveScenarioFilesTests(unittest.TestCase):
         self.assertEqual(atmenu_before[HUB_OPEN], "0x00000001")
         self.assertEqual(atmenu_before[SHUB_ACTIVE], "0x00")
 
-        # SELECT+R opens Debug-Tools directly from the main Prep menu without exiting AtMenu.
+        # SELECT+R opens Debug-Tools directly from the main Prep menu without exiting AtMenu
+        # (owned display session uses context Proc blocking, preserving foreign lock == 2).
         self.assertEqual(atmenu_opened[PREP_FLAG], "0x10")
-        self.assertEqual(atmenu_opened[GAME_LOCK], "0x03")
+        self.assertEqual(atmenu_opened[GAME_LOCK], "0x02")
         self.assertEqual(atmenu_opened[PREP_OBS], "0x00000001")
         self.assertEqual(atmenu_opened[HUB_OPEN], "0x00000002")
         self.assertEqual(atmenu_opened[SHUB_ACTIVE], "0x01")
