@@ -761,5 +761,285 @@ class ModernMakePerfWiringTests(unittest.TestCase):
         self.assertNotIn("expansion-modern-debugtools-phase-control-profile-rom", release_header)
 
 
+class RecursiveWorklistSummaryTests(unittest.TestCase):
+    def test_self_recursive_helpers_converge_across_font_cg_bg_and_box(self):
+        obs = {
+            "selected_source": "src/rec.c",
+            "logical_source": "src/rec.c",
+            "global_defined_functions": [
+                "RecBg",
+                "RecBox",
+                "RecCgFlag",
+                "RecFont",
+                "RecLegacyFont",
+                "UseBgReuse",
+                "UseBox",
+                "UseCg",
+                "UseFont",
+                "UseLegacyFont",
+            ],
+            "local_defined_functions": [],
+            "direct_calls": [
+                {
+                    "function": "GetStringFromIndex",
+                    "arg_index": 0,
+                    "value": 1,
+                    "caller": "UseFont",
+                    "enclosing_renderers": [
+                        [
+                            "Text_DrawString",
+                            "single_line_system",
+                            80,
+                            {
+                                "font_timeline": {
+                                    "base_inherits": True,
+                                    "steps": [["call", "RecFont", True]],
+                                }
+                            },
+                        ]
+                    ],
+                    "enclosing_renderer": "single_line_system",
+                    "enclosing_function": "Text_DrawString",
+                },
+                {
+                    "function": "StartCgText",
+                    "arg_index": 4,
+                    "value": 2,
+                    "caller": "UseCg",
+                    "viewport_px": 144,
+                    "cg_auto_size": True,
+                    "cg_context": {
+                        "inherits_entry": False,
+                        "site_pos": 64,
+                        "in_loop": False,
+                        "spec": {
+                            "func_name": "StartCgText",
+                            "x_vals": [10],
+                            "fixed_widths": [],
+                            "auto_size": True,
+                            "box_height": None,
+                            "init_flags": [4],
+                            "unresolved": None,
+                        },
+                        "site_nodes": [2],
+                    },
+                },
+                {
+                    "function": "StartCgText",
+                    "arg_index": 4,
+                    "value": 3,
+                    "caller": "UseBgReuse",
+                    "viewport_px": 200,
+                    "cg_box_height": 4,
+                    "cg_context": {
+                        "inherits_entry": False,
+                        "site_pos": 69,
+                        "in_loop": False,
+                        "spec": {
+                            "func_name": "StartCgText",
+                            "x_vals": [2],
+                            "fixed_widths": [25],
+                            "auto_size": False,
+                            "box_height": 4,
+                            "init_flags": [4],
+                            "unresolved": None,
+                        },
+                        "site_nodes": [2],
+                    },
+                },
+                {
+                    "function": "StartCgText",
+                    "arg_index": 4,
+                    "value": 4,
+                    "caller": "UseBgReuse",
+                    "viewport_px": 200,
+                    "cg_box_height": 4,
+                    "cg_context": {
+                        "inherits_entry": False,
+                        "local_prev_geoms": [
+                            {
+                                "width_px": 200,
+                                "box_height": 4,
+                                "auto_size": False,
+                                "unresolved": None,
+                                "spec": {
+                                    "func_name": "StartCgText",
+                                    "x_vals": [2],
+                                    "fixed_widths": [25],
+                                    "auto_size": False,
+                                    "box_height": 4,
+                                    "init_flags": [4],
+                                    "unresolved": None,
+                                },
+                                "site_pos": 69,
+                                "const_tid": 3,
+                                "in_loop": False,
+                            }
+                        ],
+                        "pre_callees": [[120, "RecBg"]],
+                        "dom_pre_callees": [[120, "RecBg"]],
+                        "site_pos": 137,
+                        "in_loop": False,
+                        "spec": {
+                            "func_name": "StartCgText",
+                            "x_vals": [255],
+                            "fixed_widths": [25],
+                            "auto_size": False,
+                            "box_height": 4,
+                            "init_flags": [4],
+                            "unresolved": None,
+                        },
+                        "site_nodes": [4],
+                    },
+                },
+                {
+                    "function": "StartBoxDialogueDrawText",
+                    "arg_index": 0,
+                    "value": 5,
+                    "caller": "UseBox",
+                    "box_max_rows": 3,
+                    "box_config_timeline": {
+                        "mode": "before",
+                        "site_node": 3,
+                        "site_nodes": [3],
+                        "init_caps": [[3, 3, 0]],
+                        "init_unresolved": None,
+                        "nodes": [
+                            ["set", [[3, 3, 0]], None],
+                            ["call", "RecBox"],
+                            ["box_draw"],
+                        ],
+                        "edges": [[1], [2], [3], [4]],
+                    },
+                    "box_initial_page_rows": [0],
+                },
+                {
+                    "function": "GetStringFromIndex",
+                    "arg_index": 0,
+                    "value": 6,
+                    "caller": "UseLegacyFont",
+                    "enclosing_renderers": [
+                        [
+                            "Text_DrawString",
+                            "single_line_system",
+                            80,
+                            {
+                                "font_timeline": {
+                                    "base_inherits": True,
+                                    "steps": [["call", "RecLegacyFont", True]],
+                                }
+                            },
+                        ]
+                    ],
+                    "enclosing_renderer": "single_line_system",
+                    "enclosing_function": "Text_DrawString",
+                },
+            ],
+            "func_font_summaries": {
+                "RecFont": {
+                    "exit_timelines": [
+                        {"base_inherits": True},
+                        {
+                            "base_inherits": False,
+                            "base_styles": ["talk"],
+                            "steps": [["call", "RecFont", True]],
+                        },
+                    ],
+                    "call_edges": [
+                        {
+                            "callee": "RecFont",
+                            "timeline": {"base_inherits": False, "base_styles": ["talk"]},
+                        }
+                    ],
+                },
+                "UseFont": {
+                    "exit_timelines": [
+                        {"base_inherits": True, "steps": [["call", "RecFont", True]]}
+                    ],
+                    "call_edges": [{"callee": "RecFont", "timeline": {"base_inherits": True}}],
+                },
+                "RecLegacyFont": {
+                    "sets_talk": True,
+                    "inherits_entry_at_exit": True,
+                    "exit_pre_callees": ["RecLegacyFont"],
+                    "call_edges": [{"callee": "RecLegacyFont", "local_talk": True}],
+                },
+                "UseLegacyFont": {
+                    "exit_timelines": [
+                        {"base_inherits": True, "steps": [["call", "RecLegacyFont", True]]}
+                    ],
+                    "call_edges": [
+                        {"callee": "RecLegacyFont", "timeline": {"base_inherits": True}}
+                    ],
+                },
+            },
+            "func_cg_state_summaries": {
+                "RecCgFlag": {
+                    "nodes": [["cg_flags", "or", [2], None], ["call", "RecCgFlag"]],
+                    "edges": [[1, 3], [2], [3]],
+                },
+                "UseCg": {
+                    "nodes": [
+                        ["cg_end"],
+                        ["cg_start", [4], None],
+                        ["call", "RecCgFlag"],
+                        ["cg_end"],
+                    ],
+                    "edges": [[1], [2], [3], [4], [5]],
+                    "site_nodes": {"64": [2]},
+                },
+                "RecBg": {
+                    "nodes": [["bg_pos", [1], True, [128], None], ["call", "RecBg"]],
+                    "edges": [[1, 3], [2], [3]],
+                },
+                "UseBgReuse": {
+                    "nodes": [
+                        ["cg_end"],
+                        ["cg_start", [4], None],
+                        ["call", "RecBg"],
+                        ["cg_start", [4], None],
+                        ["cg_end"],
+                    ],
+                    "edges": [[1], [2], [3], [4], [5], [6]],
+                    "site_nodes": {"69": [2], "137": [4]},
+                },
+            },
+            "func_box_config_summaries": {
+                "RecBox": {
+                    "nodes": [["set", [[5, 5, 5]], None], ["call", "RecBox"]],
+                    "edges": [[1, 3], [2], [3]],
+                },
+                "UseBox": {
+                    "nodes": [["set", [[3, 3, 0]], None], ["call", "RecBox"]],
+                    "edges": [[1], [2], [3]],
+                },
+            },
+            "func_cg_summaries": {
+                "UseCg": {"exit_inherits_entry": False, "has_dom_end_at_exit": True},
+                "UseBgReuse": {"exit_inherits_entry": False, "has_dom_end_at_exit": True},
+            },
+            "integer_arrays": {},
+            "global_integer_arrays": {},
+            "local_integer_arrays": {},
+            "retained_fields": [],
+            "array_call_refs": [],
+            "shop_calls": [],
+            "subtitle_help_targets": [],
+            "event_messages": [],
+            "event_slot_c_targets": [],
+        }
+
+        robs = compiled_inputs.extract_renderer_observations([obs], target_count=10)
+        # 1. Font exit summary retains Talk from recursive branch alongside <entry>.
+        self.assertIn(1, robs["direct_talk_single_line"])
+        self.assertIn(6, robs["direct_talk_single_line"])
+        # 2. CG-flag exit summary retains right-align (0x4000 -> anchor recorded for auto CG).
+        self.assertTrue(robs["direct_cg_auto_right_anchors"].get(2))
+        # 3. BG-position exit summary retains x=128 scroll offset, clamping reused viewport < 200.
+        self.assertLess(robs["direct_cg_widths"][4], 200)
+        # 4. BoxDialogue exit summary retains (5, 5, 5) alongside (3, 3, 0).
+        self.assertIn((5, 5, 5), set(robs["direct_box_configs"][5]))
+
+
 if __name__ == "__main__":
     unittest.main()

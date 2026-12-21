@@ -23588,7 +23588,7 @@ def extract_renderer_observations(
                 if ck not in exit_map:
                     # External/unobserved callee: conservative passthrough.
                     continue
-                if exit_map is callee_exit_out and caller_fk is not None and not finalize and caller_fk != ck:
+                if exit_map is callee_exit_out and caller_fk is not None and not finalize:
                     _callee_exit_dependents.setdefault(ck, set()).add(caller_fk)
                 c_out = exit_map[ck]
                 if finalize and not c_out:
@@ -23641,7 +23641,7 @@ def extract_renderer_observations(
                         cur.add("<entry>")
                     for c_nm in fsum.get("exit_pre_callees", ()):
                         ck_leg = _fn_key(oi, c_nm)
-                        if ck_leg in callee_exit_out and ck_leg != fk:
+                        if ck_leg in callee_exit_out:
                             _callee_exit_dependents.setdefault(ck_leg, set()).add(fk)
                         c_out = callee_exit_out.get(ck_leg)
                         if c_out:
@@ -24076,7 +24076,7 @@ def extract_renderer_observations(
         ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
         if ck in _cg_flag_exit_effect:
             cur_caller = _active_cg_flag_caller[0]
-            if cur_caller is not None and cur_caller != ck:
+            if cur_caller is not None:
                 _cg_flag_dependents.setdefault(ck, set()).add(cur_caller)
             return _cg_flag_exit_effect[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
@@ -24173,7 +24173,7 @@ def extract_renderer_observations(
         ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
         if ck in _bg_exit_effect:
             cur_bg_caller = _active_bg_caller[0]
-            if cur_bg_caller is not None and cur_bg_caller != ck:
+            if cur_bg_caller is not None:
                 _bg_dependents.setdefault(ck, set()).add(cur_bg_caller)
             return _bg_exit_effect[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
@@ -25528,7 +25528,7 @@ def extract_renderer_observations(
         if ck in effect_map:
             if effect_map is _box_exit_effect:
                 cur_b_caller = _active_box_caller[0]
-                if cur_b_caller is not None and cur_b_caller != ck:
+                if cur_b_caller is not None:
                     _box_dependents.setdefault(ck, set()).add(cur_b_caller)
             return effect_map[ck]
         if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
