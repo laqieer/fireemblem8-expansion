@@ -213,6 +213,13 @@ u8 MenuCancelSelect(struct MenuProc* menu, struct MenuItemProc* item)
     return MENU_ACT_END;
 }
 
+u8 DebugTools_CancelMenu(struct MenuProc* menu, struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B;
+}
+
 u16* BG_GetMapBuffer(int bg)
 {
     (void)bg;

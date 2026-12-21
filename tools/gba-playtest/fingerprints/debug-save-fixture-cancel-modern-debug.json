@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 1200,
-      "framebuffer_hash": "fnv1a64-rgb24:b013ecbb79753536",
+      "framebuffer_hash": "fnv1a64-rgb24:39a1d95d7b61fd32",
       "name": "cancel-preview-ready",
       "probes": [
         {
@@ -20,7 +20,7 @@
     },
     {
       "frame": 1420,
-      "framebuffer_hash": "fnv1a64-rgb24:c707f2a1504193d0",
+      "framebuffer_hash": "fnv1a64-rgb24:ccbfaf9d7a4e7f52",
       "name": "cancel-zeroized",
       "probes": [
         {

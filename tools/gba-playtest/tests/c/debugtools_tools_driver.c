@@ -41,7 +41,7 @@
         } \
     } while (0)
 
-#define CLOSE_HUB_FLAGS (MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR)
+#define CLOSE_HUB_FLAGS (MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A)
 
 extern int gDebugToolsToolsHostStub_StartOrphanMenuCallCount;
 extern const struct MenuDef* gDebugToolsToolsHostStub_LastMenuDef;
@@ -850,7 +850,8 @@ int main(void)
         u32 requestsBeforeCancel = gDebugToolsProbe.phaseControlRequestedCount;
 
         rc = gDebugToolsFlagMenuDef.menuItems[7].onSelected(NULL, NULL);
-        CHECK(rc == 0, "phase submenu Back must use the non-mutating cancel result");
+        CHECK(rc == (MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B),
+              "phase submenu Back must use the owned non-mutating cancel result without MENU_ACT_CLEAR");
         CHECK(gDebugToolsProbe.phaseControlRequestedCount == requestsBeforeCancel,
               "cancelling the phase submenu must not queue an override");
     }

@@ -312,6 +312,10 @@ void DebugToolsDiagnostics_ForceCloseSession(void)
 {
 }
 
+void DebugToolsDiagnostics_ClearOwnedSurface(void)
+{
+}
+
 void DebugToolsDiagnostics_SetSessionContext(
     enum DebugToolsDiagnosticsContext context)
 {

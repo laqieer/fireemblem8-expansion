@@ -181,7 +181,7 @@ static u8 DebugToolsMusic_BackSelected(
     struct MenuProc * menu,
     struct MenuItemProc * item)
 {
-    return MenuCancelSelect(menu, item);
+    return DebugTools_CancelMenu(menu, item);
 }
 
 static const struct MenuItemDef sMusicMenuItemDefs[] =
@@ -246,13 +246,13 @@ static void DebugToolsMusic_OnEnd(struct MenuProc * menu)
 }
 
 CONST_DATA struct MenuDef gDebugToolsMusicPreviewMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sMusicMenuItemDefs,
     0,
     DebugToolsMusic_OnEnd,
     0,
-    MenuCancelSelect,
+    DebugTools_CancelMenu,
     0,
     0
 };
@@ -292,7 +292,7 @@ static u8 DebugToolsMusic_ActionSelected(
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsMusicPreviewMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sMusicPreviewAction = {

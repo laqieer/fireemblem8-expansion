@@ -69,7 +69,7 @@ static int RunPlayingContextCase(void)
           "music preview must retain its fallback action label");
 
     result = gDebugToolsMusicStubRegisteredAction.onSelected(&menu, &item);
-    CHECK(result == (MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR),
+    CHECK(result == (MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A),
           "opening music preview must close the hub through the deferred handoff");
     CHECK(gDebugToolsMusicStubQueuedMenu != NULL,
           "opening music preview must queue its one bounded submenu");

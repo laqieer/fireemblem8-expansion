@@ -737,7 +737,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/456",
         "https://github.com/laqieer/fireemblem8-expansion/issues/457",
         "https://github.com/laqieer/fireemblem8-expansion/issues/458",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/583"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/583",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/584"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -746,7 +747,8 @@
         "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
         "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
         "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
-        "TC-DEBUGTOOLS-HOTKEY-001"
+        "TC-DEBUGTOOLS-HOTKEY-001",
+        "TC-DEBUGTOOLS-UI-CLEAN-001"
       ]
     },
     {
@@ -6426,7 +6428,7 @@
       "purpose": "Verify unified SELECT+R opens the Debug-Tools hub across Title Screen, main Prep menu (AtMenu / PrepMenu_CtrlLoop), Prep View-Map (PrepScreenProc_MapIdle), and Map Phase (PlayerPhase_MainIdle) without firing bare R or B cancel, while keeping all safety compile-time guards and release omission intact.",
       "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM or generated debugtools-current.sav fixture.",
       "actions": "Exercise unified SELECT+R in modern debug builds on Title, Chapter 4 main Prep menu (AtMenu), Chapter 4 Prep View-Map (MapIdle), and Chapter 2 Map Phase, verifying reentrancy, clean B close, AtMenu redraw, and post-close interactivity; replay identical SELECT+R release mirrors.",
-      "expected_result": "All three default hotkey macros equal SELECT_BUTTON|R_BUTTON; SELECT+R opens Debug-Tools on Title, main Prep menu (gBmSt.lock 2->3->2, prepScreenObservedCount 0->1->2), Prep View-Map (gBmSt.lock 1, prepScreenObservedCount 2->3->4), and Map Phase with newKeys consumed ahead of bare R/B and clean AtMenu redraw on close.",
+      "expected_result": "All three default hotkey macros equal SELECT_BUTTON|R_BUTTON; SELECT+R opens Debug-Tools on Title, main Prep menu (gBmSt.lock preserved at 2 by owned blocking display session, prepScreenObservedCount 0->1->2), Prep View-Map (gBmSt.lock 1, prepScreenObservedCount 2->3->4), and Map Phase with newKeys consumed ahead of bare R/B and clean AtMenu redraw on close.",
       "negative_control": "Legacy SELECT+L/SELECT+B no longer open Debug-Tools; SELECT+R is blocked during modal Prep help boxes, Link Arena, non-prep state, and active Unit Stat Debug Menu; compile-time guards still reject 0, soft-reset combos, and bare R/L/START; modern release keeps gDebugToolsProbe all-zero and omits PrepMenu_RedrawAfterDebugTools.",
       "interactions": "Integrates cleanly with issue #11 registry, issue #123 Chapter/Skirmish selector (clean AtMenu teardown before map handoff), and issue #578 opt-in Unit Stat Debug Menu (SELECT+A).",
       "save_compatibility": "Zero save-format, compatibility-epoch, SRAM, archival-lane, or persistent EWRAM impact; reuses one unused bit in sDebugMenuState.",
@@ -7363,6 +7365,50 @@
         {
           "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-UI-CLEAN-001",
+      "title": "Debug-Tools UI cleanliness across Title, Prep, and Map (English and CJK)",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/584",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/127"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-ui-clean-001-debug-tools-ui-cleanliness-across-title-prep-and-map-english-and-cjk",
+      "profiles": [
+        "MODERN_CONFIG=debug MODERN_ABI=aapcs (English live Title and Map PPU verification)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs (zh-Hans CJK live Title and Map PPU verification)",
+        "MODERN_CONFIG=release MODERN_ABI=aapcs (compiled-out symbol-omission and all-zero negative control)"
+      ],
+      "purpose": "Verify all five Issue #584 Debug-Tools UI root-cause fixes: dedicated y=0..1 status banner above rect.y=2 (zero Item-0 overlap), <=20-tile screen fit across all pages and 16 submenus with L/R pagination across all 10 built-ins, isolated Title Screen opaque UI frame and pixel-perfect close restoration, clean Map/submenu BG0/BG1 and PlayerPhaseSideWindows lifecycle (zero stuck blue boxes or CJK VRAM garbage), and zero-flicker Weather idle guard.",
+      "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM.",
+      "actions": "Run DebugToolsUiCleanHostTests (real compiled registry/diagnostics/actions host driver + 16-menu geometry check) and DebugToolsUiCleanRuntimeTests (live libmGBA PPU region-hash and BG0/BG1 tilemap verification across Title and Map in both English and Grado zh-Hans CJK), plus debug/release debugtools Make gates.",
+      "expected_result": "Status header draws strictly at rows 0..1 above Item 0 at row 3; every hub page and submenu satisfies rect.y + rect.h <= 20; R/L pagination reaches all 10 built-ins and State/Engine diagnostics without locale buffer aliasing; Title Screen restores static region (0,0)-(240,115) byte-for-byte identically on close in both en and zh-Hans; Map transitions leave zero stale BG0/BG1 tiles, restart side windows cleanly on close, and keep Weather text-region hashes identical across 6 consecutive idle frames.",
+      "negative_control": "Idle Weather ticks invoke DebugMenu_WeatherIdle zero times while LEFT/RIGHT still delegate to unmodified src/bmdebug.c; modern release omits DebugToolsTitle_*Overlay, sDebugToolsDisplayBackup, and DebugToolsWeather_OnIdle and keeps gDebugToolsProbe all-zero.",
+      "interactions": "Preserves DEBUGTOOLS_HUB_MENU_SLOTS=11, gDebugToolsProbe EWRAM address 0x02031818, ewram_overlay_debugtools <= 0x630, debugtools_diagnostics_data <= 0x70, and FE8_ARCHIVAL_BUILD exclusion.",
+      "save_compatibility": "Zero save-format, compatibility-epoch, SRAM, or persistent EWRAM impact.",
+      "cleanup": "Close the hub with B and discard temporary host-compile artifacts under build/.",
+      "limitations": "Dormant ProcScr_DebugMonitor in unmodified src/bmdebug.c remains untouched per repository policy.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean.DebugToolsUiCleanHostTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_ui_clean",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
         }
       ]
     }

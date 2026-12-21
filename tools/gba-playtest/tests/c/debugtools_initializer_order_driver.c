@@ -174,7 +174,7 @@ int main(void)
           "the real hub menu must be rendered");
     CHECK(gDebugToolsLifecycleLastMenuItemCount
           == DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1,
-          "the first page must still contain nine built-ins plus Back");
+          "the first page must contain seven built-ins plus Back");
     CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[1].name, "Weather") == 0,
           "Weather must remain at hub row index 1");
     CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[2].name, "Fog") == 0,

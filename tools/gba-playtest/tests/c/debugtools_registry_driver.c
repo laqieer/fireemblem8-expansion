@@ -52,12 +52,12 @@ int main(void)
           "DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX must preserve nine public registrations");
     CHECK(DEBUGTOOLS_ACTION_MAX == 19,
           "DEBUGTOOLS_ACTION_MAX must cover all built-ins and contributors");
-    CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 9,
-          "each hub page must render at most nine actions");
+    CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 7,
+          "each hub page must render at most seven actions");
     CHECK(DEBUGTOOLS_HUB_PAGE_MAX == 3,
           "the full registry must fit at most three bounded pages");
     CHECK(DEBUGTOOLS_HUB_MENU_SLOTS == 11,
-          "each page must reserve nine action rows, Back, and a terminator");
+          "hub menu item storage must retain its fixed 11-slot EWRAM layout");
 
     CHECK(DebugTools_GetRegisteredCount() == 0,
           "registry must start empty");

@@ -192,6 +192,8 @@ static int DebugToolsHub_IsEnginePage(void)
     return sHubPage == DebugToolsHub_GetActionPageCount() + 1;
 }
 
+static u8 DebugToolsHub_SwitchPage(struct MenuProc* menu, int delta);
+
 static u8 DebugToolsHub_ConsumeEntryCombo(
     struct MenuProc* menu,
     struct MenuItemProc* item)
@@ -200,8 +202,15 @@ static u8 DebugToolsHub_ConsumeEntryCombo(
         DebugToolsDiagnostics_GetSessionContext();
     u16 mask;
 
-    (void)menu;
     (void)item;
+
+    if ((gKeyStatusPtr->newKeys & L_BUTTON) != 0
+        && (gKeyStatusPtr->newKeys
+            & (A_BUTTON | B_BUTTON | R_BUTTON | SELECT_BUTTON)) == 0)
+    {
+        gKeyStatusPtr->newKeys &= (u16)~L_BUTTON;
+        return DebugToolsHub_SwitchPage(menu, -1);
+    }
 
     switch (context)
     {
@@ -234,7 +243,7 @@ static u8 DebugToolsHub_ConsumeEntryCombo(
     return 0;
 }
 
-static u8 DebugToolsHub_NextPage(struct MenuProc* menu)
+static u8 DebugToolsHub_SwitchPage(struct MenuProc* menu, int delta)
 {
     int pageCount = DebugToolsHub_GetPageCount();
     int nextPage;
@@ -246,7 +255,7 @@ static u8 DebugToolsHub_NextPage(struct MenuProc* menu)
     if (sDebugMenuState & DEBUGTOOLS_STATE_TRANSITION_SCHEDULED)
         return 0;
 
-    nextPage = (sHubPage + 1) % pageCount;
+    nextPage = (sHubPage + delta + pageCount) % pageCount;
 
     if (nextPage >= DebugToolsHub_GetActionPageCount())
     {
@@ -263,6 +272,11 @@ static u8 DebugToolsHub_NextPage(struct MenuProc* menu)
     menu->state |= MENU_STATE_FROZEN;
 
     return 0;
+}
+
+static u8 DebugToolsHub_NextPage(struct MenuProc* menu)
+{
+    return DebugToolsHub_SwitchPage(menu, 1);
 }
 
 static void DebugToolsHub_OnEnd(struct MenuProc* proc)
@@ -290,7 +304,7 @@ static void DebugToolsHub_OnEnd(struct MenuProc* proc)
 static void DebugToolsHub_OnInit(struct MenuProc* proc);
 
 CONST_DATA struct MenuDef gDebugToolsHubMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sHubMenuItemDefs,
     DebugToolsHub_OnInit,
@@ -416,11 +430,21 @@ static void DebugToolsHub_FormatUnavailable(char* buf)
         DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_VALUE_UNAVAILABLE, "N/A"));
 }
 
+static char* DebugToolsHub_AppendStr(char* dst, const char* src)
+{
+    while (*src != '\0')
+        *dst++ = *src++;
+    *dst = '\0';
+    return dst;
+}
+
 static void DebugToolsHub_FormatStateRow(
     char* buf,
     int row,
     const struct DebugToolsDiagnosticsSnapshot* snapshot)
 {
+    char* out = buf;
+
     if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_COMMON))
     {
         DebugToolsHub_FormatUnavailable(buf);
@@ -430,74 +454,81 @@ static void DebugToolsHub_FormatStateRow(
     switch (row)
     {
     case 0:
-        sprintf(buf, "%s %s %s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CONTEXT, "CTX"),
-            DebugToolsHub_ContextText(snapshot->context),
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CLOCK, "CLK"),
-            (unsigned int)snapshot->gameClockFrames);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CONTEXT, "CTX"));
+        out = DebugToolsHub_AppendStr(out, " ");
+        out = DebugToolsHub_AppendStr(
+            out, DebugToolsHub_ContextText(snapshot->context));
+        out = DebugToolsHub_AppendStr(out, " ");
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CLOCK, "CLK"));
+        sprintf(out, " %u", (unsigned int)snapshot->gameClockFrames);
         return;
 
     case 1:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_MAP))
             break;
-        sprintf(buf, "%s %d %s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHAPTER, "CH"),
-            (int)snapshot->chapterIndex,
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_TURN, "T"),
-            (unsigned int)snapshot->turn);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHAPTER, "CH"));
+        out += sprintf(out, " %d ", (int)snapshot->chapterIndex);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_TURN, "T"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->turn);
+        DebugToolsHub_AppendStr(
+            out, DebugToolsHub_PhaseText(snapshot->faction));
         return;
 
     case 2:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_MAP))
             break;
-        sprintf(buf, "%s %s",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_PHASE, "PH"),
-            DebugToolsHub_PhaseText(snapshot->faction));
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_WEATHER, "W"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->weatherId);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_FOG, "F"));
+        out += sprintf(out, " %u", (unsigned int)snapshot->fogRange);
+        if (snapshot->validMask & DEBUGTOOLS_DIAG_VALID_CURSOR)
+        {
+            out = DebugToolsHub_AppendStr(out, " ");
+            out = DebugToolsHub_AppendStr(
+                out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CURSOR, "XY"));
+            sprintf(
+                out, " %d,%d",
+                (int)snapshot->cursorX,
+                (int)snapshot->cursorY);
+        }
         return;
 
     case 3:
-        if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_CURSOR))
+        if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_UNIT))
             break;
-        sprintf(buf, "%s %d,%d",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CURSOR, "XY"),
-            (int)snapshot->cursorX,
-            (int)snapshot->cursorY);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_UNIT, "U"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->cursorUnitId);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHARACTER, "C"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->characterId);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CLASS, "J"));
+        sprintf(out, " %u", (unsigned int)snapshot->classId);
         return;
 
     case 4:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_UNIT))
             break;
-        sprintf(buf, "%s %u %s %u %s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_UNIT, "U"),
-            (unsigned int)snapshot->cursorUnitId,
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHARACTER, "C"),
-            (unsigned int)snapshot->characterId,
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CLASS, "J"),
-            (unsigned int)snapshot->classId);
-        return;
-
-    case 5:
-        if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_UNIT))
-            break;
-        sprintf(buf, "%s %u/%u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_HP, "HP"),
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_HP, "HP"));
+        sprintf(
+            out, " %u/%u",
             (unsigned int)snapshot->currentHp,
             (unsigned int)snapshot->maxHp);
         return;
 
-    case 6:
-        if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_MAP))
-            break;
-        sprintf(buf, "%s %u %s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_WEATHER, "W"),
-            (unsigned int)snapshot->weatherId,
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_FOG, "F"),
-            (unsigned int)snapshot->fogRange);
-        return;
-
-    case 7:
-        sprintf(buf, "%s %04X %04X %04X",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_RNG, "RNG"),
+    case 5:
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_RNG, "RNG"));
+        sprintf(
+            out, " %04X %04X %04X",
             (unsigned int)snapshot->rngState[0],
             (unsigned int)snapshot->rngState[1],
             (unsigned int)snapshot->rngState[2]);
@@ -512,6 +543,8 @@ static void DebugToolsHub_FormatEngineRow(
     int row,
     const struct DebugToolsDiagnosticsSnapshot* snapshot)
 {
+    char* out = buf;
+
     if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_COMMON))
     {
         DebugToolsHub_FormatUnavailable(buf);
@@ -521,52 +554,48 @@ static void DebugToolsHub_FormatEngineRow(
     switch (row)
     {
     case 0:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_PROC_COUNT, "PROC"),
-            (unsigned int)snapshot->procCount);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_PROC_COUNT, "PROC"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->procCount);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_EVENT, "EVENT"));
+        sprintf(out, " %u", (unsigned int)snapshot->eventEngineActive);
         return;
 
     case 1:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_EVENT, "EVENT"),
-            (unsigned int)snapshot->eventEngineActive);
-        return;
-
-    case 2:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ACTIONS, "ACT"),
-            (unsigned int)snapshot->registeredActionCount);
-        return;
-
-    case 3:
-        sprintf(buf, "%s %u/%u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_RETAINED, "LOG"),
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ACTIONS, "ACT"));
+        out += sprintf(out, " %u ", (unsigned int)snapshot->registeredActionCount);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_RETAINED, "LOG"));
+        sprintf(
+            out, " %u/%u",
             (unsigned int)snapshot->logRetainedCount,
             (unsigned int)DEBUGTOOLS_LOG_RING_SIZE);
         return;
 
+    case 2:
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_WRITES, "WRITES"));
+        sprintf(out, " %u", (unsigned int)snapshot->logTotalWrites);
+        return;
+
+    case 3:
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_LAST, "LAST LOG"));
+        sprintf(out, " %u", (unsigned int)snapshot->lastLogCode);
+        return;
+
     case 4:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_WRITES, "WRITES"),
-            (unsigned int)snapshot->logTotalWrites);
-        return;
-
-    case 5:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_LOG_LAST, "LAST LOG"),
-            (unsigned int)snapshot->lastLogCode);
-        return;
-
-    case 6:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ASSERT_COUNT, "ASSERT"),
-            (unsigned int)snapshot->assertFailureCount);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ASSERT_COUNT, "ASSERT"));
+        sprintf(out, " %u", (unsigned int)snapshot->assertFailureCount);
         return;
 
     default:
-        sprintf(buf, "%s %u",
-            DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ASSERT_LAST, "LAST ASSERT"),
-            (unsigned int)snapshot->lastAssertCode);
+        out = DebugToolsHub_AppendStr(
+            out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_ASSERT_LAST, "LAST ASSERT"));
+        sprintf(out, " %u", (unsigned int)snapshot->lastAssertCode);
         return;
     }
 }
@@ -690,7 +719,7 @@ static void DebugToolsHub_BuildDiagnosticsMenuItems(void)
 {
     int i;
 
-    for (i = 0; i < 8; ++i)
+    for (i = 0; i < 6; ++i)
     {
         sHubMenuItemDefs[i].name = "";
         sHubMenuItemDefs[i].isAvailable = MenuAlwaysDisabled;
@@ -698,20 +727,20 @@ static void DebugToolsHub_BuildDiagnosticsMenuItems(void)
         sHubMenuItemDefs[i].onIdle = DebugToolsHub_ConsumeEntryCombo;
     }
 
-    sHubMenuItemDefs[8].name = "Refresh";
-    sHubMenuItemDefs[8].isAvailable = MenuAlwaysEnabled;
-    sHubMenuItemDefs[8].onSelected = DebugToolsHub_RefreshSelected;
-    sHubMenuItemDefs[8].onIdle = DebugToolsHub_ConsumeEntryCombo;
-    sHubMenuItemDefs[9].name = "Back";
-    sHubMenuItemDefs[9].isAvailable = MenuAlwaysEnabled;
-    sHubMenuItemDefs[9].onSelected = DebugToolsHub_BackSelected;
-    sHubMenuItemDefs[9].onIdle = DebugToolsHub_ConsumeEntryCombo;
+    sHubMenuItemDefs[6].name = "Refresh";
+    sHubMenuItemDefs[6].isAvailable = MenuAlwaysEnabled;
+    sHubMenuItemDefs[6].onSelected = DebugToolsHub_RefreshSelected;
+    sHubMenuItemDefs[6].onIdle = DebugToolsHub_ConsumeEntryCombo;
+    sHubMenuItemDefs[7].name = "Back";
+    sHubMenuItemDefs[7].isAvailable = MenuAlwaysEnabled;
+    sHubMenuItemDefs[7].onSelected = DebugToolsHub_BackSelected;
+    sHubMenuItemDefs[7].onIdle = DebugToolsHub_ConsumeEntryCombo;
 
 #ifdef MODERN
-    sHubMenuItemDefs[8].helpMsgId = EXP_MSG_DEBUG_ACTION_REFRESH;
-    sHubMenuItemDefs[8].onDraw = DebugToolsHub_BuiltinActionRowDraw;
-    sHubMenuItemDefs[9].helpMsgId = EXP_MSG_FRAMEWORK_BACK;
-    sHubMenuItemDefs[9].onDraw = DebugToolsHub_BuiltinActionRowDraw;
+    sHubMenuItemDefs[6].helpMsgId = EXP_MSG_DEBUG_ACTION_REFRESH;
+    sHubMenuItemDefs[6].onDraw = DebugToolsHub_BuiltinActionRowDraw;
+    sHubMenuItemDefs[7].helpMsgId = EXP_MSG_FRAMEWORK_BACK;
+    sHubMenuItemDefs[7].onDraw = DebugToolsHub_BuiltinActionRowDraw;
 #endif
 
     DebugToolsDiagnostics_RefreshSnapshot();
@@ -806,7 +835,7 @@ static void DebugToolsHub_ShowDiagnostics(struct MenuProc* menu)
         sprintf(buf, "%s %d",
             ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_STATUS_HUB_ERROR),
             (int)sLastResult);
-    else if (sContributorActionCount == 0)
+    else if (pageCount <= 1 && sContributorActionCount == 0)
         sprintf(buf, "%s %d/%d",
             ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_STATUS_HUB),
             sBuiltinActionCount, DEBUGTOOLS_BUILTIN_ACTION_MAX);
@@ -817,7 +846,7 @@ static void DebugToolsHub_ShowDiagnostics(struct MenuProc* menu)
 #else
     if (sLastResult != DEBUGTOOLS_OK)
         sprintf(buf, "DBGTOOLS ERR %d", (int)sLastResult);
-    else if (sContributorActionCount == 0)
+    else if (pageCount <= 1 && sContributorActionCount == 0)
         sprintf(buf, "DBGTOOLS %d/%d",
             sBuiltinActionCount, DEBUGTOOLS_BUILTIN_ACTION_MAX);
     else
@@ -848,7 +877,7 @@ static void DebugToolsHub_OnInit(struct MenuProc* menu)
     DebugToolsHub_ShowViewHeader(menu);
     DrawMenuItemHover(menu, menu->itemCurrent, FALSE);
     menu->itemPrevious = menu->itemCurrent;
-    menu->itemCurrent = 8;
+    menu->itemCurrent = 6;
     DrawMenuItemHover(menu, menu->itemCurrent, TRUE);
 }
 
@@ -1079,6 +1108,11 @@ static struct MenuProc* DebugTools_StartOwnedMenu(const struct MenuDef* menuDef)
     if (menu == NULL)
         menu = StartOrphanMenu(menuDef);
 
+    if (menu != NULL
+        && DebugToolsDiagnostics_GetSessionContext()
+            == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        menu->state |= MENU_STATE_NOCURSOR;
+
     DebugToolsDiagnostics_SetActiveMenu(menu);
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST)
     sDebugToolsRuntimeMenu = menu;
@@ -1191,6 +1225,13 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
     if (transition->menuToEnd != NULL)
         EndMenu(transition->menuToEnd);
 
+    if (target == DEBUGTOOLS_TRANSITION_HUB)
+        DebugToolsSaveState_OnHubReturn();
+
+    if (target == DEBUGTOOLS_TRANSITION_SUBMENU
+        || target == DEBUGTOOLS_TRANSITION_HUB)
+        DebugToolsDiagnostics_ClearOwnedSurface();
+
     if (transition->textOwnerFont != NULL)
         transition->textOwnerFont->chr_counter = transition->textBase;
 
@@ -1215,7 +1256,6 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
 
     if (target == DEBUGTOOLS_TRANSITION_HUB)
     {
-        DebugToolsSaveState_OnHubReturn();
         DebugTools_OpenHubInternal();
         return;
     }
@@ -1238,6 +1278,8 @@ struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] =
 
 enum DebugToolsResult DebugTools_OpenHub(void)
 {
+    int beganSession = 0;
+
     /* Single authoritative reentrancy guard. A release-and-repress of
      * the title hotkey (or any other future caller) while the hub is
      * already open must never start a second concurrent MenuProc:
@@ -1251,8 +1293,24 @@ enum DebugToolsResult DebugTools_OpenHub(void)
 
     DebugTools_EnsureBuiltinActionsRegistered();
 
+    if (DebugToolsDiagnostics_GetSessionContext()
+        != DEBUGTOOLS_DIAG_CONTEXT_UNAVAILABLE)
+    {
+        enum DebugToolsResult diagResult =
+            DebugToolsDiagnostics_BeginSession();
+
+        if (diagResult == DEBUGTOOLS_OK)
+            beganSession = 1;
+        else if (diagResult != DEBUGTOOLS_ERR_ALREADY_ACTIVE)
+            return DebugTools_SetLastResult(diagResult);
+    }
+
     if (!DebugTools_HasTextCapacity())
+    {
+        if (beganSession)
+            DebugToolsDiagnostics_EndSession(0);
         return DebugTools_SetLastResult(DEBUGTOOLS_ERR_TEXT_CAPACITY);
+    }
 
     sHubPage = 0;
     sDebugMenuState |= DEBUGTOOLS_STATE_SESSION_ACTIVE;

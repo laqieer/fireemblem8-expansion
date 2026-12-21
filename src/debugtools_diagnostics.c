@@ -12,11 +12,13 @@
 #include "fontgrp.h"
 #include "hardware.h"
 #include "mapanim.h"
+#include "player_interface.h"
 #include "playerphase.h"
 #include "prepscreen.h"
 #include "proc.h"
 #include "rng.h"
 #include "uimenu.h"
+#include "uiutils.h"
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
 
@@ -33,14 +35,12 @@ static u8 sDebugToolsRuntimeForceBattleOwner;
 enum
 {
     DEBUGTOOLS_DISPLAY_X = 1,
-    DEBUGTOOLS_DISPLAY_Y = 1,
+    DEBUGTOOLS_DISPLAY_Y = 0,
     DEBUGTOOLS_DISPLAY_WIDTH = DEBUGTOOLS_MENU_WIDTH_TILES,
-    DEBUGTOOLS_DISPLAY_HEIGHT = 22,
+    DEBUGTOOLS_DISPLAY_HEIGHT = 20,
     DEBUGTOOLS_DISPLAY_HALFWORDS =
         DEBUGTOOLS_DISPLAY_WIDTH * DEBUGTOOLS_DISPLAY_HEIGHT * 2,
     DEBUGTOOLS_DISPLAY_OVERLAY_BYTES = 0x630,
-    DEBUGTOOLS_DISPLAY_OVERLAY_HALFWORDS =
-        DEBUGTOOLS_DISPLAY_OVERLAY_BYTES / sizeof(u16),
     DEBUGTOOLS_END_EXTERNAL = 0,
     DEBUGTOOLS_END_FORCED,
     DEBUGTOOLS_END_NORMAL,
@@ -65,16 +65,24 @@ struct DebugToolsDisplayOwnerProc
     u32 lcdHash;
     u32 bg2Hash;
     struct Font* restoreFont;
+    struct MenuProc* statusMenu;
     u16 fontCounter;
+    u16 statusChr;
     u16 bg0X;
     u16 bg0Y;
     u16 bg1X;
     u16 bg1Y;
     u16 greenTextColor;
+    struct BlendCnt savedBldcnt;
+    u8 savedBlendCoeffA;
+    u8 savedBlendCoeffB;
+    u8 savedBlendY;
     u8 lockBaseline;
     u8 ownerLock;
     u8 restoring;
     u8 endMode;
+    u8 hasStatusText;
+    u8 restartSideWindows;
 };
 
 struct DebugToolsDiagnosticsScratchProc
@@ -84,7 +92,7 @@ struct DebugToolsDiagnosticsScratchProc
 };
 
 EWRAM_OVERLAY(debugtools) static u16
-    sDebugToolsDisplayBackup[DEBUGTOOLS_DISPLAY_OVERLAY_HALFWORDS];
+    sDebugToolsDisplayBackup[DEBUGTOOLS_DISPLAY_HALFWORDS];
 SECTION("debugtools_diagnostics_data") static struct DebugToolsDiagnosticsState
     sDiagnosticsState = {0};
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST) \
@@ -106,7 +114,7 @@ typedef char DebugToolsDiagnosticsProbeSizeMustBe0x64[
     sizeof(struct DebugToolsDiagnosticsProbe) == 0x64 ? 1 : -1];
 #endif
 typedef char DebugToolsDiagnosticsOverlayBudgetMustFit[
-    sizeof(sDebugToolsDisplayBackup) == DEBUGTOOLS_DISPLAY_OVERLAY_BYTES ? 1 : -1];
+    sizeof(sDebugToolsDisplayBackup) <= DEBUGTOOLS_DISPLAY_OVERLAY_BYTES ? 1 : -1];
 
 static struct ProcCmd CONST_DATA sDebugToolsDisplayOwnerScript[] =
 {
@@ -196,6 +204,15 @@ static void DebugToolsDiagnostics_CaptureDisplay(void)
     }
 }
 
+static int DebugToolsDiagnostics_HasLiveSideWindows(void)
+{
+    return Proc_Find(gProcScr_UnitDisplay_MinimugBox) != NULL
+        || Proc_Find(gProcScr_UnitDisplay_Burst) != NULL
+        || Proc_Find(gProcScr_TerrainDisplay) != NULL
+        || Proc_Find(gProcScr_GoalDisplay) != NULL
+        || Proc_Find(gProcScr_PrepMap_MenuButtonDisplay) != NULL;
+}
+
 static u32 DebugToolsDiagnostics_RestoreDisplay(
     const struct DebugToolsDisplayOwnerProc* owner)
 {
@@ -204,6 +221,18 @@ static u32 DebugToolsDiagnostics_RestoreDisplay(
     int x;
     int y;
     int index = 0;
+
+    if (DebugToolsDiagnostics_GetSessionContext()
+        == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        DebugToolsTitle_ExitOverlay();
+
+    if (owner->restartSideWindows)
+    {
+        gLCDControlBuffer.bldcnt = owner->savedBldcnt;
+        gLCDControlBuffer.blendCoeffA = owner->savedBlendCoeffA;
+        gLCDControlBuffer.blendCoeffB = owner->savedBlendCoeffB;
+        gLCDControlBuffer.blendY = owner->savedBlendY;
+    }
 
     for (bg = 0; bg < 2; ++bg)
     {
@@ -407,6 +436,9 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
 {
     struct DebugToolsDisplayOwnerProc* owner =
         (struct DebugToolsDisplayOwnerProc*)proc;
+    enum DebugToolsDiagnosticsContext context =
+        DebugToolsDiagnostics_GetSessionContext();
+    int shouldRestartSideWindows;
     u32 mismatch;
 
     owner->restoring = 1;
@@ -415,6 +447,17 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
         Proc_EndEach(gProcScr_DebugToolsMenuTransition);
     DebugToolsActions_ForceCleanup();
     mismatch = DebugToolsDiagnostics_RestoreDisplay(owner);
+
+    shouldRestartSideWindows = owner->restartSideWindows
+        && !DebugTools_IsTargetLaunchPending()
+        && (owner->endMode == DEBUGTOOLS_END_NORMAL
+            || (owner->endMode == DEBUGTOOLS_END_FORCED
+                && DebugToolsDiagnostics_ContextAvailable(context)));
+    if (shouldRestartSideWindows)
+    {
+        ClearBg0Bg1();
+        StartPlayerPhaseSideWindows();
+    }
 
     if (owner->ownerLock)
     {
@@ -500,6 +543,10 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
     displayOwner->ownerLock = 0;
     displayOwner->restoring = 0;
     displayOwner->endMode = DEBUGTOOLS_END_EXTERNAL;
+    displayOwner->hasStatusText = 0;
+    displayOwner->restartSideWindows = 0;
+    displayOwner->statusMenu = NULL;
+    displayOwner->statusChr = 0;
     displayOwner->restoreFont = gActiveFont;
     displayOwner->fontCounter =
         gActiveFont == NULL ? 0 : gActiveFont->chr_counter;
@@ -511,6 +558,10 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
         gLCDControlBuffer.bgoffset[1].x;
     displayOwner->bg1Y =
         gLCDControlBuffer.bgoffset[1].y;
+    displayOwner->savedBldcnt = gLCDControlBuffer.bldcnt;
+    displayOwner->savedBlendCoeffA = gLCDControlBuffer.blendCoeffA;
+    displayOwner->savedBlendCoeffB = gLCDControlBuffer.blendCoeffB;
+    displayOwner->savedBlendY = gLCDControlBuffer.blendY;
     displayOwner->lockBaseline = gBmSt.lock;
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST) \
     || defined(FE8_DEBUGTOOLS_DIAGNOSTICS_PROBE_TEST)
@@ -526,6 +577,19 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
             BG_GetMapBuffer(2), 32 * 32 * sizeof(u16));
     memset(&scratch->scratch, 0, sizeof(scratch->scratch));
     DebugToolsDiagnostics_CaptureDisplay();
+    if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+    {
+        DebugToolsTitle_EnterOverlay();
+    }
+    else if ((context == DEBUGTOOLS_DIAG_CONTEXT_MAP
+            || context == DEBUGTOOLS_DIAG_CONTEXT_PREP)
+        && DebugToolsDiagnostics_HasLiveSideWindows())
+    {
+        displayOwner->restartSideWindows = 1;
+        EndPlayerPhaseSideWindows();
+        if (gActiveFont != NULL)
+            gActiveFont->chr_counter = 0;
+    }
     Proc_SetEndCb(owner, DebugToolsDisplayOwner_OnEnd);
     if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
     {
@@ -623,15 +687,111 @@ char* DebugToolsDiagnostics_GetStatusBuffer(void)
     return scratch == NULL ? NULL : scratch->scratch.statusLine;
 }
 
+void DebugToolsDiagnostics_ClearOwnedSurface(void)
+{
+    struct DebugToolsDisplayOwnerProc* owner =
+        DebugToolsDiagnostics_FindOwner();
+    int restoreBackup =
+        owner != NULL
+        && !owner->restartSideWindows
+        && DebugToolsDiagnostics_GetSessionContext()
+            != DEBUGTOOLS_DIAG_CONTEXT_TITLE;
+    int bg;
+    int x;
+    int y;
+    int index = 0;
+
+    if (owner != NULL)
+    {
+        owner->hasStatusText = 0;
+        owner->statusMenu = NULL;
+    }
+
+    for (bg = 0; bg < 2; ++bg)
+    {
+        u16* map = BG_GetMapBuffer(bg);
+
+        for (y = 0; y < DEBUGTOOLS_DISPLAY_HEIGHT; ++y)
+        {
+            for (x = 0; x < DEBUGTOOLS_DISPLAY_WIDTH; ++x)
+            {
+                u16 tile = restoreBackup
+                    ? *DebugToolsDiagnostics_BackupAt(index)
+                    : 0;
+
+                map[TILEMAP_INDEX(
+                    DEBUGTOOLS_DISPLAY_X + x,
+                    DEBUGTOOLS_DISPLAY_Y + y)] = tile;
+                index++;
+            }
+        }
+    }
+
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+}
+
 void DebugToolsDiagnostics_DrawStatusText(
     struct MenuProc* menu,
     const char* text)
 {
+    struct DebugToolsDisplayOwnerProc* owner;
     struct Text statusText;
+    u16* frontMap;
+    u16* backMap;
+    int headerY;
+    int x;
+    int xMax;
 
-    InitText(
-        &statusText,
-        DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
+    if (menu == NULL || text == NULL || menu->rect.w < 2)
+        return;
+
+    headerY = menu->rect.y >= 2 ? menu->rect.y - 2 : 0;
+    frontMap = BG_GetMapBuffer(menu->frontBg);
+    backMap = BG_GetMapBuffer(menu->backBg);
+    xMax = menu->rect.x + menu->rect.w - 1;
+
+    backMap[TILEMAP_INDEX(menu->rect.x, headerY)] =
+        TILEREF(0x06, BGPAL_WINDOW_FRAME) + menu->tileref;
+    for (x = menu->rect.x + 1; x < xMax; ++x)
+        backMap[TILEMAP_INDEX(x, headerY)] =
+            TILEREF(0x09, BGPAL_WINDOW_FRAME) + menu->tileref;
+    backMap[TILEMAP_INDEX(xMax, headerY)] =
+        TILEREF(0x0A, BGPAL_WINDOW_FRAME) + menu->tileref;
+
+    backMap[TILEMAP_INDEX(menu->rect.x, headerY + 1)] =
+        TILEREF(0x06, BGPAL_WINDOW_FRAME) + menu->tileref;
+    for (x = menu->rect.x + 1; x < xMax; ++x)
+        backMap[TILEMAP_INDEX(x, headerY + 1)] =
+            TILEREF(0x09, BGPAL_WINDOW_FRAME) + menu->tileref;
+    backMap[TILEMAP_INDEX(xMax, headerY + 1)] =
+        TILEREF(0x0A, BGPAL_WINDOW_FRAME) + menu->tileref;
+
+    for (x = menu->rect.x; x <= xMax; ++x)
+    {
+        frontMap[TILEMAP_INDEX(x, headerY)] = 0;
+        frontMap[TILEMAP_INDEX(x, headerY + 1)] = 0;
+    }
+
+    owner = DebugToolsDiagnostics_FindOwner();
+    if (owner != NULL && owner->hasStatusText && owner->statusMenu == menu)
+    {
+        memset(&statusText, 0, sizeof(statusText));
+        statusText.chr_position = owner->statusChr;
+        statusText.tile_width = DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES;
+    }
+    else
+    {
+        InitText(
+            &statusText,
+            DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
+        if (owner != NULL)
+        {
+            owner->statusMenu = menu;
+            owner->statusChr = statusText.chr_position;
+            owner->hasStatusText = 1;
+        }
+    }
+
     ClearText(&statusText);
     Text_SetColor(
         &statusText,
@@ -640,10 +800,11 @@ void DebugToolsDiagnostics_DrawStatusText(
     PutText(
         &statusText,
         TILEMAP_LOCATED(
-            BG_GetMapBuffer(menu->frontBg),
+            frontMap,
             menu->rect.x + 1,
-            menu->rect.y));
-    BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
+            headerY));
+    BG_EnableSyncByMask(
+        BG_SYNC_BIT(menu->frontBg) | BG_SYNC_BIT(menu->backBg));
 }
 
 enum DebugToolsResult DebugTools_CaptureDiagnostics(
@@ -794,10 +955,14 @@ static int DebugToolsDiagnostics_RuntimeTestCaptureMap(
     gBmSt.playerCursor.x = x;
     gBmSt.playerCursor.y = y;
     DebugToolsDiagnostics_SetSessionContext(context);
-    if (DebugTools_OpenHub() == DEBUGTOOLS_OK
-        && DebugToolsDiagnostics_BeginSession() == DEBUGTOOLS_OK)
+    if (DebugTools_OpenHub() == DEBUGTOOLS_OK)
     {
-        if (DebugTools_CaptureDiagnostics(&snapshot) == DEBUGTOOLS_OK)
+        enum DebugToolsResult beginResult =
+            DebugToolsDiagnostics_BeginSession();
+
+        if ((beginResult == DEBUGTOOLS_OK
+                || beginResult == DEBUGTOOLS_ERR_ALREADY_ACTIVE)
+            && DebugTools_CaptureDiagnostics(&snapshot) == DEBUGTOOLS_OK)
         {
             ok = wantUnit
                 ? (snapshot.validMask & DEBUGTOOLS_DIAG_VALID_UNIT) != 0
@@ -824,7 +989,8 @@ static int DebugToolsDiagnostics_RuntimeTestCaptureCurrentMap(
     if (result == DEBUGTOOLS_OK)
     {
         result = DebugToolsDiagnostics_BeginSession();
-        if (result == DEBUGTOOLS_OK)
+        if (result == DEBUGTOOLS_OK
+            || result == DEBUGTOOLS_ERR_ALREADY_ACTIVE)
         {
             result = DebugTools_CaptureDiagnostics(&snapshot);
             if (result == DEBUGTOOLS_OK)
@@ -839,14 +1005,22 @@ static int DebugToolsDiagnostics_RuntimeTestCaptureCurrentMap(
 void DebugToolsDiagnostics_RuntimeTestBoot(void)
 {
     struct DebugToolsDiagnosticsSnapshot snapshot;
+    enum DebugToolsResult beginResult;
 
     if (gDebugToolsDiagnosticsProbe.runtimeTestComplete)
         return;
 
     DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_TITLE);
-    if (DebugTools_OpenHub() != DEBUGTOOLS_OK
-        || DebugToolsDiagnostics_BeginSession() != DEBUGTOOLS_OK)
+    if (DebugTools_OpenHub() != DEBUGTOOLS_OK)
         return;
+
+    beginResult = DebugToolsDiagnostics_BeginSession();
+    if (beginResult != DEBUGTOOLS_OK
+        && beginResult != DEBUGTOOLS_ERR_ALREADY_ACTIVE)
+    {
+        DebugToolsDiagnostics_ForceCloseSession();
+        return;
+    }
 
     DebugTools_CaptureDiagnostics(&snapshot);
     DebugToolsDiagnostics_ForceCloseSession();

@@ -70,6 +70,28 @@ struct ProcCmd CONST_DATA ProcScr_MapAnimEventBattle[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_SALLYCURSOR[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] = {{0}};
 struct ProcCmd gProcScr_TitleScreen[] = {{0}};
+struct ProcCmd CONST_DATA gProcScr_UnitDisplay_MinimugBox[] = {{0}};
+struct ProcCmd CONST_DATA gProcScr_UnitDisplay_Burst[] = {{0}};
+struct ProcCmd CONST_DATA gProcScr_TerrainDisplay[] = {{0}};
+struct ProcCmd CONST_DATA gProcScr_GoalDisplay[] = {{0}};
+struct ProcCmd CONST_DATA gProcScr_PrepMap_MenuButtonDisplay[] = {{0}};
+
+void StartPlayerPhaseSideWindows(void)
+{
+}
+
+void EndPlayerPhaseSideWindows(void)
+{
+}
+
+void ClearBg0Bg1(void)
+{
+}
+
+int DebugTools_IsTargetLaunchPending(void)
+{
+    return 0;
+}
 
 void InitText(struct Text* text, int tileWidth)
 {
@@ -203,7 +225,7 @@ void DebugToolsDiagnosticsHost_FillDisplay(u16 value)
     int y;
 
     for (bg = 0; bg < 2; ++bg)
-        for (y = 1; y < 23; ++y)
+        for (y = 0; y < 20; ++y)
             for (x = 1; x <= DEBUGTOOLS_MENU_WIDTH_TILES; ++x)
                 sBgMaps[bg][TILEMAP_INDEX(x, y)] = value;
 }
@@ -215,7 +237,7 @@ int DebugToolsDiagnosticsHost_DisplayEquals(u16 value)
     int y;
 
     for (bg = 0; bg < 2; ++bg)
-        for (y = 1; y < 23; ++y)
+        for (y = 0; y < 20; ++y)
             for (x = 1; x <= DEBUGTOOLS_MENU_WIDTH_TILES; ++x)
                 if (sBgMaps[bg][TILEMAP_INDEX(x, y)] != value)
                     return 0;
@@ -470,4 +492,12 @@ void DebugToolsDiagnostics_OnSessionRestored(void)
 {
     sHubActive = 0;
     sRestoredCount++;
+}
+
+void DebugToolsTitle_EnterOverlay(void)
+{
+}
+
+void DebugToolsTitle_ExitOverlay(void)
+{
 }

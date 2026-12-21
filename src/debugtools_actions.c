@@ -3,6 +3,7 @@
 #ifndef FE8_ARCHIVAL_BUILD
 #include <string.h>
 
+#include "hardware.h"
 #include "proc.h"
 #include "uimenu.h"
 #include "fontgrp.h"
@@ -75,8 +76,25 @@ static void DebugToolsWeather_OnEnd(struct MenuProc* menu)
     DebugTools_ReturnToHubAfterMenuEnd(menu);
 }
 
+/*
+ * Issue #584: dormant DebugMenu_WeatherIdle (src/bmdebug.c, unmodified)
+ * calls DebugMenu_WeatherDraw() -> ClearText() unconditionally on every
+ * idle frame, zeroing live VRAM text tiles mid-frame and causing continuous
+ * flicker (especially with CJK glyphs). Guard entry here so we delegate to
+ * the real dormant handler only on an actual LEFT/RIGHT change.
+ */
+static u8 DebugToolsWeather_OnIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    if (!(gKeyStatusPtr->newKeys & (DPAD_LEFT | DPAD_RIGHT)))
+        return 0;
+
+    return DebugMenu_WeatherIdle(menu, item);
+}
+
 CONST_DATA struct MenuDef gDebugToolsWeatherMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sWeatherMenuItemDefs,
     0,
@@ -97,7 +115,7 @@ static void DebugToolsWeather_BuildMenuItems(void)
     sWeatherMenuItemDefs[0].isAvailable = MenuAlwaysEnabled;
     sWeatherMenuItemDefs[0].onDraw = DebugMenu_WeatherDraw;
     sWeatherMenuItemDefs[0].onSelected = DebugMenu_WeatherEffect;
-    sWeatherMenuItemDefs[0].onIdle = DebugMenu_WeatherIdle;
+    sWeatherMenuItemDefs[0].onIdle = DebugToolsWeather_OnIdle;
 
     /* sWeatherMenuItemDefs[1] stays all-zero: the MenuItemsEnd terminator. */
 }
@@ -148,7 +166,7 @@ static void DebugToolsFog_OnEnd(struct MenuProc* menu)
 }
 
 CONST_DATA struct MenuDef gDebugToolsFogMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sFogMenuItemDefs,
     0,

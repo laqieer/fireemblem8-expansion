@@ -239,13 +239,13 @@ int main(void)
           "public contributor storage must preserve nine actions");
     CHECK(DEBUGTOOLS_ACTION_MAX == 19,
           "combined introspection capacity must be 19");
-    CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 9
+    CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 7
           && DEBUGTOOLS_HUB_PAGE_MAX == 3,
           "the full registry must render as at most three bounded pages");
     CHECK(DEBUGTOOLS_TEXT_ALLOC_CAPACITY == 448,
           "the default BG text allocator capacity must remain 448 columns");
-    CHECK(DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET == 187,
-          "the maximum hub plus localized status line must use 187 columns");
+    CHECK(DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET == 153,
+          "the maximum hub plus localized status line must use 153 columns");
     CHECK(ExpansionLocale_GetCurrent() == EXPANSION_LOCALE_QPS_PLOC,
           "the public lifecycle fixture must execute under QPS");
 
@@ -344,11 +344,11 @@ int main(void)
     CHECK(gDebugToolsLifecycleLastMenuDef == &gDebugToolsHubMenuDef,
           "the opened menu must be the real debug hub");
     CHECK(gDebugToolsLifecycleLastMenuItemCount == DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1,
-          "the first page must contain nine built-ins plus Back");
+          "the first page must contain seven built-ins plus Back");
     CHECK(DebugToolsLifecycle_GetTextCounter()
           == textBase + (DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1)
              * (DEBUGTOOLS_MENU_WIDTH_TILES - 1),
-          "each maximum hub page must allocate exactly 180 text columns");
+          "each maximum hub page must allocate exactly 136 text columns");
 
     for (i = 0; i < DEBUGTOOLS_HUB_PAGE_ACTION_MAX; ++i)
     {
@@ -363,7 +363,7 @@ int main(void)
     InitText(&statusText, DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
     CHECK(DebugToolsLifecycle_GetTextCounter()
           == textBase + DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET,
-          "the maximum CJK hub/status allocation must equal the 187-column budget");
+          "the maximum CJK hub/status allocation must equal the 153-column budget");
     CHECK(DebugToolsLifecycle_GetTextCounter() <= DEBUGTOOLS_TEXT_ALLOC_CAPACITY,
           "the maximum hub/status allocation must stay within text tile capacity");
 
@@ -388,31 +388,37 @@ int main(void)
         CHECK(gDebugToolsLifecycleEndMenuCount == endsBefore + 1,
               "the deferred transition proc must end the old page after dispatch");
         CHECK(gDebugToolsLifecycleLastMenuDef == &gDebugToolsHubMenuDef,
-              "R must reopen the hub on contributor page two");
+              "R must reopen the hub on page two");
         CHECK(gDebugToolsLifecycleLastMenuItemCount
               == DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1,
-              "a full contributor page must contain nine actions plus Back");
+              "a full second page must contain seven actions plus Back");
 
-        CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[0].name, "Music Preview") == 0,
-              "page two must begin with the localized music-preview built-in");
-        CHECK(gDebugToolsHubMenuDef.menuItems[0].onDraw != NULL,
-              "the music-preview built-in must retain localized drawing");
+        CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[0].name, "RNG Inspect") == 0,
+              "page two must begin with built-in ID 8 (RNG Inspect)");
+        CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[1].name, "Save State") == 0,
+              "page two row 1 must be built-in ID 9 (Save State)");
+        CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[2].name, "Music Preview") == 0,
+              "page two row 2 must be built-in ID 10 (Music Preview)");
+        CHECK(gDebugToolsHubMenuDef.menuItems[0].onDraw != NULL
+              && gDebugToolsHubMenuDef.menuItems[1].onDraw != NULL
+              && gDebugToolsHubMenuDef.menuItems[2].onDraw != NULL,
+              "page-two built-ins must retain localized drawing");
 
-        for (i = 0; i < DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX - 1; ++i)
+        for (i = 0; i < 4; ++i)
         {
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 1].name == contributors[i].label,
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 3].name == contributors[i].label,
                   "page two must preserve contributor label pointer identity");
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 1].onSelected
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 3].onSelected
                   == contributors[i].onSelected,
                   "page two must preserve contributor callback identity");
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 1].onDraw == NULL,
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 3].onDraw == NULL,
                   "QPS must preserve contributor rows on the raw label renderer");
         }
 
         InitText(&statusText, DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
         CHECK(DebugToolsLifecycle_GetTextCounter()
               == textBase + DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET,
-              "the contributor page must use the same bounded allocator peak");
+              "the second page must use the same bounded allocator peak");
     }
 
     for (cycle = 0; cycle < 64; ++cycle)
@@ -425,10 +431,10 @@ int main(void)
         action = DebugTools_GetRegisteredAction(DEBUGTOOLS_BUILTIN_ACTION_MAX);
         CHECK(action != NULL && action->onSelected == Contributor0Selected,
               "the first contributor row must expose the real submenu callback");
-        CHECK(gDebugToolsLifecycleLastMenuDef->menuItems[1].onSelected
+        CHECK(gDebugToolsLifecycleLastMenuDef->menuItems[3].onSelected
               == Contributor0Selected,
               "the rendered contributor row must retain the registered callback");
-        gDebugToolsLifecycleLastMenuProc->itemCurrent = 1;
+        gDebugToolsLifecycleLastMenuProc->itemCurrent = 3;
         DispatchMenuKey(A_BUTTON);
         CHECK(DebugToolsLifecycle_GetTextCounter() == hubCounter,
               "ordinary A dispatch must not rewind live hub Text before deferred handoff");
@@ -480,10 +486,10 @@ int main(void)
         DebugToolsLifecycle_RunPendingTransition();
         InitText(&statusText, DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
         CHECK(gDebugToolsLifecycleLastMenuItemCount
-              == 2,
-              "page three must contain the final contributor plus Back");
+              == 6,
+              "page three must contain the final five contributors plus Back");
         CHECK(DebugToolsLifecycle_GetTextCounter()
-              == textBase + 2 * (DEBUGTOOLS_MENU_WIDTH_TILES - 1)
+              == textBase + 6 * (DEBUGTOOLS_MENU_WIDTH_TILES - 1)
                  + DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES,
               "page three must use only its bounded live-row allocation");
 
@@ -498,7 +504,7 @@ int main(void)
         CHECK(DebugToolsLifecycle_GetTextCounter()
               == textBase + (DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1)
                  * (DEBUGTOOLS_MENU_WIDTH_TILES - 1),
-              "state diagnostics page must use only its ten row allocations");
+              "state diagnostics page must use only its eight row allocations");
 
         hubCounter = DebugToolsLifecycle_GetTextCounter();
         DispatchMenuKey(R_BUTTON);

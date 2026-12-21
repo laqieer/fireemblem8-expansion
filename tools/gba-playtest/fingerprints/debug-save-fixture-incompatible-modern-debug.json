@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 1220,
-      "framebuffer_hash": "fnv1a64-rgb24:8debb32b811caa5f",
+      "framebuffer_hash": "fnv1a64-rgb24:c1ebf41a5a5b80ef",
       "name": "incompatible-source-rejected",
       "probes": [
         {

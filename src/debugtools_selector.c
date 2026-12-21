@@ -706,7 +706,7 @@ static u8 DebugToolsSelector_Selected(
     if (result != DEBUGTOOLS_LAUNCH_REQUEST_OK)
         return MENU_ACT_SND6B;
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static void DebugToolsSelector_OnEnd(struct MenuProc* menu)
@@ -731,13 +731,13 @@ CONST_DATA static struct MenuItemDef sSelectorMenuItemDefs[] = {
 };
 
 CONST_DATA struct MenuDef gDebugToolsChapterSelectorMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sSelectorMenuItemDefs,
     0,
     DebugToolsSelector_OnEnd,
     0,
-    MenuCancelSelect,
+    DebugTools_CancelMenu,
     0,
     0,
 };
@@ -781,7 +781,7 @@ static u8 DebugToolsSelector_ActionSelected(
         menu,
         &gDebugToolsChapterSelectorMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sChapterSelectorAction = {

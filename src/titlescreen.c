@@ -16,6 +16,152 @@
 #include "opanim.h"
 #include "sysutil.h"
 #include "constants/songs.h"
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+#include <string.h>
+#include "fontgrp.h"
+#include "uiutils.h"
+#include "constants/video-global.h"
+
+/*
+ * Issue #584: Title Screen keeps its backdrop/dragon graphics in VRAM
+ * 0x06000000..0x060067FF with BG0/BG1 maps at 0x6800/0x7000 and leaves
+ * BG2/BG3 off plus 0x06008000..0x0600FFFF unused during Title_IDLE.
+ * When Debug-Tools opens on the Title Screen, display the untouched Title
+ * layers on BG2/BG3 while hosting the opaque UI frame + isolated text font
+ * on BG0/BG1 in 0x06008000..0x0600F7FF, then restore every BG/palette/map
+ * cell cleanly on exit. Lives inside ewram_overlay_debugtools (<= 0x630).
+ */
+struct DebugToolsTitleOverlayState
+{
+    struct Font font;
+    u16 savedPalBg0[16];
+    u16 savedPalBg1[16];
+    struct DispCnt savedDispcnt;
+    struct BgCnt savedBgCnt[4];
+    struct BlendCnt savedBldcnt;
+    struct BgCoords savedBgOffset[2];
+    u8 active;
+    u8 reserved[3];
+};
+
+EWRAM_OVERLAY(debugtools) static struct DebugToolsTitleOverlayState
+    sDebugToolsTitleOverlay;
+
+void DebugToolsTitle_EnterOverlay(void)
+{
+    if (sDebugToolsTitleOverlay.active)
+        return;
+
+    sDebugToolsTitleOverlay.savedDispcnt = gLCDControlBuffer.dispcnt;
+    sDebugToolsTitleOverlay.savedBgCnt[0] = gLCDControlBuffer.bg0cnt;
+    sDebugToolsTitleOverlay.savedBgCnt[1] = gLCDControlBuffer.bg1cnt;
+    sDebugToolsTitleOverlay.savedBgCnt[2] = gLCDControlBuffer.bg2cnt;
+    sDebugToolsTitleOverlay.savedBgCnt[3] = gLCDControlBuffer.bg3cnt;
+    sDebugToolsTitleOverlay.savedBldcnt = gLCDControlBuffer.bldcnt;
+    sDebugToolsTitleOverlay.savedBgOffset[0] = gLCDControlBuffer.bgoffset[2];
+    sDebugToolsTitleOverlay.savedBgOffset[1] = gLCDControlBuffer.bgoffset[3];
+    memcpy(
+        sDebugToolsTitleOverlay.savedPalBg0,
+        PAL_BG(BGPAL_TEXT_DEFAULT),
+        sizeof(sDebugToolsTitleOverlay.savedPalBg0));
+    memcpy(
+        sDebugToolsTitleOverlay.savedPalBg1,
+        PAL_BG(BGPAL_WINDOW_FRAME),
+        sizeof(sDebugToolsTitleOverlay.savedPalBg1));
+
+    /* Ensure the Title Screen BG0/BG1 maps in VRAM 0x6800/0x7000 match the
+     * current EWRAM buffers before BG2/BG3 display them unchanged. */
+    CpuFastCopy(gBG0TilemapBuffer, (void*)(VRAM + 0x6800), 0x800);
+    CpuFastCopy(gBG1TilemapBuffer, (void*)(VRAM + 0x7000), 0x800);
+
+    SetBackgroundTileDataOffset(2, 0x0000);
+    SetBackgroundMapDataOffset(2, 0x6800);
+    SetBackgroundScreenSize(2, 0);
+    BG_SetColorBpp(2, 4);
+    gLCDControlBuffer.bg2cnt.priority = 2;
+    BG_SetPosition(2, 0, 0);
+
+    SetBackgroundTileDataOffset(3, 0x0000);
+    SetBackgroundMapDataOffset(3, 0x7000);
+    SetBackgroundScreenSize(3, 0);
+    BG_SetColorBpp(3, 4);
+    gLCDControlBuffer.bg3cnt.priority = 3;
+    BG_SetPosition(3, 0, 0);
+
+    SetBackgroundTileDataOffset(0, 0x8000);
+    SetBackgroundMapDataOffset(0, 0xE800);
+    SetBackgroundScreenSize(0, 0);
+    BG_SetColorBpp(0, 4);
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    BG_SetPosition(0, 0, 0);
+
+    SetBackgroundTileDataOffset(1, 0x8000);
+    SetBackgroundMapDataOffset(1, 0xF000);
+    SetBackgroundScreenSize(1, 0);
+    BG_SetColorBpp(1, 4);
+    gLCDControlBuffer.bg1cnt.priority = 1;
+    BG_SetPosition(1, 0, 0);
+
+    CpuFastFill(0, (void*)(VRAM + 0xE800), 0x1000);
+    ClearBg0Bg1();
+
+    LoadUiFrameGraphicsTo(0x8000, BGPAL_WINDOW_FRAME);
+    InitTextFont(
+        &sDebugToolsTitleOverlay.font,
+        (void*)(VRAM + 0x9000),
+        0x80,
+        BGPAL_TEXT_DEFAULT);
+
+    gLCDControlBuffer.dispcnt.bg0_on = 1;
+    gLCDControlBuffer.dispcnt.bg1_on = 1;
+    gLCDControlBuffer.dispcnt.bg2_on = 1;
+    gLCDControlBuffer.dispcnt.bg3_on = 1;
+    SetBlendTargetB(0, 0, 1, 1, 0);
+    EnablePaletteSync();
+
+    sDebugToolsTitleOverlay.active = 1;
+}
+
+void DebugToolsTitle_ExitOverlay(void)
+{
+    if (!sDebugToolsTitleOverlay.active)
+        return;
+
+    CpuFastCopy((void*)(VRAM + 0x6800), gBG0TilemapBuffer, 0x800);
+    CpuFastCopy((void*)(VRAM + 0x7000), gBG1TilemapBuffer, 0x800);
+
+    gLCDControlBuffer.dispcnt = sDebugToolsTitleOverlay.savedDispcnt;
+    gLCDControlBuffer.bg0cnt = sDebugToolsTitleOverlay.savedBgCnt[0];
+    gLCDControlBuffer.bg1cnt = sDebugToolsTitleOverlay.savedBgCnt[1];
+    gLCDControlBuffer.bg2cnt = sDebugToolsTitleOverlay.savedBgCnt[2];
+    gLCDControlBuffer.bg3cnt = sDebugToolsTitleOverlay.savedBgCnt[3];
+    gLCDControlBuffer.bldcnt = sDebugToolsTitleOverlay.savedBldcnt;
+    gLCDControlBuffer.bgoffset[2] = sDebugToolsTitleOverlay.savedBgOffset[0];
+    gLCDControlBuffer.bgoffset[3] = sDebugToolsTitleOverlay.savedBgOffset[1];
+
+    SetBackgroundMapDataOffset(
+        0, gLCDControlBuffer.bg0cnt.screenBaseBlock << 11);
+    SetBackgroundMapDataOffset(
+        1, gLCDControlBuffer.bg1cnt.screenBaseBlock << 11);
+    SetBackgroundMapDataOffset(
+        2, gLCDControlBuffer.bg2cnt.screenBaseBlock << 11);
+    SetBackgroundMapDataOffset(
+        3, gLCDControlBuffer.bg3cnt.screenBaseBlock << 11);
+
+    memcpy(
+        PAL_BG(BGPAL_TEXT_DEFAULT),
+        sDebugToolsTitleOverlay.savedPalBg0,
+        sizeof(sDebugToolsTitleOverlay.savedPalBg0));
+    memcpy(
+        PAL_BG(BGPAL_WINDOW_FRAME),
+        sDebugToolsTitleOverlay.savedPalBg1,
+        sizeof(sDebugToolsTitleOverlay.savedPalBg1));
+    EnablePaletteSync();
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+
+    sDebugToolsTitleOverlay.active = 0;
+}
+#endif
 
 u16 CONST_DATA gSprite_Title_FireEmblemLogo[] = {
     5,
@@ -64,28 +210,35 @@ void DrawTitleSprites_Init(struct TitleScreenProc* proc) {
 
 //! FE8U = 0x080C5440
 void DrawTitleSprites_Loop(struct TitleScreenProc* proc) {
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+    u16 prioMask = DebugTools_IsHubActive() ? 0x0800 : 0;
+#define TITLE_SPRITE_OAM2(val) ((val) | prioMask)
+#else
+#define TITLE_SPRITE_OAM2(val) (val)
+#endif
 #if LOCALIZED_UI_GRAPHICS_CJK_ENABLED
     const struct LocalizedUiGraphicsTitleSprites *localizedSprites;
 
     localizedSprites = LocalizedUiGraphics_GetTitleSprites();
     if (localizedSprites != 0) {
-        PutSpriteExt(0, 0, 39, localizedSprites->logo, 0x2000);
-        PutSpriteExt(0, 216, 39, gObject_16x16, 0x201E);
-        PutSpriteExt(2, 0, 1068, localizedSprites->logo, 0x20C0);
-        PutSpriteExt(1, 60, 26, localizedSprites->extra, 0x11B0);
-        PutSpriteExt(1, 56, 87, localizedSprites->banner, 0x31A0);
-        PutSpriteExt(1, 80, 124, localizedSprites->pressStart, 0x1F0);
-        PutSpriteExt(1, 16, 148, localizedSprites->copyright, 0x1180);
+        PutSpriteExt(0, 0, 39, localizedSprites->logo, TITLE_SPRITE_OAM2(0x2000));
+        PutSpriteExt(0, 216, 39, gObject_16x16, TITLE_SPRITE_OAM2(0x201E));
+        PutSpriteExt(2, 0, 1068, localizedSprites->logo, TITLE_SPRITE_OAM2(0x20C0));
+        PutSpriteExt(1, 60, 26, localizedSprites->extra, TITLE_SPRITE_OAM2(0x11B0));
+        PutSpriteExt(1, 56, 87, localizedSprites->banner, TITLE_SPRITE_OAM2(0x31A0));
+        PutSpriteExt(1, 80, 124, localizedSprites->pressStart, TITLE_SPRITE_OAM2(0x1F0));
+        PutSpriteExt(1, 16, 148, localizedSprites->copyright, TITLE_SPRITE_OAM2(0x1180));
     } else
 #endif
     {
-        PutSpriteExt(0, 4, 48, gSprite_Title_FireEmblemLogo, 0x2000);
-        PutSpriteExt(0, 220, 41, gObject_16x16, 0x201E); // TM
-        PutSpriteExt(2, 4, 1077, gSprite_Title_FireEmblemLogo, 0x2080);
-        PutSpriteExt(1, 16, 85, gSprite_Title_SacredStonesBanner, 0x31A0);
-        PutSpriteExt(1, 72, 124, gSprite_Title_PressStart, 0x1ba);
-        PutSpriteExt(1, 4, 148, gSprite_Title_CopyrightInfo, 0x1180);
+        PutSpriteExt(0, 4, 48, gSprite_Title_FireEmblemLogo, TITLE_SPRITE_OAM2(0x2000));
+        PutSpriteExt(0, 220, 41, gObject_16x16, TITLE_SPRITE_OAM2(0x201E));
+        PutSpriteExt(2, 4, 1077, gSprite_Title_FireEmblemLogo, TITLE_SPRITE_OAM2(0x2080));
+        PutSpriteExt(1, 16, 85, gSprite_Title_SacredStonesBanner, TITLE_SPRITE_OAM2(0x31A0));
+        PutSpriteExt(1, 72, 124, gSprite_Title_PressStart, TITLE_SPRITE_OAM2(0x1ba));
+        PutSpriteExt(1, 4, 148, gSprite_Title_CopyrightInfo, TITLE_SPRITE_OAM2(0x1180));
     }
+#undef TITLE_SPRITE_OAM2
 
     if (DivRem(proc->unk_4c, 3) == 0) {
         proc->unk_52 = (proc->unk_52 + 1) & 0x1f;

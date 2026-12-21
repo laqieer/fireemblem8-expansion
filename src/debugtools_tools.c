@@ -227,7 +227,8 @@ static void DebugToolsTools_UnitMenuOnInit(struct MenuProc* menu)
     char buf[64];
 
     DebugToolsTools_MenuOnInit(menu);
-    if (!DebugToolsTools_UsesCjkText())
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL
+        || !DebugToolsTools_UsesCjkText())
         return;
 
     if (gDebugToolsProbe.unitInspectTargetFound)
@@ -247,7 +248,8 @@ static void DebugToolsTools_ConvoyMenuOnInit(struct MenuProc* menu)
     char buf[64];
 
     DebugToolsTools_MenuOnInit(menu);
-    if (!DebugToolsTools_UsesCjkText())
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL
+        || !DebugToolsTools_UsesCjkText())
         return;
     sprintf(buf, "%s %d/%d",
         ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_STATUS_CONVOY),
@@ -262,8 +264,14 @@ static void DebugToolsTools_FlagMenuOnInit(struct MenuProc* menu)
     char redMode[32];
     char greenMode[32];
 
-    DebugToolsTools_MenuOnInit(menu);
     DebugToolsTools_FormatFlagStatus(values, redMode, greenMode);
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL)
+    {
+        DebugToolsDiagnostics_DrawStatusText(menu, values);
+        return;
+    }
+
+    DebugToolsTools_MenuOnInit(menu);
     DebugToolsTools_DrawFlagStatus(values, redMode, greenMode);
 }
 
@@ -272,7 +280,8 @@ static void DebugToolsTools_RngMenuOnInit(struct MenuProc* menu)
     char buf[64];
 
     DebugToolsTools_MenuOnInit(menu);
-    if (!DebugToolsTools_UsesCjkText())
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL
+        || !DebugToolsTools_UsesCjkText())
         return;
     sprintf(buf, "%s %04X",
         ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_STATUS_RNG_SEED),
@@ -285,7 +294,8 @@ static void DebugToolsTools_SaveStateMenuOnInit(struct MenuProc* menu)
     char buf[64];
 
     DebugToolsTools_MenuOnInit(menu);
-    if (!DebugToolsTools_UsesCjkText())
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL
+        || !DebugToolsTools_UsesCjkText())
         return;
     if (DebugSaveFixture_IsPersistenceBlocked())
         sprintf(buf, "%s",
@@ -502,6 +512,7 @@ static bool DebugToolsPhaseControl_IsSafeRequestBoundary(void)
         return false;
 
     if (gameLock != 1
+        && !(gameLock == 0 && DebugTools_IsHubActive())
         && !(gameLock == 2 && DebugTools_IsHubActive()))
         return false;
 
@@ -699,7 +710,7 @@ static u8 DebugToolsPhaseControl_ConfirmTurnIncrement(
         return MENU_ACT_SND6B;
 
     DebugTools_EndSessionAfterMenuEnd(menu);
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsPhaseControl_ConfirmTurnDecrement(
@@ -713,7 +724,7 @@ static u8 DebugToolsPhaseControl_ConfirmTurnDecrement(
         return MENU_ACT_SND6B;
 
     DebugTools_EndSessionAfterMenuEnd(menu);
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsPhaseControl_ConfirmFactionMode(
@@ -726,7 +737,7 @@ static u8 DebugToolsPhaseControl_ConfirmFactionMode(
         return MENU_ACT_SND6B;
 
     DebugTools_EndSessionAfterMenuEnd(menu);
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsPhaseControl_ConfirmRedComputer(
@@ -806,7 +817,7 @@ extern CONST_DATA struct MenuDef gDebugToolsUnitAiMenuDef;
 
 static u8 DebugToolsUnit_CloseFlags(void)
 {
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static int DebugToolsUnit_HasConflict(void)
@@ -2301,7 +2312,7 @@ static u8 DebugToolsActions_UnitInspectSelected(struct MenuProc* menu, struct Me
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsUnitMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sUnitInspectAction = {
@@ -2383,7 +2394,7 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
         "Back",
         EXP_MSG_FRAMEWORK_BACK,
         0,
-        MenuCancelSelect),
+        DebugTools_CancelMenu),
     { 0 },
 };
 
@@ -2407,7 +2418,7 @@ static void DebugToolsConvoy_OnEnd(struct MenuProc* menu)
 }
 
 CONST_DATA struct MenuDef gDebugToolsConvoyMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sDebugToolsConvoyMenuItems,
     DebugToolsTools_MenuOnInit,
@@ -2443,7 +2454,7 @@ static u8 DebugToolsConvoy_ConfirmSelected(struct MenuProc* menu, struct MenuIte
             (u32)DEBUGTOOLS_CONVOY_TEST_ITEM, 0);
     }
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsActions_ConvoyInspectSelected(struct MenuProc* menu, struct MenuItemProc* item)
@@ -2464,7 +2475,7 @@ static u8 DebugToolsActions_ConvoyInspectSelected(struct MenuProc* menu, struct 
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsConvoyMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sConvoyInspectAction = {
@@ -2479,7 +2490,7 @@ static void DebugToolsFlag_OnEnd(struct MenuProc* menu)
 }
 
 CONST_DATA struct MenuDef gDebugToolsFlagMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sDebugToolsFlagMenuItems,
     DEBUGTOOLS_FLAG_MENU_ON_INIT,
@@ -2520,7 +2531,7 @@ static u8 DebugToolsFlag_ConfirmSelected(struct MenuProc* menu, struct MenuItemP
             gDebugToolsProbe.debugFlagLastValue, 0);
     }
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsActions_FlagInspectSelected(struct MenuProc* menu, struct MenuItemProc* item)
@@ -2537,11 +2548,14 @@ static u8 DebugToolsActions_FlagInspectSelected(struct MenuProc* menu, struct Me
 
     DebugTools_LogEvent(DEBUGTOOLS_LOG_FLAG_INSPECT,
         gDebugToolsProbe.chapterIndexSample, gDebugToolsProbe.debugFlagLastValue);
-    DebugToolsTools_DrawFlagStatus(values, redMode, greenMode);
+    if (DebugToolsDiagnostics_GetActiveMenu() != NULL)
+        DebugToolsTools_ShowStatusLine(values);
+    else
+        DebugToolsTools_DrawFlagStatus(values, redMode, greenMode);
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsFlagMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sFlagInspectAction = {
@@ -2556,7 +2570,7 @@ static void DebugToolsRng_OnEnd(struct MenuProc* menu)
 }
 
 CONST_DATA struct MenuDef gDebugToolsRngMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sDebugToolsRngMenuItems,
     DebugToolsTools_MenuOnInit,
@@ -2582,7 +2596,7 @@ static u8 DebugToolsRng_ConfirmSelected(struct MenuProc* menu, struct MenuItemPr
     gDebugToolsProbe.rngReseedTransactionCount++;
     DebugTools_LogEvent(DEBUGTOOLS_LOG_RNG_RESEED_APPLIED, DEBUGTOOLS_TOOLS_RNG_SEED, 0);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsActions_RngInspectSelected(struct MenuProc* menu, struct MenuItemProc* item)
@@ -2603,7 +2617,7 @@ static u8 DebugToolsActions_RngInspectSelected(struct MenuProc* menu, struct Men
 
     DebugTools_QueueSubmenuTransition(menu, &gDebugToolsRngMenuDef);
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sRngInspectAction = {
@@ -2629,7 +2643,7 @@ static void DebugToolsSaveFixturePreview_BuildMenuItems(void);
 static void DebugToolsSaveFixtureFinal_BuildMenuItems(void);
 static void DebugToolsSaveState_BuildReadOnlyMenuItems(void);
 
-static void DebugToolsSaveFixture_ShowStatus(void)
+static void DebugToolsSaveFixture_ShowStatusForMenu(struct MenuProc* menu)
 {
     const struct DebugSaveFixturePreview* preview =
         DebugSaveFixture_GetPreview();
@@ -2679,6 +2693,16 @@ static void DebugToolsSaveFixture_ShowStatus(void)
         }
     }
 
+    if (menu == NULL)
+        menu = DebugToolsDiagnostics_GetActiveMenu();
+
+    if (menu != NULL)
+    {
+        DebugToolsTools_ShowStatusLine(buf);
+        DebugToolsDiagnostics_DrawStatusText(menu, buf);
+        return;
+    }
+
 #ifdef MODERN
     if (DebugToolsTools_UsesCjkText())
     {
@@ -2690,10 +2714,14 @@ static void DebugToolsSaveFixture_ShowStatus(void)
     DebugToolsTools_ShowStatusLine(buf);
 }
 
+static void DebugToolsSaveFixture_ShowStatus(void)
+{
+    DebugToolsSaveFixture_ShowStatusForMenu(NULL);
+}
+
 static void DebugToolsSaveFixture_MenuOnInit(struct MenuProc* menu)
 {
-    (void)menu;
-    DebugToolsSaveFixture_ShowStatus();
+    DebugToolsSaveFixture_ShowStatusForMenu(menu);
 }
 
 static enum DebugSaveFixtureResult DebugToolsSaveFixture_PrepareSelected(void)
@@ -2800,7 +2828,7 @@ void DebugToolsSaveState_OnHubReturn(void)
 }
 
 CONST_DATA struct MenuDef gDebugToolsSaveStateMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sSaveFixtureMenuItemDefs,
     DEBUGTOOLS_SAVE_MENU_ON_INIT,
@@ -2812,37 +2840,37 @@ CONST_DATA struct MenuDef gDebugToolsSaveStateMenuDef = {
 };
 
 CONST_DATA struct MenuDef gDebugToolsSaveFixtureSourceMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sSaveFixtureMenuItemDefs,
     DEBUGTOOLS_SAVE_MENU_ON_INIT,
     DebugToolsSaveState_OnEnd,
     0,
-    MenuCancelSelect,
+    DebugTools_CancelMenu,
     0,
     0
 };
 
 CONST_DATA struct MenuDef gDebugToolsSaveFixturePreviewMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sSaveFixtureMenuItemDefs,
     DebugToolsSaveFixture_MenuOnInit,
     DebugToolsSaveFixturePreview_OnEnd,
     0,
-    MenuCancelSelect,
+    DebugTools_CancelMenu,
     0,
     0
 };
 
 CONST_DATA struct MenuDef gDebugToolsSaveFixtureFinalMenuDef = {
-    {1, 1, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
+    {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sSaveFixtureMenuItemDefs,
     DebugToolsSaveFixture_MenuOnInit,
     DebugToolsSaveFixtureFinal_OnEnd,
     0,
-    MenuCancelSelect,
+    DebugTools_CancelMenu,
     0,
     0
 };
@@ -2867,8 +2895,7 @@ static u8 DebugToolsSaveFixture_PrepareSource(
     DebugTools_QueueSubmenuTransition(
         menu,
         &gDebugToolsSaveFixturePreviewMenuDef);
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A
-        | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsSaveFixture_Game0Selected(
@@ -2921,6 +2948,7 @@ static int DebugToolsSaveFixture_CompletionDraw(
 {
     char buf[64];
 
+    ClearText(&item->text);
     sprintf(buf, "%s %d",
         DEBUGTOOLS_LOCALIZED_TEXT(
             EXP_MSG_DEBUG_SAVE_FIXTURE_COMPLETION,
@@ -2943,6 +2971,7 @@ static int DebugToolsSaveFixture_TacticianDraw(
     char buf[64];
     const char* value;
 
+    ClearText(&item->text);
     value = sSaveFixtureOverrides.tacticianMode
         == DEBUG_SAVE_FIXTURE_TACTICIAN_KEEP
         ? DEBUGTOOLS_LOCALIZED_TEXT(
@@ -3027,8 +3056,7 @@ static u8 DebugToolsSaveFixture_ArmSelected(
     DebugTools_QueueSubmenuTransition(
         menu,
         &gDebugToolsSaveFixtureFinalMenuDef);
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A
-        | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static u8 DebugToolsSaveFixture_ContinueSelected(
@@ -3055,8 +3083,7 @@ static u8 DebugToolsSaveFixture_ContinueSelected(
     }
 
     sSaveFixtureHandoff = 1;
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A
-        | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 static void DebugToolsSaveFixturePreview_BuildMenuItems(void)
@@ -3096,7 +3123,7 @@ static void DebugToolsSaveFixturePreview_BuildMenuItems(void)
 
     sSaveFixtureMenuItemDefs[3].name = "Back";
     sSaveFixtureMenuItemDefs[3].isAvailable = MenuAlwaysEnabled;
-    sSaveFixtureMenuItemDefs[3].onSelected = MenuCancelSelect;
+    sSaveFixtureMenuItemDefs[3].onSelected = DebugTools_CancelMenu;
     DEBUGTOOLS_LOCALIZE_ITEM(
         &sSaveFixtureMenuItemDefs[3],
         EXP_MSG_FRAMEWORK_BACK);
@@ -3112,7 +3139,7 @@ static void DebugToolsSaveFixtureFinal_BuildMenuItems(void)
 
     sSaveFixtureMenuItemDefs[0].name = "Back";
     sSaveFixtureMenuItemDefs[0].isAvailable = MenuAlwaysEnabled;
-    sSaveFixtureMenuItemDefs[0].onSelected = MenuCancelSelect;
+    sSaveFixtureMenuItemDefs[0].onSelected = DebugTools_CancelMenu;
     DEBUGTOOLS_LOCALIZE_ITEM(
         &sSaveFixtureMenuItemDefs[0],
         EXP_MSG_FRAMEWORK_BACK);
@@ -3194,7 +3221,7 @@ static void DebugToolsSaveFixtureSource_BuildMenuItems(void)
 
     sSaveFixtureMenuItemDefs[item].name = "Back";
     sSaveFixtureMenuItemDefs[item].isAvailable = MenuAlwaysEnabled;
-    sSaveFixtureMenuItemDefs[item].onSelected = MenuCancelSelect;
+    sSaveFixtureMenuItemDefs[item].onSelected = DebugTools_CancelMenu;
     DEBUGTOOLS_LOCALIZE_ITEM(
         &sSaveFixtureMenuItemDefs[item],
         EXP_MSG_FRAMEWORK_BACK);
@@ -3260,7 +3287,7 @@ static u8 DebugToolsActions_SaveStateInspectSelected(
             &gDebugToolsSaveStateMenuDef);
     }
 
-    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
 }
 
 CONST_DATA static struct DebugToolsAction sSaveStateInspectAction = {

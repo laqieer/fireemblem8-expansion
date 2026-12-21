@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "global.h"
+#include "hardware.h"
 #include "uimenu.h"
 #include "proc.h"
 #include "expansion_debugtools.h"
@@ -132,7 +133,23 @@ int main(void)
     CHECK(strcmp(gDebugToolsWeatherMenuDef.menuItems[0].name, "Weather") == 0, "weather item name must be \"Weather\"");
     CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onDraw == DebugMenu_WeatherDraw, "weather item onDraw must be the real dormant DebugMenu_WeatherDraw");
     CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onSelected == DebugMenu_WeatherEffect, "weather item onSelected must be the real dormant DebugMenu_WeatherEffect");
-    CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onIdle == DebugMenu_WeatherIdle, "weather item onIdle must be the real dormant DebugMenu_WeatherIdle");
+    CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onIdle != NULL, "weather item must wire a guarded onIdle wrapper");
+    gKeyStatusPtr->newKeys = 0;
+    CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onIdle(NULL, NULL) == 0,
+          "idle weather tick with no directional key must be a no-op");
+    CHECK(gDebugToolsActionsHostStub_WeatherIdleCallCount == 0,
+          "idle weather tick must not call DebugMenu_WeatherIdle/redraw VRAM (prevents flicker)");
+    gKeyStatusPtr->newKeys = DPAD_RIGHT;
+    CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onIdle(NULL, NULL) == 0,
+          "weather RIGHT press must delegate cleanly");
+    CHECK(gDebugToolsActionsHostStub_WeatherIdleCallCount == 1,
+          "weather RIGHT press must delegate to the real dormant DebugMenu_WeatherIdle");
+    gKeyStatusPtr->newKeys = DPAD_LEFT;
+    CHECK(gDebugToolsWeatherMenuDef.menuItems[0].onIdle(NULL, NULL) == 0,
+          "weather LEFT press must delegate cleanly");
+    CHECK(gDebugToolsActionsHostStub_WeatherIdleCallCount == 2,
+          "weather LEFT press must delegate to the real dormant DebugMenu_WeatherIdle");
+    gKeyStatusPtr->newKeys = 0;
     CHECK(gDebugToolsWeatherMenuDef.menuItems[0].isAvailable == MenuAlwaysEnabled, "weather item must always be available");
     CHECK(gDebugToolsWeatherMenuDef.menuItems[0].overrideId == 0xE0, "weather item overrideId must be the reserved 0xE0");
     CHECK(AllZero(&gDebugToolsWeatherMenuDef.menuItems[1], sizeof(gDebugToolsWeatherMenuDef.menuItems[1])),

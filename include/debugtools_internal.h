@@ -100,6 +100,9 @@ char* DebugToolsDiagnostics_GetStatusBuffer(void);
 void DebugToolsDiagnostics_DrawStatusText(
     struct MenuProc* menu,
     const char* text);
+void DebugToolsDiagnostics_ClearOwnedSurface(void);
+void DebugToolsTitle_EnterOverlay(void);
+void DebugToolsTitle_ExitOverlay(void);
 enum DebugToolsResult DebugToolsDiagnostics_RefreshSnapshot(void);
 void DebugToolsDiagnostics_RecordViewOpen(int engineView);
 void DebugToolsDiagnostics_OnSessionRestored(void);

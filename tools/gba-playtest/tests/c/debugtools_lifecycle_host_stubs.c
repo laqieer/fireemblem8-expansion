@@ -648,6 +648,10 @@ void DebugToolsDiagnostics_DrawStatusText(
     (void)text;
 }
 
+void DebugToolsDiagnostics_ClearOwnedSurface(void)
+{
+}
+
 enum DebugToolsResult DebugToolsDiagnostics_RefreshSnapshot(void)
 {
     return DEBUGTOOLS_OK;
