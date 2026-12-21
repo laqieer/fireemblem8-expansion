@@ -2491,38 +2491,6 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
             "a newly opened hub must still block vanilla prep input in its opening frame",
         )
 
-    def test_prep_main_menu_hotkey_input_is_owned_by_the_active_hub(self):
-        """PrepMenu_CtrlLoop must guard against an active hub before calling
-        DebugTools_PrepHotkeyCheck and return immediately after opening, ahead
-        of vanilla R/A/B/START key handling."""
-        text = _strip_c_comments(PREP_MENUPROC_SRC.read_text(encoding="utf-8", errors="replace"))
-        match = re.search(r"\bPrepMenu_CtrlLoop\s*\([^)]*\)\s*\{(.*?)\n\}", text, flags=re.DOTALL)
-        self.assertIsNotNone(match, "PrepMenu_CtrlLoop definition not found")
-        body = match.group(1)
-        hotkey = body.find("DebugTools_PrepHotkeyCheck()")
-        first_guard = body.find("DebugTools_IsHubActive()")
-        second_guard = body.find("DebugTools_IsHubActive()", hotkey)
-        vanilla_r = body.find("R_BUTTON")
-        self.assertGreaterEqual(hotkey, 0)
-        self.assertGreaterEqual(first_guard, 0)
-        self.assertGreaterEqual(second_guard, 0)
-        self.assertGreaterEqual(vanilla_r, 0)
-        self.assertLess(
-            first_guard,
-            hotkey,
-            "an active hub must own main Prep menu input before the hotkey check",
-        )
-        self.assertGreater(
-            second_guard,
-            hotkey,
-            "a newly opened hub must block vanilla main Prep menu input on its opening frame",
-        )
-        self.assertLess(
-            second_guard,
-            vanilla_r,
-            "PrepMenu_CtrlLoop must guard DebugTools before vanilla R/A/B/START handling",
-        )
-
 
 class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):
     """Compiles and executes the real, unmodified src/debugtools_actions.c

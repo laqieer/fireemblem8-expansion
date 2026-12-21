@@ -75,8 +75,8 @@
  * and Prep map menu; and PrepScreenProc_MapIdle, src/prep_sallycursor.c,
  * for Prep View-Map). All three contexts default to the same unified
  * SELECT+R combo (distinct from every bare single-button R/L/START read
- * and from both console soft-reset combos), while preserving the three
- * separate macro names so downstream overrides remain source-compatible. */
+ * and soft-reset combo; map entry yields to Autoplay's SELECT+START+R),
+ * keeping all three macro names source-compatible for overrides. */
 #ifndef FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK
 #define FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK (SELECT_BUTTON | R_BUTTON)
 #endif
