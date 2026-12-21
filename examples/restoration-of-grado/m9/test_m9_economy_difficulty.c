@@ -173,6 +173,7 @@ static int sNoGrindCombatExp = 0;
 static int sNoGrindStaffExp = 0;
 static int sNoGrindHealsExecuted = 0;
 static int sNoGrindHpLostTotal = 0;
+static int sNoGrindHpLevelUpGapTotal = 0;
 static int sNoGrindHpHealedTotal = 0;
 static int sNoGrindWeaponUsesConsumed = 0;
 static int sNoGrindStaffUsesConsumed = 0;
@@ -3103,6 +3104,7 @@ struct NoGrindSimReport
     int healsExecuted;
     int vulneraryUsesConsumed;
     int hpLostTotal;
+    int hpLevelUpGapTotal;
     int hpHealedTotal;
     int weaponUsesConsumed;
     int staffUsesConsumed;
@@ -4419,7 +4421,12 @@ static int SimPerformRealStaffAction(
         if (hBu.unit.exp != UNIT_EXP_DISABLED)
             hBu.unit.exp = (u8)(hBu.unit.exp + sExp);
         CheckBattleUnitLevelUp(&hBu);
-        UpdateUnitFromBattle(healer, &hBu);
+        {
+            int maxHpBefore = GetUnitMaxHp(healer);
+            UpdateUnitFromBattle(healer, &hBu);
+            if (GetUnitMaxHp(healer) > maxHpBefore)
+                out->hpLevelUpGapTotal += (GetUnitMaxHp(healer) - maxHpBefore);
+        }
 
         out->staffUsesConsumed++;
         out->healsExecuted++;
@@ -4819,7 +4826,12 @@ static int SimChapterPhase3_CombatAndHealing(
                 if (gBattleTarget.canCounter)
                     gBattleTarget.unit.items[gBattleTarget.weaponSlotIndex] = gBattleTarget.weapon;
 
-                UpdateUnitFromBattle(best.fighter, &gBattleActor);
+                {
+                    int maxHpBefore = GetUnitMaxHp(best.fighter);
+                    UpdateUnitFromBattle(best.fighter, &gBattleActor);
+                    if (GetUnitMaxHp(best.fighter) > maxHpBefore)
+                        out->hpLevelUpGapTotal += (GetUnitMaxHp(best.fighter) - maxHpBefore);
+                }
                 UpdateUnitFromBattle(foe, &gBattleTarget);
 
                 out->combatExp += gBattleActor.expGain;
@@ -5458,6 +5470,7 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     EXPECT(simNorm.bossesDefeated >= 12);
     EXPECT(simNorm.combatExp > 0 && simNorm.staffExp > 0);
     EXPECT(simNorm.hpLostTotal > 0 && simNorm.hpHealedTotal > 0);
+    EXPECT(simNorm.hpHealedTotal <= simNorm.hpLostTotal + simNorm.hpLevelUpGapTotal);
     EXPECT(simNorm.healsExecuted > 0 && simNorm.staffUsesConsumed == simNorm.healsExecuted);
     EXPECT(simNorm.weaponUsesConsumed > 0 && simNorm.weaponUsesRemaining > 0 && simNorm.staffUsesRemaining > 0);
     EXPECT(simNorm.goldEarned == sMandatoryOnlyFinalGold);
@@ -5478,6 +5491,7 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     sTotalNoGrindExpBudget            = simNorm.totalExp;
     sNoGrindHealsExecuted             = simNorm.healsExecuted;
     sNoGrindHpLostTotal               = simNorm.hpLostTotal;
+    sNoGrindHpLevelUpGapTotal         = simNorm.hpLevelUpGapTotal;
     sNoGrindHpHealedTotal             = simNorm.hpHealedTotal;
     sNoGrindWeaponUsesConsumed        = simNorm.weaponUsesConsumed;
     sNoGrindStaffUsesConsumed         = simNorm.staffUsesConsumed;
@@ -11113,6 +11127,7 @@ int main(void)
         "  \"no_grind_exp_budget\": %d,\n"
         "  \"no_grind_heals_executed\": %d,\n"
         "  \"no_grind_hp_lost_total\": %d,\n"
+        "  \"no_grind_hp_levelup_gap_total\": %d,\n"
         "  \"no_grind_hp_healed_total\": %d,\n"
         "  \"no_grind_weapon_uses_consumed\": %d,\n"
         "  \"no_grind_staff_uses_consumed\": %d,\n"
@@ -11208,6 +11223,7 @@ int main(void)
         sTotalNoGrindExpBudget,
         sNoGrindHealsExecuted,
         sNoGrindHpLostTotal,
+        sNoGrindHpLevelUpGapTotal,
         sNoGrindHpHealedTotal,
         sNoGrindWeaponUsesConsumed,
         sNoGrindStaffUsesConsumed,

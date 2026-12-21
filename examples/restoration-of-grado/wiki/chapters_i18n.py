@@ -1023,9 +1023,18 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["加姆（杜塞尔/德兹拉/哈里克）与格莱普尼尔（克诺鲁/尤安）配合上一章的袭魔之枪（阿米莉娅/科玛古/塔娜），是对抗终章魔物与「帝国之梦」的绝对王牌！"],
-            "en": ["Garm (Duessel/Dozla/Halric), Gleipnir (Knoll/Ewan), and Ch.16's Bright Lance (Amelia/Cormag/Tana) are your premier weapons for Ch.Final!"],
-            "ja": ["ガルム・グレイプニルと前章の撃魔のやりは終章の魔物＆『帝国の夢』戦における強力な切り札です！"],
+            "zh-Hans": [
+                "加姆（杜塞尔/德兹拉/哈里克）与格莱普尼尔（克诺鲁/尤安）配合上一章的袭魔之枪（阿米莉娅/科玛古/塔娜），是对抗终章魔物与「帝国之梦」的绝对王牌！",
+                "皇陵左下方 `(2..5, 11..13)` 设有下沉式水池地形，天马与飞龙单位可飞越水面机动或救出步兵单位避开地面敌军追击。",
+            ],
+            "en": [
+                "Garm (Duessel/Dozla/Halric), Gleipnir (Knoll/Ewan), and Ch.16's Bright Lance (Amelia/Cormag/Tana) are your premier weapons for Ch.Final!",
+                "The southwest sunken water basin `(2..5, 11..13)` is traversable only by fliers—Pegasus and Wyvern units can use it to flank or shelter rescued allies from ground foes.",
+            ],
+            "ja": [
+                "ガルム・グレイプニルと前章の撃魔のやりは終章の魔物＆『帝国の夢』戦における強力な切り札です！",
+                "南西 `(2..5, 11..13)` の沈水プールは飛行系のみ進入可能なため、ペガサスやドラゴンナイトの機動・救出退避ポイントとして活用できます。",
+            ],
         },
         "rewards": [
             {"coord": "(10, 2)", "kind": {"zh-Hans": "祈愿石碑（外传关键）", "en": "Prayer Stele (Gaiden Key)", "ja": "祈りの石碑（外伝条件）"},

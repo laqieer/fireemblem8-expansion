@@ -2339,13 +2339,18 @@ static void RunTestReview6403486787Regressions(void)
         s8 y;
         int expectPillageId;
         int expectCloseId;
-        u16 expectRuinsTile;
+        s8 expectOrigX;
+        s8 expectOrigY;
+        u8 expectSizeX;
+        u8 expectSizeY;
+        int gateOffset;
+        u16 expectRuinsGateTile;
         u16 expectClosedTile;
     } kM3Villages[4] = {
-        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 0x0CD0u, 0x0CD0u }, /* TC3 indoor office */
-        { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 0x0B90u, 0x0080u }, /* TC2 town village */
-        { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 0x0B90u, 0x0080u }, /* TC2 town village */
-        { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 0x0E1Cu, 0x0E50u }, /* TC6 desert village */
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0CD0u, 0x0CD0u }, /* TC3 indoor office 1x2 */
+        { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 4,  1, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
+        { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 12, 9, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
+        { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 7,  8, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
     };
     int i;
 
@@ -2365,9 +2370,9 @@ static void RunTestReview6403486787Regressions(void)
             if (mc->id == kM3Villages[i].expectPillageId)
             {
                 const u16 * tiles = (const u16 *)mc->data;
-                EXPECT(mc->xOrigin == kM3Villages[i].x && mc->yOrigin == kM3Villages[i].y - 1);
-                EXPECT(mc->xSize == 1 && mc->ySize == 2);
-                EXPECT(tiles != NULL && tiles[0] == 0x0000 && tiles[1] == kM3Villages[i].expectRuinsTile);
+                EXPECT(mc->xOrigin == kM3Villages[i].expectOrigX && mc->yOrigin == kM3Villages[i].expectOrigY);
+                EXPECT(mc->xSize == kM3Villages[i].expectSizeX && mc->ySize == kM3Villages[i].expectSizeY);
+                EXPECT(tiles != NULL && tiles[kM3Villages[i].gateOffset] == kM3Villages[i].expectRuinsGateTile);
                 foundPillage = 1;
             }
             else if (mc->id == kM3Villages[i].expectCloseId)

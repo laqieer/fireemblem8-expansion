@@ -1019,8 +1019,8 @@ static void RunTestCh09MedicalNetwork(void)
         EXPECT(mc != NULL);
         ruins = (const u16 *)mc[0].data;
         closed = (const u16 *)mc[1].data;
-        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2 && mc[0].yOrigin == 2 && mc[0].xSize == 1 && mc[0].ySize == 2
-            && ruins != NULL && ruins[0] == 0x0000 && ruins[1] == 0x0B90);
+        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 1 && mc[0].yOrigin == 2 && mc[0].xSize == 3 && mc[0].ySize == 2
+            && ruins != NULL && ruins[0] == 0x0B90 && ruins[4] == 0x0C14);
         EXPECT(mc[1].id == 1 && mc[1].xOrigin == 2 && mc[1].yOrigin == 3 && mc[1].xSize == 1 && mc[1].ySize == 1
             && closed != NULL && closed[0] == 0x0080);
         EXPECT(mc[2].id == -1);

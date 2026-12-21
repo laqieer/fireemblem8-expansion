@@ -62,7 +62,7 @@ static const struct UnitDefinition sGradoCh18Enemies[] = {
     { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_PALADIN, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 6,  .yPosition = 10, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_HERO,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 13, .yPosition = 10, .items = { ITEM_SWORD_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_LUND,            .classIndex = CLASS_SAGE,    .allegiance = FACTION_ID_RED, .level = 10, .xPosition = 15, .yPosition = 11, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_RODERICH,        .classIndex = CLASS_GENERAL, .allegiance = FACTION_ID_RED, .level = 15, .xPosition = 10, .yPosition = 11, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_AXE_TOMAHAWK }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,        .classIndex = CLASS_GENERAL, .allegiance = FACTION_ID_RED, .level = 15, .xPosition = 10, .yPosition = 10, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_AXE_TOMAHAWK }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 

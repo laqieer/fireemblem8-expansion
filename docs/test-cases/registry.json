@@ -7546,6 +7546,43 @@
           "evidence": "scripts/modernize/tests/test_linker_checks.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-MAPS-002",
+      "title": "Coherent multi-tile map arrangement, landmark integrity, and 22-chapter ground walkability",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/593"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-maps-002-coherent-multi-tile-map-arrangement-landmark-integrity-and-22-chapter-ground-walkability",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado maps satisfy directional 8x8 border-edge metatile adjacency, ordered 3x3/3x2 villages with full-footprint ruins MapChanges, clean indoor TC3 metatiles, 2D shop terrain bindings, per-class movCostTable[0] spawn validity, initial-deployment ground walkability, Turn-1 pillager counterplay, 22-chapter M9/M10 tactical clearability, and trilingual wiki parity.",
+      "prerequisites": "Repository root with Python 3, Pillow, NumPy, modern arm-none-eabi toolchain, and libmGBA for native runtime checks.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul scripts.assets.tests.test_grado_visuals -v, Grado m1-m6/m9/m10 slice verifiers, wiki unit tests + generate_wiki.py --validate, make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc), and python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v.",
+      "expected_result": "All 22 maps have >=15 distinct metatiles per map, complete 9-tile 3x3 outdoor village structures, zero outdoor remnant metatile 128 in indoor TC3 maps, valid TERRAIN_VENDOR/TERRAIN_ARMORY shop bindings, zero non-flying spawns on impassable MovCost_CommonT2Normal tiles, full ground-infantry BFS reachability to every Village/House/Chest/Shop/Seize target across all 22 chapters, green M9 55-assertion no-grind/legal-turn clearability (staff_casts >= 1, restores >= 1) and M10 alpha checks, and clean 107-page trilingual wiki + 22 Live Game Map PNG validation.",
+      "negative_control": "FE8_PROJECT=default leaves stock FE8 maps untouched; test_grado_maps_overhaul.py rejects 1x1/incomplete village blocks, indoor TC3 metatile 128 stamps, and walled-off unreachable chapter objectives.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/; dependencies and conflicts: none; preserves CH-00/CH-02 native visual probes and vanilla FE8 builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save format or migration change.",
+      "cleanup": "Temporary build and wiki-validation directories are removed automatically on test exit.",
+      "limitations": "Automated checks establish multi-tile landmark structure, ground reachability, combat/economy clearability, and pixel-level map decoding; subjective visual craft remains supplementary inspection.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        },
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
     }
   ]
 }

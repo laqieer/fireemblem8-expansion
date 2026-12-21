@@ -1673,9 +1673,9 @@ static void RunTestCh16SouthernFissure(void)
         EXPECT(mc[2].id == 2 && mc[2].xOrigin == 16 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1);
         EXPECT(((const u16 *)mc[2].data)[0] == 0x0004u);
         EXPECT(mc[3].id == -1);
-        EXPECT(mc13 != NULL && mc13[0].id == 0 && mc13[0].xOrigin == 2 && mc13[0].yOrigin == 1 && mc13[0].ySize == 2);
+        EXPECT(mc13 != NULL && mc13[0].id == 0 && mc13[0].xOrigin == 1 && mc13[0].yOrigin == 0 && mc13[0].xSize == 3 && mc13[0].ySize == 3);
         EXPECT(mc13[1].id == 1 && mc13[1].xOrigin == 2 && mc13[1].yOrigin == 2 && mc13[1].ySize == 1 && mc13[2].id == -1);
-        EXPECT(mc14 != NULL && mc14[0].id == 0 && mc14[0].xOrigin == 2 && mc14[0].yOrigin == 9 && mc14[0].ySize == 2);
+        EXPECT(mc14 != NULL && mc14[0].id == 0 && mc14[0].xOrigin == 1 && mc14[0].yOrigin == 9 && mc14[0].xSize == 3 && mc14[0].ySize == 2);
         EXPECT(mc14[1].id == 1 && mc14[1].xOrigin == 2 && mc14[1].yOrigin == 10 && mc14[1].ySize == 1);
         EXPECT(mc14[2].id == 2 && mc14[2].xOrigin == 15 && mc14[2].yOrigin == 2 && ((const u16 *)mc14[2].data)[0] == 0x0100u && mc14[3].id == -1);
         EXPECT(mc15 != NULL && mc15[0].id == 0 && mc15[0].xOrigin == 14 && mc15[0].yOrigin == 2 && ((const u16 *)mc15[0].data)[0] == 0x0100u && mc15[1].id == -1);

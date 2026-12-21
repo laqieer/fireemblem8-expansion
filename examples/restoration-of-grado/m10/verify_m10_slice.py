@@ -1586,6 +1586,7 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "gUnitArrayRed",
     "gUnitArrayGreen",
     "gItemData",
+    "sTrapPool",
     "TerrainMoveCost_Ballista",
     "gPermanentFlagBits",
     "gChapterFlagBits",
@@ -1810,6 +1811,7 @@ def _verify_terrain_self_test_rec(rec: dict[str, Any]) -> dict[str, Any]:
     if (
         rec.get("mode") != "terrain_self_test"
         or rec.get("ram_mutations") != 0
+        or rec.get("danger_self_test_passed") is not True
         or not rec.get("all_passed")
     ):
         raise M10VerificationError(f"M10 terrain self-test failed: {rec}")

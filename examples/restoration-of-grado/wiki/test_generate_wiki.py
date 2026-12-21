@@ -37,6 +37,22 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         second = generate_wiki.build_all_pages(self.game)
         self.assertEqual(self.pages, second)
 
+    def test_all_chapter_terrains_mapped_in_terrain_char(self) -> None:
+        used_terrains = {
+            terr
+            for ch in self.game.chapters
+            for row in ch.terrain_grid
+            for terr in row
+        }
+        unmapped = sorted(t for t in used_terrains if t not in generate_wiki.TERRAIN_CHAR)
+        self.assertEqual(
+            unmapped,
+            [],
+            f"Unmapped terrain constants in Tactical Terrain Map TERRAIN_CHAR: {unmapped}",
+        )
+        for wall_terr in ("TERRAIN_BRACE", "TERRAIN_TILE_2C", "TERRAIN_TILE_2E", "TERRAIN_BONE", "TERRAIN_DARK"):
+            self.assertEqual(generate_wiki.TERRAIN_CHAR[wall_terr], "#")
+
     def test_cli_write_and_validate_in_temp_dir(self) -> None:
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
