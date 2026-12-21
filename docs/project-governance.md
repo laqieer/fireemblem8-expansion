@@ -95,11 +95,14 @@ guaranteed private-disclosure email address, contact method, or SLA.
 ### Project wiki
 
 The [fireemblem8-expansion project wiki](https://github.com/laqieer/fireemblem8-expansion/wiki)
-is maintained as a concise navigation portal. Its Home page and sidebar link
-to the versioned repository documentation; they do not duplicate the full
-technical guides. The Markdown files under `docs/` and the repository root
-remain authoritative because they are reviewed with source changes and checked
-by `scripts/check_docs.py` in CI.
+is maintained as a navigation portal for framework documentation and also hosts
+the generated trilingual (`zh-Hans`, `en`, `ja`) player walkthrough and
+game-data wiki for the bundled `examples/restoration-of-grado` campaign
+(see [`examples/restoration-of-grado/wiki/README.md`](../examples/restoration-of-grado/wiki/README.md)).
+For the core framework, its Home page and sidebar link to the versioned
+repository documentation without duplicating technical guides; the Markdown
+files under `docs/` and the repository root remain authoritative and are
+checked by `scripts/check_docs.py` in CI.
 
 Wiki changes are reviewed manually in the separate
 `fireemblem8-expansion.wiki.git` repository. Repository CI does not fetch or

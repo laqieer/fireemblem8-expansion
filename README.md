@@ -27,7 +27,12 @@ selector behavior, and validation commands are in
 📚 **[Full documentation index](docs/README.md)** — start there for
 architecture, support matrix, governance, and migration guides. The
 **[project wiki](https://github.com/laqieer/fireemblem8-expansion/wiki)**
-is a concise navigation portal to those authoritative repository docs.
+provides a navigation portal to those authoritative repository docs and hosts
+the trilingual player walkthrough and game-data wiki for the bundled
+**Restoration of Grado** example project
+([简体中文](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-ZH) ·
+[English](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-EN) ·
+[日本語](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-JA)).
 
 ## Quick start
 
