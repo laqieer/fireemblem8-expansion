@@ -468,6 +468,11 @@ void PrepMenu_CtrlLoop(struct ProcPrepMenu * proc)
         DebugTools_ClearPrepMenuRedrawPending();
         if (atMenu != NULL)
         {
+            /* Move PrepMenu off PrepMenu_CtrlLoop (label 1) to its frozen idle
+             * label (label 2) before redirecting AtMenu to label 6, so AtMenu's
+             * multi-yield teardown completes through AtMenu_UnlockGame and
+             * EndAllProcChildren instead of being reset every frame. */
+            Proc_Goto(proc, 2);
             Proc_Goto(atMenu, 6);
             return;
         }
