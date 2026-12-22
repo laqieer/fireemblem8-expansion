@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "global.h"
+#include "ap.h"
 #include "bm.h"
 #include "bmlib.h"
 #include "fontgrp.h"
@@ -54,6 +55,14 @@ static int sMapHandoffCalls = 0;
 static int sStartHelpBoxCalls = 0;
 static int sCloseHelpBoxCalls = 0;
 static int sShowHandCalls = 0;
+static int sHideHandCalls = 0;
+static int sApSetParamCalls = 0;
+static int sLastApX = 0;
+static int sLastApY = 0;
+static int sPutSpriteExtCalls = 0;
+static struct PrepSpriteDrawProc sFakeSpriteDrawProc = {0};
+static struct APProc sFakeApProc = {0};
+static int sSpriteDrawAlive = 1;
 static int sOnPressBCalls = 0;
 static int sOnPressStartCalls = 0;
 static int sCmdEffectCalls = 0;
@@ -135,6 +144,50 @@ void ShowSysHandCursor(int x, int y, int width, u16 oam2)
     (void)width;
     (void)oam2;
     sShowHandCalls++;
+}
+
+void HideSysHandCursor(void)
+{
+    sHideHandCalls++;
+}
+
+void APProc_SetParameters(struct APProc* proc, int x, int y, int tileBase)
+{
+    (void)proc;
+    (void)tileBase;
+    sApSetParamCalls++;
+    sLastApX = x;
+    sLastApY = y;
+}
+
+void PutSpriteExt(int layer, int xOam1, int yOam0, const u16* obj, int oam2)
+{
+    (void)layer;
+    (void)xOam1;
+    (void)yOam0;
+    (void)obj;
+    (void)oam2;
+    sPutSpriteExtCalls++;
+}
+
+u16 CONST_DATA gObject_32x16[] = {0};
+u16 CONST_DATA Sprite_PrepStartButton[] = {0};
+u16 CONST_DATA Sprite_PrepBButton[] = {0};
+u16 CONST_DATA obj_PrepUnitselect_1[] = {0};
+u16 CONST_DATA AP_DrawPreparationsBanner[] = {0};
+int Prep_HasUnitDeployed(void) { return 0; }
+void ForceSyncUnitSpriteSheet(void) {}
+ProcPtr APProc_Create(const void* apDef, int x, int y, int tileBase, int anim, int aObjNode)
+{
+    (void)apDef; (void)x; (void)y; (void)tileBase; (void)anim; (void)aObjNode;
+    return NULL;
+}
+void APProc_Delete(struct APProc* proc) { (void)proc; }
+bool8 IsChapterMonsterSpawnActive(u8 chapter) { (void)chapter; return false; }
+const struct ROMChapterData* GetROMChapterStruct(unsigned chIndex)
+{
+    (void)chIndex;
+    return NULL;
 }
 
 void DisplayFrozenUiHand(int x, int y)
@@ -268,6 +321,8 @@ ProcPtr Proc_Find(const struct ProcCmd* script)
         return sAtMenuAlive ? (ProcPtr)&sFakeAtMenuProc : NULL;
     if (script == ProcScr_PrepMenu)
         return (ProcPtr)sActivePrepMenu;
+    if (script == ProcScr_PrepScreenSpriteDraw)
+        return sSpriteDrawAlive ? (ProcPtr)&sFakeSpriteDrawProc : NULL;
     return NULL;
 }
 
@@ -525,10 +580,25 @@ int main(void)
     sStartHelpBoxCalls = 0;
     sOnPressBCalls = 0;
     sShowHandCalls = 0;
+    sHideHandCalls = 0;
+    sApSetParamCalls = 0;
+    sLastApY = 16;
+    sFakeSpriteDrawProc.apProc = &sFakeApProc;
+    sFakeSpriteDrawProc.kind = 0;
+    sFakeSpriteDrawProc.buttonStartSolid = 1;
+    sFakeSpriteDrawProc.buttonBSolid = 1;
     SetKeys(SELECT_BUTTON | R_BUTTON, R_BUTTON, 0);
     PrepMenu_CtrlLoop(&prepMenu);
     CHECK(DebugTools_IsHubActive(),
           "SELECT+R inside PrepMenu_CtrlLoop must open Debug-Tools hub");
+    CHECK(sHideHandCalls == 1,
+          "opening hub from PrepMenu_CtrlLoop must call HideSysHandCursor()");
+    CHECK(sApSetParamCalls >= 1 && sLastApY == 200,
+          "opening hub on AtMenu must move Preparations AP banner offscreen (y=200)");
+    sPutSpriteExtCalls = 0;
+    PrepSpriteDraw_Loop(&sFakeSpriteDrawProc);
+    CHECK(sPutSpriteExtCalls == 0 && sLastApY == 200,
+          "PrepSpriteDraw_Loop must draw zero Prep sprites while hub is active");
     CHECK(gDebugToolsProbe.hubOpenCount == 3,
           "main Prep menu SELECT+R must increment hubOpenCount to 3");
     CHECK(gDebugToolsProbe.prepScreenObservedCount == 1,
@@ -560,16 +630,47 @@ int main(void)
     CHECK((gKeyStatusPtr->newKeys & R_BUTTON) == 0,
           "reentrant prep SELECT+R must consume R from newKeys");
 
-    /* 6. Normal hub session end triggers AtMenu panel redraw on next PrepMenu tick! */
+    /* 6. Normal hub session end triggers AtMenu overlay exit + panel/sprite restore! */
+    {
+        u8 savedPrios = 0;
+        u8 savedBg2On = 0;
+        gLCDControlBuffer.bg0cnt.priority = 0;
+        gLCDControlBuffer.bg1cnt.priority = 2;
+        gLCDControlBuffer.bg2cnt.priority = 1;
+        gLCDControlBuffer.dispcnt.bg2_on = 1;
+        sClearBgCalls = 0;
+        sHideHandCalls = 0;
+        sLastApY = 16;
+        DebugToolsPrep_EnterAtMenuOverlay(&savedPrios, &savedBg2On);
+        CHECK(gLCDControlBuffer.bg0cnt.priority == 0
+              && gLCDControlBuffer.bg1cnt.priority == 1
+              && gLCDControlBuffer.bg2cnt.priority == 2
+              && gLCDControlBuffer.dispcnt.bg2_on == 0
+              && sClearBgCalls == 1 && sHideHandCalls == 1 && sLastApY == 200,
+              "real DebugToolsPrep_EnterAtMenuOverlay must isolate BG priorities, hide BG2/cursor/banner, and clear BG0/BG1");
+        DebugToolsPrep_ExitAtMenuOverlay(savedPrios, savedBg2On);
+        CHECK(gLCDControlBuffer.bg0cnt.priority == 0
+              && gLCDControlBuffer.bg1cnt.priority == 2
+              && gLCDControlBuffer.bg2cnt.priority == 1
+              && gLCDControlBuffer.dispcnt.bg2_on == 1,
+              "real DebugToolsPrep_ExitAtMenuOverlay must restore exact AtMenu BG priorities and BG2 visibility");
+    }
     DebugToolsDiagnostics_OnSessionRestored();
     CHECK(!DebugTools_IsHubActive(), "restored session must deactivate hub");
     sClearBgCalls = 0;
     sDecompressCalls = 0;
     sFillTileRectCalls = 0;
+    sPutSpriteExtCalls = 0;
+    DebugTools_RestorePrepMenuScreen();
+    CHECK(sLastApX == 60 && sLastApY == 16,
+          "DebugTools_RestorePrepMenuScreen must restore Preparations banner to (60,16)");
+    CHECK(sClearBgCalls == 1 && sDecompressCalls == 2 && sFillTileRectCalls == 2,
+          "DebugTools_RestorePrepMenuScreen must clear BG0/BG1 and restore both AtMenu panels");
+    PrepSpriteDraw_Loop(&sFakeSpriteDrawProc);
+    CHECK(sPutSpriteExtCalls > 0 && sLastApY == 16,
+          "PrepSpriteDraw_Loop must resume drawing Prep sprites after hub close");
     SetKeys(0, 0, 0);
     PrepMenu_CtrlLoop(&prepMenu);
-    CHECK(sClearBgCalls == 1 && sDecompressCalls == 2 && sFillTileRectCalls == 2,
-          "returning to AtMenu after hub close must clear BG0/BG1 and restore both panels");
     CHECK(sShowHandCalls == 1,
           "PrepMenu_CtrlLoop must resume drawing Prep hand cursor after hub close");
 

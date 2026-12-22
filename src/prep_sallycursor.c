@@ -578,6 +578,10 @@ void PrepHelpPrompt_Init(struct ProcPrepSallyCursor * proc)
 //! FE8U = 0x08033574
 void PrepHelpPrompt_Loop(void)
 {
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+    if (DebugTools_IsHubActive())
+        return;
+#endif
     PutSprite(4, 100, 140, gObject_32x16, OAM2_CHR(0x38B) + OAM2_PAL(2));
     PutSprite(4, 132, 140, gObject_32x16, OAM2_CHR(0x38F) + OAM2_PAL(2));
     PutSprite(4, 164, 140, gObject_16x16, OAM2_CHR(0x393) + OAM2_PAL(2));

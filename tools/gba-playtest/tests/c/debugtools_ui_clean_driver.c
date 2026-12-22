@@ -92,6 +92,8 @@ struct ProcCmd CONST_DATA gProcScr_UnitDisplay_Burst[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_TerrainDisplay[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_GoalDisplay[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_PrepMap_MenuButtonDisplay[] = {{0}};
+struct ProcCmd CONST_DATA ProcScr_AtMenu[] = {{0}};
+struct ProcCmd CONST_DATA ProcScr_PrepMenu[] = {{0}};
 struct ProcCmd CONST_DATA ProcScr_DebugMonitor[] = {{0}};
 
 extern struct MenuDef CONST_DATA gDebugToolsHubMenuDef;
@@ -101,6 +103,7 @@ static struct Proc sTitleProc;
 static struct Proc sMapProc;
 static struct Proc sPlayerPhaseProc;
 static struct Proc sPrepProc;
+static struct Proc sAtMenuProc;
 static struct Proc sSideWinProc;
 static struct Proc sOwnerProc;
 static struct Proc sScratchProc;
@@ -112,10 +115,14 @@ static int sTitleActive;
 static int sMapActive;
 static int sPlayerPhaseActive;
 static int sPrepActive;
+static int sAtMenuActive;
+static int sPrepMenuActive;
+static struct Proc sPrepMenuProc;
 static int sSideWindowsActive;
 static int sPrepSideWindowsActive;
 static int sEndSideWindowsCalls;
 static int sStartSideWindowsCalls;
+static int sRestorePrepMenuCalls;
 static int sTitleEnterCalls;
 static int sTitleExitCalls;
 static int sTitleSyncCalls;
@@ -287,6 +294,30 @@ void EndPlayerPhaseSideWindows(void)
 void DebugToolsTitle_SyncLiveTilemaps(void) { sTitleSyncCalls++; }
 void DebugToolsTitle_EnterOverlay(void) { sTitleEnterCalls++; }
 void DebugToolsTitle_ExitOverlay(void) { sTitleExitCalls++; }
+void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On)
+{
+    *savedBgPrios =
+        (u8)((gLCDControlBuffer.bg0cnt.priority & 3)
+            | ((gLCDControlBuffer.bg1cnt.priority & 3) << 2)
+            | ((gLCDControlBuffer.bg2cnt.priority & 3) << 4));
+    *savedBg2On = (u8)gLCDControlBuffer.dispcnt.bg2_on;
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    gLCDControlBuffer.bg1cnt.priority = 1;
+    gLCDControlBuffer.bg2cnt.priority = 2;
+    gLCDControlBuffer.dispcnt.bg2_on = 0;
+    ClearBg0Bg1();
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+}
+
+void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On)
+{
+    gLCDControlBuffer.bg0cnt.priority = savedBgPrios & 3;
+    gLCDControlBuffer.bg1cnt.priority = (savedBgPrios >> 2) & 3;
+    gLCDControlBuffer.bg2cnt.priority = (savedBgPrios >> 4) & 3;
+    gLCDControlBuffer.dispcnt.bg2_on = savedBg2On;
+}
+
+void DebugTools_RestorePrepMenuScreen(void) { sRestorePrepMenuCalls++; }
 
 void InitText(struct Text* text, int tileWidth)
 {
@@ -408,6 +439,8 @@ ProcPtr Proc_Find(const struct ProcCmd* script)
     if (script == gProc_BMapMain) return sMapActive ? &sMapProc : NULL;
     if (script == gProcScr_PlayerPhase) return sPlayerPhaseActive ? &sPlayerPhaseProc : NULL;
     if (script == gProcScr_SALLYCURSOR) return sPrepActive ? &sPrepProc : NULL;
+    if (script == ProcScr_AtMenu) return sAtMenuActive ? &sAtMenuProc : NULL;
+    if (script == ProcScr_PrepMenu) return sPrepMenuActive ? &sPrepMenuProc : NULL;
     if (script == gProcScr_UnitDisplay_MinimugBox) return sSideWindowsActive ? &sSideWinProc : NULL;
     if (script == gProcScr_PrepMap_MenuButtonDisplay) return sPrepSideWindowsActive ? &sSideWinProc : NULL;
     return NULL;
@@ -893,6 +926,91 @@ int main(void)
     EndMenu(&sActiveMenu);
     RunPendingTransitionNoYield();
     CHECK(!DebugTools_IsHubActive(), "prep hub must close cleanly");
+
+    /* === 6. Reopened #584: AtMenu (main Prep menu) BG2/priority isolation,
+     *        full BG0/BG1 clear across Page 1 -> Page 2, and exact restore === */
+    ResetMapContext();
+    sPlayerPhaseActive = 0;
+    sPrepActive = 1;
+    sAtMenuActive = 1;
+    sSideWindowsActive = 0;
+    sPrepSideWindowsActive = 0;
+    sRestorePrepMenuCalls = 0;
+    gPlaySt.chapterStateBits = PLAY_FLAG_PREPSCREEN;
+    sFont.chr_counter = 147;
+    gActiveFont = &sFont;
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    gLCDControlBuffer.bg1cnt.priority = 2;
+    gLCDControlBuffer.bg2cnt.priority = 1;
+    gLCDControlBuffer.dispcnt.bg2_on = 1;
+    memset(gBG0TilemapBuffer, 0x33, sizeof(gBG0TilemapBuffer));
+    memset(gBG1TilemapBuffer, 0x44, sizeof(gBG1TilemapBuffer));
+    memset(gBG2TilemapBuffer, 0x55, sizeof(gBG2TilemapBuffer));
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "AtMenu hub must open");
+    CHECK(gLCDControlBuffer.bg0cnt.priority == 0
+          && gLCDControlBuffer.bg1cnt.priority == 1
+          && gLCDControlBuffer.bg2cnt.priority == 2,
+          "AtMenu hub must raise BG1 above BG2 (prio 0,1,2)");
+    CHECK(gLCDControlBuffer.dispcnt.bg2_on == 0,
+          "AtMenu hub must hide BG2 description layer while active");
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(22, 10)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(22, 10)] == 0,
+          "AtMenu hub must clear right-half BG0/BG1 Prep panels on open");
+    gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
+    RunPendingTransitionTwoPhase(1);
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(4, 15)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(4, 15)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(22, 10)] == 0,
+          "AtMenu Page 2 must NOT restore chopped BG0/BG1 Prep rows beneath menu");
+    EndMenu(&sActiveMenu);
+    RunPendingTransitionNoYield();
+    CHECK(!DebugTools_IsHubActive(), "AtMenu hub must close cleanly");
+    CHECK(gLCDControlBuffer.bg0cnt.priority == 0
+          && gLCDControlBuffer.bg1cnt.priority == 2
+          && gLCDControlBuffer.bg2cnt.priority == 1
+          && gLCDControlBuffer.dispcnt.bg2_on == 1,
+          "AtMenu close must restore exact BG priorities (0,2,1) and BG2 visibility");
+    CHECK(sFont.chr_counter == 147,
+          "AtMenu close must restore exact gActiveFont->chr_counter (147)");
+    CHECK(sRestorePrepMenuCalls == 1,
+          "AtMenu normal close must invoke DebugTools_RestorePrepMenuScreen()");
+    sAtMenuActive = 0;
+
+    /* === 7. Reopened #584 sibling: PrepMapMenu (ProcScr_PrepMenu live without
+     *        AtMenu) clears BG0/BG1 across transitions while preserving map BG2 === */
+    ResetMapContext();
+    sPlayerPhaseActive = 0;
+    sPrepActive = 1;
+    sAtMenuActive = 0;
+    sPrepMenuActive = 1;
+    sSideWindowsActive = 0;
+    sPrepSideWindowsActive = 0;
+    sRestorePrepMenuCalls = 0;
+    gPlaySt.chapterStateBits = PLAY_FLAG_PREPSCREEN;
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    gLCDControlBuffer.bg1cnt.priority = 1;
+    gLCDControlBuffer.bg2cnt.priority = 2;
+    gLCDControlBuffer.dispcnt.bg2_on = 1;
+    memset(gBG0TilemapBuffer, 0x33, sizeof(gBG0TilemapBuffer));
+    memset(gBG1TilemapBuffer, 0x44, sizeof(gBG1TilemapBuffer));
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "PrepMapMenu hub must open");
+    CHECK(gLCDControlBuffer.dispcnt.bg2_on == 1,
+          "PrepMapMenu hub must keep map BG2 enabled");
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(19, 6)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(19, 6)] == 0,
+          "PrepMapMenu hub must clear centered PrepMapMenu BG0/BG1 tiles on open");
+    gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
+    RunPendingTransitionTwoPhase(1);
+    CHECK(gBG0TilemapBuffer[TILEMAP_INDEX(14, 10)] == 0
+          && gBG1TilemapBuffer[TILEMAP_INDEX(14, 10)] == 0,
+          "PrepMapMenu Page 2 must not restore chopped PrepMapMenu tiles");
+    EndMenu(&sActiveMenu);
+    RunPendingTransitionNoYield();
+    CHECK(!DebugTools_IsHubActive() && sRestorePrepMenuCalls == 1,
+          "PrepMapMenu normal close must restore menu cleanly");
+    sPrepMenuActive = 0;
 
     printf("DEBUGTOOLS_UI_CLEAN_HOST_TEST: PASS\n");
     return 0;

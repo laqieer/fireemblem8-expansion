@@ -132,6 +132,8 @@ struct ProcCmd CONST_DATA gProcScr_UnitDisplay_Burst[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_TerrainDisplay[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_GoalDisplay[] = {{0}};
 struct ProcCmd CONST_DATA gProcScr_PrepMap_MenuButtonDisplay[] = {{0}};
+struct ProcCmd CONST_DATA ProcScr_AtMenu[] = {{0}};
+struct ProcCmd CONST_DATA ProcScr_PrepMenu[] = {{0}};
 struct ProcCmd CONST_DATA ProcScr_DebugMonitor[] = {{0}};
 struct ProcCmd CONST_DATA ProcScr_CamMove[] = {{0}};
 
@@ -372,6 +374,17 @@ void EndPlayerPhaseSideWindows(void) {}
 void DebugToolsTitle_SyncLiveTilemaps(void) {}
 void DebugToolsTitle_EnterOverlay(void) {}
 void DebugToolsTitle_ExitOverlay(void) {}
+void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On)
+{
+    (void)savedBgPrios;
+    (void)savedBg2On;
+}
+void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On)
+{
+    (void)savedBgPrios;
+    (void)savedBg2On;
+}
+void DebugTools_RestorePrepMenuScreen(void) {}
 
 void InitText(struct Text* text, int tileWidth)
 {
