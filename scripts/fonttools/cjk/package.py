@@ -2220,6 +2220,10 @@ def _check_runtime_split_assets(root: Path, asset_manifest: Mapping[str, object]
                         raise CjkFontError(
                             f"{prefix}: cross-style glyph {scalar_text(scalar)} has inverted 2bpp palette indices"
                         )
+                if is_misaligned_cjk_dash_tile(scalar, bitmap, family=runtime_style):
+                    raise CjkFontError(
+                        f"{prefix}: dash glyph {scalar_text(scalar)} is vertically misaligned outside the CJK midline band"
+                    )
             else:
                 fallback = fallback_rows.get(scalar)
                 if (
@@ -2232,10 +2236,6 @@ def _check_runtime_split_assets(root: Path, asset_manifest: Mapping[str, object]
                     or sha256_bytes(bitmap) != fallback.get("packedSha256")
                 ):
                     raise CjkFontError(f"{prefix}: FEBuilder fallback payload drifted")
-            if is_misaligned_cjk_dash_tile(scalar, bitmap, family=runtime_style):
-                raise CjkFontError(
-                    f"{prefix}: dash glyph {scalar_text(scalar)} is vertically misaligned outside the CJK midline band"
-                )
         if set(fallback_lock) != set(scalars) - set(selected):
             raise CjkFontError(f"{prefix}: FEBuilder fallback lock drifted")
         if asset.get("source_priority") != {**counts, "policy": FEHRR_PRIORITY_POLICY}:
@@ -2435,16 +2435,5 @@ def check_compact_assets(root: Path) -> Dict[str, bytes]:
             payloads,
         )
         outputs[FEHRR_SOURCES] = read_index_bytes(root / FEHRR_SOURCES)
-    for job_id in sorted(jobs):
-        locale, runtime_style, _ = _job_contract(jobs[job_id])
-        prefix = f"{locale}.{runtime_style}"
-        _, _, expected_scalars = corpora[job_id]
-        glyphs = payloads[prefix]["bitmap"]
-        for index, scalar in enumerate(expected_scalars):
-            bitmap = glyphs[index * 64 : (index + 1) * 64]
-            if is_misaligned_cjk_dash_tile(scalar, bitmap, family=runtime_style):
-                raise CjkFontError(
-                    f"{prefix}: dash glyph {scalar_text(scalar)} is vertically misaligned outside the CJK midline band"
-                )
     outputs[f"{ASSET_ROOT}/manifest.json"] = asset_manifest_data
     return outputs
