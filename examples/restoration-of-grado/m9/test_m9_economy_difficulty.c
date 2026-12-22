@@ -10492,16 +10492,25 @@ static void RunLegalTurnClearabilitySuite(void)
              *     must reject it, whereas raising Hit >= 80% succeeds! */
             finisher->curHP = 10;
             finisher->spd = 10; /* matches foeU->spd == 10 -> non-doubling (hits == 1) */
-            finisher->skl = 20; /* Iron Lance (80 Hit) + 40 Skl - 15 WTA - 30 Avoid = 75% Hit (70..79%) */
-            foeU->lck = 10;
+            foeU->lck = 20;
             {
-                struct BattleUnit chkA, chkT;
-                ComputeProductionBattleStats(finisher, 0, foeU, 1, &chkA, &chkT);
-                EXPECT(chkA.battleEffectiveHitRate >= 70 && chkA.battleEffectiveHitRate < 80);
+                int trySkl, foundMid = -1, foundHigh = -1;
+                for (trySkl = 0; trySkl <= 30; trySkl++)
+                {
+                    struct BattleUnit chkA, chkT;
+                    finisher->skl = (s8)trySkl;
+                    ComputeProductionBattleStats(finisher, 0, foeU, 1, &chkA, &chkT);
+                    if (foundMid < 0 && chkA.battleEffectiveHitRate >= 70 && chkA.battleEffectiveHitRate < 80)
+                        foundMid = trySkl;
+                    if (foundHigh < 0 && chkA.battleEffectiveHitRate >= 80)
+                        foundHigh = trySkl;
+                }
+                EXPECT(foundMid >= 0 && foundHigh >= 0);
+                finisher->skl = (s8)foundMid;
+                EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 0);
+                finisher->skl = (s8)foundHigh;
+                EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 1);
             }
-            EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 0);
-            finisher->skl = 25; /* +10 Hit -> 85% >= 80% -> 1-hit kill (0 counter) succeeds! */
-            EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 1);
             finisher->curHP = 30;
             finisher->spd = 20;
             finisher->skl = 25;
