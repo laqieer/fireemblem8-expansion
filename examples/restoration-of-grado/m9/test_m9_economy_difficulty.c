@@ -6556,11 +6556,11 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                                 if (UnitAddItem(u, donor->items[ds]) == TRUE)
                                 {
                                     donor->items[ds] = 0;
-                                    UnitRemoveInvalidItems(donor);
                                     medCnt++;
                                 }
                             }
                         }
+                        UnitRemoveInvalidItems(donor);
                     }
                 }
             }
@@ -7148,22 +7148,14 @@ static int LegalEvaluateAttackAdmissible(
 
     hits = (out->aBu.battleSpeed >= out->tBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
     out->totalDmg = out->dmg * hits;
-    if (allowTeamKill)
-    {
-        out->kills = (remFoeHp <= out->dmg
-                      && (out->aBu.battleEffectiveHitRate >= 80
-                          || (!isAmelia && ch == GRADO_CHAPTER_CHFINAL
-                              && CountFactionAlive(FACTION_RED) == 1
-                              && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM
-                              && out->aBu.battleEffectiveHitRate >= 45))) ? 1
-                   : (hits == 2 && remFoeHp <= out->totalDmg) ? 1 : 0;
-        killsFirst = (out->kills && remFoeHp <= out->dmg) ? 1 : 0;
-    }
-    else
-    {
-        out->kills = (out->totalDmg >= remFoeHp && out->aBu.battleEffectiveHitRate >= 70) ? 1 : 0;
-        killsFirst = (out->kills && remFoeHp <= out->dmg) ? 1 : 0;
-    }
+    out->kills = (remFoeHp <= out->dmg
+                  && (out->aBu.battleEffectiveHitRate >= 80
+                      || (!isAmelia && ch == GRADO_CHAPTER_CHFINAL
+                          && CountFactionAlive(FACTION_RED) == 1
+                          && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM
+                          && out->aBu.battleEffectiveHitRate >= 45))) ? 1
+               : (hits == 2 && remFoeHp <= out->totalDmg) ? 1 : 0;
+    killsFirst = (out->kills && remFoeHp <= out->dmg) ? 1 : 0;
     certainKill = (killsFirst && out->aBu.battleEffectiveHitRate >= 100) ? 1 : 0;
 
     if (!LegalSurvivesInterveningCounter(
@@ -7265,7 +7257,7 @@ static int LegalCanReadyAllyFinishFoe(
                         struct LegalAttackEval finEval;
                         if (LegalEvaluateAttackAdmissible(
                                 ally, ch, foe, remHp, x, y, s, d, 0, healsAlreadyClaimed, &finEval)
-                            && finEval.kills)
+                            && finEval.kills && finEval.aBu.battleEffectiveHitRate >= 70)
                             return 1;
                     }
                 }
@@ -10430,11 +10422,15 @@ static void RunLegalTurnClearabilitySuite(void)
         for (i = 0; i < UNIT_ITEM_COUNT; i++)
             EXPECT(!SimIsMedicineItemId(GetItemIndex(fighter->items[i])));
 
-        /* 3. Living benched roster ally (US_NOT_DEPLOYED): accessible in Prep -> transfers! */
+        /* 3. Living benched roster ally (US_NOT_DEPLOYED) holding TWO adjacent Vulneraries:
+         *    both transfer without compaction skipping the shifted second slot! */
+        donor->items[0] = MakeNewItem(ITEM_VULNERARY);
+        donor->items[1] = MakeNewItem(ITEM_VULNERARY);
         donor->state = US_NOT_DEPLOYED;
         LegalPrepEquipDeployedUnits(GRADO_CHAPTER_CHFINAL);
-        EXPECT(donor->items[0] == 0);
+        EXPECT(donor->items[0] == 0 && donor->items[1] == 0);
         EXPECT(GetItemIndex(fighter->items[1]) == ITEM_VULNERARY);
+        EXPECT(GetItemIndex(fighter->items[2]) == ITEM_VULNERARY);
 
         /* 4. Finisher counterattack survival control: a 10-HP ally dealing 5x2 against 9 remHp
          *    cannot finish when the intervening 15-damage counterattack kills the ally before hit 2,
@@ -10489,6 +10485,27 @@ static void RunLegalTurnClearabilitySuite(void)
             finisher->state |= US_RESCUING;
             EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 1) == 0);
             finisher->state &= ~US_RESCUING;
+
+            /* 5b. Non-doubling 70..79% Hit regression: a slow (hits == 1) 10-HP finisher with
+             *     70..79% Hit against 4 remHp fails action selection's >= 80% 1-hit kill threshold
+             *     (and dies to the 15-damage counterattack when !kills), so LegalCanReadyAllyFinishFoe
+             *     must reject it, whereas raising Hit >= 80% succeeds! */
+            finisher->curHP = 10;
+            finisher->spd = 10; /* matches foeU->spd == 10 -> non-doubling (hits == 1) */
+            finisher->skl = 20; /* Iron Lance (80 Hit) + 40 Skl - 15 WTA - 30 Avoid = 75% Hit (70..79%) */
+            foeU->lck = 10;
+            {
+                struct BattleUnit chkA, chkT;
+                ComputeProductionBattleStats(finisher, 0, foeU, 1, &chkA, &chkT);
+                EXPECT(chkA.battleEffectiveHitRate >= 70 && chkA.battleEffectiveHitRate < 80);
+            }
+            EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 0);
+            finisher->skl = 25; /* +10 Hit -> 85% >= 80% -> 1-hit kill (0 counter) succeeds! */
+            EXPECT(LegalCanReadyAllyFinishFoe(chipper, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 1) == 1);
+            finisher->curHP = 30;
+            finisher->spd = 20;
+            finisher->skl = 25;
+            foeU->lck = 0;
 
             /* 6. Extra-enemy post-kill Enemy-Phase survival negative control: when a second living
              *    enemy deals lethal post-kill Enemy-Phase damage (>= postCombatHp) at the finisher's
