@@ -1413,486 +1413,101 @@
       ]
     },
     {
-      "start": 11410,
-      "end": 11414,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11470,
-      "end": 11474,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11530,
-      "end": 11534,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11590,
-      "end": 11594,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11650,
-      "end": 11654,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11710,
-      "end": 11714,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11770,
-      "end": 11774,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11830,
-      "end": 11834,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11890,
-      "end": 11894,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11950,
-      "end": 11954,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12010,
-      "end": 12014,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12070,
-      "end": 12074,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12130,
-      "end": 12134,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12190,
-      "end": 12194,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12250,
-      "end": 12254,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12310,
-      "end": 12314,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12370,
-      "end": 12374,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12430,
-      "end": 12434,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12490,
-      "end": 12494,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12550,
-      "end": 12554,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12610,
-      "end": 12614,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12670,
-      "end": 12674,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12730,
-      "end": 12734,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12790,
-      "end": 12794,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12850,
-      "end": 12854,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12910,
-      "end": 12914,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12970,
-      "end": 12974,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13030,
-      "end": 13034,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13090,
-      "end": 13094,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13150,
-      "end": 13154,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13210,
-      "end": 13214,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13270,
-      "end": 13274,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13330,
-      "end": 13334,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13390,
-      "end": 13394,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13450,
-      "end": 13454,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13510,
-      "end": 13514,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13570,
-      "end": 13574,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13630,
-      "end": 13634,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13690,
-      "end": 13694,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13750,
-      "end": 13754,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13810,
-      "end": 13814,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13870,
-      "end": 13874,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13930,
-      "end": 13934,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13990,
-      "end": 13994,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14050,
-      "end": 14054,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14110,
-      "end": 14114,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14170,
-      "end": 14174,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14230,
-      "end": 14234,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14290,
-      "end": 14294,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14350,
-      "end": 14354,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14410,
-      "end": 14414,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14470,
-      "end": 14474,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14530,
-      "end": 14534,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14590,
-      "end": 14594,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14650,
-      "end": 14654,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14700,
-      "end": 14706,
+      "start": 11400,
+      "end": 11406,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 14760,
-      "end": 14766,
+      "start": 11460,
+      "end": 11466,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 14800,
-      "end": 14806,
+      "start": 11500,
+      "end": 11506,
       "keys": [
         "SELECT",
         "R"
       ]
     },
     {
-      "start": 14860,
-      "end": 14866,
+      "start": 11560,
+      "end": 11566,
       "keys": [
         "SELECT",
         "R"
       ]
     },
     {
-      "start": 14920,
-      "end": 14926,
+      "start": 11620,
+      "end": 11626,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 14980,
-      "end": 14986,
+      "start": 11680,
+      "end": 11686,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 15040,
-      "end": 15046,
+      "start": 11740,
+      "end": 11746,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 15100,
-      "end": 15106,
+      "start": 11800,
+      "end": 11806,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 15160,
-      "end": 15166,
+      "start": 11860,
+      "end": 11866,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 15220,
-      "end": 15226,
+      "start": 11920,
+      "end": 11926,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 15280,
-      "end": 15286,
+      "start": 11980,
+      "end": 11986,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 15340,
-      "end": 15346,
+      "start": 12040,
+      "end": 12046,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 15400,
-      "end": 15406,
+      "start": 12100,
+      "end": 12106,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 15460,
-      "end": 15466,
+      "start": 12160,
+      "end": 12166,
       "keys": [
         "B"
       ]
@@ -1901,7 +1516,7 @@
   "checkpoints": [
     {
       "name": "worldmap-intro-pre-maphotkey-inert",
-      "frame": 14796,
+      "frame": 11496,
       "framebuffer": false,
       "probes": [
         {
@@ -1968,7 +1583,7 @@
     },
     {
       "name": "worldmap-intro-maphotkey-pulse1-inert",
-      "frame": 14856,
+      "frame": 11556,
       "framebuffer": false,
       "probes": [
         {
@@ -2035,7 +1650,7 @@
     },
     {
       "name": "worldmap-intro-maphotkey-pulse2-inert",
-      "frame": 14916,
+      "frame": 11616,
       "framebuffer": false,
       "probes": [
         {
@@ -2102,7 +1717,7 @@
     },
     {
       "name": "worldmap-intro-after-maphotkey-tail-inert",
-      "frame": 15476,
+      "frame": 12176,
       "framebuffer": false,
       "probes": [
         {

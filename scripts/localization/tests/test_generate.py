@@ -192,12 +192,19 @@ class BuildOutputsTests(unittest.TestCase):
                 release_source,
                 "release catalog must omit the debug-only phase index",
             )
+        debug_only_entries = [
+            entry
+            for entry in self.catalog.active_entries
+            if entry.emission == schema.EMISSION_DEBUG_ONLY
+        ]
+        self.assertGreaterEqual(len(debug_only_entries), len(phase_keys))
         self.assertEqual(
-            release_budget["omitted_active_message_count"], len(phase_keys)
+            release_budget["omitted_active_message_count"],
+            len(debug_only_entries),
         )
         self.assertEqual(
             release_budget["active_message_count"],
-            len(self.catalog.active_entries) - len(phase_keys),
+            len(self.catalog.active_entries) - len(debug_only_entries),
         )
 
     def test_budget_reports_all_required_sections(self):

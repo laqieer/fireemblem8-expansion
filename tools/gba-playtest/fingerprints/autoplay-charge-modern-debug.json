@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17290,
+      "frame": 13990,
       "name": "interactive-player-before-charge",
       "probes": [
         {
@@ -117,8 +117,8 @@
       ]
     },
     {
-      "frame": 17350,
-      "framebuffer_hash": "fnv1a64-rgb24:62771e7a026c1357",
+      "frame": 14050,
+      "framebuffer_hash": "fnv1a64-rgb24:1b93e415791c68a5",
       "name": "map-menu-open",
       "probes": [
         {
@@ -174,8 +174,8 @@
       ]
     },
     {
-      "frame": 17450,
-      "framebuffer_hash": "fnv1a64-rgb24:6fdf2eb73fc956d1",
+      "frame": 14150,
+      "framebuffer_hash": "fnv1a64-rgb24:b0c9464b4ed4397a",
       "name": "charge-first-row-selected",
       "probes": [
         {
@@ -231,8 +231,8 @@
       ]
     },
     {
-      "frame": 17550,
-      "framebuffer_hash": "fnv1a64-rgb24:3ef5ddfdacff44c0",
+      "frame": 14250,
+      "framebuffer_hash": "fnv1a64-rgb24:205693592304c0c3",
       "name": "charge-r-help-domain-guard",
       "probes": [
         {
@@ -288,8 +288,8 @@
       ]
     },
     {
-      "frame": 17750,
-      "framebuffer_hash": "fnv1a64-rgb24:a910c65dea6ccc99",
+      "frame": 14450,
+      "framebuffer_hash": "fnv1a64-rgb24:e10b21c7cc12ed68",
       "name": "charge-command-dispatched",
       "probes": [
         {
@@ -345,7 +345,7 @@
       ]
     },
     {
-      "frame": 23100,
+      "frame": 19800,
       "name": "next-blue-boundary-player-restored",
       "probes": [
         {
@@ -461,7 +461,7 @@
       ]
     },
     {
-      "frame": 24000,
+      "frame": 20700,
       "name": "next-blue-player-interactive",
       "probes": [
         {

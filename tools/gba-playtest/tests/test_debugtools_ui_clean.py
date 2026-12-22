@@ -43,6 +43,7 @@ sys.path.insert(0, str(PLAYTEST_DIR))
 sys.path.insert(0, str(PLAYTEST_DIR / "tests"))
 import gba_playtest  # noqa: E402
 import host_mode  # noqa: E402
+import probe_bindings  # noqa: E402
 
 DEBUG_ROM = host_mode.modern_rom("debug")
 DEBUG_ELF = host_mode.modern_elf("debug")
@@ -292,7 +293,7 @@ class DebugToolsUiCleanHostTests(unittest.TestCase):
                     encoding="utf-8"
                 )
             )["strings"]
-            self.assertIn("T999/127/1", text)
+            self.assertIn("C127 T999", text)
             self.assertIn("R:", text)
             self.assertIn("G:", text)
             px = _measure_px(loc, text)
@@ -952,8 +953,8 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        map_prefix = [f for f in map_scen["frames"] if f["end"] <= 16986]
-        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, map_prefix, 17150, "en")
+        map_prefix = [f for f in map_scen["frames"] if f["end"] <= 13686]
+        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, map_prefix, 13850, "en")
 
     def test_title_overlay_0xaa_poison_and_natural_mode1_dragon_foreground_live(self):
         host_mode.require_built_rom(DEBUG_ROM, "modern debug ROM for Title mode 1 / 0xAA check")
@@ -1376,6 +1377,235 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         self._assert_map_clean(
             GRADO_ZH_ROM, GRADO_ZH_ELF, map_prefix, 3050, "zh-hans"
         )
+
+    def test_issue599_usability_weather_fog_title_gating_convoy_unit_flag_live(self):
+        """Issue #599 end-to-end live libmGBA regression covering all seven
+        manual-testing fixes: Title MENU_DISABLED gating without BG corruption,
+        direct Fast Boot Chapter 2 via LGAMECTRL_EXEC_BM_EXT, live Weather
+        cycling (then reset to FINE for static HelpBox verification), live
+        non-fog Fog activation/stepping, Unit Inspect + Edit AI telemetry,
+        Convoy item picker with MakeNewItem full durability + View occupied-slot
+        navigation, and Flag/Chapter flag-ID selection + direct HelpBox engine
+        state/text-width + same-frame no-R control + toggle."""
+        host_mode.require_built_rom(
+            DEBUG_ROM, "modern debug ROM for issue #599 live usability check"
+        )
+        self.assertTrue(DEBUG_ELF.is_file(), f"missing debug ELF: {DEBUG_ELF}")
+
+        mutable_hbi_addr = probe_bindings.resolve_elf_symbol_address(
+            DEBUG_ELF, "sMutableHbi"
+        )
+
+        # Weather cycles FINE -> SANDSTORM (6) -> SNOW (1) -> SANDSTORM -> FINE (0)
+        # so zero snow particles animate during subsequent HelpBox checks.
+        frames = [
+            {"start": 90, "end": 95, "keys": ["A"]},
+            {"start": 150, "end": 155, "keys": ["START"]},
+            {"start": 210, "end": 215, "keys": ["A"]},
+            {"start": 270, "end": 275, "keys": ["START"]},
+            {"start": 330, "end": 335, "keys": ["A"]},
+            {"start": 390, "end": 395, "keys": ["START"]},
+            {"start": 450, "end": 455, "keys": ["A"]},
+            {"start": 600, "end": 606, "keys": ["SELECT", "R"]},
+            {"start": 640, "end": 645, "keys": ["DOWN"]},
+            {"start": 670, "end": 675, "keys": ["DOWN"]},
+            {"start": 700, "end": 705, "keys": ["A"]},
+            {"start": 740, "end": 745, "keys": ["UP"]},
+            {"start": 770, "end": 775, "keys": ["UP"]},
+            {"start": 800, "end": 806, "keys": ["A"]},
+            {"start": 1080, "end": 1086, "keys": ["START"]},
+            {"start": 1200, "end": 1206, "keys": ["START"]},
+            {"start": 1320, "end": 1326, "keys": ["START"]},
+            {"start": 1550, "end": 1556, "keys": ["START"]},
+            # Open Map Debug Hub
+            {"start": 1850, "end": 1856, "keys": ["SELECT", "R"]},
+            # Row 1 -> Weather: RIGHT (Sandstorm), RIGHT (Snow), LEFT, LEFT (Fine)
+            {"start": 1910, "end": 1915, "keys": ["DOWN"]},
+            {"start": 1940, "end": 1945, "keys": ["A"]},
+            {"start": 2000, "end": 2005, "keys": ["RIGHT"]},
+            {"start": 2060, "end": 2065, "keys": ["RIGHT"]},
+            {"start": 2120, "end": 2125, "keys": ["LEFT"]},
+            {"start": 2160, "end": 2165, "keys": ["LEFT"]},
+            {"start": 2200, "end": 2205, "keys": ["B"]},
+            # Row 2 -> Fog: RIGHT (3), RIGHT (4), B
+            {"start": 2260, "end": 2265, "keys": ["DOWN"]},
+            {"start": 2290, "end": 2295, "keys": ["DOWN"]},
+            {"start": 2320, "end": 2325, "keys": ["A"]},
+            {"start": 2380, "end": 2385, "keys": ["RIGHT"]},
+            {"start": 2470, "end": 2475, "keys": ["RIGHT"]},
+            {"start": 2560, "end": 2565, "keys": ["B"]},
+            # Row 4 -> Unit Inspect -> Edit AI -> B -> B
+            {"start": 2630, "end": 2635, "keys": ["DOWN"]},
+            {"start": 2655, "end": 2660, "keys": ["DOWN"]},
+            {"start": 2680, "end": 2685, "keys": ["DOWN"]},
+            {"start": 2705, "end": 2710, "keys": ["DOWN"]},
+            {"start": 2730, "end": 2735, "keys": ["A"]},
+            {"start": 2790, "end": 2795, "keys": ["DOWN"]},
+            {"start": 2815, "end": 2820, "keys": ["DOWN"]},
+            {"start": 2840, "end": 2845, "keys": ["DOWN"]},
+            {"start": 2865, "end": 2870, "keys": ["A"]},
+            {"start": 2940, "end": 2945, "keys": ["B"]},
+            {"start": 3000, "end": 3005, "keys": ["B"]},
+            # Row 5 -> Convoy Inspect: add Vulnerary (0x036C) to slot 0
+            {"start": 3070, "end": 3075, "keys": ["DOWN"]},
+            {"start": 3095, "end": 3100, "keys": ["DOWN"]},
+            {"start": 3120, "end": 3125, "keys": ["DOWN"]},
+            {"start": 3145, "end": 3150, "keys": ["DOWN"]},
+            {"start": 3170, "end": 3175, "keys": ["DOWN"]},
+            {"start": 3195, "end": 3200, "keys": ["A"]},
+            {"start": 3255, "end": 3260, "keys": ["A"]},
+            # Re-open Convoy Inspect: step RIGHT to Elixir (0x006D) -> add 0x036D to slot 1
+            {"start": 3330, "end": 3335, "keys": ["DOWN"]},
+            {"start": 3355, "end": 3360, "keys": ["DOWN"]},
+            {"start": 3380, "end": 3385, "keys": ["DOWN"]},
+            {"start": 3405, "end": 3410, "keys": ["DOWN"]},
+            {"start": 3430, "end": 3435, "keys": ["DOWN"]},
+            {"start": 3455, "end": 3460, "keys": ["A"]},
+            {"start": 3510, "end": 3515, "keys": ["RIGHT"]},
+            {"start": 3550, "end": 3555, "keys": ["A"]},
+            # Re-open Convoy Inspect: DOWN to View (row 1), RIGHT (slot 1), LEFT (slot 0), B
+            {"start": 3625, "end": 3630, "keys": ["DOWN"]},
+            {"start": 3650, "end": 3655, "keys": ["DOWN"]},
+            {"start": 3675, "end": 3680, "keys": ["DOWN"]},
+            {"start": 3700, "end": 3705, "keys": ["DOWN"]},
+            {"start": 3725, "end": 3730, "keys": ["DOWN"]},
+            {"start": 3750, "end": 3755, "keys": ["A"]},
+            {"start": 3810, "end": 3815, "keys": ["DOWN"]},
+            {"start": 3850, "end": 3855, "keys": ["RIGHT"]},
+            {"start": 3910, "end": 3915, "keys": ["LEFT"]},
+            {"start": 3970, "end": 3975, "keys": ["B"]},
+            # Row 6 -> Flag/Chapter: LEFT (flag 38), R (HelpBox), B (close), A (toggle)
+            {"start": 4040, "end": 4045, "keys": ["DOWN"]},
+            {"start": 4065, "end": 4070, "keys": ["DOWN"]},
+            {"start": 4090, "end": 4095, "keys": ["DOWN"]},
+            {"start": 4115, "end": 4120, "keys": ["DOWN"]},
+            {"start": 4140, "end": 4145, "keys": ["DOWN"]},
+            {"start": 4165, "end": 4170, "keys": ["DOWN"]},
+            {"start": 4190, "end": 4195, "keys": ["A"]},
+            {"start": 4250, "end": 4255, "keys": ["LEFT"]},
+            {"start": 4310, "end": 4315, "keys": ["R"]},
+            {"start": 4380, "end": 4385, "keys": ["B"]},
+            {"start": 4420, "end": 4425, "keys": ["A"]},
+        ]
+        probes = [
+            {"address": "gPlaySt+0x15", "size": 1},  # chapterWeatherId
+            {"address": "gPlaySt+0x0d", "size": 1},  # chapterVisionRange
+            {"address": "gConvoyItemArray+0x00", "size": 2},
+            {"address": "gConvoyItemArray+0x02", "size": 2},
+            {"address": "gDebugToolsProbe+0x00", "size": 4},  # hubOpenCount
+            {"address": "gDebugToolsProbe+0x40", "size": 4},  # unitInspectOpenCount
+            {"address": "gDebugToolsProbe+0x6c", "size": 4},  # debugFlagToggleCount
+            {"address": "gDebugToolsProbe+0x70", "size": 4},  # debugFlagLastValue
+            {"address": "sFlagSelectedId", "size": 2},
+            {"address": "sConvoySelectedItemId", "size": 2},
+            {"address": "sConvoyBrowseSlot", "size": 2},
+            {"address": "sLastHbi", "size": 4},
+            {"address": "gHelpBoxSt+0x1a", "size": 1},  # gHelpBoxSt.text[0].x
+            {"address": "gHelpBoxSt+0x22", "size": 1},  # gHelpBoxSt.text[1].x
+        ]
+        title_bg_region = {"name": "title-bg", "x": 152, "y": 0, "width": 88, "height": 115}
+        cps = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "issue599-usability-live",
+                "description": "Issue #599 live libmGBA usability regression",
+                "frames": frames,
+                "checkpoints": [
+                    {"name": "title-open", "frame": 630, "framebuffer": True, "regions": [title_bg_region], "probes": probes},
+                    {"name": "title-fog-rejected", "frame": 725, "framebuffer": True, "regions": [title_bg_region], "probes": probes},
+                    {"name": "weather-sand", "frame": 2035, "framebuffer": False, "probes": probes},
+                    {"name": "weather-snow", "frame": 2095, "framebuffer": False, "probes": probes},
+                    {"name": "weather-fine", "frame": 2190, "framebuffer": False, "probes": probes},
+                    {"name": "fog-on3", "frame": 2445, "framebuffer": False, "probes": probes},
+                    {"name": "fog-on4", "frame": 2535, "framebuffer": False, "probes": probes},
+                    {"name": "unit-opened", "frame": 2770, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-slot0-added", "frame": 3300, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-picked", "frame": 3535, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-slot1-added", "frame": 3600, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-view-slot0", "frame": 3835, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-view-slot1", "frame": 3890, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-view-back0", "frame": 3950, "framebuffer": False, "probes": probes},
+                    {"name": "flag-38", "frame": 4285, "framebuffer": True, "probes": probes},
+                    {"name": "flag-helpbox", "frame": 4355, "framebuffer": True, "probes": probes},
+                    {"name": "flag-toggled", "frame": 4460, "framebuffer": False, "probes": probes},
+                ],
+            },
+        )
+        # Same-frame no-R control under static WEATHER_FINE (0) so framebuffer
+        # delta at frame 4355 isolates the HelpBox overlay with identical cursor
+        # blink phase and zero weather animation.
+        frames_no_r = [f for f in frames if f["start"] < 4310]
+        cps_no_r = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "issue599-usability-no-r-control",
+                "description": "Issue #599 same-frame no-R HelpBox negative control",
+                "frames": frames_no_r,
+                "checkpoints": [
+                    {"name": "flag-helpbox", "frame": 4355, "framebuffer": True, "probes": probes},
+                ],
+            },
+        )
+        # 1. Title Screen Fog rejection preserves hub state and Title background.
+        self.assertEqual(
+            _region_map(cps["title-open"])["title-bg"],
+            _region_map(cps["title-fog-rejected"])["title-bg"],
+        )
+        self.assertEqual(_probe_map(cps["title-fog-rejected"])["gPlaySt+0x0d"], "0x00")
+        self.assertEqual(_probe_map(cps["title-fog-rejected"])["gDebugToolsProbe+0x00"], "0x00000001")
+        # 2. Direct Fast Boot + live Weather cycling (FINE -> SANDSTORM=6 -> SNOW=1 -> FINE=0).
+        self.assertEqual(_probe_map(cps["weather-sand"])["gPlaySt+0x15"], "0x06")
+        self.assertEqual(_probe_map(cps["weather-snow"])["gPlaySt+0x15"], "0x01")
+        self.assertEqual(_probe_map(cps["weather-fine"])["gPlaySt+0x15"], "0x00")
+        # 3. Live Fog activation on non-fog Chapter 2 (0 -> 3 -> 4).
+        self.assertEqual(_probe_map(cps["fog-on3"])["gPlaySt+0x0d"], "0x03")
+        self.assertEqual(_probe_map(cps["fog-on4"])["gPlaySt+0x0d"], "0x04")
+        # 4. Live Unit Inspect session opened and telemetry incremented.
+        self.assertEqual(_probe_map(cps["unit-opened"])["gDebugToolsProbe+0x40"], "0x00000001")
+        # 5. Convoy picker adds full-durability Vulnerary (0x036C) & Elixir (0x036D),
+        #    and View row navigates occupied slots 0 -> 1 -> 0 via RIGHT / LEFT.
+        self.assertEqual(_probe_map(cps["convoy-slot0-added"])["gConvoyItemArray+0x00"], "0x036c")
+        self.assertEqual(_probe_map(cps["convoy-picked"])["sConvoySelectedItemId"], "0x006d")
+        self.assertEqual(_probe_map(cps["convoy-slot1-added"])["gConvoyItemArray+0x02"], "0x036d")
+        self.assertEqual(_probe_map(cps["convoy-view-slot0"])["sConvoyBrowseSlot"], "0x0000")
+        self.assertEqual(_probe_map(cps["convoy-view-slot1"])["sConvoyBrowseSlot"], "0x0001")
+        self.assertEqual(_probe_map(cps["convoy-view-back0"])["sConvoyBrowseSlot"], "0x0000")
+        # 6. Flag/Chapter selects Flag 38, opens R-HelpBox directly (verified via
+        #    sLastHbi == &sMutableHbi, non-zero rendered text widths in gHelpBoxSt,
+        #    and exact same-frame static-weather no-R control), and toggles Flag 38 -> 1.
+        self.assertEqual(_probe_map(cps["flag-38"])["gPlaySt+0x15"], "0x00")
+        self.assertEqual(_probe_map(cps["flag-38"])["sFlagSelectedId"], "0x0026")
+        self.assertEqual(_probe_map(cps["flag-38"])["sLastHbi"], "0x00000000")
+        self.assertEqual(_probe_map(cps["flag-38"])["gHelpBoxSt+0x1a"], "0x00")
+        self.assertEqual(_probe_map(cps["flag-38"])["gHelpBoxSt+0x22"], "0x00")
+        self.assertEqual(
+            int(_probe_map(cps["flag-helpbox"])["sLastHbi"], 16),
+            mutable_hbi_addr,
+            "Pressing R must open StartHelpBoxString and bind sLastHbi to sMutableHbi",
+        )
+        self.assertGreater(
+            int(_probe_map(cps["flag-helpbox"])["gHelpBoxSt+0x1a"], 16),
+            0,
+            "HelpBox line 0 must draw non-zero glyph width into gHelpBoxSt.text[0].x",
+        )
+        self.assertGreater(
+            int(_probe_map(cps["flag-helpbox"])["gHelpBoxSt+0x22"], 16),
+            0,
+            "HelpBox line 1 must draw non-zero glyph width into gHelpBoxSt.text[1].x",
+        )
+        self.assertEqual(_probe_map(cps_no_r["flag-helpbox"])["sLastHbi"], "0x00000000")
+        self.assertEqual(_probe_map(cps_no_r["flag-helpbox"])["gHelpBoxSt+0x1a"], "0x00")
+        self.assertNotEqual(
+            cps["flag-helpbox"]["framebuffer_hash"],
+            cps_no_r["flag-helpbox"]["framebuffer_hash"],
+            "Same-frame static-weather framebuffer must differ when R opens HelpBox",
+        )
+        self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x6c"], "0x00000001")
+        self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x70"], "0x00000001")
 
 
 if __name__ == "__main__":

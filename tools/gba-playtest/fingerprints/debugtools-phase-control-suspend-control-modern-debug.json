@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17140,
+      "frame": 13840,
       "name": "player-before-request",
       "probes": [
         {
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "frame": 19320,
+      "frame": 16020,
       "name": "red-boundary-after-automatic-suspend",
       "probes": [
         {
@@ -131,7 +131,7 @@
           "value": "0x0001"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:89ead572ac55b51b"
+      "sram_hash": "fnv1a64-sram-normalized:3e4eba814f32ecc9"
     }
   ],
   "format_version": 2,

@@ -7,6 +7,7 @@
 #include "agb_sram.h"
 #include "bm.h"
 #include "bmio.h"
+#include "bmitem.h"
 #include "bmmind.h"
 #include "bmsave.h"
 #include "bmunit.h"
@@ -216,6 +217,11 @@ int DebugTools_IsHubActive(void)
     return sDebugSessionActive;
 }
 
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void)
+{
+    return 0;
+}
+
 int DebugTools_IsBootstrapSuppressionActive(void)
 {
     return 0;
@@ -242,6 +248,21 @@ u8 MenuAlwaysEnabled(const struct MenuItemDef* def, int number)
     (void)number;
     return 1;
 }
+
+static u16 sPhaseStubConvoyItems[100] = { 0 };
+u16* GetConvoyItemArray(void) { return sPhaseStubConvoyItems; }
+static struct ItemData sPhaseStubItem = { .number = 0x6C, .nameTextId = 1, .maxUses = 3 };
+const struct ItemData* GetItemData(int id) { (void)id; return &sPhaseStubItem; }
+int MakeNewItem(int item) { return (item & 0xFF) | (3 << 8); }
+char* GetItemName(int item) { (void)item; return "Item"; }
+int GetItemUses(int item) { return (item >> 8) & 0xFF; }
+char* GetUnitStatusName(struct Unit* u) { (void)u; return "--"; }
+u8 DebugTools_SubmenuHelpBoxRPress(struct MenuProc* m) { (void)m; return 0; }
+void StartHelpBoxString(int x, int y, const char* s) { (void)x; (void)y; (void)s; }
+const char* ExpansionLocale_ResolveCurrentPersistent(ExpansionMsgId msgId) { (void)msgId; return ""; }
+char* GetStringFromIndex(int index) { (void)index; return ""; }
+int GetStringTextLen(const char* s) { return s ? (int)strlen(s) * 6 : 0; }
+void DrawMenuItemHover(struct MenuProc* m, int i, s8 h) { (void)m; (void)i; (void)h; }
 
 u8 MenuCancelSelect(struct MenuProc* menu, struct MenuItemProc* item)
 {

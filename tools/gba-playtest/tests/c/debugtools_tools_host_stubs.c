@@ -269,6 +269,30 @@ void PutDrawText(
     PrintDebugStringToBG(NULL, string);
 }
 
+char gDebugToolsToolsHostStubDrawnStrings[32][96];
+int gDebugToolsToolsHostStubDrawnCount = 0;
+
+void DebugToolsHostStub_ResetDrawnStrings(void)
+{
+    memset(gDebugToolsToolsHostStubDrawnStrings, 0,
+        sizeof(gDebugToolsToolsHostStubDrawnStrings));
+    gDebugToolsToolsHostStubDrawnCount = 0;
+}
+
+static void DebugToolsHostStub_RecordDrawnString(const char* string)
+{
+    if (string != NULL && gDebugToolsToolsHostStubDrawnCount < 32)
+    {
+        strncpy(
+            gDebugToolsToolsHostStubDrawnStrings[gDebugToolsToolsHostStubDrawnCount],
+            string,
+            sizeof(gDebugToolsToolsHostStubDrawnStrings[0]) - 1);
+        gDebugToolsToolsHostStubDrawnStrings[gDebugToolsToolsHostStubDrawnCount][
+            sizeof(gDebugToolsToolsHostStubDrawnStrings[0]) - 1] = '\0';
+        gDebugToolsToolsHostStubDrawnCount++;
+    }
+}
+
 void Text_InsertDrawString(
     struct Text* text,
     int x,
@@ -278,7 +302,7 @@ void Text_InsertDrawString(
     (void)text;
     (void)x;
     (void)colorId;
-    (void)string;
+    DebugToolsHostStub_RecordDrawnString(string);
 }
 
 void Text_InsertDrawNumberOrBlank(
@@ -301,6 +325,8 @@ ExpansionLocaleId ExpansionLocale_GetCurrent(void)
 
 const char* ExpansionLocale_ResolveCurrent(ExpansionMsgId message)
 {
+    int isZh = (sDebugToolsToolsLocale == EXPANSION_LOCALE_ZH_HANS);
+
     switch (message)
     {
         case EXP_MSG_DEBUG_STATUS_TURN:
@@ -309,9 +335,78 @@ const char* ExpansionLocale_ResolveCurrent(ExpansionMsgId message)
         case EXP_MSG_DEBUG_MODE_BLOCKED:
             return "BLOCK";
 
+        case EXP_MSG_DEBUG_UNIT_CHARACTER:
+            return isZh ? "\xE5\x8D\x95\xE4\xBD\x8D" : "Unit";
+
+        case EXP_MSG_DEBUG_UNIT_CLASS:
+            return isZh ? "\xE8\x81\x8C\xE4\xB8\x9A" : "Class";
+
+        case EXP_MSG_DEBUG_UNIT_CLEAR_STATUS:
+            return isZh ? "\xE7\xA1\xAE\xE8\xAE\xA4\xE6\xB8\x85\xE9\x99\xA4\xE7\x8A\xB6\xE6\x80\x81" : "Confirm Clear Status";
+
+        case EXP_MSG_DEBUG_UNIT_AI_A:
+            return "AI1";
+
+        case EXP_MSG_DEBUG_UNIT_AI_B:
+            return "AI2";
+
+        case EXP_MSG_DEBUG_AI_IN_RANGE:
+            return isZh ? "\xE8\x8C\x83\xE5\x9B\xB4\xE5\x86\x85\xE6\x94\xBB\xE5\x87\xBB" : "In Range";
+
+        case EXP_MSG_DEBUG_AI_DO_NOTHING:
+            return isZh ? "\xE4\xB8\x8D\xE8\xA1\x8C\xE5\x8A\xA8" : "Do Nothing";
+
+        case EXP_MSG_DEBUG_AI_PURSUE:
+            return isZh ? "\xE4\xB8\xBB\xE5\x8A\xA8\xE8\xBF\xBD\xE5\x87\xBB" : "Pursue";
+
+        case EXP_MSG_DEBUG_AI_NEVER_MOVE:
+            return isZh ? "\xE4\xB8\x8D\xE7\xA7\xBB\xE5\x8A\xA8" : "Never Move";
+
+        case EXP_MSG_DEBUG_CONVOY_VIEW_ITEM:
+            return isZh ? "\xE6\x9F\xA5\xE7\x9C\x8B" : "View";
+
+        case EXP_MSG_DEBUG_CONVOY_EMPTY:
+            return isZh ? "\xE7\xA9\xBA" : "Empty";
+
         default:
             return "CPU";
     }
+}
+
+char* GetStringFromIndex(int index)
+{
+    int isZh = (sDebugToolsToolsLocale == EXPANSION_LOCALE_ZH_HANS);
+
+    if (index == 0x212)
+        return isZh ? "\xE8\x89\xBE\xE7\x91\x9E\xE7\x8F\x82" : "Eirika";
+    if (index == 0x2BE)
+        return isZh ? "\xE9\xA2\x86\xE4\xB8\xBB" : "Lord";
+    return "";
+}
+
+int GetStringTextLen(const char* str)
+{
+    int px = 0;
+
+    if (str == NULL)
+        return 0;
+    if (strcmp(str, "Confirm Clear Status") == 0)
+        return 88;
+    while (*str != '\0')
+    {
+        unsigned char c = (unsigned char)*str;
+        if ((c & 0xE0) == 0xE0 && str[1] != '\0' && str[2] != '\0')
+        {
+            px += 11;
+            str += 3;
+        }
+        else
+        {
+            px += (c == ' ' ? 3 : ((c == 'W' || c == 'M') ? 8 : 5));
+            str++;
+        }
+    }
+    return px;
 }
 
 void DebugToolsHostStub_SetLocale(ExpansionLocaleId locale)
@@ -340,7 +435,7 @@ void DebugToolsHostStub_ResetStatusLines(void)
 void Text_DrawString(struct Text* text, const char* str)
 {
     (void)text;
-    (void)str;
+    DebugToolsHostStub_RecordDrawnString(str);
 }
 
 void PutText(struct Text* text, u16* dest)
@@ -734,7 +829,9 @@ void DebugToolsHostStub_SetFakeUnit(int present, int curHp, int maxHp)
         memset(&sDebugToolsToolsFakeCharacter, 0, sizeof(sDebugToolsToolsFakeCharacter));
         memset(&sDebugToolsToolsFakeClass, 0, sizeof(sDebugToolsToolsFakeClass));
         sDebugToolsToolsFakeCharacter.number = 1;
+        sDebugToolsToolsFakeCharacter.nameTextId = 0x212;
         sDebugToolsToolsFakeClass.number = 1;
+        sDebugToolsToolsFakeClass.nameTextId = 0x2BE;
         sDebugToolsToolsFakeClass.maxHP = 60;
         sDebugToolsToolsFakeClass.maxPow = 30;
         sDebugToolsToolsFakeClass.maxSkl = 30;
@@ -926,11 +1023,103 @@ void RefreshUnitSprites(void)
 
 static int sDebugToolsToolsFakeConvoyCount = 0;
 static int sDebugToolsToolsFakeConvoyFull = 0;
+static u16 sDebugToolsToolsFakeConvoyItems[100] = {0};
+int gDebugToolsToolsHostStubLastConvoyAddedItem = 0;
+
+static struct ItemData sDebugToolsToolsFakeItemTable[0xCE];
+static int sDebugToolsToolsFakeItemTableInit = 0;
+
+static void DebugToolsHostStub_EnsureItemTable(void)
+{
+    if (sDebugToolsToolsFakeItemTableInit)
+        return;
+    sDebugToolsToolsFakeItemTableInit = 1;
+    memset(sDebugToolsToolsFakeItemTable, 0, sizeof(sDebugToolsToolsFakeItemTable));
+    sDebugToolsToolsFakeItemTable[0x01].number = 0x01;
+    sDebugToolsToolsFakeItemTable[0x01].nameTextId = 0x0354;
+    sDebugToolsToolsFakeItemTable[0x01].maxUses = 46;
+    sDebugToolsToolsFakeItemTable[0x6C].number = 0x6C;
+    sDebugToolsToolsFakeItemTable[0x6C].nameTextId = 0x03C0;
+    sDebugToolsToolsFakeItemTable[0x6C].maxUses = 3;
+    sDebugToolsToolsFakeItemTable[0x6D].number = 0x6D;
+    sDebugToolsToolsFakeItemTable[0x6D].nameTextId = 0x03C1;
+    sDebugToolsToolsFakeItemTable[0x6D].maxUses = 3;
+    sDebugToolsToolsFakeItemTable[0x6E].number = 0x6E;
+    sDebugToolsToolsFakeItemTable[0x6E].nameTextId = 0x03C2;
+    sDebugToolsToolsFakeItemTable[0x6E].maxUses = 45;
+}
+
+const struct ItemData* GetItemData(int itemIndex)
+{
+    DebugToolsHostStub_EnsureItemTable();
+    if (itemIndex < 0 || itemIndex >= (int)(sizeof(sDebugToolsToolsFakeItemTable) / sizeof(sDebugToolsToolsFakeItemTable[0])))
+        return NULL;
+    return &sDebugToolsToolsFakeItemTable[itemIndex];
+}
+
+int MakeNewItem(int item)
+{
+    const struct ItemData* data = GetItemData(item & 0xFF);
+    if (data == NULL || data->number == 0)
+        return item & 0xFF;
+    return (item & 0xFF) | ((int)data->maxUses << 8);
+}
+
+int GetItemUses(int item)
+{
+    return (item >> 8) & 0xFF;
+}
+
+char* GetItemName(int item)
+{
+    int id = item & 0xFF;
+#ifdef MODERN
+    int isZh = (sDebugToolsToolsLocale == EXPANSION_LOCALE_ZH_HANS);
+#else
+    int isZh = 0;
+#endif
+    if (id == 0x01)
+        return isZh ? "\xE9\x93\x81\xE5\x89\x91" : "Iron Sword";
+    if (id == 0x6C)
+        return isZh ? "\xE4\xBC\xA4\xE8\x8D\xAF" : "Vulnerary";
+    if (id == 0x6D)
+        return isZh ? "\xE7\x89\xB9\xE6\x95\x88\xE8\x8D\xAF" : "Elixir";
+    if (id == 0x6E)
+        return isZh
+            ? "\xE4\xBC\xA0\xE8\xAF\xB4\xE4\xB8\xAD\xE7\x9A\x84\xE8\xB6\x85\xE7\xBA\xA7\xE6\x97\xA0\xE6\x95\x8C\xE7\xA5\x9E\xE5\x9C\xA3\xE9\x95\xBF\xE5\x89\x91"
+            : "WWWWWWWWWWWWWWWWWWWW";
+    return "Item";
+}
+
+char* GetUnitStatusName(struct Unit* unit)
+{
+#ifdef MODERN
+    int isZh = (sDebugToolsToolsLocale == EXPANSION_LOCALE_ZH_HANS);
+#else
+    int isZh = 0;
+#endif
+    if (unit == NULL || unit->statusIndex == 0)
+        return "--";
+    if (unit->statusIndex == UNIT_STATUS_SLEEP)
+        return isZh ? "\xE7\x9D\xA1\xE7\x9C\xA0" : "Sleep";
+    if (unit->statusIndex == UNIT_STATUS_BERSERK)
+        return isZh ? "\xE7\x8B\x82\xE6\x9A\xB4" : "Berserk";
+    return isZh ? "\xE4\xB8\xAD\xE6\xAF\x92" : "Poison";
+}
+
+u16* GetConvoyItemArray(void)
+{
+    return sDebugToolsToolsFakeConvoyItems;
+}
 
 void DebugToolsHostStub_SetFakeConvoy(int count, int full)
 {
+    int i;
     sDebugToolsToolsFakeConvoyCount = count;
     sDebugToolsToolsFakeConvoyFull = full;
+    memset(sDebugToolsToolsFakeConvoyItems, 0, sizeof(sDebugToolsToolsFakeConvoyItems));
+    for (i = 0; i < count && i < 100; ++i)
+        sDebugToolsToolsFakeConvoyItems[i] = (u16)MakeNewItem(0x6C);
 }
 
 int GetConvoyItemCount(void)
@@ -940,11 +1129,13 @@ int GetConvoyItemCount(void)
 
 int AddItemToConvoy(int item)
 {
-    (void)item;
+    gDebugToolsToolsHostStubLastConvoyAddedItem = item;
 
     if (sDebugToolsToolsFakeConvoyFull)
         return -1;
 
+    if (sDebugToolsToolsFakeConvoyCount < 100)
+        sDebugToolsToolsFakeConvoyItems[sDebugToolsToolsFakeConvoyCount] = (u16)item;
     sDebugToolsToolsFakeConvoyCount++;
     return sDebugToolsToolsFakeConvoyCount - 1;
 }

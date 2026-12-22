@@ -746,7 +746,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/457",
         "https://github.com/laqieer/fireemblem8-expansion/issues/458",
         "https://github.com/laqieer/fireemblem8-expansion/issues/583",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/584"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/584",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/599"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -756,7 +757,8 @@
         "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
         "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
         "TC-DEBUGTOOLS-HOTKEY-001",
-        "TC-DEBUGTOOLS-UI-CLEAN-001"
+        "TC-DEBUGTOOLS-UI-CLEAN-001",
+        "TC-DEBUGTOOLS-USABILITY-001"
       ]
     },
     {
@@ -4910,7 +4912,7 @@
       "purpose": "Prove every emulated frame remains real core execution while existing game-speed/BANIM-off settings reduce the focused fixture's frame count without changing its semantic outcome.",
       "prerequisites": "Repository root with Python 3.10+, host C compiler, libmGBA development files, and modern ARM toolchain; clean boot with no save or savestate.",
       "actions": "Run the focused profile/backend test and the debug-only accelerated-fidelity Make target, then inspect its ignored benchmark JSON.",
-      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17139 frames and accelerated is 16870 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
+      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 13835 frames and accelerated is 13569 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
       "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. An in-place overwrite or empty benchmark is rejected; capture and semantic failures must not leave a success report. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
       "interactions": "Depends on #85 telemetry, #86 bounded terminal semantics, and tester-case catalog #54. #91 consumes this profile for deterministic batch reports; later external planner and campaign experiments may also consume it. Conflicts with visual, audio, or presentation-timing acceptance cases, which remain normal fidelity.",
       "save_compatibility": "The dedicated accelerated debug test ROM alone adds 1,316 EWRAM bytes for transition/policy telemetry; ordinary debug/release, starter/HQ, and archival builds omit it. No saved field, preference, migration, epoch, generated data, localization, configuration identity, or archival behavior changes.",
@@ -7587,6 +7589,51 @@
         {
           "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-USABILITY-001",
+      "title": "Functional Weather/Fog, Title/Prep context gating, direct Fast Boot, Unit/Convoy/Flag usability, and R-HelpBox",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/599",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/124",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/125"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-usability-001-functional-weatherfog-titleprep-context-gating-direct-fast-boot-unitconvoyflag-usability-and-r-helpbox",
+      "profiles": [
+        "MODERN_CONFIG=debug MODERN_ABI=aapcs (English live libmGBA verification)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs (zh-Hans CJK live verification)",
+        "MODERN_CONFIG=release MODERN_ABI=aapcs (compiled-out symbol-omission and zero-byte release negative control)"
+      ],
+      "purpose": "Verify all seven Issue #599 manual-testing fixes: self-contained live Weather cycling without ProcScr_DebugMonitor NULL BIOS read, accurate non-fog Fog toggle and 0..8 vision-range stepping, Title/Prep AtMenu MENU_DISABLED context gating, direct Fast Boot Chapter 2 via LGAMECTRL_EXEC_BM_EXT, Unit Inspect top Character/Class names + readable status + AI1/AI2 preset labels, Convoy item picker with MakeNewItem full durability + convoy browser, and Flag/Chapter selectable flag ID + clear status/labels + R-button HelpBox.",
+      "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM or deterministic debugtools-current.sav fixture.",
+      "actions": "Run DebugToolsWeatherFogActionsHostTests, DebugToolsExtendedToolsHostTests, DebugToolsLocalizationTests, DebugToolsUiCleanRuntimeTests.test_issue599_usability_weather_fog_title_gating_convoy_unit_flag_live, and the debug/release debugtools Make gates.",
+      "expected_result": "Title Screen marks map/campaign-only actions MENU_DISABLED without corrupting Title BG; Fast Boot enters Chapter 2 directly via LGAMECTRL_EXEC_BM_EXT; Weather cycles live chapterWeatherId 0x00->0x06->0x01 without garbled strings; Fog displays OFF/ON <N> accurately and activates live chapterVisionRange 0x00->0x03->0x04 on non-fog Chapter 2; Unit Inspect renders localized Character/Class names on rows 0..1 with initial hover on row 2 plus readable status and AI1/AI2 preset labels; Convoy picks valid items and adds full-durability MakeNewItem entries (0x036D) viewable in row 1; Flag/Chapter steps valid flag IDs, displays R-button HelpBox, and toggles the selected flag.",
+      "negative_control": "MODERN_CONFIG=release omits all Debug-Tools code, data, and debug_only localization messages with zero release byte delta and keeps gDebugToolsProbe all-zero; Title/Prep AtMenu reject direct map-only callbacks with MENU_ACT_SND6B; forced session cleanup calls CloseHelpBox().",
+      "interactions": "Preserves gDebugToolsProbe (0x02031818), sHubActive (0x02031614), sizeof(sUnitEditor)==0x48, FE8_ARCHIVAL_BUILD exclusion, and debug-only catalog emission.",
+      "save_compatibility": "Zero save-format, compatibility-epoch, or SRAM layout impact.",
+      "cleanup": "Close the hub with B and discard temporary fixtures under build/.",
+      "limitations": "Dormant src/bmdebug.c remains unmodified per repository policy.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_debugtools_registry tools.gba-playtest.tests.test_debugtools_unit_editor tools.gba-playtest.tests.test_debugtools_ui_clean scripts.localization.tests.test_debugtools_localization -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue599_usability_weather_fog_title_gating_convoy_unit_flag_live -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-map-check expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/scenarios/debugtools-map-hub-modern-debug.json"
+        },
+        {
+          "command": "make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "reports/linker-budget/modern-localization-release.json"
         }
       ]
     },

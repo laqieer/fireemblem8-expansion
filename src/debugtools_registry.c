@@ -758,6 +758,60 @@ static void DebugToolsHub_BuildDiagnosticsMenuItems(void)
     DebugToolsDiagnostics_RecordViewOpen(DebugToolsHub_IsEnginePage());
 }
 
+static int DebugToolsHub_IsActionAvailableForContext(u16 actionId)
+{
+    enum DebugToolsDiagnosticsContext context =
+        DebugToolsDiagnostics_GetSessionContext();
+
+    if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+    {
+        switch (actionId)
+        {
+        case 2: /* Weather */
+        case 3: /* Fog */
+        case 5: /* Unit Inspect */
+        case 6: /* Convoy Inspect */
+        case 7: /* Flag/Chapter */
+            return 0;
+
+        default:
+            return 1;
+        }
+    }
+
+    if (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
+        && DebugToolsDiagnostics_IsPrepAtMenuOverlayActive())
+    {
+        switch (actionId)
+        {
+        case 2: /* Weather */
+        case 3: /* Fog */
+        case 5: /* Unit Inspect */
+            return 0;
+
+        default:
+            return 1;
+        }
+    }
+
+    return 1;
+}
+
+#ifdef MODERN
+u8 DebugTools_SubmenuHelpBoxRPress(struct MenuProc* menu)
+{
+    if (menu == NULL
+        || DebugToolsDiagnostics_GetSessionContext()
+            == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        return 0;
+
+    if (menu->def == NULL || menu->def->onHelpBox == NULL)
+        return 0;
+
+    return MenuAutoHelpBoxSelect(menu);
+}
+#endif
+
 static void DebugToolsHub_BuildMenuItems(void)
 {
     const struct DebugToolsAction* action;
@@ -799,7 +853,9 @@ static void DebugToolsHub_BuildMenuItems(void)
         def->helpMsgId = 0;
         def->color = 0;
         def->overrideId = 0;
-        def->isAvailable = MenuAlwaysEnabled;
+        def->isAvailable = DebugToolsHub_IsActionAvailableForContext(action->id)
+            ? MenuAlwaysEnabled
+            : MenuAlwaysDisabled;
         def->onDraw = NULL;
         def->onSelected = action->onSelected;
         def->onIdle = DebugToolsHub_ConsumeEntryCombo;

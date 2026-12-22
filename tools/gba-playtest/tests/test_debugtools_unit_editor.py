@@ -28,6 +28,7 @@ class DebugToolsUnitEditorLayoutTests(unittest.TestCase):
             [
                 CC,
                 "-c",
+                "-std=gnu11",
                 "-w",
                 "-fno-pic",
                 "-fno-pie",

@@ -67,6 +67,7 @@ extern int gDebugToolsToolsHostStubUnitCheckStatCapsCount;
 extern int gDebugToolsToolsHostStubChangeUnitAiCount;
 extern int gDebugToolsToolsHostStubLastAiA;
 extern int gDebugToolsToolsHostStubLastAiB;
+extern int gDebugToolsToolsHostStubLastConvoyAddedItem;
 extern struct KeyStatusBuffer gDebugToolsToolsTestKeyStatus;
 extern void DebugToolsHostStub_SetFakeUnit(int present, int curHp, int maxHp);
 extern struct Unit* DebugToolsHostStub_GetFakeUnit(void);
@@ -89,6 +90,7 @@ extern void DebugToolsHostStub_SetBgMapTile(int bg, int x, int y, u16 value);
 extern u16 DebugToolsHostStub_GetBgMapTile(int bg, int x, int y);
 extern void DebugToolsHostStub_RunPendingTransition(void);
 extern void DebugToolsHostStub_ResetStatusLines(void);
+extern void DebugToolsHostStub_SetPrepAtMenuOverlayActive(int active);
 #ifdef MODERN
 extern void DebugToolsHostStub_SetLocale(ExpansionLocaleId locale);
 #endif
@@ -243,14 +245,17 @@ int main(void)
               && gDebugToolsToolsHostStubStartFace2CallCount == 0,
               "supported Unit Inspect builds must omit portrait test instrumentation");
 #endif
-        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[0].name,
+        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[0].name, "Unit") == 0
+              && strcmp(gDebugToolsUnitMenuDef.menuItems[1].name, "Class") == 0,
+              "root items 0..1 must show Unit and Class at top");
+        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[2].name,
                      "Confirm Heal to Full") == 0,
-              "root item 0 must preserve the explicit heal confirmation");
-        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[1].name, "Edit HP") == 0
-              && strcmp(gDebugToolsUnitMenuDef.menuItems[2].name, "Edit Stats") == 0
-              && strcmp(gDebugToolsUnitMenuDef.menuItems[3].name, "Edit AI") == 0,
+              "root item 2 must preserve the explicit heal confirmation");
+        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[3].name, "Edit HP") == 0
+              && strcmp(gDebugToolsUnitMenuDef.menuItems[4].name, "Edit Stats") == 0
+              && strcmp(gDebugToolsUnitMenuDef.menuItems[5].name, "Edit AI") == 0,
               "root must expose bounded HP/stat/AI submenus");
-        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[4].name,
+        CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[6].name,
                      "Confirm Clear Status") == 0,
               "root must expose only explicit status clearing");
         CHECK(strcmp(gDebugToolsUnitMenuDef.menuItems[7].name, "Back") == 0,
@@ -258,7 +263,7 @@ int main(void)
 
         /* Current HP: LEFT changes only the fixed preview; A is a separate
          * confirmation that revalidates then calls SetUnitHp. */
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         rc = menuItem.def->onSelected(NULL, &menuItem);
         CHECK(rc == CLOSE_HUB_FLAGS, "Edit HP must defer from root to HP submenu");
         gDebugToolsUnitMenuDef.onEnd(NULL);
@@ -301,7 +306,7 @@ int main(void)
         unit->statusIndex = UNIT_STATUS_POISON;
         unit->statusDuration = 3;
         refreshBefore = gDebugToolsToolsHostStubRefreshEntityMapCount;
-        rc = gDebugToolsUnitMenuDef.menuItems[0].onSelected(NULL, NULL);
+        rc = gDebugToolsUnitMenuDef.menuItems[2].onSelected(NULL, NULL);
         CHECK(rc == CLOSE_HUB_FLAGS, "heal confirmation must close root");
         CHECK(unit->curHP == 20, "heal must set current HP to authoritative max");
         CHECK(unit->statusIndex == UNIT_STATUS_POISON && unit->statusDuration == 3,
@@ -333,7 +338,7 @@ int main(void)
             CHECK(rc == CLOSE_HUB_FLAGS, "stat iteration inspect must open root");
             gDebugToolsHubMenuDef.onEnd(NULL);
             DebugToolsHostStub_RunPendingTransition();
-            menuItem.def = &gDebugToolsUnitMenuDef.menuItems[2];
+            menuItem.def = &gDebugToolsUnitMenuDef.menuItems[4];
             rc = menuItem.def->onSelected(NULL, &menuItem);
             CHECK(rc == CLOSE_HUB_FLAGS, "Edit Stats must defer to stat submenu");
             gDebugToolsUnitMenuDef.onEnd(NULL);
@@ -378,7 +383,7 @@ int main(void)
         rc = action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[5];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -405,7 +410,7 @@ int main(void)
         rc = action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[5];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -458,12 +463,12 @@ int main(void)
                 action->onSelected(NULL, NULL);
                 gDebugToolsHubMenuDef.onEnd(NULL);
                 DebugToolsHostStub_RunPendingTransition();
-                CHECK(gDebugToolsUnitMenuDef.menuItems[4].isAvailable(
-                          &gDebugToolsUnitMenuDef.menuItems[4], 4)
+                CHECK(gDebugToolsUnitMenuDef.menuItems[6].isAvailable(
+                          &gDebugToolsUnitMenuDef.menuItems[6], 6)
                           == MENU_ENABLED,
                       "named temporary status must enable clear confirmation");
                 refreshBefore = gDebugToolsToolsHostStubRefreshEntityMapCount;
-                gDebugToolsUnitMenuDef.menuItems[4].onSelected(NULL, NULL);
+                gDebugToolsUnitMenuDef.menuItems[6].onSelected(NULL, NULL);
                 CHECK(unit->statusIndex == UNIT_STATUS_NONE
                       && unit->statusDuration == 0,
                       "confirmed named temporary status must clear via SetUnitStatus");
@@ -488,12 +493,12 @@ int main(void)
                 action->onSelected(NULL, NULL);
                 gDebugToolsHubMenuDef.onEnd(NULL);
                 DebugToolsHostStub_RunPendingTransition();
-                CHECK(gDebugToolsUnitMenuDef.menuItems[4].isAvailable(
-                          &gDebugToolsUnitMenuDef.menuItems[4], 4)
+                CHECK(gDebugToolsUnitMenuDef.menuItems[6].isAvailable(
+                          &gDebugToolsUnitMenuDef.menuItems[6], 6)
                           == MENU_DISABLED,
                       "none/Recovery/unnamed Condition status must stay disabled");
                 refreshBefore = gDebugToolsToolsHostStubRefreshEntityMapCount;
-                gDebugToolsUnitMenuDef.menuItems[4].onSelected(NULL, NULL);
+                gDebugToolsUnitMenuDef.menuItems[6].onSelected(NULL, NULL);
                 CHECK(unit->statusIndex == unsupportedStatuses[statusIndex],
                       "unsupported status callback misuse must not mutate state");
                 CHECK(gDebugToolsUnitEditorProbe.unitEditRejectCount
@@ -514,7 +519,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -547,7 +552,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -572,7 +577,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -594,7 +599,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -616,7 +621,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -638,7 +643,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -662,7 +667,7 @@ int main(void)
         action->onSelected(NULL, NULL);
         gDebugToolsHubMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
-        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[1];
+        menuItem.def = &gDebugToolsUnitMenuDef.menuItems[3];
         menuItem.def->onSelected(NULL, &menuItem);
         gDebugToolsUnitMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
@@ -773,7 +778,28 @@ int main(void)
     rc = gDebugToolsConvoyMenuDef.menuItems[0].onSelected(NULL, NULL);
     CHECK(rc == CLOSE_HUB_FLAGS, "Convoy confirm must close its submenu");
     CHECK(gDebugToolsProbe.convoyAddTransactionCount == 1, "confirming add with room available must apply exactly one transaction");
+    CHECK(gDebugToolsToolsHostStubLastConvoyAddedItem == ((3 << 8) | 0x6C),
+          "default convoy add must pack Vulnerary with full durability via MakeNewItem");
 
+    gDebugToolsConvoyMenuDef.onEnd(NULL);
+    DebugToolsHostStub_RunPendingTransition();
+
+    /* --- Convoy item picker: RIGHT selects next valid item (0x6D Elixir)
+     * and View row stays open. ----------------------------------------- */
+    rc = DebugTools_GetRegisteredAction(1)->onSelected(NULL, NULL);
+    gDebugToolsHubMenuDef.onEnd(NULL);
+    DebugToolsHostStub_RunPendingTransition();
+    gDebugToolsToolsTestKeyStatus.repeatedKeys = DPAD_RIGHT;
+    gDebugToolsConvoyMenuDef.menuItems[0].onIdle(NULL, NULL);
+    gDebugToolsToolsTestKeyStatus.repeatedKeys = 0;
+    CHECK(gDebugToolsConvoyMenuDef.menuItems[1].onSelected(NULL, NULL) == 0,
+          "View Convoy row must keep submenu open while browsing");
+    rc = gDebugToolsConvoyMenuDef.menuItems[0].onSelected(NULL, NULL);
+    CHECK(rc == CLOSE_HUB_FLAGS, "picked item confirm must close convoy submenu");
+    CHECK(gDebugToolsToolsHostStubLastConvoyAddedItem == ((3 << 8) | 0x6D),
+          "stepping RIGHT from Vulnerary must add full-use Elixir (0x6D)");
+    CHECK(gDebugToolsProbe.convoyAddTransactionCount == 2,
+          "picked item add must increment convoyAddTransactionCount");
     gDebugToolsConvoyMenuDef.onEnd(NULL);
     DebugToolsHostStub_RunPendingTransition();
 
@@ -871,7 +897,53 @@ int main(void)
     CHECK(gDebugToolsProbe.debugFlagToggleCount == 2, "a second confirm must apply a second transaction");
     CHECK(gDebugToolsProbe.debugFlagLastValue == 0, "toggling a set flag must clear it back");
 
+    /* Stepping LEFT selects flag 38 and toggles it independently. */
+    gDebugToolsToolsTestKeyStatus.repeatedKeys = DPAD_LEFT;
+    gDebugToolsFlagMenuDef.menuItems[0].onIdle(NULL, NULL);
+    gDebugToolsToolsTestKeyStatus.repeatedKeys = 0;
+    rc = gDebugToolsFlagMenuDef.menuItems[0].onSelected(NULL, NULL);
+    CHECK(gDebugToolsProbe.debugFlagToggleCount == 3 && gDebugToolsProbe.debugFlagLastValue == 1,
+          "stepping LEFT to flag 38 and toggling must set flag 38");
+
     gDebugToolsFlagMenuDef.onEnd(NULL);
+    DebugToolsHostStub_RunPendingTransition();
+
+    /* --- Review finding regression: disabled Unit Inspect on Prep AtMenu
+     *     and Title Screen must fail closed BEFORE DebugToolsUnit_ResetSession()
+     *     so aliased sUnitEditor / sPhaseControlStorage is never zeroed. ---- */
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_MAP);
+    DebugToolsHostStub_SetFakeUnit(1, 10, 20);
+    DebugToolsHostStub_GetFakeUnit()->statusIndex = UNIT_STATUS_POISON;
+    DebugToolsHostStub_GetFakeUnit()->statusDuration = 3;
+    rc = DebugTools_GetRegisteredAction(0)->onSelected(NULL, NULL);
+    CHECK(rc == CLOSE_HUB_FLAGS, "Unit Inspect on Map must open normally");
+    gDebugToolsHubMenuDef.onEnd(NULL);
+    DebugToolsHostStub_RunPendingTransition();
+    CHECK(gDebugToolsUnitMenuDef.menuItems[6].isAvailable(
+              &gDebugToolsUnitMenuDef.menuItems[6], 6) == MENU_ENABLED,
+          "active Unit Inspect session must populate sUnitEditor.unitIndex for poisoned unit");
+
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    DebugToolsHostStub_SetPrepAtMenuOverlayActive(1);
+    CHECK(DebugTools_GetRegisteredAction(0)->onSelected(NULL, NULL) == MENU_ACT_SND6B,
+          "disabled Unit Inspect on Prep AtMenu must return MENU_ACT_SND6B");
+    CHECK(gDebugToolsUnitMenuDef.menuItems[6].isAvailable(
+              &gDebugToolsUnitMenuDef.menuItems[6], 6) == MENU_ENABLED,
+          "disabled Unit Inspect on Prep AtMenu must NOT run DebugToolsUnit_ResetSession() / wipe aliased sUnitEditor");
+
+    DebugToolsHostStub_SetPrepAtMenuOverlayActive(0);
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_TITLE);
+    CHECK(DebugTools_GetRegisteredAction(0)->onSelected(NULL, NULL) == MENU_ACT_SND6B,
+          "disabled Unit Inspect on Title Screen must return MENU_ACT_SND6B");
+    CHECK(gDebugToolsUnitMenuDef.menuItems[6].isAvailable(
+              &gDebugToolsUnitMenuDef.menuItems[6], 6) == MENU_ENABLED,
+          "disabled Unit Inspect on Title Screen must NOT run DebugToolsUnit_ResetSession() / wipe aliased sUnitEditor");
+
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_MAP);
+    DebugToolsHostStub_GetFakeUnit()->statusIndex = UNIT_STATUS_NONE;
+    DebugToolsHostStub_GetFakeUnit()->statusDuration = 0;
+    gDebugToolsUnitMenuDef.menuItems[7].onSelected(NULL, NULL);
+    gDebugToolsUnitMenuDef.onEnd(NULL);
     DebugToolsHostStub_RunPendingTransition();
 
     /* ================= 4. RNG inspect/control ========================= */

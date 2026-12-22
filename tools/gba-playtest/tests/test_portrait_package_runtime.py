@@ -181,7 +181,7 @@ class PortraitPackageRuntimeTests(unittest.TestCase):
         base = gp.load_scenario(
             PLAYTEST_DIR / "scenarios" / "debugtools-tools-modern-debug.json"
         )
-        frame = 14600
+        frame = 11300
         probe_base = self._symbol_address(elf, "gPortraitPackageRuntimeProbe")
         probes = tuple(
             gp.Probe(name, probe_base + offset, 4, None)

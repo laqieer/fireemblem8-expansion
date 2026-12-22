@@ -233,7 +233,7 @@ fingerprint contains exactly one checkpoint whose frame equals the typed
 terminal frame. Bound turn/action values use their symbolic probe identities.
 
 The real debug COMPUTER route stops at its first semantic completion:
-`success`, frame 17138, turn 2, six actions, one blue start/completion, 104
+`success`, frame 13834, turn 2, six actions, one blue start/completion, 104
 red-hostile checks, 56 green-allied checks, and no invalid or failure record.
 This is earlier than the parent fixed checkpoint at frame 18000.
 

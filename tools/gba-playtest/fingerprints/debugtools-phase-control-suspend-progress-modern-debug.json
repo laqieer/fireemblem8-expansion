@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17140,
+      "frame": 13840,
       "name": "player-before-request",
       "probes": [
         {
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "frame": 19000,
+      "frame": 15700,
       "name": "red-overridden-turn",
       "probes": [
         {
@@ -133,7 +133,7 @@
       ]
     },
     {
-      "frame": 24990,
+      "frame": 21690,
       "name": "later-blue-natural-turn",
       "probes": [
         {
@@ -197,7 +197,7 @@
           "value": "0x0003"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:7c6ec163eb6563be"
+      "sram_hash": "fnv1a64-sram-normalized:7881d3f0048847ee"
     }
   ],
   "format_version": 2,

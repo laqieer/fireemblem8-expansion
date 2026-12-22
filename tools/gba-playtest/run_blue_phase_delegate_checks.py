@@ -57,57 +57,57 @@ def _positive_data() -> dict:
             "the current phase through issue #85 without its debug chord."
         ),
         "frames": [
-            *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-            {"start": 17150, "end": 17156, "keys": ["RIGHT"]},
-            {"start": 17300, "end": 17306, "keys": ["A"]},
-            {"start": 17500, "end": 17506, "keys": ["R"]},
-            {"start": 17600, "end": 17606, "keys": ["B"]},
-            {"start": 17700, "end": 17706, "keys": ["A"]},
+            *autoplay._load_route("savesuspend-resume-modern-debug", 13686),
+            {"start": 13850, "end": 13856, "keys": ["RIGHT"]},
+            {"start": 14000, "end": 14006, "keys": ["A"]},
+            {"start": 14200, "end": 14206, "keys": ["R"]},
+            {"start": 14300, "end": 14306, "keys": ["B"]},
+            {"start": 14400, "end": 14406, "keys": ["A"]},
             *[
                 {"start": frame, "end": frame + 4, "keys": ["A"]}
-                for frame in range(23200, 23800, 60)
+                for frame in range(19900, 20500, 60)
             ],
         ],
         "checkpoints": [
             {
                 "name": "interactive-player-before-charge",
-                "frame": 17290,
+                "frame": 13990,
                 "framebuffer": False,
                 "probes": lifecycle_probes,
             },
             {
                 "name": "map-menu-open",
-                "frame": 17350,
+                "frame": 14050,
                 "framebuffer": True,
                 "probes": menu_probes,
             },
             {
                 "name":                 "charge-first-row-selected",
-                "frame": 17450,
+                "frame": 14150,
                 "framebuffer": True,
                 "probes": menu_probes,
             },
             {
                 "name": "charge-r-help-domain-guard",
-                "frame": 17550,
+                "frame": 14250,
                 "framebuffer": True,
                 "probes": menu_probes,
             },
             {
                 "name": "charge-command-dispatched",
-                "frame": 17750,
+                "frame": 14450,
                 "framebuffer": True,
                 "probes": menu_probes,
             },
             {
                 "name": "next-blue-boundary-player-restored",
-                "frame": 23100,
+                "frame": 19800,
                 "framebuffer": False,
                 "probes": lifecycle_probes,
             },
             {
                 "name": "next-blue-player-interactive",
-                "frame": 24000,
+                "frame": 20700,
                 "framebuffer": False,
                 "probes": lifecycle_probes,
             },

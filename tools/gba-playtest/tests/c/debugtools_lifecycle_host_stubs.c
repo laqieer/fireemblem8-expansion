@@ -657,6 +657,18 @@ int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
     return 0;
 }
 
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void)
+{
+    return 0;
+}
+
+struct ProcCmd CONST_DATA ProcScr_CamMove[] = {{0}};
+void StartGreenText(ProcPtr proc) { (void)proc; }
+void EndGreenText(void) {}
+void LoadHelpBoxGfx(void* dest, int pal) { (void)dest; (void)pal; }
+void CloseHelpBox(void) {}
+void Proc_GotoScript(ProcPtr proc, const struct ProcCmd* script) { (void)proc; (void)script; }
+
 enum DebugToolsResult DebugToolsDiagnostics_RefreshSnapshot(void)
 {
     return DEBUGTOOLS_OK;

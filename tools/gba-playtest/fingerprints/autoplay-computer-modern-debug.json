@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14196,
+      "frame": 10896,
       "name": "player-default-before-activation",
       "probes": [
         {
@@ -102,7 +102,7 @@
       ]
     },
     {
-      "frame": 18000,
+      "frame": 14700,
       "name": "blue-computer-phase-progressed",
       "probes": [
         {

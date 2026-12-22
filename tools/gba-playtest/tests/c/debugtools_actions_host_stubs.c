@@ -29,6 +29,7 @@
 #include "fontgrp.h"
 #include "uimenu.h"
 #include "proc.h"
+#include "chapterdata.h"
 #include "bmdebug.h"
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
@@ -105,7 +106,7 @@ struct MenuProc* StartOrphanMenu(const struct MenuDef* def)
 /* --- Proc engine: ProcScr_DebugMonitor only needs to exist as a
  * distinguishable pointer value for Proc_Find/Proc_Start/Proc_EndEach to
  * compare against below -- it is never actually scheduled/ticked here. */
-struct ProcCmd CONST_DATA ProcScr_DebugMonitor[] = { { 0, NULL } };
+struct ProcCmd CONST_DATA ProcScr_DebugMonitor[] = { { 0, 0, NULL } };
 
 int gDebugToolsActionsHostStub_ProcFindCallCount = 0;
 int gDebugToolsActionsHostStub_ProcStartCallCount = 0;
@@ -173,64 +174,85 @@ void Proc_End(ProcPtr proc)
     (void)proc;
 }
 
-/* --- Dormant src/bmdebug.c bodies: this driver only proves the adapter
- * wires these exact function pointers into its one live MenuItemDef, so
- * it never needs to link the real bmdebug.c (a huge, engine-dependent
- * file) -- distinct trivial stub bodies are enough for pointer-identity
- * comparisons in the driver. */
-int gDebugToolsActionsHostStub_WeatherDrawCallCount = 0;
-u8 gDebugToolsActionsHostStub_WeatherEffectCallCount = 0;
-u8 gDebugToolsActionsHostStub_WeatherIdleCallCount = 0;
-int gDebugToolsActionsHostStub_FogDrawCallCount = 0;
-u8 gDebugToolsActionsHostStub_FogEffectCallCount = 0;
-u8 gDebugToolsActionsHostStub_FogIdleCallCount = 0;
+/* --- Instrumented Weather / Fog engine helpers ------------------------ */
+int gDebugToolsActionsHostStub_SetWeatherCallCount = 0;
+unsigned gDebugToolsActionsHostStub_LastWeatherId = 0xFFu;
+int gDebugToolsActionsHostStub_UpdateFogCallCount = 0;
+int gDebugToolsActionsHostStub_LastFogRange = -1;
+int gDebugToolsActionsHostStub_BmxfadeActive = 0;
+int gDebugToolsActionsHostStub_LastDrawnMsgIds[4] = {0, 0, 0, 0};
+int gDebugToolsActionsHostStub_LastDrawnMsgCount = 0;
+char gDebugToolsActionsHostStub_LastDrawnBlueText[64] = "";
 
-int DebugMenu_WeatherDraw(struct MenuProc* menu, struct MenuItemProc* item)
+static struct ROMChapterData sStubChapterData = {0};
+
+void DebugToolsHostStub_SetInitialFogLevel(int level)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_WeatherDrawCallCount++;
-    return 0;
+    sStubChapterData.initialFogLevel = (u8)level;
 }
 
-u8 DebugMenu_WeatherEffect(struct MenuProc* menu, struct MenuItemProc* item)
+void DebugToolsHostStub_ResetDrawCapture(void)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_WeatherEffectCallCount++;
-    return 0;
+    gDebugToolsActionsHostStub_LastDrawnMsgCount = 0;
+    gDebugToolsActionsHostStub_LastDrawnBlueText[0] = '\0';
 }
 
-u8 DebugMenu_WeatherIdle(struct MenuProc* menu, struct MenuItemProc* item)
+const struct ROMChapterData* GetROMChapterStruct(unsigned chIndex)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_WeatherIdleCallCount++;
-    return 0;
+    (void)chIndex;
+    return &sStubChapterData;
 }
 
-int DebugMenu_FogDraw(struct MenuProc* menu, struct MenuItemProc* item)
+void SetWeather(unsigned weatherId)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_FogDrawCallCount++;
-    return 0;
+    gDebugToolsActionsHostStub_SetWeatherCallCount++;
+    gDebugToolsActionsHostStub_LastWeatherId = weatherId;
+    gPlaySt.chapterWeatherId = (u8)weatherId;
 }
 
-u8 DebugMenu_FogEffect(struct MenuProc* menu, struct MenuItemProc* item)
+void UpdateMapViewWithFog(int visionRange)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_FogEffectCallCount++;
-    return 0;
+    gDebugToolsActionsHostStub_UpdateFogCallCount++;
+    gDebugToolsActionsHostStub_LastFogRange = visionRange;
+    gPlaySt.chapterVisionRange = (u8)visionRange;
 }
 
-u8 DebugMenu_FogIdle(struct MenuProc* menu, struct MenuItemProc* item)
+bool8 DoesBMXFADEExist(void)
 {
-    (void)menu;
-    (void)item;
-    gDebugToolsActionsHostStub_FogIdleCallCount++;
-    return 0;
+    return (bool8)gDebugToolsActionsHostStub_BmxfadeActive;
+}
+
+char* GetStringFromIndex(int index)
+{
+    if (gDebugToolsActionsHostStub_LastDrawnMsgCount < 4)
+        gDebugToolsActionsHostStub_LastDrawnMsgIds[
+            gDebugToolsActionsHostStub_LastDrawnMsgCount++] = index;
+
+    if (index == 0x0849)
+        return "ON";
+    if (index == 0x084A)
+        return "OFF";
+    if (index == 0x06B1)
+        return "Clear";
+    if (index == 0x06B2)
+        return "Sand";
+    if (index == 0x06B3)
+        return "Snow";
+    return "MSG";
+}
+
+void Text_InsertDrawString(
+    struct Text* text, int x, int color, const char* string)
+{
+    (void)text;
+    (void)x;
+    if (color == TEXT_COLOR_SYSTEM_BLUE && string != NULL)
+    {
+        int i;
+        for (i = 0; i < 63 && string[i] != '\0'; ++i)
+            gDebugToolsActionsHostStub_LastDrawnBlueText[i] = string[i];
+        gDebugToolsActionsHostStub_LastDrawnBlueText[i] = '\0';
+    }
 }
 
 /* This driver links the real src/debugtools_registry.c alongside

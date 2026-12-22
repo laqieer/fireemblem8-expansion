@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14196,
+      "frame": 10896,
       "name": "map-hub-closed-before-hotkey",
       "probes": [
         {
@@ -37,7 +37,7 @@
       ]
     },
     {
-      "frame": 14256,
+      "frame": 10956,
       "name": "map-hub-opened-after-first-pulse",
       "probes": [
         {
@@ -73,7 +73,7 @@
       ]
     },
     {
-      "frame": 14316,
+      "frame": 11016,
       "name": "map-hub-still-single-after-repeat-pulse",
       "probes": [
         {
@@ -109,7 +109,7 @@
       ]
     },
     {
-      "frame": 14376,
+      "frame": 11076,
       "name": "map-hub-cursor-on-weather",
       "probes": [
         {
@@ -145,7 +145,7 @@
       ]
     },
     {
-      "frame": 14436,
+      "frame": 11136,
       "name": "weather-submenu-opened",
       "probes": [
         {
@@ -181,7 +181,7 @@
       ]
     },
     {
-      "frame": 14556,
+      "frame": 11256,
       "name": "weather-cycled-twice",
       "probes": [
         {
@@ -192,7 +192,7 @@
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -217,7 +217,7 @@
       ]
     },
     {
-      "frame": 14616,
+      "frame": 11316,
       "name": "weather-back-reopened-hub",
       "probes": [
         {
@@ -228,7 +228,7 @@
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -253,7 +253,7 @@
       ]
     },
     {
-      "frame": 14736,
+      "frame": 11436,
       "name": "map-hub-cursor-on-fog",
       "probes": [
         {
@@ -264,7 +264,7 @@
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -289,7 +289,7 @@
       ]
     },
     {
-      "frame": 14796,
+      "frame": 11496,
       "name": "fog-submenu-opened",
       "probes": [
         {
@@ -300,7 +300,7 @@
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -325,18 +325,18 @@
       ]
     },
     {
-      "frame": 14856,
+      "frame": 11556,
       "name": "fog-toggled",
       "probes": [
         {
           "address": "0x020210b1",
           "size": 1,
-          "value": "0x00"
+          "value": "0x03"
         },
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -361,18 +361,18 @@
       ]
     },
     {
-      "frame": 14916,
+      "frame": 11616,
       "name": "fog-back-reopened-hub",
       "probes": [
         {
           "address": "0x020210b1",
           "size": 1,
-          "value": "0x00"
+          "value": "0x03"
         },
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -397,18 +397,18 @@
       ]
     },
     {
-      "frame": 14976,
+      "frame": 11676,
       "name": "map-hub-closed-final",
       "probes": [
         {
           "address": "0x020210b1",
           "size": 1,
-          "value": "0x00"
+          "value": "0x03"
         },
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -433,18 +433,18 @@
       ]
     },
     {
-      "frame": 14990,
+      "frame": 11690,
       "name": "map-remains-interactive",
       "probes": [
         {
           "address": "0x020210b1",
           "size": 1,
-          "value": "0x00"
+          "value": "0x03"
         },
         {
           "address": "0x020210b9",
           "size": 1,
-          "value": "0x00"
+          "value": "0x01"
         },
         {
           "address": "0x02021104",
@@ -469,7 +469,7 @@
       ]
     },
     {
-      "frame": 15030,
+      "frame": 11730,
       "name": "music-map-prior-context",
       "probes": [
         {
@@ -506,7 +506,7 @@
       "sram_hash": "fnv1a64-sram-normalized:67a611338530fd11"
     },
     {
-      "frame": 15150,
+      "frame": 11850,
       "name": "music-map-page-two",
       "probes": [
         {
@@ -527,7 +527,7 @@
       ]
     },
     {
-      "frame": 15210,
+      "frame": 11910,
       "name": "music-map-owner-acquired",
       "probes": [
         {
@@ -558,7 +558,7 @@
       ]
     },
     {
-      "frame": 15270,
+      "frame": 11970,
       "name": "music-map-first-preview",
       "probes": [
         {
@@ -589,7 +589,7 @@
       ]
     },
     {
-      "frame": 15350,
+      "frame": 12050,
       "name": "music-map-boundary-preview",
       "probes": [
         {
@@ -615,7 +615,7 @@
       ]
     },
     {
-      "frame": 15410,
+      "frame": 12110,
       "name": "music-map-rapid-replacement",
       "probes": [
         {
@@ -641,7 +641,7 @@
       ]
     },
     {
-      "frame": 15490,
+      "frame": 12190,
       "name": "music-map-restored",
       "probes": [
         {
@@ -688,7 +688,7 @@
       "sram_hash": "fnv1a64-sram-normalized:67a611338530fd11"
     },
     {
-      "frame": 15550,
+      "frame": 12250,
       "name": "music-map-hub-closed",
       "probes": [
         {
@@ -709,7 +709,7 @@
       ]
     },
     {
-      "frame": 15570,
+      "frame": 12270,
       "name": "music-map-remains-interactive",
       "probes": [
         {

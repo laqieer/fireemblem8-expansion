@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17140,
+      "frame": 13840,
       "name": "player-before-apply",
       "probes": [
         {
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "frame": 17920,
+      "frame": 14620,
       "name": "turn-requested-from-live-submenu",
       "probes": [
         {
@@ -133,7 +133,7 @@
       ]
     },
     {
-      "frame": 19000,
+      "frame": 15700,
       "name": "red-boundary-observes-requested-turn",
       "probes": [
         {
@@ -199,7 +199,7 @@
       ]
     },
     {
-      "frame": 24990,
+      "frame": 21690,
       "name": "next-blue-before-map-input",
       "probes": [
         {
@@ -265,7 +265,7 @@
       ]
     },
     {
-      "frame": 25020,
+      "frame": 21720,
       "name": "next-blue-map-interactive",
       "probes": [
         {

@@ -1413,645 +1413,260 @@
       ]
     },
     {
-      "start": 11410,
-      "end": 11414,
+      "start": 11400,
+      "end": 11406,
+      "keys": [
+        "RIGHT"
+      ]
+    },
+    {
+      "start": 11460,
+      "end": 11466,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
+      "start": 11800,
+      "end": 11806,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 11470,
-      "end": 11474,
+      "start": 11870,
+      "end": 11876,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 11530,
-      "end": 11534,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11590,
-      "end": 11594,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11650,
-      "end": 11654,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11710,
-      "end": 11714,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11770,
-      "end": 11774,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11830,
-      "end": 11834,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11890,
-      "end": 11894,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 11950,
-      "end": 11954,
+      "start": 11940,
+      "end": 11946,
       "keys": [
         "A"
       ]
     },
     {
       "start": 12010,
-      "end": 12014,
+      "end": 12016,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12070,
-      "end": 12074,
+      "start": 12080,
+      "end": 12086,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12130,
-      "end": 12134,
+      "start": 12150,
+      "end": 12156,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12190,
-      "end": 12194,
+      "start": 12220,
+      "end": 12226,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12250,
-      "end": 12254,
+      "start": 12290,
+      "end": 12296,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12310,
-      "end": 12314,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12370,
-      "end": 12374,
+      "start": 12360,
+      "end": 12366,
       "keys": [
         "A"
       ]
     },
     {
       "start": 12430,
-      "end": 12434,
+      "end": 12436,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12490,
-      "end": 12494,
+      "start": 12700,
+      "end": 12706,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12550,
-      "end": 12554,
+      "start": 12770,
+      "end": 12776,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12610,
-      "end": 12614,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12670,
-      "end": 12674,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12730,
-      "end": 12734,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12790,
-      "end": 12794,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 12850,
-      "end": 12854,
+      "start": 12840,
+      "end": 12846,
       "keys": [
         "A"
       ]
     },
     {
       "start": 12910,
-      "end": 12914,
+      "end": 12916,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 12970,
-      "end": 12974,
+      "start": 12980,
+      "end": 12986,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13030,
-      "end": 13034,
+      "start": 13050,
+      "end": 13056,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13090,
-      "end": 13094,
+      "start": 13120,
+      "end": 13126,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13150,
-      "end": 13154,
+      "start": 13190,
+      "end": 13196,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13210,
-      "end": 13214,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13270,
-      "end": 13274,
+      "start": 13260,
+      "end": 13266,
       "keys": [
         "A"
       ]
     },
     {
       "start": 13330,
-      "end": 13334,
+      "end": 13336,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13390,
-      "end": 13394,
+      "start": 13400,
+      "end": 13406,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13450,
-      "end": 13454,
+      "start": 13470,
+      "end": 13476,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13510,
-      "end": 13514,
+      "start": 13540,
+      "end": 13546,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13570,
-      "end": 13574,
+      "start": 13610,
+      "end": 13616,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13630,
-      "end": 13634,
+      "start": 13680,
+      "end": 13686,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 13690,
-      "end": 13694,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13750,
-      "end": 13754,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13810,
-      "end": 13814,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13870,
-      "end": 13874,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13930,
-      "end": 13934,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 13990,
-      "end": 13994,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14050,
-      "end": 14054,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14110,
-      "end": 14114,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14170,
-      "end": 14174,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14230,
-      "end": 14234,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14290,
-      "end": 14294,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14350,
-      "end": 14354,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14410,
-      "end": 14414,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14470,
-      "end": 14474,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14530,
-      "end": 14534,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14590,
-      "end": 14594,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14650,
-      "end": 14654,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 14700,
-      "end": 14706,
+      "start": 13850,
+      "end": 13856,
       "keys": [
         "RIGHT"
       ]
     },
     {
-      "start": 14760,
-      "end": 14766,
+      "start": 14000,
+      "end": 14006,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 14100,
+      "end": 14106,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 15100,
-      "end": 15106,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15170,
-      "end": 15176,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15240,
-      "end": 15246,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15310,
-      "end": 15316,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15380,
-      "end": 15386,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15450,
-      "end": 15456,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15520,
-      "end": 15526,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15590,
-      "end": 15596,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15660,
-      "end": 15666,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 15730,
-      "end": 15736,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16000,
-      "end": 16006,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16070,
-      "end": 16076,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16140,
-      "end": 16146,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16210,
-      "end": 16216,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16280,
-      "end": 16286,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16350,
-      "end": 16356,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16420,
-      "end": 16426,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16490,
-      "end": 16496,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16560,
-      "end": 16566,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16630,
-      "end": 16636,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16700,
-      "end": 16706,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16770,
-      "end": 16776,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16840,
-      "end": 16846,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16910,
-      "end": 16916,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 16980,
-      "end": 16986,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 17150,
-      "end": 17156,
-      "keys": [
-        "RIGHT"
-      ]
-    },
-    {
-      "start": 17300,
-      "end": 17306,
-      "keys": [
-        "A"
-      ]
-    },
-    {
-      "start": 17400,
-      "end": 17406,
+      "start": 14160,
+      "end": 14166,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 17460,
-      "end": 17466,
+      "start": 14220,
+      "end": 14226,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 17520,
-      "end": 17526,
+      "start": 14280,
+      "end": 14286,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 17580,
-      "end": 17586,
-      "keys": [
-        "DOWN"
-      ]
-    },
-    {
-      "start": 17640,
-      "end": 17646,
+      "start": 14340,
+      "end": 14346,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 17800,
-      "end": 17806,
+      "start": 14500,
+      "end": 14506,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 17900,
-      "end": 17906,
+      "start": 14600,
+      "end": 14606,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 18200,
-      "end": 18260,
+      "start": 14900,
+      "end": 14960,
       "keys": [
         "A",
         "B",
@@ -2060,57 +1675,57 @@
       ]
     },
     {
-      "start": 18350,
-      "end": 18355,
+      "start": 15050,
+      "end": 15055,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 18415,
-      "end": 18420,
+      "start": 15115,
+      "end": 15120,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 18480,
-      "end": 18485,
+      "start": 15180,
+      "end": 15185,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 18545,
-      "end": 18550,
+      "start": 15245,
+      "end": 15250,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 18610,
-      "end": 18615,
+      "start": 15310,
+      "end": 15315,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 18675,
-      "end": 18680,
+      "start": 15375,
+      "end": 15380,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 18740,
-      "end": 18745,
+      "start": 15440,
+      "end": 15445,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 18805,
-      "end": 18810,
+      "start": 15505,
+      "end": 15510,
       "keys": [
         "START"
       ]
@@ -2119,7 +1734,7 @@
   "checkpoints": [
     {
       "name": "suspend-confirmed",
-      "frame": 18200,
+      "frame": 14900,
       "framebuffer": true,
       "sram_hash": true,
       "sram_hash_exclude_ranges": [
@@ -2227,13 +1842,13 @@
     },
     {
       "name": "post-soft-reset-boot",
-      "frame": 18310,
+      "frame": 15010,
       "framebuffer": true,
       "probes": []
     },
     {
       "name": "resumed-chapter2",
-      "frame": 19360,
+      "frame": 16060,
       "framebuffer": true,
       "sram_hash": true,
       "sram_hash_exclude_ranges": [

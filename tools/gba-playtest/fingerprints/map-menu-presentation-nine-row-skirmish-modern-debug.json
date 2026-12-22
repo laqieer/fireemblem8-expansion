@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17200,
+      "frame": 13900,
       "name": "skirmish-before-nine-row-menu",
       "probes": [
         {
@@ -52,8 +52,8 @@
       ]
     },
     {
-      "frame": 17500,
-      "framebuffer_hash": "fnv1a64-rgb24:35086ca72a99f5df",
+      "frame": 14200,
+      "framebuffer_hash": "fnv1a64-rgb24:7aee0c46d7cc5adf",
       "name": "skirmish-nine-row-menu-visible",
       "probes": [
         {

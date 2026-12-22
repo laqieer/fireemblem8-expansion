@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14796,
+      "frame": 11496,
       "name": "worldmap-intro-pre-maphotkey-inert",
       "probes": [
         {
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "frame": 14856,
+      "frame": 11556,
       "name": "worldmap-intro-maphotkey-pulse1-inert",
       "probes": [
         {
@@ -133,7 +133,7 @@
       ]
     },
     {
-      "frame": 14916,
+      "frame": 11616,
       "name": "worldmap-intro-maphotkey-pulse2-inert",
       "probes": [
         {
@@ -199,7 +199,7 @@
       ]
     },
     {
-      "frame": 15476,
+      "frame": 12176,
       "name": "worldmap-intro-after-maphotkey-tail-inert",
       "probes": [
         {

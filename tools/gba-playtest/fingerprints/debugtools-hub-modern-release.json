@@ -331,7 +331,7 @@
       ]
     },
     {
-      "frame": 14000,
+      "frame": 10700,
       "name": "worldmap-intro-live-progress",
       "probes": [
         {
@@ -397,7 +397,7 @@
       ]
     },
     {
-      "frame": 14900,
+      "frame": 11600,
       "name": "worldmap-intro-live-progress-sustained",
       "probes": [
         {

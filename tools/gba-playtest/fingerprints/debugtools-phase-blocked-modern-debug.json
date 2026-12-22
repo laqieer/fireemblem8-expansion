@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 17140,
+      "frame": 13840,
       "name": "player-before-green-block",
       "probes": [
         {
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "frame": 18350,
+      "frame": 15050,
       "name": "green-block-requested",
       "probes": [
         {
@@ -133,7 +133,7 @@
       ]
     },
     {
-      "frame": 25590,
+      "frame": 22290,
       "name": "green-block-next-blue-restored",
       "probes": [
         {

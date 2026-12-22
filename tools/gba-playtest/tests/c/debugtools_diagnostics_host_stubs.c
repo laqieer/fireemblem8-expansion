@@ -90,6 +90,10 @@ void ClearBg0Bg1(void)
 {
 }
 
+void CloseHelpBox(void)
+{
+}
+
 int DebugTools_IsTargetLaunchPending(void)
 {
     return 0;
