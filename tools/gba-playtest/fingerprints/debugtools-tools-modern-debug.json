@@ -644,11 +644,5 @@
     }
   ],
   "format_version": 2,
-  "rom": {
-    "game_code": "BE8E",
-    "sha1": "8f699387fa530465da060384a4bdca0c78b1f12f",
-    "size": 16777216,
-    "title": "FIREEMBLEM2E"
-  },
   "scenario": "debugtools-tools-modern-debug"
 }

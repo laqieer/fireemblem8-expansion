@@ -120,11 +120,5 @@
     }
   ],
   "format_version": 2,
-  "rom": {
-    "game_code": "BE8E",
-    "sha1": "58e6dbbc8c10675d6372da663e28c679def14360",
-    "size": 16777216,
-    "title": "FIREEMBLEM2E"
-  },
   "scenario": "map-menu-presentation-nine-row-skirmish-modern-debug"
 }

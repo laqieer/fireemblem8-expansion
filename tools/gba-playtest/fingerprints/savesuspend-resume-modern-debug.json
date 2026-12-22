@@ -96,7 +96,7 @@
           "value": "0x04"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:5b8c6b724b0db6ff"
+      "sram_hash": "fnv1a64-sram-normalized:6c5d3d13753bc8c2"
     },
     {
       "frame": 15010,
@@ -106,7 +106,7 @@
     },
     {
       "frame": 16060,
-      "framebuffer_hash": "fnv1a64-rgb24:561ad37e8cfb3d10",
+      "framebuffer_hash": "fnv1a64-rgb24:1331651bdc15a4e3",
       "name": "resumed-chapter2",
       "probes": [
         {
@@ -155,15 +155,9 @@
           "value": "0x01"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:dc24c0570fbde696"
+      "sram_hash": "fnv1a64-sram-normalized:4baf9ab3be8680ca"
     }
   ],
   "format_version": 2,
-  "rom": {
-    "game_code": "BE8E",
-    "sha1": "8f699387fa530465da060384a4bdca0c78b1f12f",
-    "size": 16777216,
-    "title": "FIREEMBLEM2E"
-  },
   "scenario": "savesuspend-resume"
 }
