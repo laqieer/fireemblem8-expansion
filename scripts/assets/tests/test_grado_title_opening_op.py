@@ -924,7 +924,42 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         "bad_tid256",
                     )
 
-            # 3. Verify all 5 dual-sheet 512x160 close-up & scroll-in pairs and BG_HOFS windows.
+            # 3. Verify all 5 dual-sheet 512x160 close-up & scroll-in pairs and BG_HOFS windows
+            # using actual decoded non-transparent 4bpp tile bytes (plus all-transparent negative control).
+            def _validate_dual_512x160(
+                b1_bytes: bytes,
+                b2_bytes: bytes,
+                m1_raw: bytes,
+                m2_raw: bytes,
+                min_col: int,
+                max_col: int,
+                label: str,
+            ) -> None:
+                self.assertEqual(len(b1_bytes), 8192, label)
+                self.assertEqual(len(b2_bytes), 8192, label)
+                self.assertEqual(len(m1_raw), 1280, label)
+                self.assertEqual(len(m2_raw), 1280, label)
+                if b1_bytes[:32] != bytes(32):
+                    raise AssertionError(f"{label}: sheet 1 tile 0 must be transparent")
+                comb_4bpp = b1_bytes + b2_bytes
+                m1_u16 = struct.unpack("<640H", m1_raw)
+                m2_u16 = struct.unpack("<640H", m2_raw)
+                occupied_cols: set[int] = set()
+                for half_idx, entries in ((0, m1_u16), (32, m2_u16)):
+                    for i, e in enumerate(entries):
+                        tid = e & 0x3FF
+                        pal = (e >> 12) & 0xF
+                        if tid > 511:
+                            raise AssertionError(f"{label}: tile index {tid} exceeds 511")
+                        if pal > 10:
+                            raise AssertionError(f"{label}: palette bank {pal} exceeds 10")
+                        if tid != 0 and any(comb_4bpp[tid * 32 : (tid + 1) * 32]):
+                            occupied_cols.add(half_idx + (i % 32))
+                if not any(min_col <= c <= max_col for c in occupied_cols):
+                    raise AssertionError(
+                        f"{label}: no non-transparent 4bpp tiles inside active BG_HOFS columns {min_col}..{max_col}"
+                    )
+
             dual_specs = [
                 ("OpAnimDuesselClose1", "OpAnimDuesselClose2", 21, 38),  # src_x=168..312 -> screen left
                 ("OpAnimAmeliaClose1", "OpAnimAmeliaClose2", 2, 24),     # src_x=0..200   -> screen right
@@ -935,24 +970,14 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             for s1, s2, req_min_col, req_max_col in dual_specs:
                 b1 = _gbagfx_to_4bpp(grado_op_dir / f"{s1}.png", work, s1)
                 b2 = _gbagfx_to_4bpp(grado_op_dir / f"{s2}.png", work, s2)
-                self.assertEqual(len(b1), 8192, s1)
-                self.assertEqual(len(b2), 8192, s2)
-                self.assertEqual(b1[:32], bytes(32), f"{s1} tile 0 must be transparent")
-                m1 = struct.unpack("<640H", (grado_op_dir / f"{s1}.map.bin").read_bytes())
-                m2 = struct.unpack("<640H", (grado_op_dir / f"{s2}.map.bin").read_bytes())
-                occupied_cols: set[int] = set()
-                for half_idx, entries in ((0, m1), (32, m2)):
-                    for i, e in enumerate(entries):
-                        tid = e & 0x3FF
-                        pal = (e >> 12) & 0xF
-                        self.assertLessEqual(tid, 511, s1)
-                        self.assertLessEqual(pal, 10, s1)
-                        if tid != 0:
-                            occupied_cols.add(half_idx + (i % 32))
-                self.assertTrue(
-                    any(req_min_col <= c <= req_max_col for c in occupied_cols),
-                    f"{s1}: no visible tiles inside active BG_HOFS columns {req_min_col}..{req_max_col}",
-                )
+                m1_raw = (grado_op_dir / f"{s1}.map.bin").read_bytes()
+                m2_raw = (grado_op_dir / f"{s2}.map.bin").read_bytes()
+                _validate_dual_512x160(b1, b2, m1_raw, m2_raw, req_min_col, req_max_col, s1)
+                # Negative control: all-transparent 4bpp tile sheets with non-zero map IDs must fail!
+                with self.assertRaises(AssertionError):
+                    _validate_dual_512x160(
+                        bytes(8192), bytes(8192), m1_raw, m2_raw, req_min_col, req_max_col, f"{s1}_all_transparent_nc"
+                    )
 
             # 4. Verify 68-tile 1D OAM name sprite sheet (Duessel 80x16 & Amelia 56x16, blur + sharp).
             grado_name_4bpp = _gbagfx_to_4bpp(grado_op_dir / "duessel_amelia_name.png", work, "grado_names")
@@ -1196,37 +1221,147 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 expected_white_pixels[loc_idx] = sum(1 for row in g_grid for v in row if v == 14)
                 expected_credit_grids[loc_idx] = (g_grid, base_x, oam_w)
 
-            # Verify embedded Grado OP movie payloads (5 replaced core characters + Lord names)
-            # and preserved returning Grado allies (L'Arachel, Saleh, Tethys) in the built ROM.
+            # Verify ALL 42 replaced Grado OP movie symbols (19 Img_*, 18 Tsa_*, 5 Pal_*)
+            # byte-for-byte against their gbagfx-converted sources in the built ROM, plus
+            # all 15 returning-ally symbols (L'Arachel, Saleh, Tethys) and miswiring controls.
             grado_op_dir = ROOT / "graphics/op_anim/grado"
-            op_png_lz_checks = [
-                ("Img_OpAnimEphraim", grado_op_dir / "OpAnimDuessel.png", None),
-                ("Img_OpAnimEphraimBlur2", grado_op_dir / "OpAnimDuesselBlur2.png", ROOT / "graphics/op_anim/OpAnimEphraimBlur2.png"),
-                ("Img_OpAnimEphraimClose1", grado_op_dir / "OpAnimDuesselClose1.png", ROOT / "graphics/op_anim/OpAnimEphraimClose1.png"),
-                ("Img_OpAnimEirika", grado_op_dir / "OpAnimAmelia.png", None),
-                ("Img_OpAnimEirikaClose1", grado_op_dir / "OpAnimAmeliaClose1.png", ROOT / "graphics/op_anim/OpAnimEirikaClose1.png"),
-                ("Img_OpAnimJoshua", grado_op_dir / "OpAnimCormag.png", ROOT / "graphics/op_anim/OpAnimJoshua.png"),
-                ("Img_OpAnimSeth", grado_op_dir / "OpAnimKnoll.png", ROOT / "graphics/op_anim/OpAnimSeth.png"),
-                ("Img_OpAnimMyrrh", grado_op_dir / "OpAnimNatasha.png", ROOT / "graphics/op_anim/OpAnimMyrrh.png"),
-                ("Img_OpAnimEphEirikaName", grado_op_dir / "duessel_amelia_name.png", ROOT / "graphics/op_anim/eph_eirika_name.png"),
-            ]
-            for sym_name, g_png, s_png in op_png_lz_checks:
-                rom_off = syms[sym_name] - 0x08000000
-                g_lz = _gbagfx_compress(g_png, work, f"op_{sym_name}_g")
-                self.assertEqual(rom_bytes[rom_off : rom_off + len(g_lz)], g_lz, f"ROM mismatch at {sym_name}")
-                if s_png is not None:
-                    s_lz = _gbagfx_compress(s_png, work, f"op_{sym_name}_s")
-                    self.assertNotEqual(rom_bytes[rom_off : rom_off + len(s_lz)], s_lz, f"stock leaked at {sym_name}")
+            stock_op_dir = ROOT / "graphics/op_anim"
 
-            # Returning Grado allies (L'Arachel, Saleh, Tethys) stay preserved in-place.
-            for ret_sym, ret_png in (
-                ("Img_OpAnimLArachel", ROOT / "graphics/op_anim/OpAnimLArachel.png"),
-                ("Img_OpAnimSaleh", ROOT / "graphics/op_anim/OpAnimSaleh.png"),
-                ("Img_OpAnimTethys", ROOT / "graphics/op_anim/OpAnimTethys.png"),
-            ):
-                rom_off = syms[ret_sym] - 0x08000000
-                r_lz = _gbagfx_compress(ret_png, work, f"op_{ret_sym}_ret")
-                self.assertEqual(rom_bytes[rom_off : rom_off + len(r_lz)], r_lz, f"returning ally mismatch at {ret_sym}")
+            def _gbagfx_lz_raw(raw_src: Path, stem: str) -> bytes:
+                out_lz = work / f"{stem}.lz"
+                subprocess.run([str(GBAGFX), str(raw_src), str(out_lz)], check=True, timeout=30)
+                return out_lz.read_bytes()
+
+            def _gbagfx_pal_raw(pal_or_png: Path, stem: str) -> bytes:
+                out_pal = work / f"{stem}.gbapal"
+                subprocess.run([str(GBAGFX), str(pal_or_png), str(out_pal)], check=True, timeout=30)
+                return out_pal.read_bytes()
+
+            def _assert_rom_symbol_payload(
+                buf: bytes | bytearray,
+                sym_name: str,
+                expected_payload: bytes,
+                stock_distinct_payload: bytes | None = None,
+            ) -> None:
+                rom_off = syms[sym_name] - 0x08000000
+                actual = bytes(buf[rom_off : rom_off + len(expected_payload)])
+                if actual != expected_payload:
+                    raise AssertionError(f"ROM payload mismatch at {sym_name}")
+                if stock_distinct_payload is not None:
+                    actual_stock_slice = bytes(buf[rom_off : rom_off + len(stock_distinct_payload)])
+                    if actual_stock_slice == stock_distinct_payload:
+                        raise AssertionError(f"stock payload leaked into {sym_name}")
+
+            # 1) All 19 replaced Img_* (.4bpp.lz) symbols:
+            op_img_specs = [
+                ("Img_OpAnimEphraim", "OpAnimDuessel", None),
+                ("Img_OpAnimEphraimBlur1", "OpAnimDuesselBlur1", None),
+                ("Img_OpAnimEphraimBlur2", "OpAnimDuesselBlur2", "OpAnimEphraimBlur2"),
+                ("Img_OpAnimEphraimBlur3", "OpAnimDuesselBlur3", "OpAnimEphraimBlur3"),
+                ("Img_OpAnimEphraimClose1", "OpAnimDuesselClose1", "OpAnimEphraimClose1"),
+                ("Img_OpAnimEphraimClose2", "OpAnimDuesselClose2", "OpAnimEphraimClose2"),
+                ("Img_OpAnimEirika", "OpAnimAmelia", None),
+                ("Img_OpAnimEirikaBlur1", "OpAnimAmeliaBlur1", None),
+                ("Img_OpAnimEirikaBlur2", "OpAnimAmeliaBlur2", None),
+                ("Img_OpAnimEirikaBlur3", "OpAnimAmeliaBlur3", None),
+                ("Img_OpAnimEirikaClose1", "OpAnimAmeliaClose1", "OpAnimEirikaClose1"),
+                ("Img_OpAnimEirikaClose2", "OpAnimAmeliaClose2", "OpAnimEirikaClose2"),
+                ("Img_OpAnimJoshua", "OpAnimCormag", "OpAnimJoshua"),
+                ("Img_OpAnimJoshua2", "OpAnimCormag2", None),
+                ("Img_OpAnimSeth", "OpAnimKnoll", "OpAnimSeth"),
+                ("Img_OpAnimSeth2", "OpAnimKnoll2", "OpAnimSeth2"),
+                ("Img_OpAnimMyrrh", "OpAnimNatasha", "OpAnimMyrrh"),
+                ("Img_OpAnimMyrrh2", "OpAnimNatasha2", None),
+                ("Img_OpAnimEphEirikaName", "duessel_amelia_name", "eph_eirika_name"),
+            ]
+            self.assertEqual(len(op_img_specs), 19)
+            for sym_name, g_stem, s_stem in op_img_specs:
+                g_lz = _gbagfx_compress(grado_op_dir / f"{g_stem}.png", work, f"op_{sym_name}_g")
+                s_lz = (
+                    _gbagfx_compress(stock_op_dir / f"{s_stem}.png", work, f"op_{sym_name}_s")
+                    if s_stem is not None
+                    else None
+                )
+                _assert_rom_symbol_payload(rom_bytes, sym_name, g_lz, s_lz)
+
+            # 2) All 18 replaced Tsa_* (.map.bin.lz) symbols:
+            op_tsa_specs = [
+                ("Tsa_OpAnimEphraim", "OpAnimDuessel", None),
+                ("Tsa_OpAnimEphraimBlur1", "OpAnimDuesselBlur1", None),
+                ("Tsa_OpAnimEphraimBlur2", "OpAnimDuesselBlur2", "OpAnimEphraimBlur2"),
+                ("Tsa_OpAnimEphraimBlur3", "OpAnimDuesselBlur3", "OpAnimEphraimBlur3"),
+                ("Tsa_OpAnimEphraimClose1", "OpAnimDuesselClose1", "OpAnimEphraimClose1"),
+                ("Tsa_OpAnimEphraimClose2", "OpAnimDuesselClose2", "OpAnimEphraimClose2"),
+                ("Tsa_OpAnimEirika", "OpAnimAmelia", None),
+                ("Tsa_OpAnimEirikaBlur1", "OpAnimAmeliaBlur1", None),
+                ("Tsa_OpAnimEirikaBlur2", "OpAnimAmeliaBlur2", None),
+                ("Tsa_OpAnimEirikaBlur3", "OpAnimAmeliaBlur3", None),
+                ("Tsa_OpAnimEirikaClose1", "OpAnimAmeliaClose1", "OpAnimEirikaClose1"),
+                ("Tsa_OpAnimEirikaClose2", "OpAnimAmeliaClose2", "OpAnimEirikaClose2"),
+                ("Tsa_OpAnimJoshua", "OpAnimCormag", "OpAnimJoshua"),
+                ("Tsa_OpAnimJoshua2", "OpAnimCormag2", None),
+                ("Tsa_OpAnimSeth", "OpAnimKnoll", "OpAnimSeth"),
+                ("Tsa_OpAnimSeth2", "OpAnimKnoll2", "OpAnimSeth2"),
+                ("Tsa_OpAnimMyrrh", "OpAnimNatasha", "OpAnimMyrrh"),
+                ("Tsa_OpAnimMyrrh2", "OpAnimNatasha2", None),
+            ]
+            self.assertEqual(len(op_tsa_specs), 18)
+            cormag_tsa_lz = b""
+            joshua_stock_tsa_lz = b""
+            for sym_name, g_stem, s_stem in op_tsa_specs:
+                g_lz = _gbagfx_lz_raw(grado_op_dir / f"{g_stem}.map.bin", f"tsa_{sym_name}_g")
+                s_lz = (
+                    _gbagfx_lz_raw(stock_op_dir / f"{s_stem}.map.bin", f"tsa_{sym_name}_s")
+                    if s_stem is not None
+                    else None
+                )
+                if sym_name == "Tsa_OpAnimJoshua":
+                    cormag_tsa_lz = g_lz
+                    joshua_stock_tsa_lz = s_lz or b""
+                _assert_rom_symbol_payload(rom_bytes, sym_name, g_lz, s_lz)
+
+            # 3) All 5 replaced Pal_* (.gbapal, 352-byte) symbols:
+            op_pal_specs = [
+                ("Pal_OpAnimEphraimBlur", grado_op_dir / "OpAnimDuessel.pal", stock_op_dir / "OpAnimEphraim.png"),
+                ("Pal_OpAnimEirikaBlur", grado_op_dir / "OpAnimAmelia.pal", stock_op_dir / "OpAnimEirika.png"),
+                ("Pal_OpAnimJoshua", grado_op_dir / "OpAnimCormag.pal", stock_op_dir / "OpAnimJoshua.pal"),
+                ("Pal_OpAnimSeth", grado_op_dir / "OpAnimKnoll.pal", stock_op_dir / "OpAnimSeth.pal"),
+                ("Pal_OpAnimMyrrh", grado_op_dir / "OpAnimNatasha.pal", stock_op_dir / "OpAnimMyrrh.pal"),
+            ]
+            self.assertEqual(len(op_pal_specs), 5)
+            cormag_pal_raw = b""
+            joshua_stock_pal_raw = b""
+            for sym_name, g_pal_src, s_pal_src in op_pal_specs:
+                g_pal = _gbagfx_pal_raw(g_pal_src, f"pal_{sym_name}_g")
+                s_pal = _gbagfx_pal_raw(s_pal_src, f"pal_{sym_name}_s")[:352]
+                if sym_name == "Pal_OpAnimJoshua":
+                    cormag_pal_raw = g_pal
+                    joshua_stock_pal_raw = s_pal
+                _assert_rom_symbol_payload(rom_bytes, sym_name, g_pal, s_pal)
+
+            # Miswiring negative controls: splicing stock Pal_OpAnimJoshua or stock Tsa_OpAnimJoshua
+            # into a ROM buffer copy must fail _assert_rom_symbol_payload!
+            tampered_rom = bytearray(rom_bytes)
+            pal_off = syms["Pal_OpAnimJoshua"] - 0x08000000
+            tampered_rom[pal_off : pal_off + len(joshua_stock_pal_raw)] = joshua_stock_pal_raw
+            with self.assertRaises(AssertionError):
+                _assert_rom_symbol_payload(tampered_rom, "Pal_OpAnimJoshua", cormag_pal_raw, joshua_stock_pal_raw)
+
+            tampered_rom2 = bytearray(rom_bytes)
+            tsa_off = syms["Tsa_OpAnimJoshua"] - 0x08000000
+            tampered_rom2[tsa_off : tsa_off + len(joshua_stock_tsa_lz)] = joshua_stock_tsa_lz
+            with self.assertRaises(AssertionError):
+                _assert_rom_symbol_payload(tampered_rom2, "Tsa_OpAnimJoshua", cormag_tsa_lz, joshua_stock_tsa_lz)
+
+            # 4) Returning Grado allies (L'Arachel, Saleh, Tethys) stay preserved across Img, Tsa, and Pal.
+            for ally in ("LArachel", "Saleh", "Tethys"):
+                for suffix in ("", "2"):
+                    r_img = _gbagfx_compress(stock_op_dir / f"OpAnim{ally}{suffix}.png", work, f"ret_img_{ally}{suffix}")
+                    r_tsa = _gbagfx_lz_raw(stock_op_dir / f"OpAnim{ally}{suffix}.map.bin", f"ret_tsa_{ally}{suffix}")
+                    _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnim{ally}{suffix}", r_img)
+                    _assert_rom_symbol_payload(rom_bytes, f"Tsa_OpAnim{ally}{suffix}", r_tsa)
+                r_pal = _gbagfx_pal_raw(stock_op_dir / f"OpAnim{ally}.pal", f"ret_pal_{ally}")
+                _assert_rom_symbol_payload(rom_bytes, f"Pal_OpAnim{ally}", r_pal)
 
             grado_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_g.4bpp").read_bytes()
             stock_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_s.4bpp").read_bytes()
