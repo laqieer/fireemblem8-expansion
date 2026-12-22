@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -1170,6 +1171,226 @@ class GradoCjkFontTests(unittest.TestCase):
             with self.assertRaisesRegex(self.mod.CjkFontError, "FEHRR fallback partition changed"):
                 self.mod.refresh_grado_fehrr_fonts(repo_root=repo, fehrr_root=fehrr)
             self.assertEqual(_snapshot_tree(), pre_fail_snap)
+
+    def test_cjk_midline_dash_normalization_and_committed_alignment_invariants(self):
+        """Verify U+2014/U+2015/U+2500 midline alignment normalization and offline gate (#602, TC-GRADO-CJK-DASH-001)."""
+        import zlib
+        from scripts.fonttools.cjk.inventory import STYLES
+        from scripts.fonttools.cjk.package import (
+            FEHRR_LOCALES,
+            FEHRR_REPOSITORY,
+            FEHRR_SUPPLEMENTAL_TIERS,
+            _collect_fehrr_sources,
+            _pack_engine_tile,
+            is_inverted_system_in_talk_tile,
+            is_inverted_talk_in_system_tile,
+            is_misaligned_cjk_dash_tile,
+            normalize_cjk_midline_dash,
+            unpack_engine_tile,
+        )
+        from scripts.fonttools.cjk.resource_index import decode_index, encode_index
+
+        def _tile_from_rows(row_patterns: dict[int, str]) -> bytes:
+            indices = bytearray(256)
+            for r, pat in row_patterns.items():
+                for c, ch in enumerate(pat):
+                    if ch != ".":
+                        indices[r * 16 + c] = int(ch)
+            return _pack_engine_tile(bytes(indices))
+
+        def _nonzero_rows(tile_bytes: bytes) -> list[int]:
+            idx = unpack_engine_tile(tile_bytes)
+            return [r for r in range(16) if any(idx[r * 16 : (r + 1) * 16])]
+
+        # 1. Exact pre-fix FEHRR U+2015 bitmaps (top-pinned y=1..2 talk, y=2..4 system).
+        pre_talk_u2015 = _tile_from_rows({1: "333333", 2: "333333"})
+        pre_sys_u2015 = _tile_from_rows({2: ".333333", 3: "32222223", 4: ".333333"})
+        expected_talk_u2015 = _tile_from_rows({7: "333333", 8: "222222"})
+        expected_sys_u2015 = _tile_from_rows({8: ".333333", 9: "32222223", 10: ".333333"})
+
+        self.assertTrue(is_misaligned_cjk_dash_tile(0x2015, pre_talk_u2015, family="talk"))
+        self.assertTrue(is_misaligned_cjk_dash_tile(0x2015, pre_sys_u2015, family="system"))
+        self.assertTrue(is_misaligned_cjk_dash_tile(0x2015, pre_talk_u2015))
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x00AF, pre_talk_u2015, family="talk"))
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x4E00, pre_talk_u2015, family="talk"))
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x2015, bytes(64), family="talk"))
+
+        norm_talk = normalize_cjk_midline_dash(0x2015, pre_talk_u2015, family="talk")
+        norm_sys = normalize_cjk_midline_dash(0x2015, pre_sys_u2015, family="system")
+        self.assertEqual(norm_talk, expected_talk_u2015)
+        self.assertEqual(norm_sys, expected_sys_u2015)
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x2015, norm_talk, family="talk"))
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x2015, norm_sys, family="system"))
+        self.assertFalse(is_inverted_system_in_talk_tile(unpack_engine_tile(norm_talk)))
+        self.assertTrue(is_inverted_talk_in_system_tile(unpack_engine_tile(norm_talk)))
+        self.assertFalse(is_inverted_talk_in_system_tile(unpack_engine_tile(norm_sys)))
+
+        # Wider U+2500 and bottom-pinned U+2014 dashes also normalize cleanly and obey palette rules.
+        wide_talk_u2500 = _tile_from_rows({1: "33333333", 2: "33333333"})
+        norm_wide_talk = normalize_cjk_midline_dash(0x2500, wide_talk_u2500, family="talk")
+        self.assertEqual(norm_wide_talk, _tile_from_rows({7: "33333333", 8: "22222222"}))
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x2500, norm_wide_talk, family="talk"))
+        self.assertFalse(is_inverted_system_in_talk_tile(unpack_engine_tile(norm_wide_talk)))
+        self.assertTrue(is_inverted_talk_in_system_tile(unpack_engine_tile(norm_wide_talk)))
+
+        low_sys_u2014 = _tile_from_rows({13: ".333333", 14: "32222223", 15: ".333333"})
+        self.assertTrue(is_misaligned_cjk_dash_tile(0x2014, low_sys_u2014, family="system"))
+        self.assertEqual(
+            normalize_cjk_midline_dash(0x2014, low_sys_u2014, family="system"),
+            expected_sys_u2015,
+        )
+
+        # Already-centered dashes and non-dash codepoints are returned byte-unchanged.
+        centered_zh_talk = _tile_from_rows({7: ".3333333332"})
+        self.assertFalse(is_misaligned_cjk_dash_tile(0x2014, centered_zh_talk, family="talk"))
+        self.assertEqual(
+            normalize_cjk_midline_dash(0x2014, centered_zh_talk, family="talk"),
+            centered_zh_talk,
+        )
+        self.assertEqual(
+            normalize_cjk_midline_dash(0x00AF, pre_talk_u2015, family="talk"),
+            pre_talk_u2015,
+        )
+
+        # 2. End-to-end _collect_fehrr_sources preserves advance widths (6 talk / 7 system) while normalizing U+2015.
+        def _make_indexed_png(indices: bytes, palette: list[tuple[int, int, int]]) -> bytes:
+            def _chunk(kind: bytes, data: bytes) -> bytes:
+                return (
+                    struct.pack(">I", len(data))
+                    + kind
+                    + data
+                    + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                )
+
+            plte = b"".join(bytes(rgb) for rgb in palette)
+            scanlines = b"".join(b"\x00" + indices[r * 16 : (r + 1) * 16] for r in range(16))
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + _chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 3, 0, 0, 0))
+                + _chunk(b"PLTE", plte)
+                + _chunk(b"IDAT", zlib.compress(scanlines))
+                + _chunk(b"IEND", b"")
+            )
+
+        item_pal = [(104, 136, 168), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
+        talk_pal = [(224, 224, 224), (168, 168, 167), (248, 248, 248), (40, 40, 40)]
+        with tempfile.TemporaryDirectory() as tmp:
+            fehrr = Path(tmp) / "fehrr"
+            for loc, src_loc in FEHRR_LOCALES.items():
+                (fehrr / "glyph" / src_loc).mkdir(parents=True, exist_ok=True)
+                (fehrr / "glyph" / src_loc / "font.fontall.txt").write_text("", encoding="utf-8")
+                for st in STYLES:
+                    for _, glyph_dir in FEHRR_SUPPLEMENTAL_TIERS[loc][st]:
+                        d = fehrr / glyph_dir
+                        d.mkdir(parents=True, exist_ok=True)
+                        (d / "font.fontall.txt").write_text("", encoding="utf-8")
+            mg_dir = fehrr / "glyph/Microsoft Sans Serif/缺字增补"
+            raw_talk_png = _make_indexed_png(unpack_engine_tile(pre_talk_u2015), talk_pal)
+            raw_sys_png = _make_indexed_png(unpack_engine_tile(pre_sys_u2015), item_pal)
+            (mg_dir / "FontText_E28095.png").write_bytes(raw_talk_png)
+            (mg_dir / "FontItem_E28095.png").write_bytes(raw_sys_png)
+            (mg_dir / "font.fontall.txt").write_text(
+                "―\ttext\t6\tFontText_E28095.png\n"
+                "―\titem\t7\tFontItem_E28095.png\n",
+                encoding="utf-8",
+            )
+            for args in (
+                ("git", "init", "-q"),
+                ("git", "remote", "add", "origin", FEHRR_REPOSITORY),
+                ("git", "config", "user.email", "test@example.invalid"),
+                ("git", "config", "user.name", "Test"),
+                ("git", "add", "."),
+                ("git", "commit", "-q", "-m", "fixture"),
+            ):
+                subprocess.run(args, cwd=fehrr, check=True)
+            jobs = {
+                "ja-system": {"id": "ja-system", "locale": "ja", "styles": ["item"]},
+                "ja-talk": {"id": "ja-talk", "locale": "ja", "styles": ["text"]},
+                "zh-hans-system": {"id": "zh-hans-system", "locale": "zh-Hans", "styles": ["item"]},
+                "zh-hans-talk": {"id": "zh-hans-talk", "locale": "zh-Hans", "styles": ["text"]},
+            }
+            corpora = {
+                "ja-system": (Path("ja.system.txt"), "―".encode("utf-8"), (0x2015,)),
+                "ja-talk": (Path("ja.talk.txt"), "―".encode("utf-8"), (0x2015,)),
+                "zh-hans-system": (Path("zh.system.txt"), b"", ()),
+                "zh-hans-talk": (Path("zh.talk.txt"), b"", ()),
+            }
+            lock, glyph_data = _collect_fehrr_sources(ROOT, fehrr, jobs, corpora)
+            self.assertEqual(glyph_data["ja.talk"][0x2015], (6, expected_talk_u2015))
+            self.assertEqual(glyph_data["ja.system"][0x2015], (7, expected_sys_u2015))
+            talk_row = lock["assets"]["ja.talk"]["glyphs"][0]
+            sys_row = lock["assets"]["ja.system"]["glyphs"][0]
+            self.assertEqual(talk_row["width"], 6)
+            self.assertEqual(talk_row["png_sha256"], self.mod.sha256_bytes(raw_talk_png))
+            self.assertEqual(talk_row["packed_sha256"], self.mod.sha256_bytes(expected_talk_u2015))
+            self.assertEqual(sys_row["width"], 7)
+            self.assertEqual(sys_row["png_sha256"], self.mod.sha256_bytes(raw_sys_png))
+            self.assertEqual(sys_row["packed_sha256"], self.mod.sha256_bytes(expected_sys_u2015))
+
+        # 3. Positive invariant: all committed Grado and framework CJK font packs pass dash alignment.
+        for asset_dir in (GRADO_FONT_ASSET_ROOT, ROOT / "graphics/fonts/cjk"):
+            for prefix in ("ja.system", "ja.talk", "zh-Hans.system", "zh-Hans.talk"):
+                style = prefix.split(".")[1]
+                cp_bytes = (asset_dir / f"{prefix}.codepoints.u32le").read_bytes()
+                bm_bytes = (asset_dir / f"{prefix}.glyphs.2bpp").read_bytes()
+                cps = struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes)
+                for idx, cp in enumerate(cps):
+                    packed = bm_bytes[idx * 64 : (idx + 1) * 64]
+                    self.assertFalse(
+                        is_misaligned_cjk_dash_tile(cp, packed, family=style),
+                        f"{asset_dir.name}/{prefix} U+{cp:04X} misaligned",
+                    )
+
+        # Explicitly verify committed Grado ja.{talk,system} U+2015 row bands, widths, and pixel content.
+        for prefix, exp_width, exp_rows, exp_tile in (
+            ("ja.talk", 6, [7, 8], expected_talk_u2015),
+            ("ja.system", 7, [8, 9, 10], expected_sys_u2015),
+        ):
+            cp_bytes = (GRADO_FONT_ASSET_ROOT / f"{prefix}.codepoints.u32le").read_bytes()
+            w_bytes = (GRADO_FONT_ASSET_ROOT / f"{prefix}.widths.u8").read_bytes()
+            bm_bytes = (GRADO_FONT_ASSET_ROOT / f"{prefix}.glyphs.2bpp").read_bytes()
+            cps = list(struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes))
+            i = cps.index(0x2015)
+            packed = bm_bytes[i * 64 : (i + 1) * 64]
+            self.assertEqual(w_bytes[i], exp_width, prefix)
+            self.assertEqual(_nonzero_rows(packed), exp_rows, prefix)
+            self.assertEqual(packed, exp_tile, prefix)
+            indices = unpack_engine_tile(packed)
+            self.assertFalse(any(indices[: 5 * 16]), f"{prefix} U+2015 still has pixels in y=0..4")
+
+        # 4. Negative controls: injecting pre-fix top-pinned U+2015 WITH refreshed manifest + FEHRR lock fails check_grado_fonts!
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for prefix, bad_tile in (("ja.talk", pre_talk_u2015), ("ja.system", pre_sys_u2015)):
+                d = base / f"misaligned_{prefix.replace('.', '_')}"
+                _copy_grado_font_tree(d)
+                cp_bytes = (d / f"graphics/fonts/grado/{prefix}.codepoints.u32le").read_bytes()
+                cps = list(struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes))
+                dash_idx = cps.index(0x2015)
+                bm_path = d / f"graphics/fonts/grado/{prefix}.glyphs.2bpp"
+                raw_bm = bytearray(bm_path.read_bytes())
+                raw_bm[dash_idx * 64 : (dash_idx + 1) * 64] = bad_tile
+                bm_path.write_bytes(bytes(raw_bm))
+
+                lock_path = d / "examples/restoration-of-grado/fonts/fehrr-sources.json"
+                lock_doc = decode_index(lock_path.read_bytes())
+                for row in lock_doc["assets"][prefix]["glyphs"]:
+                    if row["scalar"] == "U+2015":
+                        row["packed_sha256"] = self.mod.sha256_bytes(bad_tile)
+                new_lock_bytes = encode_index(lock_doc, packed=True)
+                lock_path.write_bytes(new_lock_bytes)
+
+                mp = d / "graphics/fonts/grado/manifest.json"
+                mdoc = json.loads(mp.read_text(encoding="utf-8"))
+                mdoc["assets"][prefix]["bitmap"]["sha256"] = self.mod.sha256_bytes(bytes(raw_bm))
+                mdoc["sources"]["fehrr_priority"]["sha256"] = self.mod.sha256_bytes(new_lock_bytes)
+                mp.write_bytes(self.mod.json_bytes(mdoc))
+
+                with self.assertRaisesRegex(
+                    self.mod.CjkFontError,
+                    rf"{re.escape(prefix)}: dash glyph U\+2015 is vertically misaligned",
+                ):
+                    self.mod.check_grado_fonts(d)
 
 
 @unittest.skipUnless(

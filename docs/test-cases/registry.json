@@ -1139,13 +1139,15 @@
       "title": "Optional Restoration of Grado full-corpus CJK font assets",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/326",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/563"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/563",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/602"
       ],
       "reference": "examples/restoration-of-grado/fonts/README.md",
       "status": "current",
       "required_cases": [
         "TC-GRADO-CJK-FONTS-001",
-        "TC-GRADO-FONT-PALETTE-001"
+        "TC-GRADO-FONT-PALETTE-001",
+        "TC-GRADO-CJK-DASH-001"
       ]
     },
     {
@@ -6535,6 +6537,44 @@
         {
           "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v",
           "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-CJK-DASH-001",
+      "title": "Verify CJK horizontal midline dash (U+2014/U+2015/U+2500) vertical alignment normalization and offline gate",
+      "feature_id": "grado-cjk-fonts",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/602",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
+      ],
+      "document": "examples/restoration-of-grado/fonts/README.md",
+      "anchor": "tc-grado-cjk-dash-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
+        "Default framework CJK font packs under graphics/fonts/cjk/ (en, ja, zh-Hans)"
+      ],
+      "purpose": "Prove FEHRR-imported CJK horizontal midline bars (U+2014, U+2015, U+2500) are deterministically centered onto each style's midline band with preserved advance widths so Japanese dialogue dashes (such as 誰が許した――) render at character midline rather than pinned to the top edge of the 16x16 cell.",
+      "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v, and build make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary to verify Japanese SCN-CH00-OPEN-01 dialogue (誰が許した――) in headless libmGBA.",
+      "expected_result": "normalize_cjk_midline_dash() shifts top-pinned FEHRR U+2015 tiles onto y=7..8 for ja.talk (1px dark ink at row 7 + 1px Talk shadow at row 8, w=6) and y=8..10 for ja.system (white interior at row 9 with dark outline at rows 8 and 10, w=7), leaves zh-Hans and default framework packs byte-unchanged with zero misaligned dashes, passes check_grado_fonts() and check_compact_assets(), and renders 誰が許した―― centered at character midline in live libmGBA Japanese dialogue.",
+      "negative_control": "Top-pinned U+2015/U+2014/U+2500 tiles trigger is_misaligned_cjk_dash_tile(), and injecting a top-pinned dash tile into Grado ja.{talk,system} or framework zh-Hans.{talk,system} with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() and check_compact_assets() to fail loudly.",
+      "interactions": "Preserves glyph advance widths (w=6 for ja.talk U+2015, w=7 for ja.system U+2015), codepoints, line-wrapping contracts, Latin font rendering, and FEHRR_PRIORITY_POLICY.",
+      "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
+      "cleanup": "Temporary fixture directories created by unit tests are removed automatically upon test exit.",
+      "limitations": "Live libmGBA Japanese dialogue screenshot verification requires building the modern FE8_PROJECT=restoration-of-grado ROM with libmGBA available; subjective display legibility on physical GBA hardware remains a separate hardware check.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check",
+          "evidence": "examples/restoration-of-grado/fonts/build_grado_fonts.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_cjk_fonts.py"
         }
       ]
     },

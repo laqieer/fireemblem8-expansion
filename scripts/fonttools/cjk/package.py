@@ -111,6 +111,13 @@ FEHRR_SUPPLEMENTAL_TIERS = {
         ),
     },
 }
+CJK_MIDLINE_DASH_CODEPOINTS = frozenset((0x2014, 0x2015, 0x2500))
+CJK_MIDLINE_DASH_CENTER_MIN = 6.0
+CJK_MIDLINE_DASH_CENTER_MAX = 10.5
+CJK_MIDLINE_DASH_TARGET_TOP = {
+    "text": 7,
+    "item": 8,
+}
 
 
 def compact_asset_filenames(prefix: str) -> Dict[str, str]:
@@ -457,7 +464,7 @@ def _has_complete_inbounds_outline(indices: bytes) -> bool:
 
 
 def _has_talk_right_shadow(indices: bytes) -> bool:
-    """Return True when value-2 pixels form Talk right-edge drop shadows rather than System strokes."""
+    """Return True when value-2 pixels form Talk right/bottom drop shadows rather than System strokes."""
     if 3 not in indices:
         return False
     if _has_complete_inbounds_outline(indices):
@@ -466,6 +473,7 @@ def _has_talk_right_shadow(indices: bytes) -> bool:
     p2_left3 = 0
     p2_right0 = 0
     p2_adj2_h = 0
+    p2_up3_down0 = 0
     for row in range(16):
         base = row * 16
         for col in range(16):
@@ -474,16 +482,21 @@ def _has_talk_right_shadow(indices: bytes) -> bool:
             n2 += 1
             left = indices[base + col - 1] if col > 0 else 0
             right = indices[base + col + 1] if col < 15 else 0
+            up = indices[base - 16 + col] if row > 0 else 0
+            down = indices[base + 16 + col] if row < 15 else 0
             if left == 3:
                 p2_left3 += 1
             if right == 0:
                 p2_right0 += 1
             if left == 2 or right == 2:
                 p2_adj2_h += 1
+            if up == 3 and down == 0:
+                p2_up3_down0 += 1
     if n2 == 0:
         return False
     return (
         (p2_right0 / n2) >= 0.15
+        or (p2_up3_down0 / n2) >= 0.85
         or ((p2_left3 / n2) >= 0.85 and (p2_adj2_h / n2) <= 0.15 and p2_right0 > 0)
     )
 
@@ -510,6 +523,84 @@ def is_inverted_system_in_talk_tile(indices: bytes) -> bool:
     if 2 not in indices:
         return False
     return not _has_talk_right_shadow(indices)
+
+
+def _tile_nonzero_row_bounds(indices: bytes) -> Tuple[int, int] | None:
+    min_row = 16
+    max_row = -1
+    for row in range(16):
+        base = row * 16
+        if any(indices[base : base + 16]):
+            if row < min_row:
+                min_row = row
+            if row > max_row:
+                max_row = row
+    if max_row < 0:
+        return None
+    return min_row, max_row
+
+
+def is_misaligned_cjk_dash_tile(
+    codepoint: int,
+    tile_bytes: bytes,
+    *,
+    family: str | None = None,
+) -> bool:
+    """Return True when a CJK horizontal midline dash tile sits outside the midline band."""
+    if family is not None:
+        _normalize_glyph_style(family)
+    if len(tile_bytes) != 64:
+        raise CjkFontError("packed 2bpp glyph tile must be exactly 64 bytes")
+    if codepoint not in CJK_MIDLINE_DASH_CODEPOINTS:
+        return False
+    bounds = _tile_nonzero_row_bounds(unpack_engine_tile(tile_bytes))
+    if bounds is None:
+        return False
+    min_row, max_row = bounds
+    center = (min_row + max_row) / 2.0
+    return (
+        center < CJK_MIDLINE_DASH_CENTER_MIN
+        or center > CJK_MIDLINE_DASH_CENTER_MAX
+    )
+
+
+def normalize_cjk_midline_dash(
+    codepoint: int,
+    tile_bytes: bytes,
+    *,
+    family: str,
+) -> bytes:
+    """Vertically center a misaligned CJK horizontal midline dash tile to its style midline.
+
+    For 2-row monochrome dark-ink Talk dashes (all non-zero pixels equal to 3
+    on two identical rows, such as FEHRR's Microsoft Sans Serif U+2015), soften
+    the lower row to Talk shadow index 2 so the bar matches FE8J Talk's 1px dark
+    ink + 1px light shadow stroke weight (as in U+30FC).
+    """
+    style = _normalize_glyph_style(family)
+    if not is_misaligned_cjk_dash_tile(codepoint, tile_bytes, family=style):
+        return bytes(tile_bytes)
+    indices = unpack_engine_tile(tile_bytes)
+    bounds = _tile_nonzero_row_bounds(indices)
+    assert bounds is not None
+    min_row, max_row = bounds
+    span = max_row - min_row + 1
+    target_top = CJK_MIDLINE_DASH_TARGET_TOP[style]
+    new_min_row = max(0, min(target_top, 16 - span))
+    dy = new_min_row - min_row
+    out = bytearray(256)
+    for row in range(min_row, max_row + 1):
+        src_base = row * 16
+        dst_base = (row + dy) * 16
+        out[dst_base : dst_base + 16] = indices[src_base : src_base + 16]
+    if style == "text" and span == 2 and 2 not in out:
+        top_base = new_min_row * 16
+        bot_base = (new_min_row + 1) * 16
+        if out[top_base : top_base + 16] == out[bot_base : bot_base + 16]:
+            for col in range(16):
+                if out[bot_base + col] == 3:
+                    out[bot_base + col] = 2
+    return _pack_engine_tile(bytes(out))
 
 
 def _read_fehrr_png_indices(
@@ -922,6 +1013,11 @@ def _collect_fehrr_sources(
                             }
                         )
                         continue
+                packed = normalize_cjk_midline_dash(
+                    scalar,
+                    packed,
+                    family=style,
+                )
                 if relative_glyph not in tree_member_names:
                     tree_members.append((relative_glyph, png))
                     tree_member_names.add(relative_glyph)
@@ -2124,6 +2220,10 @@ def _check_runtime_split_assets(root: Path, asset_manifest: Mapping[str, object]
                         raise CjkFontError(
                             f"{prefix}: cross-style glyph {scalar_text(scalar)} has inverted 2bpp palette indices"
                         )
+                if is_misaligned_cjk_dash_tile(scalar, bitmap, family=runtime_style):
+                    raise CjkFontError(
+                        f"{prefix}: dash glyph {scalar_text(scalar)} is vertically misaligned outside the CJK midline band"
+                    )
             else:
                 fallback = fallback_rows.get(scalar)
                 if (
