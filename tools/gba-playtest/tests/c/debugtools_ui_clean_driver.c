@@ -975,6 +975,29 @@ int main(void)
           "AtMenu close must restore exact gActiveFont->chr_counter (147)");
     CHECK(sRestorePrepMenuCalls == 1,
           "AtMenu normal close must invoke DebugTools_RestorePrepMenuScreen()");
+
+    /* Rejected-open path on AtMenu (insufficient text capacity after BeginSession
+     * already cleared BG0/BG1 and hid BG2): must still restore priorities, BG2,
+     * and invoke DebugTools_RestorePrepMenuScreen() so panels stay intact. */
+    sRestorePrepMenuCalls = 0;
+    sFont.chr_counter = 1000;
+    gActiveFont = &sFont;
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    gLCDControlBuffer.bg1cnt.priority = 2;
+    gLCDControlBuffer.bg2cnt.priority = 1;
+    gLCDControlBuffer.dispcnt.bg2_on = 1;
+    DebugToolsDiagnostics_SetSessionContext(DEBUGTOOLS_DIAG_CONTEXT_PREP);
+    CHECK(DebugTools_OpenHub() != DEBUGTOOLS_OK,
+          "AtMenu hub open with exhausted font budget must reject cleanly");
+    CHECK(!DebugTools_IsHubActive(),
+          "rejected AtMenu hub open must leave hub inactive");
+    CHECK(gLCDControlBuffer.bg0cnt.priority == 0
+          && gLCDControlBuffer.bg1cnt.priority == 2
+          && gLCDControlBuffer.bg2cnt.priority == 1
+          && gLCDControlBuffer.dispcnt.bg2_on == 1,
+          "rejected AtMenu hub open must restore BG priorities and BG2");
+    CHECK(sRestorePrepMenuCalls == 1,
+          "rejected AtMenu hub open must invoke DebugTools_RestorePrepMenuScreen()");
     sAtMenuActive = 0;
 
     /* === 7. Reopened #584 sibling: PrepMapMenu (ProcScr_PrepMenu live without

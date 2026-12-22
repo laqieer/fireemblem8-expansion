@@ -476,7 +476,8 @@ void DebugTools_RestorePrepMenuScreen(void)
     if (spriteDraw != NULL && spriteDraw->apProc != NULL)
         APProc_SetParameters(spriteDraw->apProc, 60, 16, -1);
 
-    if (proc != NULL && DebugTools_ConsumePrepMenuRedrawPending())
+    DebugTools_ClearPrepMenuRedrawPending();
+    if (proc != NULL)
         PrepMenu_RedrawAfterDebugTools(proc);
 }
 #endif

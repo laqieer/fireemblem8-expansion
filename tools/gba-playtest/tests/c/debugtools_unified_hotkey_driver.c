@@ -674,6 +674,28 @@ int main(void)
     CHECK(sShowHandCalls == 1,
           "PrepMenu_CtrlLoop must resume drawing Prep hand cursor after hub close");
 
+    /* 6b. Rejected-open rollback: redrawPending was NOT marked by PrepMenu_CtrlLoop,
+     * yet DebugTools_RestorePrepMenuScreen() must still reconstruct AtMenu and
+     * PrepMapMenu panels whenever a live PrepMenu exists. */
+    DebugTools_ClearPrepMenuRedrawPending();
+    sClearBgCalls = 0;
+    sDecompressCalls = 0;
+    sFillTileRectCalls = 0;
+    sLastApY = 200;
+    DebugTools_RestorePrepMenuScreen();
+    CHECK(sLastApX == 60 && sLastApY == 16
+          && sClearBgCalls == 1 && sDecompressCalls == 2 && sFillTileRectCalls == 2,
+          "rejected-open AtMenu rollback must restore panels and banner without redrawPending");
+
+    sAtMenuAlive = 0;
+    DebugTools_ClearPrepMenuRedrawPending();
+    sClearBgCalls = 0;
+    sDrawUiFrame2Calls = 0;
+    DebugTools_RestorePrepMenuScreen();
+    CHECK(sClearBgCalls == 1 && sDrawUiFrame2Calls == 1,
+          "rejected-open PrepMapMenu rollback must redraw frame without redrawPending");
+    sAtMenuAlive = 1;
+
     /* 7. Bare R still works normally for help box, and SELECT+R is blocked while help box open. */
     SetKeys(R_BUTTON, R_BUTTON, 0);
     PrepMenu_CtrlLoop(&prepMenu);
