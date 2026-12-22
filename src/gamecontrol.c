@@ -593,23 +593,17 @@ void GameControl_PostIntro(struct GameCtrlProc * proc)
             gPlaySt.chapterIndex = CHAPTER_L_2;
             proc->nextChapter = CHAPTER_L_2;
 
+            gPlaySt.save_menu_type = 2;
             GmDataInit();
 
-            /* GmDataInit() places the world map party at NODE_BORDER_MULAN
-             * (the Prologue rest node) by default. The normal
-             * LGAMECTRL_EXEC_BM path below runs through
-             * WorldMap_CallBeginningEvent (src/worldmap_main.c), which
-             * unconditionally recomputes gPlaySt.chapterIndex from
-             * WMLoc_GetNextLocId(gGMData.units[0].location) -- so without
-             * this, the chapterIndex/nextChapter set above would be
-             * silently overwritten back to the Prologue. Placing the party
-             * at NODE_CASTLE_FRELIA (the same rest stop the normal Chapter
-             * 1 -> Chapter 2 progression passes through) lets the ordinary
-             * world-map node traversal resolve to NODE_IDE / CHAPTER_L_2 on
-             * its own, exactly as it would for a real playthrough -- no
-             * chapter-specific event or battle logic is bypassed.
-             */
-            gGMData.units[0].location = NODE_CASTLE_FRELIA;
+            /* Direct battle-map entry mirrors Chapter/Skirmish above: place
+             * the world-map party at NODE_IDE (Chapter 2) and jump straight
+             * to LGAMECTRL_EXEC_BM_EXT so Fast Boot: Chapter 2 skips the
+             * World Map tutorial/cutscenes and enters Chapter 2 directly. */
+            gGMData.current_node = NODE_IDE;
+            gGMData.units[0].location = NODE_IDE;
+            gGMData.nodes[NODE_IDE].state |=
+                GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
 
             /* One-shot persistent-write suppression for the boot window
              * ahead (see BmMain_SuspendBeforePhase in src/bm.c and
@@ -624,7 +618,7 @@ void GameControl_PostIntro(struct GameCtrlProc * proc)
              * consumed and this deterministic boot is committed to. */
             gDebugToolsProbe.launcherArmed = DEBUGTOOLS_LAUNCHER_ARMED_MAGIC;
 
-            Proc_Goto(proc, LGAMECTRL_EXEC_BM);
+            Proc_Goto(proc, LGAMECTRL_EXEC_BM_EXT);
             break;
         }
 

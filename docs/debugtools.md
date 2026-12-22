@@ -2001,3 +2001,51 @@ lane sees no source, linker, or layout change.
 The canonical human procedure and scalar-only host/libmGBA mapping is
 [`TC-DEBUGTOOLS-DIAGNOSTICS-001`](test-cases/debugtools.md#tc-debugtools-diagnostics-001-typed-state-and-engine-diagnostics).
 No screenshot or framebuffer hash is an acceptance oracle.
+
+## Manual-testing usability fixes (issue #599)
+
+Issue #599 fixes seven usability and correctness defects reported from live
+manual testing (`2026-12-22 16-16-57.mp4`) in modern `debug` builds while
+keeping `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) and
+`FE8_ARCHIVAL_BUILD` completely untouched (`0` byte release delta):
+
+- **Weather (`src/debugtools_actions.c`)**: replaces the broken
+  `ProcScr_DebugMonitor` (`{ PROC_END }`) dependency that caused
+  `DebugMenu_WeatherDraw`/`Idle` to dereference `NULL->unk_58` (GBA BIOS
+  `0x00000058`, printing `"被盗走了"` in `zh-Hans`) with owned
+  `sWeatherSelectedIndex` state, `SetWeather()`, and `MSG_6B1..MSG_6B7`
+  (`src/bmdebug.c` stays unmodified).
+- **Fog (`src/debugtools_actions.c`)**: fixes inverted `gTextIds_OnOff[]`
+  display (`OFF` when `chapterVisionRange == 0`, `ON <N>` when active) and
+  enables live fog activation on non-fog chapters (`RIGHT` from `0` activates
+  default range `3` or `initialFogLevel`, `LEFT`/`RIGHT` step `0..8`, `A`
+  toggles `0 <-> default` via `UpdateMapViewWithFog()`).
+- **Context gating (`src/debugtools_registry.c`, `src/debugtools_diagnostics.c`)**:
+  marks map/campaign-only actions (`Weather`, `Fog`, `Unit Inspect`,
+  `Convoy Inspect`, `Flag/Chapter`) `MENU_DISABLED` on the Title Screen and
+  `Weather`, `Fog`, `Unit Inspect` `MENU_DISABLED` on Prep `AtMenu`, keeping
+  row indices stable and preventing Title/Prep background corruption.
+- **Direct Fast Boot: Chapter 2 (`src/gamecontrol.c`)**: routes
+  `DebugTools_ConsumePendingChapter2Launch()` to `LGAMECTRL_EXEC_BM_EXT` at
+  `NODE_IDE` (mirroring `Chapter/Skirmish`), skipping the World Map tutorial
+  and cutscenes.
+- **Unit Inspect (`src/debugtools_tools.c`)**: shows localized Character and
+  Class names on rows 0–1 (initial cursor placed on row 2 `Confirm Heal to Full`
+  via `DebugToolsTools_UnitMenuOnInit`), `<Name> cur/max` in the status banner,
+  human-readable status via `GetUnitStatusName()` instead of raw hex, and
+  concise localized preset descriptions beside AI1/AI2 values.
+- **Convoy Inspect (`src/debugtools_tools.c`)**: replaces the silent 0-use
+  `ITEM_VULNERARY` add with an interactive valid-item picker (`LEFT`/`RIGHT`,
+  `L` +10 across `1..ITEM_ID_CONFIGURED_CAP`, defaulting to `ITEM_VULNERARY`)
+  packing full durability via `MakeNewItem()`, plus a Convoy slot browser row
+  displaying stored item names and remaining uses.
+- **Flag/Chapter & R-HelpBox (`src/debugtools_tools.c`, `src/debugtools_registry.c`,
+  `texts/expansion/*`)**: adds `LEFT`/`RIGHT` chapter flag-ID selection with
+  live `ON`/`OFF` display, clearer `C<ch> T<turn>` status and `zh-Hans`
+  `禁止行动` labels, and native `R`-button Help Boxes (`MenuAutoHelpBoxSelect`
+  + `StartHelpBoxString`, guarded off Title Screen and closed on forced
+  cleanup). All newly added catalog keys carry `"emission": "debug_only"`.
+
+Dependencies: existing Debug-Tools registry/diagnostics/actions/tools/gamecontrol
+and `texts/expansion/` catalog (`debug_only`). Conflicts: none. Tester-facing
+procedure: [`TC-DEBUGTOOLS-USABILITY-001`](test-cases/debugtools.md#tc-debugtools-usability-001-functional-weatherfog-titleprep-context-gating-direct-fast-boot-unitconvoyflag-usability-and-r-helpbox).

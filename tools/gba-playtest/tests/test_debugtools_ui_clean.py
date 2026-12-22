@@ -292,7 +292,7 @@ class DebugToolsUiCleanHostTests(unittest.TestCase):
                     encoding="utf-8"
                 )
             )["strings"]
-            self.assertIn("T999/127/1", text)
+            self.assertIn("C127 T999", text)
             self.assertIn("R:", text)
             self.assertIn("G:", text)
             px = _measure_px(loc, text)
@@ -952,8 +952,8 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        map_prefix = [f for f in map_scen["frames"] if f["end"] <= 16986]
-        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, map_prefix, 17150, "en")
+        map_prefix = [f for f in map_scen["frames"] if f["end"] <= 13686]
+        self._assert_map_clean(DEBUG_ROM, DEBUG_ELF, map_prefix, 13850, "en")
 
     def test_title_overlay_0xaa_poison_and_natural_mode1_dragon_foreground_live(self):
         host_mode.require_built_rom(DEBUG_ROM, "modern debug ROM for Title mode 1 / 0xAA check")
@@ -1376,6 +1376,140 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         self._assert_map_clean(
             GRADO_ZH_ROM, GRADO_ZH_ELF, map_prefix, 3050, "zh-hans"
         )
+
+    def test_issue599_usability_weather_fog_title_gating_convoy_unit_flag_live(self):
+        """Issue #599 end-to-end live libmGBA regression covering all seven
+        manual-testing fixes: Title MENU_DISABLED gating without BG corruption,
+        direct Fast Boot Chapter 2 via LGAMECTRL_EXEC_BM_EXT, live Weather
+        cycling, live non-fog Fog activation/stepping, Unit Inspect top
+        Character/Class + Edit AI, Convoy item picker with MakeNewItem full
+        durability, and Flag/Chapter flag-ID selection + R-HelpBox + toggle."""
+        host_mode.require_built_rom(
+            DEBUG_ROM, "modern debug ROM for issue #599 live usability check"
+        )
+        self.assertTrue(DEBUG_ELF.is_file(), f"missing debug ELF: {DEBUG_ELF}")
+
+        frames = [
+            {"start": 90, "end": 95, "keys": ["A"]},
+            {"start": 150, "end": 155, "keys": ["START"]},
+            {"start": 210, "end": 215, "keys": ["A"]},
+            {"start": 270, "end": 275, "keys": ["START"]},
+            {"start": 330, "end": 335, "keys": ["A"]},
+            {"start": 390, "end": 395, "keys": ["START"]},
+            {"start": 450, "end": 455, "keys": ["A"]},
+            {"start": 600, "end": 606, "keys": ["SELECT", "R"]},
+            {"start": 640, "end": 645, "keys": ["DOWN"]},
+            {"start": 670, "end": 675, "keys": ["DOWN"]},
+            {"start": 700, "end": 705, "keys": ["A"]},
+            {"start": 740, "end": 745, "keys": ["UP"]},
+            {"start": 770, "end": 775, "keys": ["UP"]},
+            {"start": 800, "end": 806, "keys": ["A"]},
+            {"start": 1080, "end": 1086, "keys": ["START"]},
+            {"start": 1200, "end": 1206, "keys": ["START"]},
+            {"start": 1320, "end": 1326, "keys": ["START"]},
+            {"start": 1550, "end": 1556, "keys": ["START"]},
+            {"start": 1850, "end": 1856, "keys": ["SELECT", "R"]},
+            {"start": 1910, "end": 1915, "keys": ["DOWN"]},
+            {"start": 1940, "end": 1945, "keys": ["A"]},
+            {"start": 2000, "end": 2005, "keys": ["RIGHT"]},
+            {"start": 2060, "end": 2065, "keys": ["RIGHT"]},
+            {"start": 2120, "end": 2125, "keys": ["B"]},
+            {"start": 2180, "end": 2185, "keys": ["DOWN"]},
+            {"start": 2210, "end": 2215, "keys": ["DOWN"]},
+            {"start": 2240, "end": 2245, "keys": ["A"]},
+            {"start": 2300, "end": 2305, "keys": ["RIGHT"]},
+            {"start": 2390, "end": 2395, "keys": ["RIGHT"]},
+            {"start": 2480, "end": 2485, "keys": ["B"]},
+            {"start": 2550, "end": 2555, "keys": ["DOWN"]},
+            {"start": 2575, "end": 2580, "keys": ["DOWN"]},
+            {"start": 2600, "end": 2605, "keys": ["DOWN"]},
+            {"start": 2625, "end": 2630, "keys": ["DOWN"]},
+            {"start": 2650, "end": 2655, "keys": ["A"]},
+            {"start": 2710, "end": 2715, "keys": ["DOWN"]},
+            {"start": 2735, "end": 2740, "keys": ["DOWN"]},
+            {"start": 2760, "end": 2765, "keys": ["DOWN"]},
+            {"start": 2785, "end": 2790, "keys": ["A"]},
+            {"start": 2860, "end": 2865, "keys": ["B"]},
+            {"start": 2920, "end": 2925, "keys": ["B"]},
+            {"start": 2990, "end": 2995, "keys": ["DOWN"]},
+            {"start": 3015, "end": 3020, "keys": ["DOWN"]},
+            {"start": 3040, "end": 3045, "keys": ["DOWN"]},
+            {"start": 3065, "end": 3070, "keys": ["DOWN"]},
+            {"start": 3090, "end": 3095, "keys": ["DOWN"]},
+            {"start": 3115, "end": 3120, "keys": ["A"]},
+            {"start": 3170, "end": 3175, "keys": ["RIGHT"]},
+            {"start": 3210, "end": 3215, "keys": ["A"]},
+            {"start": 3280, "end": 3285, "keys": ["DOWN"]},
+            {"start": 3305, "end": 3310, "keys": ["DOWN"]},
+            {"start": 3330, "end": 3335, "keys": ["DOWN"]},
+            {"start": 3355, "end": 3360, "keys": ["DOWN"]},
+            {"start": 3380, "end": 3385, "keys": ["DOWN"]},
+            {"start": 3405, "end": 3410, "keys": ["DOWN"]},
+            {"start": 3430, "end": 3435, "keys": ["A"]},
+            {"start": 3490, "end": 3495, "keys": ["LEFT"]},
+            {"start": 3550, "end": 3555, "keys": ["R"]},
+            {"start": 3620, "end": 3625, "keys": ["B"]},
+            {"start": 3660, "end": 3665, "keys": ["A"]},
+        ]
+        probes = [
+            {"address": "gPlaySt+0x15", "size": 1},  # chapterWeatherId
+            {"address": "gPlaySt+0x0d", "size": 1},  # chapterVisionRange
+            {"address": "gConvoyItemArray+0x00", "size": 2},
+            {"address": "gDebugToolsProbe+0x00", "size": 4},  # hubOpenCount
+            {"address": "gDebugToolsProbe+0x6c", "size": 4},  # debugFlagToggleCount
+            {"address": "gDebugToolsProbe+0x70", "size": 4},  # debugFlagLastValue
+            {"address": "sFlagSelectedId", "size": 2},
+            {"address": "sConvoySelectedItemId", "size": 2},
+        ]
+        title_bg_region = {"name": "title-bg", "x": 152, "y": 0, "width": 88, "height": 115}
+        cps = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "issue599-usability-live",
+                "description": "Issue #599 live libmGBA usability regression",
+                "frames": frames,
+                "checkpoints": [
+                    {"name": "title-open", "frame": 630, "framebuffer": True, "regions": [title_bg_region], "probes": probes},
+                    {"name": "title-fog-rejected", "frame": 725, "framebuffer": True, "regions": [title_bg_region], "probes": probes},
+                    {"name": "weather-sand", "frame": 2035, "framebuffer": False, "probes": probes},
+                    {"name": "weather-snow", "frame": 2095, "framebuffer": False, "probes": probes},
+                    {"name": "fog-on3", "frame": 2365, "framebuffer": False, "probes": probes},
+                    {"name": "fog-on4", "frame": 2455, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-picked", "frame": 3195, "framebuffer": False, "probes": probes},
+                    {"name": "convoy-added", "frame": 3260, "framebuffer": False, "probes": probes},
+                    {"name": "flag-38", "frame": 3525, "framebuffer": True, "probes": probes},
+                    {"name": "flag-helpbox", "frame": 3595, "framebuffer": True, "probes": probes},
+                    {"name": "flag-toggled", "frame": 3700, "framebuffer": False, "probes": probes},
+                ],
+            },
+        )
+        # 1. Title Screen Fog rejection preserves hub state and Title background.
+        self.assertEqual(
+            _region_map(cps["title-open"])["title-bg"],
+            _region_map(cps["title-fog-rejected"])["title-bg"],
+        )
+        self.assertEqual(_probe_map(cps["title-fog-rejected"])["gPlaySt+0x0d"], "0x00")
+        self.assertEqual(_probe_map(cps["title-fog-rejected"])["gDebugToolsProbe+0x00"], "0x00000001")
+        # 2. Direct Fast Boot + live Weather cycling (FINE -> SANDSTORM=6 -> SNOW=1).
+        self.assertEqual(_probe_map(cps["weather-sand"])["gPlaySt+0x15"], "0x06")
+        self.assertEqual(_probe_map(cps["weather-snow"])["gPlaySt+0x15"], "0x01")
+        # 3. Live Fog activation on non-fog Chapter 2 (0 -> 3 -> 4).
+        self.assertEqual(_probe_map(cps["fog-on3"])["gPlaySt+0x0d"], "0x03")
+        self.assertEqual(_probe_map(cps["fog-on4"])["gPlaySt+0x0d"], "0x04")
+        # 4. Convoy picker selects Elixir (0x6D) and adds full durability (0x036D).
+        self.assertEqual(_probe_map(cps["convoy-picked"])["sConvoySelectedItemId"], "0x006d")
+        self.assertEqual(_probe_map(cps["convoy-added"])["gConvoyItemArray+0x00"], "0x036d")
+        # 5. Flag/Chapter selects Flag 38, opens R-HelpBox visibly, and toggles Flag 38 -> 1.
+        self.assertEqual(_probe_map(cps["flag-38"])["sFlagSelectedId"], "0x0026")
+        self.assertNotEqual(
+            cps["flag-38"]["framebuffer_hash"],
+            cps["flag-helpbox"]["framebuffer_hash"],
+            "Pressing R in Flag/Chapter must visibly render the HelpBox overlay",
+        )
+        self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x6c"], "0x00000001")
+        self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x70"], "0x00000001")
 
 
 if __name__ == "__main__":

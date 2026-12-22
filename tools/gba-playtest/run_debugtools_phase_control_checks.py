@@ -106,21 +106,21 @@ def _release_probes():
 
 def _positive_frames():
     return [
-        *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
+        *autoplay._load_route("savesuspend-resume-modern-debug", 13686),
+        {"start": 13850, "end": 13856, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
-            for frame in range(17250, 17610, 60)
+            for frame in range(13950, 14310, 60)
         ],
-        {"start": 17630, "end": 17636, "keys": ["A"]},
-        {"start": 17750, "end": 17756, "keys": ["DOWN"]},
-        {"start": 17810, "end": 17816, "keys": ["A"]},
-        *_direct_charge_selection_frames(17970, 18120, 18320, 18420, 18520),
+        {"start": 14330, "end": 14336, "keys": ["A"]},
+        {"start": 14450, "end": 14456, "keys": ["DOWN"]},
+        {"start": 14510, "end": 14516, "keys": ["A"]},
+        *_direct_charge_selection_frames(14670, 14820, 15020, 15120, 15220),
         *[
             {"start": frame, "end": frame + 4, "keys": ["A"]}
-            for frame in range(23000, 24600, 60)
+            for frame in range(19700, 21300, 60)
         ],
-        {"start": 25000, "end": 25006, "keys": ["RIGHT"]},
+        {"start": 21700, "end": 21706, "keys": ["RIGHT"]},
     ]
 
 
@@ -144,38 +144,38 @@ def _phase_selection_frames(down_count):
     if down_count < 1:
         raise ValueError("phase selection requires a nonzero row offset")
     selection_delay = (down_count - 1) * 60
-    selection_frame = 17810 + selection_delay
+    selection_frame = 14510 + selection_delay
     charge_delay = 120
 
     return [
-        *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
+        *autoplay._load_route("savesuspend-resume-modern-debug", 13686),
+        {"start": 13850, "end": 13856, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
-            for frame in range(17250, 17610, 60)
+            for frame in range(13950, 14310, 60)
         ],
-        {"start": 17630, "end": 17636, "keys": ["A"]},
+        {"start": 14330, "end": 14336, "keys": ["A"]},
         *[
             {
-                "start": 17750 + index * 60,
-                "end": 17756 + index * 60,
+                "start": 14450 + index * 60,
+                "end": 14456 + index * 60,
                 "keys": ["DOWN"],
             }
             for index in range(down_count)
         ],
         {"start": selection_frame, "end": selection_frame + 6, "keys": ["A"]},
         *_direct_charge_selection_frames(
-            17970 + charge_delay,
-            18120 + charge_delay,
-            18320 + charge_delay,
-            18420 + charge_delay,
-            18520 + charge_delay,
+            14670 + charge_delay,
+            14820 + charge_delay,
+            15020 + charge_delay,
+            15120 + charge_delay,
+            15220 + charge_delay,
         ),
     ]
 
 
 def _suspend_boundary_data(name, down_count):
-    boundary_frame = 19320
+    boundary_frame = 16020
 
     return {
         "schema_version": 1,
@@ -190,7 +190,7 @@ def _suspend_boundary_data(name, down_count):
         "checkpoints": [
             {
                 "name": "player-before-request",
-                "frame": 17140,
+                "frame": 13840,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
@@ -264,19 +264,19 @@ def _suspend_progress_data():
         "checkpoints": [
             {
                 "name": "player-before-request",
-                "frame": 17140,
+                "frame": 13840,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "red-overridden-turn",
-                "frame": 19000,
+                "frame": 15700,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "later-blue-natural-turn",
-                "frame": 24990,
+                "frame": 21690,
                 "framebuffer": False,
                 "sram_hash": True,
                 "sram_hash_exclude_ranges": [
@@ -325,31 +325,31 @@ def _positive_data():
         "checkpoints": [
             {
                 "name": "player-before-apply",
-                "frame": 17140,
+                "frame": 13840,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "turn-requested-from-live-submenu",
-                "frame": 17920,
+                "frame": 14620,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "red-boundary-observes-requested-turn",
-                "frame": 19000,
+                "frame": 15700,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "next-blue-before-map-input",
-                "frame": 24990,
+                "frame": 21690,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "next-blue-map-interactive",
-                "frame": 25020,
+                "frame": 21720,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
@@ -359,22 +359,22 @@ def _positive_data():
 
 def _blocked_frames():
     return [
-        *autoplay._load_route("savesuspend-resume-modern-debug", 16986),
-        {"start": 17150, "end": 17156, "keys": ["SELECT", "R"]},
+        *autoplay._load_route("savesuspend-resume-modern-debug", 13686),
+        {"start": 13850, "end": 13856, "keys": ["SELECT", "R"]},
         *[
             {"start": frame, "end": frame + 6, "keys": ["DOWN"]}
-            for frame in range(17250, 17610, 60)
+            for frame in range(13950, 14310, 60)
         ],
-        {"start": 17630, "end": 17636, "keys": ["A"]},
+        {"start": 14330, "end": 14336, "keys": ["A"]},
         *[
-            {"start": 17750 + index * 60, "end": 17756 + index * 60, "keys": ["DOWN"]}
+            {"start": 14450 + index * 60, "end": 14456 + index * 60, "keys": ["DOWN"]}
             for index in range(FLAG_MENU_GREEN_BLOCK_ROW)
         ],
-        {"start": 18110, "end": 18116, "keys": ["A"]},
-        *_direct_charge_selection_frames(18270, 18420, 18620, 18720, 18820),
+        {"start": 14810, "end": 14816, "keys": ["A"]},
+        *_direct_charge_selection_frames(14970, 15120, 15320, 15420, 15520),
         *[
             {"start": frame, "end": frame + 4, "keys": ["A"]}
-            for frame in range(23200, 24800, 60)
+            for frame in range(19900, 21500, 60)
         ],
     ]
 
@@ -394,19 +394,19 @@ def _blocked_data():
         "checkpoints": [
             {
                 "name": "player-before-green-block",
-                "frame": 17140,
+                "frame": 13840,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "green-block-requested",
-                "frame": 18350,
+                "frame": 15050,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },
             {
                 "name": "green-block-next-blue-restored",
-                "frame": 25590,
+                "frame": 22290,
                 "framebuffer": False,
                 "probes": _phase_probes(),
             },

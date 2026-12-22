@@ -331,7 +331,7 @@
       ]
     },
     {
-      "frame": 14000,
+      "frame": 10700,
       "name": "worldmap-intro-live-progress",
       "probes": [
         {
@@ -397,7 +397,7 @@
       ]
     },
     {
-      "frame": 14900,
+      "frame": 11600,
       "name": "worldmap-intro-live-progress-sustained",
       "probes": [
         {
@@ -464,5 +464,11 @@
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "9df63409556c233a2dc569c4b3e3ad8a7289bc1c",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "debugtools-hub-modern-release"
 }

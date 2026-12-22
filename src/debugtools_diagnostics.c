@@ -17,6 +17,9 @@
 #include "prepscreen.h"
 #include "proc.h"
 #include "rng.h"
+#ifdef MODERN
+#include "statscreen.h"
+#endif
 #include "uimenu.h"
 #include "uiutils.h"
 #include "expansion_debugtools.h"
@@ -458,7 +461,12 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
     owner->restoring = 1;
 
     if (owner->endMode != DEBUGTOOLS_END_NORMAL)
+    {
+#ifdef MODERN
+        CloseHelpBox();
+#endif
         Proc_EndEach(gProcScr_DebugToolsMenuTransition);
+    }
     DebugToolsActions_ForceCleanup();
     mismatch = DebugToolsDiagnostics_RestoreDisplay(owner);
 
@@ -743,6 +751,14 @@ int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
         DebugToolsDiagnostics_FindOwner();
 
     return owner != NULL && owner->restartSideWindows != 0;
+}
+
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void)
+{
+    struct DebugToolsDisplayOwnerProc* owner =
+        DebugToolsDiagnostics_FindOwner();
+
+    return owner != NULL && owner->prepAtMenuOverlay == 2;
 }
 
 void DebugToolsDiagnostics_ClearOwnedSurface(void)

@@ -874,7 +874,7 @@ class DebugToolsPhaseControlRuntimeContractTests(unittest.TestCase):
         block_downs = [
             frame
             for frame in blocked_frames
-            if 17630 < frame["start"] < 18110
+            if 14330 < frame["start"] < 14810
             and tuple(frame["keys"]) == ("DOWN",)
         ]
         self.assertEqual(

@@ -154,9 +154,69 @@ void DebugToolsDiagnostics_ClearOwnedSurface(void)
 {
 }
 
+static int sPrepAtMenuOverlayActive;
+
+void __attribute__((weak)) DebugToolsHostStub_SetPrepAtMenuOverlayActive(int active)
+{
+    sPrepAtMenuOverlayActive = active;
+}
+
 int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
 {
     return 0;
+}
+
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void)
+{
+    return sPrepAtMenuOverlayActive;
+}
+
+u8 __attribute__((weak)) MenuAutoHelpBoxSelect(struct MenuProc* menu)
+{
+    (void)menu;
+    return 0;
+}
+
+void __attribute__((weak)) StartHelpBoxString(int x, int y, const char* string)
+{
+    (void)x;
+    (void)y;
+    (void)string;
+}
+
+void __attribute__((weak)) CloseHelpBox(void)
+{
+}
+
+__attribute__((weak)) const char* ExpansionLocale_ResolveCurrentPersistent(u16 message)
+{
+    (void)message;
+    return "";
+}
+
+__attribute__((weak)) char* GetStringFromIndex(int index)
+{
+    (void)index;
+    return "";
+}
+
+__attribute__((weak)) int GetStringTextLen(const char* str)
+{
+    int n = 0;
+    if (str == NULL)
+        return 0;
+    while (str[n] != '\0')
+        n++;
+    return n * 6;
+}
+
+void __attribute__((weak)) Text_InsertDrawString(
+    struct Text* text, int x, int color, const char* string)
+{
+    (void)text;
+    (void)x;
+    (void)color;
+    (void)string;
 }
 
 enum DebugToolsResult DebugToolsDiagnostics_RefreshSnapshot(void)

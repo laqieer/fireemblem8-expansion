@@ -195,168 +195,218 @@
     {"start":10690,"end":10694,"keys":["A"]},
     {"start":10750,"end":10754,"keys":["A"]},
     {"start":10810,"end":10814,"keys":["A"]},
-    {"start":10870,"end":10874,"keys":["A"]},
-    {"start":10930,"end":10934,"keys":["A"]},
-    {"start":10990,"end":10994,"keys":["A"]},
-    {"start":11050,"end":11054,"keys":["A"]},
-    {"start":11110,"end":11114,"keys":["A"]},
-    {"start":11170,"end":11174,"keys":["A"]},
-    {"start":11230,"end":11234,"keys":["A"]},
-    {"start":11290,"end":11294,"keys":["A"]},
-    {"start":11350,"end":11354,"keys":["A"]},
-    {"start":11410,"end":11414,"keys":["A"]},
-    {"start":11470,"end":11474,"keys":["A"]},
-    {"start":11530,"end":11534,"keys":["A"]},
-    {"start":11590,"end":11594,"keys":["A"]},
-    {"start":11650,"end":11654,"keys":["A"]},
-    {"start":11710,"end":11714,"keys":["A"]},
-    {"start":11770,"end":11774,"keys":["A"]},
-    {"start":11830,"end":11834,"keys":["A"]},
-    {"start":11890,"end":11894,"keys":["A"]},
-    {"start":11950,"end":11954,"keys":["A"]},
-    {"start":12010,"end":12014,"keys":["A"]},
-    {"start":12070,"end":12074,"keys":["A"]},
-    {"start":12130,"end":12134,"keys":["A"]},
-    {"start":12190,"end":12194,"keys":["A"]},
-    {"start":12250,"end":12254,"keys":["A"]},
-    {"start":12310,"end":12314,"keys":["A"]},
-    {"start":12370,"end":12374,"keys":["A"]},
-    {"start":12430,"end":12434,"keys":["A"]},
-    {"start":12490,"end":12494,"keys":["A"]},
-    {"start":12550,"end":12554,"keys":["A"]},
-    {"start":12610,"end":12614,"keys":["A"]},
-    {"start":12670,"end":12674,"keys":["A"]},
-    {"start":12730,"end":12734,"keys":["A"]},
-    {"start":12790,"end":12794,"keys":["A"]},
-    {"start":12850,"end":12854,"keys":["A"]},
-    {"start":12910,"end":12914,"keys":["A"]},
-    {"start":12970,"end":12974,"keys":["A"]},
-    {"start":13030,"end":13034,"keys":["A"]},
-    {"start":13090,"end":13094,"keys":["A"]},
-    {"start":13150,"end":13154,"keys":["A"]},
-    {"start":13210,"end":13214,"keys":["A"]},
-    {"start":13270,"end":13274,"keys":["A"]},
-    {"start":13330,"end":13334,"keys":["A"]},
-    {"start":13390,"end":13394,"keys":["A"]},
-    {"start":13450,"end":13454,"keys":["A"]},
-    {"start":13510,"end":13514,"keys":["A"]},
-    {"start":13570,"end":13574,"keys":["A"]},
-    {"start":13630,"end":13634,"keys":["A"]},
-    {"start":13690,"end":13694,"keys":["A"]},
-    {"start":13750,"end":13754,"keys":["A"]},
-    {"start":13810,"end":13814,"keys":["A"]},
-    {"start":13870,"end":13874,"keys":["A"]},
-    {"start":13930,"end":13934,"keys":["A"]},
-    {"start":13990,"end":13994,"keys":["A"]},
-    {"start":14050,"end":14054,"keys":["A"]},
-    {"start":14110,"end":14114,"keys":["A"]},
-    {"start":14200,"end":14206,"keys":["SELECT","R"]},
-    {"start":14260,"end":14266,"keys":["SELECT","R"]},
-    {"start":14320,"end":14326,"keys":["DOWN"]},
-    {"start":14380,"end":14386,"keys":["DOWN"]},
-    {"start":14440,"end":14446,"keys":["DOWN"]},
-    {"start":14500,"end":14506,"keys":["A"]},
-    {"start":14560,"end":14566,"keys":["RIGHT"]},
-    {"start":14620,"end":14626,"keys":["A"]},
-    {"start":16000,"end":16005,"keys":["START"]},
-    {"start":17000,"end":17006,"keys":["SELECT","R"]},
-    {"start":17100,"end":17106,"keys":["B"]}
+    {"start":10900,"end":10906,"keys":["SELECT","R"]},
+    {"start":10960,"end":10966,"keys":["SELECT","R"]},
+    {"start":11020,"end":11026,"keys":["DOWN"]},
+    {"start":11080,"end":11086,"keys":["DOWN"]},
+    {"start":11140,"end":11146,"keys":["DOWN"]},
+    {"start":11200,"end":11206,"keys":["A"]},
+    {"start":11260,"end":11266,"keys":["RIGHT"]},
+    {"start":11320,"end":11326,"keys":["A"]},
+    {"start":12700,"end":12705,"keys":["START"]},
+    {"start":13700,"end":13706,"keys":["SELECT","R"]},
+    {"start":13800,"end":13806,"keys":["B"]}
   ],
   "checkpoints": [
     {
-      "frame": 14196,
+      "frame": 10896,
       "framebuffer": false,
       "name": "live-map-before-selector",
       "sram_hash": true,
       "probes": [
-        {"address":"gDebugToolsProbe+0x20","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"gPlaySt+0x0f","size":1}
+        {
+          "address": "gDebugToolsProbe+0x20",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x0f",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 14600,
+      "frame": 11300,
       "framebuffer": false,
       "name": "live-map-selector-on-supported-skirmish",
       "probes": [
-        {"address":"gDebugToolsProbe","size":4},
-        {"address":"sSelectorState","size":2},
-        {"address":"sSelectorState+0x02","size":1}
+        {
+          "address": "gDebugToolsProbe",
+          "size": 4
+        },
+        {
+          "address": "sSelectorState",
+          "size": 2
+        },
+        {
+          "address": "sSelectorState+0x02",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 14635,
+      "frame": 11335,
       "framebuffer": false,
       "name": "map-handoff-consumed-exactly-once",
       "probes": [
-        {"address":"gDebugToolsProbe+0x1c","size":4},
-        {"address":"gDebugToolsProbe+0x24","size":4},
-        {"address":"sSelectorState","size":2},
-        {"address":"sSelectorState+0x02","size":1}
+        {
+          "address": "gDebugToolsProbe+0x1c",
+          "size": 4
+        },
+        {
+          "address": "gDebugToolsProbe+0x24",
+          "size": 4
+        },
+        {
+          "address": "sSelectorState",
+          "size": 2
+        },
+        {
+          "address": "sSelectorState+0x02",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 14900,
+      "frame": 11600,
       "framebuffer": false,
       "name": "gamecontrol-committed-selector-skirmish",
       "probes": [
-        {"address":"gDebugToolsProbe+0x1c","size":4},
-        {"address":"gDebugToolsProbe+0x24","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"sSelectorState","size":2},
-        {"address":"sSelectorState+0x02","size":1}
+        {
+          "address": "gDebugToolsProbe+0x1c",
+          "size": 4
+        },
+        {
+          "address": "gDebugToolsProbe+0x24",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "sSelectorState",
+          "size": 2
+        },
+        {
+          "address": "sSelectorState+0x02",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 15900,
+      "frame": 12600,
       "framebuffer": false,
       "name": "selector-skirmish-prep-ready",
       "sram_hash": true,
       "probes": [
-        {"address":"gDebugToolsProbe+0x1c","size":4},
-        {"address":"gDebugToolsProbe+0x20","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"gPlaySt+0x0f","size":1},
-        {"address":"gPlaySt+0x14","size":1}
+        {
+          "address": "gDebugToolsProbe+0x1c",
+          "size": 4
+        },
+        {
+          "address": "gDebugToolsProbe+0x20",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x0f",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 16900,
+      "frame": 13600,
       "framebuffer": false,
       "name": "selector-skirmish-map-interactive",
       "sram_hash": true,
       "probes": [
-        {"address":"gDebugToolsProbe","size":4},
-        {"address":"gDebugToolsProbe+0x1c","size":4},
-        {"address":"gDebugToolsProbe+0x20","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"gPlaySt+0x0f","size":1},
-        {"address":"gPlaySt+0x14","size":1},
-        {"address":"sSelectorState","size":2}
+        {
+          "address": "gDebugToolsProbe",
+          "size": 4
+        },
+        {
+          "address": "gDebugToolsProbe+0x1c",
+          "size": 4
+        },
+        {
+          "address": "gDebugToolsProbe+0x20",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x0f",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1
+        },
+        {
+          "address": "sSelectorState",
+          "size": 2
+        }
       ]
     },
     {
-      "frame": 17050,
+      "frame": 13750,
       "framebuffer": false,
       "name": "skirmish-map-hotkey-reopens-hub",
       "sram_hash": true,
       "probes": [
-        {"address":"gDebugToolsProbe","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"gPlaySt+0x0f","size":1},
-        {"address":"gPlaySt+0x14","size":1}
+        {
+          "address": "gDebugToolsProbe",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x0f",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1
+        }
       ]
     },
     {
-      "frame": 17200,
+      "frame": 13900,
       "framebuffer": false,
       "name": "skirmish-map-stable-after-hub-close",
       "sram_hash": true,
       "probes": [
-        {"address":"gDebugToolsProbe","size":4},
-        {"address":"gPlaySt+0x0e","size":1},
-        {"address":"gPlaySt+0x0f","size":1},
-        {"address":"gPlaySt+0x14","size":1}
+        {
+          "address": "gDebugToolsProbe",
+          "size": 4
+        },
+        {
+          "address": "gPlaySt+0x0e",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x0f",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1
+        }
       ]
     }
   ]

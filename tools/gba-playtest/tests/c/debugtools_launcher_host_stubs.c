@@ -217,4 +217,4 @@ void DebugToolsPhaseControl_Reset(void)
  * this host test drives it directly (see debugtools_launcher_driver.c),
  * so gProcScr_PlayerPhase only needs to exist as a distinguishable
  * pointer value, never actually run. */
-struct ProcCmd gProcScr_PlayerPhase[] = { { 0, NULL } };
+struct ProcCmd gProcScr_PlayerPhase[] = { { 0, 0, NULL } };

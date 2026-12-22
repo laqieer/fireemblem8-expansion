@@ -383,6 +383,11 @@ int DebugToolsDiagnostics_NeedsSideWindowVBlankBarrier(void)
     return 0;
 }
 
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void)
+{
+    return 0;
+}
+
 void DebugToolsDiagnostics_SetSessionContext(
     enum DebugToolsDiagnosticsContext context)
 {

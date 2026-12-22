@@ -992,3 +992,111 @@ Close the hub with `B` and discard generated test fixtures under `build/`.
 Custom downstream projects overriding `FE8_EXPANSION_DEBUGTOOLS_*_HOTKEY_MASK`
 remain responsible for keeping their chosen overrides disjoint from any
 custom map/prep hotkeys they introduce.
+
+## TC-DEBUGTOOLS-USABILITY-001: Functional Weather/Fog, Title/Prep context gating, direct Fast Boot, Unit/Convoy/Flag usability, and R-HelpBox
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #599](https://github.com/laqieer/fireemblem8-expansion/issues/599)
+  (fixing all seven defects reported from manual testing recording
+  `2026-12-22 16-16-57.mp4`).
+- **Supported configuration or artifact:** source-built default modern AAPCS
+  debug ROM (`MODERN_CONFIG=debug MODERN_ABI=aapcs`, English), Restoration of
+  Grado `primary` debug ROM (`FE8_PROJECT=restoration-of-grado
+  FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs`, `zh-Hans`
+  CJK), and modern AAPCS release ROM (`MODERN_CONFIG=release MODERN_ABI=aapcs`)
+  as the compiled-out negative control. No downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean checkout with the modern
+  `arm-none-eabi` toolchain, host C compiler, and libmGBA available. Start from
+  blank SRAM (or the generated `debugtools-current.sav` fixture) and reset
+  between runs.
+
+### Actions
+
+1. On **Title Screen** (`en` and `zh-Hans`), press `SELECT+R`. Confirm
+   `Weather`, `Fog`, `Unit Inspect`, `Convoy Inspect`, and `Flag/Chapter`
+   render disabled (gray), press `A` on `Fog`, and confirm it rejects cleanly
+   without modifying Title Screen graphics.
+2. Select **Fast Boot: Chapter 2** (`快速启动: 第2章`) from the Title hub and
+   confirm Chapter 2 enters directly via `LGAMECTRL_EXEC_BM_EXT` without
+   playing the World Map tutorial or pre-chapter World Map cutscenes.
+3. On interactive **Map Phase**, open the hub with `SELECT+R`:
+   - Open **Weather** (`天气`), verify it displays the active weather name
+     (`Clear` / `晴朗`, never `"被盗走了"`), and press `RIGHT` twice to cycle
+     live to `Sand` (`沙暴`) and `Snow` (`雪`). Press `B` back to the hub.
+   - Open **Fog** (`迷雾`), verify it displays `OFF` / `关` on non-fog Chapter
+     2 (never inverted `ON` / `开`), press `RIGHT` to enable default fog
+     (`ON 3` / `开 3`) and `RIGHT` again (`ON 4` / `开 4`), and verify `A`
+     toggles fog cleanly. Press `B` back to the hub.
+   - Open **Unit Inspect** (`单位查看`) on a unit, verify rows 0–1 show the
+     unit's actual localized Character name and Class name with initial cursor
+     on row 2 (`Confirm Heal to Full` / `完全恢复`), banner shows `<Name> cur/max`,
+     status row displays readable status instead of raw hex, and **Edit AI**
+     (`编辑AI`) displays concise preset descriptions beside AI1/AI2 values.
+   - Open **Convoy Inspect** (`运输队查看`), press `RIGHT` on row 0 to select
+     Elixir (`+6D`), press `A` to add a full-durability item (`0x036D`), then
+     reopen Convoy Inspect and verify row 1 displays `1/1 Elixir(3)` /
+     `1/1 特效药(3)`.
+   - Open **Flag/Chapter** (`标记/章节`), verify the clearer `C<ch> T<turn>`
+     banner and `zh-Hans` labels (`禁止行动`), press `LEFT` on row 0 to select
+     Flag 38 (`FLAG 38:OFF` / `标记 38:关`), press `R` to open the native Help
+     Box, press `B` to close it, and press `A` to toggle Flag 38 to `ON`.
+4. Run the matching `MODERN_CONFIG=release` negative controls and host unit
+   suites.
+
+### Expected result
+
+- Title Screen marks `Weather`, `Fog`, `Unit Inspect`, `Convoy Inspect`, and
+  `Flag/Chapter` `MENU_DISABLED` (preserving row indices) and rejects `A` with
+  zero Title background corruption; Prep `AtMenu` marks `Weather`, `Fog`, and
+  `Unit Inspect` `MENU_DISABLED`.
+- `Fast Boot: Chapter 2` enters Chapter 2 directly via `LGAMECTRL_EXEC_BM_EXT`
+  (cutting ~3,300 World Map frames in both vanilla FE8 and Restoration of Grado).
+- Weather cycles live `gPlaySt.chapterWeatherId` (`0x00 -> 0x06 -> 0x01`) via
+  `SetWeather()` without `ProcScr_DebugMonitor` `NULL` dereference; Fog
+  displays accurate `OFF`/`ON <N>` and activates live `gPlaySt.chapterVisionRange`
+  (`0x00 -> 0x03 -> 0x04`) via `UpdateMapViewWithFog()` on non-fog chapters.
+- Unit Inspect renders localized Character/Class names on rows 0–1, places
+  initial hover on row 2, formats readable status/AI labels, and preserves
+  `sizeof(sUnitEditor) == 0x48`.
+- Convoy Inspect picks valid items across `1..ITEM_ID_CONFIGURED_CAP` (`LEFT`/
+  `RIGHT`, `L` +10), stores full-durability items via `MakeNewItem()`, and
+  browses occupied convoy slots with item names and uses.
+- Flag/Chapter steps valid chapter flags `1..GetChapterFlagBitsSize()*8 - 1`,
+  toggles the selected flag, renders clear status/labels, and displays native
+  `R`-button Help Boxes on map/prep submenus.
+
+### Negative control
+
+- `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) physically
+  omits all Debug-Tools actions, helpers, and `debug_only` localization strings
+  (`0` byte EWRAM/IWRAM/ROM/emitted-message delta) and keeps `gDebugToolsProbe`
+  all-zero across every release scenario.
+- Direct callback invocation on Title Screen or Prep `AtMenu` fails closed with
+  `MENU_ACT_SND6B`; `R` help box stays disabled on Title Screen; forced session
+  cleanup closes any active HelpBox via `CloseHelpBox()`.
+
+### Interactions and save compatibility
+
+Depends on `src/debugtools_registry.c`, `src/debugtools_actions.c`,
+`src/debugtools_tools.c`, `src/debugtools_diagnostics.c`, `src/gamecontrol.c`,
+`texts/expansion/{registry,catalog.*}.json` (`emission: debug_only`), and
+`MenuAutoHelpBoxSelect`/`StartHelpBoxString`. Conflicts: none. Preserves
+`gDebugToolsProbe` (`0x02031818`), `sHubActive` (`0x02031614`),
+`sizeof(sUnitEditor) == 0x48`, `FE8_ARCHIVAL_BUILD` exclusion, and zero
+save-format or SRAM impact (`+8 B` in debug `debugtools_contributor_data`,
+`0 B` in release).
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_debugtools_registry tools.gba-playtest.tests.test_debugtools_unit_editor tools.gba-playtest.tests.test_debugtools_ui_clean tools.gba-playtest.tests.test_debugtools_diagnostics tools.gba-playtest.tests.test_debugtools_phase_control scripts.localization.tests.test_debugtools_localization -v`
+- `python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue599_usability_weather_fog_title_gating_convoy_unit_flag_live -v`
+- `make expansion-modern-debugtools-check expansion-modern-debugtools-map-check expansion-modern-debugtools-music-check expansion-modern-debugtools-tools-check expansion-modern-debugtools-selector-check expansion-modern-saveload-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+- `make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+- `python3 scripts/check_docs.py --check`
+
+No manual-only visual, audio, or UX criterion remains unresolved.
+
+### Cleanup and limitations
+
+Close the hub with `B` and discard temporary fixtures under `build/`. Dormant
+`src/bmdebug.c` remains unmodified per repository policy.

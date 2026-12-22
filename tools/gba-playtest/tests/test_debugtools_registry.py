@@ -148,7 +148,7 @@ def _compile(work_dir: Path, src: Path, obj_name: str, defines=(), extra_flags=(
     """Compiles a single source file to an object file with the host
     compiler. Returns (returncode, combined_output)."""
     obj = work_dir / obj_name
-    cmd = [CC, "-c", "-w"] + list(extra_flags) + _include_flags()
+    cmd = [CC, "-c", "-std=gnu11", "-w"] + list(extra_flags) + _include_flags()
     for d in defines:
         cmd += ["-D", d]
     cmd += [str(src), "-o", str(obj)]
@@ -1058,6 +1058,7 @@ class DebugToolsInternalHeaderCompileTests(unittest.TestCase):
                     command = [
                         CC,
                         "-c",
+                        "-std=gnu11",
                         "-w",
                         *_include_flags(),
                         *defines,
@@ -2012,15 +2013,14 @@ class DebugToolsChapter2LaunchLifecycleHostTests(unittest.TestCase):
             "the Chapter 4 Prep pending-launch consume must appear before the ordinary SaveMenu branch",
         )
 
-        # The Chapter 2 branch itself (from its own consume call to the
-        # Chapter 4 Prep branch's own consume call) must target the
-        # ordinary LGAMECTRL_EXEC_BM state, not a bespoke/extended bypass
-        # variant such as LGAMECTRL_EXEC_BM_EXT.
+        # The Chapter 2 branch targets direct battle-map entry
+        # (LGAMECTRL_EXEC_BM_EXT), matching Chapter/Skirmish so Fast Boot
+        # enters Chapter 2 directly without World Map tutorials/cutscenes.
         branch_text = body[consume_pos:ch4_consume_pos]
         goto_targets = re.findall(r"Proc_Goto\(\s*proc\s*,\s*(\w+)\s*\)", branch_text)
         self.assertEqual(
-            goto_targets, ["LGAMECTRL_EXEC_BM"],
-            f"the Chapter 2 boot branch must Proc_Goto exactly LGAMECTRL_EXEC_BM once, found: {goto_targets}",
+            goto_targets, ["LGAMECTRL_EXEC_BM_EXT"],
+            f"the Chapter 2 boot branch must Proc_Goto exactly LGAMECTRL_EXEC_BM_EXT once, found: {goto_targets}",
         )
 
     def test_gamecontrol_consumes_pending_ch4_prep_launch_exactly_once_before_savemenu(self):
@@ -2571,7 +2571,7 @@ class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):
                 "sFogAction",
                 "sWeatherMenuItemDefs",
                 "sFogMenuItemDefs",
-                "sWeatherMonitorStartedByUs",
+                "sWeatherSelectedIndex",
                 "gDebugToolsWeatherMenuDef",
                 "gDebugToolsFogMenuDef",
                 "DebugToolsActions_WeatherSelected",
@@ -2580,7 +2580,10 @@ class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):
                 "DebugToolsFog_BuildMenuItems",
                 "DebugToolsWeather_OnEnd",
                 "DebugToolsFog_OnEnd",
-                "DebugToolsWeather_StopMonitorIfOwned",
+                "DebugToolsWeather_Draw",
+                "DebugToolsWeather_OnIdle",
+                "DebugToolsFog_Draw",
+                "DebugToolsFog_OnIdle",
             }
             leaked = forbidden & defined
             self.assertFalse(
@@ -2618,18 +2621,12 @@ class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):
         pointer."""
         text = _strip_c_comments(ACTIONS_SRC.read_text(encoding="utf-8", errors="replace"))
 
-        for banned in ("SaveGame", "Sram", "WriteSaveBlock", "Proc_Break", "Proc_End(", "Proc_Delete"):
+        for banned in ("SaveGame", "Sram", "WriteSaveBlock", "Proc_Break", "Proc_End(", "Proc_Delete", "Proc_EndEach"):
             self.assertNotIn(
                 banned, text,
                 f"src/debugtools_actions.c must never reference {banned} -- no persistent writes or "
-                "foreign-proc teardown, only its own documented ProcScr_DebugMonitor Proc_EndEach",
+                "foreign-proc teardown",
             )
-
-        proc_endeach_targets = re.findall(r"Proc_EndEach\(\s*(\w+)\s*\)", text)
-        self.assertEqual(
-            proc_endeach_targets, ["ProcScr_DebugMonitor"],
-            f"the only Proc_EndEach target in this file must be ProcScr_DebugMonitor, found: {proc_endeach_targets}",
-        )
 
     def test_actions_source_is_wired_into_both_builds(self):
         """The WHERE constraint requires the new source file to reach
@@ -3107,11 +3104,11 @@ class DebugToolsMapPrepScenarioSchemaTests(unittest.TestCase):
         path as slice 1."""
         _, map_data = self._load("debugtools-map-hub-modern-debug.json")
         _, hub_data = self._load("debugtools-hub-modern-debug.json")
-        prefix_len = len([f for f in hub_data["frames"] if f["end"] <= 14164])
+        prefix_len = len([f for f in hub_data["frames"] if f["end"] <= 10864])
         self.assertGreater(prefix_len, 0)
         self.assertEqual(
             map_data["frames"][:prefix_len], hub_data["frames"][:prefix_len],
-            "map scenario's frame prefix (frames ending <= 14164) must be byte-for-byte "
+            "map scenario's frame prefix (frames ending <= 10864) must be byte-for-byte "
             "identical to debugtools-hub-modern-debug.json's own frames",
         )
 

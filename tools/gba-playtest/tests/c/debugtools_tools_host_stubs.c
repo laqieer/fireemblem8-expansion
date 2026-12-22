@@ -926,11 +926,82 @@ void RefreshUnitSprites(void)
 
 static int sDebugToolsToolsFakeConvoyCount = 0;
 static int sDebugToolsToolsFakeConvoyFull = 0;
+static u16 sDebugToolsToolsFakeConvoyItems[100] = {0};
+int gDebugToolsToolsHostStubLastConvoyAddedItem = 0;
+
+static struct ItemData sDebugToolsToolsFakeItemTable[0xCE];
+static int sDebugToolsToolsFakeItemTableInit = 0;
+
+static void DebugToolsHostStub_EnsureItemTable(void)
+{
+    if (sDebugToolsToolsFakeItemTableInit)
+        return;
+    sDebugToolsToolsFakeItemTableInit = 1;
+    memset(sDebugToolsToolsFakeItemTable, 0, sizeof(sDebugToolsToolsFakeItemTable));
+    sDebugToolsToolsFakeItemTable[0x01].number = 0x01;
+    sDebugToolsToolsFakeItemTable[0x01].nameTextId = 0x0354;
+    sDebugToolsToolsFakeItemTable[0x01].maxUses = 46;
+    sDebugToolsToolsFakeItemTable[0x6C].number = 0x6C;
+    sDebugToolsToolsFakeItemTable[0x6C].nameTextId = 0x03C0;
+    sDebugToolsToolsFakeItemTable[0x6C].maxUses = 3;
+    sDebugToolsToolsFakeItemTable[0x6D].number = 0x6D;
+    sDebugToolsToolsFakeItemTable[0x6D].nameTextId = 0x03C1;
+    sDebugToolsToolsFakeItemTable[0x6D].maxUses = 3;
+}
+
+const struct ItemData* GetItemData(int itemIndex)
+{
+    DebugToolsHostStub_EnsureItemTable();
+    if (itemIndex < 0 || itemIndex >= (int)(sizeof(sDebugToolsToolsFakeItemTable) / sizeof(sDebugToolsToolsFakeItemTable[0])))
+        return NULL;
+    return &sDebugToolsToolsFakeItemTable[itemIndex];
+}
+
+int MakeNewItem(int item)
+{
+    const struct ItemData* data = GetItemData(item & 0xFF);
+    if (data == NULL || data->number == 0)
+        return item & 0xFF;
+    return (item & 0xFF) | ((int)data->maxUses << 8);
+}
+
+int GetItemUses(int item)
+{
+    return (item >> 8) & 0xFF;
+}
+
+char* GetItemName(int item)
+{
+    int id = item & 0xFF;
+    if (id == 0x01)
+        return "Iron Sword";
+    if (id == 0x6C)
+        return "Vulnerary";
+    if (id == 0x6D)
+        return "Elixir";
+    return "Item";
+}
+
+char* GetUnitStatusName(struct Unit* unit)
+{
+    if (unit == NULL || unit->statusIndex == 0)
+        return "--";
+    return "Poison";
+}
+
+u16* GetConvoyItemArray(void)
+{
+    return sDebugToolsToolsFakeConvoyItems;
+}
 
 void DebugToolsHostStub_SetFakeConvoy(int count, int full)
 {
+    int i;
     sDebugToolsToolsFakeConvoyCount = count;
     sDebugToolsToolsFakeConvoyFull = full;
+    memset(sDebugToolsToolsFakeConvoyItems, 0, sizeof(sDebugToolsToolsFakeConvoyItems));
+    for (i = 0; i < count && i < 100; ++i)
+        sDebugToolsToolsFakeConvoyItems[i] = (u16)MakeNewItem(0x6C);
 }
 
 int GetConvoyItemCount(void)
@@ -940,11 +1011,13 @@ int GetConvoyItemCount(void)
 
 int AddItemToConvoy(int item)
 {
-    (void)item;
+    gDebugToolsToolsHostStubLastConvoyAddedItem = item;
 
     if (sDebugToolsToolsFakeConvoyFull)
         return -1;
 
+    if (sDebugToolsToolsFakeConvoyCount < 100)
+        sDebugToolsToolsFakeConvoyItems[sDebugToolsToolsFakeConvoyCount] = (u16)item;
     sDebugToolsToolsFakeConvoyCount++;
     return sDebugToolsToolsFakeConvoyCount - 1;
 }

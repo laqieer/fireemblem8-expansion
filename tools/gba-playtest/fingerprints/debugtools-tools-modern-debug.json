@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14240,
+      "frame": 10940,
       "name": "hub-open",
       "probes": [
         {
@@ -57,7 +57,7 @@
       ]
     },
     {
-      "frame": 14540,
+      "frame": 11240,
       "name": "unit-inspected",
       "probes": [
         {
@@ -108,7 +108,7 @@
       ]
     },
     {
-      "frame": 14600,
+      "frame": 11300,
       "name": "unit-heal-confirmed",
       "probes": [
         {
@@ -129,7 +129,7 @@
       ]
     },
     {
-      "frame": 14960,
+      "frame": 11660,
       "name": "convoy-inspected",
       "probes": [
         {
@@ -150,7 +150,7 @@
       ]
     },
     {
-      "frame": 15020,
+      "frame": 11720,
       "name": "convoy-add-confirmed",
       "probes": [
         {
@@ -171,7 +171,7 @@
       ]
     },
     {
-      "frame": 15380,
+      "frame": 12080,
       "name": "convoy-reinspected-count-rose",
       "probes": [
         {
@@ -192,7 +192,7 @@
       ]
     },
     {
-      "frame": 15860,
+      "frame": 12560,
       "name": "flag-inspected",
       "probes": [
         {
@@ -218,7 +218,7 @@
       ]
     },
     {
-      "frame": 15920,
+      "frame": 12620,
       "name": "flag-toggle-confirmed",
       "probes": [
         {
@@ -244,7 +244,7 @@
       ]
     },
     {
-      "frame": 16400,
+      "frame": 13100,
       "name": "rng-inspected",
       "probes": [
         {
@@ -265,7 +265,7 @@
       ]
     },
     {
-      "frame": 16460,
+      "frame": 13160,
       "name": "rng-reseed-confirmed",
       "probes": [
         {
@@ -286,7 +286,7 @@
       ]
     },
     {
-      "frame": 16940,
+      "frame": 13640,
       "name": "rng-reinspected-seed-changed",
       "probes": [
         {
@@ -307,7 +307,7 @@
       ]
     },
     {
-      "frame": 17540,
+      "frame": 14240,
       "name": "save-inspected",
       "probes": [
         {
@@ -328,7 +328,7 @@
       ]
     },
     {
-      "frame": 17600,
+      "frame": 14300,
       "name": "save-back-readonly-unchanged",
       "probes": [
         {
@@ -359,7 +359,7 @@
       ]
     },
     {
-      "frame": 17720,
+      "frame": 14420,
       "name": "hub-closed-map-interactive",
       "probes": [
         {
@@ -391,7 +391,7 @@
       "sram_hash": "fnv1a64-sram-normalized:67a611338530fd11"
     },
     {
-      "frame": 18200,
+      "frame": 14900,
       "name": "unit-editor-cursor-target-inspected",
       "probes": [
         {
@@ -432,7 +432,7 @@
       ]
     },
     {
-      "frame": 18380,
+      "frame": 15080,
       "name": "unit-current-hp-previewed",
       "probes": [
         {
@@ -468,7 +468,7 @@
       ]
     },
     {
-      "frame": 18440,
+      "frame": 15140,
       "name": "unit-current-hp-confirmed",
       "probes": [
         {
@@ -519,7 +519,7 @@
       ]
     },
     {
-      "frame": 18800,
+      "frame": 15500,
       "name": "unit-heal-restored-full-hp",
       "probes": [
         {
@@ -570,7 +570,7 @@
       ]
     },
     {
-      "frame": 19300,
+      "frame": 16000,
       "name": "unit-empty-tile-rejected",
       "probes": [
         {
@@ -611,7 +611,7 @@
       ]
     },
     {
-      "frame": 19440,
+      "frame": 16140,
       "name": "unit-editor-final-map-interactive",
       "probes": [
         {
@@ -644,5 +644,11 @@
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "8f699387fa530465da060384a4bdca0c78b1f12f",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "debugtools-tools-modern-debug"
 }

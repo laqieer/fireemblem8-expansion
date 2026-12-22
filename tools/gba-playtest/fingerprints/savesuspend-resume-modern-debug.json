@@ -1,8 +1,8 @@
 {
   "checkpoints": [
     {
-      "frame": 18200,
-      "framebuffer_hash": "fnv1a64-rgb24:0d2b59d730734452",
+      "frame": 14900,
+      "framebuffer_hash": "fnv1a64-rgb24:487e431240fc6dd9",
       "name": "suspend-confirmed",
       "probes": [
         {
@@ -96,17 +96,17 @@
           "value": "0x04"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:95fb28c88aa5dbf8"
+      "sram_hash": "fnv1a64-sram-normalized:5b8c6b724b0db6ff"
     },
     {
-      "frame": 18310,
+      "frame": 15010,
       "framebuffer_hash": "fnv1a64-rgb24:75dee992ac00157c",
       "name": "post-soft-reset-boot",
       "probes": []
     },
     {
-      "frame": 19360,
-      "framebuffer_hash": "fnv1a64-rgb24:ef58d23450c36638",
+      "frame": 16060,
+      "framebuffer_hash": "fnv1a64-rgb24:561ad37e8cfb3d10",
       "name": "resumed-chapter2",
       "probes": [
         {
@@ -155,9 +155,15 @@
           "value": "0x01"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:787bfebcb0e54f17"
+      "sram_hash": "fnv1a64-sram-normalized:dc24c0570fbde696"
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "8f699387fa530465da060384a4bdca0c78b1f12f",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "savesuspend-resume"
 }

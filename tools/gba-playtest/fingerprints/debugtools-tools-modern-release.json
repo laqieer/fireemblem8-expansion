@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14240,
+      "frame": 10940,
       "name": "hub-open-release-zero",
       "probes": [
         {
@@ -57,7 +57,7 @@
       ]
     },
     {
-      "frame": 15920,
+      "frame": 12620,
       "name": "flag-toggle-confirmed-release-zero",
       "probes": [
         {
@@ -103,7 +103,7 @@
       ]
     },
     {
-      "frame": 17600,
+      "frame": 14300,
       "name": "save-back-readonly-unchanged-release-zero",
       "probes": [
         {
@@ -149,7 +149,7 @@
       ]
     },
     {
-      "frame": 17720,
+      "frame": 14420,
       "name": "hub-closed-map-interactive-release-zero",
       "probes": [
         {
@@ -193,10 +193,10 @@
           "value": "0x00000000"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:3dc87759bb0a4ae8"
+      "sram_hash": "fnv1a64-sram-normalized:bc67bec8bf0ff2aa"
     },
     {
-      "frame": 19300,
+      "frame": 16000,
       "name": "unit-editor-release-zero",
       "probes": [
         {
@@ -217,7 +217,7 @@
       ]
     },
     {
-      "frame": 19440,
+      "frame": 16140,
       "name": "unit-editor-release-final",
       "probes": [
         {
@@ -231,9 +231,15 @@
           "value": "0x00000000"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:3dc87759bb0a4ae8"
+      "sram_hash": "fnv1a64-sram-normalized:bc67bec8bf0ff2aa"
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "9df63409556c233a2dc569c4b3e3ad8a7289bc1c",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "debugtools-tools-modern-release"
 }

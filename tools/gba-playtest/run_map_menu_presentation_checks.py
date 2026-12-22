@@ -160,13 +160,13 @@ def _nine_row_scenario_data() -> dict:
         ),
         "frames": [
             *copy.deepcopy(base["frames"]),
-            {"start": 17300, "end": 17306, "keys": ["RIGHT"]},
-            {"start": 17400, "end": 17406, "keys": ["A"]},
+            {"start": 14000, "end": 14006, "keys": ["RIGHT"]},
+            {"start": 14100, "end": 14106, "keys": ["A"]},
         ],
         "checkpoints": [
             {
                 "name": "skirmish-before-nine-row-menu",
-                "frame": 17200,
+                "frame": 13900,
                 "framebuffer": False,
                 "probes": [
                     {"address": "gPlaySt+0x0e", "size": 1, "expected": "0x04"},
@@ -176,7 +176,7 @@ def _nine_row_scenario_data() -> dict:
             },
             {
                 "name": "skirmish-nine-row-menu-visible",
-                "frame": 17500,
+                "frame": 14200,
                 "framebuffer": True,
                 "probes": [
                     {"address": "gPlaySt+0x0e", "size": 1, "expected": "0x04"},

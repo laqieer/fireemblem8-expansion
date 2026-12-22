@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 14796,
+      "frame": 11496,
       "name": "worldmap-intro-pre-prephotkey-inert",
       "probes": [
         {
@@ -72,7 +72,7 @@
       ]
     },
     {
-      "frame": 14856,
+      "frame": 11556,
       "name": "worldmap-intro-prephotkey-pulse1-inert",
       "probes": [
         {
@@ -143,7 +143,7 @@
       ]
     },
     {
-      "frame": 14916,
+      "frame": 11616,
       "name": "worldmap-intro-prephotkey-pulse2-inert",
       "probes": [
         {
@@ -214,7 +214,7 @@
       ]
     },
     {
-      "frame": 15476,
+      "frame": 12176,
       "name": "worldmap-intro-after-prephotkey-tail-inert",
       "probes": [
         {
@@ -286,5 +286,11 @@
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "9df63409556c233a2dc569c4b3e3ad8a7289bc1c",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "debugtools-prep-hub-modern-release"
 }

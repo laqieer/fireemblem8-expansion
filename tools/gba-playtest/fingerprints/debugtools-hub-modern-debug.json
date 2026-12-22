@@ -272,7 +272,7 @@
         {
           "address": "0x020210b3",
           "size": 1,
-          "value": "0x00"
+          "value": "0x40"
         },
         {
           "address": "0x020210b6",
@@ -437,12 +437,12 @@
         {
           "address": "0x03005291",
           "size": 1,
-          "value": "0x01"
+          "value": "0x02"
         }
       ]
     },
     {
-      "frame": 14000,
+      "frame": 10700,
       "name": "chapter2-interactive-stable",
       "probes": [
         {
@@ -569,7 +569,7 @@
       "sram_hash": "fnv1a64-sram:1fb2612031f74d22"
     },
     {
-      "frame": 14900,
+      "frame": 11600,
       "name": "post-interactive-cursor-response",
       "probes": [
         {
@@ -696,5 +696,11 @@
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "8f699387fa530465da060384a4bdca0c78b1f12f",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "debugtools-hub-modern-debug"
 }

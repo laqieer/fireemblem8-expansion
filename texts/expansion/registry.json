@@ -1232,6 +1232,246 @@
       "max_decoded_bytes": 96,
       "pseudo_policy": "compact",
       "notes": "Issue #168 localized map-menu help for issue #6 danger overlay."
+    },
+    {
+      "id": 146,
+      "key": "debug.convoy.view_item",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 147,
+      "key": "debug.convoy.empty",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 148,
+      "key": "debug.ai.in_range",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 149,
+      "key": "debug.ai.standing",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 150,
+      "key": "debug.ai.do_nothing",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 151,
+      "key": "debug.ai.pursue",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 152,
+      "key": "debug.ai.never_move",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 153,
+      "key": "debug.ai.pillage",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 154,
+      "key": "debug.ai.escape",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 155,
+      "key": "debug.ai.walls",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 156,
+      "key": "debug.ai.guard",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 157,
+      "key": "debug.ai.custom",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 158,
+      "key": "debug.help.weather",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 159,
+      "key": "debug.help.fog",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 160,
+      "key": "debug.help.unit_root",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 161,
+      "key": "debug.help.unit_edit",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 162,
+      "key": "debug.help.convoy_add",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 163,
+      "key": "debug.help.convoy_view",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 164,
+      "key": "debug.help.flag_toggle",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 165,
+      "key": "debug.help.flag_turn",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 166,
+      "key": "debug.help.flag_faction",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 167,
+      "key": "debug.help.back",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 168,
+      "key": "debug.unit.character",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 169,
+      "key": "debug.unit.class",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
     }
   ]
 }

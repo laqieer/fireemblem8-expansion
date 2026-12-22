@@ -217,6 +217,23 @@ void PlayerPhase_MainIdle(ProcPtr proc) { (void)proc; }
 
 int GetConvoyItemCount(void) { return 5; }
 int AddItemToConvoy(int item) { (void)item; return 5; }
+static u16 sStubConvoyItems[100] = { 0x036C };
+u16* GetConvoyItemArray(void) { return sStubConvoyItems; }
+static struct ItemData sStubItemData = { .number = 0x6C, .nameTextId = 1, .maxUses = 3 };
+const struct ItemData* GetItemData(int id) { (void)id; return &sStubItemData; }
+int MakeNewItem(int item) { return (item & 0xFF) | (3 << 8); }
+char* GetItemName(int item) { (void)item; return "Item"; }
+int GetItemUses(int item) { return (item >> 8) & 0xFF; }
+char* GetUnitStatusName(struct Unit* u) { (void)u; return "--"; }
+void SetWeather(unsigned w) { gPlaySt.chapterWeatherId = (u8)w; }
+void UpdateMapViewWithFog(int r) { gPlaySt.chapterVisionRange = (u8)r; }
+u8 MenuAutoHelpBoxSelect(struct MenuProc* m) { (void)m; return 0; }
+void StartHelpBoxString(int x, int y, const char* s) { (void)x; (void)y; (void)s; }
+void CloseHelpBox(void) {}
+const char* ExpansionLocale_ResolveCurrentPersistent(ExpansionMsgId msgId)
+{
+    return ExpansionLocale_ResolveCurrent(msgId);
+}
 int GetChapterFlagBitsSize(void) { return 5; }
 static bool sDebugFlagValue = false;
 static const char* sModeComputerStr = "CPU";
@@ -285,6 +302,7 @@ void RefreshUnitSprites(void) {}
 u32 GetGameClock(void) { return 42; }
 int CountProcs(const struct ProcCmd* s) { (void)s; return 4; }
 char* GetStringFromIndex(int id) { (void)id; return "STR"; }
+int GetStringTextLen(const char* s) { return s ? (int)strlen(s) * 6 : 0; }
 
 ExpansionLocaleId ExpansionLocale_GetCurrent(void) { return EXPANSION_LOCALE_EN; }
 
@@ -821,8 +839,8 @@ int main(void)
     RunTransition();
     CHECK(sActiveMenu.def == &gDebugToolsFlagMenuDef, "Flag/Chapter menu must open");
     CHECK(sBg2WriteCount == 0, "owned Flag/Chapter must NEVER write to BG2");
-    CHECK(strcmp(sLastStatusText, "T7/2/0 R:BLOC G:CPU") == 0,
-          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:BLOC + G:CPU");
+    CHECK(strcmp(sLastStatusText, "C2 T7 R:BLOC G:CPU") == 0,
+          "owned Flag/Chapter banner must display Ch/Turn + R:BLOC + G:CPU");
     CHECK(sRowColors[3] == TEXT_COLOR_SYSTEM_WHITE
           && sRowColors[4] == TEXT_COLOR_SYSTEM_GREEN
           && sRowColors[5] == TEXT_COLOR_SYSTEM_GREEN
@@ -843,8 +861,8 @@ int main(void)
     EndMenu(&sActiveMenu);
     RunTransition();
     CHECK(sBg2WriteCount == 0, "owned Flag/Chapter (green blocked) must NEVER write to BG2");
-    CHECK(strcmp(sLastStatusText, "T7/2/0 R:CPU G:BLOC") == 0,
-          "owned Flag/Chapter banner must display Turn/Ch/Flag + R:CPU + G:BLOC");
+    CHECK(strcmp(sLastStatusText, "C2 T7 R:CPU G:BLOC") == 0,
+          "owned Flag/Chapter banner must display Ch/Turn + R:CPU + G:BLOC");
     CHECK(sRowColors[3] == TEXT_COLOR_SYSTEM_GREEN
           && sRowColors[4] == TEXT_COLOR_SYSTEM_WHITE
           && sRowColors[5] == TEXT_COLOR_SYSTEM_WHITE
@@ -868,7 +886,7 @@ int main(void)
             { "es", "CPU", "BLOQ" },
             { "it", "CPU", "BLOCCO" },
             { "fr", "CPU", "BLOQUE" },
-            { "zh-Hans", "\xE7\x94\xB5\xE8\x84\x91", "\xE9\x98\xBB\xE6\xAD\xA2" },
+            { "zh-Hans", "\xE7\x94\xB5\xE8\x84\x91", "\xE7\xA6\x81\xE6\xAD\xA2" },
         };
         size_t li;
 

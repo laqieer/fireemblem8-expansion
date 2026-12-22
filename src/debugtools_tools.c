@@ -10,6 +10,7 @@
 #include "hardware.h"
 #include "bmunit.h"
 #include "bmmap.h"
+#include "bmitem.h"
 #include "bmudisp.h"
 #include "bmcontainer.h"
 #include "event.h"
@@ -18,6 +19,7 @@
 #include "playerphase.h"
 #include "cp_common.h"
 #include "eventinfo.h"
+#include "id_space.h"
 #include "rng.h"
 #include "bmsave.h"
 #include "save_format.h"
@@ -30,11 +32,16 @@
 #endif
 #include "expansion_debugtools.h"
 #include "debugtools_internal.h"
+#if FE8_EXPANSION_STARTER_CONTENT
+#include "expansion_starter_content.h"
+#endif
 
 #include "constants/characters.h"
 #include "constants/items.h"
+#include "constants/msg.h"
 
 #ifdef MODERN
+#include "statscreen.h"
 #include "expansion_locale.h"
 #include "expansion_msg_ids.h"
 #define DEBUGTOOLS_LOCALIZED_TEXT(message, fallback) \
@@ -95,10 +102,12 @@ enum
     DEBUGTOOLS_UNIT_EDIT_AI_OVERRIDE_ID = 0xF2,
     DEBUGTOOLS_UNIT_CLEAR_STATUS_OVERRIDE_ID = 0xF3,
     DEBUGTOOLS_UNIT_IDENTITY_OVERRIDE_ID = 0xF4,
-    DEBUGTOOLS_UNIT_STATE_OVERRIDE_ID = 0xF5
+    DEBUGTOOLS_UNIT_STATE_OVERRIDE_ID = 0xF5,
+    DEBUGTOOLS_CONVOY_VIEW_OVERRIDE_ID = 0xFD
 };
 
 #define DEBUGTOOLS_CONVOY_TEST_ITEM ITEM_VULNERARY
+#define DEBUGTOOLS_CONVOY_FAST_STEP 10
 
 /* Highest valid chapter-scoped event-flag bit: GetChapterFlagBitsSize()
  * (src/eventinfo.c) is 5 bytes == 40 bits (indices 0-39), and
@@ -107,6 +116,12 @@ enum
  * highest in-range bit, re-validated at every mutation site via
  * DEBUGTOOLS_ASSERT rather than trusted as a compile-time-only fact. */
 #define DEBUGTOOLS_DEBUG_EVENT_FLAG_ID 39
+
+SECTION("debugtools_contributor_data") static u16 sConvoySelectedItemId =
+    DEBUGTOOLS_CONVOY_TEST_ITEM;
+SECTION("debugtools_contributor_data") static u16 sConvoyBrowseSlot = 0;
+SECTION("debugtools_contributor_data") static u16 sFlagSelectedId =
+    DEBUGTOOLS_DEBUG_EVENT_FLAG_ID;
 
 /* Arbitrary fixed debug reseed value, distinct from
  * DEBUGTOOLS_FASTBOOT_RNG_SEED (src/gamecontrol.c) so the two are never
@@ -227,11 +242,26 @@ static void DebugToolsTools_DrawFlagStatus(
     const char* values,
     const char* redMode,
     const char* greenMode);
+extern struct MenuDef CONST_DATA gDebugToolsUnitMenuDef;
 static void DebugToolsTools_UnitMenuOnInit(struct MenuProc* menu)
 {
     char buf[64];
 
     DebugToolsTools_MenuOnInit(menu);
+
+    /* Place initial cursor on Confirm Heal to Full (row 2), skipping the
+     * top read-only Character (row 0) and Class (row 1) header rows. */
+    if (menu != NULL
+        && menu->def == &gDebugToolsUnitMenuDef
+        && menu->itemCount > 2
+        && menu->itemCurrent < 2)
+    {
+        DrawMenuItemHover(menu, menu->itemCurrent, FALSE);
+        menu->itemPrevious = menu->itemCurrent;
+        menu->itemCurrent = 2;
+        DrawMenuItemHover(menu, menu->itemCurrent, TRUE);
+    }
+
     if (DebugToolsDiagnostics_GetActiveMenu() != NULL
         || !DebugToolsTools_UsesCjkText())
         return;
@@ -438,10 +468,9 @@ static void DebugToolsTools_FormatOwnedFlagStatus(
     DebugToolsTools_CopyCompactModeToken(
         greenCompact, sizeof(greenCompact), greenMode);
 
-    sprintf(out, "T%d/%d/%d %s %s",
-        (int)gDebugToolsProbe.phaseControlTurnSample,
+    sprintf(out, "C%d T%d %s %s",
         (int)gDebugToolsProbe.chapterIndexSample,
-        (int)gDebugToolsProbe.debugFlagLastValue,
+        (int)gDebugToolsProbe.phaseControlTurnSample,
         redCompact,
         greenCompact);
 }
@@ -1414,6 +1443,64 @@ static enum DebugToolsUnitEditField DebugToolsUnit_GetFieldForItem(
 }
 
 #ifdef MODERN
+static ExpansionMsgId DebugToolsUnit_AiALabelMsgId(int ai1)
+{
+    switch (ai1)
+    {
+        case AI_A_00:
+        case AI_A_01:
+        case AI_A_02:
+        case AI_A_07:
+        case AI_A_08:
+            return EXP_MSG_DEBUG_AI_IN_RANGE;
+
+        case AI_A_03:
+        case AI_A_04:
+        case AI_A_05:
+            return EXP_MSG_DEBUG_AI_STANDING;
+
+        case AI_A_06:
+            return EXP_MSG_DEBUG_AI_DO_NOTHING;
+
+        default:
+            return EXP_MSG_DEBUG_AI_CUSTOM;
+    }
+}
+
+static ExpansionMsgId DebugToolsUnit_AiBLabelMsgId(int ai2)
+{
+    switch (ai2)
+    {
+        case AI_B_00:
+        case AI_B_01:
+        case AI_B_02:
+        case AI_B_06:
+        case AI_B_07:
+        case AI_B_12:
+            return EXP_MSG_DEBUG_AI_PURSUE;
+
+        case AI_B_03:
+            return EXP_MSG_DEBUG_AI_NEVER_MOVE;
+
+        case AI_B_04:
+        case AI_B_05:
+        case AI_B_11:
+            return EXP_MSG_DEBUG_AI_PILLAGE;
+
+        case AI_B_0C:
+            return EXP_MSG_DEBUG_AI_ESCAPE;
+
+        case AI_B_0E:
+            return EXP_MSG_DEBUG_AI_WALLS;
+
+        case AI_B_10:
+            return EXP_MSG_DEBUG_AI_GUARD;
+
+        default:
+            return EXP_MSG_DEBUG_AI_CUSTOM;
+    }
+}
+
 static int DebugToolsUnit_ValueMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
@@ -1427,11 +1514,26 @@ static int DebugToolsUnit_ValueMenuItemDraw(
     Text_DrawString(
         &item->text,
         ExpansionLocale_ResolveCurrent((ExpansionMsgId)item->def->helpMsgId));
-    Text_InsertDrawNumberOrBlank(
-        &item->text,
-        112,
-        TEXT_COLOR_SYSTEM_BLUE,
-        sUnitEditor.previewValues[field]);
+    if (field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_A
+        || field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_B)
+    {
+        char aiBuf[32];
+        int val = sUnitEditor.previewValues[field];
+        ExpansionMsgId labelId = field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_A
+            ? DebugToolsUnit_AiALabelMsgId(val)
+            : DebugToolsUnit_AiBLabelMsgId(val);
+
+        sprintf(aiBuf, "%d %s", val, ExpansionLocale_ResolveCurrent(labelId));
+        Text_InsertDrawString(&item->text, 40, TEXT_COLOR_SYSTEM_BLUE, aiBuf);
+    }
+    else
+    {
+        Text_InsertDrawNumberOrBlank(
+            &item->text,
+            112,
+            TEXT_COLOR_SYSTEM_BLUE,
+            sUnitEditor.previewValues[field]);
+    }
     PutText(
         &item->text,
         TILEMAP_LOCATED(
@@ -1446,7 +1548,11 @@ static int DebugToolsUnit_ReadOnlyMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
 {
-    char value[16];
+    struct Unit* unit = sUnitEditor.active
+        ? GetUnit(sUnitEditor.targetSlot)
+        : NULL;
+    const char* name = NULL;
+    char fallback[16];
 
     ClearText(&item->text);
     Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
@@ -1456,17 +1562,93 @@ static int DebugToolsUnit_ReadOnlyMenuItemDraw(
 
     if (item->def->overrideId == DEBUGTOOLS_UNIT_IDENTITY_OVERRIDE_ID)
     {
-        sprintf(
-            value,
-            "%d/%d",
-            (int)sUnitEditor.targetCharacterNumber,
-            (int)sUnitEditor.targetClassNumber);
-        Text_InsertDrawString(&item->text, 96, TEXT_COLOR_SYSTEM_BLUE, value);
+        if (unit != NULL && unit->pCharacterData != NULL
+            && unit->pCharacterData->nameTextId != 0)
+            name = GetStringFromIndex(unit->pCharacterData->nameTextId);
+        if (name == NULL || name[0] == '\0')
+        {
+            sprintf(fallback, "#%d", (int)sUnitEditor.targetCharacterNumber);
+            name = fallback;
+        }
     }
     else
     {
-        sprintf(value, "%08X", (unsigned int)sUnitEditor.targetState);
-        Text_InsertDrawString(&item->text, 72, TEXT_COLOR_SYSTEM_BLUE, value);
+        if (unit != NULL && unit->pClassData != NULL
+            && unit->pClassData->nameTextId != 0)
+            name = GetStringFromIndex(unit->pClassData->nameTextId);
+        if (name == NULL || name[0] == '\0')
+        {
+            sprintf(fallback, "#%d", (int)sUnitEditor.targetClassNumber);
+            name = fallback;
+        }
+    }
+
+    Text_InsertDrawString(&item->text, 48, TEXT_COLOR_SYSTEM_BLUE, name);
+
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+
+    return 0;
+}
+
+static int DebugToolsUnit_ClearStatusMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    struct Unit* unit = sUnitEditor.active
+        ? GetUnit(sUnitEditor.targetSlot)
+        : NULL;
+    const char* label =
+        ExpansionLocale_ResolveCurrent((ExpansionMsgId)item->def->helpMsgId);
+    char statusBuf[24];
+    int color = item->availability == MENU_DISABLED
+        ? TEXT_COLOR_SYSTEM_GRAY
+        : TEXT_COLOR_SYSTEM_BLUE;
+
+    ClearText(&item->text);
+    if (item->availability == MENU_DISABLED)
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
+
+    Text_DrawString(&item->text, label);
+
+    if (unit != NULL)
+    {
+        const char* statusName = GetUnitStatusName(unit);
+
+        if (statusName != NULL && statusName[0] != '\0')
+        {
+            int maxPx = (DEBUGTOOLS_MENU_WIDTH_TILES - 2) * 8;
+            int labelW = GetStringTextLen(label);
+            int statusX = labelW + 4;
+            int statusW;
+
+            if (statusX < 76)
+                statusX = 76;
+
+            if (unit->statusIndex != UNIT_STATUS_NONE && unit->statusDuration > 0)
+                sprintf(statusBuf, "%s %d", statusName, (int)unit->statusDuration);
+            else
+                sprintf(statusBuf, "%s", statusName);
+
+            statusW = GetStringTextLen(statusBuf);
+            if (statusX + statusW > maxPx && unit->statusIndex != UNIT_STATUS_NONE)
+            {
+                /* Fall back to concise status name without duration on tighter
+                 * English rows so all clearable statuses remain visible. */
+                sprintf(statusBuf, "%s", statusName);
+                statusX = labelW + 3;
+                if (statusX < 76)
+                    statusX = 76;
+                statusW = GetStringTextLen(statusBuf);
+            }
+
+            if (statusX + statusW <= maxPx)
+                Text_InsertDrawString(&item->text, statusX, color, statusBuf);
+        }
     }
 
     PutText(
@@ -2045,6 +2227,22 @@ static u8 DebugToolsUnit_OpenEditorSelected(
 
 static const struct MenuItemDef sUnitMenuItemDefs[] = {
     {
+        .name = "Unit",
+        .overrideId = DEBUGTOOLS_UNIT_IDENTITY_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysDisabled,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_UNIT_CHARACTER,
+            DebugToolsUnit_ReadOnlyMenuItemDraw)
+    },
+    {
+        .name = "Class",
+        .overrideId = DEBUGTOOLS_UNIT_STATE_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysDisabled,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_UNIT_CLASS,
+            DebugToolsUnit_ReadOnlyMenuItemDraw)
+    },
+    {
         .name = "Confirm Heal to Full",
         .overrideId = DEBUGTOOLS_UNIT_OVERRIDE_ID,
         .isAvailable = MenuAlwaysEnabled,
@@ -2087,23 +2285,7 @@ static const struct MenuItemDef sUnitMenuItemDefs[] = {
         .onSelected = DebugToolsUnit_ClearStatusSelected,
         DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
             EXP_MSG_DEBUG_UNIT_CLEAR_STATUS,
-            DebugToolsTools_LocalizedMenuItemDraw)
-    },
-    {
-        .name = "Unit/Class",
-        .overrideId = DEBUGTOOLS_UNIT_IDENTITY_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysDisabled,
-        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
-            EXP_MSG_DEBUG_UNIT_IDENTITY,
-            DebugToolsUnit_ReadOnlyMenuItemDraw)
-    },
-    {
-        .name = "State",
-        .overrideId = DEBUGTOOLS_UNIT_STATE_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysDisabled,
-        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
-            EXP_MSG_DEBUG_UNIT_STATE,
-            DebugToolsUnit_ReadOnlyMenuItemDraw)
+            DebugToolsUnit_ClearStatusMenuItemDraw)
     },
     {
         .name = "Back",
@@ -2252,6 +2434,41 @@ static const struct MenuItemDef sUnitAiMenuItemDefs[] = {
     {0}
 };
 
+#ifdef MODERN
+static u8 DebugToolsUnit_RootHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    ExpansionMsgId msgId = item->def->onSelected == DebugToolsUnit_CloseSelected
+        ? EXP_MSG_DEBUG_HELP_BACK
+        : EXP_MSG_DEBUG_HELP_UNIT_ROOT;
+
+    (void)menu;
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
+    return 0;
+}
+
+static u8 DebugToolsUnit_EditHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    ExpansionMsgId msgId =
+        item->def->onSelected == DebugToolsUnit_ReturnToRootSelected
+            ? EXP_MSG_DEBUG_HELP_BACK
+            : EXP_MSG_DEBUG_HELP_UNIT_EDIT;
+
+    (void)menu;
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
+    return 0;
+}
+#endif
+
 CONST_DATA struct MenuDef gDebugToolsUnitMenuDef = {
     {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
@@ -2260,8 +2477,13 @@ CONST_DATA struct MenuDef gDebugToolsUnitMenuDef = {
     DebugToolsUnit_OnEnd,
     0,
     DebugToolsUnit_CloseSelected,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsUnit_RootHelpBox
+#else
     0,
     0
+#endif
 };
 
 CONST_DATA struct MenuDef gDebugToolsUnitHpMenuDef = {
@@ -2272,8 +2494,13 @@ CONST_DATA struct MenuDef gDebugToolsUnitHpMenuDef = {
     DebugToolsUnit_OnEnd,
     0,
     DebugToolsUnit_ReturnToRootSelected,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsUnit_EditHelpBox
+#else
     0,
     0
+#endif
 };
 
 CONST_DATA struct MenuDef gDebugToolsUnitStatsMenuDef = {
@@ -2284,8 +2511,13 @@ CONST_DATA struct MenuDef gDebugToolsUnitStatsMenuDef = {
     DebugToolsUnit_OnEnd,
     0,
     DebugToolsUnit_ReturnToRootSelected,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsUnit_EditHelpBox
+#else
     0,
     0
+#endif
 };
 
 CONST_DATA struct MenuDef gDebugToolsUnitAiMenuDef = {
@@ -2296,12 +2528,18 @@ CONST_DATA struct MenuDef gDebugToolsUnitAiMenuDef = {
     DebugToolsUnit_OnEnd,
     0,
     DebugToolsUnit_ReturnToRootSelected,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsUnit_EditHelpBox
+#else
     0,
     0
+#endif
 };
 
 static u8 DebugToolsActions_UnitInspectSelected(struct MenuProc* menu, struct MenuItemProc* item)
 {
+    enum DebugToolsDiagnosticsContext context;
     struct Unit* unit;
     enum DebugToolsUnitEditOutcome outcome;
 #if defined(FE8_PORTRAIT_PACKAGE_RUNTIME_TEST)
@@ -2312,6 +2550,12 @@ static u8 DebugToolsActions_UnitInspectSelected(struct MenuProc* menu, struct Me
     char buf[64];
 
     (void)item;
+
+    context = DebugToolsDiagnostics_GetSessionContext();
+    if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE
+        || (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
+            && DebugToolsDiagnostics_IsPrepAtMenuOverlayActive()))
+        return MENU_ACT_SND6B;
 
     DebugToolsUnit_ResetSession();
     outcome = DebugToolsUnit_ResolveCursorTarget(&unit);
@@ -2368,9 +2612,25 @@ static u8 DebugToolsActions_UnitInspectSelected(struct MenuProc* menu, struct Me
                 mouthTiles[2] ^ mouthTiles[18] ^ mouthTiles[34] ^ mouthTiles[50];
         }
 #endif
-        sprintf(buf, "%s %d/%d",
-            DEBUGTOOLS_LOCALIZED_TEXT(EXP_MSG_DEBUG_STATUS_UNIT_HP, "UNIT HP"),
-            unit->curHP, GetUnitMaxHp(unit));
+        {
+#ifdef MODERN
+            const char* charName =
+                (unit->pCharacterData != NULL
+                    && unit->pCharacterData->nameTextId != 0)
+                    ? GetStringFromIndex(unit->pCharacterData->nameTextId)
+                    : NULL;
+            if (charName != NULL && charName[0] != '\0')
+                sprintf(buf, "%s %d/%d", charName, unit->curHP, GetUnitMaxHp(unit));
+            else
+                sprintf(buf, "%s %d/%d",
+                    DEBUGTOOLS_LOCALIZED_TEXT(EXP_MSG_DEBUG_STATUS_UNIT_HP, "UNIT HP"),
+                    unit->curHP, GetUnitMaxHp(unit));
+#else
+            sprintf(buf, "%s %d/%d",
+                DEBUGTOOLS_LOCALIZED_TEXT(EXP_MSG_DEBUG_STATUS_UNIT_HP, "UNIT HP"),
+                unit->curHP, GetUnitMaxHp(unit));
+#endif
+        }
     }
     else
     {
@@ -2416,19 +2676,206 @@ CONST_DATA static struct DebugToolsAction sUnitInspectAction = {
 static u8 DebugToolsConvoy_ConfirmSelected(
     struct MenuProc* menu,
     struct MenuItemProc* item);
+static u8 DebugToolsConvoy_AddIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item);
+static u8 DebugToolsConvoy_ViewSelected(
+    struct MenuProc* menu,
+    struct MenuItemProc* item);
+static u8 DebugToolsConvoy_ViewIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item);
 static u8 DebugToolsFlag_ConfirmSelected(
+    struct MenuProc* menu,
+    struct MenuItemProc* item);
+static u8 DebugToolsFlag_ToggleIdle(
     struct MenuProc* menu,
     struct MenuItemProc* item);
 static u8 DebugToolsRng_ConfirmSelected(
     struct MenuProc* menu,
     struct MenuItemProc* item);
 
+static int DebugToolsConvoy_IsValidItemId(int itemId)
+{
+    const struct ItemData* data;
+
+    if (itemId < 1 || itemId > ITEM_ID_CONFIGURED_CAP)
+        return 0;
+
+    data = GetItemData(itemId);
+    if (data == NULL || data->number != itemId)
+        return 0;
+
+    if (data->nameTextId != 0)
+        return 1;
+
+#if FE8_EXPANSION_STARTER_CONTENT
+    if (ExpansionStarterContentItemName((ItemId)itemId) != NULL)
+        return 1;
+#endif
+
+    return 0;
+}
+
+static u16 DebugToolsConvoy_StepItemId(u16 current, int direction)
+{
+    int candidate = (int)current;
+    int step;
+
+    for (step = 0; step < ITEM_ID_CONFIGURED_CAP; ++step)
+    {
+        candidate += direction;
+        if (candidate < 1)
+            candidate = ITEM_ID_CONFIGURED_CAP;
+        else if (candidate > ITEM_ID_CONFIGURED_CAP)
+            candidate = 1;
+
+        if (DebugToolsConvoy_IsValidItemId(candidate))
+            return (u16)candidate;
+    }
+
+    return current != 0 ? current : (u16)DEBUGTOOLS_CONVOY_TEST_ITEM;
+}
+
+static u16 DebugToolsConvoy_GetOccupiedItemAt(int targetIndex)
+{
+    const u16* convoy = GetConvoyItemArray();
+    int i;
+    int seen = 0;
+
+    if (convoy == NULL || targetIndex < 0)
+        return 0;
+
+    for (i = 0; i < CONVOY_ITEM_COUNT; ++i)
+    {
+        if (convoy[i] == 0)
+            continue;
+        if (seen == targetIndex)
+            return convoy[i];
+        seen++;
+    }
+
+    return 0;
+}
+
+#ifdef MODERN
+static int DebugToolsConvoy_AddMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    u16 itemId = sConvoySelectedItemId != 0
+        ? sConvoySelectedItemId
+        : (u16)DEBUGTOOLS_CONVOY_TEST_ITEM;
+    const char* name = GetItemName(MakeNewItem(itemId));
+    char buf[40];
+
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
+    sprintf(buf, "+%02X %s",
+        (unsigned int)itemId,
+        (name != NULL && name[0] != '\0') ? name : "?");
+    Text_DrawString(&item->text, buf);
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+    BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
+    return 0;
+}
+
+static int DebugToolsConvoy_ViewMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int count = GetConvoyItemCount();
+    char buf[44];
+
+    ClearText(&item->text);
+    if (count <= 0)
+    {
+        char viewLabel[24];
+        const char* resolvedView =
+            ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_CONVOY_VIEW_ITEM);
+
+        strncpy(viewLabel, resolvedView != NULL ? resolvedView : "View", sizeof(viewLabel) - 1);
+        viewLabel[sizeof(viewLabel) - 1] = '\0';
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
+        sprintf(buf, "%s: %s",
+            viewLabel,
+            ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_CONVOY_EMPTY));
+        Text_DrawString(&item->text, buf);
+    }
+    else
+    {
+        u16 packed;
+        const char* name;
+
+        if ((int)sConvoyBrowseSlot >= count)
+            sConvoyBrowseSlot = (u16)(count - 1);
+        packed = DebugToolsConvoy_GetOccupiedItemAt((int)sConvoyBrowseSlot);
+        name = packed != 0 ? GetItemName(packed) : "?";
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_BLUE);
+        sprintf(buf, "%d/%d %s(%d)",
+            (int)sConvoyBrowseSlot + 1,
+            count,
+            (name != NULL && name[0] != '\0') ? name : "?",
+            (int)GetItemUses(packed));
+        Text_DrawString(&item->text, buf);
+    }
+
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+    BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
+    return 0;
+}
+
+static u8 DebugToolsConvoy_OnHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    ExpansionMsgId msgId = EXP_MSG_DEBUG_HELP_BACK;
+
+    (void)menu;
+    if (item->def->overrideId == DEBUGTOOLS_CONVOY_OVERRIDE_ID)
+        msgId = EXP_MSG_DEBUG_HELP_CONVOY_ADD;
+    else if (item->def->overrideId == DEBUGTOOLS_CONVOY_VIEW_OVERRIDE_ID)
+        msgId = EXP_MSG_DEBUG_HELP_CONVOY_VIEW;
+
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
+    return 0;
+}
+#endif
+
 CONST_DATA static struct MenuItemDef sDebugToolsConvoyMenuItems[] = {
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Confirm Add Item",
-        EXP_MSG_DEBUG_CONFIRM_ADD_ITEM,
-        DEBUGTOOLS_CONVOY_OVERRIDE_ID,
-        DebugToolsConvoy_ConfirmSelected),
+    {
+        .name = "Confirm Add Item",
+        .overrideId = DEBUGTOOLS_CONVOY_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsConvoy_ConfirmSelected,
+        .onIdle = DebugToolsConvoy_AddIdle,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_ADD_ITEM,
+            DebugToolsConvoy_AddMenuItemDraw)
+    },
+    {
+        .name = "View",
+        .overrideId = DEBUGTOOLS_CONVOY_VIEW_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsConvoy_ViewSelected,
+        .onIdle = DebugToolsConvoy_ViewIdle,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONVOY_VIEW_ITEM,
+            DebugToolsConvoy_ViewMenuItemDraw)
+    },
     DEBUGTOOLS_ROM_MENU_ITEM(
         "Back",
         EXP_MSG_FRAMEWORK_BACK,
@@ -2438,6 +2885,32 @@ CONST_DATA static struct MenuItemDef sDebugToolsConvoyMenuItems[] = {
 };
 
 #ifdef MODERN
+static int DebugToolsFlag_ToggleMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int flagOn = CheckFlag((int)sFlagSelectedId) != 0;
+    char buf[36];
+
+    ClearText(&item->text);
+    Text_SetColor(
+        &item->text,
+        flagOn ? TEXT_COLOR_SYSTEM_GREEN : TEXT_COLOR_SYSTEM_WHITE);
+    sprintf(buf, "%s %d:%s",
+        ExpansionLocale_ResolveCurrent(EXP_MSG_DEBUG_STATUS_FLAG),
+        (int)sFlagSelectedId,
+        GetStringFromIndex(flagOn ? MSG_849 : MSG_84A));
+    Text_DrawString(&item->text, buf);
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+    BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
+    return 0;
+}
+
 static int DebugToolsFlag_ModeMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
@@ -2474,14 +2947,56 @@ static int DebugToolsFlag_ModeMenuItemDraw(
             item->yTile));
     return 0;
 }
+
+static u8 DebugToolsFlag_OnHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    ExpansionMsgId msgId = EXP_MSG_DEBUG_HELP_BACK;
+
+    (void)menu;
+    switch (item->def->overrideId)
+    {
+        case DEBUGTOOLS_FLAG_OVERRIDE_ID:
+            msgId = EXP_MSG_DEBUG_HELP_FLAG_TOGGLE;
+            break;
+
+        case DEBUGTOOLS_TURN_OVERRIDE_ID:
+        case DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID:
+            msgId = EXP_MSG_DEBUG_HELP_FLAG_TURN;
+            break;
+
+        case DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID:
+        case DEBUGTOOLS_RED_BLOCKED_OVERRIDE_ID:
+        case DEBUGTOOLS_GREEN_COMPUTER_OVERRIDE_ID:
+        case DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID:
+            msgId = EXP_MSG_DEBUG_HELP_FLAG_FACTION;
+            break;
+
+        default:
+            msgId = EXP_MSG_DEBUG_HELP_BACK;
+            break;
+    }
+
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
+    return 0;
+}
 #endif
 
 CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Confirm Toggle Flag",
-        EXP_MSG_DEBUG_CONFIRM_TOGGLE_FLAG,
-        DEBUGTOOLS_FLAG_OVERRIDE_ID,
-        DebugToolsFlag_ConfirmSelected),
+    {
+        .name = "Confirm Toggle Flag",
+        .overrideId = DEBUGTOOLS_FLAG_OVERRIDE_ID,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = DebugToolsFlag_ConfirmSelected,
+        .onIdle = DebugToolsFlag_ToggleIdle,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_TOGGLE_FLAG,
+            DebugToolsFlag_ToggleMenuItemDraw)
+    },
     DEBUGTOOLS_ROM_MENU_ITEM(
         "Apply Turn +1",
         EXP_MSG_DEBUG_CONFIRM_TURN_INCREMENT,
@@ -2563,33 +3078,123 @@ CONST_DATA struct MenuDef gDebugToolsConvoyMenuDef = {
     DebugToolsConvoy_OnEnd,
     0,
     DebugTools_CancelMenu,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsConvoy_OnHelpBox
+#else
     0,
     0
+#endif
 };
+
+static u8 DebugToolsConvoy_AddIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    u16 next = sConvoySelectedItemId;
+
+    if (gKeyStatusPtr->repeatedKeys & DPAD_RIGHT)
+    {
+        next = DebugToolsConvoy_StepItemId(sConvoySelectedItemId, 1);
+    }
+    else if (gKeyStatusPtr->repeatedKeys & DPAD_LEFT)
+    {
+        next = DebugToolsConvoy_StepItemId(sConvoySelectedItemId, -1);
+    }
+    else if (gKeyStatusPtr->newKeys & L_BUTTON)
+    {
+        int i;
+
+        for (i = 0; i < DEBUGTOOLS_CONVOY_FAST_STEP; ++i)
+            next = DebugToolsConvoy_StepItemId(next, 1);
+    }
+
+    if (next != sConvoySelectedItemId)
+    {
+        sConvoySelectedItemId = next;
+#ifdef MODERN
+        if (menu != NULL && item != NULL)
+            DebugToolsConvoy_AddMenuItemDraw(menu, item);
+#else
+        (void)menu;
+        (void)item;
+#endif
+    }
+
+    return 0;
+}
+
+static u8 DebugToolsConvoy_ViewSelected(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+    return 0;
+}
+
+static u8 DebugToolsConvoy_ViewIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int count = GetConvoyItemCount();
+    u16 next = sConvoyBrowseSlot;
+
+    if (count <= 1)
+        return 0;
+
+    if (gKeyStatusPtr->repeatedKeys & DPAD_RIGHT)
+        next = (u16)((sConvoyBrowseSlot + 1) % (u16)count);
+    else if (gKeyStatusPtr->repeatedKeys & DPAD_LEFT)
+        next = (u16)((sConvoyBrowseSlot + (u16)count - 1) % (u16)count);
+
+    if (next != sConvoyBrowseSlot)
+    {
+        sConvoyBrowseSlot = next;
+#ifdef MODERN
+        if (menu != NULL && item != NULL)
+            DebugToolsConvoy_ViewMenuItemDraw(menu, item);
+#else
+        (void)menu;
+        (void)item;
+#endif
+    }
+
+    return 0;
+}
 
 static u8 DebugToolsConvoy_ConfirmSelected(struct MenuProc* menu, struct MenuItemProc* item)
 {
+    u16 itemId = sConvoySelectedItemId != 0
+        ? sConvoySelectedItemId
+        : (u16)DEBUGTOOLS_CONVOY_TEST_ITEM;
+    int packed = MakeNewItem(itemId);
     int slot;
 
+    (void)menu;
     (void)item;
+
+    if (packed == 0)
+        packed = itemId;
 
     /* AddItemToConvoy (src/bmcontainer.c) already bounds-checks capacity
      * internally and returns -1 without mutating anything when full --
      * no separate DEBUGTOOLS_ASSERT is needed to keep this bounded, but
      * the result is still explicitly branched on so a full convoy is a
      * logged, visible no-op rather than a silently ignored request. */
-    slot = AddItemToConvoy(DEBUGTOOLS_CONVOY_TEST_ITEM);
+    slot = AddItemToConvoy(packed);
 
     if (slot != -1)
     {
         gDebugToolsProbe.convoyAddTransactionCount++;
+        gDebugToolsProbe.convoyLastItemCount = (u32)GetConvoyItemCount();
         DebugTools_LogEvent(DEBUGTOOLS_LOG_CONVOY_ADD_APPLIED,
-            (u32)DEBUGTOOLS_CONVOY_TEST_ITEM, (u32)slot);
+            (u32)itemId, (u32)slot);
     }
     else
     {
         DebugTools_LogEvent(DEBUGTOOLS_LOG_CONVOY_ADD_SKIPPED_FULL,
-            (u32)DEBUGTOOLS_CONVOY_TEST_ITEM, 0);
+            (u32)itemId, 0);
     }
 
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
@@ -2601,6 +3206,13 @@ static u8 DebugToolsActions_ConvoyInspectSelected(struct MenuProc* menu, struct 
     char buf[64];
 
     (void)item;
+
+    if (DebugToolsDiagnostics_GetSessionContext()
+        == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        return MENU_ACT_SND6B;
+
+    sConvoySelectedItemId = DEBUGTOOLS_CONVOY_TEST_ITEM;
+    sConvoyBrowseSlot = 0;
 
     count = GetConvoyItemCount();
     gDebugToolsProbe.convoyLastItemCount = (u32)count;
@@ -2635,38 +3247,74 @@ CONST_DATA struct MenuDef gDebugToolsFlagMenuDef = {
     DebugToolsFlag_OnEnd,
     0,
     DebugTools_CancelMenu,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsFlag_OnHelpBox
+#else
     0,
     0
+#endif
 };
+
+static u8 DebugToolsFlag_ToggleIdle(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int maxFlags = GetChapterFlagBitsSize() * 8;
+    u16 next = sFlagSelectedId;
+
+    if (maxFlags <= 1)
+        return 0;
+
+    if (gKeyStatusPtr->repeatedKeys & DPAD_RIGHT)
+        next = (u16)(sFlagSelectedId + 1 < (u16)maxFlags ? sFlagSelectedId + 1 : 1);
+    else if (gKeyStatusPtr->repeatedKeys & DPAD_LEFT)
+        next = (u16)(sFlagSelectedId > 1 ? sFlagSelectedId - 1 : (u16)(maxFlags - 1));
+
+    if (next != sFlagSelectedId)
+    {
+        sFlagSelectedId = next;
+        gDebugToolsProbe.debugFlagLastValue = (u32)CheckFlag((int)sFlagSelectedId);
+#ifdef MODERN
+        if (menu != NULL && item != NULL)
+            DebugToolsFlag_ToggleMenuItemDraw(menu, item);
+#else
+        (void)menu;
+        (void)item;
+#endif
+    }
+
+    return 0;
+}
 
 static u8 DebugToolsFlag_ConfirmSelected(struct MenuProc* menu, struct MenuItemProc* item)
 {
+    int flagId = (int)sFlagSelectedId;
     int inRange;
 
+    (void)menu;
     (void)item;
 
     /* Defense in depth: SetFlag/ClearFlag (src/eventinfo.c) do not
      * themselves bounds-check a chapter-scoped index against
-     * GetChapterFlagBitsSize()*8 -- this re-validation is what makes the
-     * fixed DEBUGTOOLS_DEBUG_EVENT_FLAG_ID constant an explicitly
-     * range-validated target rather than a trusted-by-convention one. */
-    inRange = (DEBUGTOOLS_DEBUG_EVENT_FLAG_ID >= 0)
-        && (DEBUGTOOLS_DEBUG_EVENT_FLAG_ID < GetChapterFlagBitsSize() * 8);
+     * GetChapterFlagBitsSize()*8 -- validate the selected flag ID before
+     * every mutation via DEBUGTOOLS_ASSERT. */
+    inRange = (flagId >= 0) && (flagId < GetChapterFlagBitsSize() * 8);
 
     DEBUGTOOLS_ASSERT(inRange, DEBUGTOOLS_ASSERT_FLAG_ID_OUT_OF_RANGE);
 
     if (inRange)
     {
-        if (CheckFlag(DEBUGTOOLS_DEBUG_EVENT_FLAG_ID))
-            ClearFlag(DEBUGTOOLS_DEBUG_EVENT_FLAG_ID);
+        if (CheckFlag(flagId))
+            ClearFlag(flagId);
         else
-            SetFlag(DEBUGTOOLS_DEBUG_EVENT_FLAG_ID);
+            SetFlag(flagId);
 
         gDebugToolsProbe.debugFlagToggleCount++;
-        gDebugToolsProbe.debugFlagLastValue = (u32)CheckFlag(DEBUGTOOLS_DEBUG_EVENT_FLAG_ID);
+        gDebugToolsProbe.debugFlagLastValue = (u32)CheckFlag(flagId);
 
         DebugTools_LogEvent(DEBUGTOOLS_LOG_FLAG_TOGGLE_APPLIED,
-            gDebugToolsProbe.debugFlagLastValue, 0);
+            gDebugToolsProbe.debugFlagLastValue, (u32)flagId);
     }
 
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
@@ -2680,8 +3328,13 @@ static u8 DebugToolsActions_FlagInspectSelected(struct MenuProc* menu, struct Me
 
     (void)item;
 
+    if (DebugToolsDiagnostics_GetSessionContext()
+        == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
+        return MENU_ACT_SND6B;
+
+    sFlagSelectedId = DEBUGTOOLS_DEBUG_EVENT_FLAG_ID;
     gDebugToolsProbe.chapterIndexSample = (u32)(u8)gPlaySt.chapterIndex;
-    gDebugToolsProbe.debugFlagLastValue = (u32)CheckFlag(DEBUGTOOLS_DEBUG_EVENT_FLAG_ID);
+    gDebugToolsProbe.debugFlagLastValue = (u32)CheckFlag((int)sFlagSelectedId);
     DebugToolsTools_FormatFlagStatus(values, redMode, greenMode);
 
     DebugTools_LogEvent(DEBUGTOOLS_LOG_FLAG_INSPECT,

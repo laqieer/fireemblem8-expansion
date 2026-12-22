@@ -39,6 +39,10 @@ void DebugTools_ClearPrepMenuRedrawPending(void);
 void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On);
 void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On);
 void DebugTools_RestorePrepMenuScreen(void);
+int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void);
+#ifdef MODERN
+u8 DebugTools_SubmenuHelpBoxRPress(struct MenuProc* menu);
+#endif
 
 enum DebugToolsDiagnosticsRestoreMismatch
 {

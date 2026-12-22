@@ -20,7 +20,7 @@
           "value": "0x0002"
         }
       ],
-      "sram_hash": "fnv1a64-sram-normalized:d9857980ec9e92f0"
+      "sram_hash": "fnv1a64-sram-normalized:4e2889fd071d25a5"
     }
   ],
   "format_version": 2,

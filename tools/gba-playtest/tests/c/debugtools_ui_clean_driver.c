@@ -29,6 +29,7 @@
 #include "bmdebug.h"
 #include "bmmap.h"
 #include "bmunit.h"
+#include "chapterdata.h"
 #include "ekrbattle.h"
 #include "event.h"
 #include "expansion_debugtools.h"
@@ -500,12 +501,19 @@ void Proc_EndEach(const struct ProcCmd* script)
         sTransitionProc.proc_script = NULL;
 }
 
-int DebugMenu_WeatherDraw(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
-u8 DebugMenu_WeatherEffect(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
-u8 DebugMenu_WeatherIdle(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; sWeatherIdleCalls++; return 0; }
-int DebugMenu_FogDraw(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
-u8 DebugMenu_FogEffect(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
-u8 DebugMenu_FogIdle(struct MenuProc* m, struct MenuItemProc* it) { (void)m; (void)it; return 0; }
+static struct ROMChapterData sUiCleanChapterData = {0};
+const struct ROMChapterData* GetROMChapterStruct(unsigned ch) { (void)ch; return &sUiCleanChapterData; }
+void SetWeather(unsigned w) { gPlaySt.chapterWeatherId = (u8)w; sWeatherIdleCalls++; }
+void UpdateMapViewWithFog(int r) { gPlaySt.chapterVisionRange = (u8)r; }
+char* GetStringFromIndex(int id) { (void)id; return "STR"; }
+void Text_InsertDrawString(struct Text* t, int x, int c, const char* s) { (void)t; (void)x; (void)c; (void)s; }
+u8 MenuAutoHelpBoxSelect(struct MenuProc* m) { (void)m; return 0; }
+void StartHelpBoxString(int x, int y, const char* s) { (void)x; (void)y; (void)s; }
+void CloseHelpBox(void) {}
+const char* ExpansionLocale_ResolveCurrentPersistent(ExpansionMsgId msgId)
+{
+    return ExpansionLocale_ResolveCurrent(msgId);
+}
 
 static void RunPendingTransitionTwoPhase(int expectSurfaceClear)
 {

@@ -83,27 +83,27 @@ def _positive_data() -> dict:
             "player-unit action."
         ),
         "frames": [
-            *_load_route("debugtools-map-hub-modern-debug", 14164),
+            *_load_route("debugtools-map-hub-modern-debug", 10864),
             {
-                "start": 14200,
-                "end": 14206,
+                "start": 10900,
+                "end": 10906,
                 "keys": ["SELECT", "START", "R"],
             },
             *[
                 {"start": frame, "end": frame + 4, "keys": ["A"]}
-                for frame in range(15000, 16500, 60)
+                for frame in range(11700, 13200, 60)
             ],
         ],
         "checkpoints": [
             {
                 "name": "player-default-before-activation",
-                "frame": 14196,
+                "frame": 10896,
                 "framebuffer": False,
                 "probes": _probes(),
             },
             {
                 "name": "blue-computer-phase-progressed",
-                "frame": 18000,
+                "frame": 14700,
                 "framebuffer": False,
                 "probes": _probes(),
             },

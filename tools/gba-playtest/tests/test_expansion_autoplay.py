@@ -308,7 +308,7 @@ class AutoplayHostTests(unittest.TestCase):
             [entry.key_mask for entry in positive.inputs],
         )
         self.assertEqual(positive.inputs[-1].key_mask, 1)
-        self.assertEqual(positive.checkpoints[-1].frame, 18000)
+        self.assertEqual(positive.checkpoints[-1].frame, 14700)
         for config in ("debug", "release"):
             negative = gba_playtest.parse_scenario_data(
                 module["_negative_data"](config)
