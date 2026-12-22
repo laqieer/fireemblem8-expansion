@@ -7073,8 +7073,14 @@ static int LegalCanReadyAllyFinishFoe(const struct Unit * firstActor, struct Uni
                     int d = LegalManhattan(x, y, foe->xPos, foe->yPos);
                     if (d < minR || d > maxR || !LegalInBounds(x, y))
                         continue;
-                    if ((x == hitX && y == hitY) || moveDist[y][x] > UNIT_MOV(ally) || !LegalCanStopOn(ally, x, y))
-                        continue;
+                    {
+                        int squareFree = ((x == ally->xPos && y == ally->yPos)
+                                          || ((x == firstActor->xPos && y == firstActor->yPos)
+                                              && (hitX != firstActor->xPos || hitY != firstActor->yPos))
+                                          || LegalCanStopOn(ally, x, y));
+                        if ((x == hitX && y == hitY) || moveDist[y][x] > UNIT_MOV(ally) || !squareFree)
+                            continue;
+                    }
                     {
                         struct Unit tmpA = *ally;
                         struct BattleUnit aBu, tBu;

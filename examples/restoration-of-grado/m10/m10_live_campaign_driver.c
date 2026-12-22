@@ -105,14 +105,19 @@
 #define IA_NEGATE_DEFENSE        (1u << 17)
 
 #define ITEM_SWORD_IRON          0x01u
+#define ITEM_SWORD_SLIM          0x02u
 #define ITEM_SWORD_STEEL         0x03u
 #define ITEM_SWORD_SILVER        0x04u
 #define ITEM_LANCE_IRON          0x14u
+#define ITEM_LANCE_SLIM          0x15u
+#define ITEM_LANCE_STEEL         0x16u
 #define ITEM_LANCE_SILVER        0x17u
 #define ITEM_LANCE_KILLER        0x1Au
 #define ITEM_AXE_IRON            0x1Fu
 #define ITEM_AXE_STEEL           0x20u
 #define ITEM_AXE_SILVER          0x21u
+#define ITEM_BOW_IRON            0x2Du
+#define ITEM_BOW_STEEL           0x2Eu
 #define ITEM_BOW_SILVER          0x2Fu
 #define ITEM_STAFF_HEAL          0x4Bu
 #define ITEM_STAFF_MEND          0x4Cu
@@ -2655,9 +2660,12 @@ static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
             prio = 100; /* unusable weapon drop */
         else if (id == ITEM_VULNERARY)
             prio = 80;
-        else if (id == ITEM_SWORD_IRON || id == ITEM_LANCE_IRON || id == ITEM_AXE_IRON)
+        else if (id == ITEM_SWORD_IRON || id == ITEM_SWORD_SLIM
+                 || id == ITEM_LANCE_IRON || id == ITEM_LANCE_SLIM
+                 || id == ITEM_AXE_IRON || id == ITEM_BOW_IRON)
             prio = 60;
-        else if (id == 0x03u || id == 0x15u || id == 0x20u) /* Steel Sword / Lance / Axe */
+        else if (id == ITEM_SWORD_STEEL || id == ITEM_LANCE_STEEL
+                 || id == ITEM_AXE_STEEL || id == ITEM_BOW_STEEL)
             prio = 55;
         else if ((attr & IA_WEAPON) && uses <= 6u)
             prio = 50;
@@ -2817,9 +2825,14 @@ static bool amelia_has_safe_tile(struct mCore * core, uint32_t amelia, int w, in
     return false;
 }
 
-static bool ready_ally_can_finish_foe(struct mCore * core, uint32_t self_unit, uint32_t foe,
-                                      int ch_idx, int rem_hp)
+static bool ready_ally_can_finish_foe(struct mCore * core, uint32_t self_unit,
+                                      int self_orig_x, int self_orig_y,
+                                      int self_x, int self_y, uint32_t foe,
+                                      int w, int h, int ch_idx, int rem_hp)
 {
+    static const int dx4[4] = { 1, -1, 0, 0 };
+    static const int dy4[4] = { 0, 0, 1, -1 };
+
     if (rem_hp <= 0)
         return true;
     int ex = (int)(int8_t)rd8(core, foe + 0x10u);
@@ -2843,22 +2856,78 @@ static bool ready_ally_can_finish_foe(struct mCore * core, uint32_t self_unit, u
             continue;
         if (ast & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_UNSELECTABLE | US_HAS_MOVED | US_BIT16 | US_RESCUED | US_RESCUING))
             continue;
+        uint8_t status_idx = rd8(core, a + 0x30u) & 0x0Fu;
+        if (status_idx == 2u || status_idx == 4u || status_idx == 11u || status_idx == 13u)
+            continue;
         uint8_t apid = rd8(core, rd32(core, a) + 4u);
-        if (apid == PID_AMELIA || (ch_idx == 18 && apid == 0x22u))
+        if (apid == PID_AMELIA || ((ch_idx == 18 || ch_idx == 19) && apid == 0x22u))
+            continue;
+        int ax = (int)(int8_t)rd8(core, a + 0x10u);
+        int ay = (int)(int8_t)rd8(core, a + 0x11u);
+        if (ax < 0 || ay < 0 || ax >= w || ay >= h)
             continue;
         uint32_t pclass = rd32(core, a + 4u);
         int amov = (pclass ? (int)rd8(core, pclass + 0x12u) : 5) + (int)rd8(core, a + 0x1Du);
-        int ax = (int)(int8_t)rd8(core, a + 0x10u);
-        int ay = (int)(int8_t)rd8(core, a + 0x11u);
-        int md = abs(ax - ex) + abs(ay - ey);
         int apow = (int)rd8(core, a + 0x14u);
         struct WeaponInfo awi;
         read_unit_weapons(core, a, &awi);
+        if (!awi.has_weapon)
+            continue;
+
+        /* Quick upper bound before expanding movement map. */
+        int max_w_r = 0;
+        for (int wk = 0; wk < awi.n_weapons; ++wk)
+            if (awi.weapons[wk].max_r > max_w_r)
+                max_w_r = awi.weapons[wk].max_r;
+        if (abs(ax - ex) + abs(ay - ey) > amov + max_w_r)
+            continue;
+
+        /* Compute exact movement-cost reachability around walls, water, and red units. */
+        int dist[MAX_MAP_DIM][MAX_MAP_DIM];
+        for (int yy = 0; yy < h; ++yy)
+            for (int xx = 0; xx < w; ++xx)
+                dist[yy][xx] = 999;
+        int qx[MAX_MAP_DIM * MAX_MAP_DIM * 4];
+        int qy[MAX_MAP_DIM * MAX_MAP_DIM * 4];
+        int qh = 0, qt = 0;
+        dist[ay][ax] = 0;
+        qx[qt] = ax; qy[qt] = ay; ++qt;
+        while (qh < qt) {
+            int cx = qx[qh], cy = qy[qh]; ++qh;
+            int cd = dist[cy][cx];
+            if (cd >= amov)
+                continue;
+            for (int dir = 0; dir < 4; ++dir) {
+                int nx = cx + dx4[dir], ny = cy + dy4[dir];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+                    continue;
+                int cost = get_unit_terrain_mov_cost(core, a, bm_map_terrain_get(core, nx, ny));
+                if (cost <= 0)
+                    continue;
+                uint8_t occ = bm_map_unit_get(core, nx, ny);
+                if ((occ & 0xC0u) == 0x80u)
+                    continue; /* Enemy units block movement pass-through. */
+                int nd = cd + cost;
+                if (nd <= amov && nd < dist[ny][nx] && qt < (int)(sizeof(qx) / sizeof(qx[0]))) {
+                    dist[ny][nx] = nd;
+                    qx[qt] = nx; qy[qt] = ny; ++qt;
+                }
+            }
+        }
+
         for (int wk = 0; wk < awi.n_weapons; ++wk) {
             const struct WeaponSlot * ws = &awi.weapons[wk];
-            if (md > amov + ws->max_r)
-                continue;
-            int mt = ws->might;
+            int wta = 0;
+            if (ewi.has_weapon) {
+                uint8_t ew = ewi.weapons[0].wtype;
+                if ((ws->wtype == 0 && ew == 2) || (ws->wtype == 1 && ew == 0) || (ws->wtype == 2 && ew == 1)
+                    || (ws->wtype == 5 && ew == 6) || (ws->wtype == 6 && ew == 7) || (ws->wtype == 7 && ew == 5))
+                    wta = 1;
+                else if ((ew == 0 && ws->wtype == 2) || (ew == 1 && ws->wtype == 0) || (ew == 2 && ws->wtype == 1)
+                         || (ew == 5 && ws->wtype == 6) || (ew == 6 && ws->wtype == 7) || (ew == 7 && ws->wtype == 5))
+                    wta = -1;
+            }
+            int mt = ws->might + wta;
             if (ws->eff_ptr && jid_in_rom_list(core, ws->eff_ptr, ejid))
                 mt *= 3;
             int hd = apow + ws->pow_bonus + mt - (ws->negate_def ? 0 : (ws->is_magic ? eres : edef));
@@ -2867,8 +2936,27 @@ static bool ready_ally_can_finish_foe(struct mCore * core, uint32_t self_unit, u
             int aas = unit_attack_speed(core, a, ws->weight, ws->spd_bonus);
             int hits = (aas >= eas + 4) ? 2 : 1;
             if (ws->is_brave) hits *= 2;
-            if (hd * hits >= rem_hp)
-                return true;
+            if (hd * hits < rem_hp)
+                continue;
+
+            for (int ty = ey - ws->max_r; ty <= ey + ws->max_r; ++ty) {
+                if (ty < 0 || ty >= h)
+                    continue;
+                for (int tx = ex - ws->max_r; tx <= ex + ws->max_r; ++tx) {
+                    if (tx < 0 || tx >= w)
+                        continue;
+                    int md = abs(tx - ex) + abs(ty - ey);
+                    if (md < ws->min_r || md > ws->max_r || dist[ty][tx] > amov)
+                        continue;
+                    if (tx == self_x && ty == self_y)
+                        continue;
+                    bool occupied_now = !(tx == ax && ty == ay)
+                                     && !(tx == self_orig_x && ty == self_orig_y)
+                                     && (bm_map_unit_get(core, tx, ty) != 0);
+                    if (!occupied_now)
+                        return true;
+                }
+            }
         }
     }
     return false;
@@ -3440,8 +3528,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                         }
                         int counter = ohko ? 0 : raw_counter;
 
-                        bool ally_finish = (!orko && ch_idx >= 18 && !forbid_last_phantom_kill && total_dmg >= 8
-                                            && ready_ally_can_finish_foe(core, unit, e, ch_idx, ehp - total_dmg));
+                        bool ally_finish = (!orko && !is_amelia && !carrying_amelia && ch_idx >= 18
+                                            && !forbid_last_phantom_kill && total_dmg >= 8
+                                            && ready_ally_can_finish_foe(
+                                                core, unit, ux, uy, x, y, e, w, h, ch_idx, ehp - total_dmg));
                         int rem_cnt = ep_cnt;
                         int rem_ep = compute_post_orko_ep_dmg(
                             dm, core, unit, x, y, use_cons, carrying_amelia,
