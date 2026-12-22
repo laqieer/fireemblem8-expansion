@@ -3230,7 +3230,7 @@ static void SimStripAllBlueRestrictedItems(int simFlags)
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD))
+        if (u == NULL || u->pCharacterData == NULL || (u->state & (US_DEAD | US_BIT16)))
             continue;
         for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
         {
@@ -3262,7 +3262,7 @@ static int SimCountTotalUsesByKind(int kind)
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD))
+        if (u == NULL || u->pCharacterData == NULL || (u->state & (US_DEAD | US_BIT16)))
             continue;
         for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
         {
@@ -4017,7 +4017,7 @@ static void SimBeginChapter(u8 ch, int isFirstChapter, int simFlags)
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD))
+        if (u == NULL || u->pCharacterData == NULL || (u->state & (US_DEAD | US_BIT16)))
             continue;
         if (u->pClassData->number == CLASS_RECRUIT && u->level >= 10)
         {
@@ -5884,7 +5884,7 @@ static int LegalPartyHasItemId(u16 itemId)
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD) != 0)
+        if (u == NULL || u->pCharacterData == NULL || (u->state & (US_DEAD | US_BIT16)) != 0)
             continue;
         for (s = 0; s < UNIT_ITEM_COUNT; s++)
         {
@@ -6311,7 +6311,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u == NULL || u->pCharacterData == NULL || (u->state & US_DEAD))
+        if (u == NULL || u->pCharacterData == NULL || (u->state & (US_DEAD | US_BIT16)))
             continue;
         for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
         {
@@ -6522,7 +6522,8 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     for (di = FACTION_BLUE + 1; di < FACTION_GREEN && medCnt == 0; di++)
                     {
                         struct Unit * donor = GetUnit(di);
-                        if (donor == NULL || donor == u || donor->pCharacterData == NULL || donor->pow >= 12)
+                        if (donor == NULL || donor == u || donor->pCharacterData == NULL
+                            || (donor->state & (US_DEAD | US_BIT16)) != 0 || donor->pow >= 12)
                             continue;
                         if (donor->pCharacterData->number == GRADO_CHAR_AMELIA)
                             continue;
@@ -10250,6 +10251,59 @@ static void RunLegalTurnClearabilitySuite(void)
         EXPECT(LegalActEnemyUnit(archer5, &bRep) == 1);
         EXPECT(bRep.enemyBallistaShots == 0 && bRep.enemyPhaseCombats == 0);
         sLegalTurnBallistaControlVerified = 1;
+    }
+
+    /* Negative & positive controls for Prep donor item availability (IsUnitInCurrentRoster:
+     * US_DEAD | US_BIT16 units cannot donate items into Supply or directly to fighters). */
+    {
+        int i, ci;
+        struct Unit * fighter;
+        struct Unit * donor;
+
+        ResetWorld(GRADO_CHAPTER_CHFINAL, 0, 1);
+        for (ci = 0; ci < 200; ci++)
+            sTestConvoyItems[ci] = MakeNewItem(ITEM_SWORD_IRON); /* 200-slot Supply full, 0 medicine */
+
+        fighter = GetUnit(FACTION_BLUE + 1);
+        donor = GetUnit(FACTION_BLUE + 2);
+        memset(fighter, 0, sizeof(*fighter));
+        memset(donor, 0, sizeof(*donor));
+        fighter->pCharacterData = &gCharacterData[GRADO_CHAR_DUESSEL];
+        fighter->pClassData = &gClassData[CLASS_GREAT_KNIGHT];
+        fighter->index = FACTION_BLUE + 1;
+        fighter->maxHP = 45;
+        fighter->curHP = 45;
+        fighter->pow = 20;
+        fighter->ranks[ITYPE_AXE] = WPN_EXP_A;
+        fighter->items[0] = MakeNewItem(ITEM_AXE_SILVER);
+
+        donor->pCharacterData = &gCharacterData[CHARACTER_EWAN];
+        donor->pClassData = &gClassData[CLASS_PUPIL_T1];
+        donor->index = FACTION_BLUE + 2;
+        donor->maxHP = 18;
+        donor->curHP = 18;
+        donor->pow = 5;
+        donor->items[0] = MakeNewItem(ITEM_VULNERARY);
+
+        /* 1. Dead donor (US_DEAD): inaccessible medicine must NOT transfer. */
+        donor->state = US_DEAD;
+        LegalPrepEquipDeployedUnits(GRADO_CHAPTER_CHFINAL);
+        EXPECT(GetItemIndex(donor->items[0]) == ITEM_VULNERARY);
+        for (i = 0; i < UNIT_ITEM_COUNT; i++)
+            EXPECT(!SimIsMedicineItemId(GetItemIndex(fighter->items[i])));
+
+        /* 2. Departed donor (US_BIT16): inaccessible medicine must NOT transfer. */
+        donor->state = US_BIT16;
+        LegalPrepEquipDeployedUnits(GRADO_CHAPTER_CHFINAL);
+        EXPECT(GetItemIndex(donor->items[0]) == ITEM_VULNERARY);
+        for (i = 0; i < UNIT_ITEM_COUNT; i++)
+            EXPECT(!SimIsMedicineItemId(GetItemIndex(fighter->items[i])));
+
+        /* 3. Living benched roster ally (US_NOT_DEPLOYED): accessible in Prep -> transfers! */
+        donor->state = US_NOT_DEPLOYED;
+        LegalPrepEquipDeployedUnits(GRADO_CHAPTER_CHFINAL);
+        EXPECT(donor->items[0] == 0);
+        EXPECT(GetItemIndex(fighter->items[1]) == ITEM_VULNERARY);
     }
 
     sUseControlledRn = 1;
