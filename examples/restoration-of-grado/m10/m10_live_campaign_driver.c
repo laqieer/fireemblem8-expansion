@@ -99,10 +99,16 @@
 #define IA_WEAPON                (1u << 0)
 #define IA_MAGIC                 (1u << 1)
 #define IA_STAFF                 (1u << 2)
+#define IA_UNBREAKABLE           (1u << 3)
 #define IA_BRAVE                 (1u << 5)
 #define IA_MAGICDAMAGE           (1u << 6)
+#define IA_UNCOUNTERABLE         (1u << 7)
 #define IA_UNUSABLE              (1u << 16)
 #define IA_NEGATE_DEFENSE        (1u << 17)
+
+#define WPN_EFFECT_HPDRAIN       2u
+#define WPN_EFFECT_HPHALVE       3u
+#define ITEM_MONSTER_STONE       0xB5u
 
 #define ITEM_SWORD_IRON          0x01u
 #define ITEM_SWORD_SLIM          0x02u
@@ -1960,6 +1966,7 @@ struct WeaponSlot {
     uint8_t id;
     uint8_t wtype;
     uint8_t uses;
+    uint8_t weapon_effect;
     int min_r;
     int max_r;
     int might;
@@ -1970,6 +1977,8 @@ struct WeaponSlot {
     bool is_magic;
     bool negate_def;
     bool is_brave;
+    bool is_unbreakable;
+    bool is_uncounterable;
     uint32_t eff_ptr;
 };
 
@@ -2101,6 +2110,8 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
         uint8_t crit = rd8(core, idata + 0x18u);
         uint8_t enc_r = rd8(core, idata + 0x19u);
         uint8_t wreq = rd8(core, idata + 0x1Cu);
+        uint8_t weff = rd8(core, idata + 0x1Fu);
+        bool is_unbreakable = ((attr & IA_UNBREAKABLE) != 0);
         int min_r = (enc_r >> 4) & 0xFu;
         int max_r = enc_r & 0xFu;
         if (max_r == 0)
@@ -2145,13 +2156,15 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
             }
         }
         if ((attr & IA_WEAPON) && !(attr & IA_UNUSABLE)
+            && (is_unbreakable || uses > 0u)
             && ((wtype < 8 && rd8(core, unit + 0x28u + wtype) >= wreq)
                 || wtype == 10u || wtype == 11u)) {
             struct WeaponSlot * ws = &out->weapons[out->n_weapons++];
             ws->slot = s;
             ws->id = id;
             ws->wtype = wtype;
-            ws->uses = uses;
+            ws->uses = is_unbreakable ? 0xFFu : uses;
+            ws->weapon_effect = weff;
             ws->min_r = min_r;
             ws->max_r = max_r;
             ws->might = might;
@@ -2162,6 +2175,8 @@ static void read_unit_weapons(struct mCore * core, uint32_t unit, struct WeaponI
             ws->is_magic = ((attr & (IA_MAGIC | IA_MAGICDAMAGE)) != 0);
             ws->negate_def = ((attr & IA_NEGATE_DEFENSE) != 0);
             ws->is_brave = ((attr & IA_BRAVE) != 0);
+            ws->is_unbreakable = is_unbreakable;
+            ws->is_uncounterable = ((attr & IA_UNCOUNTERABLE) != 0);
             ws->eff_ptr = eff_ptr;
             if (!out->has_weapon) {
                 out->has_weapon = true;
@@ -2635,6 +2650,14 @@ static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch
     for (s = 0; s < 5; ++s)
         inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
 
+    if (ch_idx == 17 && pid != M10_SHOP_PID_CORMAG) {
+        uint32_t corm = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_CORMAG, true);
+        if (corm && !unit_is_promoted(core, corm) && (int)rd8(core, corm + 0x08u) >= 10
+            && !unit_has_item_id(core, corm, ITEM_MASTERSEAL)) {
+            gold = (gold > 20000u) ? (gold - 20000u) : 0u;
+        }
+    }
+
     return m10_build_armory_shopping_list(
         pid, ch_idx, gold, lance_rank, axe_rank, is_promoted, level, inv, out_items);
 }
@@ -2825,23 +2848,102 @@ static bool amelia_has_safe_tile(struct mCore * core, uint32_t amelia, int w, in
     return false;
 }
 
-/* Pure combat + intervening-counterattack survival predicate shared by
- * eval_unit_attack_option, ready_ally_can_finish_foe, and run_terrain_self_test. */
+/* Volley-by-volley combat, weapon-use cap, HP-drain counter, and intervening-counterattack
+ * survival predicate shared by eval_unit_attack_option, ready_ally_can_finish_foe, and
+ * run_terrain_self_test. */
 static bool combat_survives_intervening_counter(
     bool is_amelia, bool is_boss, int my_max_hp, int my_hp,
-    int hit_dmg, int hits, bool is_brave, int rem_foe_hp,
-    int raw_counter, bool * out_ohko, bool * out_orko, int * out_counter)
+    int hit_dmg, bool atk_doubles, bool is_brave, bool is_unbreakable, int atk_uses,
+    int rem_foe_hp, int foe_max_hp,
+    bool def_can_counter, int def_hit_dmg, bool def_doubles, bool def_is_brave,
+    bool def_is_unbreakable, int def_uses, bool def_drains_hp,
+    bool * out_ohko, bool * out_orko, int * out_counter, int * out_post_foe_hp, int * out_eff_dmg)
 {
-    int total_dmg = hit_dmg * hits;
-    int first_volley = is_brave ? (hit_dmg * 2) : hit_dmg;
-    bool ohko = (first_volley >= rem_foe_hp);
-    bool orko = (total_dmg >= rem_foe_hp);
-    int counter = ohko ? 0 : raw_counter;
+    int atk_per_round = is_brave ? 2 : 1;
+    int atk_raw_strikes = (atk_doubles ? 2 : 1) * atk_per_round;
+    int atk_strikes = is_unbreakable
+                    ? atk_raw_strikes
+                    : ((atk_uses <= 0) ? 0 : ((atk_uses < atk_raw_strikes) ? atk_uses : atk_raw_strikes));
+    int v1_strikes = (atk_strikes < atk_per_round) ? atk_strikes : atk_per_round;
+    int v2_strikes = atk_strikes - v1_strikes;
 
-    if (out_ohko)    *out_ohko = ohko;
-    if (out_orko)    *out_orko = orko;
-    if (out_counter) *out_counter = counter;
+    int def_per_round = def_is_brave ? 2 : 1;
+    int def_raw_strikes = def_can_counter ? ((def_doubles ? 2 : 1) * def_per_round) : 0;
+    int def_strikes = !def_can_counter ? 0
+                    : (def_is_unbreakable
+                       ? def_raw_strikes
+                       : ((def_uses <= 0) ? 0 : ((def_uses < def_raw_strikes) ? def_uses : def_raw_strikes)));
+    int d1_strikes = (def_strikes < def_per_round) ? def_strikes : def_per_round;
+    int d2_strikes = def_strikes - d1_strikes;
+    int raw_counter = def_hit_dmg * def_strikes;
 
+    if (foe_max_hp < rem_foe_hp)
+        foe_max_hp = rem_foe_hp;
+
+    int cur_my_hp = my_hp;
+    int cur_foe_hp = rem_foe_hp;
+    int counter = 0;
+    int drained = 0;
+
+    for (int i = 0; i < v1_strikes && cur_foe_hp > 0; ++i) {
+        cur_foe_hp -= hit_dmg;
+        if (cur_foe_hp < 0)
+            cur_foe_hp = 0;
+    }
+    bool ohko = (cur_foe_hp == 0 && v1_strikes > 0);
+
+    if (cur_foe_hp > 0) {
+        for (int i = 0; i < d1_strikes; ++i) {
+            int dealt = (cur_my_hp > 0)
+                      ? ((def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp)
+                      : 0;
+            counter += def_hit_dmg;
+            cur_my_hp -= dealt;
+            if (def_drains_hp && dealt > 0) {
+                int before = cur_foe_hp;
+                cur_foe_hp += dealt;
+                if (cur_foe_hp > foe_max_hp)
+                    cur_foe_hp = foe_max_hp;
+                drained += (cur_foe_hp - before);
+            }
+        }
+    }
+
+    if (cur_foe_hp > 0 && cur_my_hp > 0 && v2_strikes > 0) {
+        for (int i = 0; i < v2_strikes && cur_foe_hp > 0; ++i) {
+            cur_foe_hp -= hit_dmg;
+            if (cur_foe_hp < 0)
+                cur_foe_hp = 0;
+        }
+    } else if (cur_foe_hp > 0 && d2_strikes > 0) {
+        for (int i = 0; i < d2_strikes; ++i) {
+            int dealt = (cur_my_hp > 0)
+                      ? ((def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp)
+                      : 0;
+            counter += def_hit_dmg;
+            cur_my_hp -= dealt;
+            if (def_drains_hp && dealt > 0) {
+                int before = cur_foe_hp;
+                cur_foe_hp += dealt;
+                if (cur_foe_hp > foe_max_hp)
+                    cur_foe_hp = foe_max_hp;
+                drained += (cur_foe_hp - before);
+            }
+        }
+    }
+
+    bool orko = (cur_foe_hp == 0 && atk_strikes > 0);
+    int raw_dmg = hit_dmg * atk_strikes;
+    (void)drained;
+
+    if (out_ohko)        *out_ohko = ohko;
+    if (out_orko)        *out_orko = orko;
+    if (out_counter)     *out_counter = counter;
+    if (out_post_foe_hp) *out_post_foe_hp = cur_foe_hp;
+    if (out_eff_dmg)     *out_eff_dmg = raw_dmg;
+
+    if (atk_strikes <= 0)
+        return false;
     if (is_amelia && !(is_boss && ohko)) {
         if (my_max_hp < 26 || raw_counter >= my_hp / 2)
             return false;
@@ -2977,15 +3079,24 @@ static bool eval_unit_attack_option(
     int hit_dmg = my_pow + ws->pow_bonus + mt - (ws->negate_def ? 0 : (ws->is_magic ? eres : edef));
     if (hit_dmg < 0)
         hit_dmg = 0;
+    int foe_max_hp = (int)rd8(core, e + 0x12u);
     int my_as = unit_attack_speed(core, unit, ws->weight, ws->spd_bonus);
-    int hits = (my_as >= eas + 4) ? 2 : 1;
-    if (ws->is_brave) hits *= 2;
-    int total_dmg = hit_dmg * hits;
+    bool atk_doubles = (my_as >= eas + 4)
+                    && (ws->weapon_effect != WPN_EFFECT_HPHALVE)
+                    && (ws->id != ITEM_MONSTER_STONE);
     bool is_boss = (obj->kind == 0 && epid == obj->boss_pid);
     bool on_seize_gate = (obj->kind == 2 && ex == obj->tx && ey == obj->ty);
 
-    int raw_counter = 0;
-    if (ewi.has_weapon && d >= ewi.weapons[0].min_r && d <= ewi.weapons[0].max_r) {
+    bool def_can_counter = false;
+    int def_hit_dmg = 0;
+    bool def_doubles = false;
+    bool def_is_brave = false;
+    bool def_is_unbreakable = false;
+    int def_uses = 0;
+    bool def_drains_hp = false;
+    if (!ws->is_uncounterable && ewi.has_weapon
+        && !ewi.weapons[0].is_uncounterable
+        && d >= ewi.weapons[0].min_r && d <= ewi.weapons[0].max_r) {
         const struct WeaponSlot * ew0 = &ewi.weapons[0];
         int emt = ew0->might;
         if (ew0->eff_ptr && jid_in_rom_list(core, ew0->eff_ptr, my_jid))
@@ -2995,18 +3106,31 @@ static bool eval_unit_attack_option(
         else if (terr == 0x0Cu || terr == 0x1Du) def_st += 1;
         int ehit = (int)rd8(core, e + 0x14u) + ew0->pow_bonus + emt - def_st;
         if (ehit < 0) ehit = 0;
-        int ehits = (eas >= my_as + 4) ? 2 : 1;
-        if (ew0->is_brave) ehits *= 2;
-        raw_counter = ehit * ehits;
+        def_can_counter = true;
+        def_hit_dmg = ehit;
+        def_doubles = (eas >= my_as + 4)
+                   && (ew0->weapon_effect != WPN_EFFECT_HPHALVE)
+                   && (ew0->id != ITEM_MONSTER_STONE);
+        def_is_brave = ew0->is_brave;
+        def_is_unbreakable = ew0->is_unbreakable;
+        def_uses = (int)ew0->uses;
+        def_drains_hp = (ew0->weapon_effect == WPN_EFFECT_HPDRAIN);
     }
 
     bool ohko = false, orko = false;
-    int counter = 0;
+    int counter = 0, post_foe_hp = rem_foe_hp, total_dmg = 0;
     if (!combat_survives_intervening_counter(
             is_amelia, is_boss, my_max_hp, my_hp,
-            hit_dmg, hits, ws->is_brave, rem_foe_hp,
-            raw_counter, &ohko, &orko, &counter))
+            hit_dmg, atk_doubles, ws->is_brave, ws->is_unbreakable, (int)ws->uses,
+            rem_foe_hp, foe_max_hp,
+            def_can_counter, def_hit_dmg, def_doubles, def_is_brave,
+            def_is_unbreakable, def_uses, def_drains_hp,
+            &ohko, &orko, &counter, &post_foe_hp, &total_dmg))
         return false;
+    int raw_counter = def_can_counter
+                    ? (def_hit_dmg * ((def_doubles ? 2 : 1) * (def_is_brave ? 2 : 1)))
+                    : 0;
+    int net_foe_hp_removed = rem_foe_hp - post_foe_hp;
 
     if (forbid_last_phantom_kill && is_ch17_phantom_pid(epid) && orko)
         return false;
@@ -3017,14 +3141,14 @@ static bool eval_unit_attack_option(
     if (ch16_wait_for_shoppers && epid == 0x53u && orko)
         return false;
 
-    bool ally_finish = (allow_ally_finish && !orko && rem_foe_hp > total_dmg
+    bool ally_finish = (allow_ally_finish && !orko && post_foe_hp > 0 && net_foe_hp_removed >= 8
                         && !is_amelia && !carrying_amelia && ch_idx >= 18
-                        && !forbid_last_phantom_kill && total_dmg >= 8
+                        && !forbid_last_phantom_kill
                         && ready_ally_can_finish_foe(
                             core, dm, unit, ux, uy, x, y, (my_hp - counter < my_max_hp),
                             e, w, h, ch_idx, is_full, obj,
                             forbid_last_phantom_kill, ch17_phantoms_left, ch16_wait_for_shoppers,
-                            rem_foe_hp - total_dmg));
+                            post_foe_hp));
     int rem_cnt = ep_cnt;
     int rem_ep = compute_post_orko_ep_dmg(
         dm, core, unit, x, y, use_cons, carrying_amelia,
@@ -4330,13 +4454,67 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
     sTestDmE1Only.sub_as[0][0] = 0;
     int e1_truth_single = estimate_enemy_phase_dmg_excluding(&sTestDmE1Only, core, amelia, 3, 3, false, 0u, NULL);
     bool c_ohko = false, c_orko = false;
-    int c_ctr = 0;
+    int c_ctr = 0, c_post_hp = 0, c_eff_dmg = 0;
     /* 10-HP ally dealing 5x2 against 9 remHp with lethal 15-damage counter must be rejected;
      * 30-HP ally surviving the 15-damage counter is accepted. */
     bool fin_reject_ok = !combat_survives_intervening_counter(
-        false, false, 30, 10, 5, 2, false, 9, 15, &c_ohko, &c_orko, &c_ctr);
+        false, false, 30, 10, 5, true, false, false, 10, 9, 30,
+        true, 15, false, false, false, 10, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg);
     bool fin_accept_ok = combat_survives_intervening_counter(
-        false, false, 30, 30, 5, 2, false, 9, 15, &c_ohko, &c_orko, &c_ctr) && c_orko && !c_ohko;
+        false, false, 30, 30, 5, true, false, false, 10, 9, 30,
+        true, 15, false, false, false, 10, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && c_orko && !c_ohko;
+
+    /* Weapon-use cap, Brave 1-use first-volley cap, unbreakable preservation, & Nosferatu drain controls:
+     * 1) Doubling 5-dmg vs 9-HP: 1 use breaks after strike 1 (`!c_orko, post_hp == 4`), 2 uses ORKOs,
+     *    and `is_unbreakable == true` with `uses == 0` ORKOs!
+     * 2) Brave 5-dmg vs 9-HP: 1 use caps first volley to 1 strike (`!c_ohko`, takes 15 counter -> 10-HP dies),
+     *    whereas 2 uses lands both Brave strikes in Volley 1 (`c_ohko && c_ctr == 0`)!
+     * 3) Nosferatu counter drain: 20/30-HP foe taking 12 dmg and draining 6 retains `post_hp == 14`
+     *    (so an 8-dmg ally gets `!c_orko`, while a 14-dmg ally gets `c_orko`), and a 5x2 attacker
+     *    into a 9/30-HP Nosferatu foe draining 4 leaves `post_hp == 3` (`!c_orko`)! */
+    bool one_use_double_ok = combat_survives_intervening_counter(
+        false, false, 30, 30, 5, true, false, false, 1, 9, 30,
+        false, 0, false, false, false, 0, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && !c_orko && (c_post_hp == 4);
+    bool two_use_double_ok = combat_survives_intervening_counter(
+        false, false, 30, 30, 5, true, false, false, 2, 9, 30,
+        false, 0, false, false, false, 0, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && c_orko && (c_post_hp == 0);
+    bool unbreakable_ok = combat_survives_intervening_counter(
+        false, false, 30, 30, 5, true, false, true, 0, 9, 30,
+        false, 0, false, false, false, 0, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && c_orko && (c_post_hp == 0);
+    bool brave_1use_ok = !combat_survives_intervening_counter(
+        false, true, 30, 10, 5, false, true, false, 1, 9, 30,
+        true, 15, false, false, false, 10, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && !c_ohko && (c_post_hp == 4);
+    bool brave_2use_ok = combat_survives_intervening_counter(
+        false, true, 30, 10, 5, false, true, false, 2, 9, 30,
+        true, 15, false, false, false, 10, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && c_ohko && c_orko && (c_ctr == 0);
+    int nos_post_hp = 0;
+    bool nos_chip_ok = combat_survives_intervening_counter(
+        false, false, 40, 40, 12, false, false, false, 10, 20, 30,
+        true, 6, false, false, false, 10, true,
+        &c_ohko, &c_orko, &c_ctr, &nos_post_hp, &c_eff_dmg) && !c_orko && (nos_post_hp == 14);
+    bool nos_8dmg_fin_reject = combat_survives_intervening_counter(
+        false, false, 40, 40, 8, false, false, false, 10, nos_post_hp, 30,
+        true, 6, false, false, false, 10, true,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && !c_orko && (c_post_hp == 12);
+    bool nos_14dmg_fin_accept = combat_survives_intervening_counter(
+        false, false, 40, 40, 14, false, false, false, 10, nos_post_hp, 30,
+        true, 6, false, false, false, 10, true,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && c_ohko && c_orko && (c_post_hp == 0);
+    bool nos_double_survives = combat_survives_intervening_counter(
+        false, false, 30, 30, 5, true, false, false, 10, 9, 30,
+        true, 4, false, false, false, 10, true,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && !c_orko && (c_post_hp == 3);
+    bool uses_and_drain_ok = one_use_double_ok && two_use_double_ok && unbreakable_ok
+                          && brave_1use_ok && brave_2use_ok
+                          && nos_chip_ok && nos_8dmg_fin_reject && nos_14dmg_fin_accept
+                          && nos_double_survives;
 
     /* Wounded medicine-holding finisher & non-positive rem_hp regressions (zero RAM writes):
      * - A 15/30-HP ally holding medicine dealing 5x2 against 9 rem_hp (`attack_score = 226000`)
@@ -4375,7 +4553,7 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
                       && e1_truth_single > 0
                       && e1_truth_double == 2 * e1_truth_single
                       && rem_strict == e1_truth_double
-                      && fin_reject_ok && fin_accept_ok
+                      && fin_reject_ok && fin_accept_ok && uses_and_drain_ok
                       && med_fin_reject_ok && med_fin_healthy_ok && rem_nonpos_reject_ok);
     if (!danger_ok)
         all_ok = false;

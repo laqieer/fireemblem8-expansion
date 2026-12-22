@@ -7112,23 +7112,124 @@ static int LegalIsLateHealer(u8 ch, u8 cid)
     return 0;
 }
 
+static void LegalSimulateCombatVolleys(
+    int myHp, int remFoeHp, int foeMaxHp,
+    int atkHitDmg, int atkDoubles, int atkBrave, int atkUnbreakable, int atkUses,
+    int singleHitConfident,
+    int defCanCounter, int defHitDmg, int defDoubles, int defBrave, int defUnbreakable, int defUses,
+    int defDrainsHp,
+    int * outAtkStrikes, int * outTotalDmg, int * outKillsFirst, int * outKills,
+    int * outIncoming, int * outRawCounter, int * outPostFoeHp, int * outNetRemoved)
+{
+    int atkPerRound = atkBrave ? 2 : 1;
+    int atkRawStrikes = (atkDoubles ? 2 : 1) * atkPerRound;
+    int atkStrikes = atkUnbreakable
+                   ? atkRawStrikes
+                   : ((atkUses <= 0) ? 0 : ((atkUses < atkRawStrikes) ? atkUses : atkRawStrikes));
+    int v1Strikes = (atkStrikes < atkPerRound) ? atkStrikes : atkPerRound;
+    int v2Strikes = atkStrikes - v1Strikes;
+
+    int defPerRound = defBrave ? 2 : 1;
+    int defRawStrikes = defCanCounter ? ((defDoubles ? 2 : 1) * defPerRound) : 0;
+    int defStrikes = !defCanCounter ? 0
+                   : (defUnbreakable
+                      ? defRawStrikes
+                      : ((defUses <= 0) ? 0 : ((defUses < defRawStrikes) ? defUses : defRawStrikes)));
+    int d1Strikes = (defStrikes < defPerRound) ? defStrikes : defPerRound;
+    int d2Strikes = defStrikes - d1Strikes;
+    int rawCounter = defHitDmg * defStrikes;
+
+    int curMyHp = myHp;
+    int curFoeHp = remFoeHp;
+    int incoming = 0;
+    int drainedTotal = 0;
+    int i, killsFirst, kills;
+
+    if (foeMaxHp < remFoeHp)
+        foeMaxHp = remFoeHp;
+
+    for (i = 0; i < v1Strikes && curFoeHp > 0; i++)
+    {
+        curFoeHp -= atkHitDmg;
+        if (curFoeHp < 0)
+            curFoeHp = 0;
+    }
+
+    killsFirst = (curFoeHp == 0 && v1Strikes > 0 && (atkStrikes >= 2 || singleHitConfident)) ? 1 : 0;
+
+    if (!killsFirst)
+    {
+        for (i = 0; i < d1Strikes; i++)
+        {
+            int dealt = (curMyHp > 0) ? ((defHitDmg < curMyHp) ? defHitDmg : curMyHp) : 0;
+            incoming += defHitDmg;
+            curMyHp -= dealt;
+            if (defDrainsHp && dealt > 0 && curFoeHp > 0)
+            {
+                int before = curFoeHp;
+                curFoeHp += dealt;
+                if (curFoeHp > foeMaxHp)
+                    curFoeHp = foeMaxHp;
+                drainedTotal += (curFoeHp - before);
+            }
+        }
+
+        if (curFoeHp > 0 && curMyHp > 0 && v2Strikes > 0)
+        {
+            for (i = 0; i < v2Strikes && curFoeHp > 0; i++)
+            {
+                curFoeHp -= atkHitDmg;
+                if (curFoeHp < 0)
+                    curFoeHp = 0;
+            }
+        }
+        else if ((curFoeHp > 0 || !singleHitConfident) && v2Strikes == 0 && d2Strikes > 0)
+        {
+            for (i = 0; i < d2Strikes; i++)
+            {
+                int dealt = (curMyHp > 0) ? ((defHitDmg < curMyHp) ? defHitDmg : curMyHp) : 0;
+                incoming += defHitDmg;
+                curMyHp -= dealt;
+                if (defDrainsHp && dealt > 0 && curFoeHp > 0)
+                {
+                    int before = curFoeHp;
+                    curFoeHp += dealt;
+                    if (curFoeHp > foeMaxHp)
+                        curFoeHp = foeMaxHp;
+                    drainedTotal += (curFoeHp - before);
+                }
+            }
+        }
+    }
+
+    kills = (curFoeHp == 0 && atkStrikes > 0 && (atkStrikes >= 2 || singleHitConfident)) ? 1 : 0;
+
+    *outAtkStrikes = atkStrikes;
+    *outTotalDmg   = (atkHitDmg * atkStrikes > drainedTotal) ? (atkHitDmg * atkStrikes - drainedTotal) : 0;
+    *outKillsFirst = killsFirst;
+    *outKills      = kills;
+    *outIncoming   = incoming;
+    *outRawCounter = rawCounter;
+    *outPostFoeHp  = curFoeHp;
+    *outNetRemoved = remFoeHp - curFoeHp;
+}
+
 static int LegalSurvivesInterveningCounter(
-    const struct Unit * u, u8 ch, const struct BattleUnit * aBu, const struct BattleUnit * tBu,
-    int killsAny, int killsFirstHit, int certainKill, int * outIncoming, int * outWorstIncoming)
+    const struct Unit * u, u8 ch, const struct BattleUnit * tBu,
+    int foeDmg, int simIncoming, int rawCounter, int certainKill,
+    int * outIncoming, int * outWorstIncoming)
 {
     u8 atkCid = u->pCharacterData->number;
     int isAmelia = (atkCid == GRADO_CHAR_AMELIA) ? 1 : 0;
     int isLateHealer = LegalIsLateHealer(ch, atkCid);
-    int foeDmg = (tBu->canCounter && tBu->weapon != 0 && tBu->battleEffectiveHitRate > 0
-                  && tBu->battleAttack > aBu->battleDefense)
-               ? (tBu->battleAttack - aBu->battleDefense) : 0;
-    int foeDoubles = (tBu->battleSpeed >= aBu->battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 1 : 0;
-    int incoming = killsFirstHit ? 0 : (foeDmg * ((foeDoubles && !killsAny) ? 2 : 1));
+    int incoming = simIncoming;
     int worstIncoming = incoming;
 
-    if ((isAmelia || isLateHealer) && !certainKill)
+    if ((isAmelia || isLateHealer
+         || (atkCid == GRADO_CHAR_CORMAG && ch == GRADO_CHAPTER_CH08))
+        && !certainKill)
     {
-        worstIncoming = foeDmg * (foeDoubles ? 2 : 1);
+        worstIncoming = rawCounter;
         if (tBu->battleEffectiveCritRate > 0 && foeDmg > 0)
             worstIncoming += foeDmg * 2;
     }
@@ -7193,11 +7294,19 @@ static int LegalEvaluateAttackAdmissible(
     u8 atkCid = u->pCharacterData->number;
     int isAmelia = (atkCid == GRADO_CHAR_AMELIA) ? 1 : 0;
     int isLateHealer = LegalIsLateHealer(ch, atkCid);
-    int hits, killsFirst, certainKill, teamKills, postCombatHp, baseAllowed, healAvail, effHp;
+    u16 atkWpn = u->items[s];
+    u32 atkAttr = GetItemAttributes(atkWpn);
+    int atkUnbreakable = (atkAttr & IA_UNBREAKABLE) ? 1 : 0;
+    int atkBrave = (atkAttr & IA_BRAVE) ? 1 : 0;
+    int atkUses = GetItemUses(atkWpn);
+    int atkEffect = GetItemWeaponEffect(atkWpn);
+    int atkDoubles, singleHitConfident, atkStrikes, simIncoming, rawCounter, postFoeHp, netRemoved;
+    int defCanCounter, foeDmg, defDoubles, defBrave, defUnbreakable, defUses, defDrainsHp;
+    int killsFirst, certainKill, teamKills, postCombatHp, baseAllowed, healAvail, effHp;
     int totalHealsClaimed = priorHealsClaimed + extraHealsClaimed;
 
     memset(out, 0, sizeof(*out));
-    if ((u->state & US_RESCUING) != 0)
+    if ((u->state & US_RESCUING) != 0 || (!atkUnbreakable && atkUses <= 0))
         return 0;
     tmp.xPos = (s8)x;
     tmp.yPos = (s8)y;
@@ -7207,27 +7316,53 @@ static int LegalEvaluateAttackAdmissible(
     if (out->dmg <= 0 || out->aBu.battleEffectiveHitRate <= 0 || remFoeHp <= 0)
         return 0;
 
-    hits = (out->aBu.battleSpeed >= out->tBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
-    out->totalDmg = out->dmg * hits;
-    out->kills = (remFoeHp <= out->dmg
-                  && (out->aBu.battleEffectiveHitRate >= 80
-                      || (!isAmelia && ch == GRADO_CHAPTER_CHFINAL
-                          && CountFactionAlive(FACTION_RED) == 1
-                          && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM
-                          && out->aBu.battleEffectiveHitRate >= 45))) ? 1
-               : (hits == 2 && remFoeHp <= out->totalDmg) ? 1 : 0;
-    killsFirst = (out->kills && remFoeHp <= out->dmg) ? 1 : 0;
+    atkDoubles = (out->aBu.battleSpeed >= out->tBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD
+                  && atkEffect != WPN_EFFECT_HPHALVE
+                  && GetItemIndex(atkWpn) != ITEM_MONSTER_STONE) ? 1 : 0;
+    singleHitConfident = (out->aBu.battleEffectiveHitRate >= 80
+                          || (!isAmelia && ch == GRADO_CHAPTER_CHFINAL
+                              && CountFactionAlive(FACTION_RED) == 1
+                              && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM
+                              && out->aBu.battleEffectiveHitRate >= 45)) ? 1 : 0;
+
+    defCanCounter = (out->tBu.canCounter && out->tBu.weapon != 0
+                     && out->tBu.battleEffectiveHitRate > 0) ? 1 : 0;
+    foeDmg = (defCanCounter && out->tBu.battleAttack > out->aBu.battleDefense)
+           ? (out->tBu.battleAttack - out->aBu.battleDefense) : 0;
+    {
+        u16 defWpn = out->tBu.weapon;
+        u32 defAttr = defCanCounter ? GetItemAttributes(defWpn) : 0;
+        int defEffect = defCanCounter ? GetItemWeaponEffect(defWpn) : 0;
+        defUnbreakable = (defAttr & IA_UNBREAKABLE) ? 1 : 0;
+        defBrave = (defAttr & IA_BRAVE) ? 1 : 0;
+        defUses = defCanCounter ? GetItemUses(defWpn) : 0;
+        defDoubles = (defCanCounter
+                      && out->tBu.battleSpeed >= out->aBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD
+                      && defEffect != WPN_EFFECT_HPHALVE
+                      && GetItemIndex(defWpn) != ITEM_MONSTER_STONE) ? 1 : 0;
+        defDrainsHp = (defCanCounter && defEffect == WPN_EFFECT_HPDRAIN) ? 1 : 0;
+    }
+
+    LegalSimulateCombatVolleys(
+        u->curHP, remFoeHp, GetUnitMaxHp(foe),
+        out->dmg, atkDoubles, atkBrave, atkUnbreakable, atkUses,
+        singleHitConfident,
+        defCanCounter, foeDmg, defDoubles, defBrave, defUnbreakable, defUses, defDrainsHp,
+        &atkStrikes, &out->totalDmg, &killsFirst, &out->kills,
+        &simIncoming, &rawCounter, &postFoeHp, &netRemoved);
+    if (atkStrikes <= 0)
+        return 0;
     certainKill = (killsFirst && out->aBu.battleEffectiveHitRate >= 100) ? 1 : 0;
 
     if (!LegalSurvivesInterveningCounter(
-            u, ch, &out->aBu, &out->tBu, out->kills, killsFirst, certainKill,
+            u, ch, &out->tBu, foeDmg, simIncoming, rawCounter, certainKill,
             &out->incoming, &out->worstIncoming))
         return 0;
 
     postCombatHp = u->curHP - out->worstIncoming;
     teamKills = out->kills;
     if (!teamKills && allowTeamKill && !isAmelia && !isLateHealer && ch >= GRADO_CHAPTER_CH17
-        && remFoeHp > out->totalDmg && out->aBu.battleEffectiveHitRate >= 70)
+        && postFoeHp > 0 && netRemoved > 0 && out->aBu.battleEffectiveHitRate >= 70)
     {
         int threatIfKilled = LegalEstimateEnemyThreatAt(u, x, y, foe);
         int firstNeedsHeal = (postCombatHp <= threatIfKilled) ? 1 : 0;
@@ -7248,7 +7383,7 @@ static int LegalEvaluateAttackAdmissible(
         }
         if (firstSurvivesPlan
             && LegalCanReadyAllyFinishFoe(
-                u, ch, foe, remFoeHp - out->totalDmg, x, y,
+                u, ch, foe, postFoeHp, x, y,
                 (u->curHP - out->incoming < GetUnitMaxHp(u)) ? 1 : 0,
                 firstHealer, totalHealsClaimed, firstNeedsHeal))
             teamKills = 1;
@@ -7260,28 +7395,29 @@ static int LegalEvaluateAttackAdmissible(
     if (isLateHealer && out->threat > 0)
         return 0;
 
-    baseAllowed = (postCombatHp > out->threat + (isAmelia ? 6 : 0)) ? 1 : 0;
-    healAvail = 0;
-    if (!baseAllowed && LegalCanUnitClaimSameTurnHeal(u, ch, foe, totalHealsClaimed))
     {
-        int hExclBoth = LegalPickSameTurnHealAt(
-            u, x, y, excludeHealer1, excludeHealer2, blockedX, blockedY, priorHealsClaimed, NULL);
-        int hExclFirst = LegalPickSameTurnHealAt(
-            u, x, y, excludeHealer1, NULL, blockedX, blockedY, totalHealsClaimed, NULL);
-        if (hExclBoth > 0 && hExclFirst > 0)
-            healAvail = (hExclBoth < hExclFirst) ? hExclBoth : hExclFirst;
+        int safeMargin = isAmelia ? 6 : 0;
+        baseAllowed = (postCombatHp > out->threat + safeMargin) ? 1 : 0;
+        healAvail = 0;
+        if (!baseAllowed && LegalCanUnitClaimSameTurnHeal(u, ch, foe, totalHealsClaimed))
+        {
+            int hExclBoth = LegalPickSameTurnHealAt(
+                u, x, y, excludeHealer1, excludeHealer2, blockedX, blockedY, priorHealsClaimed, NULL);
+            int hExclFirst = LegalPickSameTurnHealAt(
+                u, x, y, excludeHealer1, NULL, blockedX, blockedY, totalHealsClaimed, NULL);
+            if (hExclBoth > 0 && hExclFirst > 0)
+                healAvail = (hExclBoth < hExclFirst) ? hExclBoth : hExclFirst;
+        }
+        effHp = postCombatHp + healAvail;
+        if (effHp > GetUnitMaxHp(u))
+            effHp = GetUnitMaxHp(u);
+        if (effHp <= out->threat + safeMargin)
+            return 0;
     }
-    effHp = postCombatHp + healAvail;
-    if (effHp > GetUnitMaxHp(u))
-        effHp = GetUnitMaxHp(u);
-    if (effHp <= out->threat + (isAmelia ? 6 : 0))
-        return 0;
     if (!baseAllowed && healAvail > 0)
         out->usedHeal = 1;
 
-    if (!out->kills && out->tBu.canCounter && out->tBu.weapon != 0
-        && GetItemWeaponEffect(out->tBu.weapon) == WPN_EFFECT_HPDRAIN
-        && out->totalDmg <= out->incoming)
+    if (!out->kills && defDrainsHp && netRemoved <= 0)
         return 0;
 
     return 1;
@@ -7831,8 +7967,10 @@ static int LegalActBlueUnit(
                 amUrgentRescue = 1;
             }
             else if (rom->goalWindowDataType != GOAL_TYPE_SEIZE && ch != GRADO_CHAPTER_CH16
-                     && am->maxHP <= 36 && (UNIT_CATTRIBUTES(u) & CA_PEGASUS)
-                     && UNIT_MOV(u) >= 8
+                     && am->maxHP <= 36
+                     && ((UNIT_CATTRIBUTES(u) & CA_PEGASUS)
+                         || (ch == GRADO_CHAPTER_CHFINAL && u->pow < 18))
+                     && UNIT_MOV(u) >= 7
                      && ch >= GRADO_CHAPTER_CH17 && CountFactionAlive(FACTION_RED) > 0)
                 amNeedRescue = 1;
         }
@@ -10603,6 +10741,48 @@ static void RunLegalTurnClearabilitySuite(void)
             EXPECT(ev.kills == 1 && ev.threat == 0);
             EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, NULL, 1, 0) == 1);
 
+            /* 4a-uses: 1-use vs 2-use doubling & Brave 1-use first-volley & IA_UNBREAKABLE controls:
+             *          - Doubling 5x2 vs 9 HP: 1-use Iron Lance breaks after hit 1 (`!kills`, finisher == 0),
+             *            whereas 2-use Iron Lance finishes (`kills == 1`, finisher == 1)!
+             *          - Brave Lance (10 Mt, `pow = 3` -> 5 dmg/strike) on 10-HP attacker vs 9 HP:
+             *            1-use caps Volley 1 to 1 strike (`5 < 9`, dies to 16 counter -> rejected == 0),
+             *            whereas 2-use lands 2 strikes in Volley 1 (`10 >= 9`, `incoming == 0` -> accepted == 1)!
+             *          - `IA_UNBREAKABLE` (`ITEM_DARK_NAGLFAR`, raw uses byte == 0): preserves 2 doubling strikes! */
+            attacker->items[0] = ITEM_LANCE_IRON | (1u << 8);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, NULL, 1, 0) == 0);
+            /* At 30 HP, 1-use breaks after hit 1 (`!kills`), keeping 16 EP threat active (`14 <= 16` -> rejected == 0)! */
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, NULL, NULL, -1, -1, 1, 0, &ev) == 0);
+            EXPECT(ev.kills == 0);
+            attacker->items[0] = ITEM_LANCE_IRON | (2u << 8);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, NULL, 1, 0) == 1);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, NULL, NULL, -1, -1, 1, 0, &ev) == 1);
+            EXPECT(ev.kills == 1);
+
+            attacker->curHP = 10;
+            attacker->pow = 3; /* Brave Lance (10 Mt) + 3 Pow - 1 WTA - 7 Def = 5 dmg per Brave strike! */
+            attacker->spd = 10; /* non-doubling; relies solely on Brave Volley 1! */
+            attacker->items[0] = ITEM_LANCE_BRAVE | (1u << 8);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, NULL, NULL, -1, -1, 1, 0, &ev) == 0);
+            attacker->items[0] = ITEM_LANCE_BRAVE | (2u << 8);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, NULL, NULL, -1, -1, 1, 0, &ev) == 1);
+            EXPECT(ev.kills == 1 && ev.incoming == 0);
+
+            {
+                /* Unbreakable Naglfar (25 Mt, raw uses byte == 0) vs Res 20 foe -> 5 dmg x2 == 10 >= 9! */
+                int savedRes = foeU->res;
+                attacker->pClassData = &gClassData[CLASS_DRUID];
+                attacker->curHP = 30; attacker->pow = 0; attacker->spd = 28;
+                attacker->ranks[ITYPE_DARK] = WPN_EXP_S;
+                attacker->items[0] = MakeNewItem(ITEM_DARK_NAGLFAR);
+                EXPECT((attacker->items[0] >> 8) == 0);
+                foeU->res = 20;
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, NULL, 1, 0) == 1);
+                foeU->res = (s8)savedRes;
+                attacker->pClassData = &gClassData[CLASS_WYVERN_LORD];
+                attacker->pow = 6; attacker->spd = 20;
+                attacker->items[0] = MakeNewItem(ITEM_LANCE_IRON);
+            }
+
             /* 4a-med: Wounded finisher holding medicine (15/30 HP < 55%) must be rejected! */
             attacker->maxHP = 30; attacker->curHP = 15;
             attacker->items[1] = MakeNewItem(ITEM_VULNERARY);
@@ -10779,10 +10959,52 @@ static void RunLegalTurnClearabilitySuite(void)
                 attacker->pow = 25; attacker->curHP = 45; attacker->res = 20;
                 EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 8, 7, 7, 1, NULL, 0, 0) == 0);
 
-                /* Positive control: once `allyU` has 45 HP (> 40 Aura threat with zero heal needed!),
+                /* Positive control: once `allyU` has 45 HP (> 40 Elfire threat with zero heal needed!),
                  * `LegalCanReadyAllyFinishFoe` returns 1! */
                 allyU->curHP = 45;
                 EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 0, NULL, 0, 0) == 1);
+
+                /* 4e: Nosferatu (`WPN_EFFECT_HPDRAIN`) counterattack healing control:
+                 *     A 20/30-HP Druid with Nosferatu (10 Mt) takes 12 chip damage (`20 -> 8 HP`) and
+                 *     drains 6 HP back (`8 -> 14 HP`) from `attacker` (18/45 HP -> 12 post-counter,
+                 *     where surviving Nosferatu foe deals 6 EP + 6 counter so `12 <= 6` fails? Set
+                 *     extraFoe to deal 10 EP dmg so `attacker` at 18 HP -> 12 post-counter survives
+                 *     `10` EP threat ONLY if Nosferatu foe dies, NOT `10 + 6 = 16` if it lives!):
+                 *     - An 8-damage finisher (`allyU`) CANNOT kill the 14-HP post-drain foe ->
+                 *       `LegalEvaluateAttackAdmissible(attacker, ...)` MUST return `0`!
+                 *     - Raising `allyU`'s damage to 14+ kills the 14-HP post-drain foe -> returns `1`! */
+                foeU->pClassData = &gClassData[CLASS_DRUID];
+                foeU->maxHP = 30; foeU->curHP = 20;
+                foeU->pow = 6;  /* Nosferatu (10 Mt) + 6 Mag - 10 Res = 6 drained HP! */
+                foeU->skl = 20; foeU->spd = 18; foeU->def = 7; foeU->res = 10;
+                foeU->ranks[ITYPE_DARK] = WPN_EXP_A;
+                foeU->items[0] = MakeNewItem(ITEM_DARK_NOSFERATU);
+
+                extraFoe->pow = 10; /* Elfire (10 Mt) + 10 Mag - 10 Res = 10 EP dmg! */
+
+                attacker->pCharacterData = &gCharacterData[GRADO_CHAR_CORMAG];
+                attacker->pClassData = &gClassData[CLASS_WYVERN_LORD];
+                attacker->maxHP = 45; attacker->curHP = 18; /* 18 - 6 counter = 12 > 10 (if foeU dies), <= 16 (if foeU lives)! */
+                attacker->pow = 12; /* Iron Lance (7 Mt) + 12 Pow - 7 Def = 12 chip dmg (1 hit)! */
+                attacker->skl = 25; attacker->spd = 10; attacker->def = 12; attacker->res = 10;
+                attacker->items[0] = MakeNewItem(ITEM_LANCE_IRON);
+                attacker->items[1] = 0;
+
+                allyU->curHP = 45; allyU->maxHP = 55;
+                allyU->pow = 0; /* Silver Axe (15 Mt) + 0 Pow - 7 Def = 8 dmg (1 hit)! */
+                allyU->spd = 10; allyU->res = 15;
+                allyU->items[0] = MakeNewItem(ITEM_AXE_SILVER);
+                /* 8-damage finisher fails against 20 - 12 + 6 = 14 post-drain HP! */
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, NULL, NULL, -1, -1, 1, 0, &ev) == 0);
+
+                /* Raising `allyU` Pow to 6 (`15 + 6 - 7 = 14 >= 14` post-drain HP!) succeeds! */
+                allyU->pow = 6;
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, NULL, NULL, -1, -1, 1, 0, &ev) == 1);
+
+                /* Single-actor doubling (`5x2` vs 9 HP Nosferatu draining 6 -> `9 - 5 + 6 - 5 = 5 > 0`): `ev.kills == 0`! */
+                attacker->curHP = 40; attacker->pow = 5; attacker->spd = 25;
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 6, 0, 1, 0, NULL, NULL, -1, -1, 1, 0, &ev) == 1);
+                EXPECT(ev.kills == 0);
             }
         }
     }
