@@ -775,3 +775,91 @@ The unittest removes its transient build directory on teardown. Host assertions
 verify exact draw ordering, colors, and pixel coordinates on real compiled
 `src/uisupport.c` and `src/bonusclaim_helpbox.c`.
 
+## TC-GRADO-GOAL-WIDTH-001: Clamp negative centered text cursor and enforce 64px Grado chapter goal width
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#601](https://github.com/laqieer/fireemblem8-expansion/issues/601).
+- **Supported configuration or artifact:** modern host-native `src/player_interface.c`
+  check (`-DMODERN=1` plus non-`MODERN` archival control); `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB; epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with Python 3,
+  host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM
+  verification.
+
+### Actions
+
+1. Run the host-native `src/player_interface.c` clamp suite:
+
+   ```sh
+   python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_goal_display_clamps_negative_centered_x -v
+   ```
+
+2. Validate Restoration of Grado bindings, release provider sync, and 64px
+   `goal_window_64` / `chapter_objective_text` enforcement across `en`, `ja`,
+   and `zh-Hans`:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v
+   ```
+
+3. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-00 English Goal Window runtime check:
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveGoalWindowTests -v
+   ```
+
+### Expected result
+
+Under `-DMODERN=1`, `GoalDisplay_Init` (both `&proc->texts[0]` and
+`&proc->texts[1]`), `DrawUnitMapUi`, `DrawUnitBurstMapUi`, and
+`DrawTerrainDisplayWindow` preserve exact centered coordinates for fitting
+strings (`<= width`, e.g. `52px -> x = 6`, `64px -> x = 0`) and clamp negative
+`GetStringTextCenteredPos(...)` results to `0` instead of wrapping `u8 text->x`
+into `240..255` and drawing outside the allocated tile strip. All 66
+`UI-OBJ-CH-*` entries (22 chapters across `en`, `ja`, and `zh-Hans`) are bound
+to `renderer: "goal_window_64"` and `max_width_px: 64`, use only glyphs already
+present in `src/data/fonts/glyphs_1.h` and `graphics/fonts/grado/{ja,zh-Hans}.system.*`,
+and measure strictly `<= 64px` in both advance width and centered committed-glyph
+bitmap ink extent (`x in 0..63`, preventing trailing outlines from spilling into
+tile 8). In live headless `libmGBA` on CH-00 Turn 1
+Player Phase (English), `gProcScr_GoalDisplay` allocates `texts[0].tile_width == 8`,
+ends at `texts[0].x == 58 <= 64` for `"Defeat boss"` (`52px`), and renders
+centered BG0 VRAM glyph pixels strictly inside `[6, 58]` (inclusive, including
+the trailing `'s'` 1px right outline at `x = 58`) with clean blank left
+and right padding columns and zero clipping.
+
+### Negative control
+
+Compiling `src/player_interface.c` without `-DMODERN` retains unclamped
+archival `GetStringTextCenteredPos(...)` behavior (`-9` for an `82px` goal);
+`validate_grado_bindings` fails closed on oversized (`> 64px`) `UI-OBJ-CH-*`
+strings in `en`, `ja`, or `zh-Hans`, on multiline `[NL]` controls inside
+`goal_window_64`, and on renderer or `max_width_px` drift in `bindings.json`.
+
+### Interactions and save compatibility
+
+Modern-only clamp is guarded under `#ifdef MODERN` while keeping
+`compiled_inputs.py` exact 64px cursor proofs intact; Grado catalog and binding
+updates remain project-scoped under `examples/restoration-of-grado/` with no
+save-format, compatibility-epoch, font-binary, or default-profile impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_goal_display_clamps_negative_centered_x -v`
+  — `scripts/texttools/tests/goal_display_clamp_host_test.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest directories are cleaned up automatically on
+teardown. Automated checks prove exact C clamping, GBA system-font pixel widths
+across all 66 trilingual objectives, ARM GCC selected-text admission, and live
+CH-00 BG0 VRAM/EWRAM rendering; subjective prose review remains separate from
+automated width compliance.
+
+

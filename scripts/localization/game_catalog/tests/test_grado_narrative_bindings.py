@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -664,6 +666,87 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"extended control 0x80 0x20 is unsupported"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_chapter_objectives_enforce_64px_goal_window_width_across_all_locales(self):
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        obj_segs = [
+            seg for seg in info["bindings"]["segments"]
+            if seg["segment_id"].startswith("UI-OBJ-CH-")
+        ]
+        self.assertEqual(len(obj_segs), 22)
+        for seg in obj_segs:
+            self.assertEqual(seg["renderer"], "goal_window_64")
+            self.assertEqual(seg["short_ui_surface"], "chapter_objective_text")
+        obj_res = [
+            r for r in info["bindings"]["short_ui_resources"]
+            if r["segment_id"].startswith("UI-OBJ-CH-")
+        ]
+        self.assertEqual(len(obj_res), 22)
+        self.assertTrue(all(r.get("max_width_px") == 64 for r in obj_res))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root_tmp = Path(tmp)
+            # Negative controls: >64px objective strings must fail closed in EN, JA, and ZH-Hans.
+            for loc, seg_id, oversized in (
+                ("en", "UI-OBJ-CH-00", "Defeat the captain[X]"),
+                ("ja", "UI-OBJ-CH-02", "議事堂の壇を制圧[X]"),
+                ("zh-Hans", "UI-OBJ-CH-02", "制压议事厅裁决台[X]"),
+            ):
+                d = _copy_text_dir(root_tmp / f"goal_overwide_{loc}")
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"][seg_id] = oversized
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 64px limit for 'goal_window_64'"):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Actual-glyph boundary negative controls: 64px-advance strings whose committed
+            # glyph bitmaps extend their trailing outline onto x=64 (tile 8) must fail closed.
+            for loc, seg_id, boundary_overflow in (
+                ("en", "UI-OBJ-CH-12", "Defeat shadow[X]"),
+                ("en", "UI-OBJ-CH-13", "Defeat all foes[X]"),
+                ("en", "UI-OBJ-CH-FINAL", "Seal the Dream[X]"),
+                ("ja", "UI-OBJ-CH-17", "幻影を全滅させよ[X]"),
+            ):
+                d = _copy_text_dir(root_tmp / f"goal_ink_overflow_{loc}_{seg_id}")
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"][seg_id] = boundary_overflow
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    GradoNarrativeError,
+                    r"glyph bitmap reaches x=64 \(extent 65px, advance 64px\), exceeding 64px limit for 'goal_window_64'",
+                ):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Multiline [NL] is forbidden inside the single-line Goal Window slot.
+            d = _copy_text_dir(root_tmp / "goal_multiline")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["UI-OBJ-CH-00"] = "Line 1[NL]Line 2[X]"
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"single-byte control 0x01 is unsupported by renderer 'goal_window_64'"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Weakening renderer or max_width_px in bindings.json must fail closed.
+            d = _copy_text_dir(root_tmp / "goal_renderer_drift")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "UI-OBJ-CH-00":
+                    seg["renderer"] = "system_default_240"
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "requires kind='ui_objective', renderer='goal_window_64'"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "goal_max_width_drift")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for res in b["short_ui_resources"]:
+                if res["segment_id"] == "UI-OBJ-CH-00":
+                    res["max_width_px"] = 240
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "must declare max_width_px=64"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -711,8 +794,22 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             self.assertEqual(en_report["target_count"], 1006)
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 348)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 348)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 446)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 468)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
+            goal_target_ids = {
+                seg["msg_id"].upper().replace("0X", "0x")
+                for seg in self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)["bindings"]["segments"]
+                if seg["renderer"] == "goal_window_64"
+            }
+            admitted_goal_widths = {
+                rec["target_id"]: req["max_line_width"]
+                for rec in en_report["width_validation"]["en"]["records"]
+                if rec["target_id"] in goal_target_ids
+                for req in rec.get("requirements", ())
+                if any("Text_InsertDrawString(GetStringFromIndex)" in src for src in req.get("sources", ()))
+            }
+            self.assertEqual(set(admitted_goal_widths), goal_target_ids)
+            self.assertTrue(all(w <= 64 for w in admitted_goal_widths.values()), admitted_goal_widths)
             helpbox_targets = {
                 rec["target_id"]
                 for rec in en_report["width_validation"]["en"]["records"]
@@ -780,6 +877,28 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
             self.assertEqual(rep_json["target_count"], 1006)
+
+            # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
+            # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently
+            # rejects an >64px objective even if adapter validation is bypassed.
+            overwide_goal_texts = work / "overwide_goal_texts.txt"
+            overwide_goal_texts.write_text(
+                files_a["texts"].read_text(encoding="utf-8").replace(
+                    "## GRADO_MSG_UI_OBJ_CH_00\nDefeat boss[X]",
+                    "## GRADO_MSG_UI_OBJ_CH_00\nDefeat the captain[X]",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"64px|exceeds"):
+                admit_english_catalog(
+                    english_texts_path=overwide_goal_texts,
+                    english_definitions_path=GRADO_TEXT_DIR / "textdefs.txt",
+                    target_header_path=out_a / "msg.h",
+                    compile_context_path=ctx,
+                    event_root_path=out_a,
+                    fixed_width_aliases_path=files_a["aliases_json"],
+                )
 
             # Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
             d = _copy_text_dir(work / "overwide_name")
@@ -851,6 +970,344 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     font_metrics=font_metrics_ja,
                     enabled_locales=("ja", "zh-Hans"),
                 )
+
+
+_DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
+_DEFAULT_PRIMARY_ELF = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+
+_LIVE_GOAL_LIBMGBA_PROBE_C = r"""
+#include <mgba/core/core.h>
+#include <mgba/core/interface.h>
+#include <mgba/core/log.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define KEY_A     (1u << 0)
+#define KEY_START (1u << 3)
+#define KEY_DOWN  (1u << 7)
+
+static uint32_t gFB[240 * 160];
+static void null_log(struct mLogger *l, int c, enum mLogLevel lv, const char *f, va_list a) {
+    (void)l; (void)c; (void)lv; (void)f; (void)a;
+}
+static struct mLogger gNullLogger = { .log = null_log };
+
+static uint8_t rd8(struct mCore *core, uint32_t a) { return (uint8_t)core->busRead8(core, a); }
+static uint16_t rd16(struct mCore *core, uint32_t a) { return (uint16_t)core->busRead16(core, a); }
+static uint32_t rd32(struct mCore *core, uint32_t a) { return core->busRead32(core, a); }
+
+static uint32_t find_proc(struct mCore *core, uint32_t proc_array, uint32_t scr) {
+    for (uint32_t i = 0; i < 64; i++) {
+        uint32_t p = proc_array + i * 0x6Cu;
+        if (rd32(core, p) == scr)
+            return p;
+    }
+    return 0;
+}
+
+static void step_frames(struct mCore *core, uint32_t keys, int n) {
+    core->setKeys(core, keys);
+    for (int i = 0; i < n; i++)
+        core->runFrame(core);
+    core->setKeys(core, 0);
+}
+
+static void tap(struct mCore *core, uint32_t keys, int hold, int wait) {
+    step_frames(core, keys, hold);
+    step_frames(core, 0, wait);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 9)
+        return 2;
+    const char *rom_path = argv[1];
+    uint32_t proc_array = (uint32_t)strtoul(argv[2], NULL, 0);
+    uint32_t gPlaySt = (uint32_t)strtoul(argv[3], NULL, 0);
+    uint32_t goal_scr = (uint32_t)strtoul(argv[4], NULL, 0);
+    uint32_t player_phase_scr = (uint32_t)strtoul(argv[5], NULL, 0);
+    uint32_t gBG0TilemapBuffer = (uint32_t)strtoul(argv[6], NULL, 0);
+    uint32_t gDefaultFont = (uint32_t)strtoul(argv[7], NULL, 0);
+    const char *fb_out = argv[8];
+
+    mLogSetDefaultLogger(&gNullLogger);
+    struct mCore *core = mCoreFind(rom_path);
+    if (!core)
+        return 3;
+    core->init(core);
+    mCoreInitConfig(core, NULL);
+    core->setVideoBuffer(core, gFB, 240);
+    if (!mCoreLoadFile(core, rom_path))
+        return 4;
+    core->reset(core);
+
+    /* Proven CH-00 New Game boot sequence (English default, blank SRAM):
+     * locale confirm -> skip intro/title -> New Game -> Normal -> World Map OP -> CH-00 opening. */
+    static const struct { int start; int end; uint32_t key; } script[] = {
+        {   90,   95, KEY_A },
+        {  155,  160, KEY_START },
+        {  220,  225, KEY_A },
+        {  285,  290, KEY_START },
+        {  700,  706, KEY_A },
+        {  950,  956, KEY_START },
+        { 1080, 1086, KEY_A },
+        { 1200, 1206, KEY_A },
+        { 1300, 1306, KEY_DOWN },
+        { 1340, 1346, KEY_A },
+        { 1450, 1456, KEY_A },
+        { 1850, 1856, KEY_START },
+        { 1990, 1996, KEY_START },
+    };
+    int script_len = (int)(sizeof(script) / sizeof(script[0]));
+
+    for (int f = 0; f < 2350; f++) {
+        uint32_t k = 0;
+        for (int s = 0; s < script_len; s++) {
+            if (f >= script[s].start && f <= script[s].end) {
+                k |= script[s].key;
+            }
+        }
+        core->setKeys(core, k);
+        core->runFrame(core);
+    }
+    core->setKeys(core, 0);
+
+    uint32_t goal_proc = 0;
+    int settled_frame = -1;
+    for (int step = 0; step < 60; step++) {
+        uint8_t ch = rd8(core, gPlaySt + 0x0Eu);
+        uint16_t turn = rd16(core, gPlaySt + 0x10u);
+        uint32_t pp = find_proc(core, proc_array, player_phase_scr);
+        uint32_t gp = find_proc(core, proc_array, goal_scr);
+        if (ch == 0 && turn >= 1 && pp != 0 && gp != 0) {
+            /* Let GoalDisplay finish sliding onto the map screen. */
+            step_frames(core, 0, 90);
+            gp = find_proc(core, proc_array, goal_scr);
+            if (gp != 0 && rd8(core, gp + 0x55u) == 0 && (int8_t)rd8(core, gp + 0x57u) >= 0) {
+                goal_proc = gp;
+                settled_frame = 2350 + step * 70 + 90;
+                break;
+            }
+        }
+        tap(core, KEY_A, 4, 66);
+    }
+
+    if (goal_proc == 0) {
+        fprintf(stderr, "GoalDisplay proc did not settle on CH-00 Turn 1 Player Phase\n");
+        core->deinit(core);
+        return 5;
+    }
+
+    uint8_t ch = rd8(core, gPlaySt + 0x0Eu);
+    uint16_t turn = rd16(core, gPlaySt + 0x10u);
+    /* ARM AAPCS offsets in struct PlayerInterfaceProc (PROC_HEADER ends at 0x29; u16-aligned texts[0] starts at 0x2A). */
+    uint16_t chr_pos = rd16(core, goal_proc + 0x2Au);
+    uint8_t text_x = rd8(core, goal_proc + 0x2Cu);
+    uint8_t color_id = rd8(core, goal_proc + 0x2Du);
+    uint8_t tile_width = rd8(core, goal_proc + 0x2Eu);
+    uint8_t hide_contents = rd8(core, goal_proc + 0x55u);
+    int8_t window_quadrant = (int8_t)rd8(core, goal_proc + 0x57u);
+
+    uint32_t vram_dest = rd32(core, gDefaultFont + 0x00u);
+    uint16_t tileref = rd16(core, gDefaultFont + 0x10u);
+
+    /* Inspect exact 8x2 4bpp tiles in BG0 VRAM rendered for proc->texts[0]. */
+    int min_x = 64, max_x = -1, ink_pixels = 0;
+    int col_ink[64];
+    for (int i = 0; i < 64; i++) col_ink[i] = 0;
+    for (int col = 0; col < 8; col++) {
+        for (int half = 0; half < 2; half++) {
+            uint32_t tile_addr = vram_dest + (uint32_t)(chr_pos + col) * 64u + (uint32_t)half * 32u;
+            for (int py = 0; py < 8; py++) {
+                for (int px = 0; px < 8; px += 2) {
+                    uint8_t b = rd8(core, tile_addr + (uint32_t)(py * 4 + px / 2));
+                    uint8_t p0 = b & 0x0Fu;
+                    uint8_t p1 = (b >> 4) & 0x0Fu;
+                    int gx0 = col * 8 + px;
+                    int gx1 = gx0 + 1;
+                    if (p0 != 0) {
+                        ink_pixels++;
+                        col_ink[gx0]++;
+                        if (gx0 < min_x) min_x = gx0;
+                        if (gx0 > max_x) max_x = gx0;
+                    }
+                    if (p1 != 0) {
+                        ink_pixels++;
+                        col_ink[gx1]++;
+                        if (gx1 < min_x) min_x = gx1;
+                        if (gx1 > max_x) max_x = gx1;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Locate proc->texts[0] consecutive 8-tile span inside live gBG0TilemapBuffer. */
+    uint16_t first_tile = (uint16_t)((tileref & 0x3FFu) + chr_pos * 2u);
+    int bg0_tx = -1, bg0_ty = -1, matched_cols = 0;
+    for (int ty = 0; ty < 19 && bg0_tx < 0; ty++) {
+        for (int tx = 0; tx <= 22; tx++) {
+            uint16_t entry = rd16(core, gBG0TilemapBuffer + (uint32_t)((ty * 32 + tx) * 2));
+            if ((entry & 0x3FFu) == first_tile) {
+                int m = 0;
+                for (int c = 0; c < 8; c++) {
+                    uint16_t top = rd16(core, gBG0TilemapBuffer + (uint32_t)((ty * 32 + tx + c) * 2));
+                    uint16_t bot = rd16(core, gBG0TilemapBuffer + (uint32_t)(((ty + 1) * 32 + tx + c) * 2));
+                    if ((top & 0x3FFu) == (uint16_t)(first_tile + c * 2u) &&
+                        (bot & 0x3FFu) == (uint16_t)(first_tile + c * 2u + 1u)) {
+                        m++;
+                    }
+                }
+                if (m == 8) {
+                    bg0_tx = tx;
+                    bg0_ty = ty;
+                    matched_cols = m;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (fb_out[0] != '\0') {
+        FILE *fp = fopen(fb_out, "wb");
+        if (!fp) {
+            core->deinit(core);
+            return 6;
+        }
+        fwrite(gFB, sizeof(uint32_t), 240 * 160, fp);
+        fclose(fp);
+    }
+
+    printf("{\"chapter\": %u, \"turn\": %u, \"settled_frame\": %d, "
+           "\"chr_position\": %u, \"text_x\": %u, \"color_id\": %u, \"tile_width\": %u, "
+           "\"hide_contents\": %u, \"window_quadrant\": %d, "
+           "\"vram_dest\": \"0x%08X\", \"tileref\": %u, "
+           "\"vram_min_x\": %d, \"vram_max_x\": %d, \"vram_ink_pixels\": %d, "
+           "\"bg0_tile_x\": %d, \"bg0_tile_y\": %d, \"bg0_matched_cols\": %d}\n",
+           (unsigned)ch, (unsigned)turn, settled_frame,
+           (unsigned)chr_pos, (unsigned)text_x, (unsigned)color_id, (unsigned)tile_width,
+           (unsigned)hide_contents, (int)window_quadrant,
+           (unsigned)vram_dest, (unsigned)tileref,
+           min_x, max_x, ink_pixels,
+           bg0_tx, bg0_ty, matched_cols);
+
+    core->deinit(core);
+    return 0;
+}
+"""
+
+
+class GradoNarrativeLiveGoalWindowTests(unittest.TestCase):
+    """Live headless libmGBA verification of CH-00 English Goal Window rendering (#601)."""
+
+    def test_ch00_english_goal_window_renders_centered_without_clipping(self):
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM", "0") == "1"
+        if not _DEFAULT_PRIMARY_ROM.is_file() or not _DEFAULT_PRIMARY_ELF.is_file():
+            if require_live:
+                self.fail(
+                    f"GRADO_REQUIRE_LIVE_ROM=1 but primary ROM/ELF missing: {_DEFAULT_PRIMARY_ROM}"
+                )
+            self.skipTest("primary Restoration of Grado release ROM/ELF not built")
+        if shutil.which("gcc") is None or shutil.which("arm-none-eabi-nm") is None:
+            if require_live:
+                self.fail("gcc and arm-none-eabi-nm are required for live Goal Window probe")
+            self.skipTest("gcc or arm-none-eabi-nm unavailable")
+
+        nm_out = subprocess.check_output(
+            ["arm-none-eabi-nm", str(_DEFAULT_PRIMARY_ELF)],
+            text=True,
+        )
+        syms: dict[str, int] = {}
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                syms[parts[2]] = int(parts[0], 16)
+        required_syms = (
+            "sProcArray",
+            "gPlaySt",
+            "gProcScr_GoalDisplay",
+            "gProcScr_PlayerPhase",
+            "gBG0TilemapBuffer",
+            "gDefaultFont",
+        )
+        for sym in required_syms:
+            self.assertIn(sym, syms, f"missing ELF symbol {sym}")
+
+        work_root = ROOT / "build"
+        work_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work_root, prefix="grado-goal-mgba-") as td_s:
+            td = Path(td_s)
+            src_c = td / "goal_probe.c"
+            exe = td / "goal_probe"
+            fb_raw = td / "ch00_goal.rgba32"
+            src_c.write_text(_LIVE_GOAL_LIBMGBA_PROBE_C, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cc.returncode != 0:
+                if require_live:
+                    self.fail(f"failed to compile libmGBA Goal Window probe:\n{cc.stderr}")
+                self.skipTest(f"libmGBA unavailable: {cc.stderr.strip()}")
+
+            res = subprocess.run(
+                [
+                    str(exe),
+                    str(_DEFAULT_PRIMARY_ROM),
+                    hex(syms["sProcArray"]),
+                    hex(syms["gPlaySt"]),
+                    hex(syms["gProcScr_GoalDisplay"]),
+                    hex(syms["gProcScr_PlayerPhase"]),
+                    hex(syms["gBG0TilemapBuffer"]),
+                    hex(syms["gDefaultFont"]),
+                    str(fb_raw),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"probe failed (rc={res.returncode}):\n{res.stderr}\n{res.stdout}")
+            report = json.loads(res.stdout)
+
+            # Verify live CH-00 Turn 1 GoalDisplay proc state & 8-tile (64px) allocation.
+            self.assertEqual(report["chapter"], 0)
+            self.assertGreaterEqual(report["turn"], 1)
+            self.assertEqual(report["tile_width"], 8)
+            self.assertEqual(report["hide_contents"], 0)
+            self.assertGreaterEqual(report["window_quadrant"], 0)
+
+            # "Defeat boss" measures 52px in TextGlyphs_System:
+            # centered start_x = (64 - 52) / 2 = 6, final text->x = 6 + 52 = 58 <= 64.
+            self.assertEqual(report["text_x"], 58)
+            self.assertGreaterEqual(report["vram_min_x"], 6)
+            self.assertLessEqual(report["vram_max_x"], 58)
+            self.assertGreater(report["vram_ink_pixels"], 80)
+
+            # Confirm all 8 consecutive Goal Window text tile columns are placed on live BG0.
+            self.assertEqual(report["bg0_matched_cols"], 8)
+            self.assertGreaterEqual(report["bg0_tile_x"], 0)
+            self.assertGreaterEqual(report["bg0_tile_y"], 0)
+
+            # Optionally export crisp 240x160 PNG screenshot for visual inspection.
+            screenshot_out = os.environ.get("GRADO_GOAL_SCREENSHOT_OUT", "").strip()
+            if screenshot_out:
+                from PIL import Image
+
+                raw = fb_raw.read_bytes()
+                self.assertEqual(len(raw), 240 * 160 * 4)
+                # libmGBA's default COLOR_ABGR8888 (XBGR8888) stores R, G, B, X bytes in memory.
+                rgb = bytearray(240 * 160 * 3)
+                rgb[0::3] = raw[0::4]
+                rgb[1::3] = raw[1::4]
+                rgb[2::3] = raw[2::4]
+                out_path = Path(screenshot_out)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                Image.frombytes("RGB", (240, 160), bytes(rgb)).save(out_path)
 
 
 if __name__ == "__main__":

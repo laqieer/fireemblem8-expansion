@@ -224,6 +224,7 @@ _RENDERER_TO_PROBE_SURFACE = {
     "talk_dialogue_240": (0, 240),
     "box_dialogue_192": (1, 192),
     "character_name_40": (2, 40),
+    "goal_window_64": (2, 64),
     "system_default_240": (2, 240),
 }
 
@@ -520,7 +521,7 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 req_styles = (
                     ("system", "talk")
                     if rend == "box_dialogue_192"
-                    else (("system",) if rend in ("character_name_40", "system_default_240") else ("talk",))
+                    else (("system",) if rend in ("character_name_40", "goal_window_64", "system_default_240") else ("talk",))
                 )
                 for st in req_styles:
                     for ch in plain:

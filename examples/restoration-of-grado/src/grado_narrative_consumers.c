@@ -5,6 +5,7 @@
 #include "ending_details.h"
 #include "event.h"
 #include "EAstdlib.h"
+#include "fontgrp.h"
 #include "helpbox.h"
 #include "constants/msg.h"
 
@@ -2636,10 +2637,98 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA[] = {
 
 void GradoNarrative_ReferenceConsumers(void)
 {
+    struct Text goalText;
+    InitText(&goalText, 8);
+    {
+        const char * g0 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_00);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g0), TEXT_COLOR_SYSTEM_WHITE, g0);
+    }
+    {
+        const char * g1 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_02);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g1), TEXT_COLOR_SYSTEM_WHITE, g1);
+    }
+    {
+        const char * g2 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_01);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g2), TEXT_COLOR_SYSTEM_WHITE, g2);
+    }
+    {
+        const char * g3 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_03);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g3), TEXT_COLOR_SYSTEM_WHITE, g3);
+    }
+    {
+        const char * g4 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_04);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g4), TEXT_COLOR_SYSTEM_WHITE, g4);
+    }
+    {
+        const char * g5 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_05);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g5), TEXT_COLOR_SYSTEM_WHITE, g5);
+    }
+    {
+        const char * g6 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_05X);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g6), TEXT_COLOR_SYSTEM_WHITE, g6);
+    }
+    {
+        const char * g7 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_06);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g7), TEXT_COLOR_SYSTEM_WHITE, g7);
+    }
+    {
+        const char * g8 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_07);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g8), TEXT_COLOR_SYSTEM_WHITE, g8);
+    }
+    {
+        const char * g9 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_08);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g9), TEXT_COLOR_SYSTEM_WHITE, g9);
+    }
+    {
+        const char * g10 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_09);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g10), TEXT_COLOR_SYSTEM_WHITE, g10);
+    }
+    {
+        const char * g11 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_10);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g11), TEXT_COLOR_SYSTEM_WHITE, g11);
+    }
+    {
+        const char * g12 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_11);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g12), TEXT_COLOR_SYSTEM_WHITE, g12);
+    }
+    {
+        const char * g13 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_12);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g13), TEXT_COLOR_SYSTEM_WHITE, g13);
+    }
+    {
+        const char * g14 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_13);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g14), TEXT_COLOR_SYSTEM_WHITE, g14);
+    }
+    {
+        const char * g15 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_14);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g15), TEXT_COLOR_SYSTEM_WHITE, g15);
+    }
+    {
+        const char * g16 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_15);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g16), TEXT_COLOR_SYSTEM_WHITE, g16);
+    }
+    {
+        const char * g17 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_16);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g17), TEXT_COLOR_SYSTEM_WHITE, g17);
+    }
+    {
+        const char * g18 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_17);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g18), TEXT_COLOR_SYSTEM_WHITE, g18);
+    }
+    {
+        const char * g19 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_18);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g19), TEXT_COLOR_SYSTEM_WHITE, g19);
+    }
+    {
+        const char * g20 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_18X);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g20), TEXT_COLOR_SYSTEM_WHITE, g20);
+    }
+    {
+        const char * g21 = GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_FINAL);
+        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g21), TEXT_COLOR_SYSTEM_WHITE, g21);
+    }
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_02);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_00);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_02);
     (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO);
     (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN);
     (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL);
@@ -2682,9 +2771,6 @@ void GradoNarrative_ReferenceConsumers(void)
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_01);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_03);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_04);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_01);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_03);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_04);
     (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA);
     (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH01_OPEN_01_NARRATION, 0);
@@ -2708,11 +2794,6 @@ void GradoNarrative_ReferenceConsumers(void)
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_06);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_07);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_08);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_05);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_05X);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_06);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_07);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_08);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL);
     StartBoxDialogue(0, 0, GRADO_MSG_CHOICE_CH06_RENAIS_FULL_CONFIRM, 0);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_LABEL);
@@ -2766,10 +2847,6 @@ void GradoNarrative_ReferenceConsumers(void)
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_10);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_11);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_12);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_09);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_10);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_11);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_12);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH10_TRUTH_FULL_LABEL);
     StartBoxDialogue(0, 0, GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM, 0);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_LABEL);
@@ -2806,13 +2883,9 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH12_CHEST_SEAL, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH12_CHEST_GOLD, 0);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_13);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_13);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_14);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_14);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_15);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_15);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_16);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_16);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH13_WYVERN_SHIELD_LABEL);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH13_WYVERN_ARMY_LABEL);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH13_WYVERN_DISBAND_LABEL);
@@ -2872,13 +2945,9 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH15_CHOICE_DATA_JOINT_CONFIRM, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN_CONFIRM, 0);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_17);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_17);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_18);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_18);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_18X);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_18X);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_FINAL);
-    (void)GetStringFromIndex(GRADO_MSG_UI_OBJ_CH_FINAL);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH18_DIR_CENTRAL_LABEL);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH18_DIR_AUTONOMY_LABEL);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH18_DIR_FOREIGN_LABEL);

@@ -420,7 +420,7 @@ def _extract_design_corpus(
                     if rend == "box_dialogue_192":
                         sets[loc]["system"].update(glyphs)
                         sets[loc]["talk"].update(glyphs)
-                    elif rend in ("character_name_40", "system_default_240"):
+                    elif rend in ("character_name_40", "goal_window_64", "system_default_240"):
                         sets[loc]["system"].update(glyphs)
                     else:
                         sets[loc]["talk"].update(glyphs)
@@ -449,7 +449,7 @@ def _extract_extra_catalogs(catalog_dir: Path | None) -> Dict[str, Dict[str, Set
     for seg in bindings.get("segments", ()):
         r = seg.get("renderer", "")
         seg_styles[seg["segment_id"]] = (
-            "system" if r in ("system_default_240", "character_name_40") else "talk"
+            "system" if r in ("system_default_240", "goal_window_64", "character_name_40") else "talk"
         )
     for loc in LOCALES:
         cpath = catalog_dir / f"catalog.{loc}.json"

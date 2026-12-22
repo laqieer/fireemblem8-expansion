@@ -488,14 +488,16 @@
       "owner": "CH-00",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier."
+      "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-02",
       "owner": "CH-02",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier."
+      "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NOTICE-SCN-CH02-TALK-ODO",
@@ -698,21 +700,24 @@
       "owner": "CH-01",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M2 CH-01 short UI resource."
+      "note": "M2 CH-01 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-03",
       "owner": "CH-03",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M2 CH-03 short UI resource."
+      "note": "M2 CH-03 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-04",
       "owner": "CH-04",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M2 CH-04 short UI resource."
+      "note": "M2 CH-04 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NOTICE-SCN-CH01-TALK-REVA",
@@ -768,35 +773,40 @@
       "owner": "CH-05",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M3 CH-05 short UI resource."
+      "note": "M3 CH-05 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-05X",
       "owner": "CH-05X",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M3 CH-05X short UI resource."
+      "note": "M3 CH-05X short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-06",
       "owner": "CH-06",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M3 CH-06 short UI resource."
+      "note": "M3 CH-06 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-07",
       "owner": "CH-07",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M3 CH-07 short UI resource."
+      "note": "M3 CH-07 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-08",
       "owner": "CH-08",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M3 CH-08 short UI resource."
+      "note": "M3 CH-08 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NAME-CHAR-VERA",
@@ -978,28 +988,32 @@
       "owner": "CH-09",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M4 CH-09 short UI resource."
+      "note": "M4 CH-09 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-10",
       "owner": "CH-10",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M4 CH-10 short UI resource."
+      "note": "M4 CH-10 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-11",
       "owner": "CH-11",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M4 CH-11 short UI resource."
+      "note": "M4 CH-11 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-OBJ-CH-12",
       "owner": "CH-12",
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
-      "note": "M4 CH-12 short UI resource."
+      "note": "M4 CH-12 short UI resource.",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NAME-CHAR-ELNA",
@@ -1092,7 +1106,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x0191"
+      "msg_id": "0x0191",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-14",
@@ -1108,7 +1123,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x0193"
+      "msg_id": "0x0193",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-15",
@@ -1124,7 +1140,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x0195"
+      "msg_id": "0x0195",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-16",
@@ -1140,7 +1157,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x0197"
+      "msg_id": "0x0197",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NAME-BOSS-CH14-VOSK",
@@ -1252,7 +1270,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x01ED"
+      "msg_id": "0x01ED",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-18",
@@ -1268,7 +1287,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x01EF"
+      "msg_id": "0x01EF",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-18X",
@@ -1284,7 +1304,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x01F1"
+      "msg_id": "0x01F1",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-TITLE-CH-FINAL",
@@ -1300,7 +1321,8 @@
       "surface": "chapter_objective_text",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
-      "msg_id": "0x01F3"
+      "msg_id": "0x01F3",
+      "max_width_px": 64
     },
     {
       "segment_id": "UI-NAME-BOSS-DREAM",
@@ -1631,7 +1653,7 @@
       "chapter": "CH-00",
       "msg_id": "0x000F",
       "macro": "GRADO_MSG_UI_OBJ_CH_00",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -1647,7 +1669,7 @@
       "chapter": "CH-02",
       "msg_id": "0x0010",
       "macro": "GRADO_MSG_UI_OBJ_CH_02",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3925,7 +3947,7 @@
       "chapter": "CH-01",
       "msg_id": "0x008E",
       "macro": "GRADO_MSG_UI_OBJ_CH_01",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3941,7 +3963,7 @@
       "chapter": "CH-03",
       "msg_id": "0x008F",
       "macro": "GRADO_MSG_UI_OBJ_CH_03",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3957,7 +3979,7 @@
       "chapter": "CH-04",
       "msg_id": "0x0090",
       "macro": "GRADO_MSG_UI_OBJ_CH_04",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5188,7 +5210,7 @@
       "chapter": "CH-05",
       "msg_id": "0x00DC",
       "macro": "GRADO_MSG_UI_OBJ_CH_05",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5204,7 +5226,7 @@
       "chapter": "CH-05X",
       "msg_id": "0x00DD",
       "macro": "GRADO_MSG_UI_OBJ_CH_05X",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5220,7 +5242,7 @@
       "chapter": "CH-06",
       "msg_id": "0x00DE",
       "macro": "GRADO_MSG_UI_OBJ_CH_06",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5236,7 +5258,7 @@
       "chapter": "CH-07",
       "msg_id": "0x00DF",
       "macro": "GRADO_MSG_UI_OBJ_CH_07",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5252,7 +5274,7 @@
       "chapter": "CH-08",
       "msg_id": "0x00E0",
       "macro": "GRADO_MSG_UI_OBJ_CH_08",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -7030,7 +7052,7 @@
       "chapter": "CH-09",
       "msg_id": "0x0152",
       "macro": "GRADO_MSG_UI_OBJ_CH_09",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -7046,7 +7068,7 @@
       "chapter": "CH-10",
       "msg_id": "0x0153",
       "macro": "GRADO_MSG_UI_OBJ_CH_10",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -7062,7 +7084,7 @@
       "chapter": "CH-11",
       "msg_id": "0x0154",
       "macro": "GRADO_MSG_UI_OBJ_CH_11",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -7078,7 +7100,7 @@
       "chapter": "CH-12",
       "msg_id": "0x0155",
       "macro": "GRADO_MSG_UI_OBJ_CH_12",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -8158,7 +8180,7 @@
       "chapter": "CH-13",
       "msg_id": "0x019B",
       "macro": "GRADO_MSG_UI_OBJ_CH_13",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -8190,7 +8212,7 @@
       "chapter": "CH-14",
       "msg_id": "0x019D",
       "macro": "GRADO_MSG_UI_OBJ_CH_14",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -8222,7 +8244,7 @@
       "chapter": "CH-15",
       "msg_id": "0x019F",
       "macro": "GRADO_MSG_UI_OBJ_CH_15",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -8254,7 +8276,7 @@
       "chapter": "CH-16",
       "msg_id": "0x01A1",
       "macro": "GRADO_MSG_UI_OBJ_CH_16",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -9670,7 +9692,7 @@
       "chapter": "CH-17",
       "msg_id": "0x01FD",
       "macro": "GRADO_MSG_UI_OBJ_CH_17",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -9702,7 +9724,7 @@
       "chapter": "CH-18",
       "msg_id": "0x01FF",
       "macro": "GRADO_MSG_UI_OBJ_CH_18",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -9734,7 +9756,7 @@
       "chapter": "CH-18X",
       "msg_id": "0x0201",
       "macro": "GRADO_MSG_UI_OBJ_CH_18X",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -9766,7 +9788,7 @@
       "chapter": "CH-FINAL",
       "msg_id": "0x0203",
       "macro": "GRADO_MSG_UI_OBJ_CH_FINAL",
-      "renderer": "system_default_240",
+      "renderer": "goal_window_64",
       "continuations": 0,
       "condition": null,
       "speakers": [

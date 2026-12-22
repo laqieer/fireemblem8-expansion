@@ -871,6 +871,12 @@ void DrawUnitMapUi(struct PlayerInterfaceProc * proc, struct Unit * unit)
 
     str = GetStringFromIndex(unit->pCharacterData->nameTextId);
     pos = GetStringTextCenteredPos(56, str);
+#ifdef MODERN
+    if (pos < 0)
+    {
+        pos = 0;
+    }
+#endif
 
     ClearText(proc->texts);
     Text_SetParams(proc->texts, pos, TEXT_COLOR_SYSTEM_BLACK);
@@ -966,6 +972,12 @@ void DrawUnitBurstMapUi(struct PlayerInterfaceProc * proc, struct Unit * unit)
 
     nameStr = GetStringFromIndex(unit->pCharacterData->nameTextId);
     pos = GetStringTextCenteredPos(56, nameStr);
+#ifdef MODERN
+    if (pos < 0)
+    {
+        pos = 0;
+    }
+#endif
 
     ClearText(proc->texts);
 
@@ -1027,6 +1039,12 @@ void DrawTerrainDisplayWindow(struct PlayerInterfaceProc * proc)
     str = GetTerrainName(terrainId);
 
     num = GetStringTextCenteredPos(40, str);
+#ifdef MODERN
+    if (num < 0)
+    {
+        num = 0;
+    }
+#endif
 
     ClearText(proc->texts);
     Text_SetParams(proc->texts, num, TEXT_COLOR_SYSTEM_WHITE);
@@ -1578,7 +1596,18 @@ void GoalDisplay_Init(struct PlayerInterfaceProc * proc)
     }
 
     str = GetStringFromIndex(goalTextId);
+#ifdef MODERN
+    if (GetStringTextCenteredPos(64, str) < 0)
+    {
+        Text_InsertDrawString(&proc->texts[0], 0, TEXT_COLOR_SYSTEM_WHITE, str);
+    }
+    else
+    {
+        Text_InsertDrawString(&proc->texts[0], GetStringTextCenteredPos(64, str), TEXT_COLOR_SYSTEM_WHITE, str);
+    }
+#else
     Text_InsertDrawString(&proc->texts[0], GetStringTextCenteredPos(64, str), TEXT_COLOR_SYSTEM_WHITE, str);
+#endif
 
     if (GetBattleMapKind() != BATTLEMAP_KIND_SKIRMISH)
     {
@@ -1631,8 +1660,20 @@ void GoalDisplay_Init(struct PlayerInterfaceProc * proc)
             {
             _0808D3DC:
                 str = GetStringFromIndex(MSG_1C3); // "Last Turn[.]"
+#ifdef MODERN
+                if (GetStringTextCenteredPos(64, str) < 0)
+                {
+                    Text_InsertDrawString(&proc->texts[1], 0, TEXT_COLOR_SYSTEM_GREEN, str);
+                }
+                else
+                {
+                    Text_InsertDrawString(
+                        &proc->texts[1], GetStringTextCenteredPos(64, str), TEXT_COLOR_SYSTEM_GREEN, str);
+                }
+#else
                 Text_InsertDrawString(
                     &proc->texts[1], GetStringTextCenteredPos(64, str), TEXT_COLOR_SYSTEM_GREEN, str);
+#endif
 
                 break;
             }
