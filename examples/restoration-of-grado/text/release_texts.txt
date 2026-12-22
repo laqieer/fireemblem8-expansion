@@ -1023,7 +1023,7 @@ Protect trial[X]
 Escort grain[X]
 
 ## GRADO_MSG_UI_OBJ_CH_12
-Defeat shadow[X]
+Slay shadow[X]
 
 ## GRADO_MSG_UI_NAME_CHAR_ELNA
 Elna[X]
@@ -1233,7 +1233,7 @@ Wagon[X]
 Ch.13: Wyverns No Longer Invade[X]
 
 ## GRADO_MSG_UI_OBJ_CH_13
-Defeat all foes[X]
+Rout all foes[X]
 
 ## GRADO_MSG_UI_TITLE_CH_14
 Ch.14: Amelia's Village[X]
@@ -1545,7 +1545,7 @@ Find memories[X]
 Final: A New Grado[X]
 
 ## GRADO_MSG_UI_OBJ_CH_FINAL
-Seal the Dream[X]
+Seal Dream[X]
 
 ## GRADO_MSG_UI_NAME_BOSS_DREAM
 Dream[X]

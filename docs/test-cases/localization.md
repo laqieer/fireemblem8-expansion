@@ -823,7 +823,9 @@ into `240..255` and drawing outside the allocated tile strip. All 66
 `UI-OBJ-CH-*` entries (22 chapters across `en`, `ja`, and `zh-Hans`) are bound
 to `renderer: "goal_window_64"` and `max_width_px: 64`, use only glyphs already
 present in `src/data/fonts/glyphs_1.h` and `graphics/fonts/grado/{ja,zh-Hans}.system.*`,
-and measure strictly `<= 64px`. In live headless `libmGBA` on CH-00 Turn 1
+and measure strictly `<= 64px` in both advance width and centered committed-glyph
+bitmap ink extent (`x in 0..63`, preventing trailing outlines from spilling into
+tile 8). In live headless `libmGBA` on CH-00 Turn 1
 Player Phase (English), `gProcScr_GoalDisplay` allocates `texts[0].tile_width == 8`,
 ends at `texts[0].x == 58 <= 64` for `"Defeat boss"` (`52px`), and renders
 centered BG0 VRAM glyph pixels strictly inside `[6, 57]` with clean blank left

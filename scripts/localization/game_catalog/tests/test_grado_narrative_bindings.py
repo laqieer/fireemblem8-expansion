@@ -699,6 +699,24 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 64px limit for 'goal_window_64'"):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # Actual-glyph boundary negative controls: 64px-advance strings whose committed
+            # glyph bitmaps extend their trailing outline onto x=64 (tile 8) must fail closed.
+            for loc, seg_id, boundary_overflow in (
+                ("en", "UI-OBJ-CH-12", "Defeat shadow[X]"),
+                ("en", "UI-OBJ-CH-13", "Defeat all foes[X]"),
+                ("en", "UI-OBJ-CH-FINAL", "Seal the Dream[X]"),
+                ("ja", "UI-OBJ-CH-17", "幻影を全滅させよ[X]"),
+            ):
+                d = _copy_text_dir(root_tmp / f"goal_ink_overflow_{loc}_{seg_id}")
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"][seg_id] = boundary_overflow
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    GradoNarrativeError,
+                    r"glyph bitmap reaches x=64 \(extent 65px, advance 64px\), exceeding 64px limit for 'goal_window_64'",
+                ):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
             # Multiline [NL] is forbidden inside the single-line Goal Window slot.
             d = _copy_text_dir(root_tmp / "goal_multiline")
             for loc in ("en", "ja", "zh-Hans"):

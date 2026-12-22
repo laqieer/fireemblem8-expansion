@@ -369,19 +369,87 @@ def _validate_condition(
     raise GradoNarrativeError(f"{seg_id}: unsupported condition kind {kind!r}")
 
 
-def _load_grado_system_font_widths(
+_GLYPH_STRUCT_RE = re.compile(
+    r"struct\s+Glyph\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{(.*?)\n\};",
+    re.DOTALL,
+)
+_GLYPH_WIDTH_RE = re.compile(r"\.width\s*=\s*(\d+)")
+_GLYPH_BITMAP_RE = re.compile(r"\.bitmap\s*=\s*\{([^}]*)\}", re.DOTALL)
+_GLYPH_TABLE_RE = re.compile(
+    r"struct\s+Glyph\s*\*\s*(?:const\s+)?TextGlyphs_System\[\]\s*=\s*\{(.*?)\n\};",
+    re.DOTALL,
+)
+
+
+def _glyph_2bpp_ink_right_px(rows: Sequence[int]) -> int:
+    """Return exclusive rightmost non-zero pixel column (0..16) in a 16x16 2bpp glyph."""
+    max_col = -1
+    for word in rows:
+        if word == 0:
+            continue
+        for col in range(15, max_col, -1):
+            if (word >> (col * 2)) & 3:
+                max_col = col
+                break
+    return max_col + 1
+
+
+def _load_grado_system_font_metrics(
     repo_root: Path,
-) -> tuple[dict[int, int], dict[str, dict[int, int]]]:
-    """Load exact GBA System font glyph widths for EN (glyphs_1.h) and Grado JA/ZH-Hans."""
-    ascii_widths = _ascii_widths(repo_root, style="system")
+) -> tuple[dict[int, tuple[int, int]], dict[str, dict[int, tuple[int, int]]]]:
+    """Load exact GBA System font (advance_px, ink_right_px) for EN and Grado JA/ZH-Hans."""
+    expected_ascii_widths = _ascii_widths(repo_root, style="system")
+    glyphs_h_path = repo_root / "src/data/fonts/glyphs_1.h"
+    try:
+        glyphs_src = glyphs_h_path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise GradoNarrativeError(f"missing ASCII system font table {glyphs_h_path}: {error}") from error
+
+    glyph_defs: dict[str, tuple[int, int]] = {}
+    for match in _GLYPH_STRUCT_RE.finditer(glyphs_src):
+        name, body = match.group(1), match.group(2)
+        w_match = _GLYPH_WIDTH_RE.search(body)
+        bm_match = _GLYPH_BITMAP_RE.search(body)
+        if w_match is None or bm_match is None:
+            raise GradoNarrativeError(f"{glyphs_h_path}: malformed struct Glyph {name!r}")
+        rows = [int(tok, 0) for tok in re.findall(r"0x[0-9A-Fa-f]+|\d+", bm_match.group(1))]
+        if len(rows) != 16:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: struct Glyph {name!r} has {len(rows)} bitmap rows (expected 16)"
+            )
+        glyph_defs[name] = (int(w_match.group(1)), _glyph_2bpp_ink_right_px(rows))
+
+    table_match = _GLYPH_TABLE_RE.search(glyphs_src)
+    if table_match is None:
+        raise GradoNarrativeError(f"{glyphs_h_path}: TextGlyphs_System table not found")
+    ascii_metrics: dict[int, tuple[int, int]] = {}
+    table_entries = [tok.strip() for tok in table_match.group(1).split(",") if tok.strip()]
+    for idx, tok in enumerate(table_entries):
+        if tok == "NULL":
+            continue
+        if not tok.startswith("&") or tok[1:] not in glyph_defs:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: unknown TextGlyphs_System[{idx}] glyph reference {tok!r}"
+            )
+        ascii_metrics[idx] = glyph_defs[tok[1:]]
+
+    for codepoint, expected_w in expected_ascii_widths.items():
+        got = ascii_metrics.get(codepoint)
+        if got is None or got[0] != expected_w:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: ASCII U+{codepoint:04X} width mismatch ({got!r} != {expected_w})"
+            )
+
     grado_font_dir = repo_root / "graphics/fonts/grado"
-    cjk_widths: dict[str, dict[int, int]] = {}
+    cjk_metrics: dict[str, dict[int, tuple[int, int]]] = {}
     for locale in ("ja", "zh-Hans"):
         cp_path = grado_font_dir / f"{locale}.system.codepoints.u32le"
         w_path = grado_font_dir / f"{locale}.system.widths.u8"
+        tile_path = grado_font_dir / f"{locale}.system.glyphs.2bpp"
         try:
             cp_raw = cp_path.read_bytes()
             w_raw = w_path.read_bytes()
+            tile_raw = tile_path.read_bytes()
         except OSError as error:
             raise GradoNarrativeError(
                 f"missing Grado system font metrics for {locale}: {error}"
@@ -390,28 +458,53 @@ def _load_grado_system_font_widths(
             raise GradoNarrativeError(
                 f"{cp_path}: codepoint/width count mismatch ({len(cp_raw)} bytes vs {len(w_raw)} widths)"
             )
+        if len(tile_raw) != len(w_raw) * 64:
+            raise GradoNarrativeError(
+                f"{tile_path}: glyph tile count mismatch ({len(tile_raw)} bytes vs {len(w_raw)} * 64)"
+            )
         cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
-        cjk_widths[locale] = {cp: int(w) for cp, w in zip(cps, w_raw)}
-    return ascii_widths, cjk_widths
+        loc_map: dict[int, tuple[int, int]] = {}
+        for i, (cp, w) in enumerate(zip(cps, w_raw)):
+            rows = struct.unpack_from("<16I", tile_raw, i * 64)
+            loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        cjk_metrics[locale] = loc_map
+    return ascii_metrics, cjk_metrics
 
 
-def _measure_system_tokens_width_px(
+def _measure_system_tokens_layout_px(
     tokens: Sequence[Any],
     *,
     locale: str,
     seg_id: str,
-    ascii_widths: Mapping[int, int],
-    cjk_widths: Mapping[str, Mapping[int, int]],
-) -> int:
-    """Measure max single-line width in pixels using FE8 System font glyph metrics."""
-    max_line_px = 0
-    cur_line_px = 0
-    loc_cjk = cjk_widths.get(locale, {})
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]],
+    center_box_px: int | None = None,
+) -> tuple[int, int]:
+    """Return (max_advance_px, max_ink_end_px) across lines using exact FE8 System bitmaps."""
+    max_advance_px = 0
+    max_ink_end_px = 0
+    cur_advance_px = 0
+    cur_ink_right_px = 0
+    loc_cjk = cjk_metrics.get(locale, {})
+
+    def _finish_line() -> None:
+        nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
+        if cur_advance_px > max_advance_px:
+            max_advance_px = cur_advance_px
+        start_x = (
+            max(0, (center_box_px - cur_advance_px) // 2)
+            if center_box_px is not None
+            else 0
+        )
+        line_ink_end = (start_x + cur_ink_right_px) if cur_ink_right_px > 0 else 0
+        if line_ink_end > max_ink_end_px:
+            max_ink_end_px = line_ink_end
+        cur_advance_px = 0
+        cur_ink_right_px = 0
+
     for token in tokens:
         if token.kind == "control" and token.control == 0x01:
-            if cur_line_px > max_line_px:
-                max_line_px = cur_line_px
-            cur_line_px = 0
+            _finish_line()
             continue
         if token.kind != "scalar" or token.scalar is None:
             continue
@@ -420,39 +513,51 @@ def _measure_system_tokens_width_px(
             continue
         if scalar == LEGACY_SJIS_SPACE_SCALAR:
             if locale != "en":
-                cur_line_px += LEGACY_SJIS_SPACE_WIDTH
+                cur_advance_px += LEGACY_SJIS_SPACE_WIDTH
             else:
-                fb = ascii_widths.get(0x3F)
-                w81 = ascii_widths.get(0x81, fb)
-                w40 = ascii_widths.get(0x40, fb)
-                if w81 is None or w40 is None:
+                fb = ascii_metrics.get(0x3F)
+                m81 = ascii_metrics.get(0x81, fb)
+                m40 = ascii_metrics.get(0x40, fb)
+                if m81 is None or m40 is None:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: missing ASCII system glyph for legacy space"
                     )
-                cur_line_px += w81 + w40
+                if m81[1] > 0:
+                    cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + m81[1])
+                cur_advance_px += m81[0]
+                if m40[1] > 0:
+                    cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + m40[1])
+                cur_advance_px += m40[0]
             continue
         if scalar < 0x80:
-            w = ascii_widths.get(scalar)
-            if w is None:
+            metric = ascii_metrics.get(scalar)
+            if metric is None:
                 raise GradoNarrativeError(
                     f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from system font"
                 )
-            cur_line_px += w
+            w, ink_right = metric
+            if ink_right > 0:
+                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
+            cur_advance_px += w
             continue
         if scalar == 0x3000 and locale != "en":
-            cur_line_px += 16
+            cur_advance_px += 16
             continue
         if locale == "en":
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English system font"
             )
-        w = loc_cjk.get(scalar)
-        if w is None:
+        metric = loc_cjk.get(scalar)
+        if metric is None:
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.system font"
             )
-        cur_line_px += w
-    return max(max_line_px, cur_line_px)
+        w, ink_right = metric
+        if ink_right > 0:
+            cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
+        cur_advance_px += w
+    _finish_line()
+    return max_advance_px, max_ink_end_px
 
 
 def _check_payload_controls(
@@ -468,8 +573,8 @@ def _check_payload_controls(
     valid_portrait_ids: frozenset[int],
     definitions: Mapping[str, tuple[int, ...]],
     max_width_px: int | None = None,
-    system_ascii_widths: Mapping[int, int] | None = None,
-    system_cjk_widths: Mapping[str, Mapping[int, int]] | None = None,
+    system_ascii_metrics: Mapping[int, tuple[int, int]] | None = None,
+    system_cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise GradoNarrativeError(f"{locale}:{seg_id}: payload must be a non-empty string")
@@ -739,22 +844,29 @@ def _check_payload_controls(
         )
 
     width_px: int | None = None
+    ink_end_px: int | None = None
     if max_width_px is not None:
-        if system_ascii_widths is None or system_cjk_widths is None:
+        if system_ascii_metrics is None or system_cjk_metrics is None:
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: system font metrics unavailable for {max_width_px}px width check"
             )
-        width_px = _measure_system_tokens_width_px(
+        width_px, ink_end_px = _measure_system_tokens_layout_px(
             tokens,
             locale=locale,
             seg_id=seg_id,
-            ascii_widths=system_ascii_widths,
-            cjk_widths=system_cjk_widths,
+            ascii_metrics=system_ascii_metrics,
+            cjk_metrics=system_cjk_metrics,
+            center_box_px=max_width_px if renderer == "goal_window_64" else None,
         )
         if width_px > max_width_px:
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: rendered system-font width {width_px}px exceeds "
                 f"{max_width_px}px limit for {renderer!r}"
+            )
+        if ink_end_px > max_width_px:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: rendered system-font glyph bitmap reaches x={ink_end_px - 1} "
+                f"(extent {ink_end_px}px, advance {width_px}px), exceeding {max_width_px}px limit for {renderer!r}"
             )
 
     return {
@@ -763,6 +875,7 @@ def _check_payload_controls(
         "break_count": break_count,
         "page_breaks": page_breaks,
         "width_px": width_px,
+        "ink_end_px": ink_end_px,
     }
 
 
@@ -880,7 +993,7 @@ def validate_grado_bindings(
         repo_root
     )
     definitions = load_english_definitions(definitions_path)
-    system_ascii_widths, system_cjk_widths = _load_grado_system_font_widths(repo_root)
+    system_ascii_metrics, system_cjk_metrics = _load_grado_system_font_metrics(repo_root)
 
     # 5. Load and validate headers of all 3 locale catalogs.
     catalogs: dict[str, dict[str, str]] = {}
@@ -1035,8 +1148,8 @@ def validate_grado_bindings(
                 valid_portrait_ids=valid_portrait_ids,
                 definitions=definitions,
                 max_width_px=surface_max_width_px,
-                system_ascii_widths=system_ascii_widths,
-                system_cjk_widths=system_cjk_widths,
+                system_ascii_metrics=system_ascii_metrics,
+                system_cjk_metrics=system_cjk_metrics,
             )
             page_counts[locale][seg_id] = stats["page_breaks"]
             if locale == "en":
