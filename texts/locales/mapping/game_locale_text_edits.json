@@ -605,32 +605,32 @@
       {
         "ja": "ターン+1",
         "key": "debug.confirm.turn_increment",
-        "zh-Hans": "应用回合+1"
+        "zh-Hans": "回合数 +1"
       },
       {
         "ja": "ターン-1",
         "key": "debug.confirm.turn_decrement",
-        "zh-Hans": "应用回合-1"
+        "zh-Hans": "回合数 -1"
       },
       {
         "ja": "R CPU",
         "key": "debug.confirm.red_computer",
-        "zh-Hans": "应用红军电脑"
+        "zh-Hans": "红军:电脑控制"
       },
       {
         "ja": "R BLOCK",
         "key": "debug.confirm.red_blocked",
-        "zh-Hans": "应用红军阻止"
+        "zh-Hans": "红军:禁止行动"
       },
       {
         "ja": "G CPU",
         "key": "debug.confirm.green_computer",
-        "zh-Hans": "应用绿军电脑"
+        "zh-Hans": "绿军:电脑控制"
       },
       {
         "ja": "G BLOCK",
         "key": "debug.confirm.green_blocked",
-        "zh-Hans": "应用绿军阻止"
+        "zh-Hans": "绿军:禁止行动"
       },
       {
         "ja": "ターン",
@@ -645,7 +645,7 @@
       {
         "ja": "BLOCK",
         "key": "debug.mode.blocked",
-        "zh-Hans": "阻止"
+        "zh-Hans": "禁止"
       },
       {
         "ja": "ゲームスロット0",
@@ -726,6 +726,126 @@
         "ja": "敵の攻撃範囲を\n表示する",
         "key": "danger_overlay.help",
         "zh-Hans": "显示所有敌人的\n攻击范围"
+      },
+      {
+        "ja": "確認",
+        "key": "debug.convoy.view_item",
+        "zh-Hans": "查看"
+      },
+      {
+        "ja": "空",
+        "key": "debug.convoy.empty",
+        "zh-Hans": "空"
+      },
+      {
+        "ja": "範囲攻撃",
+        "key": "debug.ai.in_range",
+        "zh-Hans": "范围攻击"
+      },
+      {
+        "ja": "待機攻撃",
+        "key": "debug.ai.standing",
+        "zh-Hans": "原地攻击"
+      },
+      {
+        "ja": "待機",
+        "key": "debug.ai.do_nothing",
+        "zh-Hans": "不行动"
+      },
+      {
+        "ja": "追跡",
+        "key": "debug.ai.pursue",
+        "zh-Hans": "主动追击"
+      },
+      {
+        "ja": "移動なし",
+        "key": "debug.ai.never_move",
+        "zh-Hans": "原地待命"
+      },
+      {
+        "ja": "略奪",
+        "key": "debug.ai.pillage",
+        "zh-Hans": "掠夺"
+      },
+      {
+        "ja": "離脱",
+        "key": "debug.ai.escape",
+        "zh-Hans": "撤退"
+      },
+      {
+        "ja": "壁破壊",
+        "key": "debug.ai.walls",
+        "zh-Hans": "破坏墙体"
+      },
+      {
+        "ja": "防衛",
+        "key": "debug.ai.guard",
+        "zh-Hans": "守卫"
+      },
+      {
+        "ja": "専用",
+        "key": "debug.ai.custom",
+        "zh-Hans": "脚本"
+      },
+      {
+        "ja": "左右: 天気を変更\nB: メニューへ戻る",
+        "key": "debug.help.weather",
+        "zh-Hans": "左右键切换天气\nB键返回主菜单"
+      },
+      {
+        "ja": "左右: 視界(0=OFF)\nA: 切替 B: 戻る",
+        "key": "debug.help.fog",
+        "zh-Hans": "左右键调视野(0关)\nA键开关 B键返回"
+      },
+      {
+        "ja": "このユニットのHP・能力・\nAI・状態を編集します",
+        "key": "debug.help.unit_root",
+        "zh-Hans": "恢复或修改该单位的\n生命、能力、AI和状态"
+      },
+      {
+        "ja": "左右: 値を調整\nA: 決定 B: キャンセル",
+        "key": "debug.help.unit_edit",
+        "zh-Hans": "左右键调整数值\nA键确认生效 B键取消"
+      },
+      {
+        "ja": "左右: 道具選択(L:+10)\nA: 輸送隊へ追加",
+        "key": "debug.help.convoy_add",
+        "zh-Hans": "左右选物品(L键+10)\nA键添加满耐久物品"
+      },
+      {
+        "ja": "左右: 輸送隊にある\n道具と耐久を確認",
+        "key": "debug.help.convoy_view",
+        "zh-Hans": "左右键查看当前\n运输队里的物品与耐久"
+      },
+      {
+        "ja": "左右: フラグID選択\nA: ON/OFFを切替",
+        "key": "debug.help.flag_toggle",
+        "zh-Hans": "左右键选择章节标记\nA键切换开或关"
+      },
+      {
+        "ja": "現在の章のターン数を\n+1または-1変更します",
+        "key": "debug.help.flag_turn",
+        "zh-Hans": "将当前章节的回合数\n增加1或减少1"
+      },
+      {
+        "ja": "敵軍・友軍のAI行動や\n行動禁止を設定",
+        "key": "debug.help.flag_faction",
+        "zh-Hans": "设置红军或绿军为\n电脑行动或禁止行动"
+      },
+      {
+        "ja": "デバッグメニューへ戻る",
+        "key": "debug.help.back",
+        "zh-Hans": "返回调试工具主菜单"
+      },
+      {
+        "ja": "キャラ",
+        "key": "debug.unit.character",
+        "zh-Hans": "人物"
+      },
+      {
+        "ja": "兵種",
+        "key": "debug.unit.class",
+        "zh-Hans": "职业"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."
