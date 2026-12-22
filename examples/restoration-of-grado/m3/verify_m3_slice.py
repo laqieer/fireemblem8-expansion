@@ -315,6 +315,12 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "const unsigned gChapterDataCount = 0x50;\n",
             encoding="ascii",
         )
+        _, tc_by_slug = _load_terrains(repo_root)
+        tc3_csv = ", ".join(str(b) for b in tc_by_slug["CH05"])
+        (fb / "grado_tc3_terrains.h").write_text(
+            f"static const u8 sGradoTc3TerrainLookup[1024] = {{ {tc3_csv} }};\n",
+            encoding="ascii",
+        )
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
         dw = td / "debugtools_selector_host.c"

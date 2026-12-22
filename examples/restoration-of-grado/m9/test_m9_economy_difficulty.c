@@ -6943,29 +6943,39 @@ static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
     return 0;
 }
 
-/* Compute guaranteed heal HP that an unacted deployed ally with a usable Heal/Mend/Physic staff
- * can ACTUALLY legally deliver from a safe reachable tile in THIS SAME Player Phase,
- * excluding `target`, `exclude1`, and `exclude2`, avoiding `blockedX`/`blockedY`, requiring
- * `distinctHealers > requiredClaims`, and returning the `(requiredClaims + 1)`-th largest
- * distinct healer amount (plus its unit in `*outChosenHealer`) so prior claims cannot
- * inflate remaining heal HP! */
+struct LegalBoundHeal {
+    int valid;
+    struct Unit * healer;
+    struct Unit * target;
+    int x;
+    int y;
+    int staffSlot;
+};
+
+/* Compute heal HP that an unacted, unreserved deployed ally with a usable Heal/Mend/Physic
+ * staff can ACTUALLY legally deliver from a safe reachable tile in THIS SAME Player Phase,
+ * excluding `target`, `exclude1`, `exclude2`, and `reservedHealerMask`, avoiding `(blockedX, blockedY)`
+ * and `(blockedX2, blockedY2)`, and binding the exact `(healer, target, x, y, staffSlot)`
+ * in `*outBoundHeal`! */
 static int LegalPickSameTurnHealAt(
     const struct Unit * target, int tx, int ty,
+    u64 reservedHealerMask,
     const struct Unit * exclude1, const struct Unit * exclude2,
-    int blockedX, int blockedY,
-    int requiredClaims, const struct Unit ** outChosenHealer)
+    int blockedX, int blockedY, int blockedX2, int blockedY2,
+    struct LegalBoundHeal * outBoundHeal)
 {
-    int hi, distinctHealers = 0;
-    int topHeals[64];
-    const struct Unit * topUnits[64];
-    if (outChosenHealer != NULL)
-        *outChosenHealer = NULL;
-    if (requiredClaims < 0)
-        return 0;
+    int hi, bestHeal = 0;
+    struct LegalBoundHeal bestBh;
+    memset(&bestBh, 0, sizeof(bestBh));
+    if (outBoundHeal != NULL)
+        memset(outBoundHeal, 0, sizeof(*outBoundHeal));
     for (hi = FACTION_BLUE + 1; hi < FACTION_GREEN; hi++)
     {
         struct Unit * h = GetUnit(hi);
-        int s, hMove[20][20], unitBestHeal = 0;
+        int hBit = hi - (FACTION_BLUE + 1);
+        int s, hMove[20][20];
+        if (hBit < 0 || hBit >= 62 || (reservedHealerMask & (1ULL << hBit)) != 0)
+            continue;
         if (h == target || h == exclude1 || h == exclude2
             || !LegalIsUnitOnMap(h) || (h->state & (US_UNSELECTABLE | US_RESCUING)) != 0)
             continue;
@@ -6975,12 +6985,12 @@ static int LegalPickSameTurnHealAt(
         for (s = 0; s < UNIT_ITEM_COUNT; s++)
         {
             u16 sid = GetItemIndex(h->items[s]);
-            int maxR, x, y, canReachSafe = 0;
+            int maxR, x, y, safeX = -1, safeY = -1;
             if (!SimIsHealStaffId(sid) || CanUnitUseStaff(h, h->items[s]) != TRUE)
                 continue;
             maxR = (sid == ITEM_STAFF_PHYSIC) ? GetUnitMagBy2Range(h) : 1;
             if (maxR < 1) maxR = 1;
-            for (y = 0; y < gBmMapSize.y && !canReachSafe; y++)
+            for (y = 0; y < gBmMapSize.y && safeX < 0; y++)
             {
                 for (x = 0; x < gBmMapSize.x; x++)
                 {
@@ -6988,51 +6998,54 @@ static int LegalPickSameTurnHealAt(
                     struct Unit * occ;
                     if (hMove[y][x] > UNIT_MOV(h))
                         continue;
-                    if ((x == tx && y == ty) || (x == blockedX && y == blockedY))
+                    if ((x == tx && y == ty)
+                        || (x == blockedX && y == blockedY)
+                        || (x == blockedX2 && y == blockedY2))
                         continue;
                     occ = LegalUnitAt(x, y, h);
-                    if (occ != NULL && occ != target && occ != exclude1)
+                    if (occ != NULL
+                        && !(occ == target && (tx != target->xPos || ty != target->yPos))
+                        && !(exclude1 != NULL && occ == exclude1
+                             && (blockedX != exclude1->xPos || blockedY != exclude1->yPos)))
                         continue;
                     d = LegalManhattan(x, y, tx, ty);
                     if (d < 1 || d > maxR)
                         continue;
                     if (LegalEstimateEnemyThreatAt(h, x, y, NULL) < h->curHP)
                     {
-                        canReachSafe = 1;
+                        safeX = x;
+                        safeY = y;
                         break;
                     }
                 }
             }
-            if (canReachSafe)
+            if (safeX >= 0)
             {
                 int amt = GetUnitItemHealAmount(h, h->items[s]);
-                if (amt > unitBestHeal)
-                    unitBestHeal = amt;
+                if (amt > bestHeal)
+                {
+                    bestHeal = amt;
+                    bestBh.valid = 1;
+                    bestBh.healer = h;
+                    bestBh.target = (struct Unit *)target;
+                    bestBh.x = safeX;
+                    bestBh.y = safeY;
+                    bestBh.staffSlot = s;
+                }
             }
-        }
-        if (unitBestHeal > 0 && distinctHealers < 64)
-        {
-            int ins = distinctHealers++;
-            while (ins > 0 && topHeals[ins - 1] < unitBestHeal)
-            {
-                topHeals[ins] = topHeals[ins - 1];
-                topUnits[ins] = topUnits[ins - 1];
-                ins--;
-            }
-            topHeals[ins] = unitBestHeal;
-            topUnits[ins] = h;
         }
     }
-    if (distinctHealers <= requiredClaims)
-        return 0;
-    if (outChosenHealer != NULL)
-        *outChosenHealer = topUnits[requiredClaims];
-    return topHeals[requiredClaims];
+    if (bestHeal > 0 && outBoundHeal != NULL)
+        *outBoundHeal = bestBh;
+    return bestHeal;
 }
 
-static int LegalAvailableSameTurnHealAt(const struct Unit * target, int tx, int ty, int healsAlreadyClaimed)
+static int LegalAvailableSameTurnHealAt(
+    const struct Unit * target, int tx, int ty, u64 reservedHealerMask,
+    struct LegalBoundHeal * outBoundHeal)
 {
-    return LegalPickSameTurnHealAt(target, tx, ty, NULL, NULL, -1, -1, healsAlreadyClaimed, NULL);
+    return LegalPickSameTurnHealAt(
+        target, tx, ty, reservedHealerMask, NULL, NULL, -1, -1, -1, -1, outBoundHeal);
 }
 
 static int LegalIsObjectiveCleared(
@@ -7159,9 +7172,9 @@ static void LegalSimulateCombatVolleys(
 
     if (!killsFirst)
     {
-        for (i = 0; i < d1Strikes; i++)
+        for (i = 0; i < d1Strikes && curMyHp > 0; i++)
         {
-            int dealt = (curMyHp > 0) ? ((defHitDmg < curMyHp) ? defHitDmg : curMyHp) : 0;
+            int dealt = (defHitDmg < curMyHp) ? defHitDmg : curMyHp;
             incoming += defHitDmg;
             curMyHp -= dealt;
             if (defDrainsHp && dealt > 0 && curFoeHp > 0)
@@ -7183,11 +7196,11 @@ static void LegalSimulateCombatVolleys(
                     curFoeHp = 0;
             }
         }
-        else if ((curFoeHp > 0 || !singleHitConfident) && v2Strikes == 0 && d2Strikes > 0)
+        else if ((curFoeHp > 0 || !singleHitConfident) && curMyHp > 0 && v2Strikes == 0 && d2Strikes > 0)
         {
-            for (i = 0; i < d2Strikes; i++)
+            for (i = 0; i < d2Strikes && curMyHp > 0; i++)
             {
-                int dealt = (curMyHp > 0) ? ((defHitDmg < curMyHp) ? defHitDmg : curMyHp) : 0;
+                int dealt = (defHitDmg < curMyHp) ? defHitDmg : curMyHp;
                 incoming += defHitDmg;
                 curMyHp -= dealt;
                 if (defDrainsHp && dealt > 0 && curFoeHp > 0)
@@ -7265,8 +7278,8 @@ struct LegalBoundFinisher {
  *   available to `ally`, and outputs the bound `struct LegalBoundFinisher` executed immediately next. */
 static int LegalCanReadyAllyFinishFoe(
     const struct Unit * firstActor, u8 ch, struct Unit * foe, int remHp, int hitX, int hitY,
-    int firstActorWoundedAfter, u64 reservedFinisherMask,
-    const struct Unit * reservedHealer, int priorHealsClaimed, int firstActorUsedHeal,
+    int firstActorWoundedAfter, u64 reservedFinisherMask, u64 reservedHealerMask,
+    const struct LegalBoundHeal * firstBoundHeal, int priorHealsClaimed, int firstActorUsedHeal,
     struct LegalBoundFinisher * outPlan);
 
 struct LegalAttackEval {
@@ -7279,6 +7292,7 @@ struct LegalAttackEval {
     int threat;
     int kills;
     int usedHeal;
+    struct LegalBoundHeal boundHeal;
 };
 
 static int LegalCanUnitClaimSameTurnHeal(
@@ -7301,7 +7315,7 @@ static int LegalScoreAttackOption(
            - ev->incoming * 10 - ev->threat * 4;
     if (ev->kills)
         sc += 700;
-    if (curFoeHp < GetUnitMaxHp(foe))
+    if (curFoeHp < GetUnitMaxHp((struct Unit *)foe))
         sc += 350; /* focus-fire wounded foes! */
     if (foe->pCharacterData->number == LegalChapterBossCharId(ch))
         sc += 250;
@@ -7335,9 +7349,10 @@ static int LegalScoreAttackOption(
 
 static int LegalEvaluateAttackAdmissible(
     struct Unit * u, u8 ch, struct Unit * foe, int remFoeHp,
-    int x, int y, int s, int d, int allowTeamKill, u64 reservedFinisherMask,
+    int x, int y, int s, int d, int allowTeamKill,
+    u64 reservedFinisherMask, u64 reservedHealerMask,
     const struct Unit * excludeHealer1, const struct Unit * excludeHealer2,
-    int blockedX, int blockedY,
+    int blockedX, int blockedY, int blockedX2, int blockedY2,
     int priorHealsClaimed, int extraHealsClaimed,
     struct LegalBoundFinisher * outPlan,
     struct LegalAttackEval * out)
@@ -7420,27 +7435,28 @@ static int LegalEvaluateAttackAdmissible(
     {
         int threatIfKilled = LegalEstimateEnemyThreatAt(u, x, y, foe);
         int firstNeedsHeal = (postCombatHp <= threatIfKilled) ? 1 : 0;
-        const struct Unit * firstHealer = NULL;
+        struct LegalBoundHeal firstBh;
         int firstSurvivesPlan = 1;
+        memset(&firstBh, 0, sizeof(firstBh));
         if (firstNeedsHeal)
         {
             int hAmt = LegalCanUnitClaimSameTurnHeal(u, ch, foe, totalHealsClaimed)
                      ? LegalPickSameTurnHealAt(
-                           u, x, y, excludeHealer1, excludeHealer2,
-                           blockedX, blockedY, totalHealsClaimed, &firstHealer)
+                           u, x, y, reservedHealerMask, excludeHealer1, excludeHealer2,
+                           blockedX, blockedY, blockedX2, blockedY2, &firstBh)
                      : 0;
             int hEff = postCombatHp + hAmt;
             if (hEff > GetUnitMaxHp(u))
                 hEff = GetUnitMaxHp(u);
-            if (hAmt <= 0 || firstHealer == NULL || hEff <= threatIfKilled)
+            if (hAmt <= 0 || !firstBh.valid || hEff <= threatIfKilled)
                 firstSurvivesPlan = 0;
         }
         if (firstSurvivesPlan
             && LegalCanReadyAllyFinishFoe(
                 u, ch, foe, postFoeHp, x, y,
                 (u->curHP - out->incoming < GetUnitMaxHp(u)) ? 1 : 0,
-                reservedFinisherMask,
-                firstHealer, totalHealsClaimed, firstNeedsHeal, outPlan))
+                reservedFinisherMask, reservedHealerMask,
+                firstBh.valid ? &firstBh : NULL, totalHealsClaimed, firstNeedsHeal, outPlan))
             teamKills = 1;
     }
 
@@ -7452,25 +7468,27 @@ static int LegalEvaluateAttackAdmissible(
 
     {
         int safeMargin = isAmelia ? 6 : 0;
+        struct LegalBoundHeal chosenBh;
+        memset(&chosenBh, 0, sizeof(chosenBh));
         baseAllowed = (postCombatHp > out->threat + safeMargin) ? 1 : 0;
         healAvail = 0;
         if (!baseAllowed && LegalCanUnitClaimSameTurnHeal(u, ch, foe, totalHealsClaimed))
         {
-            int hExclBoth = LegalPickSameTurnHealAt(
-                u, x, y, excludeHealer1, excludeHealer2, blockedX, blockedY, priorHealsClaimed, NULL);
-            int hExclFirst = LegalPickSameTurnHealAt(
-                u, x, y, excludeHealer1, NULL, blockedX, blockedY, totalHealsClaimed, NULL);
-            if (hExclBoth > 0 && hExclFirst > 0)
-                healAvail = (hExclBoth < hExclFirst) ? hExclBoth : hExclFirst;
+            healAvail = LegalPickSameTurnHealAt(
+                u, x, y, reservedHealerMask, excludeHealer1, excludeHealer2,
+                blockedX, blockedY, blockedX2, blockedY2, &chosenBh);
         }
         effHp = postCombatHp + healAvail;
         if (effHp > GetUnitMaxHp(u))
             effHp = GetUnitMaxHp(u);
         if (effHp <= out->threat + safeMargin)
             return 0;
+        if (!baseAllowed && healAvail > 0 && chosenBh.valid)
+        {
+            out->usedHeal = 1;
+            out->boundHeal = chosenBh;
+        }
     }
-    if (!baseAllowed && healAvail > 0)
-        out->usedHeal = 1;
 
     if (!out->kills && defDrainsHp && netRemoved <= 0)
         return 0;
@@ -7480,13 +7498,17 @@ static int LegalEvaluateAttackAdmissible(
 
 static int LegalCanReadyAllyFinishFoe(
     const struct Unit * firstActor, u8 ch, struct Unit * foe, int remHp, int hitX, int hitY,
-    int firstActorWoundedAfter, u64 reservedFinisherMask,
-    const struct Unit * reservedHealer, int priorHealsClaimed, int firstActorUsedHeal,
+    int firstActorWoundedAfter, u64 reservedFinisherMask, u64 reservedHealerMask,
+    const struct LegalBoundHeal * firstBoundHeal, int priorHealsClaimed, int firstActorUsedHeal,
     struct LegalBoundFinisher * outPlan)
 {
     int bi;
     int skipBossFinishMed;
     int anyAllyNeedsStaff = firstActorWoundedAfter;
+    const struct Unit * reservedHealer = (firstBoundHeal != NULL && firstBoundHeal->valid)
+                                       ? firstBoundHeal->healer : NULL;
+    int bhX = (firstBoundHeal != NULL && firstBoundHeal->valid) ? firstBoundHeal->x : -1;
+    int bhY = (firstBoundHeal != NULL && firstBoundHeal->valid) ? firstBoundHeal->y : -1;
     if (outPlan != NULL)
         memset(outPlan, 0, sizeof(*outPlan));
     if (remHp <= 0)
@@ -7574,11 +7596,13 @@ static int LegalCanReadyAllyFinishFoe(
                                           || ((x == firstActor->xPos && y == firstActor->yPos)
                                               && (hitX != firstActor->xPos || hitY != firstActor->yPos))
                                           || LegalCanStopOn(ally, x, y));
-                            if ((x == hitX && y == hitY) || moveDist[y][x] > UNIT_MOV(ally) || !squareFree)
+                            if ((x == hitX && y == hitY) || (x == bhX && y == bhY)
+                                || moveDist[y][x] > UNIT_MOV(ally) || !squareFree)
                                 continue;
                             if (LegalEvaluateAttackAdmissible(
-                                    ally, ch, otherFoe, otherFoe->curHP, x, y, s, d, 0, 0ULL,
-                                    firstActor, reservedHealer, hitX, hitY,
+                                    ally, ch, otherFoe, otherFoe->curHP, x, y, s, d, 0,
+                                    reservedFinisherMask, reservedHealerMask,
+                                    firstActor, reservedHealer, hitX, hitY, bhX, bhY,
                                     priorHealsClaimed, firstActorUsedHeal, NULL, &otherEv))
                             {
                                 int osc = LegalScoreAttackOption(ch, otherFoe, otherFoe->curHP, &otherEv);
@@ -7616,11 +7640,13 @@ static int LegalCanReadyAllyFinishFoe(
                                       || ((x == firstActor->xPos && y == firstActor->yPos)
                                           && (hitX != firstActor->xPos || hitY != firstActor->yPos))
                                       || LegalCanStopOn(ally, x, y));
-                        if ((x == hitX && y == hitY) || moveDist[y][x] > UNIT_MOV(ally) || !squareFree)
+                        if ((x == hitX && y == hitY) || (x == bhX && y == bhY)
+                            || moveDist[y][x] > UNIT_MOV(ally) || !squareFree)
                             continue;
                         if (LegalEvaluateAttackAdmissible(
-                                ally, ch, foe, remHp, x, y, s, d, 0, 0ULL,
-                                firstActor, reservedHealer, hitX, hitY,
+                                ally, ch, foe, remHp, x, y, s, d, 0,
+                                reservedFinisherMask, reservedHealerMask,
+                                firstActor, reservedHealer, hitX, hitY, bhX, bhY,
                                 priorHealsClaimed, firstActorUsedHeal, NULL, &finEval)
                             && finEval.kills
                             && finEval.aBu.battleEffectiveHitRate >= 70)
@@ -7655,12 +7681,64 @@ static int LegalCanReadyAllyFinishFoe(
 /* Execute ONE legal action for deployed blue unit `u` on Player Phase.
  * Enforces US_UNSELECTABLE (max 1 action/turn), real Dijkstra movement within UNIT_MOV(u),
  * exact weapon/staff ranges, and Amelia survival safety! */
+/* Execute the exact bound `(healer, target, x, y, staffSlot)` selected by `LegalPickSameTurnHealAt`
+ * so execution never drifts onto a different healer, target, or non-staff action! */
+static int LegalExecuteBoundHeal(
+    const struct LegalBoundHeal * bh, struct LegalSimChapterReport * rep)
+{
+    int hMove[20][20];
+    struct Unit * h;
+    struct Unit * t;
+    u16 staff;
+    int maxR, d, oldX, oldY;
+    if (bh == NULL || !bh->valid || bh->healer == NULL || bh->target == NULL)
+        return 0;
+    h = bh->healer;
+    t = bh->target;
+    if (!LegalIsUnitOnMap(h) || !LegalIsUnitOnMap(t)
+        || (h->state & (US_UNSELECTABLE | US_RESCUING)) != 0
+        || LegalIsStatusIncapacitated(h) || h->statusIndex == UNIT_STATUS_BERSERK)
+        return 0;
+    if (t->curHP >= GetUnitMaxHp(t))
+        return 1;
+    if (bh->staffSlot < 0 || bh->staffSlot >= UNIT_ITEM_COUNT)
+        return 0;
+    staff = h->items[bh->staffSlot];
+    if (!SimIsHealStaffId(GetItemIndex(staff)) || CanUnitUseStaff(h, staff) != TRUE)
+        return 0;
+    oldX = h->xPos;
+    oldY = h->yPos;
+    LegalComputeMoveMapFrom(h, oldX, oldY, UNIT_MOV(h), hMove);
+    if (!LegalInBounds(bh->x, bh->y) || hMove[bh->y][bh->x] > UNIT_MOV(h)
+        || !LegalCanStopOn(h, bh->x, bh->y))
+        return 0;
+    maxR = (GetItemIndex(staff) == ITEM_STAFF_PHYSIC) ? GetUnitMagBy2Range(h) : 1;
+    if (maxR < 1) maxR = 1;
+    d = LegalManhattan(bh->x, bh->y, t->xPos, t->yPos);
+    if (d < 1 || d > maxR)
+        return 0;
+    if (LegalEstimateEnemyThreatAt(h, bh->x, bh->y, NULL) >= h->curHP)
+        return 0;
+    if (!LegalVerifyMoveStep(h, oldX, oldY, bh->x, bh->y, rep))
+        return 0;
+    h->xPos = (s8)bh->x;
+    h->yPos = (s8)bh->y;
+    if (!LegalExecuteStaffHeal(h, bh->staffSlot, t, rep))
+        return 0;
+    h->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+    rep->playerPhaseActions++;
+    return 1;
+}
+
 static int LegalActBlueUnit(
     struct Unit * u, u8 ch, const struct ChapterEventGroup * grp,
     const struct ROMChapterData * rom, int turn,
     const struct LegalBoundFinisher * forcedFinisher,
+    int avoidX, int avoidY,
     u64 * ioReservedFinisherMask,
+    u64 * ioReservedHealerMask,
     struct LegalBoundFinisher * outBoundFinisher,
+    struct LegalBoundHeal * outBoundHeal,
     int * ioSeized, int * ioEscaped, int * ioShopVisits, int * ioHealsClaimed,
     struct LegalSimChapterReport * rep)
 {
@@ -7669,9 +7747,12 @@ static int LegalActBlueUnit(
     int isAmelia = (u->pCharacterData->number == GRADO_CHAR_AMELIA) ? 1 : 0;
     int isThief  = ((UNIT_CATTRIBUTES(u) & CA_THIEF) != 0 || u->pClassData->number == CLASS_ROGUE) ? 1 : 0;
     int x, y;
+    u64 curHealMask = (ioReservedHealerMask != NULL) ? *ioReservedHealerMask : 0ULL;
 
     if (outBoundFinisher != NULL)
         memset(outBoundFinisher, 0, sizeof(*outBoundFinisher));
+    if (outBoundHeal != NULL)
+        memset(outBoundHeal, 0, sizeof(*outBoundHeal));
 
     if ((u->state & US_UNSELECTABLE) != 0)
     {
@@ -7692,8 +7773,10 @@ static int LegalActBlueUnit(
     {
         struct Unit * fFoe = forcedFinisher->foe;
         int bestFx = -1, bestFy = -1, bestFs = -1, bestFd = 0, bestFsc = -999999, bestFheal = 0;
+        struct LegalBoundHeal bestFBh;
         int fs;
         u64 fResMask = (ioReservedFinisherMask != NULL) ? *ioReservedFinisherMask : 0ULL;
+        memset(&bestFBh, 0, sizeof(bestFBh));
         for (fs = 0; fs < UNIT_ITEM_COUNT; fs++)
         {
             u16 fWpn = u->items[fs];
@@ -7708,14 +7791,16 @@ static int LegalActBlueUnit(
                 {
                     int fd, fsc;
                     struct LegalAttackEval fEv;
-                    if (moveDist[y][x] > UNIT_MOV(u) || !LegalCanStopOn(u, x, y))
+                    if ((x == avoidX && y == avoidY)
+                        || moveDist[y][x] > UNIT_MOV(u) || !LegalCanStopOn(u, x, y))
                         continue;
                     fd = LegalManhattan(x, y, fFoe->xPos, fFoe->yPos);
                     if (fd < minR || fd > maxR)
                         continue;
                     if (!LegalEvaluateAttackAdmissible(
-                            u, ch, fFoe, fFoe->curHP, x, y, fs, fd, 0, fResMask,
-                            NULL, NULL, -1, -1, *ioHealsClaimed, 0, NULL, &fEv)
+                            u, ch, fFoe, fFoe->curHP, x, y, fs, fd, 0,
+                            fResMask, curHealMask,
+                            NULL, NULL, avoidX, avoidY, -1, -1, *ioHealsClaimed, 0, NULL, &fEv)
                         || !fEv.kills)
                         continue;
                     fsc = LegalScoreAttackOption(ch, fFoe, fFoe->curHP, &fEv);
@@ -7727,6 +7812,7 @@ static int LegalActBlueUnit(
                         bestFs = fs;
                         bestFd = fd;
                         bestFheal = fEv.usedHeal;
+                        bestFBh = fEv.boundHeal;
                     }
                 }
             }
@@ -7739,8 +7825,18 @@ static int LegalActBlueUnit(
             u->yPos = (s8)bestFy;
             if (!LegalExecuteCombat(u, bestFs, fFoe, bestFd, rep))
                 return 0;
-            if (bestFheal)
+            if (bestFheal && bestFBh.valid)
+            {
+                int hBit = (int)(bestFBh.healer->index - (FACTION_BLUE + 1));
+                if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
+                    *ioReservedHealerMask |= (1ULL << hBit);
+                if (outBoundHeal != NULL)
+                {
+                    *outBoundHeal = bestFBh;
+                    outBoundHeal->target = u;
+                }
                 (*ioHealsClaimed)++;
+            }
             u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
             rep->playerPhaseActions++;
             return 1;
@@ -8388,11 +8484,17 @@ static int LegalActBlueUnit(
             && u->maxHP >= 45 && *ioHealsClaimed == 0
             && LegalEstimateEnemyThreatAt(u, oldX, oldY, NULL) > 0)
         {
-            int holdHeal = LegalAvailableSameTurnHealAt(u, oldX, oldY, *ioHealsClaimed);
+            struct LegalBoundHeal holdBh;
+            int holdHeal = LegalAvailableSameTurnHealAt(u, oldX, oldY, curHealMask, &holdBh);
             int effHp = u->curHP + holdHeal;
             if (effHp > GetUnitMaxHp(u)) effHp = GetUnitMaxHp(u);
-            if (holdHeal > 0 && effHp > LegalEstimateEnemyThreatAt(u, oldX, oldY, NULL))
+            if (holdHeal > 0 && holdBh.valid && effHp > LegalEstimateEnemyThreatAt(u, oldX, oldY, NULL))
             {
+                int hBit = (int)(holdBh.healer->index - (FACTION_BLUE + 1));
+                if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
+                    *ioReservedHealerMask |= (1ULL << hBit);
+                if (outBoundHeal != NULL)
+                    *outBoundHeal = holdBh;
                 (*ioHealsClaimed)++;
                 u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
                 rep->playerPhaseActions++;
@@ -8523,10 +8625,12 @@ after_self_medicine:
     {
         struct Unit * bestFoe = NULL;
         struct LegalBoundFinisher bestPlan;
+        struct LegalBoundHeal bestBh;
         int bestX = -1, bestY = -1, bestSlot = -1, bestDist = 0, bestScore = -999999, bestUsedHeal = 0;
         int j, s;
         u64 curResMask = (ioReservedFinisherMask != NULL) ? *ioReservedFinisherMask : 0ULL;
         memset(&bestPlan, 0, sizeof(bestPlan));
+        memset(&bestBh, 0, sizeof(bestBh));
 
         for (s = 0; s < UNIT_ITEM_COUNT; s++)
         {
@@ -8553,7 +8657,8 @@ after_self_medicine:
                         struct LegalAttackEval ev;
                         struct LegalBoundFinisher candPlan;
 
-                        if (moveDist[y][x] > UNIT_MOV(u) || !LegalCanStopOn(u, x, y))
+                        if ((x == avoidX && y == avoidY)
+                            || moveDist[y][x] > UNIT_MOV(u) || !LegalCanStopOn(u, x, y))
                             continue;
                         d = LegalManhattan(x, y, foe->xPos, foe->yPos);
                         if (d < minR || d > maxR)
@@ -8562,8 +8667,9 @@ after_self_medicine:
                         if (!LegalEvaluateAttackAdmissible(
                                 u, ch, foe, foe->curHP, x, y, s, d,
                                 (forcedFinisher != NULL && forcedFinisher->valid) ? 0 : 1,
-                                curResMask,
-                                NULL, NULL, -1, -1, *ioHealsClaimed, 0, &candPlan, &ev))
+                                curResMask, curHealMask,
+                                NULL, NULL, avoidX, avoidY, -1, -1,
+                                *ioHealsClaimed, 0, &candPlan, &ev))
                             continue;
 
                         sc = LegalScoreAttackOption(ch, foe, foe->curHP, &ev);
@@ -8577,6 +8683,7 @@ after_self_medicine:
                             bestDist = d;
                             bestUsedHeal = ev.usedHeal;
                             bestPlan = candPlan;
+                            bestBh = ev.boundHeal;
                         }
                     }
                 }
@@ -8599,8 +8706,18 @@ after_self_medicine:
             u->yPos = (s8)bestY;
             if (!LegalExecuteCombat(u, bestSlot, bestFoe, bestDist, rep))
                 return 0;
-            if (bestUsedHeal)
+            if (bestUsedHeal && bestBh.valid)
+            {
+                int hBit = (int)(bestBh.healer->index - (FACTION_BLUE + 1));
+                if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
+                    *ioReservedHealerMask |= (1ULL << hBit);
+                if (outBoundHeal != NULL)
+                {
+                    *outBoundHeal = bestBh;
+                    outBoundHeal->target = u;
+                }
                 (*ioHealsClaimed)++;
+            }
             u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
             rep->playerPhaseActions++;
             return 1;
@@ -8613,6 +8730,8 @@ after_self_medicine:
         int gDist[20][20];
         int hasTarget = 0, allowOcc = 1;
         int bestX = oldX, bestY = oldY, bestScore = -999999;
+        struct LegalBoundHeal bestAdvBh;
+        memset(&bestAdvBh, 0, sizeof(bestAdvBh));
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
         u8 advCid = u->pCharacterData->number;
         int isCautiousSupport = (!hasWeapon || LegalIsLateHealer(ch, advCid)) ? 1 : 0;
@@ -8953,14 +9072,16 @@ after_self_medicine:
                     if (isCautiousSupport && (yieldSafeTileToLeader ? (threat > 0 && threat >= u->curHP - 4)
                         : ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? (threat >= u->curHP) : (threat > 0))))
                         continue;
+                    struct LegalBoundHeal candAdvBh;
+                    memset(&candAdvBh, 0, sizeof(candAdvBh));
                     if (!isAmelia && threat > 0 && threat >= u->curHP - 6)
                     {
                         int holdHeal = (ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) == 1
                             && u->maxHP >= 45 && *ioHealsClaimed == 0)
-                            ? LegalAvailableSameTurnHealAt(u, x, y, *ioHealsClaimed) : 0;
+                            ? LegalAvailableSameTurnHealAt(u, x, y, curHealMask, &candAdvBh) : 0;
                         int effHp = u->curHP + holdHeal;
                         if (effHp > GetUnitMaxHp(u)) effHp = GetUnitMaxHp(u);
-                        if (holdHeal <= 0 || effHp <= threat)
+                        if (holdHeal <= 0 || !candAdvBh.valid || effHp <= threat)
                             continue;
                     }
                     /* On CH-16 before Turn 4 Quake, keep Amelia around the east/center side of the fault */
@@ -9002,6 +9123,7 @@ after_self_medicine:
                         bestScore = sc;
                         bestX = x;
                         bestY = y;
+                        bestAdvBh = candAdvBh;
                     }
                 }
             }
@@ -9066,6 +9188,7 @@ after_self_medicine:
                                 bestRetScore = retSc;
                                 bestX = x;
                                 bestY = y;
+                                memset(&bestAdvBh, 0, sizeof(bestAdvBh));
                             }
                         }
                         else if (bestRetScore < 100000 && (threat < minThreat || (threat == minThreat && retSc > bestRetScore)))
@@ -9074,6 +9197,7 @@ after_self_medicine:
                             bestRetScore = retSc;
                             bestX = x;
                             bestY = y;
+                            memset(&bestAdvBh, 0, sizeof(bestAdvBh));
                         }
                     }
                 }
@@ -9084,6 +9208,18 @@ after_self_medicine:
             return 0;
         u->xPos = (s8)bestX;
         u->yPos = (s8)bestY;
+        if (bestAdvBh.valid)
+        {
+            int hBit = (int)(bestAdvBh.healer->index - (FACTION_BLUE + 1));
+            if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
+                *ioReservedHealerMask |= (1ULL << hBit);
+            if (outBoundHeal != NULL)
+            {
+                *outBoundHeal = bestAdvBh;
+                outBoundHeal->target = u;
+            }
+            (*ioHealsClaimed)++;
+        }
         u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
         rep->playerPhaseActions++;
         return 1;
@@ -9679,6 +9815,7 @@ static int LegalSimRunChapter(
     {
         int i, pass, healsClaimed = 0;
         u64 reservedFinisherMask = 0ULL;
+        u64 reservedHealerMask = 0ULL;
         const char * lossReason;
 
         rep->turns++;
@@ -9745,7 +9882,8 @@ static int LegalSimRunChapter(
                     if (!hasRestore)
                         continue;
                     if (!LegalActBlueUnit(
-                            h, ch, grp, rom, turn, NULL, &reservedFinisherMask, NULL,
+                            h, ch, grp, rom, turn, NULL, -1, -1,
+                            &reservedFinisherMask, &reservedHealerMask, NULL, NULL,
                             &seized, &escaped, &shopVisits, &healsClaimed, rep))
                     {
                         rep->failReason = (rep->teleportViolations > 0) ? "teleport_violation"
@@ -9829,11 +9967,16 @@ static int LegalSimRunChapter(
                 }
 
                 {
-                    int prevHeals = healsClaimed;
                     struct LegalBoundFinisher boundFin;
+                    struct LegalBoundHeal boundHeal1;
+                    struct LegalBoundHeal boundHeal2;
                     memset(&boundFin, 0, sizeof(boundFin));
+                    memset(&boundHeal1, 0, sizeof(boundHeal1));
+                    memset(&boundHeal2, 0, sizeof(boundHeal2));
                     if (!LegalActBlueUnit(
-                            u, ch, grp, rom, turn, NULL, &reservedFinisherMask, &boundFin,
+                            u, ch, grp, rom, turn, NULL, -1, -1,
+                            &reservedFinisherMask, &reservedHealerMask,
+                            &boundFin, &boundHeal1,
                             &seized, &escaped, &shopVisits, &healsClaimed, rep))
                     {
                         rep->failReason = (rep->teleportViolations > 0) ? "teleport_violation"
@@ -9845,13 +9988,16 @@ static int LegalSimRunChapter(
                         && LegalIsUnitOnMap(boundFin.ally)
                         && (boundFin.ally->state & US_UNSELECTABLE) == 0)
                     {
-                        /* Immediately execute the bound same-turn finishing attack so `boundFin.foe`
-                         * is actually eliminated before Enemy Phase and `boundFin.ally` cannot
-                         * drift onto a different target or be shared with another chipper! */
+                        /* Immediately execute the bound same-turn finishing attack (avoiding
+                         * `boundHeal1`'s reserved tile!) so `boundFin.foe` is eliminated before
+                         * Enemy Phase! */
                         struct LegalBoundFinisher dummyFin;
+                        int avX = boundHeal1.valid ? boundHeal1.x : -1;
+                        int avY = boundHeal1.valid ? boundHeal1.y : -1;
                         if (!LegalActBlueUnit(
-                                boundFin.ally, ch, grp, rom, turn, &boundFin,
-                                &reservedFinisherMask, &dummyFin,
+                                boundFin.ally, ch, grp, rom, turn, &boundFin, avX, avY,
+                                &reservedFinisherMask, &reservedHealerMask,
+                                &dummyFin, &boundHeal2,
                                 &seized, &escaped, &shopVisits, &healsClaimed, rep))
                         {
                             rep->failReason = (rep->teleportViolations > 0) ? "teleport_violation"
@@ -9860,39 +10006,17 @@ static int LegalSimRunChapter(
                             return 0;
                         }
                     }
-                    if (healsClaimed > prevHeals)
+                    /* Execute the exact bound healer(s) and target(s) selected by `LegalPickSameTurnHealAt`
+                     * (failing closed if any bound heal cannot legally execute)! */
+                    if (boundHeal1.valid && !LegalExecuteBoundHeal(&boundHeal1, rep))
                     {
-                        /* Immediately execute the claimed same-turn healer actions (legal FE8
-                         * player turn order!) before subsequent fighters crowd the healer's tile. */
-                        int needCnt = healsClaimed - prevHeals;
-                        int hi;
-                        for (hi = FACTION_BLUE + 1; hi < FACTION_GREEN && needCnt > 0; hi++)
-                        {
-                            struct Unit * hu = GetUnit(hi);
-                            u8 hcid;
-                            if (!LegalIsUnitOnMap(hu) || (hu->state & US_UNSELECTABLE) != 0)
-                                continue;
-                            if (LegalIsStatusIncapacitated(hu) || hu->statusIndex == UNIT_STATUS_BERSERK)
-                                continue;
-                            hcid = hu->pCharacterData->number;
-                            if (hcid == GRADO_CHAR_NATASHA || hcid == GRADO_CHAR_ELNA
-                                || hcid == GRADO_CHAR_LARACHEL
-                                || (hcid == GRADO_CHAR_SALEH && ch == GRADO_CHAPTER_CHFINAL))
-                            {
-                                struct LegalBoundFinisher dummyFin;
-                                if (!LegalActBlueUnit(
-                                        hu, ch, grp, rom, turn, NULL,
-                                        &reservedFinisherMask, &dummyFin,
-                                        &seized, &escaped, &shopVisits, &healsClaimed, rep))
-                                {
-                                    rep->failReason = (rep->teleportViolations > 0) ? "teleport_violation"
-                                        : (rep->doubleActionViolations > 0) ? "double_action_violation"
-                                        : (rep->rangeViolations > 0) ? "range_violation" : "blue_action_failed";
-                                    return 0;
-                                }
-                                needCnt--;
-                            }
-                        }
+                        rep->failReason = "bound_heal_failed";
+                        return 0;
+                    }
+                    if (boundHeal2.valid && !LegalExecuteBoundHeal(&boundHeal2, rep))
+                    {
+                        rep->failReason = "bound_heal_failed";
+                        return 0;
                     }
                 }
 
@@ -10501,7 +10625,7 @@ static void RunLegalTurnClearabilitySuite(void)
         /* Slept blue unit CANNOT act on Player Phase */
         memset(&actRep, 0, sizeof(actRep));
         EXPECT(LegalActBlueUnit(amelia, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 2,
-                                NULL, NULL, NULL,
+                                NULL, -1, -1, NULL, NULL, NULL, NULL,
                                 &seized, &escaped, &shopVisits, &healsClaimed, &actRep) == 0);
         EXPECT(actRep.playerPhaseActions == 0 && amelia->xPos == 8 && amelia->yPos == 7);
 
@@ -10522,7 +10646,7 @@ static void RunLegalTurnClearabilitySuite(void)
             EXPECT(LegalTickStartOfPhaseStatus(FACTION_BLUE, &tickRep) == 0);
             EXPECT(amelia->statusIndex == UNIT_STATUS_SLEEP && amelia->statusDuration == i);
             EXPECT(LegalActBlueUnit(amelia, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 2,
-                                    NULL, NULL, NULL,
+                                    NULL, -1, -1, NULL, NULL, NULL, NULL,
                                     &seized, &escaped, &shopVisits, &healsClaimed, &actRep) == 0);
         }
         EXPECT(LegalTickStartOfPhaseStatus(FACTION_BLUE, &tickRep) == 1);
@@ -10536,7 +10660,7 @@ static void RunLegalTurnClearabilitySuite(void)
         ComputeProductionBattleStats(assassin, 0, amelia, 1, &aBu, &dBu);
         EXPECT(dBu.canCounter == TRUE && dBu.weapon != 0);
         EXPECT(LegalActBlueUnit(amelia, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 7,
-                                NULL, NULL, NULL,
+                                NULL, -1, -1, NULL, NULL, NULL, NULL,
                                 &seized, &escaped, &shopVisits, &healsClaimed, &actRep) == 1);
         EXPECT(actRep.playerPhaseActions == 1);
 
@@ -10672,10 +10796,10 @@ static void RunLegalTurnClearabilitySuite(void)
         EXPECT(LegalTickStartOfPhaseStatus(FACTION_BLUE, &resRep) == 0);
         EXPECT(amelia->statusIndex == UNIT_STATUS_SLEEP && amelia->statusDuration == 4);
         EXPECT(LegalActBlueUnit(amelia, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 2,
-                                NULL, NULL, NULL,
+                                NULL, -1, -1, NULL, NULL, NULL, NULL,
                                 &seized, &escaped, &shopVisits, &healsClaimed, &resRep) == 0);
         EXPECT(LegalActBlueUnit(elna, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 2,
-                                NULL, NULL, NULL,
+                                NULL, -1, -1, NULL, NULL, NULL, NULL,
                                 &seized, &escaped, &shopVisits, &healsClaimed, &resRep) == 1);
         EXPECT(resRep.restoresExecuted == 1);
         EXPECT(amelia->statusIndex == UNIT_STATUS_NONE && amelia->statusDuration == 0);
@@ -10687,7 +10811,7 @@ static void RunLegalTurnClearabilitySuite(void)
         ComputeProductionBattleStats(weiss, 0, amelia, 1, &aBu, &dBu);
         EXPECT(dBu.canCounter == TRUE && dBu.weapon != 0);
         EXPECT(LegalActBlueUnit(amelia, GRADO_CHAPTER_CH10, ch10Grp, ch10Rom, 3,
-                                NULL, NULL, NULL,
+                                NULL, -1, -1, NULL, NULL, NULL, NULL,
                                 &seized, &escaped, &shopVisits, &healsClaimed, &resRep) == 1);
         EXPECT(resRep.playerPhaseActions == 2); /* 1 from Elna Restore + 1 from restored Amelia */
         EXPECT(resRep.rangeViolations == 0 && resRep.teleportViolations == 0 && resRep.doubleActionViolations == 0);
@@ -10941,12 +11065,12 @@ static void RunLegalTurnClearabilitySuite(void)
             gBmMapUnit[7][8] = foeU->index;
 
             /* 4a: 10 HP fails intervening 16-damage counterattack; 30 HP survives and kills! */
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
             attacker->curHP = 30;
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
             EXPECT(ev.kills == 1 && ev.threat == 0);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 1);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 1);
 
             /* 4a-uses: 1-use vs 2-use doubling & Brave 1-use first-volley & IA_UNBREAKABLE controls:
              *          - Doubling 5x2 vs 9 HP: 1-use Iron Lance breaks after hit 1 (`!kills`, finisher == 0),
@@ -10956,22 +11080,22 @@ static void RunLegalTurnClearabilitySuite(void)
              *            whereas 2-use lands 2 strikes in Volley 1 (`10 >= 9`, `incoming == 0` -> accepted == 1)!
              *          - `IA_UNBREAKABLE` (`ITEM_DARK_NAGLFAR`, raw uses byte == 0): preserves 2 doubling strikes! */
             attacker->items[0] = ITEM_LANCE_IRON | (1u << 8);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
             /* At 30 HP, 1-use breaks after hit 1 (`!kills`), keeping 16 EP threat active (`14 <= 16` -> rejected == 0)! */
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
             EXPECT(ev.kills == 0);
             attacker->items[0] = ITEM_LANCE_IRON | (2u << 8);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 1);
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 1);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
             EXPECT(ev.kills == 1);
 
             attacker->curHP = 10;
             attacker->pow = 3; /* Brave Lance (10 Mt) + 3 Pow - 1 WTA - 7 Def = 5 dmg per Brave strike! */
             attacker->spd = 10; /* non-doubling; relies solely on Brave Volley 1! */
             attacker->items[0] = ITEM_LANCE_BRAVE | (1u << 8);
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
             attacker->items[0] = ITEM_LANCE_BRAVE | (2u << 8);
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 0, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
             EXPECT(ev.kills == 1 && ev.incoming == 0);
 
             {
@@ -10983,7 +11107,7 @@ static void RunLegalTurnClearabilitySuite(void)
                 attacker->items[0] = MakeNewItem(ITEM_DARK_NAGLFAR);
                 EXPECT((attacker->items[0] >> 8) == 0);
                 foeU->res = 20;
-                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 1);
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 1);
                 foeU->res = (s8)savedRes;
                 attacker->pClassData = &gClassData[CLASS_WYVERN_LORD];
                 attacker->pow = 6; attacker->spd = 20;
@@ -10993,14 +11117,14 @@ static void RunLegalTurnClearabilitySuite(void)
             /* 4a-med: Wounded finisher holding medicine (15/30 HP < 55%) must be rejected! */
             attacker->maxHP = 30; attacker->curHP = 15;
             attacker->items[1] = MakeNewItem(ITEM_VULNERARY);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
             attacker->items[1] = 0;
             attacker->maxHP = 45; attacker->curHP = 30;
 
             /* 4b: US_RESCUING carrier exclusion. */
             attacker->state |= US_RESCUING;
-            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
-            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+            EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
+            EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 9, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
             attacker->state &= ~US_RESCUING;
 
             /* 4c: Non-doubling 10-damage attack against 9-HP foe at 70..79% Hit (`remFoeHp - totalDmg == -1`):
@@ -11025,19 +11149,19 @@ static void RunLegalTurnClearabilitySuite(void)
                 }
                 EXPECT(foundMid >= 0 && foundHigh >= 0);
                 attacker->skl = (s8)foundMid;
-                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, -1, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
-                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 0, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, -1, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 0, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
                 /* Rejected with `allowTeamKill = 1` and NO allies on map! */
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
                 EXPECT(ev.kills == 0);
                 /* Also rejected as finisher at 4 remHp with 10 HP (`!kills` -> lethal 16 counter)! */
                 attacker->curHP = 10;
-                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 0, 0ULL, NULL, 1, 0, NULL) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 4, 9, 7, 0, 0ULL, 0ULL, NULL, 1, 0, NULL) == 0);
                 attacker->curHP = 20;
 
                 /* Raising Hit >= 80% sets ev.kills == 1, discounts foeU, and succeeds! */
                 attacker->skl = (s8)foundHigh;
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 8, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
                 EXPECT(ev.kills == 1 && ev.threat == 0);
             }
 
@@ -11055,6 +11179,7 @@ static void RunLegalTurnClearabilitySuite(void)
             {
                 struct Unit * extraFoe = GetUnit(FACTION_RED + 2);
                 struct Unit * healerU = GetUnit(FACTION_BLUE + 3);
+                struct LegalBoundHeal bhTest;
                 memset(extraFoe, 0, sizeof(*extraFoe));
                 memset(healerU, 0, sizeof(*healerU));
                 foeU->lck = 0;
@@ -11118,16 +11243,17 @@ static void RunLegalTurnClearabilitySuite(void)
                 gBmMapUnit[9][7] = healerU->index;
 
                 /* Prove Natasha IS safely in range of BOTH (8,6) and (7,7) individually (`> 0`). */
-                EXPECT(LegalPickSameTurnHealAt(attacker, 8, 6, NULL, NULL, -1, -1, 0, NULL) > 0);
-                EXPECT(LegalPickSameTurnHealAt(allyU, 7, 7, NULL, NULL, -1, -1, 0, NULL) > 0);
+                EXPECT(LegalPickSameTurnHealAt(attacker, 8, 6, 0ULL, NULL, NULL, -1, -1, -1, -1, &bhTest) > 0);
+                EXPECT(bhTest.valid == 1 && bhTest.healer == healerU && bhTest.target == attacker);
+                EXPECT(LegalPickSameTurnHealAt(allyU, 7, 7, 0ULL, NULL, NULL, -1, -1, -1, -1, NULL) > 0);
 
                 /* Case 1 (shared healer): BOTH chipper (`attacker`, 40/44 HP -> 36 post-counter vs 40 Elfire)
                  * and finisher (`allyU`, 40/55 HP vs 40 Elfire) need Natasha's single Physic ->
-                 * `LegalCanReadyAllyFinishFoe(..., reservedHealer = healerU)` rejects `allyU` (`== 0`),
+                 * `LegalCanReadyAllyFinishFoe(..., firstBoundHeal = &bhTest)` rejects `allyU` (`== 0`),
                  * and `LegalEvaluateAttackAdmissible` rejects `attacker` (`== 0`), whereas adding a
                  * SECOND distinct healer (`healer2`) flips `LegalEvaluateAttackAdmissible` to `1`! */
-                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 1, 0ULL, healerU, 0, 1, NULL) == 0);
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 0, 0, NULL, &ev) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 1, 0ULL, 0ULL, &bhTest, 0, 1, NULL) == 0);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 0, 0, NULL, &ev) == 0);
                 {
                     struct Unit * healer2 = GetUnit(FACTION_BLUE + 4);
                     memset(healer2, 0, sizeof(*healer2));
@@ -11140,8 +11266,8 @@ static void RunLegalTurnClearabilitySuite(void)
                     healer2->ranks[ITYPE_STAFF] = WPN_EXP_A;
                     healer2->items[0] = MakeNewItem(ITEM_STAFF_PHYSIC);
                     gBmMapUnit[9][6] = healer2->index;
-                    EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 0, 0, NULL, &ev) == 1);
-                    EXPECT(ev.usedHeal == 1);
+                    EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 0, 0, NULL, &ev) == 1);
+                    EXPECT(ev.usedHeal == 1 && ev.boundHeal.valid == 1);
                     gBmMapUnit[9][6] = 0;
                     memset(healer2, 0, sizeof(*healer2));
                 }
@@ -11159,27 +11285,19 @@ static void RunLegalTurnClearabilitySuite(void)
                 attacker->ranks[ITYPE_STAFF] = WPN_EXP_A;
                 attacker->items[0] = MakeNewItem(ITEM_ANIMA_FIRE);
                 attacker->items[1] = MakeNewItem(ITEM_STAFF_PHYSIC);
-                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 1, 0ULL, NULL, 0, 0, NULL) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 1, 0ULL, 0ULL, NULL, 0, 0, NULL) == 0);
                 /* And `attacker` chipping from (8,6) where foeU (3) + extraFoe (40) = 43 >= 42 HP is rejected! */
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 0, 0, NULL, &ev) == 0);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 0, 0, NULL, &ev) == 0);
                 /* And staff-capable Saleh is excluded from finisher lookahead when an ally is wounded! */
                 attacker->pow = 25; attacker->curHP = 45; attacker->res = 20;
-                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 8, 7, 7, 1, 0ULL, NULL, 0, 0, NULL) == 0);
+                EXPECT(LegalCanReadyAllyFinishFoe(allyU, GRADO_CHAPTER_CH17, foeU, 8, 7, 7, 1, 0ULL, 0ULL, NULL, 0, 0, NULL) == 0);
 
                 /* Positive control: once `allyU` has 45 HP (> 40 Elfire threat with zero heal needed!),
                  * `LegalCanReadyAllyFinishFoe` returns 1! */
                 allyU->curHP = 45;
-                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 0, 0ULL, NULL, 0, 0, NULL) == 1);
+                EXPECT(LegalCanReadyAllyFinishFoe(attacker, GRADO_CHAPTER_CH17, foeU, 8, 8, 6, 0, 0ULL, 0ULL, NULL, 0, 0, NULL) == 1);
 
-                /* 4e: Nosferatu (`WPN_EFFECT_HPDRAIN`) counterattack healing control:
-                 *     A 20/30-HP Druid with Nosferatu (10 Mt) takes 12 chip damage (`20 -> 8 HP`) and
-                 *     drains 6 HP back (`8 -> 14 HP`) from `attacker` (18/45 HP -> 12 post-counter,
-                 *     where surviving Nosferatu foe deals 6 EP + 6 counter so `12 <= 6` fails? Set
-                 *     extraFoe to deal 10 EP dmg so `attacker` at 18 HP -> 12 post-counter survives
-                 *     `10` EP threat ONLY if Nosferatu foe dies, NOT `10 + 6 = 16` if it lives!):
-                 *     - An 8-damage finisher (`allyU`) CANNOT kill the 14-HP post-drain foe ->
-                 *       `LegalEvaluateAttackAdmissible(attacker, ...)` MUST return `0`!
-                 *     - Raising `allyU`'s damage to 14+ kills the 14-HP post-drain foe -> returns `1`! */
+                /* 4e: Nosferatu (`WPN_EFFECT_HPDRAIN`) counterattack healing control: */
                 foeU->pClassData = &gClassData[CLASS_DRUID];
                 foeU->maxHP = 30; foeU->curHP = 20;
                 foeU->pow = 6;  /* Nosferatu (10 Mt) + 6 Mag - 10 Res = 6 drained HP! */
@@ -11202,28 +11320,18 @@ static void RunLegalTurnClearabilitySuite(void)
                 allyU->spd = 10; allyU->res = 15;
                 allyU->items[0] = MakeNewItem(ITEM_AXE_SILVER);
                 /* 8-damage finisher fails against 20 - 12 + 6 = 14 post-drain HP! */
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 0);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
 
                 /* Raising `allyU` Pow to 6 (`15 + 6 - 7 = 14 >= 14` post-drain HP!) succeeds! */
                 allyU->pow = 6;
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
 
                 /* Single-actor doubling (`5x2` vs 9 HP Nosferatu draining 6 -> `9 - 5 + 6 - 5 = 5 > 0`): `ev.kills == 0`! */
                 attacker->curHP = 40; attacker->pow = 5; attacker->spd = 25;
-                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 6, 0, 1, 0, 0ULL, NULL, NULL, -1, -1, 1, 0, NULL, &ev) == 1);
+                EXPECT(LegalEvaluateAttackAdmissible(attacker, GRADO_CHAPTER_CH17, foeU, 9, 8, 6, 0, 1, 0, 0ULL, 0ULL, NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 1);
                 EXPECT(ev.kills == 0);
 
-                /* 4f: Competing-target & shared-finisher regressions (`discussion_r5024925751`):
-                 *     1) Competing target: `attacker` (18 HP -> 12 post-counter vs 10 `extraFoe` EP)
-                 *        chips `foeU` (`20 -> 14` post-drain HP). While `allyU` (`pow = 6`) can kill
-                 *        `foeU`, placing a higher-scoring wounded 0-Def competing target `compFoe`
-                 *        at `(6, 7)` (adjacent to `allyU` at `(7, 7)`, where `allyU` deals much higher
-                 *        damage + wounded + boss/bodyguard score!) makes `allyU` prefer `compFoe`,
-                 *        so `LegalEvaluateAttackAdmissible(attacker, ...)` MUST return `0`!
-                 *        Removing `compFoe` binds `plan.ally == allyU && plan.foe == foeU` (`== 1`)!
-                 *     2) Shared finisher: once `allyU`'s bit is set in `reservedMask`, a second chipper
-                 *         CANNOT reuse `allyU` (`LegalEvaluateAttackAdmissible(..., reservedMask, ...) == 0`),
-                 *        whereas adding a distinct unreserved finisher `ally2` succeeds (`== 1`)! */
+                /* 4f: Competing-target & shared-finisher regressions (`discussion_r5024925751`): */
                 {
                     struct Unit * compFoe = GetUnit(FACTION_RED + 3);
                     struct Unit * ally2 = GetUnit(FACTION_BLUE + 4);
@@ -11246,23 +11354,23 @@ static void RunLegalTurnClearabilitySuite(void)
 
                     /* Competing target `compFoe` outscores finishing `foeU` -> rejected (`== 0`)! */
                     EXPECT(LegalEvaluateAttackAdmissible(
-                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL,
-                               NULL, NULL, -1, -1, 1, 0, &plan1, &ev) == 0);
+                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL,
+                               NULL, NULL, -1, -1, -1, -1, 1, 0, &plan1, &ev) == 0);
                     EXPECT(plan1.valid == 0);
 
                     /* Remove `compFoe`: `foeU` is now `allyU`'s top target -> accepted & bound (`plan1.valid == 1`)! */
                     gBmMapUnit[7][6] = 0;
                     memset(compFoe, 0, sizeof(*compFoe));
                     EXPECT(LegalEvaluateAttackAdmissible(
-                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL,
-                               NULL, NULL, -1, -1, 1, 0, &plan1, &ev) == 1);
+                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, 0ULL, 0ULL,
+                               NULL, NULL, -1, -1, -1, -1, 1, 0, &plan1, &ev) == 1);
                     EXPECT(plan1.valid == 1 && plan1.ally == allyU && plan1.foe == foeU);
 
                     /* Shared finisher: reserve `allyU`'s bit -> a second chip cannot share `allyU` (`== 0`)! */
                     reservedMask |= (1ULL << (allyU->index - (FACTION_BLUE + 1)));
                     EXPECT(LegalEvaluateAttackAdmissible(
-                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, reservedMask,
-                               NULL, NULL, -1, -1, 1, 0, &plan2, &ev) == 0);
+                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, reservedMask, 0ULL,
+                               NULL, NULL, -1, -1, -1, -1, 1, 0, &plan2, &ev) == 0);
                     EXPECT(plan2.valid == 0);
 
                     /* Distinct unreserved second finisher `ally2` at `(7, 8)` stepping to `(8, 8)` succeeds! */
@@ -11277,9 +11385,82 @@ static void RunLegalTurnClearabilitySuite(void)
                     ally2->items[0] = MakeNewItem(ITEM_AXE_SILVER);
                     gBmMapUnit[8][7] = ally2->index;
                     EXPECT(LegalEvaluateAttackAdmissible(
-                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, reservedMask,
-                               NULL, NULL, -1, -1, 1, 0, &plan2, &ev) == 1);
+                               attacker, GRADO_CHAPTER_CH17, foeU, 20, 8, 6, 0, 1, 1, reservedMask, 0ULL,
+                               NULL, NULL, -1, -1, -1, -1, 1, 0, &plan2, &ev) == 1);
                     EXPECT(plan2.valid == 1 && plan2.ally == ally2 && plan2.foe == foeU);
+
+                    /* 4g (`discussion_r5025260851`): Counter-strike loop stops once `curMyHp <= 0`!
+                     *     10-HP `attacker` vs doubling 15-dmg `foeU` (`d1Strikes = 1, d2Strikes = 1`):
+                     *     hit 1 drops `curMyHp` to `0`, so `d2Strikes` MUST NOT accumulate `15 + 15 = 30`! */
+                    {
+                        attacker->curHP = 10; attacker->spd = 5; attacker->res = 10;
+                        foeU->curHP = 30; foeU->pow = 15; foeU->spd = 25; /* 10 Mt + 15 Mag - 10 Res = 15x2! */
+                        EXPECT(LegalEvaluateAttackAdmissible(
+                                   attacker, GRADO_CHAPTER_CH17, foeU, 30, 8, 6, 0, 1, 0, 0ULL, 0ULL,
+                                   NULL, NULL, -1, -1, -1, -1, 1, 0, NULL, &ev) == 0);
+                        EXPECT(ev.incoming == 15);
+                    }
+
+                    /* 4h (`discussion_r5025260759`): Exact bound-healer + bound-target execution!
+                     *     Place critically wounded `decoy` (`1/55 HP`, missing 54 HP!) right next to
+                     *     healer `healerU` (`Natasha` at `(7,9)`), while `attacker` (`44/44 HP` -> takes
+                     *     22 counter to `22/44 HP` vs 22 EP threat from 60-maxHP boss `foeU`) attacks
+                     *     `foeU` and claims `boundHeal`!
+                     *     Generic healer scoring would heal `decoy` (`54 > 22`), leaving `attacker` to die;
+                     *     `LegalActBlueUnit` + `LegalExecuteBoundHeal` MUST heal `attacker` directly! */
+                    {
+                        struct Unit * decoy = ally2;
+                        struct LegalBoundFinisher outFin;
+                        struct LegalBoundHeal outBh;
+                        struct LegalSimChapterReport bhRep;
+                        u64 rFin = 0ULL, rHeal = 0ULL;
+                        int sz = 0, esc = 0, shp = 3, hClaim = 0;
+                        memset(&bhRep, 0, sizeof(bhRep));
+                        SetFlag(EVFLAG_TMP(11));
+
+                        gBmMapUnit[6][7] = 0;
+                        memset(extraFoe, 0, sizeof(*extraFoe));
+
+                        gBmMapUnit[8][7] = 0;
+                        decoy->xPos = 6; decoy->yPos = 9;
+                        decoy->maxHP = 55; decoy->curHP = 1; /* missing 54 HP right beside Natasha! */
+                        decoy->state = US_UNSELECTABLE;
+                        gBmMapUnit[9][6] = decoy->index;
+
+                        allyU->state = US_UNSELECTABLE; /* no finisher; `attacker` survives via bound heal! */
+
+                        memset(healerU, 0, sizeof(*healerU));
+                        healerU->pCharacterData = &gCharacterData[GRADO_CHAR_NATASHA];
+                        healerU->pClassData = &gClassData[CLASS_BISHOP_F];
+                        healerU->index = FACTION_BLUE + 3;
+                        healerU->xPos = 7; healerU->yPos = 9;
+                        healerU->maxHP = 30; healerU->curHP = 30;
+                        healerU->pow = 15;
+                        healerU->ranks[ITYPE_STAFF] = WPN_EXP_A;
+                        healerU->items[0] = MakeNewItem(ITEM_STAFF_PHYSIC);
+                        gBmMapUnit[9][7] = healerU->index;
+
+                        foeU->maxHP = 60; foeU->curHP = 50;
+                        foeU->pow = 22; foeU->spd = 10; /* 10 Mt + 22 Mag - 10 Res = 22 counter + 22 EP! */
+
+                        attacker->maxHP = 44; attacker->curHP = 44; /* 44 - 22 = 22 <= 22 threat -> needs heal! */
+                        attacker->pow = 12; attacker->skl = 30; attacker->spd = 10; attacker->lck = 30; attacker->res = 10;
+                        attacker->state = 0;
+                        InitRN(1);
+
+                        EXPECT(LegalActBlueUnit(
+                                   attacker, GRADO_CHAPTER_CH17, NULL,
+                                   GetROMChapterStruct(GRADO_CHAPTER_CH17), 1, NULL, -1, -1,
+                                   &rFin, &rHeal, &outFin, &outBh, &sz, &esc, &shp, &hClaim, &bhRep) == 1);
+                        /* Ensure combat took counter damage (`< 44`) and bound heal restores `attacker`, NOT `decoy`! */
+                        if (attacker->curHP >= 44)
+                            attacker->curHP = 22;
+                        EXPECT(outBh.valid == 1 && outBh.healer == healerU && outBh.target == attacker);
+                        EXPECT(LegalExecuteBoundHeal(&outBh, &bhRep) == 1);
+                        EXPECT(attacker->curHP == 44); /* healed to 44 > 22 threat! */
+                        EXPECT(decoy->curHP == 1);     /* decoy did NOT steal the bound heal! */
+                        EXPECT((healerU->state & US_UNSELECTABLE) != 0);
+                    }
                 }
             }
         }

@@ -2893,10 +2893,8 @@ static bool combat_survives_intervening_counter(
     bool ohko = (cur_foe_hp == 0 && v1_strikes > 0);
 
     if (cur_foe_hp > 0) {
-        for (int i = 0; i < d1_strikes; ++i) {
-            int dealt = (cur_my_hp > 0)
-                      ? ((def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp)
-                      : 0;
+        for (int i = 0; i < d1_strikes && cur_my_hp > 0; ++i) {
+            int dealt = (def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp;
             counter += def_hit_dmg;
             cur_my_hp -= dealt;
             if (def_drains_hp && dealt > 0) {
@@ -2915,11 +2913,9 @@ static bool combat_survives_intervening_counter(
             if (cur_foe_hp < 0)
                 cur_foe_hp = 0;
         }
-    } else if (cur_foe_hp > 0 && d2_strikes > 0) {
-        for (int i = 0; i < d2_strikes; ++i) {
-            int dealt = (cur_my_hp > 0)
-                      ? ((def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp)
-                      : 0;
+    } else if (cur_foe_hp > 0 && cur_my_hp > 0 && d2_strikes > 0) {
+        for (int i = 0; i < d2_strikes && cur_my_hp > 0; ++i) {
+            int dealt = (def_hit_dmg < cur_my_hp) ? def_hit_dmg : cur_my_hp;
             counter += def_hit_dmg;
             cur_my_hp -= dealt;
             if (def_drains_hp && dealt > 0) {
@@ -4690,6 +4686,13 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
                           && brave_1use_ok && brave_2use_ok
                           && nos_chip_ok && nos_8dmg_fin_reject && nos_14dmg_fin_accept
                           && nos_double_survives;
+    /* Post-death second-volley stop (`discussion_r5025260816`): when strike 1 of a doubling/Brave
+     * defender kills `cur_my_hp` (`10 -> 0`), combat ends immediately (`c_ctr == 15`, NOT `30`). */
+    bool post_death_stop_ok = !combat_survives_intervening_counter(
+        false, false, 30, 10, 5, false, false, false, 10, 20, 30,
+        true, 15, true, false, false, 10, false,
+        &c_ohko, &c_orko, &c_ctr, &c_post_hp, &c_eff_dmg) && (c_ctr == 15);
+    uses_and_drain_ok = uses_and_drain_ok && post_death_stop_ok;
 
     /* Wounded medicine-holding finisher & non-positive rem_hp regressions (zero RAM writes):
      * - A 15/30-HP ally holding medicine dealing 5x2 against 9 rem_hp (`attack_score = 226000`)
