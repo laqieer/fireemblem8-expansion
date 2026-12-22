@@ -1501,6 +1501,57 @@ static ExpansionMsgId DebugToolsUnit_AiBLabelMsgId(int ai2)
     }
 }
 
+static void DebugToolsTools_CopyTruncatedToWidth(
+    char* dst,
+    int dstSize,
+    const char* src,
+    int maxPx)
+{
+    int len = 0;
+
+    if (dstSize <= 0)
+        return;
+
+    dst[0] = '\0';
+    if (src == NULL || maxPx <= 0)
+        return;
+
+    while (src[len] != '\0')
+    {
+        unsigned char lead = (unsigned char)src[len];
+        int charLen = 1;
+        int k;
+
+        if ((lead & 0xE0) == 0xC0)
+            charLen = 2;
+        else if ((lead & 0xF0) == 0xE0)
+            charLen = 3;
+        else if ((lead & 0xF8) == 0xF0)
+            charLen = 4;
+
+        for (k = 1; k < charLen; k++)
+        {
+            if (src[len + k] == '\0')
+            {
+                charLen = k;
+                break;
+            }
+        }
+
+        if (len + charLen >= dstSize)
+            break;
+
+        memcpy(dst + len, src + len, (size_t)charLen);
+        dst[len + charLen] = '\0';
+        if (GetStringTextLen(dst) > maxPx)
+        {
+            dst[len] = '\0';
+            break;
+        }
+        len += charLen;
+    }
+}
+
 static int DebugToolsUnit_ValueMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
@@ -1517,13 +1568,22 @@ static int DebugToolsUnit_ValueMenuItemDraw(
     if (field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_A
         || field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_B)
     {
-        char aiBuf[32];
+        char prefix[12];
+        char trimmed[32];
+        char aiBuf[44];
         int val = sUnitEditor.previewValues[field];
         ExpansionMsgId labelId = field == DEBUGTOOLS_UNIT_EDIT_FIELD_AI_A
             ? DebugToolsUnit_AiALabelMsgId(val)
             : DebugToolsUnit_AiBLabelMsgId(val);
+        int maxPx = (DEBUGTOOLS_MENU_WIDTH_TILES - 2) * 8 - 40;
 
-        sprintf(aiBuf, "%d %s", val, ExpansionLocale_ResolveCurrent(labelId));
+        sprintf(prefix, "%d ", val);
+        DebugToolsTools_CopyTruncatedToWidth(
+            trimmed,
+            (int)sizeof(trimmed),
+            ExpansionLocale_ResolveCurrent(labelId),
+            maxPx - GetStringTextLen(prefix));
+        sprintf(aiBuf, "%s%s", prefix, trimmed);
         Text_InsertDrawString(&item->text, 40, TEXT_COLOR_SYSTEM_BLUE, aiBuf);
     }
     else
@@ -1583,7 +1643,17 @@ static int DebugToolsUnit_ReadOnlyMenuItemDraw(
         }
     }
 
-    Text_InsertDrawString(&item->text, 48, TEXT_COLOR_SYSTEM_BLUE, name);
+    {
+        char trimmed[32];
+        int maxPx = (DEBUGTOOLS_MENU_WIDTH_TILES - 2) * 8 - 48;
+
+        DebugToolsTools_CopyTruncatedToWidth(
+            trimmed,
+            (int)sizeof(trimmed),
+            name,
+            maxPx);
+        Text_InsertDrawString(&item->text, 48, TEXT_COLOR_SYSTEM_BLUE, trimmed);
+    }
 
     PutText(
         &item->text,
@@ -2767,13 +2837,20 @@ static int DebugToolsConvoy_AddMenuItemDraw(
         ? sConvoySelectedItemId
         : (u16)DEBUGTOOLS_CONVOY_TEST_ITEM;
     const char* name = GetItemName(MakeNewItem(itemId));
-    char buf[40];
+    char prefix[12];
+    char trimmed[32];
+    char buf[44];
+    int maxRowPx = (DEBUGTOOLS_MENU_WIDTH_TILES - 2) * 8;
 
     ClearText(&item->text);
     Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
-    sprintf(buf, "+%02X %s",
-        (unsigned int)itemId,
-        (name != NULL && name[0] != '\0') ? name : "?");
+    sprintf(prefix, "+%02X ", (unsigned int)itemId);
+    DebugToolsTools_CopyTruncatedToWidth(
+        trimmed,
+        (int)sizeof(trimmed),
+        (name != NULL && name[0] != '\0') ? name : "?",
+        maxRowPx - GetStringTextLen(prefix));
+    sprintf(buf, "%s%s", prefix, trimmed);
     Text_DrawString(&item->text, buf);
     PutText(
         &item->text,
@@ -2790,7 +2867,8 @@ static int DebugToolsConvoy_ViewMenuItemDraw(
     struct MenuItemProc* item)
 {
     int count = GetConvoyItemCount();
-    char buf[44];
+    int maxRowPx = (DEBUGTOOLS_MENU_WIDTH_TILES - 2) * 8;
+    char buf[48];
 
     ClearText(&item->text);
     if (count <= 0)
@@ -2811,17 +2889,23 @@ static int DebugToolsConvoy_ViewMenuItemDraw(
     {
         u16 packed;
         const char* name;
+        char prefix[16];
+        char suffix[12];
+        char trimmed[32];
 
         if ((int)sConvoyBrowseSlot >= count)
             sConvoyBrowseSlot = (u16)(count - 1);
         packed = DebugToolsConvoy_GetOccupiedItemAt((int)sConvoyBrowseSlot);
         name = packed != 0 ? GetItemName(packed) : "?";
         Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_BLUE);
-        sprintf(buf, "%d/%d %s(%d)",
-            (int)sConvoyBrowseSlot + 1,
-            count,
+        sprintf(prefix, "%d/%d ", (int)sConvoyBrowseSlot + 1, count);
+        sprintf(suffix, "(%d)", (int)GetItemUses(packed));
+        DebugToolsTools_CopyTruncatedToWidth(
+            trimmed,
+            (int)sizeof(trimmed),
             (name != NULL && name[0] != '\0') ? name : "?",
-            (int)GetItemUses(packed));
+            maxRowPx - GetStringTextLen(prefix) - GetStringTextLen(suffix));
+        sprintf(buf, "%s%s%s", prefix, trimmed, suffix);
         Text_DrawString(&item->text, buf);
     }
 

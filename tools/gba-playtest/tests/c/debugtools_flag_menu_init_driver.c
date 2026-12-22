@@ -38,6 +38,30 @@ extern void DebugToolsHostStub_SetFakeConvoy(int count, int full);
 extern void DebugToolsHostStub_RunPendingTransition(void);
 extern int AddItemToConvoy(int item);
 extern int MakeNewItem(int item);
+extern int GetStringTextLen(const char* str);
+
+static int IsValidUtf8(const char* s)
+{
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p != '\0')
+    {
+        if (*p < 0x80)
+            p++;
+        else if ((*p & 0xE0) == 0xC0)
+        {
+            if ((p[1] & 0xC0) != 0x80) return 0;
+            p += 2;
+        }
+        else if ((*p & 0xF0) == 0xE0)
+        {
+            if ((p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) return 0;
+            p += 3;
+        }
+        else
+            return 0;
+    }
+    return 1;
+}
 
 static int HasDrawnSubstring(const char* needle)
 {
@@ -184,6 +208,65 @@ static int TestModernDrawCallbacksEnAndZhHans(void)
         gDebugToolsConvoyMenuDef.menuItems[2].onSelected(NULL, NULL);
         gDebugToolsConvoyMenuDef.onEnd(NULL);
         DebugToolsHostStub_RunPendingTransition();
+
+        /* 4. Review finding r5017121683 regression: maximum-width 20-'W' and
+         *    12-CJK item names in a full 100-item convoy must fit within the
+         *    row's 128px text budget while preserving '+6E ', '100/100 ', '(45)',
+         *    and valid UTF-8 character boundaries. */
+        {
+            int i;
+            const char* addDrawn;
+            const char* viewDrawn;
+
+            DebugToolsHostStub_SetFakeConvoy(0, 0);
+            for (i = 0; i < 99; i++)
+                AddItemToConvoy(MakeNewItem(0x6C));
+            AddItemToConvoy(MakeNewItem(0x6E)); /* Slot 99 (100/100): max-width (45) */
+
+            CHECK(DebugTools_GetRegisteredAction(1)->onSelected(NULL, NULL) == CLOSE_HUB_FLAGS,
+                  "Convoy Inspect must open for full-convoy max-width verification");
+            gDebugToolsHubMenuDef.onEnd(NULL);
+            DebugToolsHostStub_RunPendingTransition();
+
+            /* Step picker RIGHT twice: 0x6C -> 0x6D -> 0x6E */
+            fakeItem.def = &gDebugToolsConvoyMenuDef.menuItems[0];
+            gDebugToolsToolsTestKeyStatus.repeatedKeys = DPAD_RIGHT;
+            gDebugToolsConvoyMenuDef.menuItems[0].onIdle(&fakeMenu, &fakeItem);
+            gDebugToolsConvoyMenuDef.menuItems[0].onIdle(&fakeMenu, &fakeItem);
+            gDebugToolsToolsTestKeyStatus.repeatedKeys = 0;
+
+            DebugToolsHostStub_ResetDrawnStrings();
+            gDebugToolsConvoyMenuDef.menuItems[0].onDraw(&fakeMenu, &fakeItem);
+            CHECK(gDebugToolsToolsHostStubDrawnCount == 1,
+                  "Convoy Add row must draw one bounded string");
+            addDrawn = gDebugToolsToolsHostStubDrawnStrings[0];
+            CHECK(strncmp(addDrawn, "+6E ", 4) == 0
+                      && GetStringTextLen(addDrawn) <= 128
+                      && IsValidUtf8(addDrawn),
+                  "Convoy Add row must preserve '+6E ' prefix, stay <=128px, and preserve UTF-8");
+
+            /* Step View LEFT once from slot 0 -> wraps to slot 99 ('100/100 ') */
+            fakeItem.def = &gDebugToolsConvoyMenuDef.menuItems[1];
+            gDebugToolsToolsTestKeyStatus.repeatedKeys = DPAD_LEFT;
+            gDebugToolsConvoyMenuDef.menuItems[1].onIdle(&fakeMenu, &fakeItem);
+            gDebugToolsToolsTestKeyStatus.repeatedKeys = 0;
+
+            DebugToolsHostStub_ResetDrawnStrings();
+            gDebugToolsConvoyMenuDef.menuItems[1].onDraw(&fakeMenu, &fakeItem);
+            CHECK(gDebugToolsToolsHostStubDrawnCount == 1,
+                  "Convoy View row must draw one bounded string");
+            viewDrawn = gDebugToolsToolsHostStubDrawnStrings[0];
+            CHECK(strncmp(viewDrawn, "100/100 ", 8) == 0
+                      && strlen(viewDrawn) >= 12
+                      && strcmp(viewDrawn + strlen(viewDrawn) - 4, "(45)") == 0
+                      && GetStringTextLen(viewDrawn) <= 128
+                      && IsValidUtf8(viewDrawn),
+                  "Convoy View row must preserve '100/100 ' and '(45)', stay <=128px, and preserve UTF-8");
+
+            gDebugToolsConvoyMenuDef.menuItems[2].onSelected(NULL, NULL);
+            gDebugToolsConvoyMenuDef.onEnd(NULL);
+            DebugToolsHostStub_RunPendingTransition();
+        }
     }
 
     DebugToolsHostStub_SetLocale(EXPANSION_LOCALE_EN);

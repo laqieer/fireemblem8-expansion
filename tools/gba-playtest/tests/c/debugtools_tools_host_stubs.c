@@ -402,7 +402,7 @@ int GetStringTextLen(const char* str)
         }
         else
         {
-            px += (c == ' ' ? 3 : 5);
+            px += (c == ' ' ? 3 : ((c == 'W' || c == 'M') ? 8 : 5));
             str++;
         }
     }
@@ -1044,6 +1044,9 @@ static void DebugToolsHostStub_EnsureItemTable(void)
     sDebugToolsToolsFakeItemTable[0x6D].number = 0x6D;
     sDebugToolsToolsFakeItemTable[0x6D].nameTextId = 0x03C1;
     sDebugToolsToolsFakeItemTable[0x6D].maxUses = 3;
+    sDebugToolsToolsFakeItemTable[0x6E].number = 0x6E;
+    sDebugToolsToolsFakeItemTable[0x6E].nameTextId = 0x03C2;
+    sDebugToolsToolsFakeItemTable[0x6E].maxUses = 45;
 }
 
 const struct ItemData* GetItemData(int itemIndex)
@@ -1081,6 +1084,10 @@ char* GetItemName(int item)
         return isZh ? "\xE4\xBC\xA4\xE8\x8D\xAF" : "Vulnerary";
     if (id == 0x6D)
         return isZh ? "\xE7\x89\xB9\xE6\x95\x88\xE8\x8D\xAF" : "Elixir";
+    if (id == 0x6E)
+        return isZh
+            ? "\xE4\xBC\xA0\xE8\xAF\xB4\xE4\xB8\xAD\xE7\x9A\x84\xE8\xB6\x85\xE7\xBA\xA7\xE6\x97\xA0\xE6\x95\x8C\xE7\xA5\x9E\xE5\x9C\xA3\xE9\x95\xBF\xE5\x89\x91"
+            : "WWWWWWWWWWWWWWWWWWWW";
     return "Item";
 }
 
