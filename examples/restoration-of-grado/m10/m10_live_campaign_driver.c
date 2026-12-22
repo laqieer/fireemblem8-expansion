@@ -2853,6 +2853,54 @@ static bool combat_survives_intervening_counter(
     return true;
 }
 
+/* Shared medicine self-heal scorer used by BOTH legal_act_one_unit and
+ * ally_finisher_action_admissible so finisher lookahead never credits a wounded
+ * medicine-holding ally whose self-heal action can preempt or outscore its attack. */
+static int compute_unit_medicine_heal_score(
+    bool is_amelia, const struct WeaponInfo * wi,
+    int ch_idx, int x, int y, const struct ChapterObjective * obj,
+    int my_hp, int my_max_hp, int terr_bonus, int ep_dmg, int ep_cnt,
+    int * out_use_slot)
+{
+    int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 68 : ((my_max_hp >= 38) ? 55 : 65));
+    if (!wi->has_heal_item || my_hp > (my_max_hp * heal_thresh) / 100)
+        return -2000000000;
+    if (out_use_slot)
+        *out_use_slot = (wi->has_elixir && (my_max_hp - my_hp) >= 14) ? wi->elixir_slot : wi->heal_item_slot;
+    bool crit_low = (my_hp * 100 <= my_max_hp * 52);
+    int sc = (crit_low ? 520000 : 185000) + (my_max_hp - my_hp) * 2800
+           + terr_bonus - ep_dmg * 2500 - (is_amelia ? ep_cnt * 150000 : 0);
+    if (ch_idx == 21 && wi->has_elixir && abs(x - obj->tx) + abs(y - obj->ty) == 1
+        && ep_cnt == 1 && ep_dmg < my_max_hp - 6)
+        sc = 960000;
+    if (is_amelia && ep_dmg >= my_hp + 4)
+        sc -= 500000;
+    return sc;
+}
+
+static bool ally_finisher_action_admissible(
+    const struct WeaponInfo * awi, bool any_ally_wounded,
+    int ch_idx, const struct ChapterObjective * obj, bool foe_is_boss,
+    int a_hp, int a_max_hp, int rem_hp, bool attack_orko, int attack_score)
+{
+    if (rem_hp <= 0 || !awi->has_weapon || awi->has_promo_item || !attack_orko)
+        return false;
+    if (awi->has_heal_staff && any_ally_wounded)
+        return false;
+    int max_competing = (ch_idx == 20) ? 260000 : 185000;
+    int med_upper = compute_unit_medicine_heal_score(
+        false, awi, ch_idx, obj->tx, obj->ty, obj, a_hp, a_max_hp, 450, 0, 0, NULL);
+    if (med_upper > -2000000000) {
+        if (!foe_is_boss)
+            return false;
+        if (ch_idx == 21 && awi->has_elixir && 960000 > med_upper)
+            med_upper = 960000;
+        if (med_upper > max_competing)
+            max_competing = med_upper;
+    }
+    return attack_score > max_competing;
+}
+
 struct AttackOptionEval {
     int total_dmg;
     int score;
@@ -2862,8 +2910,8 @@ struct AttackOptionEval {
 
 static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThreat * dm,
                                       uint32_t self_unit, int self_orig_x, int self_orig_y,
-                                      int self_x, int self_y, uint32_t foe,
-                                      int w, int h, int ch_idx, bool is_full,
+                                      int self_x, int self_y, bool self_wounded_after,
+                                      uint32_t foe, int w, int h, int ch_idx, bool is_full,
                                       const struct ChapterObjective * obj,
                                       bool forbid_last_phantom_kill, int ch17_phantoms_left,
                                       bool ch16_wait_for_shoppers, int rem_hp);
@@ -2969,10 +3017,12 @@ static bool eval_unit_attack_option(
     if (ch16_wait_for_shoppers && epid == 0x53u && orko)
         return false;
 
-    bool ally_finish = (allow_ally_finish && !orko && !is_amelia && !carrying_amelia && ch_idx >= 18
+    bool ally_finish = (allow_ally_finish && !orko && rem_foe_hp > total_dmg
+                        && !is_amelia && !carrying_amelia && ch_idx >= 18
                         && !forbid_last_phantom_kill && total_dmg >= 8
                         && ready_ally_can_finish_foe(
-                            core, dm, unit, ux, uy, x, y, e, w, h, ch_idx, is_full, obj,
+                            core, dm, unit, ux, uy, x, y, (my_hp - counter < my_max_hp),
+                            e, w, h, ch_idx, is_full, obj,
                             forbid_last_phantom_kill, ch17_phantoms_left, ch16_wait_for_shoppers,
                             rem_foe_hp - total_dmg));
     int rem_cnt = ep_cnt;
@@ -3058,8 +3108,8 @@ static bool eval_unit_attack_option(
 
 static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThreat * dm,
                                       uint32_t self_unit, int self_orig_x, int self_orig_y,
-                                      int self_x, int self_y, uint32_t foe,
-                                      int w, int h, int ch_idx, bool is_full,
+                                      int self_x, int self_y, bool self_wounded_after,
+                                      uint32_t foe, int w, int h, int ch_idx, bool is_full,
                                       const struct ChapterObjective * obj,
                                       bool forbid_last_phantom_kill, int ch17_phantoms_left,
                                       bool ch16_wait_for_shoppers, int rem_hp)
@@ -3068,9 +3118,36 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
     static const int dy4[4] = { 0, 0, 1, -1 };
 
     if (rem_hp <= 0)
-        return true;
+        return false;
     int ex = (int)(int8_t)rd8(core, foe + 0x10u);
     int ey = (int)(int8_t)rd8(core, foe + 0x11u);
+    uint8_t epid = rd8(core, rd32(core, foe) + 4u);
+    bool foe_is_boss = (obj->kind == 0 && epid == obj->boss_pid);
+
+    bool any_ally_wounded = self_wounded_after;
+    if (!any_ally_wounded) {
+        for (int bi = 0; bi < 62; ++bi) {
+            uint32_t bu = gSym.gUnitArrayBlue + (uint32_t)bi * UNIT_STRIDE;
+            uint32_t bst = rd32(core, bu + 0x0Cu);
+            if (!rd32(core, bu) || (bst & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
+                continue;
+            if ((int)rd8(core, bu + 0x13u) < (int)rd8(core, bu + 0x12u)) {
+                any_ally_wounded = true;
+                break;
+            }
+        }
+    }
+
+    bool amelia_needs_mount_rescue = false;
+    if (ch_idx >= 20 && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
+        uint32_t am_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
+        if (am_u && (int)rd8(core, am_u + 0x12u) < 30) {
+            uint32_t am_st = rd32(core, am_u + 0x0Cu);
+            if (!(am_st & (US_RESCUED | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16))
+                && !amelia_has_safe_tile(core, am_u, w, h, dm))
+                amelia_needs_mount_rescue = true;
+        }
+    }
 
     for (int i = 0; i < 62; ++i) {
         uint32_t a = gSym.gUnitArrayBlue + (uint32_t)i * UNIT_STRIDE;
@@ -3089,11 +3166,23 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
         int ay = (int)(int8_t)rd8(core, a + 0x11u);
         if (ax < 0 || ay < 0 || ax >= w || ay >= h)
             continue;
+        int a_hp = (int)rd8(core, a + 0x13u);
+        int a_max_hp = (int)rd8(core, a + 0x12u);
         uint32_t pclass = rd32(core, a + 4u);
+        uint32_t cattr = pclass ? rd32(core, pclass + 0x28u) : 0u;
+        if (amelia_needs_mount_rescue && (cattr & 0x01u)
+            && apid != PID_DUESSEL && apid != PID_CORMAG)
+            continue;
         int amov = (pclass ? (int)rd8(core, pclass + 0x12u) : 5) + (int)rd8(core, a + 0x1Du);
         struct WeaponInfo awi;
         read_unit_weapons(core, a, &awi);
-        if (!awi.has_weapon)
+        if (!awi.has_weapon || awi.has_promo_item)
+            continue;
+        if (awi.has_heal_staff && any_ally_wounded)
+            continue;
+        if (!foe_is_boss
+            && compute_unit_medicine_heal_score(
+                   false, &awi, ch_idx, ax, ay, obj, a_hp, a_max_hp, 450, 0, 0, NULL) > -2000000000)
             continue;
 
         int max_w_r = 0;
@@ -3135,7 +3224,6 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
             }
         }
 
-        int a_max_hp = (int)rd8(core, a + 0x12u);
         int a_def = (int)rd8(core, a + 0x17u);
         bool a_fragile = (a_max_hp < 24 && a_def < 8);
         bool a_use_cons = (a_fragile && ch_idx != 21)
@@ -3173,7 +3261,9 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
                             false, a_use_cons, a_raw_ep, a_ep_cnt, a_tb,
                             forbid_last_phantom_kill, ch17_phantoms_left, ch16_wait_for_shoppers,
                             false, &ae)
-                        && ae.orko && ae.score > 10000)
+                        && ally_finisher_action_admissible(
+                               &awi, any_ally_wounded, ch_idx, obj, foe_is_boss,
+                               a_hp, a_max_hp, rem_hp, ae.orko, ae.score))
                         return true;
                 }
             }
@@ -3643,18 +3733,14 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 }
             }
 
-            /* 5. Vulnerary / Elixir self-heal when wounded! */
-            int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 68 : ((my_max_hp >= 38) ? 55 : 65));
-            if (wi.has_heal_item && my_hp <= (my_max_hp * heal_thresh) / 100) {
-                int use_slot = (wi.has_elixir && (my_max_hp - my_hp) >= 14) ? wi.elixir_slot : wi.heal_item_slot;
-                bool crit_low = (my_hp * 100 <= my_max_hp * 52);
-                int sc = (crit_low ? 520000 : 185000) + (my_max_hp - my_hp) * 2800 + terr_bonus - ep_dmg * 2500 - (is_amelia ? ep_cnt * 150000 : 0);
-                /* On CH-FINAL, if Duessel is adjacent to BOSS-DREAM with an Elixir, full-heal in place to keep countering! */
-                if (ch_idx == 21 && wi.has_elixir && abs(x - obj->tx) + abs(y - obj->ty) == 1 && ep_cnt == 1 && ep_dmg < my_max_hp - 6)
-                    sc = 960000;
-                if (is_amelia && ep_dmg >= my_hp + 4) sc -= 500000;
-                if (sc > best_score) {
-                    best_score = sc; best_x = x; best_y = y;
+            /* 5. Vulnerary / Elixir self-heal when wounded (shared with finisher lookahead)! */
+            {
+                int use_slot = wi.heal_item_slot;
+                int med_sc = compute_unit_medicine_heal_score(
+                    is_amelia, &wi, ch_idx, x, y, obj, my_hp, my_max_hp,
+                    terr_bonus, ep_dmg, ep_cnt, &use_slot);
+                if (med_sc > -2000000000 && med_sc > best_score) {
+                    best_score = med_sc; best_x = x; best_y = y;
                     best_act = ACT_ITEM; best_target_uid = 0;
                     best_item_slot = use_slot;
                 }
@@ -4220,12 +4306,16 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
     sTestDm.sub_hit[1][0][3][3] = 1; sTestDm.sub_hit_strict[1][0][3][3] = 1;
     sTestDm.hit[1][3][3] = 1; sTestDm.hit_strict[1][3][3] = 1;
 
-    int tot_strict_cnt = 0, tot_cons_cnt = 0, rem_strict_cnt = 0;
+    int tot_strict_cnt = 0, tot_cons_cnt = 0, rem_strict_cnt = 0, non_orko_cnt = 0;
     int tot_strict = estimate_enemy_phase_dmg_excluding(&sTestDm, core, amelia, 3, 3, false, 0u, &tot_strict_cnt);
     int tot_cons   = estimate_enemy_phase_dmg_excluding(&sTestDm, core, amelia, 3, 3, true,  0u, &tot_cons_cnt);
     int rem_strict = compute_post_orko_ep_dmg(
         &sTestDm, core, amelia, 3, 3, false, false,
         tot_strict, tot_strict_cnt, true, 0x0202CF00u, &rem_strict_cnt);
+    /* Non-ORKO chip (`orko == false`) must never discount Enemy 0 via speculative ally lookahead. */
+    int non_orko_ep = compute_post_orko_ep_dmg(
+        &sTestDm, core, amelia, 3, 3, false, false,
+        tot_strict, tot_strict_cnt, false, 0x0202CF00u, &non_orko_cnt);
 
     /* Independent 1-enemy ground truth containing ONLY surviving Enemy 1 */
     static struct EnemyThreat sTestDmE1Only;
@@ -4247,12 +4337,46 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
         false, false, 30, 10, 5, 2, false, 9, 15, &c_ohko, &c_orko, &c_ctr);
     bool fin_accept_ok = combat_survives_intervening_counter(
         false, false, 30, 30, 5, 2, false, 9, 15, &c_ohko, &c_orko, &c_ctr) && c_orko && !c_ohko;
+
+    /* Wounded medicine-holding finisher & non-positive rem_hp regressions (zero RAM writes):
+     * - A 15/30-HP ally holding medicine dealing 5x2 against 9 rem_hp (`attack_score = 226000`)
+     *   scores self-medicine (`562000`) higher and MUST be rejected by `ally_finisher_action_admissible`,
+     *   whereas at 25/30 HP (above the 68% threshold) it is accepted!
+     * - `rem_hp <= 0` (`-1` and `0`) is rejected by both `ally_finisher_action_admissible` and live
+     *   `ready_ally_can_finish_foe`! */
+    struct WeaponInfo sMedWi;
+    memset(&sMedWi, 0, sizeof(sMedWi));
+    sMedWi.has_weapon = true;
+    sMedWi.has_heal_item = true;
+    struct ChapterObjective sCh17Obj;
+    memset(&sCh17Obj, 0, sizeof(sCh17Obj));
+    sCh17Obj.kind = 4; sCh17Obj.tx = 9; sCh17Obj.ty = 7;
+    int wounded_med_sc = compute_unit_medicine_heal_score(
+        false, &sMedWi, 18, 8, 8, &sCh17Obj, 15, 30, 0, 0, 0, NULL);
+    int attack_5x2_sc = 25000 + 10 * 1100 + 180000 + 10000; /* 226000 < 562000 */
+    bool med_fin_reject_ok = (wounded_med_sc > attack_5x2_sc)
+        && !ally_finisher_action_admissible(
+               &sMedWi, false, 18, &sCh17Obj, false, 15, 30, 9, true, attack_5x2_sc);
+    bool med_fin_healthy_ok = ally_finisher_action_admissible(
+        &sMedWi, false, 18, &sCh17Obj, false, 25, 30, 9, true, attack_5x2_sc);
+    uint32_t red0 = gSym.gUnitArrayRed;
+    bool rem_nonpos_reject_ok = !ally_finisher_action_admissible(
+                                    &sMedWi, false, 18, &sCh17Obj, false, 30, 30, -1, true, attack_5x2_sc)
+                             && !ready_ally_can_finish_foe(
+                                    core, &sTestDm, amelia, 0, 0, 1, 0, false, red0, 15, 10,
+                                    18, true, &sCh17Obj, false, 2, false, -1)
+                             && !ready_ally_can_finish_foe(
+                                    core, &sTestDm, amelia, 0, 0, 1, 0, false, red0, 15, 10,
+                                    18, true, &sCh17Obj, false, 2, false, 0);
+
     bool danger_ok = (tot_strict_cnt == 2 && tot_cons_cnt == 2 && rem_strict_cnt == 1
+                      && non_orko_cnt == 2 && non_orko_ep == tot_strict
                       && tot_cons > tot_strict
                       && e1_truth_single > 0
                       && e1_truth_double == 2 * e1_truth_single
                       && rem_strict == e1_truth_double
-                      && fin_reject_ok && fin_accept_ok);
+                      && fin_reject_ok && fin_accept_ok
+                      && med_fin_reject_ok && med_fin_healthy_ok && rem_nonpos_reject_ok);
     if (!danger_ok)
         all_ok = false;
 
