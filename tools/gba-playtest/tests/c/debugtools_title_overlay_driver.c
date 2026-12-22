@@ -91,7 +91,20 @@ struct ProcCmd gProcScr_UnitDisplay_Burst[] = {{0}};
 struct ProcCmd gProcScr_TerrainDisplay[] = {{0}};
 struct ProcCmd gProcScr_GoalDisplay[] = {{0}};
 struct ProcCmd gProcScr_PrepMap_MenuButtonDisplay[] = {{0}};
+struct ProcCmd ProcScr_AtMenu[] = {{0}};
+struct ProcCmd ProcScr_PrepMenu[] = {{0}};
 struct ProcCmd gProcScr_DebugToolsMenuTransition[] = {{0}};
+void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On)
+{
+    (void)savedBgPrios;
+    (void)savedBg2On;
+}
+void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On)
+{
+    (void)savedBgPrios;
+    (void)savedBg2On;
+}
+void DebugTools_RestorePrepMenuScreen(void) {}
 struct ProcCmd ProcScr_CamMove[] = {{0}};
 
 static struct Proc sTitleProc;

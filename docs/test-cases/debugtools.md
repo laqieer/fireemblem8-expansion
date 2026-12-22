@@ -859,15 +859,21 @@ No manual-only visual, audio, or UX criterion remains unresolved.
    Title backdrop/logo with the status banner at rows `0..1` cleanly above
    Item 0 at rows `3..4`, press `R` to Page 2 (`2/2`), press `L` back to Page 1
    (`1/2`), and press `B` to close.
-4. On **Map Phase** (both English Chapter 2 and `zh-Hans` Grado Chapter 0),
+4. On **Chapter Prep Menu (`AtMenu` and `PrepMapMenu`)**, open the Debug-Tools
+   hub with `SELECT+R`, confirm `BG2` description text, duplicate Prep hand
+   cursor/shadow bar, `Preparations`/`Information`/`START: Fight!`/`B: Menu`
+   sprites, and half-chopped Prep panels never overlap the Hub across Page 1
+   and Page 2 (`R`), press `B` to close, and confirm full Prep panels, sprites,
+   cursor, and descriptions restore cleanly.
+5. On **Map Phase** (both English Chapter 2 and `zh-Hans` Grado Chapter 0),
    open the Debug-Tools hub with `SELECT+R`, enter **Weather** (`天气`) and
    observe 6+ consecutive idle frames, press `B` back to the Hub, press `R` to
    Page 2, enter **Music Preview** (`音乐预览`), press `B` back to Page 2,
    press `L` back to Page 1, enter **Unit Inspect** (`单位查看`), press `B`
    back to Page 1, press `B` to close the Hub, and move the map cursor.
-5. Re-run the modern `release` debugtools gates (`MODERN_CONFIG=release`) and
-   confirm every new Title overlay and Debug-Tools symbol remains omitted and
-   `gDebugToolsProbe` stays all-zero.
+6. Re-run the modern `release` debugtools gates (`MODERN_CONFIG=release`) and
+   confirm every new Title/Prep overlay and Debug-Tools symbol remains omitted
+   and `gDebugToolsProbe` stays all-zero.
 
 ### Expected result
 
@@ -892,6 +898,19 @@ No manual-only visual, audio, or UX criterion remains unresolved.
   2, keep `Menu_OnIdle` `MENU_STATE_FROZEN` free of `oam2 == 0` logo-tile hand
   sprites across `R`/`L` page transitions, and restore `VRAM + 0x6800` plus the
   static Title region `(0,0)-(240,115)` byte-for-byte identically on close.
+- On Chapter Prep screens (`AtMenu` and sibling `PrepMapMenu`, `en` and
+  `zh-Hans`), `DebugToolsPrep_EnterAtMenuOverlay()` raises `BG0`/`BG1` above
+  `BG2` (priorities `0, 1, 2`), hides `BG2` description text without modifying
+  `BG2` tilemap RAM, hides `ProcScr_SysHandCtrl` via `HideSysHandCursor()`,
+  suppresses `PrepSpriteDraw_Loop` (`Preparations`, `Information`,
+  `START: Fight!`, `B: Menu`, `Chapter`, `Goal` — leaving exactly 1 visible
+  hardware OAM sprite: the Debug-Tools hand cursor), and clears `BG0`/`BG1`
+  across Page 1 -> Page 2 transitions; sibling `PrepMapMenu` clears centered
+  `BG0`/`BG1` panels while keeping map `BG2` visible and suppresses
+  `PrepHelpPrompt_Loop` (`START: Fight!` / `B: Exit` at `y = 140`). Closing
+  restores exact `AtMenu` BG priorities (`0, 2, 1`), `BG2` visibility,
+  `gDefaultFont.chr_counter`, `BG0`/`BG1` panels, Prep sprites, and hand cursor
+  via `DebugToolsPrep_ExitAtMenuOverlay()` and `DebugTools_RestorePrepMenuScreen()`.
 - On Map Phase (`en` and `zh-Hans`), `DebugToolsDiagnostics_BeginSession()`
   owns every Hub open, tears down and restarts `PlayerPhaseSideWindows` cleanly,
   and `gProcScr_DebugToolsMenuTransition` separates

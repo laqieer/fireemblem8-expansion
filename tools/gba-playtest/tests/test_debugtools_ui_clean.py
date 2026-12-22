@@ -1176,6 +1176,176 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
             "Unskipped mode==1 Title Screen static region must restore byte-for-byte identically on close",
         )
 
+    def test_prep_atmenu_and_prepmapmenu_ppu_oam_and_restore_clean(self):
+        """Reopened #584 live libmGBA check: AtMenu and PrepMapMenu isolate BG2,
+        BG priorities, BG0/BG1 panels, Prep hand cursor, and overlapping OBJ
+        sprites while Debug-Tools is active across Page 1 -> Page 2, then
+        restore cleanly on close."""
+        host_mode.require_built_rom(
+            DEBUG_ROM, "modern debug ROM for Prep AtMenu / PrepMapMenu UI clean check"
+        )
+        self.assertTrue(DEBUG_ELF.is_file(), f"missing debug ELF: {DEBUG_ELF}")
+
+        prep_scen = json.loads(
+            (
+                PLAYTEST_DIR
+                / "scenarios"
+                / "debugtools-ch4-prep-positive-modern-debug.json"
+            ).read_text(encoding="utf-8")
+        )
+        # Frames up through reaching idle CH-04 AtMenu (just before frame 3520).
+        atmenu_prefix = [f for f in prep_scen["frames"] if f["end"] <= 3500]
+
+        # Hardware OAM (128 entries x 8 bytes = 1024 bytes at 0x07000000) and
+        # gLCDControlBuffer (linker-provided IWRAM symbol without ELF size).
+        from probe_bindings import resolve_elf_symbol_address
+
+        lcd_addr = resolve_elf_symbol_address(DEBUG_ELF, "gLCDControlBuffer")
+        dispcnt_addr = f"0x{lcd_addr + 0x00:08x}"
+        bg0cnt_addr = f"0x{lcd_addr + 0x0c:08x}"
+        bg1cnt_addr = f"0x{lcd_addr + 0x10:08x}"
+        bg2cnt_addr = f"0x{lcd_addr + 0x14:08x}"
+        oam_probes = [
+            {"address": f"0x{0x07000000 + i * 8:08x}", "size": 4}
+            for i in range(128)
+        ]
+        state_probes = [
+            {"address": dispcnt_addr, "size": 2},
+            {"address": bg0cnt_addr, "size": 2},
+            {"address": bg1cnt_addr, "size": 2},
+            {"address": bg2cnt_addr, "size": 2},
+            {"address": "gDefaultFont+0x12", "size": 2},  # chr_counter
+            {"address": "gDebugToolsProbe+0x00", "size": 4},  # hubOpenCount
+            # Left AtMenu panel cell (x=4, y=8) & lower Page-2 cell (x=4, y=15)
+            {"address": f"gBG0TilemapBuffer+0x{(8 * 32 + 4) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(8 * 32 + 4) * 2:x}", "size": 2},
+            {"address": f"gBG0TilemapBuffer+0x{(15 * 32 + 4) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(15 * 32 + 4) * 2:x}", "size": 2},
+            # Right AtMenu Information panel cell (x=22, y=10)
+            {"address": f"gBG0TilemapBuffer+0x{(10 * 32 + 22) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}", "size": 2},
+            # PrepMapMenu centered box cells (x=14, y=6) & (x=19, y=6)
+            {"address": f"gBG0TilemapBuffer+0x{(6 * 32 + 14) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(6 * 32 + 14) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(6 * 32 + 19) * 2:x}", "size": 2},
+        ] + oam_probes
+
+        frames = atmenu_prefix + [
+            # AtMenu: open Hub (Page 1), switch to Page 2, close back to AtMenu
+            {"start": 3550, "end": 3555, "keys": ["SELECT", "R"]},
+            {"start": 3630, "end": 3635, "keys": ["R"]},
+            {"start": 3700, "end": 3705, "keys": ["B"]},
+            # Press B on AtMenu to enter PrepMapMenu, then open/page2/close Hub
+            {"start": 3820, "end": 3825, "keys": ["B"]},
+            {"start": 4050, "end": 4055, "keys": ["SELECT", "R"]},
+            {"start": 4130, "end": 4135, "keys": ["R"]},
+            {"start": 4200, "end": 4205, "keys": ["B"]},
+        ]
+        cps = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "ui-clean-prep-atmenu-and-mapmenu",
+                "description": "Reopened #584 live AtMenu + PrepMapMenu UI/OAM/BG cleanliness",
+                "frames": frames,
+                "checkpoints": [
+                    {"name": "atmenu-before", "frame": 3520, "framebuffer": False, "probes": state_probes},
+                    {"name": "atmenu-p1", "frame": 3600, "framebuffer": False, "probes": state_probes},
+                    {"name": "atmenu-p2", "frame": 3670, "framebuffer": False, "probes": state_probes},
+                    {"name": "atmenu-after", "frame": 3780, "framebuffer": False, "probes": state_probes},
+                    {"name": "mapmenu-before", "frame": 4020, "framebuffer": False, "probes": state_probes},
+                    {"name": "mapmenu-p1", "frame": 4100, "framebuffer": False, "probes": state_probes},
+                    {"name": "mapmenu-p2", "frame": 4170, "framebuffer": False, "probes": state_probes},
+                    {"name": "mapmenu-after", "frame": 4280, "framebuffer": False, "probes": state_probes},
+                ],
+            },
+        )
+
+        def _visible_oam(pm: dict[str, str]) -> list[tuple[int, int]]:
+            out = []
+            for i in range(128):
+                word = int(pm[f"0x{0x07000000 + i * 8:08x}"], 16)
+                attr0 = word & 0xFFFF
+                attr1 = (word >> 16) & 0xFFFF
+                obj_mode = (attr0 >> 8) & 3
+                y = attr0 & 0xFF
+                x = attr1 & 0x1FF
+                if obj_mode != 2 and y < 160:
+                    out.append((x, y))
+            return out
+
+        def _bg_state(pm: dict[str, str]) -> tuple[int, int, int, int]:
+            dispcnt = int(pm[dispcnt_addr], 16)
+            bg0 = int(pm[bg0cnt_addr], 16) & 3
+            bg1 = int(pm[bg1cnt_addr], 16) & 3
+            bg2 = int(pm[bg2cnt_addr], 16) & 3
+            return ((dispcnt >> 10) & 1, bg0, bg1, bg2)
+
+        p_at_before = _probe_map(cps["atmenu-before"])
+        p_at_p1 = _probe_map(cps["atmenu-p1"])
+        p_at_p2 = _probe_map(cps["atmenu-p2"])
+        p_at_after = _probe_map(cps["atmenu-after"])
+
+        # Pre-open AtMenu baseline: BG2 on, prio (0,2,1), >= 10 Prep sprites, live panels.
+        self.assertEqual(_bg_state(p_at_before), (1, 0, 2, 1))
+        self.assertGreaterEqual(len(_visible_oam(p_at_before)), 10)
+        self.assertNotEqual(p_at_before[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
+
+        # AtMenu Page 1: BG2 hidden, prio (0,1,2), EXACTLY 1 OAM sprite (hand cursor), right half cleared.
+        self.assertEqual(_bg_state(p_at_p1), (0, 0, 1, 2))
+        self.assertEqual(
+            len(_visible_oam(p_at_p1)),
+            1,
+            f"AtMenu Page 1 must show exactly 1 OAM sprite (hand cursor), got {_visible_oam(p_at_p1)}",
+        )
+        self.assertEqual(p_at_p1[f"gBG0TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
+        self.assertEqual(p_at_p1[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
+
+        # AtMenu Page 2: lower rows & right half remain strictly 0x0000, still 1 OAM sprite.
+        self.assertEqual(_bg_state(p_at_p2), (0, 0, 1, 2))
+        self.assertEqual(len(_visible_oam(p_at_p2)), 1)
+        self.assertEqual(p_at_p2[f"gBG0TilemapBuffer+0x{(15 * 32 + 4) * 2:x}"], "0x0000")
+        self.assertEqual(p_at_p2[f"gBG1TilemapBuffer+0x{(15 * 32 + 4) * 2:x}"], "0x0000")
+        self.assertEqual(p_at_p2[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
+
+        # AtMenu Close: BG2 & prio (0,2,1), font counter, Prep sprites, and panels all restored!
+        self.assertEqual(_bg_state(p_at_after), (1, 0, 2, 1))
+        self.assertEqual(p_at_after["gDefaultFont+0x12"], p_at_before["gDefaultFont+0x12"])
+        self.assertEqual(len(_visible_oam(p_at_after)), len(_visible_oam(p_at_before)))
+        self.assertEqual(
+            p_at_after[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"],
+            p_at_before[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"],
+        )
+
+        # Sibling PrepMapMenu: live map BG2 stays ON, PrepHelpPrompt (y=140, x<180) hidden while active,
+        # centered PrepMapMenu BG0/BG1 tiles cleared on open & Page 2, and restored cleanly on close.
+        p_mm_before = _probe_map(cps["mapmenu-before"])
+        p_mm_p1 = _probe_map(cps["mapmenu-p1"])
+        p_mm_p2 = _probe_map(cps["mapmenu-p2"])
+        p_mm_after = _probe_map(cps["mapmenu-after"])
+
+        self.assertNotEqual(p_mm_before[f"gBG1TilemapBuffer+0x{(6 * 32 + 14) * 2:x}"], "0x0000")
+        self.assertTrue(
+            any(y == 140 and x < 170 for x, y in _visible_oam(p_mm_before)),
+            "PrepMapMenu baseline must show START: Fight! / B: Exit prompt at y=140",
+        )
+        self.assertEqual(_bg_state(p_mm_p1)[0], 1, "PrepMapMenu Hub must keep map BG2 enabled")
+        self.assertFalse(
+            any(y == 140 and x < 170 for x, y in _visible_oam(p_mm_p1)),
+            f"PrepMapMenu Hub must suppress START: Fight! / B: Exit overlap at y=140: {_visible_oam(p_mm_p1)}",
+        )
+        self.assertEqual(p_mm_p1[f"gBG1TilemapBuffer+0x{(6 * 32 + 19) * 2:x}"], "0x0000")
+        self.assertEqual(p_mm_p2[f"gBG1TilemapBuffer+0x{(6 * 32 + 19) * 2:x}"], "0x0000")
+        self.assertEqual(
+            p_mm_after[f"gBG1TilemapBuffer+0x{(6 * 32 + 14) * 2:x}"],
+            p_mm_before[f"gBG1TilemapBuffer+0x{(6 * 32 + 14) * 2:x}"],
+        )
+        self.assertTrue(
+            any(y == 140 and x < 170 for x, y in _visible_oam(p_mm_after)),
+            "Closing Hub on PrepMapMenu must restore START: Fight! / B: Exit prompt at y=140",
+        )
+
     def test_grado_zh_hans_cjk_title_and_map_ppu_clean(self):
         host_mode.require_built_rom(
             GRADO_ZH_ROM, "Restoration of Grado primary debug ROM for UI clean check"

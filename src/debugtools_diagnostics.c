@@ -28,6 +28,8 @@
 
 extern struct Font* gActiveFont;
 extern struct ProcCmd gProcScr_TitleScreen[];
+extern struct ProcCmd CONST_DATA ProcScr_AtMenu[];
+extern struct ProcCmd CONST_DATA ProcScr_PrepMenu[];
 #if defined(FE8_DEBUGTOOLS_DIAGNOSTICS_RUNTIME_TEST)
 static u8 sDebugToolsRuntimeForceBattleOwner;
 #endif
@@ -84,6 +86,9 @@ struct DebugToolsDisplayOwnerProc
     u8 hasStatusText;
     u8 restartSideWindows;
     u8 titleOverlayActive;
+    u8 prepAtMenuOverlay;
+    u8 savedBgPrios;
+    u8 savedBg2On;
 };
 
 struct DebugToolsDiagnosticsScratchProc
@@ -227,6 +232,12 @@ static u32 DebugToolsDiagnostics_RestoreDisplay(
     {
         DebugToolsTitle_ExitOverlay();
         owner->titleOverlayActive = 0;
+    }
+
+    if (owner->prepAtMenuOverlay == 2)
+    {
+        DebugToolsPrep_ExitAtMenuOverlay(
+            owner->savedBgPrios, owner->savedBg2On);
     }
 
     if (owner->restartSideWindows)
@@ -461,6 +472,15 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
         ClearBg0Bg1();
         StartPlayerPhaseSideWindows();
     }
+    else if (owner->prepAtMenuOverlay)
+    {
+        owner->prepAtMenuOverlay = 0;
+        if (!DebugTools_IsTargetLaunchPending()
+            && (owner->endMode == DEBUGTOOLS_END_NORMAL
+                || (owner->endMode == DEBUGTOOLS_END_FORCED
+                    && DebugToolsDiagnostics_ContextAvailable(context))))
+            DebugTools_RestorePrepMenuScreen();
+    }
 
     if (owner->ownerLock)
     {
@@ -549,6 +569,9 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
     displayOwner->hasStatusText = 0;
     displayOwner->restartSideWindows = 0;
     displayOwner->titleOverlayActive = 0;
+    displayOwner->prepAtMenuOverlay = 0;
+    displayOwner->savedBgPrios = 0;
+    displayOwner->savedBg2On = 0;
     displayOwner->statusMenu = NULL;
     displayOwner->statusChr = 0;
     displayOwner->restoreFont = gActiveFont;
@@ -587,6 +610,23 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
     {
         DebugToolsTitle_EnterOverlay();
         displayOwner->titleOverlayActive = 1;
+    }
+    else if (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
+        && Proc_Find(ProcScr_AtMenu) != NULL)
+    {
+        displayOwner->prepAtMenuOverlay = 2;
+        DebugToolsPrep_EnterAtMenuOverlay(
+            &displayOwner->savedBgPrios,
+            &displayOwner->savedBg2On);
+    }
+    else if (context == DEBUGTOOLS_DIAG_CONTEXT_PREP
+        && Proc_Find(ProcScr_PrepMenu) != NULL)
+    {
+        /* Issue #584 sibling: PrepMapMenu (centered BG0/BG1 box over live map)
+         * clears BG0/BG1 across all transitions without disturbing map BG2. */
+        displayOwner->prepAtMenuOverlay = 1;
+        ClearBg0Bg1();
+        BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
     }
     else if ((context == DEBUGTOOLS_DIAG_CONTEXT_MAP
             || context == DEBUGTOOLS_DIAG_CONTEXT_PREP)
@@ -725,7 +765,7 @@ void DebugToolsDiagnostics_ClearOwnedSurface(void)
         owner->statusMenu = NULL;
     }
 
-    if (owner != NULL && owner->restartSideWindows)
+    if (owner != NULL && (owner->restartSideWindows || owner->prepAtMenuOverlay))
     {
         ClearBg0Bg1();
         BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);

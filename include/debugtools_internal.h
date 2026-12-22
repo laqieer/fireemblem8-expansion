@@ -36,6 +36,9 @@ void DebugToolsSaveState_OnHubReturn(void);
 void DebugTools_MarkPrepMenuRedrawPending(void);
 int DebugTools_ConsumePrepMenuRedrawPending(void);
 void DebugTools_ClearPrepMenuRedrawPending(void);
+void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On);
+void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On);
+void DebugTools_RestorePrepMenuScreen(void);
 
 enum DebugToolsDiagnosticsRestoreMismatch
 {

@@ -305,6 +305,17 @@ void PrepSpriteDraw_Init(struct PrepSpriteDrawProc * proc)
 
 void PrepSpriteDraw_Loop(struct PrepSpriteDrawProc * proc)
 {
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+    if (DebugTools_IsHubActive())
+    {
+        if (proc->apProc != NULL)
+            APProc_SetParameters(proc->apProc, 60, 200, -1);
+        return;
+    }
+
+    if (proc->apProc != NULL)
+        APProc_SetParameters(proc->apProc, 60, 16, -1);
+#endif
     DrawPrepScreenSprites(proc);
     proc->timer++;
 }
@@ -419,6 +430,56 @@ static void PrepMenu_RedrawAfterDebugTools(struct ProcPrepMenu * proc)
         DrawPrepScreenMenuFrameAt(proc->xPos, proc->yPos);
     }
 }
+
+void DebugToolsPrep_EnterAtMenuOverlay(u8 * savedBgPrios, u8 * savedBg2On)
+{
+    struct PrepSpriteDrawProc * spriteDraw =
+        Proc_Find(ProcScr_PrepScreenSpriteDraw);
+
+    /* Issue #584: AtMenu sets BG2 priority 1 above BG1 priority 2 and draws
+     * Prep panels across both halves of BG0/BG1 plus OBJ button/title sprites.
+     * Raise BG0/BG1 above BG2, hide BG2 description text without mutating BG2
+     * tilemap RAM, suppress overlapping sprites/cursor, and clear BG0/BG1. */
+    *savedBgPrios =
+        (u8)((gLCDControlBuffer.bg0cnt.priority & 3)
+            | ((gLCDControlBuffer.bg1cnt.priority & 3) << 2)
+            | ((gLCDControlBuffer.bg2cnt.priority & 3) << 4));
+    *savedBg2On = (u8)gLCDControlBuffer.dispcnt.bg2_on;
+
+    gLCDControlBuffer.bg0cnt.priority = 0;
+    gLCDControlBuffer.bg1cnt.priority = 1;
+    gLCDControlBuffer.bg2cnt.priority = 2;
+    gLCDControlBuffer.dispcnt.bg2_on = 0;
+
+    HideSysHandCursor();
+    if (spriteDraw != NULL && spriteDraw->apProc != NULL)
+        APProc_SetParameters(spriteDraw->apProc, 60, 200, -1);
+
+    ClearBg0Bg1();
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
+}
+
+void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On)
+{
+    gLCDControlBuffer.bg0cnt.priority = savedBgPrios & 3;
+    gLCDControlBuffer.bg1cnt.priority = (savedBgPrios >> 2) & 3;
+    gLCDControlBuffer.bg2cnt.priority = (savedBgPrios >> 4) & 3;
+    gLCDControlBuffer.dispcnt.bg2_on = savedBg2On;
+}
+
+void DebugTools_RestorePrepMenuScreen(void)
+{
+    struct ProcPrepMenu * proc = Proc_Find(ProcScr_PrepMenu);
+    struct PrepSpriteDrawProc * spriteDraw =
+        Proc_Find(ProcScr_PrepScreenSpriteDraw);
+
+    if (spriteDraw != NULL && spriteDraw->apProc != NULL)
+        APProc_SetParameters(spriteDraw->apProc, 60, 16, -1);
+
+    DebugTools_ClearPrepMenuRedrawPending();
+    if (proc != NULL)
+        PrepMenu_RedrawAfterDebugTools(proc);
+}
 #endif
 
 void PrepMenu_OnInit(struct ProcPrepMenu * proc)
@@ -458,7 +519,12 @@ void PrepMenu_CtrlLoop(struct ProcPrepMenu * proc)
      * (cancel/exit), and START handling. No-op in release builds.
      */
     if (DebugTools_IsHubActive())
+    {
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+        HideSysHandCursor();
+#endif
         return;
+    }
 
 #if FE8_EXPANSION_DEBUGTOOLS_ENABLED
     if (!CheckInLinkArena() && DebugTools_IsTargetLaunchPending())
@@ -491,6 +557,12 @@ void PrepMenu_CtrlLoop(struct ProcPrepMenu * proc)
         if (DebugTools_IsHubActive())
         {
 #if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+            struct PrepSpriteDrawProc * spriteDraw =
+                Proc_Find(ProcScr_PrepScreenSpriteDraw);
+
+            HideSysHandCursor();
+            if (spriteDraw != NULL && spriteDraw->apProc != NULL)
+                APProc_SetParameters(spriteDraw->apProc, 60, 200, -1);
             DebugTools_MarkPrepMenuRedrawPending();
 #endif
             return;
