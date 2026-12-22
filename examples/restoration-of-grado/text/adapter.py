@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -32,12 +33,15 @@ from scripts.localization.game_catalog.english_source import (
     encode_english_source_text,
     load_english_definitions,
 )
+from scripts.localization.game_locales.ending_metrics import _ascii_widths
+from scripts.localization.legacy_spacing import LEGACY_SJIS_SPACE_WIDTH
 
 SUPPORTED_LOCALES: tuple[str, ...] = ("en", "ja", "zh-Hans")
 ALLOWED_RENDERERS: frozenset[str] = frozenset((
     "talk_dialogue_240",
     "box_dialogue_192",
     "character_name_40",
+    "goal_window_64",
     "system_default_240",
 ))
 ALLOWED_KINDS: frozenset[str] = frozenset((
@@ -76,11 +80,16 @@ SHORT_UI_SURFACE_CONTRACT: Mapping[str, tuple[str, str]] = {
     "chapter_title_text": ("ui_title", "system_default_240"),
     "character_name_40": ("ui_name", "character_name_40"),
     "character_desc_192": ("ui_desc", "box_dialogue_192"),
-    "chapter_objective_text": ("ui_objective", "system_default_240"),
+    "chapter_objective_text": ("ui_objective", "goal_window_64"),
     "event_popup_notice": ("ui_notice", "system_default_240"),
     "choice_menu_label": ("choice_label", "system_default_240"),
     "choice_confirm_menu": ("choice_label", "system_default_240"),
     "choice_confirmation_cost": ("choice_confirm", "box_dialogue_192"),
+}
+# Hard system-font pixel width caps enforced per short_ui_surface across every locale.
+# chapter_objective_text maps to GoalDisplay_Init's InitText(&proc->texts[0], 8) -> 64px box.
+SHORT_UI_SURFACE_MAX_WIDTH_PX: Mapping[str, int] = {
+    "chapter_objective_text": 64,
 }
 # Single-byte controls allowed to vary per locale (layout/pagination/pauses only).
 _LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
@@ -110,6 +119,7 @@ _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
         0x18, 0x19,  # [Yes], [No] (NOT [BuySell] 0x1A / [ShopContinue] 0x1B)
     )),
     "system_default_240": frozenset((0x00, 0x01)),
+    "goal_window_64": frozenset((0x00,)),
     "character_name_40": frozenset((0x00,)),
 }
 # Physical face-slot capacity in FE8 (include/face.h:4: FACE_SLOT_COUNT = 4).
@@ -123,6 +133,7 @@ _RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((0x05, 0x20)),
     "box_dialogue_192": frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
     "system_default_240": frozenset(),
+    "goal_window_64": frozenset(),
     "character_name_40": frozenset(),
 }
 # Renderer-specific supported extended opcodes (excluding face-move/eye/blink handled separately).
@@ -140,6 +151,7 @@ _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
         0x21, 0x25,
     )),
     "system_default_240": frozenset(),
+    "goal_window_64": frozenset(),
     "character_name_40": frozenset(),
 }
 # Extended controls that operate on sTalkState->faces[activeFaceSlot] (src/scene.c:1120-1205).
@@ -357,6 +369,92 @@ def _validate_condition(
     raise GradoNarrativeError(f"{seg_id}: unsupported condition kind {kind!r}")
 
 
+def _load_grado_system_font_widths(
+    repo_root: Path,
+) -> tuple[dict[int, int], dict[str, dict[int, int]]]:
+    """Load exact GBA System font glyph widths for EN (glyphs_1.h) and Grado JA/ZH-Hans."""
+    ascii_widths = _ascii_widths(repo_root, style="system")
+    grado_font_dir = repo_root / "graphics/fonts/grado"
+    cjk_widths: dict[str, dict[int, int]] = {}
+    for locale in ("ja", "zh-Hans"):
+        cp_path = grado_font_dir / f"{locale}.system.codepoints.u32le"
+        w_path = grado_font_dir / f"{locale}.system.widths.u8"
+        try:
+            cp_raw = cp_path.read_bytes()
+            w_raw = w_path.read_bytes()
+        except OSError as error:
+            raise GradoNarrativeError(
+                f"missing Grado system font metrics for {locale}: {error}"
+            ) from error
+        if len(cp_raw) != len(w_raw) * 4:
+            raise GradoNarrativeError(
+                f"{cp_path}: codepoint/width count mismatch ({len(cp_raw)} bytes vs {len(w_raw)} widths)"
+            )
+        cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
+        cjk_widths[locale] = {cp: int(w) for cp, w in zip(cps, w_raw)}
+    return ascii_widths, cjk_widths
+
+
+def _measure_system_tokens_width_px(
+    tokens: Sequence[Any],
+    *,
+    locale: str,
+    seg_id: str,
+    ascii_widths: Mapping[int, int],
+    cjk_widths: Mapping[str, Mapping[int, int]],
+) -> int:
+    """Measure max single-line width in pixels using FE8 System font glyph metrics."""
+    max_line_px = 0
+    cur_line_px = 0
+    loc_cjk = cjk_widths.get(locale, {})
+    for token in tokens:
+        if token.kind == "control" and token.control == 0x01:
+            if cur_line_px > max_line_px:
+                max_line_px = cur_line_px
+            cur_line_px = 0
+            continue
+        if token.kind != "scalar" or token.scalar is None:
+            continue
+        scalar = token.scalar
+        if scalar < 0x20:
+            continue
+        if scalar == LEGACY_SJIS_SPACE_SCALAR:
+            if locale != "en":
+                cur_line_px += LEGACY_SJIS_SPACE_WIDTH
+            else:
+                fb = ascii_widths.get(0x3F)
+                w81 = ascii_widths.get(0x81, fb)
+                w40 = ascii_widths.get(0x40, fb)
+                if w81 is None or w40 is None:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: missing ASCII system glyph for legacy space"
+                    )
+                cur_line_px += w81 + w40
+            continue
+        if scalar < 0x80:
+            w = ascii_widths.get(scalar)
+            if w is None:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from system font"
+                )
+            cur_line_px += w
+            continue
+        if scalar == 0x3000 and locale != "en":
+            cur_line_px += 16
+            continue
+        if locale == "en":
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English system font"
+            )
+        w = loc_cjk.get(scalar)
+        if w is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.system font"
+            )
+        cur_line_px += w
+    return max(max_line_px, cur_line_px)
+
+
 def _check_payload_controls(
     text: str,
     *,
@@ -369,6 +467,9 @@ def _check_payload_controls(
     valid_fid_map: Mapping[str, int],
     valid_portrait_ids: frozenset[int],
     definitions: Mapping[str, tuple[int, ...]],
+    max_width_px: int | None = None,
+    system_ascii_widths: Mapping[int, int] | None = None,
+    system_cjk_widths: Mapping[str, Mapping[int, int]] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise GradoNarrativeError(f"{locale}:{seg_id}: payload must be a non-empty string")
@@ -637,11 +738,31 @@ def _check_payload_controls(
             f"{locale}:{seg_id}: [BreakTalk] count {break_count} != declared continuations {continuations}"
         )
 
+    width_px: int | None = None
+    if max_width_px is not None:
+        if system_ascii_widths is None or system_cjk_widths is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: system font metrics unavailable for {max_width_px}px width check"
+            )
+        width_px = _measure_system_tokens_width_px(
+            tokens,
+            locale=locale,
+            seg_id=seg_id,
+            ascii_widths=system_ascii_widths,
+            cjk_widths=system_cjk_widths,
+        )
+        if width_px > max_width_px:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: rendered system-font width {width_px}px exceeds "
+                f"{max_width_px}px limit for {renderer!r}"
+            )
+
     return {
         "face_operands": tuple(face_operands),
         "semantic_controls": tuple(semantic_controls),
         "break_count": break_count,
         "page_breaks": page_breaks,
+        "width_px": width_px,
     }
 
 
@@ -759,6 +880,7 @@ def validate_grado_bindings(
         repo_root
     )
     definitions = load_english_definitions(definitions_path)
+    system_ascii_widths, system_cjk_widths = _load_grado_system_font_widths(repo_root)
 
     # 5. Load and validate headers of all 3 locale catalogs.
     catalogs: dict[str, dict[str, str]] = {}
@@ -893,6 +1015,11 @@ def validate_grado_bindings(
         # Validate every locale catalog entry and assert cross-locale portrait & semantic-control parity.
         en_faces: tuple[int, ...] | None = None
         en_semantic: tuple[tuple[str, int], ...] | None = None
+        surface_max_width_px = (
+            SHORT_UI_SURFACE_MAX_WIDTH_PX.get(ui_surface)
+            if isinstance(ui_surface, str)
+            else None
+        )
         for locale in SUPPORTED_LOCALES:
             if seg_id not in catalogs[locale]:
                 raise GradoNarrativeError(f"catalog.{locale}.json: missing translation for {seg_id!r}")
@@ -907,6 +1034,9 @@ def validate_grado_bindings(
                 valid_fid_map=valid_fid_map,
                 valid_portrait_ids=valid_portrait_ids,
                 definitions=definitions,
+                max_width_px=surface_max_width_px,
+                system_ascii_widths=system_ascii_widths,
+                system_cjk_widths=system_cjk_widths,
             )
             page_counts[locale][seg_id] = stats["page_breaks"]
             if locale == "en":
@@ -964,6 +1094,13 @@ def validate_grado_bindings(
             raise GradoNarrativeError(
                 f"{bindings_path}: short_ui_resource {r_seg!r} surface {res.get('surface')!r} != {expected_surface!r}"
             )
+        if expected_surface in SHORT_UI_SURFACE_MAX_WIDTH_PX:
+            expected_max_w = SHORT_UI_SURFACE_MAX_WIDTH_PX[expected_surface]
+            if res.get("max_width_px") != expected_max_w:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: short_ui_resource {r_seg!r} ({expected_surface}) "
+                    f"must declare max_width_px={expected_max_w} (got {res.get('max_width_px')!r})"
+                )
         seen_ui_res.add(r_seg)
     expected_ui_segs = {sid for sid in segments_by_id if sid.startswith("UI-")}
     if seen_ui_res != expected_ui_segs:
@@ -1182,6 +1319,7 @@ def emit_grado_build_inputs(
         '#include "ending_details.h"',
         '#include "event.h"',
         '#include "EAstdlib.h"',
+        '#include "fontgrp.h"',
         '#include "helpbox.h"',
         f'#include "{aliases_h_path.name}"',
         "",
@@ -1220,6 +1358,15 @@ def emit_grado_build_inputs(
             c_lines.append("};")
     c_lines.append("")
     c_lines.append("void GradoTestTextConsumers(void) {")
+    goal_segs = [seg for seg in segments if seg["renderer"] == "goal_window_64"]
+    if goal_segs:
+        c_lines.append("    struct Text goalText;")
+        c_lines.append("    InitText(&goalText, 8);")
+        for g_idx, seg in enumerate(goal_segs):
+            c_lines.append(f"    {{")
+            c_lines.append(f"        const char * g{g_idx} = GetStringFromIndex({seg['macro']});")
+            c_lines.append(f"        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g{g_idx}), TEXT_COLOR_SYSTEM_WHITE, g{g_idx});")
+            c_lines.append(f"    }}")
     for seg in segments:
         if seg["renderer"] == "system_default_240":
             c_lines.append(f"    GetStringFromIndex({seg['macro']});")
@@ -1365,6 +1512,7 @@ def render_grado_release_providers(
         '#include "ending_details.h"',
         '#include "event.h"',
         '#include "EAstdlib.h"',
+        '#include "fontgrp.h"',
         '#include "helpbox.h"',
         '#include "constants/msg.h"',
         "",
@@ -1403,6 +1551,15 @@ def render_grado_release_providers(
     c_lines.append("")
     c_lines.append("void GradoNarrative_ReferenceConsumers(void)")
     c_lines.append("{")
+    rel_goal_segs = [seg for seg in segments if seg["renderer"] == "goal_window_64"]
+    if rel_goal_segs:
+        c_lines.append("    struct Text goalText;")
+        c_lines.append("    InitText(&goalText, 8);")
+        for g_idx, seg in enumerate(rel_goal_segs):
+            c_lines.append("    {")
+            c_lines.append(f"        const char * g{g_idx} = GetStringFromIndex({seg['macro']});")
+            c_lines.append(f"        Text_InsertDrawString(&goalText, GetStringTextCenteredPos(64, g{g_idx}), TEXT_COLOR_SYSTEM_WHITE, g{g_idx});")
+            c_lines.append("    }")
     for seg in segments:
         is_ending_card = seg["kind"] == "ending" and seg["segment_id"].startswith("END-")
         if seg["renderer"] == "box_dialogue_192" and seg["kind"] != "ui_desc" and not is_ending_card:

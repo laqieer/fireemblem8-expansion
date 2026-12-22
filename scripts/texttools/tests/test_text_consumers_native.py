@@ -438,6 +438,61 @@ class TextConsumerNativeTests(unittest.TestCase):
         self._run_support_remaining_host_test("cjk_multi", "0x07u")
         self._run_support_remaining_host_test("en_only", "0x01u")
 
+    def _run_goal_display_clamp_host_test(self, mode_name: str, modern: bool):
+        common = [
+            "cc",
+            "-std=gnu89",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Werror=declaration-after-statement",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-unused-parameter",
+            "-no-pie",
+            "-fsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DNONMATCHING=1",
+            "-I",
+            ROOT / "include",
+        ]
+        if modern:
+            common.append("-DMODERN=1")
+
+        player_iface_obj = BUILD_DIR / f"player_interface.{mode_name}.o"
+        self._run(
+            common
+            + [
+                "-c",
+                ROOT / "src" / "player_interface.c",
+                "-o",
+                player_iface_obj,
+            ]
+        )
+
+        binary = BUILD_DIR / f"goal_display_clamp_host_test_{mode_name}"
+        self._run(
+            common
+            + [
+                TEST_DIR / "goal_display_clamp_host_test.c",
+                player_iface_obj,
+                "-Wl,--gc-sections",
+                "-Wl,--unresolved-symbols=ignore-all",
+                "-o",
+                binary,
+            ]
+        )
+        result = self._run([binary])
+        self.assertEqual(
+            result.stdout.strip(), "goal_display_clamp_host_test: ok"
+        )
+
+    def test_goal_display_clamps_negative_centered_x(self):
+        self._run_goal_display_clamp_host_test("modern", modern=True)
+        self._run_goal_display_clamp_host_test("archival", modern=False)
+
 
 if __name__ == "__main__":
     unittest.main()

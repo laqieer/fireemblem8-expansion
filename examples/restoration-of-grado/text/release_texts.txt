@@ -45,7 +45,7 @@ Drus[X]
 Cortege[X]
 
 ## GRADO_MSG_UI_OBJ_CH_00
-Defeat the captain[X]
+Defeat boss[X]
 
 ## GRADO_MSG_UI_OBJ_CH_02
 Seize the dais[X]
@@ -429,7 +429,7 @@ Villager[X]
 Rout all foes[X]
 
 ## GRADO_MSG_UI_OBJ_CH_03
-Rout / Persuade[X]
+Rout / Recruit[X]
 
 ## GRADO_MSG_UI_OBJ_CH_04
 Escape west[X]
@@ -1239,19 +1239,19 @@ Defeat all foes[X]
 Ch.14: Amelia's Village[X]
 
 ## GRADO_MSG_UI_OBJ_CH_14
-Seize the manor gate[X]
+Seize gate[X]
 
 ## GRADO_MSG_UI_TITLE_CH_15
 Ch.15: Rausten's Terms[X]
 
 ## GRADO_MSG_UI_OBJ_CH_15
-Escort envoy (8 turns)[X]
+Escort envoy[X]
 
 ## GRADO_MSG_UI_TITLE_CH_16
 Ch.16: The Southern Fissure[X]
 
 ## GRADO_MSG_UI_OBJ_CH_16
-Escape the fissure[X]
+Flee fissure[X]
 
 ## GRADO_MSG_UI_NAME_BOSS_CH14_VOSK
 Vosk[X]
@@ -1527,19 +1527,19 @@ A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]
 Ch.17: The Last of the Six[X]
 
 ## GRADO_MSG_UI_OBJ_CH_17
-Defeat all phantoms[X]
+Rout phantoms[X]
 
 ## GRADO_MSG_UI_TITLE_CH_18
 Ch.18: The Regent's End[X]
 
 ## GRADO_MSG_UI_OBJ_CH_18
-Defend the Hall (10t)[X]
+Defend Hall[X]
 
 ## GRADO_MSG_UI_TITLE_CH_18X
 Ch.18x: May Everyone Be Happy[X]
 
 ## GRADO_MSG_UI_OBJ_CH_18X
-Gather all memories[X]
+Find memories[X]
 
 ## GRADO_MSG_UI_TITLE_CH_FINAL
 Final: A New Grado[X]
