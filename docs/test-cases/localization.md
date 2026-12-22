@@ -828,7 +828,8 @@ bitmap ink extent (`x in 0..63`, preventing trailing outlines from spilling into
 tile 8). In live headless `libmGBA` on CH-00 Turn 1
 Player Phase (English), `gProcScr_GoalDisplay` allocates `texts[0].tile_width == 8`,
 ends at `texts[0].x == 58 <= 64` for `"Defeat boss"` (`52px`), and renders
-centered BG0 VRAM glyph pixels strictly inside `[6, 57]` with clean blank left
+centered BG0 VRAM glyph pixels strictly inside `[6, 58]` (inclusive, including
+the trailing `'s'` 1px right outline at `x = 58`) with clean blank left
 and right padding columns and zero clipping.
 
 ### Negative control
