@@ -1,4 +1,4 @@
-"""Focused verification for Restoration of Grado title banners, bottom credit line, opening showcase, opening cleanup, and World Map OP (#565 / #585 / #586 / TC-GRADO-TITLE-OP-001 / TC-GRADO-OPENING-CLEAN-001 / TC-GRADO-TITLE-CREDIT-001)."""
+"""Focused verification for Restoration of Grado title banners, bottom credit line, uncut 2,432-frame OP movie A/V sync & Grado core-cast cut-ins/names, opening cleanup, and World Map OP (#565 / #585 / #586 / #600 / TC-GRADO-TITLE-OP-001 / TC-GRADO-OPENING-CLEAN-001 / TC-GRADO-TITLE-CREDIT-001 / TC-GRADO-OP-MOVIE-SYNC-001)."""
 
 from __future__ import annotations
 
@@ -41,27 +41,21 @@ CHARACTER_AMELIA = 0x12
 WM_NODE_BORDER_MULAN = 0
 CHAPTER_L_PROLOGUE = 0
 
-VANILLA_HERO_CUTIN_CALLBACK_SYMBOLS = (
+UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS = (
     "OpAnimPreparefxEphraim",
+    "OpAnimEphraimDisplayName",
     "OpAnimPreparefxEirika",
+    "OpAnimEirikaDisplayName",
     "OpAnimJoshuaScrollIn",
     "OpAnimScrollInLArachel",
     "OpAnimScrollInSeth",
     "OpAnimScrollInMyrrh",
     "OpAnimScrollInSaleh",
     "OpAnimScrollInTethys",
-    "OpAnimCharacterFlyIn1",
+    "OpAnimCharacterFlyIn2",
 )
 
-VANILLA_HERO_CUTIN_CHILD_PROC_SYMBOLS = (
-    "ProcScr_OpAnimScrollBg3",
-    "ProcScr_OpAnimDarkenBg2In",
-    "ProcScr_OpAnimDarkenBg2Out",
-    "ProcScr_OpAnimMergeBG",
-    "ProcScr_Opanim_0",
-)
-
-VANILLA_HERO_CUTIN_SCRIPT_RELOCS = {
+UNCUT_OPANIM_SCRIPT_RELOCS = {
     "OpAnimPreparefxEphraim",
     "OpAnimEphraimfxFlyIn",
     "OpAnimEphraimDisplayName",
@@ -145,16 +139,19 @@ static uint32_t fnv1a_region(int x0, int y0, int x1, int y1) {
     return h;
 }
 
-static bool has_addr(uint32_t val, const uint32_t *arr, int count) {
-    for (int i = 0; i < count; i++) {
-        if (arr[i] != 0 && arr[i] == val)
-            return true;
-    }
-    return false;
+static void dump_region(const char *path, int x0, int y0, int w, int h) {
+    if (!path || !path[0])
+        return;
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return;
+    for (int y = y0; y < y0 + h; y++)
+        fwrite(&gFB[y * 240 + x0], sizeof(uint32_t), (size_t)w, f);
+    fclose(f);
 }
 
 int main(int argc, char **argv) {
-    if (argc < 26)
+    if (argc < 30)
         return 2;
     const char *rom = argv[1];
     int loc = atoi(argv[2]);
@@ -173,25 +170,25 @@ int main(int argc, char **argv) {
     int test_class_reel = atoi(argv[15]);
     int watch_opanim_idle = atoi(argv[16]);
     const char *credit_dump_path = argv[17];
-    uint32_t preludeCb = (uint32_t)strtoul(argv[18], NULL, 0) & ~1u;
-    uint32_t gatherCb = (uint32_t)strtoul(argv[19], NULL, 0) & ~1u;
-    uint32_t montageBeginCb = (uint32_t)strtoul(argv[20], NULL, 0) & ~1u;
-    uint32_t montageEndCb = (uint32_t)strtoul(argv[21], NULL, 0) & ~1u;
-    uint32_t blendOutCb = (uint32_t)strtoul(argv[22], NULL, 0) & ~1u;
-    uint32_t fadeWhiteCb = (uint32_t)strtoul(argv[23], NULL, 0) & ~1u;
-    int cutin_cb_count = atoi(argv[24]);
-    int cutin_proc_count = atoi(argv[25]);
-    if (argc < 26 + cutin_cb_count + cutin_proc_count)
+    const char *duessel_name_dump = argv[18];
+    const char *amelia_name_dump = argv[19];
+    uint32_t mplayBgm1 = (uint32_t)strtoul(argv[20], NULL, 0);
+    uint32_t ephNameCb = (uint32_t)strtoul(argv[21], NULL, 0) & ~1u;
+    uint32_t eirNameCb = (uint32_t)strtoul(argv[22], NULL, 0) & ~1u;
+    uint32_t flyIn2Cb = (uint32_t)strtoul(argv[23], NULL, 0) & ~1u;
+    uint32_t gatherCb = (uint32_t)strtoul(argv[24], NULL, 0) & ~1u;
+    uint32_t montageBeginCb = (uint32_t)strtoul(argv[25], NULL, 0) & ~1u;
+    uint32_t montageEndCb = (uint32_t)strtoul(argv[26], NULL, 0) & ~1u;
+    uint32_t blendOutCb = (uint32_t)strtoul(argv[27], NULL, 0) & ~1u;
+    uint32_t fadeWhiteCb = (uint32_t)strtoul(argv[28], NULL, 0) & ~1u;
+    uint32_t endCb = (uint32_t)strtoul(argv[29], NULL, 0) & ~1u;
+    int cutin_cb_count = atoi(argv[30]);
+    if (argc < 31 + cutin_cb_count || cutin_cb_count > 30)
         return 2;
 
-    uint32_t cutin_cbs[32];
-    uint32_t cutin_procs[32];
-    if (cutin_cb_count > 32 || cutin_proc_count > 32)
-        return 2;
+    uint32_t cutin_cbs[30];
     for (int i = 0; i < cutin_cb_count; i++)
-        cutin_cbs[i] = (uint32_t)strtoul(argv[26 + i], NULL, 0) & ~1u;
-    for (int i = 0; i < cutin_proc_count; i++)
-        cutin_procs[i] = (uint32_t)strtoul(argv[26 + cutin_cb_count + i], NULL, 0);
+        cutin_cbs[i] = (uint32_t)strtoul(argv[31 + i], NULL, 0) & ~1u;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom);
@@ -210,7 +207,8 @@ int main(int argc, char **argv) {
             step(core, 0, 20);
             for (int k = 0; k < loc; k++)
                 tap(core, KEY_DOWN, 2, 10);
-            tap(core, KEY_A, 3, 20);
+            /* Confirm locale and return immediately so frame 1 of ProcScr_OpAnim is observed. */
+            step(core, KEY_A, 3);
             break;
         }
         if (f > 90 && (f % 30) == 0)
@@ -219,33 +217,72 @@ int main(int argc, char **argv) {
 
     bool reached_title = false;
     bool op_started = false, op_completed_idle = false;
-    bool saw_prelude = false, saw_gather = false, saw_montage_begin = false;
+    bool saw_gather = false, saw_montage_begin = false;
     bool saw_montage_end = false, saw_blend_out = false, saw_fade_white = false;
-    int op_frames = 0, cutin_cb_hits = 0, cutin_proc_hits = 0;
+    int op_frames = 0, gather_frame = -1, montage_frame = -1;
+    uint32_t end_bgm_status = 0, vram_op_name_hash = 0;
+    uint32_t cutin_hit_mask = 0;
+    uint32_t fly_hashes[6] = {0, 0, 0, 0, 0, 0};
+    int fly_idx = 0, fly_dumped_mask = 0;
+    bool dumped_duessel = false, dumped_amelia = false, hashed_vram_name = false;
+    uint32_t prev_cb = 0;
 
-    for (int f = 0; f < 3000; f++) {
+    for (int f = 0; f < 3600; f++) {
         step(core, 0, 1);
         uint32_t op = find_proc(core, pa, opAnimScr);
         if (op) {
             op_started = true;
             op_frames++;
             uint32_t cb = rd32(core, op + 0x0Cu) & ~1u;
-            if (cb == preludeCb) saw_prelude = true;
-            if (cb == gatherCb) saw_gather = true;
-            if (cb == montageBeginCb) saw_montage_begin = true;
+            uint16_t timer = rd16(core, op + 0x2Au);
+            if (!hashed_vram_name && op_frames >= 4) {
+                uint32_t nh = 2166136261u;
+                for (uint32_t off = 0; off < 2176u; off++) {
+                    nh ^= rd8(core, 0x060108C0u + off);
+                    nh *= 16777619u;
+                }
+                vram_op_name_hash = nh;
+                hashed_vram_name = true;
+            }
+            if (cb == gatherCb && gather_frame < 0) {
+                saw_gather = true;
+                gather_frame = op_frames;
+            }
+            if (cb == montageBeginCb && montage_frame < 0) {
+                saw_montage_begin = true;
+                montage_frame = op_frames;
+            }
             if (cb == montageEndCb) saw_montage_end = true;
             if (cb == blendOutCb) saw_blend_out = true;
             if (cb == fadeWhiteCb) saw_fade_white = true;
-            if (has_addr(cb, cutin_cbs, cutin_cb_count))
-                cutin_cb_hits++;
-            for (int j = 0; j < cutin_proc_count; j++) {
-                if (find_proc(core, pa, cutin_procs[j]))
-                    cutin_proc_hits++;
+            if (cb == endCb && end_bgm_status == 0)
+                end_bgm_status = rd32(core, mplayBgm1 + 0x04u);
+            for (int j = 0; j < cutin_cb_count; j++) {
+                if (cb == cutin_cbs[j])
+                    cutin_hit_mask |= (1u << j);
             }
-            if (!watch_opanim_idle)
+            if (cb == ephNameCb && timer == 20 && !dumped_duessel) {
+                dump_region(duessel_name_dump, 152, 136, 80, 16);
+                dumped_duessel = true;
+            }
+            if (cb == eirNameCb && timer == 20 && !dumped_amelia) {
+                dump_region(amelia_name_dump, 8, 136, 56, 16);
+                dumped_amelia = true;
+            }
+            if (cb == flyIn2Cb && prev_cb != flyIn2Cb)
+                fly_idx++;
+            if (cb == flyIn2Cb && timer == 15 && fly_idx >= 1 && fly_idx <= 6
+                && !(fly_dumped_mask & (1 << fly_idx))) {
+                fly_hashes[fly_idx - 1] = fnv1a_region(0, 0, 240, 160);
+                fly_dumped_mask |= (1 << fly_idx);
+            }
+            prev_cb = cb;
+            if (!watch_opanim_idle && hashed_vram_name)
                 tap(core, KEY_START, 2, 15);
         } else if (watch_opanim_idle && op_started && !op_completed_idle) {
             op_completed_idle = true;
+            if (end_bgm_status == 0)
+                end_bgm_status = rd32(core, mplayBgm1 + 0x04u);
         }
         if (find_proc(core, pa, titleScr) && find_proc(core, pa, drawTitleScr)) {
             step(core, 0, 60);
@@ -364,28 +401,31 @@ int main(int argc, char **argv) {
     }
 
     printf("{\"locale\":%d,\"reached_title\":%s,\"ribbon_hash\":%u,"
-           "\"vram_credit_hash\":%u,\"credit_fb_hash\":%u,"
+           "\"vram_credit_hash\":%u,\"vram_op_name_hash\":%u,\"credit_fb_hash\":%u,"
            "\"credit_white_count\":%d,\"credit_white_min_x\":%d,\"credit_white_max_x\":%d,"
            "\"class_reel_class\":%d,"
-           "\"op_completed_idle\":%s,\"op_frames\":%d,\"saw_prelude\":%s,\"saw_gather\":%s,"
-           "\"saw_montage_begin\":%s,\"saw_montage_end\":%s,\"saw_blend_out\":%s,\"saw_fade_white\":%s,"
-           "\"cutin_cb_hits\":%d,\"cutin_proc_hits\":%d,\"saw_opsubtitle\":%s,"
+           "\"op_completed_idle\":%s,\"op_frames\":%d,\"gather_frame\":%d,\"montage_frame\":%d,"
+           "\"end_bgm_status\":%u,\"cutin_hit_mask\":%u,"
+           "\"fly_hashes\":[%u,%u,%u,%u,%u,%u],"
+           "\"saw_gather\":%s,\"saw_montage_begin\":%s,\"saw_montage_end\":%s,"
+           "\"saw_blend_out\":%s,\"saw_fade_white\":%s,\"saw_opsubtitle\":%s,"
            "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
            "\"reached_bmap\":%s,\"chapter_index\":%d}\n",
            loc, reached_title ? "true" : "false", ribbon_hash,
-           vram_credit_hash, credit_fb_hash,
+           vram_credit_hash, vram_op_name_hash, credit_fb_hash,
            credit_white_count, credit_white_min_x, credit_white_max_x,
            cr_class,
-           op_completed_idle ? "true" : "false", op_frames,
-           saw_prelude ? "true" : "false", saw_gather ? "true" : "false",
+           op_completed_idle ? "true" : "false", op_frames, gather_frame, montage_frame,
+           end_bgm_status, cutin_hit_mask,
+           fly_hashes[0], fly_hashes[1], fly_hashes[2], fly_hashes[3], fly_hashes[4], fly_hashes[5],
+           saw_gather ? "true" : "false",
            saw_montage_begin ? "true" : "false", saw_montage_end ? "true" : "false",
            saw_blend_out ? "true" : "false", saw_fade_white ? "true" : "false",
-           cutin_cb_hits, cutin_proc_hits, saw_opsubtitle ? "true" : "false",
+           saw_opsubtitle ? "true" : "false",
            in_wm ? "true" : "false", exited_wm ? "true" : "false",
            wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false", chapter_index);
     core->deinit(core);
-    return (reached_title && !saw_opsubtitle && cutin_cb_hits == 0 && cutin_proc_hits == 0
-            && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
+    return (reached_title && !saw_opsubtitle && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
 }
 """
 
@@ -598,14 +638,17 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
         expected_repls = {
             "src/data/data_titlescreen.c=examples/restoration-of-grado/providers/data_titlescreen.c",
             "src/data/localized_ui_graphics.c=examples/restoration-of-grado/providers/localized_ui_graphics.c",
-            "src/data/opanim.c=examples/restoration-of-grado/providers/data_opanim.c",
+            "src/data/data_opanim_gfx.c=examples/restoration-of-grado/providers/data_opanim_gfx.c",
             "src/gamecontrol.c=examples/restoration-of-grado/providers/gamecontrol.c",
             "src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c",
             "src/opinfo.c=examples/restoration-of-grado/providers/opinfo.c",
         }
+        removed_cut_repl = "src/data/opanim.c=examples/restoration-of-grado/providers/data_opanim.c"
+        self.assertFalse((GRADO_DIR / "providers/data_opanim.c").exists())
         for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
             repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", prof))
             self.assertTrue(expected_repls.issubset(repls), f"missing replacements in {prof}")
+            self.assertNotIn(removed_cut_repl, repls, f"cut data_opanim.c still wired in {prof}")
 
         default_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "default"))
         ref_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
@@ -802,7 +845,153 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             grado_finale_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageLyonGroup"))
             self.assertTrue({"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel"}.issubset(grado_finale_refs))
 
-    def test_opening_cleanup_bypasses_opsubtitle_and_vanilla_hero_cutins_with_stock_controls(self) -> None:
+    def test_grado_uncut_op_movie_graphics_and_lord_names_invariants(self) -> None:
+        """TC-GRADO-OP-MOVIE-SYNC-001: verify 11-bank palettes, VRAM tile budgets, Blur2 +0x100 safety, BG_HOFS windows, and Duessel/Amelia 1D OAM name sprites."""
+        self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
+        grado_op_dir = ROOT / "graphics/op_anim/grado"
+
+        def _validate_single_256x160(raw_4bpp: bytes, raw_map: bytes, label: str) -> tuple[int, int]:
+            self.assertEqual(len(raw_4bpp), 8192, label)
+            self.assertEqual(len(raw_map), 1280, label)
+            # Tile 0 must be all-zero transparent for bank-15 silhouette shadow and Blur2 +0x100.
+            if raw_4bpp[:32] != bytes(32):
+                raise AssertionError(f"{label}: tile 0 is not all-zero transparent")
+            entries = struct.unpack("<640H", raw_map)
+            min_px, max_px = 256, -1
+            for idx, e in enumerate(entries):
+                tid = e & 0x3FF
+                hf = (e >> 10) & 1
+                pal = (e >> 12) & 0xF
+                # Must stay <= 255 so Blur2 dst[i] += 0x100 never carries into HFLIP bit 10!
+                if tid > 255:
+                    raise AssertionError(f"{label}: tile index {tid} exceeds 255")
+                if pal > 10:
+                    raise AssertionError(f"{label}: palette bank {pal} exceeds 10")
+                if tid != 0:
+                    tx = idx % 32
+                    toff = tid * 32
+                    for py in range(8):
+                        for pxi in range(8):
+                            sx = 7 - pxi if hf else pxi
+                            b = raw_4bpp[toff + py * 4 + (sx // 2)]
+                            c = (b >> 4) & 0xF if (sx & 1) else (b & 0xF)
+                            if c != 0:
+                                x = tx * 8 + pxi
+                                min_px = min(min_px, x)
+                                max_px = max(max_px, x)
+            self.assertLessEqual(min_px, max_px, f"{label}: completely empty map")
+            return min_px, max_px
+
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-op-gfx-") as td:
+            work = Path(td)
+            # 1. Verify all 5 11-bank (176-color = 352-byte) character palettes via gbagfx.
+            for who in ("Duessel", "Amelia", "Cormag", "Knoll", "Natasha"):
+                pal_src = grado_op_dir / f"OpAnim{who}.pal"
+                gbapal = work / f"OpAnim{who}.gbapal"
+                subprocess.run([str(GBAGFX), str(pal_src), str(gbapal)], check=True, timeout=30)
+                pal_bytes = gbapal.read_bytes()
+                self.assertEqual(len(pal_bytes), 352, who)
+                u16s = struct.unpack("<176H", pal_bytes)
+                for b in range(11):
+                    self.assertEqual(u16s[b * 16], 0x7C1F, f"{who} bank {b} index 0 must be 0x7C1F")
+                opaque_unique = {u16s[b * 16 + c] for b in range(11) for c in range(1, 16)}
+                self.assertGreaterEqual(len(opaque_unique), 35, f"{who}: insufficient BGR555 color richness")
+
+            # 2. Verify Lord single-sheet full-body + progressive horizontal motion-blur sets.
+            for who, exp_max_px in (("Duessel", 124), ("Amelia", 112)):
+                spans: list[int] = []
+                for suffix in ("", "Blur1", "Blur2", "Blur3"):
+                    stem = f"OpAnim{who}{suffix}"
+                    b4 = _gbagfx_to_4bpp(grado_op_dir / f"{stem}.png", work, stem)
+                    bm = (grado_op_dir / f"{stem}.map.bin").read_bytes()
+                    min_px, max_px = _validate_single_256x160(b4, bm, stem)
+                    if suffix == "":
+                        self.assertLessEqual(max_px, exp_max_px, f"{stem} overflows split-screen silhouette half")
+                    spans.append(max_px - min_px)
+                self.assertLess(spans[0], spans[1], f"{who} Blur1 must widen Full: {spans}")
+                self.assertLess(spans[1], spans[2], f"{who} Blur2 must widen Blur1: {spans}")
+                self.assertLess(spans[2], spans[3], f"{who} Blur3 must widen Blur2: {spans}")
+
+                # Negative control: non-zero tile 0 or tid > 255 in Blur2 must fail validation.
+                bad_4bpp = b"\x11" + bytes(8191)
+                with self.assertRaises(AssertionError):
+                    _validate_single_256x160(bad_4bpp, (grado_op_dir / f"OpAnim{who}Blur2.map.bin").read_bytes(), "bad_tile0")
+                bad_map = struct.pack("<640H", 256, *([0] * 639))
+                with self.assertRaises(AssertionError):
+                    _validate_single_256x160(
+                        _gbagfx_to_4bpp(grado_op_dir / f"OpAnim{who}Blur2.png", work, f"{who}_nc"),
+                        bad_map,
+                        "bad_tid256",
+                    )
+
+            # 3. Verify all 5 dual-sheet 512x160 close-up & scroll-in pairs and BG_HOFS windows.
+            dual_specs = [
+                ("OpAnimDuesselClose1", "OpAnimDuesselClose2", 21, 38),  # src_x=168..312 -> screen left
+                ("OpAnimAmeliaClose1", "OpAnimAmeliaClose2", 2, 24),     # src_x=0..200   -> screen right
+                ("OpAnimCormag", "OpAnimCormag2", 0, 24),                # src_x=0..232   -> screen left
+                ("OpAnimKnoll", "OpAnimKnoll2", 4, 28),                  # src_x=48..280  -> screen left
+                ("OpAnimNatasha", "OpAnimNatasha2", 4, 25),              # src_x=0..208   -> screen right
+            ]
+            for s1, s2, req_min_col, req_max_col in dual_specs:
+                b1 = _gbagfx_to_4bpp(grado_op_dir / f"{s1}.png", work, s1)
+                b2 = _gbagfx_to_4bpp(grado_op_dir / f"{s2}.png", work, s2)
+                self.assertEqual(len(b1), 8192, s1)
+                self.assertEqual(len(b2), 8192, s2)
+                self.assertEqual(b1[:32], bytes(32), f"{s1} tile 0 must be transparent")
+                m1 = struct.unpack("<640H", (grado_op_dir / f"{s1}.map.bin").read_bytes())
+                m2 = struct.unpack("<640H", (grado_op_dir / f"{s2}.map.bin").read_bytes())
+                occupied_cols: set[int] = set()
+                for half_idx, entries in ((0, m1), (32, m2)):
+                    for i, e in enumerate(entries):
+                        tid = e & 0x3FF
+                        pal = (e >> 12) & 0xF
+                        self.assertLessEqual(tid, 511, s1)
+                        self.assertLessEqual(pal, 10, s1)
+                        if tid != 0:
+                            occupied_cols.add(half_idx + (i % 32))
+                self.assertTrue(
+                    any(req_min_col <= c <= req_max_col for c in occupied_cols),
+                    f"{s1}: no visible tiles inside active BG_HOFS columns {req_min_col}..{req_max_col}",
+                )
+
+            # 4. Verify 68-tile 1D OAM name sprite sheet (Duessel 80x16 & Amelia 56x16, blur + sharp).
+            grado_name_4bpp = _gbagfx_to_4bpp(grado_op_dir / "duessel_amelia_name.png", work, "grado_names")
+            stock_name_4bpp = _gbagfx_to_4bpp(ROOT / "graphics/op_anim/eph_eirika_name.png", work, "stock_names")
+            self.assertEqual(len(grado_name_4bpp), 2176)
+            self.assertNotEqual(grado_name_4bpp, stock_name_4bpp)
+
+            def _decode_1d_oam(raw: bytes, local_base: int, shapes: list[tuple[int, int, int, int]]) -> list[list[int]]:
+                w = sum(s[1] * 8 for s in shapes)
+                grid = [[0] * w for _ in range(16)]
+                for xoff, wt, ht, dt in shapes:
+                    for ty in range(ht):
+                        for tx in range(wt):
+                            tid = local_base + dt + ty * wt + tx
+                            for py in range(8):
+                                for pxi in range(8):
+                                    b = raw[tid * 32 + py * 4 + (pxi // 2)]
+                                    grid[ty * 8 + py][xoff + tx * 8 + pxi] = (b >> 4) & 0xF if (pxi & 1) else (b & 0xF)
+                return grid
+
+            eph_shapes = [(0, 4, 2, 0), (32, 4, 2, 8), (64, 2, 2, 16)]
+            eir_shapes = [(0, 4, 2, 0), (32, 2, 2, 8), (48, 1, 2, 12)]
+            d_blur = _decode_1d_oam(grado_name_4bpp, 0, eph_shapes)
+            d_sharp = _decode_1d_oam(grado_name_4bpp, 20, eph_shapes)
+            a_blur = _decode_1d_oam(grado_name_4bpp, 40, eir_shapes)
+            a_sharp = _decode_1d_oam(grado_name_4bpp, 54, eir_shapes)
+            for lbl, g in (("Duessel blur", d_blur), ("Duessel sharp", d_sharp), ("Amelia blur", a_blur), ("Amelia sharp", a_sharp)):
+                used = {v for row in g for v in row if v != 0}
+                self.assertTrue(used, f"{lbl} empty")
+                self.assertIn(15, used | {14}, f"{lbl} missing dark outline")
+            # Sharp frames must carry pure-white core pixels (index 1) and align flush to their split lines.
+            d_xs = [x for row in d_sharp for x, v in enumerate(row) if v != 0]
+            a_xs = [x for row in a_sharp for x, v in enumerate(row) if v != 0]
+            self.assertIn(1, {v for row in d_sharp for v in row})
+            self.assertIn(1, {v for row in a_sharp for v in row})
+            self.assertGreaterEqual(max(d_xs), 74, f"Duessel sharp should align flush near x=80: {max(d_xs)}")
+            self.assertLessEqual(min(a_xs), 4, f"Amelia sharp should align flush near x=0: {min(a_xs)}")
+
+    def test_opening_cleanup_bypasses_opsubtitle_and_restores_uncut_opanim_with_stock_controls(self) -> None:
         if shutil.which("arm-none-eabi-gcc") is None:
             self.skipTest("arm-none-eabi-gcc unavailable")
 
@@ -824,64 +1013,26 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             # Negative control: stock GameCtrlStartIntroMonologue still invokes StartIntroMonologue.
             self.assertIn("StartIntroMonologue", stock_mono_refs)
 
-            # 2. Grado ProcScr_OpAnim omits all eight vanilla hero anime cut-ins and
-            # preserves the clean prelude -> GatherUnits -> 12-segment Face Montage ->
-            # BlendOut -> FadeToWhite -> skip label 99 -> OpAnimEnd pipeline.
-            grado_data_opanim_o = work / "grado_data_opanim.o"
+            # 2. Grado uses stock uncut src/data/opanim.c (preserving all 8 cut-in beats,
+            # GatherUnits, 12 Face Montage beats, BlendOut, FadeToWhite, and PROC_LABEL(99))
+            # paired with Grado's providers/opanim-main.c and providers/data_opanim_gfx.c.
             stock_data_opanim_o = work / "stock_data_opanim.o"
             grado_opanim_main_o = work / "grado_opanim_main.o"
-            _arm_compile(GRADO_DIR / "providers/data_opanim.c", grado_data_opanim_o)
             _arm_compile(ROOT / "src/data/opanim.c", stock_data_opanim_o)
             _arm_compile(GRADO_DIR / "providers/opanim-main.c", grado_opanim_main_o)
 
-            grado_scr_refs = set(_read_object_relocs_for_symbol(grado_data_opanim_o, "ProcScr_OpAnim"))
             stock_scr_refs = set(_read_object_relocs_for_symbol(stock_data_opanim_o, "ProcScr_OpAnim"))
-            self.assertTrue(
-                grado_scr_refs.isdisjoint(VANILLA_HERO_CUTIN_SCRIPT_RELOCS),
-                f"unexpected vanilla cut-in symbols in Grado ProcScr_OpAnim: "
-                f"{sorted(grado_scr_refs & VANILLA_HERO_CUTIN_SCRIPT_RELOCS)}",
-            )
-            required_grado_opanim_refs = {
-                "OpAnimInit",
-                "SetupOpAnimWorldMapfx",
-                "OpAnimWorldMapfxMain",
-                "OpAnimSetupCharacterScene",
-                "GradoOpAnim_PrepareMontagePrelude",
-                "OpAnimGatherUnitsBegin",
-                "OpAnimGatherUnitsMain",
-                "OpAnimGatherUnitsEnd",
-                "OpAnimFaceMontageBegin",
-                "OpAnimFaceMontageLyonGroup",
-                "OpAnimFaceMontageBlendOut",
-                "OpAnimFadeToWhite",
-                "GradoOpAnim_FadeOutBgm",
-                "OpAnimEnd",
-            }
-            self.assertTrue(required_grado_opanim_refs.issubset(grado_scr_refs))
-            # Negative control: stock src/data/opanim.c retains all vanilla hero cut-ins.
-            self.assertTrue(VANILLA_HERO_CUTIN_SCRIPT_RELOCS.issubset(stock_scr_refs))
-
-            # Verify binary ProcScr_OpAnim preserves PROC_LABEL(99) for OpAnimfxTerminatorMain skip.
-            scr_bytes = _read_object_symbol_bytes(grado_data_opanim_o, "ProcScr_OpAnim")
+            self.assertTrue(UNCUT_OPANIM_SCRIPT_RELOCS.issubset(stock_scr_refs))
+            scr_bytes = _read_object_symbol_bytes(stock_data_opanim_o, "ProcScr_OpAnim")
             self.assertEqual(len(scr_bytes) % 8, 0)
             cmds = [struct.unpack_from("<HHI", scr_bytes, off) for off in range(0, len(scr_bytes), 8)]
-            self.assertIn((0x0B, 99, 0), cmds, "PROC_LABEL(99) missing from Grado ProcScr_OpAnim")
-            self.assertEqual(cmds[-1], (0x00, 0, 0), "PROC_END missing from Grado ProcScr_OpAnim")
+            self.assertIn((0x0B, 99, 0), cmds, "PROC_LABEL(99) missing from ProcScr_OpAnim")
+            self.assertEqual(cmds[-1], (0x00, 0, 0), "PROC_END missing from ProcScr_OpAnim")
 
-            # Verify GradoOpAnim_PrepareMontagePrelude populates BG1 ShiningRing assets
-            # and terminates any trailing ProcScr_OpAnimFadeIn child.
-            prelude_refs = set(
-                _read_object_relocs_for_symbol(grado_opanim_main_o, "GradoOpAnim_PrepareMontagePrelude")
-            )
-            self.assertTrue(
-                {
-                    "Proc_EndEach",
-                    "SetDefaultColorEffects",
-                    "Decompress",
-                    "Img_OpAnimShiningRing",
-                    "Tsa_OpAnimShiningRing",
-                }.issubset(prelude_refs)
-            )
+            # Verify stale cut-mode helpers were removed from providers/opanim-main.c.
+            opanim_main_syms = _read_elf_symbols(grado_opanim_main_o)
+            self.assertNotIn("GradoOpAnim_PrepareMontagePrelude", opanim_main_syms)
+            self.assertNotIn("GradoOpAnim_FadeOutBgm", opanim_main_syms)
 
     def test_sequel_worldmap_op_narration_glyphs_widths_and_bytecode(self) -> None:
         text_dir = GRADO_DIR / "text"
@@ -1045,6 +1196,71 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 expected_white_pixels[loc_idx] = sum(1 for row in g_grid for v in row if v == 14)
                 expected_credit_grids[loc_idx] = (g_grid, base_x, oam_w)
 
+            # Verify embedded Grado OP movie payloads (5 replaced core characters + Lord names)
+            # and preserved returning Grado allies (L'Arachel, Saleh, Tethys) in the built ROM.
+            grado_op_dir = ROOT / "graphics/op_anim/grado"
+            op_png_lz_checks = [
+                ("Img_OpAnimEphraim", grado_op_dir / "OpAnimDuessel.png", None),
+                ("Img_OpAnimEphraimBlur2", grado_op_dir / "OpAnimDuesselBlur2.png", ROOT / "graphics/op_anim/OpAnimEphraimBlur2.png"),
+                ("Img_OpAnimEphraimClose1", grado_op_dir / "OpAnimDuesselClose1.png", ROOT / "graphics/op_anim/OpAnimEphraimClose1.png"),
+                ("Img_OpAnimEirika", grado_op_dir / "OpAnimAmelia.png", None),
+                ("Img_OpAnimEirikaClose1", grado_op_dir / "OpAnimAmeliaClose1.png", ROOT / "graphics/op_anim/OpAnimEirikaClose1.png"),
+                ("Img_OpAnimJoshua", grado_op_dir / "OpAnimCormag.png", ROOT / "graphics/op_anim/OpAnimJoshua.png"),
+                ("Img_OpAnimSeth", grado_op_dir / "OpAnimKnoll.png", ROOT / "graphics/op_anim/OpAnimSeth.png"),
+                ("Img_OpAnimMyrrh", grado_op_dir / "OpAnimNatasha.png", ROOT / "graphics/op_anim/OpAnimMyrrh.png"),
+                ("Img_OpAnimEphEirikaName", grado_op_dir / "duessel_amelia_name.png", ROOT / "graphics/op_anim/eph_eirika_name.png"),
+            ]
+            for sym_name, g_png, s_png in op_png_lz_checks:
+                rom_off = syms[sym_name] - 0x08000000
+                g_lz = _gbagfx_compress(g_png, work, f"op_{sym_name}_g")
+                self.assertEqual(rom_bytes[rom_off : rom_off + len(g_lz)], g_lz, f"ROM mismatch at {sym_name}")
+                if s_png is not None:
+                    s_lz = _gbagfx_compress(s_png, work, f"op_{sym_name}_s")
+                    self.assertNotEqual(rom_bytes[rom_off : rom_off + len(s_lz)], s_lz, f"stock leaked at {sym_name}")
+
+            # Returning Grado allies (L'Arachel, Saleh, Tethys) stay preserved in-place.
+            for ret_sym, ret_png in (
+                ("Img_OpAnimLArachel", ROOT / "graphics/op_anim/OpAnimLArachel.png"),
+                ("Img_OpAnimSaleh", ROOT / "graphics/op_anim/OpAnimSaleh.png"),
+                ("Img_OpAnimTethys", ROOT / "graphics/op_anim/OpAnimTethys.png"),
+            ):
+                rom_off = syms[ret_sym] - 0x08000000
+                r_lz = _gbagfx_compress(ret_png, work, f"op_{ret_sym}_ret")
+                self.assertEqual(rom_bytes[rom_off : rom_off + len(r_lz)], r_lz, f"returning ally mismatch at {ret_sym}")
+
+            grado_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_g.4bpp").read_bytes()
+            stock_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_s.4bpp").read_bytes()
+            expected_vram_op_name_hash = _fnv1a_bytes(grado_op_name_4bpp)
+            stock_vram_op_name_hash = _fnv1a_bytes(stock_op_name_4bpp)
+
+            op_name_gbapal = work / "eph_eirika_name.gbapal"
+            subprocess.run(
+                [str(GBAGFX), str(ROOT / "graphics/op_anim/eph_eirika_name.png"), str(op_name_gbapal)],
+                check=True, timeout=30,
+            )
+            op_name_pal_u16 = struct.unpack("<256H", op_name_gbapal.read_bytes())
+            op_name_pal_rgb: dict[int, tuple[int, int, int]] = {}
+            for idx in range(16):
+                v = op_name_pal_u16[idx]
+                c5 = (v & 31, (v >> 5) & 31, (v >> 10) & 31)
+                op_name_pal_rgb[idx] = tuple((ch << 3) | (ch >> 2) for ch in c5)
+
+            def _decode_oam_name(local_base: int, shapes: list[tuple[int, int, int, int]]) -> list[list[int]]:
+                w = sum(s[1] * 8 for s in shapes)
+                grid = [[0] * w for _ in range(16)]
+                for xoff, wt, ht, dt in shapes:
+                    for ty in range(ht):
+                        for tx in range(wt):
+                            tid = local_base + dt + ty * wt + tx
+                            for py in range(8):
+                                for pxi in range(8):
+                                    b = grado_op_name_4bpp[tid * 32 + py * 4 + (pxi // 2)]
+                                    grid[ty * 8 + py][xoff + tx * 8 + pxi] = (b >> 4) & 0xF if (pxi & 1) else (b & 0xF)
+                return grid
+
+            expected_duessel_sharp = _decode_oam_name(20, [(0, 4, 2, 0), (32, 4, 2, 8), (64, 2, 2, 16)])
+            expected_amelia_sharp = _decode_oam_name(54, [(0, 4, 2, 0), (32, 2, 2, 8), (48, 1, 2, 12)])
+
         if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
             if require_live:
                 self.fail("GRADO_REQUIRE_LIVE_ROM=1 conflicts with GBA_PLAYTEST_HOST_ONLY=1")
@@ -1093,10 +1309,35 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 )
 
             ribbon_hashes: list[int] = []
-            cutin_cb_hex = [hex(syms[name]) for name in VANILLA_HERO_CUTIN_CALLBACK_SYMBOLS]
-            cutin_proc_hex = [hex(syms[name]) for name in VANILLA_HERO_CUTIN_CHILD_PROC_SYMBOLS]
+            cutin_cb_hex = [hex(syms[name]) for name in UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS]
+            expected_cutin_mask = (1 << len(UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS)) - 1
+
+            def _assert_rendered_oam_name_matches(
+                raw_rgba: bytes,
+                src_grid: list[list[int]],
+                w: int,
+                label: str,
+            ) -> None:
+                self.assertEqual(len(raw_rgba), w * 16 * 4, label)
+                mismatches = 0
+                checked = 0
+                for y in range(16):
+                    for x in range(w):
+                        idx = src_grid[y][x]
+                        if idx == 0:
+                            continue
+                        checked += 1
+                        off = (y * w + x) * 4
+                        rgb = (raw_rgba[off], raw_rgba[off + 1], raw_rgba[off + 2])
+                        if rgb != op_name_pal_rgb[idx]:
+                            mismatches += 1
+                self.assertGreater(checked, 150, f"{label}: too few opaque name pixels")
+                self.assertEqual(mismatches, 0, f"{label}: {mismatches}/{checked} rendered name pixels mismatched")
+
             for loc_idx, test_cr, watch_idle in ((0, 1, 1), (1, 0, 0), (2, 0, 0)):
                 credit_dump = work / f"credit_strip_{loc_idx}.rgba"
+                duessel_dump = work / f"duessel_name_{loc_idx}.rgba" if watch_idle else Path("")
+                amelia_dump = work / f"amelia_name_{loc_idx}.rgba" if watch_idle else Path("")
                 res = subprocess.run(
                     [
                         str(exe), str(rom_path), str(loc_idx),
@@ -1107,22 +1348,24 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
                         hex(syms["ProcScr_WorldMapWrapper"]), hex(syms["gProc_BMapMain"]),
                         hex(syms["gProcScr_opinfo"]), str(test_cr), str(watch_idle),
-                        str(credit_dump),
-                        hex(syms["GradoOpAnim_PrepareMontagePrelude"]),
+                        str(credit_dump), str(duessel_dump), str(amelia_dump),
+                        hex(syms["gMPlayInfo_BGM1"]),
+                        hex(syms["OpAnimEphraimDisplayName"]),
+                        hex(syms["OpAnimEirikaDisplayName"]),
+                        hex(syms["OpAnimCharacterFlyIn2"]),
                         hex(syms["OpAnimGatherUnitsMain"]),
                         hex(syms["OpAnimFaceMontageBegin"]),
                         hex(syms["OpAnimFaceMontageLyonGroup"]),
                         hex(syms["OpAnimFaceMontageBlendOut"]),
                         hex(syms["OpAnimFadeToWhite"]),
-                        str(len(cutin_cb_hex)), str(len(cutin_proc_hex)),
-                        *cutin_cb_hex, *cutin_proc_hex,
+                        hex(syms["OpAnimEnd"]),
+                        str(len(cutin_cb_hex)),
+                        *cutin_cb_hex,
                     ],
-                    capture_output=True, text=True, check=True, timeout=60,
+                    capture_output=True, text=True, check=True, timeout=90,
                 )
                 obs = json.loads(res.stdout.strip())
                 self.assertTrue(obs["reached_title"], obs)
-                self.assertEqual(obs["cutin_cb_hits"], 0, obs)
-                self.assertEqual(obs["cutin_proc_hits"], 0, obs)
                 self.assertFalse(obs["saw_opsubtitle"], obs)
                 self.assertTrue(obs["in_wm"], obs)
                 self.assertTrue(obs["exited_wm"], obs)
@@ -1131,6 +1374,16 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self.assertEqual(obs["lord_id"], CHARACTER_AMELIA, obs)
                 self.assertEqual(obs["lord_loc"], WM_NODE_BORDER_MULAN, obs)
                 self.assertGreater(obs["wm_frames"], 600, obs)
+                self.assertEqual(
+                    obs["vram_op_name_hash"],
+                    expected_vram_op_name_hash,
+                    f"live OBJ VRAM 0x060108C0 Duessel/Amelia name mismatch for locale {loc_idx}: {obs}",
+                )
+                self.assertNotEqual(
+                    obs["vram_op_name_hash"],
+                    stock_vram_op_name_hash,
+                    f"stock Ephraim/Eirika name leaked into live OBJ VRAM for locale {loc_idx}: {obs}",
+                )
                 self.assertEqual(
                     obs["vram_credit_hash"],
                     expected_vram_credit_hashes[loc_idx],
@@ -1179,14 +1432,32 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 ribbon_hashes.append(obs["ribbon_hash"])
                 if watch_idle:
                     self.assertTrue(obs["op_completed_idle"], obs)
-                    self.assertGreaterEqual(obs["op_frames"], 800, obs)
-                    self.assertLessEqual(obs["op_frames"], 1500, obs)
-                    self.assertTrue(obs["saw_prelude"], obs)
+                    # Uncut ~2,433-frame ProcScr_OpAnim lifetime & SONG_THE_VALIANT cadence sync
+                    # (pre-fix cut regression ran only ~1,040 frames with gather=365, montage=577).
+                    self.assertGreaterEqual(obs["op_frames"], 2428, obs)
+                    self.assertLessEqual(obs["op_frames"], 2440, obs)
+                    self.assertGreaterEqual(obs["gather_frame"], 1752, obs)
+                    self.assertLessEqual(obs["gather_frame"], 1764, obs)
+                    self.assertGreaterEqual(obs["montage_frame"], 1965, obs)
+                    self.assertLessEqual(obs["montage_frame"], 1976, obs)
+                    self.assertEqual(obs["end_bgm_status"], 0x000000DB, obs)
+                    self.assertEqual(obs["cutin_hit_mask"], expected_cutin_mask, obs)
+                    self.assertEqual(len(set(obs["fly_hashes"])), 6, obs)
+                    self.assertNotIn(0, obs["fly_hashes"], obs)
                     self.assertTrue(obs["saw_gather"], obs)
                     self.assertTrue(obs["saw_montage_begin"], obs)
                     self.assertTrue(obs["saw_montage_end"], obs)
                     self.assertTrue(obs["saw_blend_out"], obs)
                     self.assertTrue(obs["saw_fade_white"], obs)
+
+                    duessel_raw = duessel_dump.read_bytes()
+                    amelia_raw = amelia_dump.read_bytes()
+                    _assert_rendered_oam_name_matches(duessel_raw, expected_duessel_sharp, 80, "live Duessel OAM name")
+                    _assert_rendered_oam_name_matches(amelia_raw, expected_amelia_sharp, 56, "live Amelia OAM name")
+                    with self.assertRaises(AssertionError):
+                        _assert_rendered_oam_name_matches(
+                            duessel_raw, list(reversed(expected_duessel_sharp)), 80, "flipped Duessel control"
+                        )
                 if test_cr:
                     self.assertEqual(obs["class_reel_class"], CLASS_RECRUIT, obs)
 
