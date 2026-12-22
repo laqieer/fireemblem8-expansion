@@ -72,12 +72,15 @@ static int m10_build_armory_shopping_list(
     {
         if (pid == M10_SHOP_PID_CORMAG)
         {
-            if (!is_promoted && m10_armory_count_item(inv, M10_SHOP_ITEM_MASTERSEAL) == 0
-                && level >= 10 && gold >= 20000u)
+            int need_seal = (!is_promoted && m10_armory_count_item(inv, M10_SHOP_ITEM_MASTERSEAL) == 0
+                             && level >= 10 && gold >= 20000u);
+            uint32_t rem = need_seal ? (gold - 20000u) : gold;
+
+            if (need_seal)
                 out_items[n++] = M10_SHOP_ITEM_MASTERSEAL;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && gold >= 1200u)
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && rem >= (need_seal ? 4500u : 1200u))
                 out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) == 0 && gold >= 4200u)
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) == 0 && rem >= (need_seal ? 7500u : 4200u))
                 out_items[n++] = M10_SHOP_ITEM_ELIXIR;
         }
         else if (pid == M10_SHOP_PID_DUESSEL)

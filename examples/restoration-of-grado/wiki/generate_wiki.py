@@ -80,6 +80,7 @@ TERRAIN_CHAR: dict[str, str] = {
     "TERRAIN_HOUSE": "H",
     "TERRAIN_ARMORY": "A",
     "TERRAIN_VENDOR": "S",
+    "TERRAIN_ARENA_REGULAR": "@",
     "TERRAIN_CHEST_FULL": "C",
     "TERRAIN_CHEST_EMPTY": "c",
     "TERRAIN_SAND": ":",
@@ -107,9 +108,9 @@ TERRAIN_CHAR: dict[str, str] = {
 }
 
 MAP_LEGEND: dict[str, str] = {
-    "zh-Hans": "`.`平地/地板 `=`道路/桥梁 `t`森林 `^`山地 `+`砦 `o`柱 `~`水域 `#`墙/屋顶 `X`悬崖 | `P`我方起点 `B`Boss `★`制压/目标 `R`可招募/关键NPC `V`村庄 `H`民家 `C`宝箱 `A`武器店 `S`道具店",
-    "en": "`.` Plains/Floor `=` Road/Bridge `t` Forest `^` Mountain `+` Fort `o` Pillar `~` Water `#` Wall/Roof `X` Cliff | `P` Start `B` Boss `★` Seize/Goal `R` Recruit/Key NPC `V` Village `H` House `C` Chest `A` Armory `S` Vendor",
-    "ja": "`.`平地/床 `=`道/橋 `t`森 `^`山 `+`砦 `o`柱 `~`水 `#`壁/屋根 `X`崖 | `P`自軍開始 `B`ボス `★`制圧/目標 `R`加入/重要NPC `V`村 `H`民家 `C`宝箱 `A`武器屋 `S`道具屋",
+    "zh-Hans": "`.`平地/地板 `=`道路/桥梁 `t`森林 `^`山地 `+`砦 `o`柱 `~`水域 `#`墙/屋顶 `X`悬崖 | `P`我方起点 `B`Boss `★`制压/目标 `R`可招募/关键NPC `V`村庄 `H`民家 `C`宝箱 `A`武器店 `S`道具店 `@`斗技场",
+    "en": "`.` Plains/Floor `=` Road/Bridge `t` Forest `^` Mountain `+` Fort `o` Pillar `~` Water `#` Wall/Roof `X` Cliff | `P` Start `B` Boss `★` Seize/Goal `R` Recruit/Key NPC `V` Village `H` House `C` Chest `A` Armory `S` Vendor `@` Arena",
+    "ja": "`.`平地/床 `=`道/橋 `t`森 `^`山 `+`砦 `o`柱 `~`水 `#`壁/屋根 `X`崖 | `P`自軍開始 `B`ボス `★`制圧/目標 `R`加入/重要NPC `V`村 `H`民家 `C`宝箱 `A`武器屋 `S`道具屋 `@`闘技場",
 }
 
 CLASS_SKILL_NOTES: dict[str, dict[str, str]] = {

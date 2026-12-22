@@ -981,6 +981,7 @@ ProcPtr NewPopup_Simple(const struct PopupInstruction * inst, int clock, int win
     return NULL;
 }
 int NextRN_100(void) { return 0; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 tileChangeIndex, u16 idr) { (void)tileChangeIndex; (void)idr; sVanillaChestOpeningCalled++; }
 void StartArmoryScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
 void StartVendorScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }

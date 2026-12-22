@@ -540,6 +540,7 @@ void RefreshAllies(void) {}
 int GetConvoyItemSlot(int item) { (void)item; return -1; }
 int GetItemIndex(int item) { return item & 0xFF; }
 int NextRN_100(void) { return 50; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 tileChangeIndex, u16 idr) { (void)tileChangeIndex; (void)idr; }
 void StartArmoryScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
 void StartVendorScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }

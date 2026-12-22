@@ -681,7 +681,7 @@ rather than single-tile terrain stamping: every outdoor
 ordered FE8 multi-tile gated village structure (`3x3` in `TC1`/`TC6`, `3x2` in
 `TC2`) with `TERRAIN_TILE_2E` non-gate roof/wall tiles and a matching
 full-footprint `3x3`/`3x2` `TERRAIN_RUINS_REGULAR` pillage `MapChange`, `CH08`
-uses ordered `2x2` desert oasis pools (`((636, 597), (692, 598))`), every
+uses ordered `2x2` desert oasis pools (`((660, 597), (692, 629))`), every
 indoor `TC3` castle map omits leftover outdoor mini-fort sprite `128`
 (`TERRAIN_FORT`), `CH17` features an authentic `Ch8Map`-derived southwest
 sunken water basin (`TERRAIN_WATER`) and `CH10` places Boss Weiss on an indoor
@@ -742,5 +742,96 @@ Temporary build and wiki-validation directories are removed automatically on
 test exit. Subjective map composition aesthetics remain supplementary visual
 inspection alongside the deterministic structural, walkability, combat-balance,
 and pixel-decoding checks.
+
+
+## TC-GRADO-MAPS-003: Indoor/outdoor landmark polish, shadow and carpet invariants, CH08 desert treasures, and CH09 playable Arena
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #597](https://github.com/laqieer/fireemblem8-expansion/issues/597).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`) and
+  default vanilla negative control (`FE8_PROJECT=default`).
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  Pillow, NumPy, the modern `arm-none-eabi` toolchain, and libmGBA for native
+  runtime checks.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`.
+2. Run `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native`,
+   `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`,
+   and `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`.
+3. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`
+   and run `python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`
+   plus `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`.
+
+### Expected result
+
+All 22 Restoration of Grado maps (`CH00`–`CHFINAL`) contain zero
+`TERRAIN_WALL_DAMAGED` (`754`) obstacles; `CH02.tmx` centers its `3x2` yellow
+Throne Dais at `x = 13..15` without unbacked left-shadow tiles at `(12, 2..3)`;
+`TC1` outdoor maps exclude crater/ring (`196`, `197`, `228`, `229`) and unclosed
+brown-dirt blemish metatiles, while `CH07` (`TC4`) uses continuous subpalette-2
+green meadow without straight-cut subpalette-4 dirt seams; indoor `TC3` maps
+contain zero `TERRAIN_HOUSE` tiles, use framed `TERRAIN_STAIRS` (`419`) on
+`CH05 (3, 2)` / `CH05X (7, 8)` / `CH18 (16, 10)` and `TERRAIN_PILLAR` (`719`) on
+`CH17 (10, 2)` with `VisitCommandUsability` enabled when a `TILE_COMMAND_VISIT`
+event is registered, confine carpets to complete single-layer gold-bordered
+rectangles, and contain zero orphaned `547` brace pedestals or unbacked
+directional floor shadows; `TC2` maps (`CH06`, `CH09`, `CH14`, `CH15`) enclose
+all indoor thrones, pillars, and chests inside intact `TERRAIN_WALL_REGULAR`
+rooms with `389` (`TERRAIN_STAIRS`) entrances and zero indoor-floor-to-outdoor
+leaks, and `CH09` stamps the complete `3x3` `Ch5Map` Colosseum at
+`(12..14, 8..10)` with playable `TERRAIN_ARENA_REGULAR` (`647`) at `(13, 10)`;
+`CH08` uses closed `2x2` diamond desert oases (`((660, 597), (692, 629))`) and
+implements 5 `AREA` Desert Hidden Treasures (`EVFLAG_TMP(26..30)`: `100%` for
+`CA_THIEF`/`CLASS_THIEF`/`CLASS_ROGUE`, `NextRN_100() < GetUnitLuck(gActiveUnit)`
+for living blue non-Phantom units, and `ClearFlag` retry on miss or ineligible
+unit); all 107 trilingual wiki pages (`zh-Hans`, `en`, `ja`) and 22 map PNGs
+validate cleanly; and live `libmGBA` `legal_full_22ch` (`22/22`) and
+`legal_main_20ch` (`20/20`) complete through `MNC4` and `CharacterEndings`.
+
+### Negative control
+
+`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+leave stock FE8 maps and menus untouched; `M3` rejects enemy, Phantom, dead /
+`0`-HP, and `RN >= GetUnitLuck` desert discovery while resetting `EVFLAG_TMP`;
+and `test_grado_maps_overhaul.py` fails closed when `TERRAIN_WALL_DAMAGED`,
+`TC1` crater blemishes, `CH07` subpalette-4 dirt cuts, indoor `TC3`
+`TERRAIN_HOUSE` / stray rugs / orphaned `547` pedestals / unbacked shadows,
+`TC2` indoor-floor-to-outdoor leaks, or clipped `CH09` Arena tiles are
+injected.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/map/layout/grado/`. Dependencies and conflicts: none (`none`).
+Preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), `M9` economy and
+clearability, `M10` 22-chapter and 20-chapter live campaign clearability, and
+default vanilla FE8 builds.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`
+  verifies all 22 maps across all landmark, seam, shadow, pedestal, carpet,
+  `TC2` hall enclosure, `CH07` palette, `CH08` oasis/treasure, and `CH09` Arena
+  invariants plus failure-injection negative controls.
+- `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native`,
+  `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`,
+  and `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`
+  verify runtime `GradoCh08_TryFindDesertTreasure`, indoor `VisitCommandUsability`,
+  22-chapter economy, and live `libmGBA` `legal_full_22ch` + `legal_main_20ch`
+  campaign completion.
+- `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+  verifies all 107 trilingual (`zh-Hans`, `en`, `ja`) wiki pages and 22 map PNGs.
+
+### Cleanup and limitations
+
+Temporary build and wiki-validation directories are removed automatically on
+test exit. Subjective map aesthetics remain supplementary visual inspection
+alongside deterministic pixel/seam, runtime, and wiki parity checks.
+
 
 

@@ -872,6 +872,7 @@ int GetConvoyItemSlot(int item) { (void)item; return -1; }
 int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
 void CallTileChangeEvent(u16 id) { (void)id; }
 int NextRN_100(void) { return 50; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
 void StartVendorScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }

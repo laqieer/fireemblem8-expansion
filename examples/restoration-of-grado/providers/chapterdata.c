@@ -24,7 +24,9 @@
 #define GRADO_TC2_TILE_CHEST_EMPTY     0x0100 /* TC2 idx 64  -> TERRAIN_CHEST_EMPTY */
 
 #define GRADO_TC3_TILE_CHEST_EMPTY     0x0004 /* TC3 idx 1   -> TERRAIN_CHEST_EMPTY */
-#define GRADO_TC3_TILE_INDOOR_CLOSED   0x0CD0 /* TC3 idx 820 -> TERRAIN_FLOOR_REGULAR */
+#define GRADO_TC3_TILE_CH05_CLOSED     0x0B44 /* TC3 idx 721 -> TERRAIN_FLOOR_REGULAR */
+#define GRADO_TC3_TILE_CH17_STELE_READ 0x0D38 /* TC3 idx 846 -> TERRAIN_PILLAR (read stele) */
+#define GRADO_TC3_TILE_CH18_CLOSED     0x0C44 /* TC3 idx 785 -> TERRAIN_FLOOR_REGULAR */
 
 #define GRADO_TC5_TILE_CHEST_EMPTY     0x0104 /* TC5 idx 65  -> TERRAIN_CHEST_EMPTY */
 
@@ -53,8 +55,12 @@ static const u16 sGradoTc2VillageRuins3x2[] = {
 static const u16 sGradoTc2ChestEmpty1x1[] = { GRADO_TC2_TILE_CHEST_EMPTY };
 
 static const u16 sGradoTc3ChestEmpty1x1[] = { GRADO_TC3_TILE_CHEST_EMPTY };
-static const u16 sGradoTc3IndoorClosed1x1[] = { GRADO_TC3_TILE_INDOOR_CLOSED };
-static const u16 sGradoTc3IndoorClosed1x2[] = { 0x0000, GRADO_TC3_TILE_INDOOR_CLOSED };
+static const u16 sGradoTc3Ch05Closed1x1[] = { GRADO_TC3_TILE_CH05_CLOSED };
+static const u16 sGradoTc3Ch05Closed1x2[] = { 0x0000, GRADO_TC3_TILE_CH05_CLOSED };
+static const u16 sGradoTc3Ch17Stele1x1[]  = { GRADO_TC3_TILE_CH17_STELE_READ };
+static const u16 sGradoTc3Ch17Stele1x2[]  = { 0x0000, GRADO_TC3_TILE_CH17_STELE_READ };
+static const u16 sGradoTc3Ch18Closed1x1[] = { GRADO_TC3_TILE_CH18_CLOSED };
+static const u16 sGradoTc3Ch18Closed1x2[] = { 0x0000, GRADO_TC3_TILE_CH18_CLOSED };
 
 static const u16 sGradoTc5ChestEmpty1x1[] = { GRADO_TC5_TILE_CHEST_EMPTY };
 
@@ -97,13 +103,13 @@ static const struct MapChange sGradoCh04MapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-05 (17x12, TC3 Castle Interior) archive chests + indoor Steward office (3,2). */
+/* CH-05 (17x12, TC3 Castle Interior) archive chests + indoor Steward stairwell (3,2). */
 static const struct MapChange sGradoCh05MapChanges[] = {
     { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
-    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
+    { .id = 3, .xOrigin = 3,  .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch05Closed1x2 },
+    { .id = 4, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3Ch05Closed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -214,20 +220,20 @@ static const struct MapChange sGradoCh16MapChanges[] = {
     },
 };
 
-/* CH-17 (20x14, TC3 Crypt) prayer stele (10,2) and relic chests (3,2), (16,2), (16,11). */
+/* CH-17 (20x14, TC3 Crypt) prayer stele pillar (10,2) and relic chests (3,2), (16,2), (16,11). */
 static const struct MapChange sGradoCh17MapChanges[] = {
-    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
-    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
+    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch17Stele1x2 },
+    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3Ch17Stele1x1 },
     { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = 3, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = 4, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-18 (20x14, TC3 Marble Palace) Elwin holding room (16,10) visit-closure map changes. */
+/* CH-18 (20x14, TC3 Marble Palace) Elwin holding cell stairwell (16,10) visit-closure map changes. */
 static const struct MapChange sGradoCh18MapChanges[] = {
-    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc3IndoorClosed1x2 },
-    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3IndoorClosed1x1 },
+    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch18Closed1x2 },
+    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3Ch18Closed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 

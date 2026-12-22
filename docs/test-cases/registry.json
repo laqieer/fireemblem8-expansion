@@ -6558,10 +6558,10 @@
         "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
         "Default framework CJK font packs under graphics/fonts/cjk/ (en, ja, zh-Hans)"
       ],
-      "purpose": "Prove FEHRR-imported CJK horizontal midline bars (U+2014, U+2015, U+2500) are deterministically centered onto each style's midline band with preserved advance widths so Japanese dialogue dashes (such as 誰が許した――) render at character midline rather than pinned to the top edge of the 16x16 cell.",
+      "purpose": "Prove FEHRR-imported CJK horizontal midline bars (U+2014, U+2015, U+2500) are deterministically centered onto each style's midline band with preserved advance widths so Japanese dialogue dashes (such as \u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015) render at character midline rather than pinned to the top edge of the 16x16 cell.",
       "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
-      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v, and build make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary to verify Japanese SCN-CH00-OPEN-01 dialogue (誰が許した――) in headless libmGBA.",
-      "expected_result": "normalize_cjk_midline_dash() shifts top-pinned FEHRR U+2015 tiles onto y=7..8 for ja.talk (1px dark ink at row 7 + 1px Talk shadow at row 8, w=6) and y=8..10 for ja.system (white interior at row 9 with dark outline at rows 8 and 10, w=7), leaves zh-Hans and default framework packs byte-unchanged with zero misaligned dashes, passes check_grado_fonts() and check_compact_assets(), and renders 誰が許した―― centered at character midline in live libmGBA Japanese dialogue.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v, and build make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary to verify Japanese SCN-CH00-OPEN-01 dialogue (\u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015) in headless libmGBA.",
+      "expected_result": "normalize_cjk_midline_dash() shifts top-pinned FEHRR U+2015 tiles onto y=7..8 for ja.talk (1px dark ink at row 7 + 1px Talk shadow at row 8, w=6) and y=8..10 for ja.system (white interior at row 9 with dark outline at rows 8 and 10, w=7), leaves zh-Hans and default framework packs byte-unchanged with zero misaligned dashes, passes check_grado_fonts() and check_compact_assets(), and renders \u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015 centered at character midline in live libmGBA Japanese dialogue.",
       "negative_control": "Top-pinned U+2015/U+2014/U+2500 tiles trigger is_misaligned_cjk_dash_tile(), and injecting a top-pinned dash tile into Grado ja.{talk,system} or framework zh-Hans.{talk,system} with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() and check_compact_assets() to fail loudly.",
       "interactions": "Preserves glyph advance widths (w=6 for ja.talk U+2015, w=7 for ja.system U+2015), codepoints, line-wrapping contracts, Latin font rendering, and FEHRR_PRIORITY_POLICY.",
       "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
@@ -7736,6 +7736,43 @@
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-MAPS-003",
+      "title": "Indoor/outdoor landmark polish, shadow & carpet invariants, CH08 desert treasures, and CH09 playable Arena",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/597"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-maps-003-indooroutdoor-landmark-polish-shadow-and-carpet-invariants-ch08-desert-treasures-and-ch09-playable-arena",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado maps enforce unbacked-shadow-free indoor floors, crater-free TC1 meadows, indoor TC3 stairs/stele visit landmarks, complete single-layer gold-bordered carpets, enclosed TC2 throne/chest halls, CH08 closed oases + 5 authentic FE8 Desert Hidden Treasures, CH09 playable 3x3 Colosseum/Arena, and trilingual wiki parity.",
+      "prerequisites": "Repository root with Python 3, Pillow, NumPy, modern arm-none-eabi toolchain, and libmGBA for native runtime checks.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v, m3/m9/m10 check-native verifiers, wiki unit tests + generate_wiki.py --validate, make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc), and python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v.",
+      "expected_result": "CH02.tmx removes unbacked left-shadow dais tiles at (12,2..3); TC1 maps exclude crater/dirt-patch blemish metatiles; indoor TC3 maps contain zero TERRAIN_HOUSE tiles, use TERRAIN_STAIRS (419) on CH05/CH05X/CH18 and TERRAIN_PILLAR (719) on CH17 with VisitCommandUsability enabled, and confine carpets to complete single-layer gold-bordered rectangles; TC2 thrones/chests on CH06/CH14/CH15 sit inside walled indoor rooms; CH08 has closed ((660,597),(692,629)) oases and 5 AREA Desert Hidden Treasures (100% Thief/Rogue, Luck% others, ClearFlag retry); CH09 has the complete 3x3 Ch5Map Colosseum at (12..14,8..10) with TERRAIN_ARENA_REGULAR at (13,10); and all 107 trilingual wiki pages + 22 map PNGs validate cleanly.",
+      "negative_control": "FE8_PROJECT=default leaves stock FE8 maps and menus untouched; M3 rejects enemy/Phantom and RN>=luck desert discovery; test_grado_maps_overhaul.py rejects reintroduced TC1 crater blemishes, indoor TC3 TERRAIN_HOUSE, stray TC3 rugs, and clipped CH09 Arena tiles.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/; dependencies and conflicts: none; preserves M9 economy/clearability, M10 22ch/20ch clearability, and default builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save format or migration change.",
+      "cleanup": "Temporary build and wiki-validation directories are removed automatically on test exit.",
+      "limitations": "Automated checks establish pixel/seam/landmark invariants, runtime desert/visit/arena mechanics, and trilingual wiki parity; subjective visual craft remains supplementary inspection.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m3/verify_m3_slice.py"
+        },
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }

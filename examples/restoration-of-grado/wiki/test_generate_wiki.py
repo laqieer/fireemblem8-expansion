@@ -158,6 +158,17 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             # Ch.01 & Ch.03 Prep-screen P# tables use generic deployment slots (no dummy sentinel names)
             ch00_p_sec = ch00_md.split("###")[1] if "###" in ch00_md else ch00_md
             self.assertIn(self.game.playable_by_slug["DUESSEL"].names[loc], ch00_md)
+
+            # Ch.08 documents all 5 Desert Hidden Treasures (Areas A..E) and Ch.09 documents playable Arena (13, 10)
+            ch08_md = self.pages[f"Restoration-of-Grado-{slug}-Ch08.md"]
+            for area_lbl in ("**`A`**", "**`B`**", "**`C`**", "**`D`**", "**`E`**"):
+                self.assertIn(area_lbl, ch08_md)
+            self.assertIn("(0, 0)–(2, 2)", ch08_md)
+            self.assertIn("(16, 11)–(18, 13)", ch08_md)
+
+            ch09_md = self.pages[f"Restoration-of-Grado-{slug}-Ch09.md"]
+            self.assertIn("(13, 10)", ch09_md)
+            self.assertIn("@", ch09_md)
             ch01_md = self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"]
             ch01_p_lines = [ln for ln in ch01_md.splitlines() if ln.startswith("| **`P")]
             self.assertTrue(ch01_p_lines)

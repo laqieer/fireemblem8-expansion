@@ -10,6 +10,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "hardware.h"
+#include "rng.h"
 #include "uimenu.h"
 #include "worldmap.h"
 #include "constants/chapters.h"
@@ -512,6 +513,52 @@ static void GradoCh08_EnsureSaltroadResolved(void)
 
 static void GradoCh08_SpawnT4(void) { GradoCh08_SpawnReinforceWave(4); }
 
+/*
+ * Authentic FE8 desert hidden-treasure discovery (matching Ch15 Scorched Sand's
+ * EventScr_GiveTreasureToLuckyDog):
+ *   - Only FACTION_BLUE non-Phantom active units can discover buried items.
+ *   - Thief / Rogue (CA_THIEF) units find hidden sand treasures at 100%.
+ *   - All other player units roll NextRN_100() < luck (Luck%).
+ *   - On miss or non-player unit, ClearFlag(flag) re-arms the AREA trigger for future turns.
+ */
+int GradoCh08_TryFindDesertTreasure(u16 flag)
+{
+    int luck;
+
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE
+        || (gActiveUnit->state & US_DEAD) != 0 || gActiveUnit->curHP <= 0
+        || gActiveUnit->pClassData == NULL
+        || gActiveUnit->pClassData->number == CLASS_PHANTOM)
+    {
+        ClearFlag(flag);
+        gEventSlots[EVT_SLOT_C] = 0;
+        return FALSE;
+    }
+
+    luck = GetUnitLuck(gActiveUnit);
+    if (luck < 0)
+        luck = 0;
+
+    if ((UNIT_CATTRIBUTES(gActiveUnit) & CA_THIEF) != 0
+        || gActiveUnit->pClassData->number == CLASS_THIEF
+        || gActiveUnit->pClassData->number == CLASS_ROGUE
+        || NextRN_100() < luck)
+    {
+        gEventSlots[EVT_SLOT_C] = 1;
+        return TRUE;
+    }
+
+    ClearFlag(flag);
+    gEventSlots[EVT_SLOT_C] = 0;
+    return FALSE;
+}
+
+static void GradoCh08_CheckDesertTreasure1(void) { GradoCh08_TryFindDesertTreasure(EVFLAG_TMP(26)); }
+static void GradoCh08_CheckDesertTreasure2(void) { GradoCh08_TryFindDesertTreasure(EVFLAG_TMP(27)); }
+static void GradoCh08_CheckDesertTreasure3(void) { GradoCh08_TryFindDesertTreasure(EVFLAG_TMP(28)); }
+static void GradoCh08_CheckDesertTreasure4(void) { GradoCh08_TryFindDesertTreasure(EVFLAG_TMP(29)); }
+static void GradoCh08_CheckDesertTreasure5(void) { GradoCh08_TryFindDesertTreasure(EVFLAG_TMP(30)); }
+
 static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     MUSC(SONG_TENSION)
     ASMC(GradoCh08_InitOpeningState)
@@ -721,8 +768,63 @@ static CONST_DATA EventListScr sGradoCh08LocationEvents[] = {
 
 static CONST_DATA EventListScr sGradoCh08Empty[] = { END_MAIN };
 
+static CONST_DATA EventScr EventScr_GradoCh08_DesertTreasure1[] = {
+    ASMC(GradoCh08_CheckDesertTreasure1)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_3, ITEM_SWORD_KILLER)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh08_DesertTreasure2[] = {
+    ASMC(GradoCh08_CheckDesertTreasure2)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_3, ITEM_BOOSTER_SPD)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh08_DesertTreasure3[] = {
+    ASMC(GradoCh08_CheckDesertTreasure3)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_3, ITEM_ANIMA_ELFIRE)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh08_DesertTreasure4[] = {
+    ASMC(GradoCh08_CheckDesertTreasure4)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_3, ITEM_BOOSTER_DEF)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh08_DesertTreasure5[] = {
+    ASMC(GradoCh08_CheckDesertTreasure5)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_3, ITEM_STAFF_PHYSIC)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
 static CONST_DATA EventListScr sGradoCh08MiscEvents[] = {
     AFEV(EVFLAG_TMP(25), EventScr_GradoCh08_CleanupKrahl, EVFLAG_TMP(24))
+    AREA(EVFLAG_TMP(26), EventScr_GradoCh08_DesertTreasure1, 0, 0, 2, 2)
+    AREA(EVFLAG_TMP(27), EventScr_GradoCh08_DesertTreasure2, 6, 1, 8, 2)
+    AREA(EVFLAG_TMP(28), EventScr_GradoCh08_DesertTreasure3, 16, 0, 18, 2)
+    AREA(EVFLAG_TMP(29), EventScr_GradoCh08_DesertTreasure4, 0, 5, 1, 7)
+    AREA(EVFLAG_TMP(30), EventScr_GradoCh08_DesertTreasure5, 16, 11, 18, 13)
     CauseGameOverIfLordDies
     END_MAIN
 };

@@ -604,7 +604,10 @@ void CallTileChangeEvent(u16 id)
         ++mc;
     }
 }
-int NextRN_100(void) { return 50; }
+static int sTestNextRn100 = 50;
+static int sTestUnitLuckBonus = 0;
+int NextRN_100(void) { return sTestNextRn100; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck + sTestUnitLuckBonus : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
 void StartVendorScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
@@ -2347,7 +2350,7 @@ static void RunTestReview6403486787Regressions(void)
         u16 expectRuinsGateTile;
         u16 expectClosedTile;
     } kM3Villages[4] = {
-        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0CD0u, 0x0CD0u }, /* TC3 indoor office 1x2 */
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0B44u, 0x0B44u }, /* TC3 indoor stairwell 1x2 */
         { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 4,  1, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 12, 9, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 7,  8, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
@@ -2386,6 +2389,132 @@ static void RunTestReview6403486787Regressions(void)
             ++mc;
         }
         EXPECT(foundPillage == 1 && foundClose == 1);
+    }
+
+    /* CH-08 5 authentic FE8 Desert Hidden Treasures + indoor TC3 stairwell VisitCommandUsability (#597). */
+    {
+        static const struct {
+            u16 flag;
+            s8 x1, y1, x2, y2;
+            u16 expectItem;
+        } kDesertTreasures[5] = {
+            { EVFLAG_TMP(26), 0,  0,  2,  2,  ITEM_SWORD_KILLER },
+            { EVFLAG_TMP(27), 6,  1,  8,  2,  ITEM_BOOSTER_SPD  },
+            { EVFLAG_TMP(28), 16, 0,  18, 2,  ITEM_ANIMA_ELFIRE },
+            { EVFLAG_TMP(29), 0,  5,  1,  7,  ITEM_BOOSTER_DEF  },
+            { EVFLAG_TMP(30), 16, 11, 18, 13, ITEM_STAFF_PHYSIC },
+        };
+        const EventListScr * mev;
+        int foundAreas = 0;
+
+        ResetTestWorld(GRADO_CHAPTER_CH08, 0, 1);
+        GradoCh08_InitOpeningState();
+        mev = gGradoCh08Events.miscBasedEvents;
+        EXPECT(mev != NULL);
+        while ((mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+            {
+                u16 flg = (u16)((mev[0] >> 16) & 0xFFFFu);
+                const EventScr * scr = (const EventScr *)(uintptr_t)mev[1];
+                u32 xy = (u32)mev[2];
+                s8 ax1 = (s8)(xy & 0xFFu);
+                s8 ay1 = (s8)((xy >> 8) & 0xFFu);
+                s8 ax2 = (s8)((xy >> 16) & 0xFFu);
+                s8 ay2 = (s8)((xy >> 24) & 0xFFu);
+                struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+                int idx = foundAreas;
+
+                EXPECT(idx < 5);
+                EXPECT(flg == kDesertTreasures[idx].flag);
+                EXPECT(ax1 == kDesertTreasures[idx].x1 && ay1 == kDesertTreasures[idx].y1);
+                EXPECT(ax2 == kDesertTreasures[idx].x2 && ay2 == kDesertTreasures[idx].y2);
+                EXPECT(amelia != NULL && krahl != NULL);
+
+                /* 1. Negative control: Enemy stepping into desert zone clears flag & finds nothing */
+                SetFlag(flg);
+                gActiveUnit = krahl;
+                sTestNextRn100 = 0;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && gEventSlots[EVT_SLOT_C] == 0);
+
+                /* 2. Negative control: Phantom summon clears flag & finds nothing */
+                SetFlag(flg);
+                amelia->pClassData = &sTestClassData[CLASS_PHANTOM];
+                amelia->lck = 30;
+                gActiveUnit = amelia;
+                sTestNextRn100 = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && gEventSlots[EVT_SLOT_C] == 0);
+
+                /* 2b. Negative control: Dead or 0-HP player unit (killed on counterattack inside AREA) never consumes buried item */
+                SetFlag(flg);
+                amelia->pClassData = &sTestClassData[CLASS_THIEF];
+                amelia->state |= US_DEAD;
+                amelia->curHP = 0;
+                memset(amelia->items, 0, sizeof(amelia->items));
+                gActiveUnit = amelia;
+                sTestNextRn100 = 0;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && amelia->items[0] == 0 && gEventSlots[EVT_SLOT_C] == 0);
+                amelia->state &= ~US_DEAD;
+                amelia->curHP = 20;
+
+                /* 3. Negative control: Non-thief player unit with RN == GetUnitLuck (15 == 15) misses & keeps treasure retryable */
+                amelia->pClassData = &sTestClassData[CLASS_RECRUIT];
+                amelia->lck = 10;
+                sTestUnitLuckBonus = 5;
+                memset(amelia->items, 0, sizeof(amelia->items));
+                SetFlag(flg);
+                sTestNextRn100 = 15;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && amelia->items[0] == 0);
+
+                /* 4. Positive GetUnitLuck% roll: RN < Lck + bonus (14 < 10 + 5) finds exact buried item & keeps flag set */
+                SetFlag(flg);
+                sTestNextRn100 = 14;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(CheckFlag(flg) && sExecGiveItemCount == 1 && gEventSlots[EVT_SLOT_C] == 1);
+                EXPECT(ITEM_INDEX(amelia->items[0]) == kDesertTreasures[idx].expectItem);
+                sTestUnitLuckBonus = 0;
+
+                /* 5. Positive Thief 100% guarantee: CLASS_THIEF & CLASS_ROGUE succeed even with Lck=0 and RN=99 */
+                memset(amelia->items, 0, sizeof(amelia->items));
+                amelia->pClassData = &sTestClassData[(idx % 2 == 0) ? CLASS_THIEF : CLASS_ROGUE];
+                amelia->lck = 0;
+                SetFlag(flg);
+                sTestNextRn100 = 99;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(CheckFlag(flg) && sExecGiveItemCount == 1 && gEventSlots[EVT_SLOT_C] == 1);
+                EXPECT(ITEM_INDEX(amelia->items[0]) == kDesertTreasures[idx].expectItem);
+
+                amelia->pClassData = &sTestClassData[CLASS_RECRUIT];
+                foundAreas++;
+            }
+            mev += 3;
+        }
+        sTestNextRn100 = 50;
+        EXPECT(foundAreas == 5);
+
+        /* Indoor TC3 VisitCommandUsability on TERRAIN_STAIRS (CH-05 Steward stairwell (3,2)) */
+        ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1);
+        GradoCh05_InitOpeningState();
+        {
+            struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            EXPECT(am != NULL);
+            am->xPos = 3;
+            am->yPos = 2;
+            am->state &= ~US_HAS_MOVED;
+            sTestBmMapTerrainRows[2][3] = TERRAIN_STAIRS;
+            gActiveUnit = am;
+            EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+            SetFlag(EVFLAG_TMP(21));
+            EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        }
     }
 
     /* CH-06 closing scene with Cormag retired vs active (4942645164). */

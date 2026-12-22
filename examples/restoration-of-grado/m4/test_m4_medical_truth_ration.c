@@ -904,6 +904,7 @@ int GetMapChangeIdAt(int x, int y)
 }
 void CallTileChangeEvent(u16 id) { sTileChangeCount++; sLastTileChangeId = (int)id; }
 int NextRN_100(void) { return 50; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
 void StartVendorScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; sVendorOpenCount++; sLastVendorList = l; }
