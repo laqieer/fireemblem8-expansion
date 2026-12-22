@@ -1521,6 +1521,64 @@ class CjkFontTests(unittest.TestCase):
                 (ROOT / "fonts/cjk/corpora/zh-Hans.talk.txt").read_bytes(),
             )
 
+    def test_compact_asset_check_rejects_misaligned_cjk_midline_dash(self):
+        """Issue #602: check_compact_assets() rejects top-pinned U+2014/U+2015/U+2500 dashes."""
+        from scripts.fonttools.cjk.package import _pack_engine_tile
+        from scripts.fonttools.cjk.resource_index import encode_like_index
+
+        def _tile_from_rows(row_patterns: dict[int, str]) -> bytes:
+            indices = bytearray(256)
+            for r, pat in row_patterns.items():
+                for c, ch in enumerate(pat):
+                    if ch != ".":
+                        indices[r * 16 + c] = int(ch)
+            return _pack_engine_tile(bytes(indices))
+
+        bad_tiles = {
+            "zh-Hans.talk": _tile_from_rows({1: "333333", 2: "333333"}),
+            "zh-Hans.system": _tile_from_rows({2: ".333333", 3: "32222223", 4: ".333333"}),
+        }
+        self.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".dash_gate_", dir=self.SCRATCH) as tmp:
+            base = Path(tmp)
+            for prefix, bad_tile in bad_tiles.items():
+                with self.subTest(prefix=prefix):
+                    root = base / prefix.replace(".", "_")
+                    shutil.copytree(ROOT / "fonts/cjk", root / "fonts/cjk")
+                    shutil.copytree(ROOT / "graphics/fonts/cjk", root / "graphics/fonts/cjk")
+                    check_compact_assets(root)
+
+                    cp_bytes = (root / f"graphics/fonts/cjk/{prefix}.codepoints.u32le").read_bytes()
+                    cps = list(struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes))
+                    dash_idx = cps.index(0x2014)
+                    bm_path = root / f"graphics/fonts/cjk/{prefix}.glyphs.2bpp"
+                    raw_bm = bytearray(bm_path.read_bytes())
+                    raw_bm[dash_idx * 64 : (dash_idx + 1) * 64] = bad_tile
+                    bm_path.write_bytes(bytes(raw_bm))
+
+                    lock_path = root / FEHRR_SOURCES
+                    lock_doc = decode_index(lock_path.read_bytes())
+                    for row in lock_doc["assets"][prefix]["glyphs"]:
+                        if row["scalar"] == "U+2014":
+                            row["packed_sha256"] = hashlib.sha256(bad_tile).hexdigest()
+                    new_lock_bytes = encode_like_index(lock_doc, lock_path)
+                    lock_path.write_bytes(new_lock_bytes)
+
+                    mp = root / "graphics/fonts/cjk/manifest.json"
+                    mdoc = json.loads(mp.read_text(encoding="utf-8"))
+                    mdoc["assets"][prefix]["bitmap"]["sha256"] = hashlib.sha256(bytes(raw_bm)).hexdigest()
+                    mdoc["sources"]["fehrr_priority"]["sha256"] = hashlib.sha256(new_lock_bytes).hexdigest()
+                    mp.write_text(
+                        json.dumps(mdoc, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+
+                    with self.assertRaisesRegex(
+                        CjkFontError,
+                        rf"{re.escape(prefix)}: dash glyph U\+2014 is vertically misaligned",
+                    ):
+                        check_compact_assets(root)
+
 
 if __name__ == "__main__":
     unittest.main()

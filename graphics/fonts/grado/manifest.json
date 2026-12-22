@@ -5,7 +5,7 @@
         "byte_count": 95680,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.system.glyphs.2bpp",
-        "sha256": "e73499f99c8c3e6f68e7a2f13fa51393615e34acc642c58a26f70df9d9e0f4b1",
+        "sha256": "97813e32b0a04f4d9cf751dcb3ae7515622028aa5d90ac7edb1cea021322eab5",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -37,7 +37,7 @@
         "byte_count": 121088,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.talk.glyphs.2bpp",
-        "sha256": "b8006285ccb3380df89a386eb98f20d55ba8d42ad041a225ddef906251807920",
+        "sha256": "766aec3fd87f52ecab3fc9f2f27a48731507d77e49252cc9b26c23318be1da8d",
         "stride_bytes": 64
       },
       "codepoints": {
@@ -168,7 +168,7 @@
         "punctuation": 47,
         "same-game": 7319
       },
-      "sha256": "e3de1f71b8577e090013dbe678ae714f6d9cfbfba8bad1583926c0e96ff3a39b"
+      "sha256": "a2062604f1e367075c8c5e9e38731eb76886b341eb4bf5d827d6b79ed2b426ba"
     },
     "inventory": {
       "path": "examples/restoration-of-grado/fonts/inventory.json",

@@ -128,3 +128,27 @@ python3 examples/restoration-of-grado/fonts/build_grado_fonts.py generate \
 - **Dependencies, conflicts, and save expectations:** Reuses `scripts/fonttools/cjk/package.py` and `examples/restoration-of-grado/fonts/build_grado_fonts.py`; preserves all glyph widths, codepoints, line-wrapping contracts, save formats, and Latin rendering unchanged.
 - **Automation mapping:** Automated structurally by `scripts/fonttools/cjk/tests/test_grado_fonts.py` (`test_cross_style_palette_remapping_and_committed_pack_invariants`) and `build_grado_fonts.py check`, plus required live `libmGBA` dark-UI screenshot verification against the built `FE8_PROJECT=restoration-of-grado` (`zh-Hans`) ROM.
 - **Known limitations:** Live `libmGBA` dark-UI screenshot verification requires building the modern `FE8_PROJECT=restoration-of-grado` ROM with `libmGBA` available; subjective display legibility on physical GBA/flashcart hardware remains a separate hardware check.
+
+### `TC-GRADO-CJK-DASH-001`
+
+**Verify CJK horizontal midline dash (`U+2014`/`U+2015`/`U+2500`) vertical alignment normalization and offline gate (`#602`)**
+
+- **Linked issue:** `#602` (umbrella `#326`)
+- **Supported configuration / profile:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `ja-backup` and `zh-Hans-backup` bilingual subsets, and default framework `graphics/fonts/cjk/*`)
+- **Prerequisites and clean state:** Clean repository checkout with Python 3. Unit tests operate in isolated temporary directories and leave tracked assets unchanged.
+- **Exact steps:**
+  1. Run `python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check`.
+  2. Run `python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v`.
+  3. Inspect committed Grado `ja.talk` and `ja.system` `U+2015` (`―`) tiles to confirm `ja.talk` (`w=6`) occupies rows `y=7..8` (1px dark charcoal ink `3` at `y=7` + 1px soft Talk shadow `2` at `y=8`) and `ja.system` (`w=7`) occupies rows `y=8..10` (white interior `2` at `y=9` surrounded by dark outline `3` at `y=8,10`), with zero pixels in `y=0..4`.
+  4. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` and run headless `libmGBA` in Japanese (`ja`) locale to reach `SCN-CH00-OPEN-01` (`誰が許した――`) and verify the rendered `――` bar aligns cleanly at character midline.
+- **Observable expected result:**
+  - `is_misaligned_cjk_dash_tile()` flags non-empty `U+2014`, `U+2015`, and `U+2500` tiles whose vertical center `(min_y + max_y) / 2` falls outside `[6.0, 10.5]`, while returning `False` for centered dashes and non-dash scalars.
+  - `normalize_cjk_midline_dash()` deterministically shifts misaligned FEHRR midline dashes to `y=7..8` (`talk`, softening identical 2-row solid-`3` strokes to `3` on `y=7` + `2` shadow on `y=8` to match FE8J Talk stroke weight) and `y=8..10` (`system`, matching `U+30FC`/`U+FF0D`) while keeping advance widths unchanged (`w=6` talk, `w=7` system).
+  - All committed Restoration of Grado (`graphics/fonts/grado/*`) and default framework (`graphics/fonts/cjk/*`) packs pass with **0** misaligned horizontal dashes; only `ja.{talk,system} U+2015` tiles change when regenerated via `refresh-fehrr`.
+  - Live `libmGBA` Japanese playback renders `誰が許した――`, `グラドの名において――`, and `終戦から半年後――。` with `――` cleanly centered at glyph rows `7..8` and zero top-edge pixels.
+- **Negative controls:**
+  - Feeding pre-fix top-pinned `U+2015` (`y=1..2` talk or `y=2..4` system) or bottom-pinned `U+2014` tiles into `is_misaligned_cjk_dash_tile()` returns `True`.
+  - Injecting top-pinned `U+2015` into Grado `ja.{talk,system}` or top-pinned `U+2014` into framework `zh-Hans.{talk,system}` with refreshed manifest and FEHRR lock SHA-256 digests causes `check_grado_fonts()` and `check_compact_assets()` to fail loudly.
+- **Dependencies, conflicts, and save expectations:** Reuses `scripts/fonttools/cjk/package.py` and `examples/restoration-of-grado/fonts/build_grado_fonts.py`; preserves all glyph widths, codepoints, line-wrapping contracts, save formats, and Latin rendering unchanged.
+- **Automation mapping:** Automated structurally by `scripts/fonttools/cjk/tests/test_grado_fonts.py` (`test_cjk_midline_dash_normalization_and_committed_alignment_invariants`), `scripts/fonttools/cjk/tests/test_cjk_fonts.py` (`test_compact_asset_check_rejects_misaligned_cjk_midline_dash`), and `build_grado_fonts.py check`, plus live `libmGBA` Japanese dialogue verification on `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`.
+- **Known limitations:** Live `libmGBA` Japanese dialogue screenshot verification requires building the modern `FE8_PROJECT=restoration-of-grado` ROM with `libmGBA` available; subjective display legibility on physical GBA hardware remains a separate hardware check.

@@ -52,6 +52,7 @@ from scripts.fonttools.cjk.package import (
     compact_asset_filenames,
     is_inverted_system_in_talk_tile,
     is_inverted_talk_in_system_tile,
+    is_misaligned_cjk_dash_tile,
     unpack_engine_tile,
 )
 from scripts.fonttools.cjk.resource_index import (
@@ -1310,9 +1311,11 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
                 )
 
         # Verify every glyph obeys its target runtime style's 2bpp GBA palette semantics
-        # (System: 2=foreground, 3=dark outline; Talk: 3=dark foreground, 2=right drop-shadow).
+        # (System: 2=foreground, 3=dark outline; Talk: 3=dark foreground, 2=right drop-shadow)
+        # and CJK horizontal midline dashes stay centered in the midline band.
         for i, sc in enumerate(actual_scalars):
-            tile_indices = unpack_engine_tile(bm_bytes[i * 64:(i + 1) * 64])
+            packed_tile = bm_bytes[i * 64:(i + 1) * 64]
+            tile_indices = unpack_engine_tile(packed_tile)
             if style == "system" and is_inverted_talk_in_system_tile(tile_indices):
                 raise CjkFontError(
                     f"{prefix}: glyph {scalar_text(sc)} has inverted Talk-style 2bpp palette indices in System font"
@@ -1320,6 +1323,10 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
             if style == "talk" and is_inverted_system_in_talk_tile(tile_indices):
                 raise CjkFontError(
                     f"{prefix}: glyph {scalar_text(sc)} has inverted System-style or missing foreground 2bpp palette indices in Talk font"
+                )
+            if is_misaligned_cjk_dash_tile(sc, packed_tile, family=style):
+                raise CjkFontError(
+                    f"{prefix}: dash glyph {scalar_text(sc)} is vertically misaligned outside the CJK midline band"
                 )
 
         # Verify Grado corpus is a strict superset of framework baseline corpus for this locale/style.
