@@ -431,8 +431,9 @@ title background are additionally verified by visual screenshot inspection.
 
 1. Run
    `python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op.GradoTitleOpeningOpTests.test_data_aa6bfa_obj_window_tables_preserve_full_oam_entries -v`.
-2. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`
-   and run `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`.
+2. Build both `make MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)` (`FE8_PROJECT=default`)
+   and `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`,
+   then run `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`.
 
 ### Expected result
 
@@ -446,11 +447,15 @@ all six Opening Face Montage OAM window tables:
 `Obj_OpanimTitleFlyInSeg9ObjWindow` (`count=9`, `56` B), and
 `Obj_OpanimTitleFlyInSeg12ObjWindow` (`count=8`, `52` B), with every OAM entry
 preserving exact `(shape | y, size | x, 0x03C0)` words (ORed with `OAM0_WINDOW`
-at runtime by `PutSpriteExt`). In live `libmGBA`, all
-twelve `OpAnimTitleFlyInSeg1..12` segments render non-black face window pixels
-(`>= 5,500` pixels per segment), Marisa's bottom-right quadrant in `Seg 2` is
-unclipped (`>= 3,500` non-black pixels), and all four vertical column windows
-in `Seg 10` render completely (`>= 4,000` non-black pixels per column).
+at runtime by `PutSpriteExt`). In live `libmGBA` on **both** the stock
+`FE8_PROJECT=default` (or `reference`) ROM and the Restoration of Grado
+`primary` ROM, all twelve `OpAnimTitleFlyInSeg1..12` segments render non-black
+face window pixels (`>= 5,500` pixels per segment), Marisa's bottom-right
+quadrant in `Seg 2` is unclipped (`>= 3,500` non-black pixels), and all four
+vertical column windows in `Seg 10` render completely (`>= 4,000` non-black
+pixels per column), with replaced segments (`Seg 1, 3, 4, 5, 8, 10`) rendering
+distinctly on Grado while 100%-returning segments (`Seg 2, 6, 7, 9, 11, 12`)
+match stock byte-for-byte.
 
 ### Negative control
 
@@ -525,8 +530,9 @@ palette banks `<= 10`, and widening horizontal motion-blur spans; all eight
 and populate their active `BG_HOFS` screen columns; all eleven second-half
 `OpAnimFace<Name>.png` + `.pal` + `Shadow.png` sets (`Ingrid`, `Halric`, `Reva`,
 `Vera`, `Odo`, `Rein`, `Elna`, `Weiss`, `Falk`, `Perrin`, `Roderich`) fit
-strictly inside their target segment `OAM0_WINDOW` bounds; and
-`duessel_amelia_name.png` (`32x136`, `68` tiles = `2,176` B) encodes blurred and
+strictly inside their target segment `OAM0_WINDOW` bounds both for portraits
+(`dx=0`) and under `PutSpriteExt`'s `+4px` shadow translation (`dx=4, dy=0`);
+and `duessel_amelia_name.png` (`32x136`, `68` tiles = `2,176` B) encodes blurred and
 sharp 1D OAM italic serif `"Duessel"` (`80x16`) and `"Amelia"` (`56x16`)
 sprites. In the built `primary` ROM and live headless `libmGBA`, all `90`
 replaced `data_opanim_gfx` symbols (`57` first-half + `33` second-half) and all
