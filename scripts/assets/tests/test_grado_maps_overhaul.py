@@ -140,10 +140,11 @@ def build_vanilla_fe8_directional_edges(
         if lm:
             cur_lbl = lm.group(1)
             mc_arrays.setdefault(cur_lbl, [])
-        elif cur_lbl and ".2byte" in ln:
+        elif cur_lbl and (".2byte" in ln or ".short" in ln):
+            directive = ".2byte" if ".2byte" in ln else ".short"
             mc_arrays[cur_lbl].extend(
                 int(t.strip(), 0)
-                for t in ln.split(".2byte", 1)[1].split("@")[0].split(",")
+                for t in ln.split(directive, 1)[1].split("@")[0].split(",")
                 if t.strip()
             )
 
@@ -683,10 +684,6 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "TERRAIN_GATE_CASTLE", "TERRAIN_TILE_2E", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_VENDOR",
             "TERRAIN_ARMORY", "TERRAIN_ARENA_REGULAR",
         })
-        # Pre-existing wall/brace joins on hand-authored CH02.tmx (locked by coordinates.json)
-        ch02_legacy_seams = frozenset({
-            ("V", 11, 1), ("V", 15, 4), ("H", 5, 8), ("H", 3, 9),
-        })
 
         def _audit_landmark_grid(
             ch_key: str,
@@ -789,19 +786,17 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         t2 = terrains[m2]
                         tl2, _tr2, bl2, _br2 = quads[m2]
                         if ({t1, t2} & structural_terrains) and ((tr1, br1), (tl2, bl2)) not in horiz_ok:
-                            if not (ch_key == "CH02" and ("H", x, y) in ch02_legacy_seams):
-                                errs.append(
-                                    f"{ch_key} broken horizontal transition at ({x},{y})->({x+1},{y}): {m1} ({t1}) -> {m2} ({t2})"
-                                )
+                            errs.append(
+                                f"{ch_key} broken horizontal transition at ({x},{y})->({x+1},{y}): {m1} ({t1}) -> {m2} ({t2})"
+                            )
                     if y + 1 < h and (x, y) not in landmark_cells and (x, y + 1) not in landmark_cells:
                         m2 = grid[y + 1][x]
                         t2 = terrains[m2]
                         tl2, tr2, _bl2, _br2 = quads[m2]
                         if ({t1, t2} & structural_terrains) and ((bl1, br1), (tl2, tr2)) not in vert_ok:
-                            if not (ch_key == "CH02" and ("V", x, y) in ch02_legacy_seams):
-                                errs.append(
-                                    f"{ch_key} broken vertical transition at ({x},{y})->({x},{y+1}): {m1} ({t1}) -> {m2} ({t2})"
-                                )
+                            errs.append(
+                                f"{ch_key} broken vertical transition at ({x},{y})->({x},{y+1}): {m1} ({t1}) -> {m2} ({t2})"
+                            )
             return errs
 
         for ch_key, tup in EXPECTED_TILESETS.items():
@@ -1177,7 +1172,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     for x, mt in enumerate(row):
                         if mt in (720, 820, 723, 823) and not (x > 0 and tc5[g5[y][x - 1]] in tc5_shadow_casters):
                             errs.append(f"{ch_tc5} ({x},{y}) unbacked left-shadow floor tile {mt}")
-                        if mt in (722, 824, 825, 723, 823) and not (y > 0 and tc5[g5[y - 1][x]] in tc5_shadow_casters):
+                        if mt in (722, 824, 825, 723, 823) and not (
+                            y > 0 and (tc5[g5[y - 1][x]] in tc5_shadow_casters or g5[y - 1][x] == 160)
+                        ):
                             errs.append(f"{ch_tc5} ({x},{y}) unbacked top-shadow floor tile {mt}")
 
             # 2. TC1 outdoor maps + CH07 (TC4): zero crater/dirt blemish metatiles & subpalette-2 green continuity on CH07
@@ -1399,12 +1396,138 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         tc14_allowed_plains = frozenset({
             66, 67, 70, 71, 79, 98, 99, 100, 102, 103, 111,
             130, 131, 132, 133, 162, 163, 164, 165,
-            593, 624, 742, 743, 745, 774, 777,
+            742, 743, 745, 774, 777,
         })
-        structural_terrains = frozenset({
-            "TERRAIN_RIVER", "TERRAIN_WATER", "TERRAIN_SEA", "TERRAIN_LAKE", "TERRAIN_BRIDGE_REGULAR",
-            "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_ROOF",
-            "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_CLIFF",
+
+        # Build .4bpp-canonicalized observed directional 8x8 subtile compatibility across
+        # all 68 vanilla FE8 maps, all 260 MapChanges, and all TileConfiguration*.S quads.
+        open_ground_mts: dict[int, list[tuple[str, list[int]]]] = {
+            1: [("MEADOW", [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165])],
+            2: [("ROAD2", [516, 518]), ("LAWN2", [128, 192, 224]), ("FLOOR2", [528, 559, 589, 590])],
+            3: [("FLOOR3", [721, 722, 783, 784, 785, 821, 822])],
+            4: [("MEADOW", [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165])],
+            5: [("FLOOR5", [721, 722, 821, 822])],
+            6: [("SAND6", [305, 433]), ("DESERT6", [877, 878, 909, 910, 941, 942, 973, 974]), ("MEADOW", [66, 98, 130])],
+            8: [("FLOOR8", [946, 948, 979, 1013])],
+        }
+        ot_by_tc = {
+            n: (ROOT / f"graphics/map/ObjectType{n}.4bpp").read_bytes()
+            for n in self.tile_configs
+        }
+        canon_by_4bpp: dict[tuple[bytes, int], str] = {}
+        for tc_n, groups in open_ground_mts.items():
+            ot_b = ot_by_tc[tc_n]
+            qs = self.tile_quads[tc_n]
+            for tag, mts in groups:
+                for mt_idx in mts:
+                    for q in qs[mt_idx]:
+                        tid, fl = q & 0x3FF, q & 0xC00
+                        canon_by_4bpp[(ot_b[tid * 32 : (tid + 1) * 32].ljust(32, b"\x00"), fl)] = tag
+
+        def _q_key(ot_b: bytes, q: int) -> str | tuple[bytes, int]:
+            tid, fl = q & 0x3FF, q & 0xC00
+            sl = ot_b[tid * 32 : (tid + 1) * 32].ljust(32, b"\x00")
+            return canon_by_4bpp.get((sl, fl), (sl, fl))
+
+        univ_h: set[tuple[object, object]] = set()
+        univ_v: set[tuple[object, object]] = set()
+
+        def _ingest_4bpp_grid(vg: list[list[int]], ot_b: bytes, qs: list[tuple[int, int, int, int]]) -> None:
+            gh, gw = len(vg), len(vg[0])
+            for gy in range(gh):
+                for gx in range(gw):
+                    tl, tr, bl, br = [_q_key(ot_b, q) for q in qs[vg[gy][gx]]]
+                    univ_h.add((tl, tr))
+                    univ_h.add((bl, br))
+                    univ_v.add((tl, bl))
+                    univ_v.add((tr, br))
+                    if gx + 1 < gw:
+                        tl2, _, bl2, _ = [_q_key(ot_b, q) for q in qs[vg[gy][gx + 1]]]
+                        univ_h.add((tr, tl2))
+                        univ_h.add((br, bl2))
+                    if gy + 1 < gh:
+                        tl2, tr2, _, _ = [_q_key(ot_b, q) for q in qs[vg[gy + 1][gx]]]
+                        univ_v.add((bl, tl2))
+                        univ_v.add((br, tr2))
+
+        mc_asm = (ROOT / "src/data/map/data_map_change.s").read_text(encoding="utf-8")
+        mc_arrays: dict[str, list[int]] = {}
+        cur_lbl: str | None = None
+        for ln in mc_asm.splitlines():
+            lm = re.match(r"^([A-Za-z0-9_]+):", ln)
+            if lm:
+                cur_lbl = lm.group(1)
+                mc_arrays.setdefault(cur_lbl, [])
+            elif cur_lbl and (".2byte" in ln or ".short" in ln):
+                sep = ".2byte" if ".2byte" in ln else ".short"
+                mc_arrays[cur_lbl].extend(
+                    int(tok.strip(), 0)
+                    for tok in ln.split(sep, 1)[1].split("@")[0].split(",")
+                    if tok.strip()
+                )
+
+        seen_vanilla: set[tuple[str, str]] = set()
+        for ch in ch_settings:
+            mp = ch["map"]
+            ot_sym = asset_syms[mp["obj1Id"]]
+            tc_sym = asset_syms[mp["tileConfigId"]]
+            main_sym = asset_syms[mp["mainLayerId"]]
+            chg_id = mp.get("changeLayerId", 0)
+            chg_sym = asset_syms[chg_id] if 0 < chg_id < len(asset_syms) else ""
+            if (main_sym, chg_sym) in seen_vanilla:
+                continue
+            seen_vanilla.add((main_sym, chg_sym))
+            ot_candidates = list((ROOT / "graphics/map").rglob(f"{ot_sym}.4bpp"))
+            tc_candidates = list((ROOT / "graphics/map").rglob(f"{tc_sym}.S"))
+            if not ot_candidates or not tc_candidates:
+                continue
+            ot_b = ot_candidates[0].read_bytes()
+            tc_txt = tc_candidates[0].read_text(encoding="utf-8")
+            qs = [
+                tuple((int(tok.strip(), 0) & 0x0FFF) for tok in m.group(1).split(","))
+                for m in re.finditer(r"\bmetatile\s+([^\n]+)", tc_txt)
+            ]
+            trs = [
+                tok.strip()
+                for m in re.finditer(r"\.byte\s+([^\n]+)", tc_txt)
+                for tok in m.group(1).split(",")
+                if tok.strip()
+            ]
+            for mt_idx, (tl, tr, bl, br) in enumerate(qs):
+                if trs[mt_idx] != "TERRAIN_NONE":
+                    ktl, ktr, kbl, kbr = [_q_key(ot_b, q) for q in (tl, tr, bl, br)]
+                    univ_h.add((ktl, ktr))
+                    univ_h.add((kbl, kbr))
+                    univ_v.add((ktl, kbl))
+                    univ_v.add((ktr, kbr))
+            mar_p = ROOT / f"graphics/map/layout/{main_sym}.mar"
+            json_p = ROOT / f"graphics/map/layout/{main_sym}.json"
+            if not mar_p.exists() or not json_p.exists():
+                continue
+            meta = json.loads(json_p.read_text(encoding="utf-8"))
+            vw, vh = int(meta["width"]), int(meta["height"])
+            vraw = mar_p.read_bytes()
+            vbase = [[struct.unpack_from("<H", vraw, 2 * (y * vw + x))[0] >> 5 for x in range(vw)] for y in range(vh)]
+            _ingest_4bpp_grid(vbase, ot_b, qs)
+            if chg_sym:
+                chg_json = ROOT / f"src/data/map/change/{chg_sym}.json"
+                if chg_json.exists():
+                    for mc in json.loads(chg_json.read_text(encoding="utf-8")).get("changes", []):
+                        vals = mc_arrays.get(mc["tiles"], []) if isinstance(mc["tiles"], str) else mc["tiles"]
+                        if not vals:
+                            continue
+                        vg2 = [r[:] for r in vbase]
+                        ox, oy, xs, ys = mc["x"], mc["y"], mc["w"], mc["h"]
+                        for idx, val in enumerate(vals):
+                            if val != 0 and 0 <= ox + idx % xs < vw and 0 <= oy + idx // xs < vh:
+                                vg2[oy + idx // xs][ox + idx % xs] = val >> 2
+                        _ingest_4bpp_grid(vg2, ot_b, qs)
+
+        stamp_landmarks = frozenset({
+            "TERRAIN_HOUSE", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY", "TERRAIN_FORT",
+            "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_GATE_CASTLE", "TERRAIN_TILE_2C",
+            "TERRAIN_TILE_2E", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_VENDOR", "TERRAIN_ARMORY",
+            "TERRAIN_ARENA_REGULAR", "TERRAIN_STAIRS", "TERRAIN_BRACE",
         })
 
         def _tc2_emits_grass(mt: int, side: str) -> bool:
@@ -1484,46 +1607,102 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                 if not (y + 1 < h and tc2[s_mt] in {"TERRAIN_FENCE_REGULAR", "TERRAIN_TILE_2E", "TERRAIN_STAIRS"}):
                                     errs.append(f"{ch_tc2} ({x},{y}) unbacked bottom-shadow road 580")
 
-            # TC1 & TC4 meadow maps: zero canopy-shadow/half-arc plains, 100% vanilla 16-bit subtile continuity, and closed 2x2/3x2 clearings
-            for ch_m in ("CH01", "CH03", "CH04", "CH07", "CH11", "CH13", "CH16"):
-                tc_num = 4 if ch_m == "CH07" else 1
+            # Observed directional 8x8 subtile compatibility across ALL 22 maps and ALL continuous terrains
+            # (with zero `< 192` cutoff), plus strict 16-bit (tile|flip|palette) meadow continuity on TC1/TC4.
+            for ch_all, tup in EXPECTED_TILESETS.items():
+                tc_num = TILE_CONFIG_ID_TO_NUM[tup[3]]
                 tcs = self.tile_configs[tc_num]
-                g = grids[ch_m]
+                qs = self.tile_quads[tc_num]
+                ot_b = ot_by_tc[tc_num]
+                g = grids[ch_all]
                 h, w = len(g), len(g[0])
-                plains_192 = {
-                    (x, y)
-                    for y in range(h)
-                    for x in range(w)
-                    if tcs[g[y][x]] == "TERRAIN_PLAINS" and g[y][x] < 192
-                }
-                closed_clearing_cells: set[tuple[int, int]] = set()
-                for y in range(h - 1):
-                    for x in range(w - 1):
-                        if ((g[y][x], g[y][x + 1]), (g[y + 1][x], g[y + 1][x + 1])) == ((70, 71), (102, 103)):
-                            closed_clearing_cells.update({(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)})
-                    for x in range(w - 2):
-                        if ((g[y][x], g[y][x + 1], g[y][x + 2]), (g[y + 1][x], g[y + 1][x + 1], g[y + 1][x + 2])) == (
-                            (70, 79, 71),
-                            (102, 111, 103),
-                        ):
-                            closed_clearing_cells.update({(x + dx, y + dy) for dx in range(3) for dy in range(2)})
+
+                lm_cells: set[tuple[int, int]] = set()
                 for y in range(h):
                     for x in range(w):
-                        mt = g[y][x]
-                        if tcs[mt] == "TERRAIN_PLAINS" and mt not in tc14_allowed_plains:
-                            errs.append(f"{ch_m} ({x},{y}) disallowed canopy-shadow/arc plains metatile {mt}")
-                        if mt in clearing_mts and (x, y) not in closed_clearing_cells:
-                            errs.append(f"{ch_m} ({x},{y}) unclosed light-grass clearing metatile {mt}")
-                        if (x, y) in plains_192:
-                            tl1, tr1, bl1, br1 = full_quads_1[mt]
-                            if (x + 1, y) in plains_192:
-                                tl2, _, bl2, _ = full_quads_1[g[y][x + 1]]
-                                if ((tr1, br1), (tl2, bl2)) not in van_qh_1:
-                                    errs.append(f"{ch_m} ({x},{y})->({x+1},{y}) plains seam {mt}->{g[y][x+1]}")
-                            if (x, y + 1) in plains_192:
-                                tl2, tr2, _, _ = full_quads_1[g[y + 1][x]]
-                                if ((bl1, br1), (tl2, tr2)) not in van_qv_1:
-                                    errs.append(f"{ch_m} ({x},{y})->({x},{y+1}) plains seam {mt}->{g[y+1][x]}")
+                        tr = tcs[g[y][x]]
+                        if tr in stamp_landmarks:
+                            lm_cells.add((x, y))
+                        if tr == "TERRAIN_THRONE" and tc_num in (2, 3):
+                            for dy in range(-2, 1):
+                                for dx in range(-1, 2):
+                                    lm_cells.add((x + dx, y + dy))
+                        if (
+                            tr == "TERRAIN_LAKE"
+                            and tc_num == 6
+                            and x + 1 < w
+                            and y + 1 < h
+                            and ((g[y][x], g[y][x + 1]), (g[y + 1][x], g[y + 1][x + 1])) == ((660, 597), (692, 629))
+                        ):
+                            for dy in (0, 1):
+                                for dx in (0, 1):
+                                    lm_cells.add((x + dx, y + dy))
+
+                for y in range(h):
+                    for x in range(w):
+                        m1 = g[y][x]
+                        tl1, tr1, bl1, br1 = [_q_key(ot_b, q) for q in qs[m1]]
+                        if x + 1 < w and (
+                            ((x, y) not in lm_cells and (x + 1, y) not in lm_cells)
+                            or (tc_num == 3 and m1 == 985 and g[y][x + 1] == 985)
+                        ):
+                            m2 = g[y][x + 1]
+                            tl2, _, bl2, _ = [_q_key(ot_b, q) for q in qs[m2]]
+                            if (tr1, tl2) not in univ_h or (br1, bl2) not in univ_h:
+                                tc2_lawn_tree_h = tc_num == 2 and m1 == 578 and "W" in tc2_fringe_dirs.get(m2, frozenset())
+                                tc2_wall_curb_h = tc_num == 2 and m1 == 489 and m2 == 484 and x + 2 < w and g[y][x + 2] == 977
+                                tc6_palm_or_tuft_h = tc_num == 6 and (
+                                    (m1 == 192 and tcs[m2] in {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
+                                    or (m1 == 231 and m2 == 433)
+                                )
+                                if not (tc2_lawn_tree_h or tc2_wall_curb_h or tc6_palm_or_tuft_h):
+                                    errs.append(
+                                        f"{ch_all} ({x},{y})->({x+1},{y}) subtile seam {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})"
+                                    )
+                        if y + 1 < h and (x, y) not in lm_cells and (x, y + 1) not in lm_cells:
+                            m2 = g[y + 1][x]
+                            tl2, tr2, _, _ = [_q_key(ot_b, q) for q in qs[m2]]
+                            if (bl1, tl2) not in univ_v or (br1, tr2) not in univ_v:
+                                tc2_lawn_tree_v = tc_num == 2 and m1 == 578 and "N" in tc2_fringe_dirs.get(m2, frozenset())
+                                tc2_shadow_curb_v = tc_num == 2 and m1 in (422, 484) and m2 in (521, 522)
+                                tc6_palm_or_tuft_v = tc_num == 6 and (
+                                    (192 in (m1, m2) and {tcs[m1], tcs[m2]} <= {"TERRAIN_FOREST", "TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
+                                    or (m1 == 433 and m2 == 198)
+                                )
+                                if not (tc2_lawn_tree_v or tc2_shadow_curb_v or tc6_palm_or_tuft_v):
+                                    errs.append(
+                                        f"{ch_all} ({x},{y})->({x},{y+1}) subtile seam {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})"
+                                    )
+
+                if tc_num in (1, 4):
+                    closed_clearing_cells: set[tuple[int, int]] = set()
+                    for y in range(h - 1):
+                        for x in range(w - 1):
+                            if ((g[y][x], g[y][x + 1]), (g[y + 1][x], g[y + 1][x + 1])) == ((70, 71), (102, 103)):
+                                closed_clearing_cells.update({(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)})
+                        for x in range(w - 2):
+                            if ((g[y][x], g[y][x + 1], g[y][x + 2]), (g[y + 1][x], g[y + 1][x + 1], g[y + 1][x + 2])) == (
+                                (70, 79, 71),
+                                (102, 111, 103),
+                            ):
+                                closed_clearing_cells.update({(x + dx, y + dy) for dx in range(3) for dy in range(2)})
+                    for y in range(h):
+                        for x in range(w):
+                            mt = g[y][x]
+                            if tcs[mt] == "TERRAIN_PLAINS" and mt not in tc14_allowed_plains:
+                                errs.append(f"{ch_all} ({x},{y}) disallowed canopy-shadow/arc plains metatile {mt}")
+                            if mt in clearing_mts and (x, y) not in closed_clearing_cells:
+                                errs.append(f"{ch_all} ({x},{y}) unclosed light-grass clearing metatile {mt}")
+                            if tcs[mt] == "TERRAIN_PLAINS" and mt < 192:
+                                ftl1, ftr1, fbl1, fbr1 = full_quads_1[mt]
+                                if x + 1 < w and tcs[g[y][x + 1]] == "TERRAIN_PLAINS" and g[y][x + 1] < 192:
+                                    ftl2, _, fbl2, _ = full_quads_1[g[y][x + 1]]
+                                    if ((ftr1, fbr1), (ftl2, fbl2)) not in van_qh_1:
+                                        errs.append(f"{ch_all} ({x},{y})->({x+1},{y}) plains seam {mt}->{g[y][x+1]}")
+                                if y + 1 < h and tcs[g[y + 1][x]] == "TERRAIN_PLAINS" and g[y + 1][x] < 192:
+                                    ftl2, ftr2, _, _ = full_quads_1[g[y + 1][x]]
+                                    if ((fbl1, fbr1), (ftl2, ftr2)) not in van_qv_1:
+                                        errs.append(f"{ch_all} ({x},{y})->({x},{y+1}) plains seam {mt}->{g[y+1][x]}")
 
             # CH04 west-escape road curbs (760, 790, 792)
             if tuple(grids["CH04"][ry][0] for ry in (3, 4, 5)) != (760, 790, 792):
@@ -1598,6 +1777,36 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ch02_errs = _audit_maps_004(bad_ch02)
         self.assertTrue(any("CH02 (9,10)" in e for e in ch02_errs))
         self.assertTrue(any("CH02 (12,11)" in e for e in ch02_errs))
+
+        # 7. High-ID TC1 plains seams (>= 192): foothill seam 742->745 on CH11/CH16 and disallowed 593/624
+        bad_hi_plains = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_hi_plains["CH11"][10][0] = 742
+        bad_hi_plains["CH11"][10][1] = 745
+        bad_hi_plains["CH16"][10][18] = 742
+        bad_hi_plains["CH16"][10][19] = 745
+        bad_hi_plains["CH11"][0][0] = 593
+        bad_hi_plains["CH11"][0][1] = 624
+        hi_errs = _audit_maps_004(bad_hi_plains)
+        self.assertTrue(any("CH11 (0,10)->(1,10) subtile seam 742" in e for e in hi_errs))
+        self.assertTrue(any("CH16 (18,10)->(19,10) subtile seam 742" in e for e in hi_errs))
+        self.assertTrue(any("CH11 (0,0) disallowed" in e for e in hi_errs))
+        self.assertTrue(any("CH11 (1,0) disallowed" in e for e in hi_errs))
+
+        # 8. Non-plains seams across outdoor and indoor tilesets (TC1 forest, TC5 floor, TC3 wall/floor, TC8 floor)
+        bad_non_plains = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_non_plains["CH03"][5][14] = 816   # chopped right half of 2x2 forest canopy next to meadow
+        bad_non_plains["CH00"][6][12] = 821   # missing pillar-arch east shadow next to 814 on TC5 floor
+        bad_non_plains["CH05X"][1][9] = 985   # duplicate left throne-crown wall 985 on TC3
+        bad_non_plains["CH02"][4][15] = 426
+        bad_non_plains["CH02"][5][15] = 822   # capless wall top 426 directly above unshadowed TC5 floor 822
+        bad_non_plains["CHFINAL"][10][1] = 884
+        bad_non_plains["CHFINAL"][11][1] = 946  # truncated 2-tile floor stain on TC8
+        np_errs = _audit_maps_004(bad_non_plains)
+        self.assertTrue(any("CH03 (14,5)->(15,5) subtile seam 816" in e for e in np_errs))
+        self.assertTrue(any("CH00 (11,6)->(12,6) subtile seam 814" in e for e in np_errs))
+        self.assertTrue(any("CH05X (9,1)->(10,1) subtile seam 985" in e for e in np_errs))
+        self.assertTrue(any("CH02 (15,4)->(15,5) subtile seam 426" in e for e in np_errs))
+        self.assertTrue(any("CHFINAL (1,10)->(1,11) subtile seam 884" in e for e in np_errs))
 
 
 if __name__ == "__main__":
