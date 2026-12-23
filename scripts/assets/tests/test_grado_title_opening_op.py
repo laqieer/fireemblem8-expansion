@@ -1,4 +1,4 @@
-"""Focused verification for Restoration of Grado title banners, bottom credit line, uncut 2,432-frame OP movie A/V sync & Grado core-cast cut-ins/names, opening cleanup, and World Map OP (#565 / #585 / #586 / #600 / TC-GRADO-TITLE-OP-001 / TC-GRADO-OPENING-CLEAN-001 / TC-GRADO-TITLE-CREDIT-001 / TC-GRADO-OP-MOVIE-SYNC-001)."""
+"""Focused verification for Restoration of Grado title banners, bottom credit line, modern GCC OpAnim OAM window tables, uncut 2,432-frame OP movie A/V sync & Grado 8-hero cut-ins + 12-segment Face Montage, opening cleanup, and World Map OP (#565 / #585 / #586 / #600 / #609 / TC-OPANIM-OBJWIN-001 / TC-GRADO-TITLE-OP-001 / TC-GRADO-OPENING-CLEAN-001 / TC-GRADO-TITLE-CREDIT-001 / TC-GRADO-OP-MOVIE-SYNC-001)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[3]
 GRADO_DIR = ROOT / "examples/restoration-of-grado"
 PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
 PRIMARY_ELF = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+DEFAULT_ROM = ROOT / "build/expansion-modern/release/aapcs/fireemblem8.gba"
+DEFAULT_ELF = ROOT / "build/expansion-modern/release/aapcs/fireemblem8.elf"
+REFERENCE_ROM = ROOT / "build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.gba"
+REFERENCE_ELF = ROOT / "build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.elf"
 GBAGFX = ROOT / "tools/gbagfx/gbagfx"
 
 CLASS_EIRIKA_LORD = 0x02
@@ -54,6 +58,8 @@ UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS = (
     "OpAnimScrollInTethys",
     "OpAnimCharacterFlyIn2",
 )
+
+OPANIM_TITLE_FLYIN_SEG_SYMBOLS = tuple(f"OpAnimTitleFlyInSeg{i}" for i in range(1, 13))
 
 UNCUT_OPANIM_SCRIPT_RELOCS = {
     "OpAnimPreparefxEphraim",
@@ -139,6 +145,17 @@ static uint32_t fnv1a_region(int x0, int y0, int x1, int y1) {
     return h;
 }
 
+static int count_nonblack_region(int x0, int y0, int x1, int y1) {
+    int n = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            if ((gFB[y * 240 + x] & 0xFFFFFFu) != 0u)
+                n++;
+        }
+    }
+    return n;
+}
+
 static void dump_region(const char *path, int x0, int y0, int w, int h) {
     if (!path || !path[0])
         return;
@@ -151,7 +168,7 @@ static void dump_region(const char *path, int x0, int y0, int w, int h) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 30)
+    if (argc < 31)
         return 2;
     const char *rom = argv[1];
     int loc = atoi(argv[2]);
@@ -183,12 +200,15 @@ int main(int argc, char **argv) {
     uint32_t fadeWhiteCb = (uint32_t)strtoul(argv[28], NULL, 0) & ~1u;
     uint32_t endCb = (uint32_t)strtoul(argv[29], NULL, 0) & ~1u;
     int cutin_cb_count = atoi(argv[30]);
-    if (argc < 31 + cutin_cb_count || cutin_cb_count > 30)
+    if (argc < 31 + cutin_cb_count + 12 || cutin_cb_count > 30)
         return 2;
 
     uint32_t cutin_cbs[30];
     for (int i = 0; i < cutin_cb_count; i++)
         cutin_cbs[i] = (uint32_t)strtoul(argv[31 + i], NULL, 0) & ~1u;
+    uint32_t seg_cbs[12];
+    for (int i = 0; i < 12; i++)
+        seg_cbs[i] = (uint32_t)strtoul(argv[31 + cutin_cb_count + i], NULL, 0) & ~1u;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom);
@@ -201,18 +221,22 @@ int main(int argc, char **argv) {
         return 4;
     core->reset(core);
 
-    for (int f = 0; f < 1200; f++) {
-        step(core, 0, 1);
-        if (find_proc(core, pa, langScr)) {
-            step(core, 0, 20);
-            for (int k = 0; k < loc; k++)
-                tap(core, KEY_DOWN, 2, 10);
-            /* Confirm locale and return immediately so frame 1 of ProcScr_OpAnim is observed. */
-            step(core, KEY_A, 3);
-            break;
+    if (langScr != 0) {
+        for (int f = 0; f < 1200; f++) {
+            step(core, 0, 1);
+            if (find_proc(core, pa, opAnimScr))
+                break;
+            if (find_proc(core, pa, langScr)) {
+                step(core, 0, 20);
+                for (int k = 0; k < loc; k++)
+                    tap(core, KEY_DOWN, 2, 10);
+                /* Confirm locale and return immediately so frame 1 of ProcScr_OpAnim is observed. */
+                step(core, KEY_A, 3);
+                break;
+            }
+            if (f > 90 && (f % 30) == 0)
+                tap(core, KEY_A, 2, 2);
         }
-        if (f > 90 && (f % 30) == 0)
-            tap(core, KEY_A, 2, 2);
     }
 
     bool reached_title = false;
@@ -223,6 +247,10 @@ int main(int argc, char **argv) {
     uint32_t end_bgm_status = 0, vram_op_name_hash = 0;
     uint32_t cutin_hit_mask = 0;
     uint32_t fly_hashes[6] = {0, 0, 0, 0, 0, 0};
+    int seg_max_nonblack[12] = {0};
+    uint32_t seg_peak_hashes[12] = {0};
+    int seg2_marisa_nonblack = 0;
+    int seg10_col_nonblack[4] = {0, 0, 0, 0};
     int fly_idx = 0, fly_dumped_mask = 0;
     bool dumped_duessel = false, dumped_amelia = false, hashed_vram_name = false;
     uint32_t prev_cb = 0;
@@ -260,6 +288,23 @@ int main(int argc, char **argv) {
             for (int j = 0; j < cutin_cb_count; j++) {
                 if (cb == cutin_cbs[j])
                     cutin_hit_mask |= (1u << j);
+            }
+            for (int s = 0; s < 12; s++) {
+                if (cb == seg_cbs[s]) {
+                    int nb = count_nonblack_region(0, 0, 240, 160);
+                    if (nb >= seg_max_nonblack[s]) {
+                        seg_max_nonblack[s] = nb;
+                        seg_peak_hashes[s] = fnv1a_region(0, 0, 240, 160);
+                        if (s == 1)
+                            seg2_marisa_nonblack = count_nonblack_region(124, 82, 236, 130);
+                        if (s == 9) {
+                            seg10_col_nonblack[0] = count_nonblack_region(2, 8, 58, 152);
+                            seg10_col_nonblack[1] = count_nonblack_region(62, 8, 118, 152);
+                            seg10_col_nonblack[2] = count_nonblack_region(122, 8, 178, 152);
+                            seg10_col_nonblack[3] = count_nonblack_region(182, 8, 238, 152);
+                        }
+                    }
+                }
             }
             if (cb == ephNameCb && timer == 20 && !dumped_duessel) {
                 dump_region(duessel_name_dump, 152, 136, 80, 16);
@@ -339,7 +384,7 @@ int main(int argc, char **argv) {
 
     bool in_wm = false, exited_wm = false, reached_bmap = false, saw_opsubtitle = false;
     int wm_frames = 0, lord_id = -1, lord_loc = -1, chapter_index = -1;
-    for (int iter = 0; iter < 2000; iter++) {
+    for (int iter = 0; wmScr != 0 && iter < 2000; iter++) {
         if (find_proc(core, pa, subScr))
             saw_opsubtitle = true;
         if (find_proc(core, pa, bmapScr)) {
@@ -407,6 +452,10 @@ int main(int argc, char **argv) {
            "\"op_completed_idle\":%s,\"op_frames\":%d,\"gather_frame\":%d,\"montage_frame\":%d,"
            "\"end_bgm_status\":%u,\"cutin_hit_mask\":%u,"
            "\"fly_hashes\":[%u,%u,%u,%u,%u,%u],"
+           "\"seg_max_nonblack\":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d],"
+           "\"seg_peak_hashes\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],"
+           "\"seg2_marisa_nonblack\":%d,"
+           "\"seg10_col_nonblack\":[%d,%d,%d,%d],"
            "\"saw_gather\":%s,\"saw_montage_begin\":%s,\"saw_montage_end\":%s,"
            "\"saw_blend_out\":%s,\"saw_fade_white\":%s,\"saw_opsubtitle\":%s,"
            "\"in_wm\":%s,\"exited_wm\":%s,\"wm_frames\":%d,\"lord_id\":%d,\"lord_loc\":%d,"
@@ -418,6 +467,14 @@ int main(int argc, char **argv) {
            op_completed_idle ? "true" : "false", op_frames, gather_frame, montage_frame,
            end_bgm_status, cutin_hit_mask,
            fly_hashes[0], fly_hashes[1], fly_hashes[2], fly_hashes[3], fly_hashes[4], fly_hashes[5],
+           seg_max_nonblack[0], seg_max_nonblack[1], seg_max_nonblack[2], seg_max_nonblack[3],
+           seg_max_nonblack[4], seg_max_nonblack[5], seg_max_nonblack[6], seg_max_nonblack[7],
+           seg_max_nonblack[8], seg_max_nonblack[9], seg_max_nonblack[10], seg_max_nonblack[11],
+           seg_peak_hashes[0], seg_peak_hashes[1], seg_peak_hashes[2], seg_peak_hashes[3],
+           seg_peak_hashes[4], seg_peak_hashes[5], seg_peak_hashes[6], seg_peak_hashes[7],
+           seg_peak_hashes[8], seg_peak_hashes[9], seg_peak_hashes[10], seg_peak_hashes[11],
+           seg2_marisa_nonblack,
+           seg10_col_nonblack[0], seg10_col_nonblack[1], seg10_col_nonblack[2], seg10_col_nonblack[3],
            saw_gather ? "true" : "false",
            saw_montage_begin ? "true" : "false", saw_montage_end ? "true" : "false",
            saw_blend_out ? "true" : "false", saw_fade_white ? "true" : "false",
@@ -425,7 +482,7 @@ int main(int argc, char **argv) {
            in_wm ? "true" : "false", exited_wm ? "true" : "false",
            wm_frames, lord_id, lord_loc, reached_bmap ? "true" : "false", chapter_index);
     core->deinit(core);
-    return (reached_title && !saw_opsubtitle && in_wm && exited_wm && reached_bmap && chapter_index == 0) ? 0 : 1;
+    return (reached_title && (wmScr == 0 || (!saw_opsubtitle && in_wm && exited_wm && reached_bmap && chapter_index == 0))) ? 0 : 1;
 }
 """
 
@@ -587,6 +644,83 @@ def _read_object_relocs_for_symbol(obj_path: Path, symbol_name: str) -> list[str
 
 
 class GradoTitleOpeningOpTests(unittest.TestCase):
+    def test_data_aa6bfa_obj_window_tables_preserve_full_oam_entries(self) -> None:
+        """TC-OPANIM-OBJWIN-001: verify modern GCC emits full OAM0_WINDOW tables in src/data/data_AA6BFA.c and negative control catches zero-length objects[0] truncation."""
+        if shutil.which("arm-none-eabi-gcc") is None:
+            self.skipTest("arm-none-eabi-gcc unavailable")
+
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="opanim-objwin-") as td:
+            work = Path(td)
+            obj_path = work / "data_AA6BFA.o"
+            _arm_compile(
+                ROOT / "src/data/data_AA6BFA.c",
+                obj_path,
+                extra_flags=["-DINCBIN_U16(x)={0}"],
+            )
+
+            expected_tables = [
+                ("Obj_OpanimTitleFlyInSeg2ObjWindow", 2, 14, (0x0000, 0xC000, 0x03C0), (0x8000, 0xC040, 0x03C0)),
+                ("Obj_OpanimTitleFlyInSeg3ObjWindow", 7, 44, (0x4000, 0xC000, 0x03C0), (0x0020, 0x4060, 0x03C0)),
+                ("Obj_OpanimTitleFlyInSeg4ObjWindow", 3, 20, (0x0000, 0xC000, 0x03C0), (0x4040, 0x8020, 0x03C0)),
+                ("Obj_OpanimTitleFlyInSeg10ObjWindow", 8, 50, (0x8000, 0xC000, 0x03C0), (0x8040, 0x0030, 0x03C0)),
+                ("Obj_OpanimTitleFlyInSeg9ObjWindow", 9, 56, (0x4000, 0xC000, 0x03C0), (0x4020, 0x80A0, 0x03C0)),
+                ("Obj_OpanimTitleFlyInSeg12ObjWindow", 8, 52, (0x0000, 0xC000, 0x03C0), (0x0040, 0x4060, 0x03C0)),
+            ]
+
+            def _validate_oam_window_symbol(
+                raw: bytes,
+                exp_count: int,
+                exp_size: int,
+                first_entry: tuple[int, int, int],
+                last_entry: tuple[int, int, int],
+                sym: str,
+            ) -> None:
+                if len(raw) != exp_size or len(raw) < 2 + exp_count * 6:
+                    raise AssertionError(
+                        f"{sym}: expected {exp_size} bytes (>= {2 + exp_count * 6}), got {len(raw)}"
+                    )
+                (count,) = struct.unpack_from("<H", raw, 0)
+                if count != exp_count:
+                    raise AssertionError(f"{sym}: expected count={exp_count}, got {count}")
+                entries = [struct.unpack_from("<3H", raw, 2 + idx * 6) for idx in range(exp_count)]
+                if entries[0] != first_entry or entries[-1] != last_entry:
+                    raise AssertionError(f"{sym}: endpoints {entries[0]}..{entries[-1]} != {first_entry}..{last_entry}")
+                for idx, (oam0, _oam1, oam2) in enumerate(entries):
+                    if (oam0 & 0x3F00) != 0:
+                        raise AssertionError(f"{sym}[{idx}] unexpected OAM0 mode bits: 0x{oam0:04X}")
+                    if oam2 != 0x03C0:
+                        raise AssertionError(f"{sym}[{idx}] unexpected oam2=0x{oam2:04X}")
+
+            for sym, exp_count, exp_size, first_e, last_e in expected_tables:
+                raw = _read_object_symbol_bytes(obj_path, sym)
+                _validate_oam_window_symbol(raw, exp_count, exp_size, first_e, last_e, sym)
+
+            # Negative control: pre-fix GNU zero-length array `objects[0]` under -std=gnu11
+            # silently discards all brace-initialized OAM entries down to 2 bytes!
+            broken_c = work / "broken_objwin.c"
+            broken_o = work / "broken_objwin.o"
+            broken_c.write_text(
+                "#include <stdint.h>\n"
+                "struct OamObj { uint16_t a, b, c; };\n"
+                "struct BrokenList { uint16_t count; struct OamObj objects[0]; } __attribute__((packed));\n"
+                "const struct BrokenList gBrokenSeg2 = { 2, { {0x0000, 0xC000, 0x03C0}, {0x8000, 0xC040, 0x03C0} } };\n",
+                encoding="utf-8",
+            )
+            broken_res = subprocess.run(
+                [
+                    "arm-none-eabi-gcc", "-std=gnu11", "-O2", "-mcpu=arm7tdmi", "-mthumb",
+                    "-c", str(broken_c), "-o", str(broken_o),
+                ],
+                capture_output=True, text=True, check=True, timeout=30,
+            )
+            self.assertIn("excess elements in array initializer", broken_res.stderr)
+            broken_raw = _read_object_symbol_bytes(broken_o, "gBrokenSeg2")
+            self.assertEqual(len(broken_raw), 2)
+            with self.assertRaises(AssertionError):
+                _validate_oam_window_symbol(
+                    broken_raw, 2, 14, (0x0000, 0xC000, 0x03C0), (0x8000, 0xC040, 0x03C0), "gBrokenSeg2"
+                )
+
     def test_trilingual_title_banners_geometry_gbagfx_and_default_isolation(self) -> None:
         self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
 
@@ -640,15 +774,18 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             "src/data/localized_ui_graphics.c=examples/restoration-of-grado/providers/localized_ui_graphics.c",
             "src/data/data_opanim_gfx.c=examples/restoration-of-grado/providers/data_opanim_gfx.c",
             "src/gamecontrol.c=examples/restoration-of-grado/providers/gamecontrol.c",
-            "src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c",
             "src/opinfo.c=examples/restoration-of-grado/providers/opinfo.c",
         }
-        removed_cut_repl = "src/data/opanim.c=examples/restoration-of-grado/providers/data_opanim.c"
+        removed_cut_repls = {
+            "src/data/opanim.c=examples/restoration-of-grado/providers/data_opanim.c",
+            "src/opanim-main.c=examples/restoration-of-grado/providers/opanim-main.c",
+        }
         self.assertFalse((GRADO_DIR / "providers/data_opanim.c").exists())
+        self.assertFalse((GRADO_DIR / "providers/opanim-main.c").exists())
         for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
             repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", prof))
             self.assertTrue(expected_repls.issubset(repls), f"missing replacements in {prof}")
-            self.assertNotIn(removed_cut_repl, repls, f"cut data_opanim.c still wired in {prof}")
+            self.assertTrue(removed_cut_repls.isdisjoint(repls), f"custom opanim override still wired in {prof}")
 
         default_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "default"))
         ref_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
@@ -825,28 +962,37 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             self.assertEqual(stock_set0[0], CLASS_EIRIKA_LORD)
             self.assertIn(CLASS_EIRIKA_LORD, stock_all)
 
-            # 2. Compile Grado & stock opanim-main.c and inspect Face Montage relocations.
-            grado_opanim_o = work / "grado_opanim.o"
+            # 2. Compile stock src/opanim-main.c (shared by Grado & default) and verify
+            # all 12 official Face Montage groups and OAM window references remain intact,
+            # while Grado's data_opanim_gfx.c supplies Grado's replacement portraits.
             stock_opanim_o = work / "stock_opanim.o"
-            _arm_compile(GRADO_DIR / "providers/opanim-main.c", grado_opanim_o)
             _arm_compile(ROOT / "src/opanim-main.c", stock_opanim_o)
 
-            grado_begin_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageBegin"))
             stock_begin_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageBegin"))
-            self.assertTrue(
-                {"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel", "Img_OpAnimFaceNatasha"}.issubset(grado_begin_refs)
-            )
-            self.assertNotIn("Img_OpAnimFaceRennac", grado_begin_refs)
-            # Negative control: stock OpAnimFaceMontageBegin still loads Rennac/L'Arachel/Dozla.
             self.assertTrue(
                 {"Img_OpAnimFaceRennac", "Img_OpAnimFaceLArachel", "Img_OpAnimFaceDozla"}.issubset(stock_begin_refs)
             )
-
-            grado_finale_refs = set(_read_object_relocs_for_symbol(grado_opanim_o, "OpAnimFaceMontageLyonGroup"))
-            self.assertTrue({"Img_OpAnimFaceAmelia", "Img_OpAnimFaceDuessel"}.issubset(grado_finale_refs))
+            stock_seg2_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageEwanGroup"))
+            self.assertTrue(
+                {"Img_OpAnimFaceEwan", "Img_OpAnimFaceTethys", "Img_OpAnimFaceGerik", "Img_OpAnimFaceMarisa"}.issubset(
+                    stock_seg2_refs
+                )
+            )
+            stock_seg7_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageKnollGroup"))
+            self.assertTrue(
+                {"Img_OpAnimFaceKnoll", "Img_OpAnimFaceCormag", "Img_OpAnimFaceAmelia", "Img_OpAnimFaceNatasha"}.issubset(
+                    stock_seg7_refs
+                )
+            )
+            stock_seg9_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageDuesselGroup"))
+            self.assertTrue(
+                {"Img_OpAnimFaceDuessel", "Img_OpAnimFaceSelena", "Img_OpAnimFaceGlen"}.issubset(stock_seg9_refs)
+            )
+            stock_finale_refs = set(_read_object_relocs_for_symbol(stock_opanim_o, "OpAnimFaceMontageLyonGroup"))
+            self.assertTrue({"Img_OpAnimFaceLyon", "Img_OpAnimFaceVigarde"}.issubset(stock_finale_refs))
 
     def test_grado_uncut_op_movie_graphics_and_lord_names_invariants(self) -> None:
-        """TC-GRADO-OP-MOVIE-SYNC-001: verify 11-bank palettes, VRAM tile budgets, Blur2 +0x100 safety, BG_HOFS windows, and Duessel/Amelia 1D OAM name sprites."""
+        """TC-GRADO-OP-MOVIE-SYNC-001: verify 8-hero 11-bank palettes, VRAM tile budgets, Blur2 +0x100 safety, BG_HOFS windows, 11 Face Montage OAM window portraits, and Duessel/Amelia 1D OAM name sprites."""
         self.assertTrue(GBAGFX.is_file(), f"missing {GBAGFX}; run make -C tools/gbagfx")
         grado_op_dir = ROOT / "graphics/op_anim/grado"
 
@@ -884,8 +1030,8 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="grado-op-gfx-") as td:
             work = Path(td)
-            # 1. Verify all 5 11-bank (176-color = 352-byte) character palettes via gbagfx.
-            for who in ("Duessel", "Amelia", "Cormag", "Knoll", "Natasha"):
+            # 1. Verify all 8 (Core 5 + Original 3: Vera, Perrin, Reva) 11-bank (176-color = 352-byte) palettes.
+            for who in ("Duessel", "Amelia", "Cormag", "Vera", "Knoll", "Natasha", "Perrin", "Reva"):
                 pal_src = grado_op_dir / f"OpAnim{who}.pal"
                 gbapal = work / f"OpAnim{who}.gbapal"
                 subprocess.run([str(GBAGFX), str(pal_src), str(gbapal)], check=True, timeout=30)
@@ -964,8 +1110,11 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 ("OpAnimDuesselClose1", "OpAnimDuesselClose2", 21, 38),  # src_x=168..312 -> screen left
                 ("OpAnimAmeliaClose1", "OpAnimAmeliaClose2", 2, 24),     # src_x=0..200   -> screen right
                 ("OpAnimCormag", "OpAnimCormag2", 0, 24),                # src_x=0..232   -> screen left
+                ("OpAnimVera", "OpAnimVera2", 4, 25),                    # src_x=0..208   -> screen right
                 ("OpAnimKnoll", "OpAnimKnoll2", 4, 28),                  # src_x=48..280  -> screen left
                 ("OpAnimNatasha", "OpAnimNatasha2", 4, 25),              # src_x=0..208   -> screen right
+                ("OpAnimPerrin", "OpAnimPerrin2", 2, 24),                # src_x=16..248  -> screen left
+                ("OpAnimReva", "OpAnimReva2", 4, 25),                    # src_x=0..208   -> screen right
             ]
             for s1, s2, req_min_col, req_max_col in dual_specs:
                 b1 = _gbagfx_to_4bpp(grado_op_dir / f"{s1}.png", work, s1)
@@ -978,6 +1127,92 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     _validate_dual_512x160(
                         bytes(8192), bytes(8192), m1_raw, m2_raw, req_min_col, req_max_col, f"{s1}_all_transparent_nc"
                     )
+
+            # 3b. Verify all 11 second-half OpAnimFace* (Img + Pal + Shadow) replacements fit strictly
+            # inside their target segment's OAM0_WINDOW geometry in Obj_OpanimClassReelUnitSprite 1D layout.
+            face_oam_subsprites = [
+                (0, 0, 8, 8, 0),
+                (64, 0, 4, 8, 64),
+                (0, 64, 4, 2, 96),
+                (32, 64, 4, 2, 104),
+                (64, 64, 4, 2, 112),
+            ]
+
+            def _decode_opanim_face_96x80(raw_4bpp: bytes) -> list[list[int]]:
+                self.assertEqual(len(raw_4bpp), 3840)
+                grid = [[0] * 96 for _ in range(80)]
+                for x0, y0, tw, th, base_t in face_oam_subsprites:
+                    for ty in range(th):
+                        for tx in range(tw):
+                            tid = base_t + ty * tw + tx
+                            for py in range(8):
+                                for pxi in range(8):
+                                    b = raw_4bpp[tid * 32 + py * 4 + (pxi // 2)]
+                                    grid[y0 + ty * 8 + py][x0 + tx * 8 + pxi] = (b >> 4) & 0xF if (pxi & 1) else (b & 0xF)
+                return grid
+
+            def _validate_face_window_bounds(
+                grid: list[list[int]],
+                win_x0: int,
+                win_x1: int,
+                win_y0: int,
+                win_y1: int,
+                dx: int,
+                dy: int,
+                label: str,
+            ) -> None:
+                nz = [(x, y) for y in range(80) for x in range(96) if grid[y][x] != 0]
+                if len(nz) < 800:
+                    raise AssertionError(f"{label}: too few opaque pixels ({len(nz)})")
+                for x, y in nz:
+                    rx = x + dx
+                    ry = y + dy
+                    if not (win_x0 <= rx <= win_x1 and win_y0 <= ry <= win_y1):
+                        raise AssertionError(
+                            f"{label}: pixel at ({x},{y}) + ({dx},{dy}) -> ({rx},{ry}) "
+                            f"overflows OAM0_WINDOW [{win_x0}..{win_x1}, {win_y0}..{win_y1}]"
+                        )
+
+            # Exact (win_x0, win_x1, win_y0, win_y1) in portrait-origin coordinates from src/opanim-main.c;
+            # every shadow sprite is rendered by PutSpriteExt at (portrait_x + 4, portrait_y) (dx=4, dy=0).
+            face_window_specs = [
+                ("Ingrid", 0, 95, 24, 71),
+                ("Halric", -24, 87, 24, 71),
+                ("Reva", 8, 119, 24, 71),
+                ("Vera", 16, 79, 0, 79),
+                ("Odo", 16, 79, 0, 79),
+                ("Rein", 16, 79, 0, 79),
+                ("Elna", 16, 79, 0, 79),
+                ("Weiss", -24, 87, 24, 71),
+                ("Falk", 20, 75, 0, 79),
+                ("Perrin", 20, 75, 0, 79),
+                ("Roderich", 20, 75, 0, 79),
+            ]
+            for who, wx0, wx1, wy0, wy1 in face_window_specs:
+                f_4bpp = _gbagfx_to_4bpp(grado_op_dir / f"OpAnimFace{who}.png", work, f"face_{who}")
+                sh_4bpp = _gbagfx_to_4bpp(grado_op_dir / f"OpAnimFace{who}Shadow.png", work, f"facesh_{who}")
+                f_gbapal = work / f"face_{who}.gbapal"
+                subprocess.run([str(GBAGFX), str(grado_op_dir / f"OpAnimFace{who}.pal"), str(f_gbapal)], check=True, timeout=30)
+                self.assertEqual(len(f_gbapal.read_bytes()), 32, who)
+                f_grid = _decode_opanim_face_96x80(f_4bpp)
+                sh_grid = _decode_opanim_face_96x80(sh_4bpp)
+                _validate_face_window_bounds(f_grid, wx0, wx1, wy0, wy1, 0, 0, f"OpAnimFace{who}")
+                _validate_face_window_bounds(sh_grid, wx0, wx1, wy0, wy1, 4, 0, f"OpAnimFace{who}Shadow")
+                # Negative control 1: portrait pixel outside [wx0..wx1, wy0..wy1] must fail dx=0!
+                bad_f = [row[:] for row in f_grid]
+                bad_fx = 0 if wx0 > 0 else 95
+                bad_fy = 0 if wy0 > 0 else 79
+                if wx0 > 0 or wy0 > 0 or wx1 < 95:
+                    bad_f[bad_fy][bad_fx] = 1
+                    with self.assertRaises(AssertionError):
+                        _validate_face_window_bounds(bad_f, wx0, wx1, wy0, wy1, 0, 0, f"OpAnimFace{who}_nc")
+                # Negative control 2: shadow pixel inside unshifted portrait right edge (x = wx1 <= 95)
+                # MUST fail when validated with the renderer's +4px shadow translation (wx1 + 4 > wx1)!
+                if wx1 <= 95:
+                    bad_sh = [row[:] for row in sh_grid]
+                    bad_sh[wy0][wx1] = 1
+                    with self.assertRaises(AssertionError):
+                        _validate_face_window_bounds(bad_sh, wx0, wx1, wy0, wy1, 4, 0, f"OpAnimFace{who}Shadow_dx4_nc")
 
             # 4. Verify 68-tile 1D OAM name sprite sheet (Duessel 80x16 & Amelia 56x16, blur + sharp).
             grado_name_4bpp = _gbagfx_to_4bpp(grado_op_dir / "duessel_amelia_name.png", work, "grado_names")
@@ -1038,26 +1273,27 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             # Negative control: stock GameCtrlStartIntroMonologue still invokes StartIntroMonologue.
             self.assertIn("StartIntroMonologue", stock_mono_refs)
 
-            # 2. Grado uses stock uncut src/data/opanim.c (preserving all 8 cut-in beats,
-            # GatherUnits, 12 Face Montage beats, BlendOut, FadeToWhite, and PROC_LABEL(99))
-            # paired with Grado's providers/opanim-main.c and providers/data_opanim_gfx.c.
+            # 2. Grado uses stock uncut src/data/opanim.c and stock src/opanim-main.c
+            # (preserving all 8 cut-in beats, GatherUnits, all 12 official Face Montage
+            # segments, BlendOut, FadeToWhite, and PROC_LABEL(99)) paired with Grado's
+            # providers/data_opanim_gfx.c.
             stock_data_opanim_o = work / "stock_data_opanim.o"
-            grado_opanim_main_o = work / "grado_opanim_main.o"
+            stock_opanim_main_o = work / "stock_opanim_main.o"
             _arm_compile(ROOT / "src/data/opanim.c", stock_data_opanim_o)
-            _arm_compile(GRADO_DIR / "providers/opanim-main.c", grado_opanim_main_o)
+            _arm_compile(ROOT / "src/opanim-main.c", stock_opanim_main_o)
 
             stock_scr_refs = set(_read_object_relocs_for_symbol(stock_data_opanim_o, "ProcScr_OpAnim"))
             self.assertTrue(UNCUT_OPANIM_SCRIPT_RELOCS.issubset(stock_scr_refs))
+            self.assertTrue(set(OPANIM_TITLE_FLYIN_SEG_SYMBOLS).issubset(stock_scr_refs))
             scr_bytes = _read_object_symbol_bytes(stock_data_opanim_o, "ProcScr_OpAnim")
             self.assertEqual(len(scr_bytes) % 8, 0)
             cmds = [struct.unpack_from("<HHI", scr_bytes, off) for off in range(0, len(scr_bytes), 8)]
             self.assertIn((0x0B, 99, 0), cmds, "PROC_LABEL(99) missing from ProcScr_OpAnim")
             self.assertEqual(cmds[-1], (0x00, 0, 0), "PROC_END missing from ProcScr_OpAnim")
 
-            # Verify stale cut-mode helpers were removed from providers/opanim-main.c.
-            opanim_main_syms = _read_elf_symbols(grado_opanim_main_o)
-            self.assertNotIn("GradoOpAnim_PrepareMontagePrelude", opanim_main_syms)
-            self.assertNotIn("GradoOpAnim_FadeOutBgm", opanim_main_syms)
+            opanim_main_syms = _read_elf_symbols(stock_opanim_main_o)
+            for seg_sym in OPANIM_TITLE_FLYIN_SEG_SYMBOLS:
+                self.assertIn(seg_sym, opanim_main_syms)
 
     def test_sequel_worldmap_op_narration_glyphs_widths_and_bytecode(self) -> None:
         text_dir = GRADO_DIR / "text"
@@ -1221,9 +1457,10 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 expected_white_pixels[loc_idx] = sum(1 for row in g_grid for v in row if v == 14)
                 expected_credit_grids[loc_idx] = (g_grid, base_x, oam_w)
 
-            # Verify ALL 42 replaced Grado OP movie symbols (19 Img_*, 18 Tsa_*, 5 Pal_*)
+            # Verify ALL 90 replaced Grado OP movie symbols (25 Img_*, 24 Tsa_*, 8 Pal_* in
+            # the first half + 33 OpAnimFace* Img/Shadow/Pal symbols in the second half)
             # byte-for-byte against their gbagfx-converted sources in the built ROM, plus
-            # all 15 returning-ally symbols (L'Arachel, Saleh, Tethys) and miswiring controls.
+            # all 72 preserved returning-Grado OpAnimFace* symbols and miswiring controls.
             grado_op_dir = ROOT / "graphics/op_anim/grado"
             stock_op_dir = ROOT / "graphics/op_anim"
 
@@ -1252,7 +1489,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     if actual_stock_slice == stock_distinct_payload:
                         raise AssertionError(f"stock payload leaked into {sym_name}")
 
-            # 1) All 19 replaced Img_* (.4bpp.lz) symbols:
+            # 1) All 25 replaced first-half Img_* (.4bpp.lz) symbols (Core 5 + Vera/Perrin/Reva + Lord names):
             op_img_specs = [
                 ("Img_OpAnimEphraim", "OpAnimDuessel", None),
                 ("Img_OpAnimEphraimBlur1", "OpAnimDuesselBlur1", None),
@@ -1268,13 +1505,19 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 ("Img_OpAnimEirikaClose2", "OpAnimAmeliaClose2", "OpAnimEirikaClose2"),
                 ("Img_OpAnimJoshua", "OpAnimCormag", "OpAnimJoshua"),
                 ("Img_OpAnimJoshua2", "OpAnimCormag2", None),
+                ("Img_OpAnimLArachel", "OpAnimVera", "OpAnimLArachel"),
+                ("Img_OpAnimLArachel2", "OpAnimVera2", "OpAnimLArachel2"),
                 ("Img_OpAnimSeth", "OpAnimKnoll", "OpAnimSeth"),
                 ("Img_OpAnimSeth2", "OpAnimKnoll2", "OpAnimSeth2"),
                 ("Img_OpAnimMyrrh", "OpAnimNatasha", "OpAnimMyrrh"),
                 ("Img_OpAnimMyrrh2", "OpAnimNatasha2", None),
+                ("Img_OpAnimSaleh", "OpAnimPerrin", "OpAnimSaleh"),
+                ("Img_OpAnimSaleh2", "OpAnimPerrin2", "OpAnimSaleh2"),
+                ("Img_OpAnimTethys", "OpAnimReva", "OpAnimTethys"),
+                ("Img_OpAnimTethys2", "OpAnimReva2", "OpAnimTethys2"),
                 ("Img_OpAnimEphEirikaName", "duessel_amelia_name", "eph_eirika_name"),
             ]
-            self.assertEqual(len(op_img_specs), 19)
+            self.assertEqual(len(op_img_specs), 25)
             for sym_name, g_stem, s_stem in op_img_specs:
                 g_lz = _gbagfx_compress(grado_op_dir / f"{g_stem}.png", work, f"op_{sym_name}_g")
                 s_lz = (
@@ -1284,7 +1527,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 )
                 _assert_rom_symbol_payload(rom_bytes, sym_name, g_lz, s_lz)
 
-            # 2) All 18 replaced Tsa_* (.map.bin.lz) symbols:
+            # 2) All 24 replaced first-half Tsa_* (.map.bin.lz) symbols:
             op_tsa_specs = [
                 ("Tsa_OpAnimEphraim", "OpAnimDuessel", None),
                 ("Tsa_OpAnimEphraimBlur1", "OpAnimDuesselBlur1", None),
@@ -1300,12 +1543,18 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 ("Tsa_OpAnimEirikaClose2", "OpAnimAmeliaClose2", "OpAnimEirikaClose2"),
                 ("Tsa_OpAnimJoshua", "OpAnimCormag", "OpAnimJoshua"),
                 ("Tsa_OpAnimJoshua2", "OpAnimCormag2", None),
+                ("Tsa_OpAnimLArachel", "OpAnimVera", "OpAnimLArachel"),
+                ("Tsa_OpAnimLArachel2", "OpAnimVera2", "OpAnimLArachel2"),
                 ("Tsa_OpAnimSeth", "OpAnimKnoll", "OpAnimSeth"),
                 ("Tsa_OpAnimSeth2", "OpAnimKnoll2", "OpAnimSeth2"),
                 ("Tsa_OpAnimMyrrh", "OpAnimNatasha", "OpAnimMyrrh"),
                 ("Tsa_OpAnimMyrrh2", "OpAnimNatasha2", None),
+                ("Tsa_OpAnimSaleh", "OpAnimPerrin", "OpAnimSaleh"),
+                ("Tsa_OpAnimSaleh2", "OpAnimPerrin2", "OpAnimSaleh2"),
+                ("Tsa_OpAnimTethys", "OpAnimReva", "OpAnimTethys"),
+                ("Tsa_OpAnimTethys2", "OpAnimReva2", "OpAnimTethys2"),
             ]
-            self.assertEqual(len(op_tsa_specs), 18)
+            self.assertEqual(len(op_tsa_specs), 24)
             cormag_tsa_lz = b""
             joshua_stock_tsa_lz = b""
             for sym_name, g_stem, s_stem in op_tsa_specs:
@@ -1320,15 +1569,18 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     joshua_stock_tsa_lz = s_lz or b""
                 _assert_rom_symbol_payload(rom_bytes, sym_name, g_lz, s_lz)
 
-            # 3) All 5 replaced Pal_* (.gbapal, 352-byte) symbols:
+            # 3) All 8 replaced first-half Pal_* (.gbapal, 352-byte) symbols:
             op_pal_specs = [
                 ("Pal_OpAnimEphraimBlur", grado_op_dir / "OpAnimDuessel.pal", stock_op_dir / "OpAnimEphraim.png"),
                 ("Pal_OpAnimEirikaBlur", grado_op_dir / "OpAnimAmelia.pal", stock_op_dir / "OpAnimEirika.png"),
                 ("Pal_OpAnimJoshua", grado_op_dir / "OpAnimCormag.pal", stock_op_dir / "OpAnimJoshua.pal"),
+                ("Pal_OpAnimLArachel", grado_op_dir / "OpAnimVera.pal", stock_op_dir / "OpAnimLArachel.pal"),
                 ("Pal_OpAnimSeth", grado_op_dir / "OpAnimKnoll.pal", stock_op_dir / "OpAnimSeth.pal"),
                 ("Pal_OpAnimMyrrh", grado_op_dir / "OpAnimNatasha.pal", stock_op_dir / "OpAnimMyrrh.pal"),
+                ("Pal_OpAnimSaleh", grado_op_dir / "OpAnimPerrin.pal", stock_op_dir / "OpAnimSaleh.pal"),
+                ("Pal_OpAnimTethys", grado_op_dir / "OpAnimReva.pal", stock_op_dir / "OpAnimTethys.pal"),
             ]
-            self.assertEqual(len(op_pal_specs), 5)
+            self.assertEqual(len(op_pal_specs), 8)
             cormag_pal_raw = b""
             joshua_stock_pal_raw = b""
             for sym_name, g_pal_src, s_pal_src in op_pal_specs:
@@ -1353,15 +1605,59 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 _assert_rom_symbol_payload(tampered_rom2, "Tsa_OpAnimJoshua", cormag_tsa_lz, joshua_stock_tsa_lz)
 
-            # 4) Returning Grado allies (L'Arachel, Saleh, Tethys) stay preserved across Img, Tsa, and Pal.
-            for ally in ("LArachel", "Saleh", "Tethys"):
-                for suffix in ("", "2"):
-                    r_img = _gbagfx_compress(stock_op_dir / f"OpAnim{ally}{suffix}.png", work, f"ret_img_{ally}{suffix}")
-                    r_tsa = _gbagfx_lz_raw(stock_op_dir / f"OpAnim{ally}{suffix}.map.bin", f"ret_tsa_{ally}{suffix}")
-                    _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnim{ally}{suffix}", r_img)
-                    _assert_rom_symbol_payload(rom_bytes, f"Tsa_OpAnim{ally}{suffix}", r_tsa)
-                r_pal = _gbagfx_pal_raw(stock_op_dir / f"OpAnim{ally}.pal", f"ret_pal_{ally}")
-                _assert_rom_symbol_payload(rom_bytes, f"Pal_OpAnim{ally}", r_pal)
+            # 4) All 33 replaced second-half OpAnimFace* symbols (11 non-returning faces x Img/Shadow/Pal):
+            replaced_face_specs = [
+                ("Rennac", "Ingrid"),
+                ("Garcia", "Halric"),
+                ("Ross", "Reva"),
+                ("Syrene", "Vera"),
+                ("Gilliam", "Odo"),
+                ("Innes", "Rein"),
+                ("Moulder", "Elna"),
+                ("Lute", "Weiss"),
+                ("Kyle", "Falk"),
+                ("Forde", "Perrin"),
+                ("Seth", "Roderich"),
+            ]
+            self.assertEqual(len(replaced_face_specs), 11)
+            ingrid_face_lz = b""
+            rennac_stock_lz = b""
+            for stock_who, grado_who in replaced_face_specs:
+                g_face_lz = _gbagfx_compress(grado_op_dir / f"OpAnimFace{grado_who}.png", work, f"gf_{grado_who}")
+                s_face_lz = _gbagfx_compress(stock_op_dir / f"OpAnimFace{stock_who}.png", work, f"sf_{stock_who}")
+                g_sh_lz = _gbagfx_compress(grado_op_dir / f"OpAnimFace{grado_who}Shadow.png", work, f"gfsh_{grado_who}")
+                s_sh_lz = _gbagfx_compress(stock_op_dir / f"OpAnimFace{stock_who}Shadow.png", work, f"sfsh_{stock_who}")
+                g_fpal = _gbagfx_pal_raw(grado_op_dir / f"OpAnimFace{grado_who}.pal", f"gfpal_{grado_who}")
+                s_fpal = _gbagfx_pal_raw(stock_op_dir / f"OpAnimFace{stock_who}.png", f"sfpal_{stock_who}")[:32]
+                if stock_who == "Rennac":
+                    ingrid_face_lz = g_face_lz
+                    rennac_stock_lz = s_face_lz
+                _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnimFace{stock_who}", g_face_lz, s_face_lz)
+                _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnimFace{stock_who}Shadow", g_sh_lz, s_sh_lz)
+                _assert_rom_symbol_payload(rom_bytes, f"Pal_OpAnimFace{stock_who}", g_fpal, s_fpal)
+
+            tampered_rom3 = bytearray(rom_bytes)
+            rf_off = syms["Img_OpAnimFaceRennac"] - 0x08000000
+            tampered_rom3[rf_off : rf_off + len(rennac_stock_lz)] = rennac_stock_lz
+            with self.assertRaises(AssertionError):
+                _assert_rom_symbol_payload(tampered_rom3, "Img_OpAnimFaceRennac", ingrid_face_lz, rennac_stock_lz)
+
+            # 5) All 24 returning Grado Face Montage portraits (72 symbols, including Marisa in Seg 2,
+            # Franz in Seg 10, Core 5 in Seg 7/9, and Lyon/Vigarde in Seg 12) remain preserved byte-for-byte.
+            preserved_faces = (
+                "LArachel", "Dozla", "Ewan", "Tethys", "Gerik", "Marisa",
+                "Vanessa", "Tana", "Colm", "Neimi", "Knoll", "Cormag", "Amelia", "Natasha",
+                "Artur", "Duessel", "Selena", "Glen", "Franz", "Valter", "Riev", "Caellach",
+                "Lyon", "Vigarde",
+            )
+            self.assertEqual(len(preserved_faces), 24)
+            for who in preserved_faces:
+                p_img = _gbagfx_compress(stock_op_dir / f"OpAnimFace{who}.png", work, f"pf_{who}")
+                p_sh = _gbagfx_compress(stock_op_dir / f"OpAnimFace{who}Shadow.png", work, f"pfsh_{who}")
+                p_pal = _gbagfx_pal_raw(stock_op_dir / f"OpAnimFace{who}.png", f"pfpal_{who}")[:32]
+                _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnimFace{who}", p_img)
+                _assert_rom_symbol_payload(rom_bytes, f"Img_OpAnimFace{who}Shadow", p_sh)
+                _assert_rom_symbol_payload(rom_bytes, f"Pal_OpAnimFace{who}", p_pal)
 
             grado_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_g.4bpp").read_bytes()
             stock_op_name_4bpp = (work / "op_Img_OpAnimEphEirikaName_s.4bpp").read_bytes()
@@ -1445,6 +1741,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
 
             ribbon_hashes: list[int] = []
             cutin_cb_hex = [hex(syms[name]) for name in UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS]
+            seg_cb_hex = [hex(syms[name]) for name in OPANIM_TITLE_FLYIN_SEG_SYMBOLS]
             expected_cutin_mask = (1 << len(UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS)) - 1
 
             def _assert_rendered_oam_name_matches(
@@ -1496,6 +1793,7 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                         hex(syms["OpAnimEnd"]),
                         str(len(cutin_cb_hex)),
                         *cutin_cb_hex,
+                        *seg_cb_hex,
                     ],
                     capture_output=True, text=True, check=True, timeout=90,
                 )
@@ -1566,24 +1864,8 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                     )
                 ribbon_hashes.append(obs["ribbon_hash"])
                 if watch_idle:
-                    self.assertTrue(obs["op_completed_idle"], obs)
-                    # Uncut ~2,433-frame ProcScr_OpAnim lifetime & SONG_THE_VALIANT cadence sync
-                    # (pre-fix cut regression ran only ~1,040 frames with gather=365, montage=577).
-                    self.assertGreaterEqual(obs["op_frames"], 2428, obs)
-                    self.assertLessEqual(obs["op_frames"], 2440, obs)
-                    self.assertGreaterEqual(obs["gather_frame"], 1752, obs)
-                    self.assertLessEqual(obs["gather_frame"], 1764, obs)
-                    self.assertGreaterEqual(obs["montage_frame"], 1965, obs)
-                    self.assertLessEqual(obs["montage_frame"], 1976, obs)
-                    self.assertEqual(obs["end_bgm_status"], 0x000000DB, obs)
-                    self.assertEqual(obs["cutin_hit_mask"], expected_cutin_mask, obs)
-                    self.assertEqual(len(set(obs["fly_hashes"])), 6, obs)
-                    self.assertNotIn(0, obs["fly_hashes"], obs)
-                    self.assertTrue(obs["saw_gather"], obs)
-                    self.assertTrue(obs["saw_montage_begin"], obs)
-                    self.assertTrue(obs["saw_montage_end"], obs)
-                    self.assertTrue(obs["saw_blend_out"], obs)
-                    self.assertTrue(obs["saw_fade_white"], obs)
+                    self._assert_live_opanim_montage_obs(obs, expected_cutin_mask, "Grado primary")
+                    self._last_grado_idle_obs = obs
 
                     duessel_raw = duessel_dump.read_bytes()
                     amelia_raw = amelia_dump.read_bytes()
@@ -1599,6 +1881,159 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
             # EN, JA, and ZH-Hans must render three distinct title-banner ribbon framebuffers.
             self.assertEqual(len(set(ribbon_hashes)), 3, f"expected 3 distinct locale title banners: {ribbon_hashes}")
 
+    def _assert_live_opanim_montage_obs(
+        self, obs: dict[str, object], expected_cutin_mask: int, label: str
+    ) -> None:
+        self.assertTrue(obs["op_completed_idle"], f"{label}: {obs}")
+        # Uncut ~2,433-frame ProcScr_OpAnim lifetime & SONG_THE_VALIANT cadence sync
+        # (pre-fix cut regression ran only ~1,040 frames with gather=365, montage=577).
+        self.assertGreaterEqual(obs["op_frames"], 2428, f"{label}: {obs}")
+        self.assertLessEqual(obs["op_frames"], 2440, f"{label}: {obs}")
+        self.assertGreaterEqual(obs["gather_frame"], 1752, f"{label}: {obs}")
+        self.assertLessEqual(obs["gather_frame"], 1764, f"{label}: {obs}")
+        self.assertGreaterEqual(obs["montage_frame"], 1965, f"{label}: {obs}")
+        self.assertLessEqual(obs["montage_frame"], 1976, f"{label}: {obs}")
+        self.assertEqual(obs["end_bgm_status"], 0x000000DB, f"{label}: {obs}")
+        self.assertEqual(obs["cutin_hit_mask"], expected_cutin_mask, f"{label}: {obs}")
+        self.assertEqual(len(set(obs["fly_hashes"])), 6, f"{label}: {obs}")
+        self.assertNotIn(0, obs["fly_hashes"], f"{label}: {obs}")
+        # Every single one of the 12 Face Montage segments (Seg 1..12) must render
+        # substantial visible window pixels (pre-fix Seg 2, 3, 6, 7, 8, 9, 11 had 0!).
+        self.assertEqual(len(obs["seg_max_nonblack"]), 12, f"{label}: {obs}")
+        for seg_i, nb_cnt in enumerate(obs["seg_max_nonblack"], start=1):
+            self.assertGreaterEqual(
+                nb_cnt, 5500, f"{label} Seg {seg_i} rendered blank/truncated window: {obs}"
+            )
+        self.assertEqual(len(set(obs["seg_peak_hashes"])), 12, f"{label}: {obs}")
+        self.assertNotIn(0, obs["seg_peak_hashes"], f"{label}: {obs}")
+        # Marisa's bottom-right quadrant in Seg 2 and all 4 tall columns in Seg 10 must be complete!
+        self.assertGreaterEqual(obs["seg2_marisa_nonblack"], 3500, f"{label}: {obs}")
+        for col_i, col_nb in enumerate(obs["seg10_col_nonblack"]):
+            self.assertGreaterEqual(
+                col_nb, 4000, f"{label} Seg 10 column {col_i} clipped or black: {obs}"
+            )
+        self.assertTrue(obs["saw_gather"], f"{label}: {obs}")
+        self.assertTrue(obs["saw_montage_begin"], f"{label}: {obs}")
+        self.assertTrue(obs["saw_montage_end"], f"{label}: {obs}")
+        self.assertTrue(obs["saw_blend_out"], f"{label}: {obs}")
+        self.assertTrue(obs["saw_fade_white"], f"{label}: {obs}")
+
+    def _probe_live_opanim_montage_only(
+        self, rom_path: Path, elf_path: Path, require_live: bool
+    ) -> dict[str, object]:
+        syms = _read_elf_symbols(elf_path)
+        cutin_cb_hex = [hex(syms[name]) for name in UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS]
+        seg_cb_hex = [hex(syms[name]) for name in OPANIM_TITLE_FLYIN_SEG_SYMBOLS]
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="stock-mgba-probe-") as td:
+            work = Path(td)
+            src_c = work / "probe.c"
+            exe = work / "probe"
+            src_c.write_text(LIBMGBA_PROBE_SOURCE, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            if cc.returncode != 0:
+                msg = f"libmGBA host compiler unavailable: {cc.stderr.strip()}"
+                if require_live:
+                    self.fail(msg)
+                self.skipTest(msg)
+
+            lang_sym = syms.get("ProcScr_ExpansionLanguageSelector", 0)
+            res = subprocess.run(
+                [
+                    str(exe), str(rom_path), "0",
+                    hex(syms["sProcArray"]), hex(syms["gPlaySt"]), hex(syms["gGMData"]),
+                    hex(lang_sym),
+                    hex(syms["ProcScr_OpAnim"]), hex(syms["gProcScr_TitleScreen"]),
+                    hex(syms["gProcScr_DrawTitleSprites"]),
+                    hex(syms["ProcScr_SaveMenu"]), hex(syms["gProcScr_OpSubtitle"]),
+                    "0x0", "0x0", hex(syms["gProcScr_opinfo"]), "0", "1",
+                    "", "", "",
+                    hex(syms["gMPlayInfo_BGM1"]),
+                    hex(syms["OpAnimEphraimDisplayName"]),
+                    hex(syms["OpAnimEirikaDisplayName"]),
+                    hex(syms["OpAnimCharacterFlyIn2"]),
+                    hex(syms["OpAnimGatherUnitsMain"]),
+                    hex(syms["OpAnimFaceMontageBegin"]),
+                    hex(syms["OpAnimFaceMontageLyonGroup"]),
+                    hex(syms["OpAnimFaceMontageBlendOut"]),
+                    hex(syms["OpAnimFadeToWhite"]),
+                    hex(syms["OpAnimEnd"]),
+                    str(len(cutin_cb_hex)),
+                    *cutin_cb_hex,
+                    *seg_cb_hex,
+                ],
+                capture_output=True, text=True, check=True, timeout=90,
+            )
+            return json.loads(res.stdout.strip())
+
+    def _run_built_stock_rom_opanim_check(self, rom_path: Path, elf_path: Path) -> dict[str, object]:
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
+        if not rom_path.is_file() or not elf_path.is_file():
+            msg = (
+                f"stock/reference ROM/ELF not built at {rom_path} "
+                "(build with: make FE8_PROJECT=default MODERN_CONFIG=release MODERN_ABI=aapcs)"
+            )
+            if require_live:
+                self.fail(msg)
+            self.skipTest(msg)
+
+        rom_bytes = rom_path.read_bytes()
+        syms = _read_elf_symbols(elf_path)
+        stock_op_dir = ROOT / "graphics/op_anim"
+        with tempfile.TemporaryDirectory(dir=_make_work_root(), prefix="stock-op-check-") as td:
+            work = Path(td)
+            stock_joshua_lz = _gbagfx_compress(stock_op_dir / "OpAnimJoshua.png", work, "sj")
+            stock_rennac_lz = _gbagfx_compress(stock_op_dir / "OpAnimFaceRennac.png", work, "sr")
+            stock_name_4bpp = _gbagfx_to_4bpp(stock_op_dir / "eph_eirika_name.png", work, "sn")
+            stock_vram_op_name_hash = _fnv1a_bytes(stock_name_4bpp)
+            for sym_name, exp_lz in (("Img_OpAnimJoshua", stock_joshua_lz), ("Img_OpAnimFaceRennac", stock_rennac_lz)):
+                rom_off = syms[sym_name] - 0x08000000
+                self.assertEqual(rom_bytes[rom_off : rom_off + len(exp_lz)], exp_lz, sym_name)
+
+        if os.environ.get("GBA_PLAYTEST_HOST_ONLY") == "1":
+            if require_live:
+                self.fail("GRADO_REQUIRE_LIVE_ROM=1 conflicts with GBA_PLAYTEST_HOST_ONLY=1")
+            self.skipTest("GBA_PLAYTEST_HOST_ONLY=1")
+
+        expected_cutin_mask = (1 << len(UNCUT_OPANIM_CUTIN_CALLBACK_SYMBOLS)) - 1
+        obs = self._probe_live_opanim_montage_only(rom_path, elf_path, require_live)
+        self.assertTrue(obs["reached_title"], obs)
+        self.assertEqual(obs["vram_op_name_hash"], stock_vram_op_name_hash, obs)
+        self._assert_live_opanim_montage_obs(obs, expected_cutin_mask, "stock/reference")
+        return obs
+
+    def test_built_stock_rom_opanim_montage_windows_and_vanilla_preservation(self) -> None:
+        """TC-OPANIM-OBJWIN-001: verify all 12 Face Montage segments render cleanly on stock/reference ROM while preserving vanilla assets."""
+        if DEFAULT_ROM.is_file() and DEFAULT_ELF.is_file():
+            rom_path, elf_path = DEFAULT_ROM, DEFAULT_ELF
+        elif REFERENCE_ROM.is_file() and REFERENCE_ELF.is_file():
+            rom_path, elf_path = REFERENCE_ROM, REFERENCE_ELF
+        else:
+            rom_path, elf_path = DEFAULT_ROM, DEFAULT_ELF
+        stock_obs = self._run_built_stock_rom_opanim_check(rom_path, elf_path)
+        if PRIMARY_ROM.is_file() and PRIMARY_ELF.is_file():
+            grado_obs = getattr(self, "_last_grado_idle_obs", None)
+            if grado_obs is None:
+                grado_obs = self._probe_live_opanim_montage_only(
+                    PRIMARY_ROM, PRIMARY_ELF, os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
+                )
+            # Replaced Face Montage segments (Seg 1, 3, 4, 5, 8, 10) must differ from stock,
+            # while 100%-returning segments (Seg 2, 6, 7, 9, 11, 12) match stock byte-for-byte!
+            for seg_idx in (0, 2, 3, 4, 7, 9):
+                self.assertNotEqual(
+                    grado_obs["seg_peak_hashes"][seg_idx],
+                    stock_obs["seg_peak_hashes"][seg_idx],
+                    f"Seg {seg_idx + 1} should reflect Grado portrait replacement",
+                )
+            for seg_idx in (1, 5, 6, 8, 10, 11):
+                self.assertEqual(
+                    grado_obs["seg_peak_hashes"][seg_idx],
+                    stock_obs["seg_peak_hashes"][seg_idx],
+                    f"Seg {seg_idx + 1} returning cast should match stock rendering",
+                )
+
     def test_built_primary_rom_embedded_banners_and_live_libmgba_boot(self) -> None:
         self._run_built_primary_rom_check(PRIMARY_ROM, PRIMARY_ELF)
 
@@ -1610,6 +2045,11 @@ class GradoTitleOpeningOpTests(unittest.TestCase):
                 self._run_built_primary_rom_check(
                     ROOT / "build/_nonexistent_grado_primary.gba",
                     ROOT / "build/_nonexistent_grado_primary.elf",
+                )
+            with self.assertRaises(AssertionError):
+                self._run_built_stock_rom_opanim_check(
+                    ROOT / "build/_nonexistent_default_stock.gba",
+                    ROOT / "build/_nonexistent_default_stock.elf",
                 )
         finally:
             if prev is None:
