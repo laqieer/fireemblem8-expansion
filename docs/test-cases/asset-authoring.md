@@ -983,5 +983,99 @@ Temporary build and wiki-validation directories are removed automatically on
 test exit. Subjective map aesthetics remain supplementary visual inspection
 alongside deterministic pixel/seam, runtime, and wiki parity checks.
 
+## TC-GRADO-MAPS-004: Harmonized tile edge transitions, grass halos, closed clearings, and directional shadow backing
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #608](https://github.com/laqieer/fireemblem8-expansion/issues/608).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`) and
+  default vanilla negative control (`FE8_PROJECT=default`).
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  Pillow, NumPy, the modern `arm-none-eabi` toolchain, and libmGBA for native
+  runtime checks.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`.
+2. Run `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+   and `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`.
+3. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Run `python3 scripts/check_docs.py --check` and `python3 scripts/artifact_guard.py --index`.
+
+### Expected result
+
+Across all 22 Restoration of Grado maps (`CH00`–`CHFINAL`):
+all continuous terrains (`TERRAIN_PLAINS` including `>= 192` mountain foothills,
+`TERRAIN_ROAD`, `TERRAIN_FOREST`, `TERRAIN_SAND`, `TERRAIN_DESERT`,
+`TERRAIN_FLOOR_REGULAR`, `TERRAIN_WALL_REGULAR`, `TERRAIN_FENCE_REGULAR`,
+`TERRAIN_PEAK`, `TERRAIN_MOUNTAIN`, `TERRAIN_CLIFF`, `TERRAIN_RIVER`,
+`TERRAIN_WATER`, `TERRAIN_SEA`, and `TERRAIN_BRIDGE_REGULAR`) satisfy observed
+vanilla FE8 directional 8x8 4bpp subtile compatibility (decoded in memory from
+committed `ObjectType*.png` sources) across all 22 maps with no `< 192` cutoff;
+`TC2` town maps (`CH06`, `CH09`, `CH14`, `CH15`) wrap every grass-emitting cell
+(`TERRAIN_PLAINS` lawn `128`, `TERRAIN_FOREST`, and grass-backed `Vendor`,
+`Armory`, `Village`, and `Colosseum/Arena` borders) in matching directional
+grass-to-stone `TERRAIN_ROAD` fringes (`457`, `489`, `521`, `522`, `553`,
+`554`, `555`, `585`, `586`, `488`, `519`, `458`, `490`, `426`, `427`) with zero
+chopped grass-to-bare-stone cutoffs, zero orphan grass fringes without an
+adjacent grass-emitting tile, zero non-lawn dirt/cliff-scrap `TERRAIN_PLAINS`
+metatiles (`45`, `132`, `133`, `209`, `302`), and zero unbacked directional
+road shadows (`422`, `454`, `461`, `486` require a west wall/fence; `548`,
+`549`, `520`, `580` require a north/south wall, fence, stairs, or shop/arena
+doorway); `TC1` outdoor maps (`CH01`, `CH03`, `CH04`, `CH11`, `CH13`, `CH16`)
+and `CH07` (`TC4`) exclude unbacked canopy-corner shadow, orphan half-arc, and
+unused high-ID plains metatiles (`161`, `170`, `171`, `174`, `175`, `593`,
+`624`), satisfy observed vanilla FE8 16-bit subtile border continuity across all
+interior `TERRAIN_PLAINS` pairs and closed `2x2`/`3x2` light-green clearings,
+and frame `CH04 (0, 3..5)` with the `3`-tile west-edge road curb (`760`, `790`,
+`792`); `CH02.tmx` uses clean stone wall caps and south-wall shadows
+`756`/`664`/`824` without grass-tuft `665`/`762` leaks or legacy wall seams;
+`CH08 (15..16, 1)` maintains `TERRAIN_SAND` continuity (`433`); `CH17 (10, 3)`
+uses pillar base shadow `815` below Prayer Stele `719`; all 107 trilingual wiki
+pages (`zh-Hans`, `en`, `ja`) and 22 map PNGs validate cleanly; and `M9` (`22/22`)
+plus `M10` live `libmGBA` (`22/22` + `20/20`) campaigns pass uninterrupted.
+
+### Negative control
+
+`FE8_PROJECT=default` leaves stock FE8 maps untouched, and
+`test_grado_maps_overhaul.py` fails closed when a `TC2` grass-to-stone fringe
+is chopped (`CH06 (14, 0) -> 516` or `CH09 (0, 4) -> 516`), an unbacked `422`
+left-shadow road is placed (`CH15 (12, 0)` or `CH14 (13, 4)`), an orphan grass
+fringe appears without a grass body (`CH06 (17, 10) -> 522`, `CH09 (1, 0) -> 521`,
+or `CH09 (13, 4) -> 521`), an unbacked canopy-corner shadow (`170` on
+`CH07 (2, 3)` or `171` on `CH07 (11, 7)`), mismatched grass cap / forest shadow
+(`82` on `CH11 (3, 2)` or `161` on `CH11 (7, 0)`), unclosed clearing (`70` on
+`CH11 (8, 0)`), high-ID `TC1` plains seam (`742 -> 745` on `CH11 (0..1, 10)` or
+`CH16 (18..19, 10)`, or disallowed `593`/`624`), or non-plains seam (`CH03`
+forest `816 -> 99`, `CH00` `TC5` floor `814 -> 821`, `CH05X` `TC3` wall `985`,
+or `CHFINAL` `TC8` truncated floor stain `884 -> 946`) is reintroduced, or
+grass-tuft road shadows (`665`, `762`) are restored under `CH02` castle walls.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/map/layout/grado/`. Dependencies and conflicts: none (`none`).
+Preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), `M9` economy and
+clearability, `M10` 22-chapter and 20-chapter live campaign clearability, and
+default vanilla FE8 builds.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`
+  verifies all `TC-GRADO-MAPS-001` through `TC-GRADO-MAPS-004` positive
+  invariants and failure-injection negative controls.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  and `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`
+  verify 22-chapter economy/turn clearability and live `libmGBA` campaign clears.
+- `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+  verifies all 107 trilingual (`zh-Hans`, `en`, `ja`) wiki pages and 22 map PNGs.
+
+### Cleanup and limitations
+
+Temporary build and wiki-validation directories are removed automatically on
+test exit. Subjective map aesthetics remain supplementary visual inspection
+alongside deterministic subtile-seam, shadow-backing, runtime, and wiki checks.
+
 
 
