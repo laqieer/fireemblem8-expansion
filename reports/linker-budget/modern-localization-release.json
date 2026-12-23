@@ -118,7 +118,7 @@
       "it",
       "qps-ploc"
     ],
-    "omitted_active_message_count": 33,
+    "omitted_active_message_count": 36,
     "pseudo_policy_counts": {
       "compact": 39,
       "preserve": 6,
@@ -127,7 +127,7 @@
     "scratch_budget_bytes": 96,
     "scratch_headroom_bytes": 38,
     "scratch_slot_bytes_used_max": 58,
-    "stable_active_message_count": 169,
+    "stable_active_message_count": 172,
     "tombstone_count": 1
   }
 }

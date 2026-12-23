@@ -107,6 +107,53 @@ void ClearText(struct Text * text)
     (void)text;
 }
 
+void Text_SetColor(struct Text * text, int colorId)
+{
+    (void)text;
+    (void)colorId;
+}
+
+char gDebugToolsMusicStubLastBanner[64];
+int gDebugToolsMusicStubHelpBoxCalls;
+
+void DebugToolsDiagnostics_DrawStatusText(
+    struct MenuProc * menu,
+    const char * text)
+{
+    (void)menu;
+    if (text != NULL)
+    {
+        strncpy(
+            gDebugToolsMusicStubLastBanner,
+            text,
+            sizeof(gDebugToolsMusicStubLastBanner) - 1);
+        gDebugToolsMusicStubLastBanner[
+            sizeof(gDebugToolsMusicStubLastBanner) - 1] = '\0';
+    }
+}
+
+#ifdef MODERN
+u8 DebugTools_SubmenuHelpBoxRPress(struct MenuProc * menu)
+{
+    (void)menu;
+    return 0;
+}
+
+void StartHelpBoxString(int x, int y, const char * str)
+{
+    (void)x;
+    (void)y;
+    (void)str;
+    gDebugToolsMusicStubHelpBoxCalls++;
+}
+
+const char * ExpansionLocale_ResolveCurrentPersistent(ExpansionMsgId msgId)
+{
+    (void)msgId;
+    return "";
+}
+#endif
+
 void Text_DrawString(struct Text * text, const char * string)
 {
     (void)text;

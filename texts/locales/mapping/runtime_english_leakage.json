@@ -12295,9 +12295,9 @@
   },
   "inputs": {
     "en_expansion": {
-      "byte_count": 7617,
+      "byte_count": 7878,
       "path": "texts/expansion/catalog.en.json",
-      "sha256": "f7b03100de3294594d3d9c72be8a7c0cd1a635e97c38a0a72571b0ca73d01029"
+      "sha256": "b4d2fd6ae143677721985077de622b84d0dc0cb879c71beb1daaca8df6688056"
     },
     "english_definitions": {
       "byte_count": 4648,
@@ -12320,9 +12320,9 @@
       "sha256": "f263a0cd9f1e07125d0166956e5b45d7f9c1fc33813266e5ceb07a91c31dcce7"
     },
     "ja_expansion": {
-      "byte_count": 8056,
+      "byte_count": 8331,
       "path": "texts/expansion/catalog.ja.json",
-      "sha256": "d177f7092ca29a576847a0ed9cc94856fa48e9c8caddd2542e8bb307f66c611f"
+      "sha256": "e21e9b18315b8bc856634f7264e1fdafe399833382f7494faa483cf537d4aec5"
     },
     "ja_indexed": {
       "byte_count": 1719222,
@@ -12366,9 +12366,9 @@
       "sha256": "3542297fc601a1d1318432275e7f49126151d2ea3590bca5989ccbe04f82895d"
     },
     "zh-Hans_expansion": {
-      "byte_count": 7886,
+      "byte_count": 8183,
       "path": "texts/expansion/catalog.zh-Hans.json",
-      "sha256": "01f005570e7bc82cf79085bfc03621b37d9fd6d89815386f30ef33a7dd8c1389"
+      "sha256": "4dc40e254a4eef5017bacdaebac3d42c555f787e5ba76b890972bf32a2626daf"
     },
     "zh_hans_indexed": {
       "byte_count": 1375551,

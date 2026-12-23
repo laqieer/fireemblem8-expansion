@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "左右选物品(L键+10)\nA键添加满耐久物品",
     "debug.help.convoy_view": "左右键查看当前\n运输队里的物品与耐久",
     "debug.help.flag_toggle": "左右键选择章节标记\nA键切换开或关",
-    "debug.help.flag_turn": "将当前章节的回合数\n增加1或减少1",
-    "debug.help.flag_faction": "设置红军或绿军为\n电脑行动或禁止行动",
+    "debug.help.flag_turn": "设置下阶段生效的回合\n每次仅1项，回合后生效",
+    "debug.help.flag_faction": "设置下回合红/绿军模式\n每次仅1项，回合后生效",
     "debug.help.back": "返回调试工具主菜单",
     "debug.unit.character": "人物",
-    "debug.unit.class": "职业"
+    "debug.unit.class": "职业",
+    "debug.help.rng": "查看当前随机数种子\n确认后立即重设随机数",
+    "debug.help.save_state": "查看当前存档兼容状态\n标题画面可加载测试存档",
+    "debug.help.music": "左右键切换背景音乐\nA键试听，B键恢复原曲"
   }
 }

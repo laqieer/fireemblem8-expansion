@@ -310,6 +310,18 @@ class DebugToolsUiCleanHostTests(unittest.TestCase):
                 )
                 self.assertGreater(_measure_px(loc, uncompacted), 136)
 
+        pending_banners = [
+            line.split(" ", 1)[1]
+            for line in out.splitlines()
+            if line.startswith("OWNED_FLAG_PENDING_TURN_BANNER ")
+        ]
+        self.assertEqual(pending_banners, ["C127 T999>998"])
+        self.assertLessEqual(
+            _measure_px("en", pending_banners[0]),
+            128,
+            f"worst-case pending-turn banner {pending_banners[0]!r} exceeds 128px interior",
+        )
+
     def test_bmdebug_remains_untouched_and_case_is_indexed(self):
         registry = json.loads(
             (ROOT / "docs" / "test-cases" / "registry.json").read_text(
@@ -1606,6 +1618,253 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x6c"], "0x00000001")
         self.assertEqual(_probe_map(cps["flag-toggled"])["gDebugToolsProbe+0x70"], "0x00000001")
+
+    def test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live(self):
+        """Issue #610 (TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001) live libmGBA
+        regression verifying:
+        1. 8x consecutive Refresh presses on Engine and State preserve exact
+           top-banner (y=0..1) and bottom-row (Refresh/Back) PPU hashes (zero
+           text accumulation or BG0 font VRAM overflow).
+        2. Engine row 0 (PROC count) stays identical between initial open and
+           subsequent Refresh clicks (zero 8->17 proc-count jump).
+        3. Flag/Chapter pending Turn +1 renders T1>2, and Flag/RNG/Save/BGM
+           submenus all open R-button HelpBoxes with BGM rendering its header."""
+        host_mode.require_built_rom(
+            DEBUG_ROM, "modern debug ROM for issue #610 live refresh/usability check"
+        )
+        self.assertTrue(DEBUG_ELF.is_file(), f"missing debug ELF: {DEBUG_ELF}")
+
+        mutable_hbi_addr = probe_bindings.resolve_elf_symbol_address(
+            DEBUG_ELF, "sMutableHbi"
+        )
+
+        # Interior regions excluding outer translucent border corners and cursor finger:
+        # header y=2..14, row 0 y=24..40, row 6 (Refresh) y=120..136, row 7 (Back) y=136..152.
+        header_region = {"name": "header", "x": 16, "y": 2, "width": 128, "height": 12}
+        row0_region = {"name": "row0", "x": 16, "y": 24, "width": 128, "height": 16}
+        row6_region = {"name": "row6", "x": 24, "y": 120, "width": 112, "height": 16}
+        row7_region = {"name": "row7", "x": 24, "y": 136, "width": 112, "height": 16}
+        regions = [header_region, row0_region, row6_region, row7_region]
+
+        frames = [
+            # Boot to Title -> Fast Boot: Chapter 2 -> Map Turn 1
+            {"start": 90, "end": 95, "keys": ["A"]},
+            {"start": 150, "end": 155, "keys": ["START"]},
+            {"start": 210, "end": 215, "keys": ["A"]},
+            {"start": 270, "end": 275, "keys": ["START"]},
+            {"start": 330, "end": 335, "keys": ["A"]},
+            {"start": 390, "end": 395, "keys": ["START"]},
+            {"start": 450, "end": 455, "keys": ["A"]},
+            {"start": 600, "end": 606, "keys": ["SELECT", "R"]},
+            {"start": 660, "end": 666, "keys": ["A"]},
+            {"start": 960, "end": 966, "keys": ["START"]},
+            {"start": 1080, "end": 1086, "keys": ["START"]},
+            {"start": 1200, "end": 1206, "keys": ["START"]},
+            {"start": 1430, "end": 1436, "keys": ["START"]},
+            # Open Map Hub -> L once -> Engine page (cursor starts on row 6 Refresh)
+            {"start": 1730, "end": 1736, "keys": ["SELECT", "R"]},
+            {"start": 1790, "end": 1795, "keys": ["L"]},
+            # Press A on Engine Refresh 8 consecutive times
+            *[{"start": 1860 + i * 35, "end": 1865 + i * 35, "keys": ["A"]} for i in range(8)],
+            # L once -> State page (cursor starts on row 6 Refresh)
+            {"start": 2180, "end": 2185, "keys": ["L"]},
+            # Press A on State Refresh 8 consecutive times
+            *[{"start": 2250 + i * 35, "end": 2255 + i * 35, "keys": ["A"]} for i in range(8)],
+            # L once -> Hub Page 2/2 (RNG, Save State, BGM, Back)
+            {"start": 2570, "end": 2575, "keys": ["L"]},
+            # Open RNG Inspect (row 0) -> press R (HelpBox) -> B -> B
+            {"start": 2630, "end": 2635, "keys": ["A"]},
+            {"start": 2690, "end": 2695, "keys": ["R"]},
+            {"start": 2760, "end": 2765, "keys": ["B"]},
+            {"start": 2800, "end": 2805, "keys": ["B"]},
+            # Open Save State (row 1 on Page 2/2) -> press R (HelpBox) -> B -> B
+            {"start": 2870, "end": 2875, "keys": ["DOWN"]},
+            {"start": 2905, "end": 2910, "keys": ["A"]},
+            {"start": 2965, "end": 2970, "keys": ["R"]},
+            {"start": 3035, "end": 3040, "keys": ["B"]},
+            {"start": 3075, "end": 3080, "keys": ["B"]},
+            # Open BGM Preview (row 2 on Page 2/2) -> press RIGHT -> R (HelpBox) -> B -> B
+            {"start": 3145, "end": 3150, "keys": ["DOWN"]},
+            {"start": 3175, "end": 3180, "keys": ["DOWN"]},
+            {"start": 3210, "end": 3215, "keys": ["A"]},
+            {"start": 3275, "end": 3280, "keys": ["RIGHT"]},
+            {"start": 3335, "end": 3340, "keys": ["R"]},
+            {"start": 3405, "end": 3410, "keys": ["B"]},
+            {"start": 3445, "end": 3450, "keys": ["B"]},
+            # L once -> Hub Page 1/2 -> DOWN x6 -> Flag/Chapter (row 6)
+            {"start": 3510, "end": 3515, "keys": ["L"]},
+            *[{"start": 3570 + i * 25, "end": 3575 + i * 25, "keys": ["DOWN"]} for i in range(6)],
+            {"start": 3740, "end": 3745, "keys": ["A"]},
+            # Queue Apply Turn +1 (row 1): DOWN -> A (closes session)
+            {"start": 3810, "end": 3815, "keys": ["DOWN"]},
+            {"start": 3850, "end": 3855, "keys": ["A"]},
+            # Reopen Map Hub -> DOWN x6 -> Flag/Chapter -> verify pending T1>2 banner + R-HelpBox
+            {"start": 3940, "end": 3946, "keys": ["SELECT", "R"]},
+            *[{"start": 4000 + i * 25, "end": 4005 + i * 25, "keys": ["DOWN"]} for i in range(6)],
+            {"start": 4170, "end": 4175, "keys": ["A"]},
+            {"start": 4240, "end": 4245, "keys": ["DOWN"]},
+            {"start": 4280, "end": 4285, "keys": ["R"]},
+        ]
+        probes = [
+            {"address": "gDebugToolsProbe+0x7c", "size": 4},  # saveCompatLastState
+            {"address": "gDebugToolsProbe+0x80", "size": 4},  # saveCompatInspectCount
+            {"address": "gDebugToolsProbe+0x98", "size": 4},  # phaseControlRequestedCount
+            {"address": "gDebugToolsProbe+0xb0", "size": 4},  # phaseControlLastRequestKind
+            {"address": "sLastHbi", "size": 4},
+            {"address": "gHelpBoxSt+0x1a", "size": 1},  # text[0].x
+            {"address": "gHelpBoxSt+0x22", "size": 1},  # text[1].x
+        ]
+        cps = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "issue610-refresh-usability-live",
+                "description": "Issue #610 live libmGBA diagnostics Refresh, PROC, Flag pending Turn, Save/RNG/BGM HelpBox regression",
+                "frames": frames,
+                "checkpoints": [
+                    {"name": "engine-open", "frame": 1840, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "engine-ref1", "frame": 1885, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "engine-ref8", "frame": 2135, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "state-open", "frame": 2230, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "state-ref1", "frame": 2275, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "state-ref8", "frame": 2525, "framebuffer": True, "regions": regions, "probes": probes},
+                    {"name": "rng-help", "frame": 2735, "framebuffer": False, "probes": probes},
+                    {"name": "save-help", "frame": 3010, "framebuffer": False, "probes": probes},
+                    {"name": "bgm-track1", "frame": 3255, "framebuffer": True, "regions": [header_region], "probes": probes},
+                    {"name": "bgm-track2", "frame": 3315, "framebuffer": True, "regions": [header_region], "probes": probes},
+                    {"name": "bgm-help", "frame": 3380, "framebuffer": False, "probes": probes},
+                    {"name": "flag-before-turn", "frame": 3790, "framebuffer": True, "regions": [header_region], "probes": probes},
+                    {"name": "flag-pending-turn", "frame": 4220, "framebuffer": True, "regions": [header_region], "probes": probes},
+                    {"name": "flag-turn-help", "frame": 4330, "framebuffer": False, "probes": probes},
+                ],
+            },
+        )
+        # 1. Engine: 8x Refresh keeps top banner, row 0 (PROC count), and rows 6-7 invariant.
+        self.assertEqual(
+            _region_map(cps["engine-open"])["header"],
+            _region_map(cps["engine-ref8"])["header"],
+            "8x Engine Refresh must never corrupt the top header banner",
+        )
+        self.assertEqual(
+            _region_map(cps["engine-open"])["row0"],
+            _region_map(cps["engine-ref1"])["row0"],
+            "Engine row 0 (PROC count) must match between initial open and first Refresh",
+        )
+        self.assertEqual(
+            _region_map(cps["engine-ref1"])["row0"],
+            _region_map(cps["engine-ref8"])["row0"],
+            "Engine row 0 (PROC count) must stay stable across 8x Refresh",
+        )
+        self.assertEqual(
+            _region_map(cps["engine-ref1"])["row6"],
+            _region_map(cps["engine-ref8"])["row6"],
+            "8x Engine Refresh must never duplicate/corrupt the Refresh row",
+        )
+        self.assertEqual(
+            _region_map(cps["engine-ref1"])["row7"],
+            _region_map(cps["engine-ref8"])["row7"],
+            "8x Engine Refresh must never duplicate/corrupt the Back row",
+        )
+        # 2. State: 8x Refresh actually advances the live clock (row 0 changes)
+        #    while keeping top banner and Refresh/Back rows bit-identical.
+        self.assertNotEqual(
+            _region_map(cps["state-open"])["row0"],
+            _region_map(cps["state-ref1"])["row0"],
+            "State Refresh must visibly update the live clock on row 0",
+        )
+        self.assertNotEqual(
+            _region_map(cps["state-ref1"])["row0"],
+            _region_map(cps["state-ref8"])["row0"],
+            "Subsequent State Refreshes must continue updating row 0",
+        )
+        self.assertEqual(
+            _region_map(cps["state-open"])["header"],
+            _region_map(cps["state-ref8"])["header"],
+            "8x State Refresh must never corrupt the top header banner",
+        )
+        self.assertEqual(
+            _region_map(cps["state-ref1"])["row6"],
+            _region_map(cps["state-ref8"])["row6"],
+            "8x State Refresh must never duplicate/corrupt the Refresh row",
+        )
+        self.assertEqual(
+            _region_map(cps["state-ref1"])["row7"],
+            _region_map(cps["state-ref8"])["row7"],
+            "8x State Refresh must never duplicate/corrupt the Back row",
+        )
+        # 3. RNG, Save State, BGM, and Flag Turn all open R-HelpBoxes with non-zero
+        #    rendered text widths; BGM updates its live banner on RIGHT; Flag/Chapter
+        #    updates its banner to C2 T1>2 when Turn +1 is queued.
+        for cp_name in ("rng-help", "save-help", "bgm-help", "flag-turn-help"):
+            self.assertEqual(
+                int(_probe_map(cps[cp_name])["sLastHbi"], 16),
+                mutable_hbi_addr,
+                f"{cp_name}: R must open StartHelpBoxString",
+            )
+            self.assertGreater(
+                int(_probe_map(cps[cp_name])["gHelpBoxSt+0x1a"], 16),
+                0,
+                f"{cp_name}: HelpBox line 0 must draw non-zero glyph width",
+            )
+        self.assertEqual(_probe_map(cps["save-help"])["gDebugToolsProbe+0x80"], "0x00000001")
+        self.assertNotEqual(
+            _region_map(cps["bgm-track1"])["header"],
+            _region_map(cps["bgm-track2"])["header"],
+            "BGM Preview header banner must update when stepping tracks with RIGHT",
+        )
+        self.assertEqual(_probe_map(cps["flag-pending-turn"])["gDebugToolsProbe+0x98"], "0x00000001")
+        self.assertEqual(_probe_map(cps["flag-pending-turn"])["gDebugToolsProbe+0xb0"], "0x00000001")
+        self.assertNotEqual(
+            _region_map(cps["flag-before-turn"])["header"],
+            _region_map(cps["flag-pending-turn"])["header"],
+            "Flag/Chapter header banner must visibly change to C2 T1>2 once Turn +1 is pending",
+        )
+
+        # 4. Prep Screen AtMenu Flag/Chapter: phase-control row 1 (Apply Turn +1)
+        #    is MENU_DISABLED and pressing A rejects without queueing a request
+        #    or closing the Flag/Chapter submenu.
+        ch4_prep_scenario = json.loads(
+            (PLAYTEST_DIR / "scenarios" / "debugtools-ch4-prep-positive-modern-debug.json")
+            .read_text(encoding="utf-8")
+        )
+        prep_prefix = [f for f in ch4_prep_scenario["frames"] if f["end"] <= 3300]
+        prep_frames = [
+            *prep_prefix,
+            # Open Prep AtMenu Debug Hub -> DOWN x6 -> Flag/Chapter (row 6)
+            {"start": 3550, "end": 3556, "keys": ["SELECT", "R"]},
+            *[{"start": 3620 + i * 25, "end": 3625 + i * 25, "keys": ["DOWN"]} for i in range(6)],
+            {"start": 3790, "end": 3795, "keys": ["A"]},
+            # Move to Apply Turn +1 (row 1, disabled on Prep) and press A
+            {"start": 3860, "end": 3865, "keys": ["DOWN"]},
+            {"start": 3900, "end": 3905, "keys": ["A"]},
+        ]
+        prep_probes = [
+            {"address": "gDebugToolsProbe+0x98", "size": 4},  # phaseControlRequestedCount
+            {"address": "gDebugToolsProbe+0xa0", "size": 4},  # phaseControlRejectedCount
+            {"address": "sDebugMenuState", "size": 4},
+        ]
+        prep_cps = _capture_live_regions(
+            DEBUG_ROM,
+            DEBUG_ELF,
+            {
+                "schema_version": 1,
+                "name": "issue610-prep-flag-gating-live",
+                "description": "Issue #610 live Prep AtMenu Flag/Chapter MENU_DISABLED phase-control check",
+                "frames": prep_frames,
+                "checkpoints": [
+                    {"name": "prep-flag-open", "frame": 3840, "framebuffer": False, "probes": prep_probes},
+                    {"name": "prep-turn-rejected", "frame": 3950, "framebuffer": False, "probes": prep_probes},
+                ],
+            },
+        )
+        self.assertEqual(_probe_map(prep_cps["prep-turn-rejected"])["gDebugToolsProbe+0x98"], "0x00000000")
+        self.assertEqual(_probe_map(prep_cps["prep-turn-rejected"])["gDebugToolsProbe+0xa0"], "0x00000001")
+        self.assertEqual(
+            int(_probe_map(prep_cps["prep-turn-rejected"])["sDebugMenuState"], 16) & 0x01,
+            1,
+            "Disabled Apply Turn +1 on Prep AtMenu must reject without closing the session",
+        )
 
 
 if __name__ == "__main__":

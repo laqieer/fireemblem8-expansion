@@ -71,43 +71,43 @@
     "missing": [],
     "symbols": {
       "gExpansionLocaleMsgCount": 2,
-      "gExpansionLocaleMsgIds": 338,
+      "gExpansionLocaleMsgIds": 344,
       "gExpansionLocaleTombstoneCount": 2
     },
-    "total_bytes": 342
+    "total_bytes": 348
   },
   "rom_catalog_strings": {
     "missing": [],
     "symbols": {
-      "gExpansionCatalog_de": 676,
-      "gExpansionCatalog_en": 676,
-      "gExpansionCatalog_es": 676,
-      "gExpansionCatalog_fr": 676,
-      "gExpansionCatalog_it": 676,
-      "gExpansionCatalog_ja": 676,
-      "gExpansionCatalog_qps_ploc": 676,
-      "gExpansionCatalog_zh_Hans": 676
+      "gExpansionCatalog_de": 688,
+      "gExpansionCatalog_en": 688,
+      "gExpansionCatalog_es": 688,
+      "gExpansionCatalog_fr": 688,
+      "gExpansionCatalog_it": 688,
+      "gExpansionCatalog_ja": 688,
+      "gExpansionCatalog_qps_ploc": 688,
+      "gExpansionCatalog_zh_Hans": 688
     },
-    "total_bytes": 5408,
+    "total_bytes": 5504,
     "unexpected": []
   },
   "schema_version": 1,
   "source_catalog_budget": {
-    "active_message_count": 169,
-    "catalog_index_bytes": 5842,
+    "active_message_count": 172,
+    "catalog_index_bytes": 5944,
     "catalog_string_bytes": {
-      "de": 2071,
-      "en": 1890,
-      "es": 2075,
-      "fr": 2059,
-      "it": 2047,
-      "ja": 2329,
-      "qps-ploc": 2579,
-      "total": 17204,
-      "zh-Hans": 2154
+      "de": 2230,
+      "en": 2064,
+      "es": 2230,
+      "fr": 2243,
+      "it": 2189,
+      "ja": 2517,
+      "qps-ploc": 2753,
+      "total": 18590,
+      "zh-Hans": 2364
     },
     "emission_profile": "debug",
-    "glyphs_used_count": 510,
+    "glyphs_used_count": 531,
     "locales_generated": [
       "en",
       "ja",
@@ -120,14 +120,14 @@
     ],
     "omitted_active_message_count": 0,
     "pseudo_policy_counts": {
-      "compact": 63,
+      "compact": 66,
       "preserve": 6,
       "transform": 100
     },
     "scratch_budget_bytes": 96,
-    "scratch_headroom_bytes": 30,
-    "scratch_slot_bytes_used_max": 66,
-    "stable_active_message_count": 169,
+    "scratch_headroom_bytes": 28,
+    "scratch_slot_bytes_used_max": 68,
+    "stable_active_message_count": 172,
     "tombstone_count": 1
   }
 }

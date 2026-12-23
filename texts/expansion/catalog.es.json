@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "Izq/Der: objeto (L:+10).\nA: añadir al carro.",
     "debug.help.convoy_view": "Izq/Der: ver objetos\nactuales en el carro.",
     "debug.help.flag_toggle": "Izq/Der: elegir bandera.\nA: activar o desactivar.",
-    "debug.help.flag_turn": "Ajustar el turno actual\ndel capítulo en +1 o -1.",
-    "debug.help.flag_faction": "Fijar IA normal o saltar\nturno rojo/verde.",
+    "debug.help.flag_turn": "Cola turno +1/-1 siguiente\n(1 orden al acabar turno).",
+    "debug.help.flag_faction": "Cola IA rojo/verde siguiente\n(1 orden a la vez).",
     "debug.help.back": "Volver al menú Debug.",
     "debug.unit.character": "Unidad",
-    "debug.unit.class": "Clase"
+    "debug.unit.class": "Clase",
+    "debug.help.rng": "Ver semilla RNG actual;\nconfirmar para reiniciar.",
+    "debug.help.save_state": "Ver estado SRAM;\ncargar pruebas en Título.",
+    "debug.help.music": "Izq/Der: elegir pista.\nA: oír / B: restaurar BGM."
   }
 }

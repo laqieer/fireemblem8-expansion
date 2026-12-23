@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "Left/Right: pick item (L:+10).\nA: add full-use item.",
     "debug.help.convoy_view": "Left/Right: browse items\ncurrently in the convoy.",
     "debug.help.flag_toggle": "Left/Right: pick flag ID.\nA: toggle ON/OFF.",
-    "debug.help.flag_turn": "Adjust the current chapter\nturn count by +1 or -1.",
-    "debug.help.flag_faction": "Set red/green faction to\nnormal AI or skip phase.",
+    "debug.help.flag_turn": "Queue next-phase turn +1/-1\n(1 pending; applies on end).",
+    "debug.help.flag_faction": "Queue next Red/Green AI mode\n(1 pending at a time).",
     "debug.help.back": "Return to Debug Tools hub.",
     "debug.unit.character": "Unit",
-    "debug.unit.class": "Class"
+    "debug.unit.class": "Class",
+    "debug.help.rng": "Inspect current RNG seed;\nconfirm to reseed RNG now.",
+    "debug.help.save_state": "Inspect SRAM compat state;\nload fixtures on Title Screen.",
+    "debug.help.music": "Left/Right: choose track.\nA: preview / B: restore BGM."
   }
 }

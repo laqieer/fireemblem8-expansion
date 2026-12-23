@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "L/R: Item wählen (L:+10).\nA: in Konvoi legen.",
     "debug.help.convoy_view": "L/R: aktuelle Items im\nKonvoi durchsehen.",
     "debug.help.flag_toggle": "L/R: Flag-ID wählen.\nA: EIN/AUS schalten.",
-    "debug.help.flag_turn": "Aktuelle Kapitelrunde um\n+1 oder -1 ändern.",
-    "debug.help.flag_faction": "KI oder Zug-Sperre für\nRot/Grün festlegen.",
+    "debug.help.flag_turn": "Runde +1/-1 vormerken\n(1 aktiv, ab Zugende).",
+    "debug.help.flag_faction": "Rot/Grün-KI vormerken\n(1 Auftrag gleichzeitig).",
     "debug.help.back": "Zurück zum Debug-Menü.",
     "debug.unit.character": "Einheit",
-    "debug.unit.class": "Klasse"
+    "debug.unit.class": "Klasse",
+    "debug.help.rng": "RNG-Startwert anzeigen;\nbestätigen für neuen Wert.",
+    "debug.help.save_state": "SRAM-Status prüfen;\nFixtures am Titel laden.",
+    "debug.help.music": "Links/Rechts: Titel wählen.\nA: abspielen / B: zurück."
   }
 }

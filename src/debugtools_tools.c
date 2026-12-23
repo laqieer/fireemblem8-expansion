@@ -143,6 +143,9 @@ static int DebugToolsTools_LocalizedMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
 {
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
+
     if (item->availability == MENU_DISABLED)
         Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
 
@@ -455,6 +458,8 @@ static void DebugToolsTools_CopyCompactModeToken(
     dst[out] = '\0';
 }
 
+static int DebugToolsPhaseControl_GetPendingTurn(int* turnOut);
+
 static void DebugToolsTools_FormatOwnedFlagStatus(
     char* out,
     const char* redMode,
@@ -462,11 +467,25 @@ static void DebugToolsTools_FormatOwnedFlagStatus(
 {
     char redCompact[16];
     char greenCompact[16];
+    int pendingTurn = 0;
 
     DebugToolsTools_CopyCompactModeToken(
         redCompact, sizeof(redCompact), redMode);
     DebugToolsTools_CopyCompactModeToken(
         greenCompact, sizeof(greenCompact), greenMode);
+
+    if (DebugToolsPhaseControl_GetPendingTurn(&pendingTurn))
+    {
+        /* A pending turn request exclusively occupies the single phase-control
+         * slot (both factions remain COMPUTER, highlighted on rows 3 and 5).
+         * Omitting redundant faction tokens guarantees worst-case "C127 T999>998"
+         * stays well under the 128px interior / 17-tile statusText budget. */
+        sprintf(out, "C%d T%d>%d",
+            (int)gDebugToolsProbe.chapterIndexSample,
+            (int)gDebugToolsProbe.phaseControlTurnSample,
+            pendingTurn);
+        return;
+    }
 
     sprintf(out, "C%d T%d %s %s",
         (int)gDebugToolsProbe.chapterIndexSample,
@@ -580,6 +599,16 @@ typedef char DebugToolsPhaseControlStableStorageAssert[
         <= sizeof(sSaveStateStableLayout.retained)
             ? 1
             : -1];
+
+static int DebugToolsPhaseControl_GetPendingTurn(int* turnOut)
+{
+    if (sPhaseControlRequest.kind != DEBUGTOOLS_PHASE_CONTROL_REQUEST_TURN)
+        return 0;
+
+    if (turnOut != NULL)
+        *turnOut = sPhaseControlRequest.turn;
+    return 1;
+}
 
 static void DebugToolsPhaseControl_RecordResult(enum DebugToolsPhaseControlResult result)
 {
@@ -2994,12 +3023,63 @@ static int DebugToolsFlag_ToggleMenuItemDraw(
     BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
     return 0;
 }
+#endif
+
+static u8 DebugToolsFlag_PhaseControlAvailable(
+    const struct MenuItemDef* def,
+    int number)
+{
+    (void)def;
+    (void)number;
+    return DebugToolsPhaseControl_IsSafeRequestBoundary()
+        ? MENU_ENABLED
+        : MENU_DISABLED;
+}
+
+#ifdef MODERN
+static int DebugToolsFlag_TurnMenuItemDraw(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    int pendingTurn = 0;
+    int isActive = 0;
+
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
+
+    if (DebugToolsPhaseControl_GetPendingTurn(&pendingTurn))
+    {
+        if (item->def->overrideId == DEBUGTOOLS_TURN_OVERRIDE_ID)
+            isActive = pendingTurn > (int)gPlaySt.chapterTurnNumber;
+        else if (item->def->overrideId == DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID)
+            isActive = pendingTurn < (int)gPlaySt.chapterTurnNumber;
+    }
+
+    if (item->availability == MENU_DISABLED)
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GRAY);
+    else if (isActive)
+        Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_GREEN);
+
+    Text_DrawString(
+        &item->text,
+        ExpansionLocale_ResolveCurrent((ExpansionMsgId)item->def->helpMsgId));
+    PutText(
+        &item->text,
+        TILEMAP_LOCATED(
+            BG_GetMapBuffer(menu->frontBg),
+            item->xTile,
+            item->yTile));
+    return 0;
+}
 
 static int DebugToolsFlag_ModeMenuItemDraw(
     struct MenuProc* menu,
     struct MenuItemProc* item)
 {
     int isActive = 0;
+
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
 
     DebugToolsPhaseControl_Sample();
     if (item->def->overrideId == DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID)
@@ -3081,20 +3161,28 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
             EXP_MSG_DEBUG_CONFIRM_TOGGLE_FLAG,
             DebugToolsFlag_ToggleMenuItemDraw)
     },
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply Turn +1",
-        EXP_MSG_DEBUG_CONFIRM_TURN_INCREMENT,
-        DEBUGTOOLS_TURN_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmTurnIncrement),
-    DEBUGTOOLS_ROM_MENU_ITEM(
-        "Apply Turn -1",
-        EXP_MSG_DEBUG_CONFIRM_TURN_DECREMENT,
-        DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID,
-        DebugToolsPhaseControl_ConfirmTurnDecrement),
+    {
+        .name = "Apply Turn +1",
+        .overrideId = DEBUGTOOLS_TURN_OVERRIDE_ID,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
+        .onSelected = DebugToolsPhaseControl_ConfirmTurnIncrement,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_TURN_INCREMENT,
+            DebugToolsFlag_TurnMenuItemDraw)
+    },
+    {
+        .name = "Apply Turn -1",
+        .overrideId = DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
+        .onSelected = DebugToolsPhaseControl_ConfirmTurnDecrement,
+        DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
+            EXP_MSG_DEBUG_CONFIRM_TURN_DECREMENT,
+            DebugToolsFlag_TurnMenuItemDraw)
+    },
     {
         .name = "Apply R CPU",
         .overrideId = DEBUGTOOLS_RED_COMPUTER_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysEnabled,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
         .onSelected = DebugToolsPhaseControl_ConfirmRedComputer,
         DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
             EXP_MSG_DEBUG_CONFIRM_RED_COMPUTER,
@@ -3103,7 +3191,7 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
     {
         .name = "Apply R Block",
         .overrideId = DEBUGTOOLS_RED_BLOCKED_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysEnabled,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
         .onSelected = DebugToolsPhaseControl_ConfirmRedBlocked,
         DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
             EXP_MSG_DEBUG_CONFIRM_RED_BLOCKED,
@@ -3112,7 +3200,7 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
     {
         .name = "Apply G CPU",
         .overrideId = DEBUGTOOLS_GREEN_COMPUTER_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysEnabled,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
         .onSelected = DebugToolsPhaseControl_ConfirmGreenComputer,
         DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
             EXP_MSG_DEBUG_CONFIRM_GREEN_COMPUTER,
@@ -3121,7 +3209,7 @@ CONST_DATA static struct MenuItemDef sDebugToolsFlagMenuItems[] = {
     {
         .name = "Apply G Block",
         .overrideId = DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID,
-        .isAvailable = MenuAlwaysEnabled,
+        .isAvailable = DebugToolsFlag_PhaseControlAvailable,
         .onSelected = DebugToolsPhaseControl_ConfirmGreenBlocked,
         DEBUGTOOLS_UNIT_LOCALIZED_FIELDS(
             EXP_MSG_DEBUG_CONFIRM_GREEN_BLOCKED,
@@ -3451,6 +3539,24 @@ static void DebugToolsRng_OnEnd(struct MenuProc* menu)
     DebugTools_ReturnToHubAfterMenuEnd(menu);
 }
 
+#ifdef MODERN
+static u8 DebugToolsRng_OnHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    ExpansionMsgId msgId = item->def->overrideId == DEBUGTOOLS_RNG_OVERRIDE_ID
+        ? EXP_MSG_DEBUG_HELP_RNG
+        : EXP_MSG_DEBUG_HELP_BACK;
+
+    (void)menu;
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
+    return 0;
+}
+#endif
+
 CONST_DATA struct MenuDef gDebugToolsRngMenuDef = {
     {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
@@ -3459,8 +3565,13 @@ CONST_DATA struct MenuDef gDebugToolsRngMenuDef = {
     DebugToolsRng_OnEnd,
     0,
     DebugTools_CancelMenu,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsRng_OnHelpBox
+#else
     0,
     0
+#endif
 };
 
 static u8 DebugToolsRng_ConfirmSelected(struct MenuProc* menu, struct MenuItemProc* item)
@@ -3709,6 +3820,20 @@ void DebugToolsSaveState_OnHubReturn(void)
     sSaveStateBackPending = 0;
 }
 
+#ifdef MODERN
+static u8 DebugToolsSaveState_OnHelpBox(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    (void)menu;
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(EXP_MSG_DEBUG_HELP_SAVE_STATE));
+    return 0;
+}
+#endif
+
 CONST_DATA struct MenuDef gDebugToolsSaveStateMenuDef = {
     {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
@@ -3717,8 +3842,13 @@ CONST_DATA struct MenuDef gDebugToolsSaveStateMenuDef = {
     DebugToolsSaveState_OnEnd,
     0,
     DebugTools_CancelMenu,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsSaveState_OnHelpBox
+#else
     0,
     0
+#endif
 };
 
 CONST_DATA struct MenuDef gDebugToolsSaveFixtureSourceMenuDef = {
@@ -4146,10 +4276,11 @@ static u8 DebugToolsActions_SaveStateInspectSelected(
     }
     else
     {
-        sprintf(buf, "%s",
+        sprintf(buf, "%s (S:%d)",
             DEBUGTOOLS_LOCALIZED_TEXT(
                 EXP_MSG_DEBUG_SAVE_FIXTURE_TITLE_ONLY,
-                "Title Only"));
+                "Title Only"),
+            (int)state);
     }
 
     DebugToolsTools_ShowStatusLine(buf);
