@@ -7775,6 +7775,43 @@
           "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-MAPS-004",
+      "title": "Harmonized tile edge transitions, grass halos, closed clearings, and directional shadow backing",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/608"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-maps-004-harmonized-tile-edge-transitions-grass-halos-closed-clearings-and-directional-shadow-backing",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado maps enforce bidirectional TC2 grass-to-stone halos with zero chopped grass edges or orphan fringes, zero unbacked TC2/TC4/TC1 wall or canopy shadows, closed vanilla-compatible TC1/TC4 meadow clearings, CH04 west-escape road curbs, CH02 stone wall shadows, CH08 sand continuity, CH17 pillar base shadow, and trilingual wiki + live libmGBA parity.",
+      "prerequisites": "Repository root with Python 3, Pillow, NumPy, modern arm-none-eabi toolchain, and libmGBA for native runtime checks.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v, m9 check-native, test_grado_m10_playable_alpha -v, wiki unit tests + generate_wiki.py --validate, check_docs.py --check, and artifact_guard.py --index.",
+      "expected_result": "TC2 town maps (CH06, CH09, CH14, CH15) pair every grass-emitting cell with directional grass-fringe road metatiles and contain zero orphan grass fringes, zero non-lawn dirt/cliff scraps, and zero unbacked left/top road shadows; TC1 maps and CH07 (TC4) exclude unbacked canopy-corner shadow and orphan arc metatiles (161, 170, 171, 174, 175), satisfy observed vanilla FE8 16-bit subtile border continuity across interior plains and closed 2x2/3x2 clearings, and frame CH04 (0,3..5) with (760,790,792); CH02.tmx uses clean stone shadow 756 along south walls; CH08 (15,1) is TERRAIN_SAND (433); CH17 (10,3) is pillar shadow 815; and M9 + M10 live libmGBA + trilingual wiki suites pass.",
+      "negative_control": "FE8_PROJECT=default leaves stock FE8 maps untouched; test_grado_maps_overhaul.py rejects chopped TC2 grass edges, unbacked 422 road shadows, orphan 521/522 grass fringes, CH07 170/171 canopy corner shadows, CH11 82/161 arc/shadow seams, and CH02 665 grass-tuft wall shadows.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/; dependencies and conflicts: none; preserves M9 economy/clearability, M10 22ch/20ch clearability, and default builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save format or migration change.",
+      "cleanup": "Temporary build and wiki-validation directories are removed automatically on test exit.",
+      "limitations": "Automated checks establish subtile-border, grass-halo, shadow-backing, runtime campaign, and trilingual wiki invariants; subjective visual craft remains supplementary inspection.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        },
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
     }
   ]
 }

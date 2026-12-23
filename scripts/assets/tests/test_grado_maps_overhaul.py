@@ -1329,6 +1329,276 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_ch07_dirt["CH07"][5][8] = 355
         self.assertTrue(any("CH07 (8,5)" in e for e in _audit_maps_003(bad_ch07_dirt)))
 
+    def test_tc_grado_maps_004_edge_transitions_grass_halos_and_directional_shadows(self) -> None:
+        # Build observed 16-bit full-subtile vanilla directional edges for TC1/TC4 plains & road
+        full_quads_1: list[tuple[int, int, int, int]] = [
+            tuple((int(tok.strip(), 0) & 0xFFFF) for tok in m.group(1).split(","))
+            for m in re.finditer(
+                r"\bmetatile\s+([^\n]+)",
+                (ROOT / "graphics/map/TileConfiguration1.S").read_text(encoding="utf-8"),
+            )
+        ]
+        van_qh_1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+        van_qv_1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+        c8b = (ROOT / "src/data/data_8B363C.c").read_text(encoding="utf-8")
+        arr_m = re.search(r"gChapterDataAssetTable\[\]\s*=\s*\{(.*?)\n\};", c8b, re.DOTALL)
+        assert arr_m is not None
+        asset_syms = [
+            re.sub(r"/\*.*?\*/", "", tok).strip()
+            for tok in arr_m.group(1).split(",")
+            if re.sub(r"/\*.*?\*/", "", tok).strip()
+        ]
+        ch_settings = json.loads((ROOT / "src/data/chapter_settings.json").read_text(encoding="utf-8"))["chapters"]
+        for ch in ch_settings:
+            mp = ch["map"]
+            if mp["tileConfigId"] != 3:
+                continue
+            main_sym = asset_syms[mp["mainLayerId"]]
+            mar_p = ROOT / f"graphics/map/layout/{main_sym}.mar"
+            json_p = ROOT / f"graphics/map/layout/{main_sym}.json"
+            if not mar_p.exists() or not json_p.exists():
+                continue
+            meta = json.loads(json_p.read_text(encoding="utf-8"))
+            vw, vh = int(meta["width"]), int(meta["height"])
+            vraw = mar_p.read_bytes()
+            vg = [[struct.unpack_from("<H", vraw, 2 * (y * vw + x))[0] >> 5 for x in range(vw)] for y in range(vh)]
+            for y in range(vh):
+                for x in range(vw):
+                    tl1, tr1, bl1, br1 = full_quads_1[vg[y][x]]
+                    if x + 1 < vw:
+                        tl2, _, bl2, _ = full_quads_1[vg[y][x + 1]]
+                        van_qh_1.add(((tr1, br1), (tl2, bl2)))
+                    if y + 1 < vh:
+                        tl2, tr2, _, _ = full_quads_1[vg[y + 1][x]]
+                        van_qv_1.add(((bl1, br1), (tl2, tr2)))
+
+        tc2_grass_lawn_mts = frozenset({
+            128, 160, 161, 192, 193, 224, 225, 256, 257, 288, 289, 320, 321,
+            419, 578, 579,
+        })
+        tc2_fringe_dirs: dict[int, frozenset[str]] = {
+            457: frozenset({"N"}),
+            555: frozenset({"N"}),
+            489: frozenset({"S"}),
+            520: frozenset({"S"}),
+            521: frozenset({"W"}),
+            522: frozenset({"E"}),
+            553: frozenset({"N", "W"}),
+            554: frozenset({"N", "E"}),
+            585: frozenset({"S", "W"}),
+            586: frozenset({"S", "E"}),
+            488: frozenset({"N", "S"}),
+            519: frozenset({"W", "E"}),
+            458: frozenset({"N", "W", "E"}),
+            490: frozenset({"S", "W", "E"}),
+            426: frozenset({"N", "S", "W"}),
+            427: frozenset({"N", "S", "E"}),
+        }
+        tc2_left_shadow_roads = frozenset({422, 454, 461, 486})
+        tc2_top_shadow_roads = frozenset({548, 549, 520})
+        tc14_allowed_plains = frozenset({
+            66, 67, 70, 71, 79, 98, 99, 100, 102, 103, 111,
+            130, 131, 132, 133, 162, 163, 164, 165,
+            593, 624, 742, 743, 745, 774, 777,
+        })
+        structural_terrains = frozenset({
+            "TERRAIN_RIVER", "TERRAIN_WATER", "TERRAIN_SEA", "TERRAIN_LAKE", "TERRAIN_BRIDGE_REGULAR",
+            "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_ROOF",
+            "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_CLIFF",
+        })
+
+        def _tc2_emits_grass(mt: int, side: str) -> bool:
+            if mt in tc2_grass_lawn_mts:
+                return True
+            if mt == 908:
+                return side == "S"
+            if mt in (672, 704, 675, 707, 808, 840):
+                return side in ("W", "N" if mt in (672, 675, 808) else "S")
+            if mt in (609, 612, 806):
+                return side == "N"
+            if mt in (674, 706, 677, 709, 807, 839):
+                return side in ("E", "N" if mt in (674, 677, 807) else "S")
+            if mt in (678, 710):
+                return side in ("W", "S" if mt == 710 else "")
+            if mt in (680, 712):
+                return side in ("E", "S" if mt == 712 else "")
+            return False
+
+        tc5_grass_road_mts = frozenset({
+            665, 695, 696, 697,
+            727, 728, 729, 730, 731, 732, 734,
+            761, 762, 763, 764, 765,
+            793, 794,
+        })
+        clearing_mts = frozenset({70, 71, 79, 102, 103, 111})
+
+        def _audit_maps_004(grids: dict[str, list[list[int]]]) -> list[str]:
+            errs: list[str] = []
+            tc2 = self.tile_configs[2]
+            for ch_tc2 in ("CH06", "CH09", "CH14", "CH15"):
+                g = grids[ch_tc2]
+                h, w = len(g), len(g[0])
+                for y in range(h):
+                    for x in range(w):
+                        mt = g[y][x]
+                        terr = tc2[mt]
+                        if terr == "TERRAIN_PLAINS" and mt not in tc2_grass_lawn_mts:
+                            errs.append(f"{ch_tc2} ({x},{y}) non-lawn dirt/cliff-scrap plains {mt}")
+                        if terr == "TERRAIN_ROAD":
+                            # Bidirectional grass-fringe check across ALL road cells
+                            n_mt = g[y - 1][x] if y > 0 else -1
+                            s_mt = g[y + 1][x] if y + 1 < h else -1
+                            w_mt = g[y][x - 1] if x > 0 else -1
+                            e_mt = g[y][x + 1] if x + 1 < w else -1
+                            want_dirs: set[str] = set()
+                            if n_mt >= 0 and _tc2_emits_grass(n_mt, "S"):
+                                want_dirs.add("N")
+                            if s_mt >= 0 and _tc2_emits_grass(s_mt, "N"):
+                                want_dirs.add("S")
+                            if w_mt >= 0 and _tc2_emits_grass(w_mt, "E"):
+                                want_dirs.add("W")
+                            if e_mt >= 0 and _tc2_emits_grass(e_mt, "W"):
+                                want_dirs.add("E")
+                            # TC2 metatile 484 is the unique west-of-977 castle curb (no combined S-grass+E-curb tile exists)
+                            if mt == 484 and e_mt == 977:
+                                want_dirs.discard("S")
+                            got_dirs = set(tc2_fringe_dirs.get(mt, frozenset()))
+                            if want_dirs != got_dirs:
+                                errs.append(
+                                    f"{ch_tc2} ({x},{y}) road {mt} grass-fringe dirs {sorted(got_dirs)} != required {sorted(want_dirs)}"
+                                )
+                            # Directional wall/fence shadow backing check
+                            if mt in tc2_left_shadow_roads:
+                                if not (x > 0 and tc2[w_mt] in {"TERRAIN_WALL_REGULAR", "TERRAIN_FENCE_REGULAR"}):
+                                    errs.append(f"{ch_tc2} ({x},{y}) unbacked left-shadow road {mt}")
+                            if mt in tc2_top_shadow_roads:
+                                if not (
+                                    y > 0
+                                    and (
+                                        tc2[n_mt] in {"TERRAIN_WALL_REGULAR", "TERRAIN_FENCE_REGULAR", "TERRAIN_DOOR", "TERRAIN_STAIRS"}
+                                        or n_mt in (641, 644, 647)
+                                    )
+                                ):
+                                    errs.append(f"{ch_tc2} ({x},{y}) unbacked top-shadow road {mt}")
+                            if mt == 580:
+                                if not (y + 1 < h and tc2[s_mt] in {"TERRAIN_FENCE_REGULAR", "TERRAIN_TILE_2E", "TERRAIN_STAIRS"}):
+                                    errs.append(f"{ch_tc2} ({x},{y}) unbacked bottom-shadow road 580")
+
+            # TC1 & TC4 meadow maps: zero canopy-shadow/half-arc plains, 100% vanilla 16-bit subtile continuity, and closed 2x2/3x2 clearings
+            for ch_m in ("CH01", "CH03", "CH04", "CH07", "CH11", "CH13", "CH16"):
+                tc_num = 4 if ch_m == "CH07" else 1
+                tcs = self.tile_configs[tc_num]
+                g = grids[ch_m]
+                h, w = len(g), len(g[0])
+                plains_192 = {
+                    (x, y)
+                    for y in range(h)
+                    for x in range(w)
+                    if tcs[g[y][x]] == "TERRAIN_PLAINS" and g[y][x] < 192
+                }
+                closed_clearing_cells: set[tuple[int, int]] = set()
+                for y in range(h - 1):
+                    for x in range(w - 1):
+                        if ((g[y][x], g[y][x + 1]), (g[y + 1][x], g[y + 1][x + 1])) == ((70, 71), (102, 103)):
+                            closed_clearing_cells.update({(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)})
+                    for x in range(w - 2):
+                        if ((g[y][x], g[y][x + 1], g[y][x + 2]), (g[y + 1][x], g[y + 1][x + 1], g[y + 1][x + 2])) == (
+                            (70, 79, 71),
+                            (102, 111, 103),
+                        ):
+                            closed_clearing_cells.update({(x + dx, y + dy) for dx in range(3) for dy in range(2)})
+                for y in range(h):
+                    for x in range(w):
+                        mt = g[y][x]
+                        if tcs[mt] == "TERRAIN_PLAINS" and mt not in tc14_allowed_plains:
+                            errs.append(f"{ch_m} ({x},{y}) disallowed canopy-shadow/arc plains metatile {mt}")
+                        if mt in clearing_mts and (x, y) not in closed_clearing_cells:
+                            errs.append(f"{ch_m} ({x},{y}) unclosed light-grass clearing metatile {mt}")
+                        if (x, y) in plains_192:
+                            tl1, tr1, bl1, br1 = full_quads_1[mt]
+                            if (x + 1, y) in plains_192:
+                                tl2, _, bl2, _ = full_quads_1[g[y][x + 1]]
+                                if ((tr1, br1), (tl2, bl2)) not in van_qh_1:
+                                    errs.append(f"{ch_m} ({x},{y})->({x+1},{y}) plains seam {mt}->{g[y][x+1]}")
+                            if (x, y + 1) in plains_192:
+                                tl2, tr2, _, _ = full_quads_1[g[y + 1][x]]
+                                if ((bl1, br1), (tl2, tr2)) not in van_qv_1:
+                                    errs.append(f"{ch_m} ({x},{y})->({x},{y+1}) plains seam {mt}->{g[y+1][x]}")
+
+            # CH04 west-escape road curbs (760, 790, 792)
+            if tuple(grids["CH04"][ry][0] for ry in (3, 4, 5)) != (760, 790, 792):
+                errs.append(f"CH04 (0,3..5) expected road curb (760,790,792), got {[grids['CH04'][ry][0] for ry in (3,4,5)]}")
+
+            # CH02 castle road shadows free of all TC5 grass-fringed metatiles (and bottom wall row 10..15,11 uses clean 756)
+            for y, row in enumerate(grids["CH02"]):
+                for x, mt in enumerate(row):
+                    if mt in tc5_grass_road_mts or (y == 11 and x >= 10 and mt != 756):
+                        errs.append(f"CH02 ({x},{y}) grass-tuft road shadow {mt} under stone wall")
+
+            # CH08 (15, 1) sand continuity & CH17 (10, 3) pillar base shadow
+            if self.tile_configs[6][grids["CH08"][1][15]] != "TERRAIN_SAND":
+                errs.append(f"CH08 (15,1) expected TERRAIN_SAND, got {self.tile_configs[6][grids['CH08'][1][15]]}")
+            if grids["CH17"][3][10] != 815:
+                errs.append(f"CH17 (10,3) expected pillar base shadow 815, got {grids['CH17'][3][10]}")
+
+            return errs
+
+        real_grids = {ch: load_map_metatiles(ch) for ch in EXPECTED_TILESETS}
+        self.assertEqual(_audit_maps_004(real_grids), [])
+
+        # Pre-fix negative controls (every reported video defect class fails closed):
+        # 1. Chopping CH06 (14, 0) or under-fence CH09 (0, 4) grass-to-stone fringe back to bare 516
+        bad_chop = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_chop["CH06"][0][14] = 516
+        bad_chop["CH09"][4][0] = 516
+        chop_errs = _audit_maps_004(bad_chop)
+        self.assertTrue(any("CH06 (14,0)" in e for e in chop_errs))
+        self.assertTrue(any("CH09 (0,4)" in e for e in chop_errs))
+
+        # 2. Reintroducing unbacked left-shadow 422 at CH15 (12, 0) or CH14 (13, 4)
+        bad_sh = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_sh["CH15"][0][12] = 422
+        bad_sh["CH14"][4][13] = 422
+        sh_errs = _audit_maps_004(bad_sh)
+        self.assertTrue(any("CH15 (12,0) unbacked left-shadow" in e for e in sh_errs))
+        self.assertTrue(any("CH14 (13,4) unbacked left-shadow" in e for e in sh_errs))
+
+        # 3. Reintroducing orphan grass fringe without grass body (CH06 (17, 10) = 522, CH09 (1, 0) = 521, or CH09 (13, 4) = 521)
+        bad_orphan = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_orphan["CH06"][10][17] = 522
+        bad_orphan["CH09"][0][1] = 521
+        bad_orphan["CH09"][4][13] = 521
+        orphan_errs = _audit_maps_004(bad_orphan)
+        self.assertTrue(any("CH06 (17,10)" in e for e in orphan_errs))
+        self.assertTrue(any("CH09 (1,0)" in e for e in orphan_errs))
+        self.assertTrue(any("CH09 (13,4)" in e for e in orphan_errs))
+
+        # 4. Reintroducing unbacked canopy corner shadow 170 on CH07 (2, 3) or 171 on CH07 (11, 7)
+        bad_ch07 = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch07["CH07"][3][2] = 170
+        bad_ch07["CH07"][7][11] = 171
+        ch07_errs = _audit_maps_004(bad_ch07)
+        self.assertTrue(any("CH07 (2,3)" in e for e in ch07_errs))
+        self.assertTrue(any("CH07 (11,7)" in e for e in ch07_errs))
+
+        # 5. Reintroducing mismatched grass-arc 82 on CH11 (3, 2), forest-shadow 161 on CH11 (7, 0), or unclosed clearing 70 on CH11 (8, 0)
+        bad_ch11 = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch11["CH11"][2][3] = 82
+        bad_ch11["CH11"][0][7] = 161
+        bad_ch11["CH11"][0][8] = 70
+        ch11_errs = _audit_maps_004(bad_ch11)
+        self.assertTrue(any("CH11 (3,2)" in e for e in ch11_errs))
+        self.assertTrue(any("CH11 (7,0)" in e for e in ch11_errs))
+        self.assertTrue(any("CH11 (8,0) unclosed light-grass clearing" in e for e in ch11_errs))
+
+        # 6. Reintroducing grass-tuft road shadows 665/762 on CH02
+        bad_ch02 = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch02["CH02"][10][9] = 762
+        bad_ch02["CH02"][11][12] = 665
+        ch02_errs = _audit_maps_004(bad_ch02)
+        self.assertTrue(any("CH02 (9,10)" in e for e in ch02_errs))
+        self.assertTrue(any("CH02 (12,11)" in e for e in ch02_errs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3264,7 +3264,7 @@ static bool eval_unit_attack_option(
     bool foe_first_broke = foe_first_wpn_already_broke
                         || (!foe_wi_override && def_can_counter && !def_is_unbreakable && def_used >= def_uses);
 
-    if (forbid_last_phantom_kill && is_ch17_phantom_pid(epid) && orko)
+    if (forbid_last_phantom_kill && is_ch17_phantom_pid(epid))
         return false;
     if (ch_idx == 18 && epid == 0x6Bu)
         return false;
@@ -3300,32 +3300,15 @@ static bool eval_unit_attack_option(
         return false;
     if (!is_boss && !orko && my_hp * 100 <= my_max_hp * 55 && risk >= my_hp - 2)
         return false;
+    if (ch_idx >= 15 && !is_boss && !orko && !ally_finish && on_seize_gate && risk >= my_hp - 2)
+        return false;
     if (ch_idx >= 18 && (is_full || ch_idx > 18 || ch17_phantoms_left > 1)
         && (my_pid == PID_DUESSEL || my_pid == PID_CORMAG || my_max_hp < 36) && risk >= my_hp - 4)
         return false;
-    if (ch_idx == 21 && !is_boss && ejid == 0x65u && !orko) {
+    if (ch_idx == 21 && !is_boss && ejid == 0x65u && !orko && !ally_finish) {
         if (abs(x - obj->tx) + abs(y - obj->ty) <= 2)
             return false;
         if (my_hp < 42 || counter >= my_hp - 10)
-            return false;
-        bool healer_near = false;
-        for (int hi = 0; hi < 62; ++hi) {
-            uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
-            uint32_t hst = rd32(core, hu + 0x0Cu);
-            if (!rd32(core, hu) || hu == unit || (hst & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_HAS_MOVED | US_BIT16 | US_RESCUED)))
-                continue;
-            struct WeaponInfo hwi;
-            read_unit_weapons(core, hu, &hwi);
-            if (!hwi.has_heal_staff)
-                continue;
-            int hx = (int)(int8_t)rd8(core, hu + 0x10u);
-            int hy = (int)(int8_t)rd8(core, hu + 0x11u);
-            if (abs(hx - x) + abs(hy - y) <= 5) {
-                healer_near = true;
-                break;
-            }
-        }
-        if (!healer_near)
             return false;
     }
 
@@ -3407,7 +3390,7 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
     }
 
     bool amelia_needs_mount_rescue = false;
-    if (ch_idx >= 20 && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
+    if (ch_idx == 20 && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
         uint32_t am_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
         if (am_u && (int)rd8(core, am_u + 0x12u) < 30) {
             uint32_t am_st = rd32(core, am_u + 0x0Cu);
@@ -3430,7 +3413,7 @@ static bool ready_ally_can_finish_foe(struct mCore * core, const struct EnemyThr
         if (status_idx == 2u || status_idx == 4u || status_idx == 11u || status_idx == 13u)
             continue;
         uint8_t apid = rd8(core, rd32(core, a) + 4u);
-        if (apid == PID_AMELIA || ((ch_idx == 18 || ch_idx == 19) && apid == 0x22u))
+        if (apid == PID_AMELIA || ((ch_idx == 18 || ch_idx == 19 || ch_idx == 21) && apid == 0x22u))
             continue;
         int ax = (int)(int8_t)rd8(core, a + 0x10u);
         int ay = (int)(int8_t)rd8(core, a + 0x11u);
@@ -3772,10 +3755,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             } else if (!(ast & (US_RESCUED | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16))
                        && !(st & US_RESCUING)
                        && my_pid != PID_DUESSEL && my_pid != PID_CORMAG
-                       && (ch_idx == 18 || ch_idx == 19 || !amelia_has_safe_tile(core, amelia_u, w, h, dm))) {
+                       && (ch_idx == 18 || ch_idx == 19 || ch_idx == 21 || !amelia_has_safe_tile(core, amelia_u, w, h, dm))) {
                 uint32_t pclass = rd32(core, unit + 4u);
                 uint32_t cattr = pclass ? rd32(core, pclass + 0x28u) : 0u;
-                if ((cattr & 0x01u) && (ch_idx >= 18) && ((ch_idx != 18 && ch_idx != 19) || my_pid == 0x22u)) {
+                if ((cattr & 0x01u) && (ch_idx >= 18) && ((ch_idx != 18 && ch_idx != 19 && ch_idx != 21) || my_pid == 0x22u)) {
                     rescue_amelia_target = amelia_u;
                 }
             }
@@ -3804,6 +3787,25 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     if (ch_idx == 18 && carrying_amelia) {
         gx = 4;
         gy = 13;
+    } else if (ch_idx == 21 && my_pid == PID_DUESSEL && my_hp < 35) {
+        int best_hd = 9999;
+        for (int hi = 0; hi < 62; ++hi) {
+            uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
+            if (!rd32(core, hu) || hu == unit || (rd32(core, hu + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
+                continue;
+            struct WeaponInfo hwi;
+            read_unit_weapons(core, hu, &hwi);
+            if (!hwi.has_heal_staff)
+                continue;
+            int hx = (int)(int8_t)rd8(core, hu + 0x10u);
+            int hy = (int)(int8_t)rd8(core, hu + 0x11u);
+            int hd = abs(hx - ux) + abs(hy - uy);
+            if (hd < best_hd) {
+                best_hd = hd;
+                gx = hx;
+                gy = hy;
+            }
+        }
     } else if (!already_carrying_escort && !escort_npc && !talk_rein_npc && !rescue_rein_ally
         && !carrying_rein && !want_ch05_chest
         && !(want_ch17_garm && ch17_phantoms_left <= 1)
@@ -3823,6 +3825,8 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 int d = abs(ex - ux) + abs(ey - uy);
                 if ((ch_idx == 18 || ch_idx == 19 || ch_idx == 21) && rd8(core, e + 0x44u) == 3u)
                     d += 40; /* Prioritize moving threats before stationary enemies on CH-17/CH-18/CH-FINAL! */
+                if (ch_idx == 21 && rd8(core, e + 0x44u) != 3u)
+                    d -= ex / 2; /* Clear east moving foes together in front of SE Amelia sanctuary first! */
                 if (ch_idx == 18 && epid == 0x6Du)
                     d -= 30; /* Eliminate isolated west Caellach first as a unified group away from East trio! */
                 if (obj->kind == 2 && obj->tx >= 0) {
@@ -3894,7 +3898,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 if (!(x == ux && y == uy) && bm_map_unit_get(core, x, y) != 0)
                     continue;
                 int ep_cnt = 0;
-                bool use_cons = (is_amelia || carrying_amelia || (is_fragile_support && ch_idx != 21))
+                bool use_cons = (is_amelia || (carrying_amelia && ch_idx != 18) || (is_fragile_support && ch_idx != 21))
                               && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4);
                 int raw_ep_dmg = estimate_enemy_phase_dmg_excluding(dm, core, unit, x, y, use_cons, 0u, &ep_cnt);
                 uint8_t terr = bm_map_terrain_get(core, x, y);
@@ -3931,10 +3935,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 continue;
 
             int ep_cnt = 0;
-            bool use_cons = (is_amelia || carrying_amelia || (is_fragile_support && ch_idx != 21))
+            bool use_cons = (is_amelia || (carrying_amelia && ch_idx != 18) || (is_fragile_support && ch_idx != 21))
                           && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4);
             int raw_ep_dmg = estimate_enemy_phase_dmg_excluding(dm, core, unit, x, y, use_cons, 0u, &ep_cnt);
-            int ep_dmg = carrying_amelia ? ((raw_ep_dmg * 3) / 2) : raw_ep_dmg;
+            int ep_dmg = (carrying_amelia && ch_idx != 21) ? ((raw_ep_dmg * 3) / 2) : raw_ep_dmg;
             uint8_t terr = bm_map_terrain_get(core, x, y);
             int terr_bonus = 0;
             if (terr == 0x0Au || terr == 0x1Fu) terr_bonus = 450;
@@ -3984,7 +3988,8 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
 
             /* 2b. CH-17: Duessel recovers Sacred Twin Garm at (3, 2) via legal ACT_CHEST, and
              *     in legal_full visits Prayer Stele village (10, 2) via legal ACT_VISIT! */
-            if (want_ch17_garm && x == 3 && y == 2 && ep_dmg < my_hp - 4) {
+            if ((want_ch17_garm || (need_ch17_garm && my_pid == PID_DUESSEL))
+                && x == 3 && y == 2 && ep_dmg < my_hp - 4) {
                 int sc = 8900000 - ep_dmg * 2000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
@@ -4162,8 +4167,8 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             int sc;
             if ((is_amelia || carrying_amelia) && (obj->kind == 0 || obj->kind == 1 || obj->kind == 4)) {
                 int edge_bonus = carrying_amelia ? (abs(x - w / 2) * 900 + y * 200) : (y * 150);
-                if (ch_idx == 21 && is_amelia)
-                    edge_bonus += x * 600; /* On CH-FINAL, stay east of the west-side Draco Zombie! */
+                if (ch_idx == 21 && (is_amelia || carrying_amelia))
+                    edge_bonus = x * 1800 + y * 800; /* On CH-FINAL, stay in SE corner away from west Draco Zombie! */
                 int ed_term = (ch_idx == 18 && carrying_amelia)
                             ? (((terr == 0x15u || terr == 0x3Cu) ? 40000 : 0)
                                - gdist * 2500 + min_edist * 400)
@@ -4188,6 +4193,9 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                     /* Allow sturdy 5-Mov foot fighters to step through Krahl's 3-range Longbow zone. */
                     ep_w = 80;
                     gd_w = 2200;
+                } else if (ch_idx == 18 && my_pid == PID_DUESSEL && ep_dmg < my_hp - 10) {
+                    /* Ensure Duessel engages isolated west Caellach on Turn 1 instead of pulling him east. */
+                    gd_w = 1400;
                 }
                 sc = 10000 - gdist * gd_w + terr_bonus - ep_dmg * ep_w;
                 if (is_amelia) {
@@ -4219,17 +4227,31 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             /* On CH-FINAL, once Draco Zombie is dead (or out of reach), a full-HP tank (Duessel)
              * equips his strongest 1-range weapon (Silver Lance/Axe) and baits stationary BOSS-DREAM
              * at (10,2) on Enemy Phase, then uses Elixir or steps out for Saleh/L'Arachel Mend! */
-            if (ch_idx == 21 && !is_amelia && wi.has_weapon && obj->tx >= 0) {
+            if (ch_idx == 21 && !is_amelia && wi.has_weapon && obj->tx >= 0 && best_act != ACT_ATTACK) {
                 int bdist = abs(x - obj->tx) + abs(y - obj->ty);
                 int best_melee_idx = 0;
                 for (int wk = 1; wk < wi.n_weapons; ++wk) {
-                    if (wi.weapons[wk].min_r == 1 && wi.weapons[wk].might > wi.weapons[best_melee_idx].might)
+                    if (wi.weapons[wk].min_r == 1
+                        && (wi.weapons[best_melee_idx].min_r != 1
+                            || wi.weapons[wk].might > wi.weapons[best_melee_idx].might))
                         best_melee_idx = wk;
                 }
                 int best_melee_mt = wi.weapons[best_melee_idx].might;
-                if (bdist == 1 && ep_cnt == 1 && ep_dmg < my_hp - 6 && wi.weapons[best_melee_idx].min_r == 1
-                    && (my_pow + best_melee_mt) >= 30) {
-                    int bsc = 850000 - ep_dmg * 1000;
+                struct WeaponInfo eq_wi;
+                project_post_combat_weapon_info(&wi, true, best_melee_idx, 0, &eq_wi);
+                int eq_cnt = 0;
+                int eq_ep_dmg = estimate_enemy_phase_dmg_with_post_state(
+                    dm, core, unit, &eq_wi, x, y, use_cons, 0u, 0u, &eq_cnt);
+                bool any_moving_red = false;
+                for (int ti = 0; ti < dm->count; ++ti) {
+                    if (!dm->stationary[ti])
+                        any_moving_red = true;
+                }
+                bool can_bait_boss = (!any_moving_red && bdist == 1 && eq_cnt == 1 && eq_ep_dmg < my_hp - 2
+                                      && wi.weapons[best_melee_idx].min_r == 1
+                                      && (my_pow + best_melee_mt) >= 30);
+                if (can_bait_boss) {
+                    int bsc = 850000 - eq_ep_dmg * 1000;
                     if (bsc > best_score) {
                         best_score = bsc; best_x = x; best_y = y;
                         if (best_melee_idx > 0) {
@@ -4240,7 +4262,16 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                         }
                         best_target_uid = 0;
                     }
-                } else if (my_pid == PID_DUESSEL && my_hp < my_max_hp - 8 && ep_cnt == 0 && bdist <= 5) {
+                } else if (my_pid == PID_DUESSEL && any_moving_red && my_hp >= 44
+                           && bdist >= 4 && ep_cnt == 1 && ep_dmg < my_hp - 10) {
+                    /* Lure Draco Zombie out of BOSS-DREAM's 2-range so Duessel + Cormag can kill it on PP! */
+                    sc += 18000;
+                } else if (my_pid == PID_DUESSEL && my_hp < 35) {
+                    /* Retreat toward pocket Mend healers outside lethal Draco Zombie / BOSS-DREAM range! */
+                    sc = 650000 - (ep_cnt * 120000) - ep_dmg * 2000 - gdist * 8000 + min_edist * 2500;
+                    if (ep_dmg >= my_hp - 3)
+                        sc -= 900000;
+                } else if (my_pid == PID_DUESSEL && my_hp < my_max_hp - 4 && ep_cnt == 0 && bdist <= 5) {
                     /* Step just outside threat range so Saleh/L'Arachel Mend Duessel to full HP! */
                     sc = 600000 - bdist * 5000;
                 }
@@ -4331,12 +4362,16 @@ execute_chosen_action:
             uint32_t iw = gFrame;
             while (gFrame - iw < 90) {
                 uint32_t im = find_menu_by_def(core, gSym.gItemSelectMenuDef);
-                if (im) {
+                if (im && (best_act != ACT_EQUIP || (rd8(core, im + 0x28u) == 0 && rd8(core, im + 0x60u) > 0))) {
+                    if (best_act == ACT_EQUIP)
+                        step_frames(core, 0, 2);
                     if (select_menu_item_by_override_id(core, gSym.gItemSelectMenuDef, (uint8_t)(0x43u + best_item_slot))) {
                         uint32_t sw = gFrame;
                         while (gFrame - sw < 90) {
                             uint32_t sm = find_menu_by_def(core, gSym.gItemSubMenuDef);
-                            if (sm) {
+                            if (sm && (best_act != ACT_EQUIP || (rd8(core, sm + 0x28u) == 0 && rd8(core, sm + 0x60u) > 0))) {
+                                if (best_act == ACT_EQUIP)
+                                    step_frames(core, 0, 2);
                                 uint8_t sub_id = (best_act == ACT_EQUIP) ? 0x35u : 0x34u;
                                 ok = select_menu_item_by_override_id(core, gSym.gItemSubMenuDef, sub_id);
                                 break;
@@ -4493,22 +4528,75 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                 int best_cs = -2000000000;
                 compute_enemy_danger_map(core, w, h, &gThreat);
                 uint32_t amelia_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
+                uint32_t carrier_u = 0;
+                int carrier_hp = 0;
+                if (amelia_u && (rd32(core, amelia_u + 0x0Cu) & US_RESCUED)) {
+                    uint8_t rescuer_uid = rd8(core, amelia_u + 0x1Bu);
+                    for (int bi = 0; bi < 62; ++bi) {
+                        uint32_t bu = gSym.gUnitArrayBlue + (uint32_t)bi * UNIT_STRIDE;
+                        if (rd32(core, bu) && rd8(core, bu + 0x0Bu) == rescuer_uid) {
+                            carrier_u = bu;
+                            carrier_hp = (int)rd8(core, bu + 0x13u);
+                            break;
+                        }
+                    }
+                }
+                uint32_t active_canto_u = 0;
+                for (int bi = 0; bi < 62; ++bi) {
+                    uint32_t bu = gSym.gUnitArrayBlue + (uint32_t)bi * UNIT_STRIDE;
+                    uint32_t bst = rd32(core, bu + 0x0Cu);
+                    if (rd32(core, bu) && !(bst & (US_DEAD | US_NOT_DEPLOYED | US_RESCUED)) && (bst & US_HIDDEN)) {
+                        active_canto_u = bu;
+                        break;
+                    }
+                }
                 bool canto_has_amelia = (amelia_u && (rd32(core, amelia_u + 0x0Cu) & US_RESCUED));
-                if (canto_has_amelia) {
+                bool is_amelia_carrier = (carrier_u != 0 && carrier_u == active_canto_u);
+                if (is_amelia_carrier || (canto_has_amelia && active_canto_u != 0 && ch_idx != 21)) {
+                    int self_x = (int)(int8_t)rd8(core, active_canto_u + 0x10u);
+                    int self_y = (int)(int8_t)rd8(core, active_canto_u + 0x11u);
+                    int canto_bfs[MAX_MAP_DIM][MAX_MAP_DIM];
+                    if (ch_idx == 18) {
+                        compute_bfs_goal_dist(
+                            core, active_canto_u, w, h,
+                            is_amelia_carrier ? 4 : 3,
+                            is_amelia_carrier ? 13 : 2,
+                            canto_bfs);
+                    }
                     for (int yy = 0; yy < h; ++yy) {
                         for (int xx = 0; xx < w; ++xx) {
                             if (bm_map_movement_get(core, xx, yy) >= 120u) continue;
-                            if (!(xx == cx && yy == cy) && bm_map_unit_get(core, xx, yy) != 0) continue;
+                            if (!(xx == self_x && yy == self_y) && bm_map_unit_get(core, xx, yy) != 0) continue;
                             int ec = 0;
-                            for (int ti = 0; ti < gThreat.count; ++ti)
-                                if (gThreat.hit[ti][yy][xx]) ++ec;
+                            for (int ti = 0; ti < gThreat.count; ++ti) {
+                                if ((ch_idx == 18) ? gThreat.hit_strict[ti][yy][xx] : gThreat.hit[ti][yy][xx])
+                                    ++ec;
+                            }
                             int md = 999;
                             for (int ti = 0; ti < gThreat.count; ++ti) {
                                 int dd = abs(gThreat.x[ti] - xx) + abs(gThreat.y[ti] - yy);
                                 if (dd < md) md = dd;
                             }
                             if (md == 999) md = 0;
-                            int sc = md * 800 - ec * 500000 + abs(xx - w / 2) * 3500 + yy * 500;
+                            int sc;
+                            if (ch_idx == 18) {
+                                sc = md * 400 - ec * 500000 - canto_bfs[yy][xx] * 2500;
+                            } else if (ch_idx == 21 && is_amelia_carrier) {
+                                int raw_ep = estimate_enemy_phase_dmg(&gThreat, core, carrier_u, xx, yy, false, &ec);
+                                bool negate_hit = false;
+                                for (int ti = 0; ti < gThreat.count; ++ti) {
+                                    if (!gThreat.hit[ti][yy][xx]) continue;
+                                    for (int s = 0; s < gThreat.n_sub[ti]; ++s) {
+                                        if (gThreat.sub_hit[ti][s][yy][xx] && gThreat.sub_negate_def[ti][s])
+                                            negate_hit = true;
+                                    }
+                                }
+                                sc = xx * 4000 + yy * 1000 - raw_ep * 400 - ec * 2000;
+                                if (negate_hit || carrier_hp <= 6 || raw_ep >= carrier_hp - 6)
+                                    sc -= 2000000;
+                            } else {
+                                sc = md * 800 - ec * 500000 + abs(xx - w / 2) * 3500 + yy * 500;
+                            }
                             if (sc > best_cs) { best_cs = sc; best_cx = xx; best_cy = yy; }
                         }
                     }
@@ -4600,8 +4688,35 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                 p = -200;
             else if (ch_idx == 19 && pid == 0x22u)
                 p = 1400; /* On CH-18, Tana (9,5) starts adjacent to Amelia (9,4) and rescues her immediately! */
-            else if (ch_idx == 18 && pid == 0x22u)
-                p = 95; /* Act right after Duessel/Cormag vacate adjacent tiles to rescue Amelia on Turn 1! */
+            else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 1 && pid == PID_DUESSEL)
+                p = 1440;
+            else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 1 && pid == 0x14u)
+                p = 1430; /* Advance Gerik to (9,9) on Turn 1 while leaving (8,11) open for Tana's 1-step rescue! */
+            else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 2 && pid == PID_CORMAG)
+                p = 1420; /* Initiate with full-HP Cormag on Turn 2 so full-HP Gerik finishes Caellach cleanly! */
+            else if (ch_idx == 21 && cur_turn == 1 && pid == PID_CORMAG)
+                p = 1420; /* Vacate (10,12) on Turn 1 of CH-FINAL so Tana (10,13) rescues Amelia in 1 step! */
+            else if ((ch_idx == 18 || ch_idx == 21) && pid == 0x22u) {
+                uint32_t am_u = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
+                bool adj_open = false;
+                if (am_u && !(rd32(core, am_u + 0x0Cu) & US_RESCUED)) {
+                    int ax = (int)(int8_t)rd8(core, am_u + 0x10u);
+                    int ay = (int)(int8_t)rd8(core, am_u + 0x11u);
+                    int tx = (int)(int8_t)rd8(core, u + 0x10u);
+                    int ty = (int)(int8_t)rd8(core, u + 0x11u);
+                    static const int ddx[4] = { 1, -1, 0, 0 };
+                    static const int ddy[4] = { 0, 0, 1, -1 };
+                    for (int d = 0; d < 4; ++d) {
+                        int nx = ax + ddx[d], ny = ay + ddy[d];
+                        if (nx >= 0 && ny >= 0 && nx < w && ny < h
+                            && ((nx == tx && ny == ty) || bm_map_unit_get(core, nx, ny) == 0)) {
+                            adj_open = true;
+                            break;
+                        }
+                    }
+                }
+                p = adj_open ? 1400 : -10; /* Rescue Amelia immediately once an adjacent tile opens! */
+            }
             else if (ch_idx == 21 && wi.has_heal_staff && (pid == PID_SALEH || pid == PID_LARACHEL))
                 p = -30; /* On CH-FINAL, Mend healers act right AFTER Duessel steps out of BOSS-DREAM range! */
             else if (ch_idx == 18 && any_ally_hurt && wi.has_heal_staff && (!wi.has_weapon || pid == PID_LARACHEL))
