@@ -823,14 +823,14 @@
         "zh-Hans": "左右键选择章节标记\nA键切换开或关"
       },
       {
-        "ja": "現在の章のターン数を\n+1または-1変更します",
+        "ja": "次フェーズのターン変更\n予約は1件のみ有効",
         "key": "debug.help.flag_turn",
-        "zh-Hans": "将当前章节的回合数\n增加1或减少1"
+        "zh-Hans": "设置下阶段生效的回合\n每次仅1项，回合后生效"
       },
       {
-        "ja": "敵軍・友軍のAI行動や\n行動禁止を設定",
+        "ja": "次フェーズの敵・友軍設定\n予約は1件のみ有効",
         "key": "debug.help.flag_faction",
-        "zh-Hans": "设置红军或绿军为\n电脑行动或禁止行动"
+        "zh-Hans": "设置下回合红/绿军模式\n每次仅1项，回合后生效"
       },
       {
         "ja": "デバッグメニューへ戻る",
@@ -846,6 +846,21 @@
         "ja": "兵種",
         "key": "debug.unit.class",
         "zh-Hans": "职业"
+      },
+      {
+        "ja": "現在の乱数シードを確認\nAで乱数を再初期化",
+        "key": "debug.help.rng",
+        "zh-Hans": "查看当前随机数种子\n确认后立即重设随机数"
+      },
+      {
+        "ja": "セーブ互換状態を確認\nタイトル画面でロード可能",
+        "key": "debug.help.save_state",
+        "zh-Hans": "查看当前存档兼容状态\n标题画面可加载测试存档"
+      },
+      {
+        "ja": "左右: BGMを選択\nA: 再生 / B: 元に戻す",
+        "key": "debug.help.music",
+        "zh-Hans": "左右键切换背景音乐\nA键试听，B键恢复原曲"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."

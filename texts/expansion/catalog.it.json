@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "S/D: oggetto (L:+10).\nA: aggiungi al convoglio.",
     "debug.help.convoy_view": "S/D: sfoglia oggetti\nnel convoglio attuale.",
     "debug.help.flag_toggle": "S/D: scegli flag ID.\nA: attiva/disattiva.",
-    "debug.help.flag_turn": "Modifica il turno attuale\ndel capitolo di +1 o -1.",
-    "debug.help.flag_faction": "Imposta IA normale o\nsalta turno rossi/verdi.",
+    "debug.help.flag_turn": "Accoda turno +1/-1 prossimo\n(1 ordine a fine turno).",
+    "debug.help.flag_faction": "Accoda IA rossi/verdi\n(1 ordine alla volta).",
     "debug.help.back": "Torna al menu Debug.",
     "debug.unit.character": "Unità",
-    "debug.unit.class": "Classe"
+    "debug.unit.class": "Classe",
+    "debug.help.rng": "Vedi seme RNG attuale;\nconferma per reimpostare.",
+    "debug.help.save_state": "Vedi stato SRAM;\ncarica test nel Titolo.",
+    "debug.help.music": "Sin/Des: scegli brano.\nA: ascolta / B: ripristina."
   }
 }

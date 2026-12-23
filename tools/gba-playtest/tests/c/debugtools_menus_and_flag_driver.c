@@ -319,6 +319,12 @@ const char* ExpansionLocale_ResolveCurrent(ExpansionMsgId msgId)
     case EXP_MSG_DEBUG_CONFIRM_RED_BLOCKED: s = "Apply R Block"; break;
     case EXP_MSG_DEBUG_CONFIRM_GREEN_COMPUTER: s = "Apply G CPU"; break;
     case EXP_MSG_DEBUG_CONFIRM_GREEN_BLOCKED: s = "Apply G Block"; break;
+    case EXP_MSG_DEBUG_FIELD_CHAPTER: s = "CH"; break;
+    case EXP_MSG_DEBUG_FIELD_WEATHER: s = "W"; break;
+    case EXP_MSG_DEBUG_FIELD_UNIT: s = "U"; break;
+    case EXP_MSG_DEBUG_FIELD_HP: s = "HP"; break;
+    case EXP_MSG_DEBUG_VALUE_UNAVAILABLE: s = "N/A"; break;
+    case EXP_MSG_DEBUG_SAVE_FIXTURE_TITLE_ONLY: s = "Title Only"; break;
     case EXP_MSG_FRAMEWORK_BACK: s = "Back"; break;
     default: s = "ITEM"; break;
     }
@@ -420,12 +426,28 @@ void Text_SetColor(struct Text* text, int colorId)
     sCurrentDrawColor = colorId;
 }
 
+static int sTextDrawRowX[16];
+static char sDrawnRowText[16][64];
+
 void Text_DrawString(struct Text* text, const char* str)
 {
-    (void)text;
+    int len = str != NULL ? (int)strlen(str) : 0;
+
+    if (text != NULL)
+    {
+        int nextX = (int)text->x + len * 6;
+        text->x = (u8)(nextX > 255 ? 255 : nextX);
+    }
     if (sCurrentDrawRow >= 0 && sCurrentDrawRow < 16)
     {
         sRowColors[sCurrentDrawRow] = sCurrentDrawColor;
+        if (text != NULL)
+            sTextDrawRowX[sCurrentDrawRow] = text->x;
+        if (str != NULL)
+        {
+            strncpy(sDrawnRowText[sCurrentDrawRow], str, sizeof(sDrawnRowText[0]) - 1);
+            sDrawnRowText[sCurrentDrawRow][sizeof(sDrawnRowText[0]) - 1] = '\0';
+        }
     }
     else
     {
@@ -521,13 +543,15 @@ struct Proc* EndMenu(struct MenuProc* menu)
     return (struct Proc*)menu;
 }
 
+static int sHasPlayerPhaseProc = 1;
+
 ProcPtr Proc_Find(const struct ProcCmd* script)
 {
     if (sOwnerProc.proc_script == script) return &sOwnerProc;
     if (sScratchProc.proc_script == script) return &sScratchProc;
     if (sTransitionProc.proc_script == script) return &sTransitionProc;
     if (script == gProc_BMapMain) return &sMapProc;
-    if (script == gProcScr_PlayerPhase) return &sPlayerPhaseProc;
+    if (script == gProcScr_PlayerPhase) return sHasPlayerPhaseProc ? &sPlayerPhaseProc : NULL;
     return NULL;
 }
 
@@ -920,6 +944,158 @@ int main(void)
             EndMenu(&sActiveMenu);
             RunTransition();
         }
+    }
+
+    /* === Issue #610 regressions ========================================== */
+    /* 1. Repeated RedrawMenu on Flag/Chapter must call ClearText so row text->x
+     *    never accumulates across redraws, and worst-case pending turn T999>998
+     *    stays strictly within the 17-tile statusText budget. */
+    gPlaySt.chapterIndex = 127;
+    gPlaySt.chapterTurnNumber = 999;
+    sModeComputerStr = "CPU";
+    sModeBlockedStr = "BLOCK";
+    DebugToolsPhaseControl_Reset();
+    CHECK(DebugToolsPhaseControl_RequestTurn(998) == DEBUGTOOLS_PHASE_CONTROL_OK,
+          "queuing worst-case Turn -1 (999->998) must succeed");
+    sLastStatusText[0] = '\0';
+    flagAction->onSelected(&sActiveMenu, sActiveMenu.menuItems[0]);
+    EndMenu(&sActiveMenu);
+    RunTransition();
+    CHECK(strcmp(sLastStatusText, "C127 T999>998") == 0,
+          "worst-case pending turn must render compactly as C127 T999>998");
+    printf("OWNED_FLAG_PENDING_TURN_BANNER %s\n", sLastStatusText);
+    CHECK(sRowColors[1] == TEXT_COLOR_SYSTEM_WHITE
+          && sRowColors[2] == TEXT_COLOR_SYSTEM_GREEN,
+          "pending Turn -1 must highlight Apply Turn -1 in green");
+    EndMenu(&sActiveMenu);
+    RunTransition();
+
+    gPlaySt.chapterIndex = 2;
+    gPlaySt.chapterTurnNumber = 7;
+    DebugToolsPhaseControl_Reset();
+    CHECK(DebugToolsPhaseControl_RequestTurn(8) == DEBUGTOOLS_PHASE_CONTROL_OK,
+          "queuing Turn +1 (7->8) must succeed");
+    sLastStatusText[0] = '\0';
+    flagAction->onSelected(&sActiveMenu, sActiveMenu.menuItems[0]);
+    EndMenu(&sActiveMenu);
+    RunTransition();
+    CHECK(strcmp(sLastStatusText, "C2 T7>8") == 0,
+          "pending Turn +1 must be visible in Flag/Chapter banner as C2 T7>8");
+    CHECK(sRowColors[1] == TEXT_COLOR_SYSTEM_GREEN
+          && sRowColors[2] == TEXT_COLOR_SYSTEM_WHITE,
+          "pending Turn +1 must highlight Apply Turn +1 in green");
+    {
+        int baseX[8];
+        int r;
+        int iter;
+
+        for (r = 0; r < 8; ++r)
+            baseX[r] = sTextDrawRowX[r];
+        for (iter = 0; iter < 8; ++iter)
+            RedrawMenu(&sActiveMenu);
+        for (r = 0; r < 8; ++r)
+        {
+            CHECK(sTextDrawRowX[r] == baseX[r],
+                  "repeated RedrawMenu on Flag/Chapter must never accumulate text->x");
+        }
+    }
+    EndMenu(&sActiveMenu);
+    RunTransition();
+    DebugToolsPhaseControl_Reset();
+
+    /* 2. Prep Screen (no gProcScr_PlayerPhase) and non-blue phases disable
+     *    Flag/Chapter phase-control rows 1..6 while keeping Toggle Flag (0)
+     *    and Back (7) enabled. */
+    sHasPlayerPhaseProc = 0;
+    CHECK(gDebugToolsFlagMenuDef.menuItems[0].isAvailable(
+              &gDebugToolsFlagMenuDef.menuItems[0], 0) == MENU_ENABLED,
+          "Flag toggle must stay enabled on Prep Screen");
+    for (i = 1; i <= 6; ++i)
+    {
+        CHECK(gDebugToolsFlagMenuDef.menuItems[i].isAvailable(
+                  &gDebugToolsFlagMenuDef.menuItems[i], i) == MENU_DISABLED,
+              "phase-control rows 1..6 must be MENU_DISABLED on Prep Screen");
+    }
+    sHasPlayerPhaseProc = 1;
+
+    /* 3. Diagnostics State & Engine: redraw after RefreshSnapshot() (mirroring
+     *    sProc_Menu's PROC_SLEEP(0) yield before RedrawMenu) and verify real
+     *    captured clock (42), labeled N/A on empty tile vs populated unit row,
+     *    and bounded text->x across 8 consecutive Refresh calls. */
+    {
+        int pageSteps;
+
+        sMapUnits[4][3] = 0; /* empty cursor tile -> unit/HP unavailable */
+        for (pageSteps = 0; pageSteps < 8; ++pageSteps)
+        {
+            if (gDebugToolsHubMenuDef.onRPress != NULL)
+                gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
+            if (DebugTools_IsMenuTransitionScheduled())
+            {
+                EndMenu(&sActiveMenu);
+                RunTransition();
+            }
+            if (sActiveMenu.itemCount == 8
+                && strcmp(sActiveMenu.menuItems[6]->def->name, "Refresh") == 0)
+                break;
+        }
+        CHECK(strcmp(sActiveMenu.menuItems[6]->def->name, "Refresh") == 0,
+              "cycling hub pages must reach State diagnostics view");
+        /* Redraw now that DebugTools_OpenHubInternal() has finished
+         * RefreshSnapshot() (real sProc_Menu draws on the next frame). */
+        RedrawMenu(&sActiveMenu);
+        CHECK(strstr(sDrawnRowText[0], "42") != NULL,
+              "State row 0 must render real captured gameClockFrames (42)");
+        CHECK(strcmp(sDrawnRowText[3], "U N/A") == 0,
+              "State row 3 (empty tile) must render labeled 'U N/A'");
+        CHECK(strcmp(sDrawnRowText[4], "HP N/A") == 0,
+              "State row 4 (empty tile) must render labeled 'HP N/A'");
+        {
+            int refreshBaseX = sTextDrawRowX[6];
+            int backBaseX = sTextDrawRowX[7];
+            int iter;
+
+            CHECK(refreshBaseX > 0 && backBaseX > 0,
+                  "Refresh and Back rows must draw non-zero text width");
+            for (iter = 0; iter < 8; ++iter)
+            {
+                sActiveMenu.menuItems[6]->def->onSelected(
+                    &sActiveMenu, sActiveMenu.menuItems[6]);
+            }
+            CHECK(sTextDrawRowX[6] == refreshBaseX,
+                  "8x Refresh on State must never accumulate text->x on Refresh row");
+            CHECK(sTextDrawRowX[7] == backBaseX,
+                  "8x Refresh on State must never accumulate text->x on Back row");
+        }
+        /* Positive control: place unit at cursor and Refresh -> rows 3 & 4
+         * must now render real unit/HP values instead of N/A. */
+        sMapUnits[4][3] = 1;
+        sActiveMenu.menuItems[6]->def->onSelected(
+            &sActiveMenu, sActiveMenu.menuItems[6]);
+        CHECK(strstr(sDrawnRowText[3], "N/A") == NULL
+                  && strstr(sDrawnRowText[4], "N/A") == NULL,
+              "State rows 3 & 4 must render live unit/HP data when cursor is on a unit");
+    }
+
+    /* 4. Save State non-Title read-only banner preserves (S:<state>). */
+    {
+        const struct DebugToolsAction* saveAction = NULL;
+
+        for (i = 0; i < DebugTools_GetRegisteredCount(); ++i)
+        {
+            if (DebugTools_GetRegisteredAction(i)->id == 9)
+                saveAction = DebugTools_GetRegisteredAction(i);
+        }
+        CHECK(saveAction != NULL, "built-in Save State action must exist");
+        sCanPrepareSaveFixture = 0;
+        sLastStatusText[0] = '\0';
+        saveAction->onSelected(&sActiveMenu, sActiveMenu.menuItems[0]);
+        EndMenu(&sActiveMenu);
+        RunTransition();
+        CHECK(strstr(sLastStatusText, "(S:") != NULL,
+              "non-Title Save State banner must retain inspected (S:<state>) code");
+        EndMenu(&sActiveMenu);
+        RunTransition();
     }
 
     EndMenu(&sActiveMenu);

@@ -127,6 +127,9 @@ static ExpansionMsgId DebugToolsHub_ResolveBuiltinLabelMsgId(u16 id)
  * label source. */
 static int DebugToolsHub_BuiltinActionRowDraw(struct MenuProc* proc, struct MenuItemProc* item)
 {
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
+
     if (item->def->color)
         Text_SetColor(&item->text, item->def->color);
 

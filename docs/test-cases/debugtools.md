@@ -1100,3 +1100,88 @@ No manual-only visual, audio, or UX criterion remains unresolved.
 
 Close the hub with `B` and discard temporary fixtures under `build/`. Dormant
 `src/bmdebug.c` remains unmodified per repository policy.
+
+## TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001: Diagnostics Refresh VRAM safety, consistent Engine PROC count, Flag Prep gating/pending Turn banner, and Save/BGM polish
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #610](https://github.com/laqieer/fireemblem8-expansion/issues/610)
+  (fixing all six defects observed in manual playtesting recording
+  `2026-12-23 15-44-15.mp4`).
+- **Supported configuration or artifact:** source-built default modern AAPCS
+  debug ROM (`MODERN_CONFIG=debug MODERN_ABI=aapcs`, English), Restoration of
+  Grado `primary` debug ROM (`FE8_PROJECT=restoration-of-grado
+  FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs`, `zh-Hans`
+  CJK), and modern AAPCS release ROM (`MODERN_CONFIG=release MODERN_ABI=aapcs`)
+  as the compiled-out negative control.
+- **Prerequisites and clean starting state:** clean checkout with the modern
+  `arm-none-eabi` toolchain, host C compiler, and libmGBA available. Start from
+  blank SRAM (or the generated `debugtools-current.sav` fixture) and reset
+  between runs.
+
+### Actions
+
+1. On **Map Phase** (`en` and `zh-Hans`), open the Debug Hub (`SELECT+R`) and
+   press `L` to reach **Engine** (`系统`). Record the initial `PROC` (`进程`)
+   count, then press `A` on **Refresh** (`更新`) 8 consecutive times.
+2. Press `L` to reach **State** (`状态`). Inspect rows 3 and 4 when the map
+   cursor is on an empty tile, then press `A` on **Refresh** (`更新`) 8
+   consecutive times.
+3. On **Prep Screen** (`AtMenu`), open **Flag/Chapter** (`标记/章节`) and verify
+   rows 1–6 (`Apply Turn +1/-1`, `Apply R/G CPU/Block`) are disabled (gray)
+   while row 0 (`Flag`) and `Back` stay enabled.
+4. On **Map Phase**, open **Flag/Chapter** (`标记/章节`), select `Apply Turn +1`,
+   reopen **Flag/Chapter**, confirm the header shows `C2 T1>2`, row 1
+   highlights green, and pressing `R` displays the updated next-phase HelpBox.
+5. On **Map Phase** Page 2 (`2/2`), open **RNG Inspect**, **Save State**, and
+   **BGM Preview**: verify `Save State` displays `(S:<state>)`, `BGM Preview`
+   renders and updates its `BGM <idx>/<total> (#<id>)` banner on `LEFT`/`RIGHT`,
+   and pressing `R` opens a localized HelpBox in each submenu.
+6. Run the matching `MODERN_CONFIG=release` budget/runtime negative controls.
+
+### Expected result
+
+- Pressing `Refresh` (`更新`) 8 consecutive times on both `State` and `Engine`
+  never duplicates `Refresh`/`Back` text or corrupts the top banner (`header`
+  and `bottom-rows` region hashes stay identical across refreshes).
+- `Engine` row 0 (`PROC` / `进程`) shows the exact same count on initial open
+  and after `Refresh` (no `8 -> 17` jump).
+- `State` unavailable rows prefix their localized field labels (`U N/A`,
+  `HP N/A` / `单位 不可用`, `生命 不可用`) instead of bare `N/A`/`不可用`.
+- `Flag/Chapter` disables phase-control rows 1–6 on Prep Screen, renders
+  `C<ch> T<cur>><target>` with green active highlight when a Turn override is
+  pending on Map, and displays accurate next-phase HelpBox guidance.
+- Non-Title `Save State` preserves `(S:<state>)`, `BGM Preview` renders/updates
+  `BGM <idx>/<total> (#<id>)` in its header banner, and `RNG`/`Save`/`BGM` all
+  open Talk-font-clean `R`-button HelpBoxes.
+
+### Negative control
+
+- `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) physically
+  omits all Debug-Tools actions and `debug_only` keys (`170..172`), preserving
+  `0` byte release ROM/RAM/emitted-message delta.
+- Phase-control rows remain `MENU_DISABLED` outside safe player-phase
+  boundaries and preserve `TC-DEBUGTOOLS-PROTOTYPE-002` `ERR_PENDING` safety.
+
+### Interactions and save compatibility
+
+Depends on `src/debugtools_registry.c`, `src/debugtools_registry_legacy.inc`,
+`src/debugtools_tools.c`, `src/debugtools_music.c`, and
+`texts/expansion/{registry,catalog.*}.json` (`emission: debug_only`).
+Conflicts: none. Preserves `captureCount == 6`, `gDebugToolsProbe`
+(`0x02031818`), `sizeof(sUnitEditor) == 0x48`, `FE8_ARCHIVAL_BUILD` exclusion,
+and zero save-format or SRAM impact.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanHostTests tools.gba-playtest.tests.test_debugtools_music tools.gba-playtest.tests.test_debugtools_registry tools.gba-playtest.tests.test_debugtools_phase_control -v`
+- `python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_grado_zh_hans_diagnostics_refresh_and_helpboxes_live -v`
+- `make expansion-modern-debugtools-diagnostics-check expansion-modern-debugtools-music-check expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+- `make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+- `python3 scripts/check_docs.py --check`
+
+No manual-only visual, audio, or UX criterion remains unresolved.
+
+### Cleanup and limitations
+
+Close the hub with `B` and discard temporary fixtures under `build/`. Dormant
+`src/bmdebug.c` remains unmodified per repository policy.

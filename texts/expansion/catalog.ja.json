@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "左右: 道具選択(L:+10)\nA: 輸送隊へ追加",
     "debug.help.convoy_view": "左右: 輸送隊にある\n道具と耐久を確認",
     "debug.help.flag_toggle": "左右: フラグID選択\nA: ON/OFFを切替",
-    "debug.help.flag_turn": "現在の章のターン数を\n+1または-1変更します",
-    "debug.help.flag_faction": "敵軍・友軍のAI行動や\n行動禁止を設定",
+    "debug.help.flag_turn": "次フェーズのターン変更\n予約は1件のみ有効",
+    "debug.help.flag_faction": "次フェーズの敵・友軍設定\n予約は1件のみ有効",
     "debug.help.back": "デバッグメニューへ戻る",
     "debug.unit.character": "キャラ",
-    "debug.unit.class": "兵種"
+    "debug.unit.class": "兵種",
+    "debug.help.rng": "現在の乱数シードを確認\nAで乱数を再初期化",
+    "debug.help.save_state": "セーブ互換状態を確認\nタイトル画面でロード可能",
+    "debug.help.music": "左右: BGMを選択\nA: 再生 / B: 元に戻す"
   }
 }

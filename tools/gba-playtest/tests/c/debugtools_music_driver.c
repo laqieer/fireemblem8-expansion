@@ -30,6 +30,8 @@ extern int gDebugToolsMusicStubTransientStartCount;
 extern int gDebugToolsMusicStubRestoreCount;
 extern int gDebugToolsMusicStubLogCount;
 extern struct DebugToolsLogEntry gDebugToolsMusicStubLastLog;
+extern char gDebugToolsMusicStubLastBanner[64];
+extern int gDebugToolsMusicStubHelpBoxCalls;
 extern void DebugToolsMusicStub_Reset(void);
 extern void DebugToolsMusicStub_SetSound(
     u16 underlyingSong,
@@ -88,6 +90,12 @@ static int RunPlayingContextCase(void)
           "the typed title context must be retained while preview owns audio");
 
     item.def = &gDebugToolsMusicStubQueuedMenu->menuItems[0];
+    gDebugToolsMusicStubLastBanner[0] = '\0';
+    CHECK(gDebugToolsMusicStubQueuedMenu->onInit != NULL,
+          "music preview menu must define onInit to draw its header banner");
+    gDebugToolsMusicStubQueuedMenu->onInit(&menu);
+    CHECK(strcmp(gDebugToolsMusicStubLastBanner, "BGM 1/2 (#01)") == 0,
+          "music preview onInit must display BGM 1/2 (#01) banner");
     item.def->onDraw(&menu, &item);
     CHECK(gDebugToolsMusicStubDrawnTextId == 100,
           "the first row must resolve its authoritative localized name");
@@ -105,6 +113,8 @@ static int RunPlayingContextCase(void)
     gDebugToolsMusicTestKeyStatus.repeatedKeys = DPAD_LEFT;
     item.def->onIdle(&menu, &item);
     gDebugToolsMusicTestKeyStatus.repeatedKeys = 0;
+    CHECK(strcmp(gDebugToolsMusicStubLastBanner, "BGM 2/2 (#FF)") == 0,
+          "music preview LEFT wrap must update banner to BGM 2/2 (#FF)");
     item.def->onDraw(&menu, &item);
     CHECK(gDebugToolsMusicStubDrawnTextId == MSG_COUNT - 1,
           "left from the first row must wrap to the boundary valid name");

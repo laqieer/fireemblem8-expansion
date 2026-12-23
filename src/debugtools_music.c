@@ -1,5 +1,7 @@
 #include "global.h"
 
+#include <stdio.h>
+
 #ifndef FE8_ARCHIVAL_BUILD
 #include "hardware.h"
 #include "fontgrp.h"
@@ -14,6 +16,7 @@
 #include "constants/songs.h"
 
 #ifdef MODERN
+#include "statscreen.h"
 #include "expansion_locale.h"
 #include "expansion_msg_ids.h"
 #endif
@@ -82,11 +85,54 @@ static int DebugToolsMusic_FindNext(int current, int direction)
     return -1;
 }
 
+static void DebugToolsMusic_ShowBanner(struct MenuProc * menu)
+{
+    u32 total = 0;
+    u32 ordinal = 0;
+    u32 i;
+    u32 songId = 0;
+    char buf[32];
+
+    if (menu == NULL)
+        return;
+
+    if (gSoundRoomTableCount <= SOUND_ROOM_CATALOG_CAPACITY)
+    {
+        for (i = 0; i < gSoundRoomTableCount; ++i)
+        {
+            if (!IsSoundRoomCatalogEntryValid((int)i))
+                continue;
+            total++;
+            if ((int)i == sMusicState.selectedIndex)
+            {
+                ordinal = total;
+                songId = (u32)gSoundRoomTable[i].bgmId;
+            }
+        }
+    }
+
+    if (ordinal > 0)
+        sprintf(buf, "BGM %u/%u (#%02X)",
+            (unsigned int)ordinal,
+            (unsigned int)total,
+            (unsigned int)songId);
+    else
+        sprintf(buf, "BGM 0/%u", (unsigned int)total);
+
+    DebugToolsDiagnostics_DrawStatusText(menu, buf);
+}
+
+static void DebugToolsMusic_OnInit(struct MenuProc * menu)
+{
+    DebugToolsMusic_ShowBanner(menu);
+}
+
 static int DebugToolsMusic_DrawSong(struct MenuProc * menu, struct MenuItemProc * item)
 {
     const char * label;
 
     ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
 
     if (!IsSoundRoomCatalogEntryValid(sMusicState.selectedIndex))
         return 0;
@@ -108,6 +154,7 @@ static int DebugToolsMusic_DrawSong(struct MenuProc * menu, struct MenuItemProc 
 static int DebugToolsMusic_DrawBack(struct MenuProc * menu, struct MenuItemProc * item)
 {
     ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
     Text_DrawString(
         &item->text,
         ExpansionLocale_ResolveCurrent(EXP_MSG_FRAMEWORK_BACK));
@@ -118,6 +165,22 @@ static int DebugToolsMusic_DrawBack(struct MenuProc * menu, struct MenuItemProc 
             item->xTile,
             item->yTile));
     BG_EnableSyncByMask(BG_SYNC_BIT(menu->frontBg));
+    return 0;
+}
+
+static u8 DebugToolsMusic_OnHelpBox(
+    struct MenuProc * menu,
+    struct MenuItemProc * item)
+{
+    ExpansionMsgId msgId = item->def->overrideId == DEBUGTOOLS_MUSIC_OVERRIDE_ID
+        ? EXP_MSG_DEBUG_HELP_MUSIC
+        : EXP_MSG_DEBUG_HELP_BACK;
+
+    (void)menu;
+    StartHelpBoxString(
+        item->xTile * 8,
+        item->yTile * 8,
+        ExpansionLocale_ResolveCurrentPersistent(msgId));
     return 0;
 }
 #endif
@@ -135,6 +198,7 @@ static u8 DebugToolsMusic_SongIdle(struct MenuProc * menu, struct MenuItemProc *
     {
         sMusicState.selectedIndex = next;
         DebugToolsMusic_DrawSong(menu, item);
+        DebugToolsMusic_ShowBanner(menu);
     }
 
     return 0;
@@ -249,12 +313,17 @@ CONST_DATA struct MenuDef gDebugToolsMusicPreviewMenuDef = {
     {1, 2, DEBUGTOOLS_MENU_WIDTH_TILES, 0},
     0,
     sMusicMenuItemDefs,
-    0,
+    DebugToolsMusic_OnInit,
     DebugToolsMusic_OnEnd,
     0,
     DebugTools_CancelMenu,
+#ifdef MODERN
+    DebugTools_SubmenuHelpBoxRPress,
+    DebugToolsMusic_OnHelpBox
+#else
     0,
     0
+#endif
 };
 
 static u8 DebugToolsMusic_ActionSelected(

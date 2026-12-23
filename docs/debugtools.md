@@ -2049,3 +2049,35 @@ keeping `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) and
 Dependencies: existing Debug-Tools registry/diagnostics/actions/tools/gamecontrol
 and `texts/expansion/` catalog (`debug_only`). Conflicts: none. Tester-facing
 procedure: [`TC-DEBUGTOOLS-USABILITY-001`](test-cases/debugtools.md#tc-debugtools-usability-001-functional-weatherfog-titleprep-context-gating-direct-fast-boot-unitconvoyflag-usability-and-r-helpbox).
+
+### Issue #610 Diagnostics Refresh, Flag Phase-Control Visibility, and Submenu Polish
+
+- **Diagnostics `Refresh` VRAM safety (`src/debugtools_registry.c`,
+  `src/debugtools_registry_legacy.inc`, `src/debugtools_tools.c`)**:
+  `DebugToolsHub_BuiltinActionRowDraw`, `DebugToolsTools_LocalizedMenuItemDraw`,
+  `DebugToolsFlag_TurnMenuItemDraw`, and `DebugToolsFlag_ModeMenuItemDraw` all
+  call `ClearText(&item->text)` and reset default white text color before
+  drawing so repeated `RedrawMenu(menu)` calls on `State`/`Engine` `Refresh`
+  never append onto `item->text` or overflow into adjacent banner VRAM tiles.
+- **Consistent `Engine` `PROC` snapshot & labeled `State` N/A rows
+  (`src/debugtools_registry.c`)**: diagnostics views refresh their initial
+  snapshot immediately after `StartMenuCore` spawns the diagnostics `MenuProc`
+  and `MenuItemProc`s (preserving exact `captureCount == 6` while eliminating
+  the `8 -> 17` `PROC` jump on first `Refresh`); unavailable `State` map/unit
+  rows prefix their localized field labels (`CH`/`W`/`U`/`HP`) before `N/A`.
+- **Flag/Chapter Prep gating & pending Turn visibility (`src/debugtools_tools.c`,
+  `texts/expansion/*`)**: phase-control rows 1–6 disable via `MENU_DISABLED`
+  outside safe player-phase boundaries (such as Prep Screen), pending Turn
+  overrides render as `T<cur>><target>` in the banner with green row highlight,
+  and `debug.help.flag_turn`/`debug.help.flag_faction` clarify the 1-pending
+  next-phase contract.
+- **Save State `(S:<state>)` banner, BGM header, and R-HelpBoxes
+  (`src/debugtools_tools.c`, `src/debugtools_music.c`, `texts/expansion/*`)**:
+  non-Title `Save State` preserves its inspected `(S:<state>)` code alongside
+  `Title Only`, `BGM Preview` draws a live `BGM <idx>/<total> (#<id>)` header
+  banner, and `RNG Inspect`, `Save State`, and `BGM Preview` wire localized
+  `debug_only` `R`-button HelpBoxes (`170..172`, zero release delta).
+
+Dependencies: existing Debug-Tools registry/diagnostics/tools/music and
+`texts/expansion/` catalog (`debug_only`). Conflicts: none. Tester-facing
+procedure: [`TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001`](test-cases/debugtools.md#tc-debugtools-diagnostics-refresh-001-diagnostics-refresh-vram-safety-consistent-engine-proc-count-flag-prep-gatingpending-turn-banner-and-savebgm-polish).

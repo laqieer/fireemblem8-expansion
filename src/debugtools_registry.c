@@ -379,6 +379,9 @@ static ExpansionMsgId DebugToolsHub_ResolveBuiltinLabelMsgId(
  * label source. */
 static int DebugToolsHub_BuiltinActionRowDraw(struct MenuProc* proc, struct MenuItemProc* item)
 {
+    ClearText(&item->text);
+    Text_SetColor(&item->text, TEXT_COLOR_SYSTEM_WHITE);
+
     if (item->def->color)
         Text_SetColor(&item->text, item->def->color);
 
@@ -455,6 +458,17 @@ static char* DebugToolsHub_AppendStr(char* dst, const char* src)
     return dst;
 }
 
+static void DebugToolsHub_FormatFieldUnavailable(
+    char* buf,
+    const char* fieldLabel)
+{
+    char* out = DebugToolsHub_AppendStr(buf, fieldLabel);
+
+    out = DebugToolsHub_AppendStr(out, " ");
+    DebugToolsHub_AppendStr(
+        out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_VALUE_UNAVAILABLE, "N/A"));
+}
+
 static void DebugToolsHub_FormatStateRow(
     char* buf,
     int row,
@@ -484,7 +498,11 @@ static void DebugToolsHub_FormatStateRow(
 
     case 1:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_MAP))
-            break;
+        {
+            DebugToolsHub_FormatFieldUnavailable(
+                buf, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHAPTER, "CH"));
+            return;
+        }
         out = DebugToolsHub_AppendStr(
             out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_CHAPTER, "CH"));
         out += sprintf(out, " %d ", (int)snapshot->chapterIndex);
@@ -497,7 +515,11 @@ static void DebugToolsHub_FormatStateRow(
 
     case 2:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_MAP))
-            break;
+        {
+            DebugToolsHub_FormatFieldUnavailable(
+                buf, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_WEATHER, "W"));
+            return;
+        }
         out = DebugToolsHub_AppendStr(
             out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_WEATHER, "W"));
         out += sprintf(out, " %u ", (unsigned int)snapshot->weatherId);
@@ -518,7 +540,11 @@ static void DebugToolsHub_FormatStateRow(
 
     case 3:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_UNIT))
-            break;
+        {
+            DebugToolsHub_FormatFieldUnavailable(
+                buf, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_UNIT, "U"));
+            return;
+        }
         out = DebugToolsHub_AppendStr(
             out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_UNIT, "U"));
         out += sprintf(out, " %u ", (unsigned int)snapshot->cursorUnitId);
@@ -532,7 +558,11 @@ static void DebugToolsHub_FormatStateRow(
 
     case 4:
         if (!(snapshot->validMask & DEBUGTOOLS_DIAG_VALID_UNIT))
-            break;
+        {
+            DebugToolsHub_FormatFieldUnavailable(
+                buf, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_HP, "HP"));
+            return;
+        }
         out = DebugToolsHub_AppendStr(
             out, DEBUGTOOLS_TEXT(EXP_MSG_DEBUG_FIELD_HP, "HP"));
         sprintf(
@@ -754,7 +784,6 @@ static void DebugToolsHub_BuildDiagnosticsMenuItems(void)
     sHubMenuItemDefs[7].onDraw = DebugToolsHub_BuiltinActionRowDraw;
 #endif
 
-    DebugToolsDiagnostics_RefreshSnapshot();
     DebugToolsDiagnostics_RecordViewOpen(DebugToolsHub_IsEnginePage());
 }
 
@@ -1284,6 +1313,12 @@ static enum DebugToolsResult DebugTools_OpenHubInternal(void)
     sDebugMenuState |= DEBUGTOOLS_STATE_HUB_ACTIVE;
 
     DebugTools_StartOwnedMenu(&gDebugToolsHubMenuDef);
+
+    /* Capture diagnostics snapshots after StartMenuCore has created the
+     * diagnostics MenuProc and its MenuItemProcs (and before sProc_Menu runs
+     * RedrawMenu) so Engine's PROC count matches subsequent Refresh clicks. */
+    if (DebugToolsHub_IsDiagnosticsPage())
+        DebugToolsDiagnostics_RefreshSnapshot();
 
     return DEBUGTOOLS_OK;
 }

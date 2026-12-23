@@ -166,10 +166,13 @@
     "debug.help.convoy_add": "G/D: objet (L:+10).\nA: ajouter au convoi.",
     "debug.help.convoy_view": "G/D: parcourir les objets\ndu convoi actuel.",
     "debug.help.flag_toggle": "G/D: choisir drapeau.\nA: basculer ON/OFF.",
-    "debug.help.flag_turn": "Modifier le tour actuel\nde +1 ou -1.",
-    "debug.help.flag_faction": "Régler IA ou saut de tour\npour rouge/vert.",
+    "debug.help.flag_turn": "Met en file tour +1/-1\n(1 seul, au tour suivant).",
+    "debug.help.flag_faction": "Met en file IA rouge/vert\n(1 seul ordre en attente).",
     "debug.help.back": "Retour au menu Debug.",
     "debug.unit.character": "Unité",
-    "debug.unit.class": "Classe"
+    "debug.unit.class": "Classe",
+    "debug.help.rng": "Voir la graine RNG actuelle ;\nconfirmer pour réinitialiser.",
+    "debug.help.save_state": "Voir l'état SRAM ;\ncharger sur l'écran titre.",
+    "debug.help.music": "Gauche/Droite : piste.\nA : écouter / B : restaurer."
   }
 }

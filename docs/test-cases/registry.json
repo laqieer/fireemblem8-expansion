@@ -751,7 +751,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/458",
         "https://github.com/laqieer/fireemblem8-expansion/issues/583",
         "https://github.com/laqieer/fireemblem8-expansion/issues/584",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/599"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/599",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/610"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -762,7 +763,8 @@
         "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
         "TC-DEBUGTOOLS-HOTKEY-001",
         "TC-DEBUGTOOLS-UI-CLEAN-001",
-        "TC-DEBUGTOOLS-USABILITY-001"
+        "TC-DEBUGTOOLS-USABILITY-001",
+        "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001"
       ]
     },
     {
@@ -7697,6 +7699,50 @@
         {
           "command": "make expansion-modern-debugtools-map-check expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/scenarios/debugtools-map-hub-modern-debug.json"
+        },
+        {
+          "command": "make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "reports/linker-budget/modern-localization-release.json"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001",
+      "title": "Diagnostics Refresh VRAM safety, consistent Engine PROC count, Flag Prep gating/pending Turn banner, and Save/BGM polish",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/610",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/124",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/127"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-diagnostics-refresh-001-diagnostics-refresh-vram-safety-consistent-engine-proc-count-flag-prep-gatingpending-turn-banner-and-savebgm-polish",
+      "profiles": [
+        "MODERN_CONFIG=debug MODERN_ABI=aapcs (English live libmGBA verification)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs (zh-Hans CJK live verification)",
+        "MODERN_CONFIG=release MODERN_ABI=aapcs (compiled-out symbol-omission and zero-byte release negative control)"
+      ],
+      "purpose": "Verify all six Issue #610 manual-testing fixes: ClearText+color reset across repeated State/Engine Refresh redraws and sibling menu item drawers, consistent Engine PROC count on open vs Refresh, labeled State N/A rows, Flag/Chapter Prep MENU_DISABLED gating + pending T<cur>><target> banner/highlight + accurate HelpBox wording, non-Title Save State (S:<state>) banner + RNG/Save R-HelpBox, and BGM Preview header banner + R-HelpBox.",
+      "prerequisites": "Clean checkout with arm-none-eabi toolchain, host C compiler, and libmGBA; blank SRAM or deterministic debugtools-current.sav fixture.",
+      "actions": "Run DebugToolsUiCleanHostTests, DebugToolsMusicHostTests, DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live, and the debug/release diagnostics/music/tools/budget Make gates.",
+      "expected_result": "8x consecutive Refresh clicks on State and Engine preserve exact top-banner and bottom-row PPU hashes without text accumulation or VRAM overflow; Engine row 0 PROC count matches between initial open and Refresh; State unavailable rows show field labels before N/A; Flag/Chapter disables phase-control rows outside safe player phase, displays C<ch> T<cur>><target> with green active row when a Turn override is pending, and explains next-phase queuing; non-Title Save State displays (S:<state>); BGM Preview renders and updates BGM <idx>/<total> (#<id>); RNG/Save/BGM all open Talk-font-clean R-HelpBoxes.",
+      "negative_control": "MODERN_CONFIG=release physically omits all Debug-Tools actions and debug_only localization keys (170..172) with zero release byte delta; phase-control rows remain MENU_DISABLED outside safe player phase while preserving TC-DEBUGTOOLS-PROTOTYPE-002 ERR_PENDING safety.",
+      "interactions": "Preserves captureCount==6 diagnostics contract, gDebugToolsProbe (0x02031818), sizeof(sUnitEditor)==0x48, FE8_ARCHIVAL_BUILD exclusion, and zero save-format or SRAM impact.",
+      "save_compatibility": "Zero save-format, compatibility-epoch, or SRAM layout impact.",
+      "cleanup": "Close the hub with B and discard temporary fixtures under build/.",
+      "limitations": "Dormant src/bmdebug.c remains unmodified per repository policy.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanHostTests tools.gba-playtest.tests.test_debugtools_music tools.gba-playtest.tests.test_debugtools_registry tools.gba-playtest.tests.test_debugtools_phase_control -v",
+          "evidence": "tools/gba-playtest/tests/c/debugtools_menus_and_flag_driver.c"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_grado_zh_hans_diagnostics_refresh_and_helpboxes_live -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-diagnostics-check expansion-modern-debugtools-music-check expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_diagnostics_checks.py"
         },
         {
           "command": "make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs",
