@@ -861,8 +861,8 @@ all continuous terrains (`TERRAIN_PLAINS` including `>= 192` mountain foothills,
 `TERRAIN_FLOOR_REGULAR`, `TERRAIN_WALL_REGULAR`, `TERRAIN_FENCE_REGULAR`,
 `TERRAIN_PEAK`, `TERRAIN_MOUNTAIN`, `TERRAIN_CLIFF`, `TERRAIN_RIVER`,
 `TERRAIN_WATER`, `TERRAIN_SEA`, and `TERRAIN_BRIDGE_REGULAR`) satisfy observed
-vanilla FE8 directional 8x8 `.4bpp` subtile compatibility across all 22 maps
-with no `< 192` cutoff;
+vanilla FE8 directional 8x8 4bpp subtile compatibility (decoded in memory from
+committed `ObjectType*.png` sources) across all 22 maps with no `< 192` cutoff;
 `TC2` town maps (`CH06`, `CH09`, `CH14`, `CH15`) wrap every grass-emitting cell
 (`TERRAIN_PLAINS` lawn `128`, `TERRAIN_FOREST`, and grass-backed `Vendor`,
 `Armory`, `Village`, and `Colosseum/Arena` borders) in matching directional

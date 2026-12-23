@@ -11,6 +11,8 @@ import sys
 import unittest
 import xml.etree.ElementTree as ET
 
+from PIL import Image
+
 
 ROOT = Path(__file__).resolve().parents[3]
 GRADO = ROOT / "examples/restoration-of-grado"
@@ -92,6 +94,37 @@ def load_tile_quads(tc_num: int) -> list[tuple[int, int, int, int]]:
     ]
     assert len(quads) == 1024, f"TileConfiguration{tc_num}.S expected 1024 metatiles, got {len(quads)}"
     return quads
+
+
+_PNG_4BPP_CACHE: dict[Path, bytes] = {}
+
+
+def load_object_type_4bpp_from_png(png_path: Path) -> bytes:
+    cached = _PNG_4BPP_CACHE.get(png_path)
+    if cached is not None:
+        return cached
+    with Image.open(png_path) as im:
+        if im.mode not in ("L", "P"):
+            raise ValueError(f"{png_path} expected grayscale L or indexed P PNG, got {im.mode}")
+        w, h = im.size
+        mode = im.mode
+        px = im.tobytes()
+    out = bytearray()
+    for ty in range(0, h, 8):
+        for tx in range(0, w, 8):
+            for row in range(8):
+                base = (ty + row) * w + tx
+                for col in range(0, 8, 2):
+                    if mode == "P":
+                        lo = px[base + col] & 0x0F
+                        hi = px[base + col + 1] & 0x0F
+                    else:
+                        lo = 15 - (px[base + col] >> 4)
+                        hi = 15 - (px[base + col + 1] >> 4)
+                    out.append(lo | (hi << 4))
+    data = bytes(out)
+    _PNG_4BPP_CACHE[png_path] = data
+    return data
 
 
 def build_vanilla_fe8_directional_edges(
@@ -1399,8 +1432,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             742, 743, 745, 774, 777,
         })
 
-        # Build .4bpp-canonicalized observed directional 8x8 subtile compatibility across
-        # all 68 vanilla FE8 maps, all 260 MapChanges, and all TileConfiguration*.S quads.
+        # Build 4bpp-canonicalized observed directional 8x8 subtile compatibility across
+        # all vanilla FE8 maps, all 260 MapChanges, and all TileConfiguration*.S quads
+        # by decoding committed ObjectType*.png sources directly in memory (clean-checkout safe).
         open_ground_mts: dict[int, list[tuple[str, list[int]]]] = {
             1: [("MEADOW", [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165])],
             2: [("ROAD2", [516, 518]), ("LAWN2", [128, 192, 224]), ("FLOOR2", [528, 559, 589, 590])],
@@ -1411,7 +1445,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             8: [("FLOOR8", [946, 948, 979, 1013])],
         }
         ot_by_tc = {
-            n: (ROOT / f"graphics/map/ObjectType{n}.4bpp").read_bytes()
+            n: load_object_type_4bpp_from_png(ROOT / f"graphics/map/ObjectType{n}.png")
             for n in self.tile_configs
         }
         canon_by_4bpp: dict[tuple[bytes, int], str] = {}
@@ -1467,6 +1501,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 )
 
         seen_vanilla: set[tuple[str, str]] = set()
+        ingested_vanilla_maps = 0
         for ch in ch_settings:
             mp = ch["map"]
             ot_sym = asset_syms[mp["obj1Id"]]
@@ -1477,11 +1512,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             if (main_sym, chg_sym) in seen_vanilla:
                 continue
             seen_vanilla.add((main_sym, chg_sym))
-            ot_candidates = list((ROOT / "graphics/map").rglob(f"{ot_sym}.4bpp"))
-            tc_candidates = list((ROOT / "graphics/map").rglob(f"{tc_sym}.S"))
+            ot_candidates = sorted((ROOT / "graphics/map").rglob(f"{ot_sym}.png"))
+            tc_candidates = sorted((ROOT / "graphics/map").rglob(f"{tc_sym}.S"))
             if not ot_candidates or not tc_candidates:
                 continue
-            ot_b = ot_candidates[0].read_bytes()
+            ot_b = load_object_type_4bpp_from_png(ot_candidates[0])
             tc_txt = tc_candidates[0].read_text(encoding="utf-8")
             qs = [
                 tuple((int(tok.strip(), 0) & 0x0FFF) for tok in m.group(1).split(","))
@@ -1504,6 +1539,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             json_p = ROOT / f"graphics/map/layout/{main_sym}.json"
             if not mar_p.exists() or not json_p.exists():
                 continue
+            ingested_vanilla_maps += 1
             meta = json.loads(json_p.read_text(encoding="utf-8"))
             vw, vh = int(meta["width"]), int(meta["height"])
             vraw = mar_p.read_bytes()
@@ -1522,6 +1558,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if val != 0 and 0 <= ox + idx % xs < vw and 0 <= oy + idx // xs < vh:
                                 vg2[oy + idx // xs][ox + idx % xs] = val >> 2
                         _ingest_4bpp_grid(vg2, ot_b, qs)
+        self.assertGreaterEqual(ingested_vanilla_maps, 60)
 
         stamp_landmarks = frozenset({
             "TERRAIN_HOUSE", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY", "TERRAIN_FORT",
