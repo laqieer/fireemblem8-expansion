@@ -190,12 +190,82 @@ class GradoVisualAssetTests(unittest.TestCase):
                         eye_closed = sheet.crop((96, 64, 128, 80)).tobytes()
                         mouth_closed = sheet.crop((0, 80, 32, 96)).tobytes()
                         mouth_open = sheet.crop((32, 80, 64, 96)).tobytes()
+                        mouth_half = sheet.crop((64, 80, 96, 96)).tobytes()
                         minimug = sheet.crop((96, 16, 128, 48)).tobytes()
+                        self.assertEqual(meta["frames"].get("mouthHalf"), [64, 80, 32, 16])
                         self.assertEqual(mouth_closed, main_mouth)
+                        self.assertNotEqual(mouth_half, mouth_closed)
                         self.assertNotEqual(mouth_open, mouth_closed)
+                        self.assertNotEqual(mouth_open, mouth_half)
                         self.assertNotEqual(eye_open, main_eye)
                         self.assertNotEqual(eye_closed, main_eye)
                         self.assertNotEqual(eye_open, eye_closed)
+
+                        # Verify 3-state mouth frames stay strictly aligned to the character's
+                        # drawn resting mouth, never clip the 32x16 frame border, and never stamp
+                        # harsh outline-black (palette idx 1, lum < 25) rectangles (#612).
+                        pal_lums = [
+                            0.299 * pal[ci * 3] + 0.587 * pal[ci * 3 + 1] + 0.114 * pal[ci * 3 + 2]
+                            for ci in range(16)
+                        ]
+                        mouth_bboxes = {}
+                        mouth_diffs = {}
+                        for mouth_label, mouth_patch in (("mouthHalf", mouth_half), ("mouthOpen", mouth_open)):
+                            changed = [
+                                (px, py)
+                                for py in range(16)
+                                for px in range(32)
+                                if main_mouth[py * 32 + px] != mouth_patch[py * 32 + px]
+                            ]
+                            diff_px = len(changed)
+                            border_diff = sum(
+                                1 for px, py in changed if py in (0, 15) or px in (0, 31)
+                            )
+                            new_outline_black = sum(
+                                1
+                                for px, py in changed
+                                if mouth_patch[py * 32 + px] == 1
+                                and main_mouth[py * 32 + px] != 1
+                                and pal_lums[1] < 25.0
+                            )
+                            self.assertTrue(
+                                4 <= diff_px <= 24,
+                                f"{name} {mouth_label} diff_px={diff_px} outside compact FE8 mouth range [4, 24]",
+                            )
+                            self.assertEqual(
+                                border_diff, 0,
+                                f"{name} {mouth_label} clips 32x16 mouth frame border (border_diff={border_diff})",
+                            )
+                            self.assertEqual(
+                                new_outline_black, 0,
+                                f"{name} {mouth_label} introduces harsh outline-black pixels (idx=1, count={new_outline_black})",
+                            )
+                            xs = [px for px, _ in changed]
+                            ys = [py for _, py in changed]
+                            bbox = (min(xs), min(ys), max(xs), max(ys))
+                            self.assertLessEqual(
+                                bbox[2] - bbox[0] + 1, 8,
+                                f"{name} {mouth_label} mouth bbox too wide: {bbox}",
+                            )
+                            self.assertLessEqual(
+                                bbox[3] - bbox[1] + 1, 4,
+                                f"{name} {mouth_label} mouth bbox too tall: {bbox}",
+                            )
+                            mouth_bboxes[mouth_label] = bbox
+                            mouth_diffs[mouth_label] = diff_px
+                        self.assertGreaterEqual(mouth_diffs["mouthOpen"], mouth_diffs["mouthHalf"])
+                        hb, ob = mouth_bboxes["mouthHalf"], mouth_bboxes["mouthOpen"]
+                        self.assertTrue(
+                            ob[0] <= hb[0] and ob[1] <= hb[1] and hb[2] <= ob[2] and hb[3] <= ob[3],
+                            f"{name} mouthHalf bbox {hb} must nest inside mouthOpen bbox {ob}",
+                        )
+                        shifted_mouth = sheet.crop(((mx + 1) * 8, my * 8, (mx + 1) * 8 + 32, my * 8 + 16)).tobytes()
+                        shifted_mouth_diff = sum(a != b for a, b in zip(shifted_mouth, mouth_open))
+                        self.assertGreater(
+                            shifted_mouth_diff, 48,
+                            f"{name} +1-tile horizontal mouth shift must fail alignment threshold",
+                        )
+
                         # Verify blink frames remain pixel-aligned to main_eye (catching any 1-tile anchor shift).
                         for eye_label, eye_patch in (("eyeOpen", eye_open), ("eyeClosed", eye_closed)):
                             diff_px = sum(a != b for a, b in zip(main_eye, eye_patch))
@@ -234,7 +304,22 @@ class GradoVisualAssetTests(unittest.TestCase):
                         self.assertEqual((gdir / "main.4bpp").stat().st_size, 3840)
                         self.assertEqual((gdir / "minimug.4bpp").stat().st_size, 512)
                         self.assertEqual((gdir / "eyes.4bpp").stat().st_size, 512)
-                        self.assertEqual((gdir / "mouth.4bpp").stat().st_size, 1536)
+                        mouth_bin = (gdir / "mouth.4bpp").read_bytes()
+                        self.assertEqual(len(mouth_bin), 1536)
+                        expected_open = b"".join(
+                            _tile_bytes(sheet, 4 + dx, 10 + dy) for dy in range(2) for dx in range(4)
+                        )
+                        expected_half = b"".join(
+                            _tile_bytes(sheet, 8 + dx, 10 + dy) for dy in range(2) for dx in range(4)
+                        )
+                        expected_closed = b"".join(
+                            _tile_bytes(sheet, 0 + dx, 10 + dy) for dy in range(2) for dx in range(4)
+                        )
+                        self.assertEqual(
+                            mouth_bin,
+                            (expected_open + expected_half + expected_closed) * 2,
+                            f"{name} mouth.4bpp must pack (open + half + closed) * 2",
+                        )
                         self.assertEqual((gdir / "palette.agbpal").stat().st_size, 32)
                         self.assertGreater((gdir / "minimug.4bpp.lz").stat().st_size, 4)
                         decomp = _lz77_decompress((gdir / "tileset.4bpp.lz").read_bytes())

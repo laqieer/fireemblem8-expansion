@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         return 2;
     fclose(input);
 
-    if (argc == 3)
+    if (argc == 3 && strcmp(argv[2], "three-state") != 0)
     {
         static const u8 other[256] = {0};
         const void *source = sMouth;
@@ -106,6 +106,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    int three_state = (argc == 3 && strcmp(argv[2], "three-state") == 0);
     data.imgMouth = sMouth;
     face.pFaceInfo = &data;
     mouth.pFaceProc = &face;
@@ -113,12 +114,18 @@ int main(int argc, char **argv)
         for (talk = 0; talk < 3; ++talk)
             for (phase = 0; phase < 4; ++phase)
             {
+                int next_phase = (phase + 1) & 3;
                 face.displayBits = (smile ? FACE_DISP_SMILE : 0)
                     | (talk == 1 ? FACE_DISP_TALK_1 : 0)
                     | (talk == 2 ? FACE_DISP_TALK_2 : 0);
                 mouth.blinkControl = phase;
                 mouth.unk_32 = 0;
-                sExpectedByte = !talk || ((phase + 1) & 3) == 2 ? 0x11 : 0x22;
+                if (!talk || next_phase == 2)
+                    sExpectedByte = 0x11;
+                else if (three_state && (next_phase == 1 || next_phase == 3))
+                    sExpectedByte = 0x33;
+                else
+                    sExpectedByte = 0x22;
                 sTransfers = 0;
                 FaceMouth_Loop(&mouth);
                 if (sTransfers != 1)

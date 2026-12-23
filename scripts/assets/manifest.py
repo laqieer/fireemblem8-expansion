@@ -1460,6 +1460,11 @@ class FormattedPortraitPackageKind:
             "mouthOpen": (32, 80, 32, 16),
         },
     }
+    _optional_frame_layouts = {
+        2: {
+            "mouthHalf": (64, 80, 32, 16),
+        },
+    }
     _main_bytes_by_version = {
         1: 2880,
         2: 3840,
@@ -1472,6 +1477,12 @@ class FormattedPortraitPackageKind:
         if _is_int(version) and version in cls._frame_layouts:
             return cls._frame_layouts[version]
         return cls._frame_layout
+
+    @classmethod
+    def optional_frame_layout_for_version(cls, version):
+        if _is_int(version) and version in cls._optional_frame_layouts:
+            return cls._optional_frame_layouts[version]
+        return {}
 
     def _validate_metadata(self, record, diagnostics):
         metadata_path = record.sources[1]
@@ -1537,8 +1548,15 @@ class FormattedPortraitPackageKind:
             ))
         adapter_version = record.options.get("adapterVersion", 1)
         expected_layout = self.frame_layout_for_version(adapter_version)
+        optional_layout = self.optional_frame_layout_for_version(adapter_version)
+        allowed_layout = dict(expected_layout)
+        allowed_layout.update(optional_layout)
         frames = metadata["frames"]
-        if not isinstance(frames, dict) or set(frames) != set(expected_layout):
+        if (
+            not isinstance(frames, dict)
+            or not set(expected_layout).issubset(frames)
+            or not set(frames).issubset(allowed_layout)
+        ):
             diagnostics.add(GeneratedDataError(
                 "portrait metadata frames must name the six canonical components",
                 record.source_locs[1],
@@ -1548,8 +1566,8 @@ class FormattedPortraitPackageKind:
             not isinstance(frames[name], list)
             or len(frames[name]) != 4
             or any(not _is_int(value) for value in frames[name])
-            or frames[name] != list(expected)
-            for name, expected in expected_layout.items()
+            or frames[name] != list(allowed_layout[name])
+            for name in frames
         ):
             diagnostics.add(GeneratedDataError(
                 "portrait metadata frame geometry must equal the canonical 128x112 layout",
@@ -2779,7 +2797,12 @@ def portrait_component_outputs(records, out_dir):
         tileset_2d = _pack_portrait_tileset_2d(rows, frames)
         mouth_closed = _pack_4bpp(rows, *frames["mouthClosed"])
         mouth_open = _pack_4bpp(rows, *frames["mouthOpen"])
-        mouth = (mouth_open + mouth_open + mouth_closed) * 2
+        mouth_half = (
+            _pack_4bpp(rows, *metadata["frames"]["mouthHalf"])
+            if "mouthHalf" in metadata["frames"]
+            else mouth_open
+        )
+        mouth = (mouth_open + mouth_half + mouth_closed) * 2
         files = _portrait_component_files(record)
         palette_bytes = bytearray()
         for red, green, blue in palette:

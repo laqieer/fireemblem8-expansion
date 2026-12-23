@@ -367,12 +367,14 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
             ecx, ecy, _, _ = v2_frames["eyeClosed"]
             mcx, mcy, _, _ = v2_frames["mouthClosed"]
             mox, moy, _, _ = v2_frames["mouthOpen"]
+            mhx, mhy, _, _ = manifest.FormattedPortraitPackageKind.optional_frame_layout_for_version(2)["mouthHalf"]
             for dy in range(16):
                 for dx in range(32):
                     grid[eoy + dy][eox + dx] = 8 if dx < 16 else 12
                     grid[ecy + dy][ecx + dx] = 9 if dx < 16 else 13
                     grid[mcy + dy][mcx + dx] = 6
                     grid[moy + dy][mox + dx] = 7 if dx < 16 else 10
+                    grid[mhy + dy][mhx + dx] = 8 if dx < 16 else 12
 
             png_rows = []
             for row in grid:
@@ -401,6 +403,7 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
             # Deliberately asymmetric anchors so FACE_DISP_FLIPPED shifts both.
             meta["anchors"] = {"mouth": [3, 5], "eyes": [2, 3]}
             meta["frames"] = {name: list(rect) for name, rect in v2_frames.items()}
+            meta["frames"]["mouthHalf"] = [64, 80, 32, 16]
             metadata_path.write_text(json.dumps(meta), encoding="utf-8")
 
             record = SimpleNamespace(
@@ -586,7 +589,8 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                                 ("unflipped-idle", 3),
                                 ("unflipped-talk-halfblink", 7),
                                 ("unflipped-closedblink", 11),
-                                ("flipped-talk-closedblink", 16),
+                                ("flipped-talk-closedblink", 15),
+                                ("unflipped-talk-halfmouth", 20),
                             )
                         ],
                     })
@@ -602,11 +606,12 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                     v1, p1 = read_cp(1)
                     v2, p2 = read_cp(2)
                     v3, p3 = read_cp(3)
+                    v4, p4 = read_cp(4)
 
-                    self.assertEqual([v0[0], v1[0], v2[0], v3[0]], [0, 1, 2, 3])
-                    self.assertEqual([v0[1], v1[1], v2[1], v3[1]], [7, 8, 8, 8])
-                    self.assertEqual([v0[2], v1[2], v2[2], v3[2]], [0, 0, 0, 0])
-                    self.assertEqual(v3[3], 1)
+                    self.assertEqual([v0[0], v1[0], v2[0], v3[0], v4[0]], [0, 1, 2, 3, 4])
+                    self.assertEqual([v0[1], v1[1], v2[1], v3[1], v4[1]], [7, 8, 8, 8, 7])
+                    self.assertEqual([v0[2], v1[2], v2[2], v3[2], v4[2]], [0, 0, 0, 0, 0])
+                    self.assertEqual(v4[3], 1)
 
                     # Rows 0..8 and upper shoulders render identically in both runs.
                     for p in (p0, p1, p2):
@@ -643,6 +648,12 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                     self.assertEqual(p3["eyes_unflip_l"], hex_color(1))
                     self.assertEqual(p3["eyes_flip_l"], hex_color(13))
                     self.assertEqual(p3["eyes_flip_r"], hex_color(9))
+
+                    # Phase 4: unflipped talking half-open mouth (mouthHalf at offset+8)
+                    # renders distinct pixels from both mouthClosed (6) and mouthOpen (7/10).
+                    self.assertEqual(p4["mouth_unflip_l"], hex_color(8))
+                    self.assertEqual(p4["mouth_unflip_r"], hex_color(12))
+                    self.assertEqual(p4["eyes_unflip_l"], hex_color(1))
 
                     if strip_row9:
                         # Negative control: stripping row-9 packing blanks all

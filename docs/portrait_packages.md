@@ -35,11 +35,14 @@ The fixed sheet grid is deliberately not inferred:
 Every component rectangle must remain a multiple of 8 pixels in both axes.
 Generated 4bpp data is emitted in GBA 8x8 tile order with the left pixel in
 each byte's low nibble; it is never serialized in image scanline order.
-The generated mouth component has six 32x16 slots: open, open, closed for
-smiling and the same three for non-smiling. The two authored frames are
-reused because this package format does not supply separate smile or
-intermediate-mouth artwork. This supplies every frame consumed by the native
-face renderer without changing existing-component aliases.
+The generated mouth component has six 32x16 slots: open, half-open, closed for
+smiling and the same three for non-smiling (1,536 bytes total). In
+`adapterVersion: 1` (and `adapterVersion: 2` when `mouthHalf` is omitted),
+`mouthOpen` is duplicated into the half-open slot for backward compatibility.
+`adapterVersion: 2` packages may optionally declare `"mouthHalf": [64, 80, 32, 16]`
+in `metadata.json` to pack a distinct intermediate speaking frame consumed by
+`FaceMouth_Loop` (`offset + 8` on talking phases 1 and 3) without changing
+component sizes or existing-component aliases.
 
 The adapter rejects missing/multiple sheets, non-indexed/interlaced/wrong-size
 PNG data, palette violations, JASC disagreement, unsafe or untracked paths,
