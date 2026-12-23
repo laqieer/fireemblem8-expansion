@@ -11498,11 +11498,14 @@ static void RunLegalTurnClearabilitySuite(void)
                         healerU->items[0] = MakeNewItem(ITEM_STAFF_PHYSIC);
                         gBmMapUnit[9][7] = healerU->index;
 
+                        foeU->pClassData = &gClassData[CLASS_SAGE];
                         foeU->maxHP = 60; foeU->curHP = 50;
-                        foeU->pow = 22; foeU->spd = 10; /* 10 Mt + 22 Mag - 10 Res = 22 counter + 22 EP! */
+                        foeU->pow = 22; foeU->skl = 30; foeU->spd = 10; /* Elfire (85 Hit + 60 Skl = 145 vs 35 Avo = 100% Hit, 0% Crit, 22 dmg)! */
+                        foeU->ranks[ITYPE_ANIMA] = WPN_EXP_A;
+                        foeU->items[0] = MakeNewItem(ITEM_ANIMA_ELFIRE);
 
                         attacker->maxHP = 44; attacker->curHP = 44; /* 44 - 22 = 22 <= 22 threat -> needs heal! */
-                        attacker->pow = 12; attacker->skl = 30; attacker->spd = 10; attacker->lck = 30; attacker->res = 10;
+                        attacker->pow = 12; attacker->skl = 30; attacker->spd = 10; attacker->lck = 15; attacker->res = 10;
                         attacker->state = 0;
                         InitRN(1);
 
@@ -11510,9 +11513,7 @@ static void RunLegalTurnClearabilitySuite(void)
                                    attacker, GRADO_CHAPTER_CH17, NULL,
                                    GetROMChapterStruct(GRADO_CHAPTER_CH17), 1, NULL, -1, -1,
                                    &rFin, &rHeal, &outFin, &outBh, &sz, &esc, &shp, &hClaim, &bhRep) == 1);
-                        /* Ensure combat took counter damage (`< 44`) and bound heal restores `attacker`, NOT `decoy`! */
-                        if (attacker->curHP >= 44)
-                            attacker->curHP = 22;
+                        EXPECT(attacker->curHP == 22); /* real deterministic counterattack reduced HP 44 -> 22! */
                         EXPECT(outBh.valid == 1 && outBh.healer == healerU && outBh.target == attacker);
                         EXPECT(LegalExecuteBoundHeal(&outBh, &bhRep) == 1);
                         EXPECT(attacker->curHP == 44); /* healed to 44 > 22 threat! */
