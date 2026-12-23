@@ -1,11 +1,14 @@
 #include "global.h"
 
-/* Restoration of Grado Opening Animation graphics provider (#600).
- * Replaces the five non-returning vanilla FE8 cut-in heroes (Ephraim, Eirika,
- * Joshua, Seth, Myrrh) and Lord name sprites with Restoration of Grado's five
- * core leads (Duessel, Amelia, Cormag, Knoll, Natasha) and "Duessel" / "Amelia"
- * 1D OAM name sprites, while preserving returning Grado cast (L'Arachel,
- * Saleh, Tethys) and stock uncut 2,432-frame OP movie A/V synchronization.
+/* Restoration of Grado Opening Animation graphics provider (#600 / #609).
+ * Runs 100% stock src/opanim-main.c and src/data/opanim.c while replacing:
+ * 1) First-half 8 cut-in heroes & Lord names with Core 5 (Duessel, Amelia,
+ *    Cormag, Knoll, Natasha) + Original 3 (Vera, Perrin, Reva) and 1D OAM
+ *    "Duessel" / "Amelia" name sprites.
+ * 2) Second-half 11 non-returning Face Montage portraits with Grado's 8
+ *    original playable allies (Odo, Perrin, Reva, Rein, Vera, Falk, Halric,
+ *    Elna) + Ingrid, Weiss, and Roderich, keeping all 24 returning Grado cast
+ *    members (including Marisa in Seg 2) in their exact official segments.
  */
 
 u8 ALIGNED(4) Img_OpAnimWorldMap[] = INCBIN_U8("graphics/op_anim/OpAnimWorldMap.feimg4.bin.lz");
@@ -51,11 +54,11 @@ u8 ALIGNED(4) Img_OpAnimJoshua2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimCorm
 u8 ALIGNED(4) Tsa_OpAnimJoshua[] = INCBIN_U8("graphics/op_anim/grado/OpAnimCormag.map.bin.lz");
 u8 ALIGNED(4) Tsa_OpAnimJoshua2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimCormag2.map.bin.lz");
 u16 ALIGNED(4) Pal_OpAnimJoshua[] = INCBIN_U16("graphics/op_anim/grado/OpAnimCormag.gbapal");
-u8 ALIGNED(4) Img_OpAnimLArachel[] = INCBIN_U8("graphics/op_anim/OpAnimLArachel.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimLArachel2[] = INCBIN_U8("graphics/op_anim/OpAnimLArachel2.4bpp.lz");
-u8 ALIGNED(4) Tsa_OpAnimLArachel[] = INCBIN_U8("graphics/op_anim/OpAnimLArachel.map.bin.lz");
-u8 ALIGNED(4) Tsa_OpAnimLArachel2[] = INCBIN_U8("graphics/op_anim/OpAnimLArachel2.map.bin.lz");
-u16 ALIGNED(4) Pal_OpAnimLArachel[] = INCBIN_U16("graphics/op_anim/OpAnimLArachel.gbapal");
+u8 ALIGNED(4) Img_OpAnimLArachel[] = INCBIN_U8("graphics/op_anim/grado/OpAnimVera.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimLArachel2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimVera2.4bpp.lz");
+u8 ALIGNED(4) Tsa_OpAnimLArachel[] = INCBIN_U8("graphics/op_anim/grado/OpAnimVera.map.bin.lz");
+u8 ALIGNED(4) Tsa_OpAnimLArachel2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimVera2.map.bin.lz");
+u16 ALIGNED(4) Pal_OpAnimLArachel[] = INCBIN_U16("graphics/op_anim/grado/OpAnimVera.gbapal");
 u8 ALIGNED(4) Img_OpAnimSeth[] = INCBIN_U8("graphics/op_anim/grado/OpAnimKnoll.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimSeth2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimKnoll2.4bpp.lz");
 u8 ALIGNED(4) Tsa_OpAnimSeth[] = INCBIN_U8("graphics/op_anim/grado/OpAnimKnoll.map.bin.lz");
@@ -66,20 +69,20 @@ u8 ALIGNED(4) Img_OpAnimMyrrh2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimNatas
 u8 ALIGNED(4) Tsa_OpAnimMyrrh[] = INCBIN_U8("graphics/op_anim/grado/OpAnimNatasha.map.bin.lz");
 u8 ALIGNED(4) Tsa_OpAnimMyrrh2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimNatasha2.map.bin.lz");
 u16 ALIGNED(4) Pal_OpAnimMyrrh[] = INCBIN_U16("graphics/op_anim/grado/OpAnimNatasha.gbapal");
-u8 ALIGNED(4) Img_OpAnimSaleh[] = INCBIN_U8("graphics/op_anim/OpAnimSaleh.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimSaleh2[] = INCBIN_U8("graphics/op_anim/OpAnimSaleh2.4bpp.lz");
-u8 ALIGNED(4) Tsa_OpAnimSaleh[] = INCBIN_U8("graphics/op_anim/OpAnimSaleh.map.bin.lz");
-u8 ALIGNED(4) Tsa_OpAnimSaleh2[] = INCBIN_U8("graphics/op_anim/OpAnimSaleh2.map.bin.lz");
-u16 ALIGNED(4) Pal_OpAnimSaleh[] = INCBIN_U16("graphics/op_anim/OpAnimSaleh.gbapal");
-u8 ALIGNED(4) Img_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/OpAnimTethys.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimTethys2[] = INCBIN_U8("graphics/op_anim/OpAnimTethys2.4bpp.lz");
-u8 ALIGNED(4) Tsa_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/OpAnimTethys.map.bin.lz");
-u8 ALIGNED(4) Tsa_OpAnimTethys2[] = INCBIN_U8("graphics/op_anim/OpAnimTethys2.map.bin.lz");
-u8 ALIGNED(4) Pal_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/OpAnimTethys.gbapal");
+u8 ALIGNED(4) Img_OpAnimSaleh[] = INCBIN_U8("graphics/op_anim/grado/OpAnimPerrin.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimSaleh2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimPerrin2.4bpp.lz");
+u8 ALIGNED(4) Tsa_OpAnimSaleh[] = INCBIN_U8("graphics/op_anim/grado/OpAnimPerrin.map.bin.lz");
+u8 ALIGNED(4) Tsa_OpAnimSaleh2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimPerrin2.map.bin.lz");
+u16 ALIGNED(4) Pal_OpAnimSaleh[] = INCBIN_U16("graphics/op_anim/grado/OpAnimPerrin.gbapal");
+u8 ALIGNED(4) Img_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/grado/OpAnimReva.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimTethys2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimReva2.4bpp.lz");
+u8 ALIGNED(4) Tsa_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/grado/OpAnimReva.map.bin.lz");
+u8 ALIGNED(4) Tsa_OpAnimTethys2[] = INCBIN_U8("graphics/op_anim/grado/OpAnimReva2.map.bin.lz");
+u8 ALIGNED(4) Pal_OpAnimTethys[] = INCBIN_U8("graphics/op_anim/grado/OpAnimReva.gbapal");
 u8 ALIGNED(4) Pal_OpanimGfx_0[] = INCBIN_U8("graphics/op_anim/08ADBE78.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceRennac[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRennac.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceRennacShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRennacShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceRennac[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRennac.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceRennac[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceIngrid.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceRennacShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceIngridShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceRennac[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceIngrid.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceLArachel[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLArachel.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceLArachelShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLArachelShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceLArachel[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLArachel.gbapal");
@@ -98,30 +101,30 @@ u8 ALIGNED(4) Pal_OpAnimFaceTethys[] = INCBIN_U8("graphics/op_anim/OpAnimFaceTet
 u8 ALIGNED(4) Img_OpAnimFaceMarisa[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMarisa.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceMarisaShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMarisaShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceMarisa[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMarisa.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceGarcia[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGarcia.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceGarciaShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGarciaShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceGarcia[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGarcia.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceRoss[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRoss.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceRossShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRossShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceRoss[] = INCBIN_U8("graphics/op_anim/OpAnimFaceRoss.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceGarcia[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceHalric.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceGarciaShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceHalricShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceGarcia[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceHalric.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceRoss[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceReva.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceRossShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRevaShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceRoss[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceReva.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceVanessa[] = INCBIN_U8("graphics/op_anim/OpAnimFaceVanessa.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceVanessaShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceVanessaShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceVanessa[] = INCBIN_U8("graphics/op_anim/OpAnimFaceVanessa.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceTana[] = INCBIN_U8("graphics/op_anim/OpAnimFaceTana.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceTanaShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceTanaShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceTana[] = INCBIN_U8("graphics/op_anim/OpAnimFaceTana.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceSyrene[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSyrene.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceSyreneShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSyreneShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceSyrene[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSyrene.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceGilliam[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGilliam.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceGilliamShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGilliamShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceGilliam[] = INCBIN_U8("graphics/op_anim/OpAnimFaceGilliam.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceInnes[] = INCBIN_U8("graphics/op_anim/OpAnimFaceInnes.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceInnesShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceInnesShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceInnes[] = INCBIN_U8("graphics/op_anim/OpAnimFaceInnes.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceMoulder[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMoulder.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceMoulderShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMoulderShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceMoulder[] = INCBIN_U8("graphics/op_anim/OpAnimFaceMoulder.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceSyrene[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceVera.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceSyreneShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceVeraShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceSyrene[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceVera.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceGilliam[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceOdo.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceGilliamShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceOdoShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceGilliam[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceOdo.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceInnes[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRein.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceInnesShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceReinShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceInnes[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRein.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceMoulder[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceElna.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceMoulderShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceElnaShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceMoulder[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceElna.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceColm[] = INCBIN_U8("graphics/op_anim/OpAnimFaceColm.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceColmShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceColmShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceColm[] = INCBIN_U8("graphics/op_anim/OpAnimFaceColm.gbapal");
@@ -140,24 +143,24 @@ u8 ALIGNED(4) Pal_OpAnimFaceAmelia[] = INCBIN_U8("graphics/op_anim/OpAnimFaceAme
 u8 ALIGNED(4) Img_OpAnimFaceNatasha[] = INCBIN_U8("graphics/op_anim/OpAnimFaceNatasha.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceNatashaShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceNatashaShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceNatasha[] = INCBIN_U8("graphics/op_anim/OpAnimFaceNatasha.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceLute[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLute.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceLuteShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLuteShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceLute[] = INCBIN_U8("graphics/op_anim/OpAnimFaceLute.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceLute[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceWeiss.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceLuteShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceWeissShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceLute[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceWeiss.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceArtur[] = INCBIN_U8("graphics/op_anim/OpAnimFaceArtur.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceArturShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceArturShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceArtur[] = INCBIN_U8("graphics/op_anim/OpAnimFaceArtur.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceKyle[] = INCBIN_U8("graphics/op_anim/OpAnimFaceKyle.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceKyleShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceKyleShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceKyle[] = INCBIN_U8("graphics/op_anim/OpAnimFaceKyle.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceKyle[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceFalk.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceKyleShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceFalkShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceKyle[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceFalk.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceFranz[] = INCBIN_U8("graphics/op_anim/OpAnimFaceFranz.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceFranzShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceFranzShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceFranz[] = INCBIN_U8("graphics/op_anim/OpAnimFaceFranz.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceForde[] = INCBIN_U8("graphics/op_anim/OpAnimFaceForde.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceFordeShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceFordeShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceForde[] = INCBIN_U8("graphics/op_anim/OpAnimFaceForde.gbapal");
-u8 ALIGNED(4) Img_OpAnimFaceSeth[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSeth.4bpp.lz");
-u8 ALIGNED(4) Img_OpAnimFaceSethShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSethShadow.4bpp.lz");
-u8 ALIGNED(4) Pal_OpAnimFaceSeth[] = INCBIN_U8("graphics/op_anim/OpAnimFaceSeth.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceForde[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFacePerrin.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceFordeShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFacePerrinShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceForde[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFacePerrin.gbapal");
+u8 ALIGNED(4) Img_OpAnimFaceSeth[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRoderich.4bpp.lz");
+u8 ALIGNED(4) Img_OpAnimFaceSethShadow[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRoderichShadow.4bpp.lz");
+u8 ALIGNED(4) Pal_OpAnimFaceSeth[] = INCBIN_U8("graphics/op_anim/grado/OpAnimFaceRoderich.gbapal");
 u8 ALIGNED(4) Img_OpAnimFaceDuessel[] = INCBIN_U8("graphics/op_anim/OpAnimFaceDuessel.4bpp.lz");
 u8 ALIGNED(4) Img_OpAnimFaceDuesselShadow[] = INCBIN_U8("graphics/op_anim/OpAnimFaceDuesselShadow.4bpp.lz");
 u8 ALIGNED(4) Pal_OpAnimFaceDuessel[] = INCBIN_U8("graphics/op_anim/OpAnimFaceDuessel.gbapal");

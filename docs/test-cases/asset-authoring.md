@@ -210,8 +210,9 @@ Set 0 with `CLASS_RECRUIT` (Amelia), `CLASS_GREAT_KNIGHT` (Duessel),
 `CLASS_CLERIC` (Natasha), `CLASS_SHAMAN` (Knoll), `CLASS_WYVERN_RIDER`
 (Cormag), `CLASS_PALADIN`, `CLASS_GENERAL`, `CLASS_SOLDIER`,
 `CLASS_MAGE_KNIGHT_F`, `CLASS_SUMMONER`, and `CLASS_WYVERN_LORD`, omitting
-vanilla Eirika/Ephraim Lord entries; Grado's `opanim-main.c` Face Montage opens
-with Amelia, Duessel, and Natasha and closes with Amelia and Duessel. The
+vanilla Eirika/Ephraim Lord entries; Grado uses stock `src/opanim-main.c`
+paired with `examples/restoration-of-grado/providers/data_opanim_gfx.c` so all
+12 Face Montage segments render with Grado's cast (`TC-GRADO-OP-MOVIE-SYNC-001`). The
 authored trilingual sequel narration (`SCN-WM-PROLOGUE-OP` /
 `GRADO_MSG_SCN_WM_PROLOGUE_OP`) has zero missing Grado talk-font glyphs, lines
 `<= 212px`, exact `4` `[BreakTalk]` tokens paired with `4` `TEXTCONT` / `5`
@@ -228,8 +229,8 @@ when the built ROM/ELF or libmGBA is absent.
 ### Negative control
 
 `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
-exclude all four new visual/opening providers (`data_titlescreen.c`,
-`localized_ui_graphics.c`, `opanim-main.c`, `opinfo.c`), keeping stock
+exclude Grado's visual/opening providers (`data_titlescreen.c`,
+`localized_ui_graphics.c`, `data_opanim_gfx.c`, `gamecontrol.c`, `opinfo.c`), keeping stock
 `"THE SACRED STONES"` / `"聖魔の光石"` / `"圣魔之光石"` title graphics, stock
 `CLASS_EIRIKA_LORD` Class Set 0, stock Rennac/L'Arachel/Dozla face montage,
 and stock `CHARACTER_EIRIKA` + `0x08DB` `EventScrWM_Prologue_Beginning`
@@ -261,11 +262,12 @@ on test exit. The redundant post-New-Game vanilla `gProcScr_OpSubtitle`
 ancient-legend monologue is bypassed under `TC-GRADO-OPENING-CLEAN-001`
 ([#585](https://github.com/laqieer/fireemblem8-expansion/issues/585)), while
 the pre-Title-Screen OP movie (`ProcScr_OpAnim`) runs the full uncut
-`2,432`-frame sequence synchronized with `SONG_THE_VALIANT` and replaces the
-five non-returning FE8 cut-in heroes and Lord names with Restoration of Grado's
-Core 5 (`Duessel`, `Amelia`, `Cormag`, `Knoll`, `Natasha`) under
-`TC-GRADO-OP-MOVIE-SYNC-001`
-([#600](https://github.com/laqieer/fireemblem8-expansion/issues/600)).
+`2,432`-frame sequence synchronized with `SONG_THE_VALIANT` and replaces all
+eight first-half hero cut-ins (`Core 5 + Vera, Perrin, Reva`), Lord names, and
+all eleven non-returning second-half Face Montage portraits under
+`TC-GRADO-OP-MOVIE-SYNC-001` and `TC-OPANIM-OBJWIN-001`
+([#600](https://github.com/laqieer/fireemblem8-expansion/issues/600),
+[#609](https://github.com/laqieer/fireemblem8-expansion/issues/609)).
 
 ## TC-GRADO-OPENING-CLEAN-001: Restoration of Grado opening skips redundant post-New-Game OpSubtitle legend monologue
 
@@ -296,8 +298,8 @@ In `examples/restoration-of-grado/providers/gamecontrol.c`,
 `GameCtrlStartIntroMonologue` omits any relocation to `StartIntroMonologue`
 while `gProcScr_GameControl` remains bound to `GameCtrlStartIntroMonologue`.
 Restoration of Grado uses stock uncut `src/data/opanim.c` (`ProcScr_OpAnim`)
-paired with `examples/restoration-of-grado/providers/data_opanim_gfx.c` and
-`examples/restoration-of-grado/providers/opanim-main.c` (`TC-GRADO-OP-MOVIE-SYNC-001`),
+and stock `src/opanim-main.c` paired with
+`examples/restoration-of-grado/providers/data_opanim_gfx.c` (`TC-GRADO-OP-MOVIE-SYNC-001`),
 preserving `PROC_LABEL(99)` for button skip.
 In headless libmGBA on the built `primary` ROM, starting New Game across EN,
 JA, and ZH-Hans never spawns `gProcScr_OpSubtitle` (`saw_opsubtitle == false`)
@@ -308,10 +310,9 @@ while flowing directly into `EventScrWM_Prologue_Beginning` -> CH-00
 
 `FE8_PROJECT=default` and
 `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference` omit
-`providers/gamecontrol.c`, `providers/data_opanim_gfx.c`, and
-`providers/opanim-main.c`, and stock `src/gamecontrol.c` /
-`src/data/data_opanim_gfx.c` retain `StartIntroMonologue` and all vanilla FE8
-hero cut-ins untouched.
+`providers/gamecontrol.c` and `providers/data_opanim_gfx.c`, and stock
+`src/gamecontrol.c` / `src/data/data_opanim_gfx.c` retain `StartIntroMonologue`
+and all vanilla FE8 hero cut-ins untouched.
 
 ### Interactions and save compatibility
 
@@ -415,10 +416,74 @@ Temporary build-local test directories under `build/` are removed automatically
 on test exit. Subjective typography/legibility aesthetics on the live GBA
 title background are additionally verified by visual screenshot inspection.
 
+## TC-OPANIM-OBJWIN-001: Modern GCC OpAnim Face Montage OAM window table preservation
+
+- **Feature / originating issue:** `grado-title-opening-op` /
+  [issue #609](https://github.com/laqieer/fireemblem8-expansion/issues/609).
+- **Supported configuration or artifact:** modern `arm-none-eabi` AAPCS builds
+  across `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado` (`primary`,
+  `reference`, `en-backup`, `ja-backup`, `zh-Hans-backup`) plus archival
+  `make legacy`.
+- **Prerequisites and clean starting state:** run from the repository root with
+  Python 3, the supported `arm-none-eabi` toolchain, and headless `libmGBA`.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op.GradoTitleOpeningOpTests.test_data_aa6bfa_obj_window_tables_preserve_full_oam_entries -v`.
+2. Build `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`
+   and run `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`.
+
+### Expected result
+
+Compiling `src/data/data_AA6BFA.c` with modern `arm-none-eabi-gcc` (`-std=gnu11 -O2`)
+emits complete packed `u16 count` + `struct OamObject objects[N]` symbols for
+all six Opening Face Montage OAM window tables:
+`Obj_OpanimTitleFlyInSeg2ObjWindow` (`count=2`, `14` B),
+`Obj_OpanimTitleFlyInSeg3ObjWindow` (`count=7`, `44` B),
+`Obj_OpanimTitleFlyInSeg4ObjWindow` (`count=3`, `20` B),
+`Obj_OpanimTitleFlyInSeg10ObjWindow` (`count=8`, `50` B),
+`Obj_OpanimTitleFlyInSeg9ObjWindow` (`count=9`, `56` B), and
+`Obj_OpanimTitleFlyInSeg12ObjWindow` (`count=8`, `52` B), with every OAM entry
+preserving exact `(shape | y, size | x, 0x03C0)` words (ORed with `OAM0_WINDOW`
+at runtime by `PutSpriteExt`). In live `libmGBA`, all
+twelve `OpAnimTitleFlyInSeg1..12` segments render non-black face window pixels
+(`>= 5,500` pixels per segment), Marisa's bottom-right quadrant in `Seg 2` is
+unclipped (`>= 3,500` non-black pixels), and all four vertical column windows
+in `Seg 10` render completely (`>= 4,000` non-black pixels per column).
+
+### Negative control
+
+Compiling the pre-fix GNU zero-length array definition
+(`struct OamObjectList { u16 count; struct OamObject objects[0]; } __attribute__((packed));`)
+under `arm-none-eabi-gcc -std=gnu11 -O2` discards all brace-initialized OAM
+entries down to `2` bytes (`len(raw) == 2 < 2 + count * 6`) and fails
+`_validate_oam_window_symbol`; pre-fix builds rendered `0` non-black pixels
+across `Seg 2, 3, 6, 7, 8, 9, 11` and sliced black cutouts in `Seg 10`.
+
+### Interactions and save compatibility
+
+Fixes `src/data/data_AA6BFA.c` across both `FE8_PROJECT=default` and
+`FE8_PROJECT=restoration-of-grado` while preserving exact archival 2-byte symbol
+sizes (`14, 44, 20, 50, 56, 52` B). Zero RAM or save-compatibility impact
+(`EXPANSION_SAVE_COMPAT_EPOCH=256` unchanged).
+
+### Automation
+
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
+  verifies ARM `.rodata` symbol sizes/words, the `objects[0]` negative control,
+  and live `libmGBA` PPU window rendering across all 12 Face Montage segments.
+
+### Cleanup and limitations
+
+Temporary build-local test directories under `build/` are removed automatically
+on test exit.
+
 ## TC-GRADO-OP-MOVIE-SYNC-001: Uncut 2,432-frame OP movie BGM synchronization and Restoration of Grado core-cast cut-ins and Lord name sprites
 
 - **Feature / originating issue:** `grado-title-opening-op` /
-  [issue #600](https://github.com/laqieer/fireemblem8-expansion/issues/600).
+  [issue #600](https://github.com/laqieer/fireemblem8-expansion/issues/600),
+  [issue #609](https://github.com/laqieer/fireemblem8-expansion/issues/609).
 - **Supported configuration or artifact:** modern AAPCS source checkout with
   `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`,
   `zh-Hans-backup`), Python 3, Pillow, `tools/gbagfx/gbagfx`, the supported
@@ -440,62 +505,73 @@ title background are additionally verified by visual screenshot inspection.
 
 ### Expected result
 
-`examples/restoration-of-grado/project.mk` omits the truncated
-`providers/data_opanim.c` override (which previously cut `ProcScr_OpAnim` from
-`2,432` frames to `1,040` frames and broke `SONG_THE_VALIANT` synchronization)
-and wires `src/data/data_opanim_gfx.c=examples/restoration-of-grado/providers/data_opanim_gfx.c`
+`examples/restoration-of-grado/project.mk` omits custom `providers/data_opanim.c`
+and `providers/opanim-main.c` overrides (running stock uncut `src/data/opanim.c`
+and stock `src/opanim-main.c`) and wires
+`src/data/data_opanim_gfx.c=examples/restoration-of-grado/providers/data_opanim_gfx.c`
 across all four non-reference Grado profiles (`primary`, `en-backup`,
-`ja-backup`, `zh-Hans-backup`). Under `graphics/op_anim/grado/`, all five
-character 11-bank (`176`-color = `352`-byte) `.pal` files convert via `gbagfx`
-with index `0` (`0x7C1F`) reserved per bank; all eight `256x160` Lord canvases
-(`OpAnimDuessel`, `Blur1..3`, `OpAnimAmelia`, `Blur1..3`) convert to `8,192`-byte
-`.4bpp` streams with tile `0` all-zero transparent (`bytes(32)`), `.map.bin`
-tile indices strictly `<= 255` (preventing `Blur2` `dst[i] += 0x100` from
-carrying into `HFLIP` bit 10), palette banks `<= 10`, and widening horizontal
-motion-blur spans; all five `512x160` dual-sheet close-up and scroll-in sets
-(`OpAnimDuesselClose1/2`, `OpAnimAmeliaClose1/2`, `OpAnimCormag/2`,
-`OpAnimKnoll/2`, `OpAnimNatasha/2`) stay within `<= 511` tiles and populate
-their active `BG_HOFS` screen columns; and `duessel_amelia_name.png` (`32x136`,
-`68` tiles = `2,176` B) encodes blurred and sharp 1D OAM italic serif
-`"Duessel"` (`80x16`, right-aligned near `x=80`) and `"Amelia"` (`56x16`,
-left-aligned near `x=0`) sprites. In the built `primary` ROM and live headless
-`libmGBA`, all replaced `data_opanim_gfx` payloads link byte-for-byte while
-returning Grado allies (`L'Arachel`, `Saleh`, `Tethys`) remain preserved;
+`ja-backup`, `zh-Hans-backup`). Under `graphics/op_anim/grado/`, all eight
+first-half character 11-bank (`176`-color = `352`-byte) `.pal` files (`Duessel`,
+`Amelia`, `Cormag`, `Vera`, `Knoll`, `Natasha`, `Perrin`, `Reva` — Core 5 +
+Original 3) convert via `gbagfx` with index `0` (`0x7C1F`) reserved per bank;
+all eight `256x160` Lord canvases (`OpAnimDuessel`, `Blur1..3`, `OpAnimAmelia`,
+`Blur1..3`) convert to `8,192`-byte `.4bpp` streams with tile `0` all-zero
+transparent (`bytes(32)`), `.map.bin` tile indices strictly `<= 255`
+(preventing `Blur2` `dst[i] += 0x100` from carrying into `HFLIP` bit 10),
+palette banks `<= 10`, and widening horizontal motion-blur spans; all eight
+`512x160` dual-sheet close-up and scroll-in sets (`OpAnimDuesselClose1/2`,
+`OpAnimAmeliaClose1/2`, `OpAnimCormag/2`, `OpAnimVera/2`, `OpAnimKnoll/2`,
+`OpAnimNatasha/2`, `OpAnimPerrin/2`, `OpAnimReva/2`) stay within `<= 511` tiles
+and populate their active `BG_HOFS` screen columns; all eleven second-half
+`OpAnimFace<Name>.png` + `.pal` + `Shadow.png` sets (`Ingrid`, `Halric`, `Reva`,
+`Vera`, `Odo`, `Rein`, `Elna`, `Weiss`, `Falk`, `Perrin`, `Roderich`) fit
+strictly inside their target segment `OAM0_WINDOW` bounds; and
+`duessel_amelia_name.png` (`32x136`, `68` tiles = `2,176` B) encodes blurred and
+sharp 1D OAM italic serif `"Duessel"` (`80x16`) and `"Amelia"` (`56x16`)
+sprites. In the built `primary` ROM and live headless `libmGBA`, all `90`
+replaced `data_opanim_gfx` symbols (`57` first-half + `33` second-half) and all
+`72` preserved returning `OpAnimFace*` symbols (`Marisa`, `Ewan`, `Tethys`,
+`Gerik`, `LArachel`, `Dozla`, `Vanessa`, `Tana`, `Colm`, `Neimi`, `Artur`,
+`Franz`, `Duessel`, `Selena`, `Glen`, `Knoll`, `Cormag`, `Amelia`, `Natasha`,
+`Valter`, `Riev`, `Caellach`, `Lyon`, `Vigarde`) link byte-for-byte;
 `OBJ_VRAM0 + 0x08C0` (`0x060108C0`) matches `duessel_amelia_name.4bpp` across
 `en`, `ja`, and `zh-Hans`; unskipped `ProcScr_OpAnim` executes all eight
-character cut-in slots (`cutin_hit_mask == 0x7FF`), hits `OpAnimGatherUnitsMain`
-within frames `1,752..1,764` and `OpAnimFaceMontageBegin` within frames
-`1,965..1,976`, and completes within frames `2,428..2,440` with
+character cut-in slots (`cutin_hit_mask == 0x7FF`), renders non-black visible
+portraits across all twelve `OpAnimTitleFlyInSeg1..12` segments, hits
+`OpAnimGatherUnitsMain` within frames `1,752..1,764` and `OpAnimFaceMontageBegin`
+within frames `1,965..1,976`, and completes within frames `2,428..2,440` with
 `gMPlayInfo_BGM1` status `0x000000DB` (matching stock uncut FE8); and the live
-GBA PPU renders pixel-exact `"Duessel"` (`x=152..231, y=136..151`), `"Amelia"`
-(`x=8..63, y=136..151`), and six distinct non-zero scroll-in framebuffers.
+GBA PPU renders pixel-exact `"Duessel"`, `"Amelia"`, six distinct non-zero
+scroll-in framebuffers, and twelve distinct non-black Face Montage segments.
 
 ### Negative control
 
 `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
 omit `providers/data_opanim_gfx.c` and keep stock `src/data/data_opanim_gfx.c`
-(`Ephraim`, `Eirika`, `Joshua`, `Seth`, `Myrrh`, and `eph_eirika_name.png`)
-untouched; the pre-fix `1,040`-frame cut sequence (`gather_frame=365`,
-`montage_frame=577`, `end_bgm_status=0xFF`) fails `op_frames`, `gather_frame`,
-`montage_frame`, `end_bgm_status == 0x000000DB`,
-and `cutin_hit_mask`; and non-zero tile `0`, `Blur2` `tid > 255`, or vertically
-flipped PPU name strips fail their respective assertions.
+(`Ephraim`, `Eirika`, `Joshua`, `L'Arachel`, `Seth`, `Myrrh`, `Saleh`, `Tethys`,
+vanilla `OpAnimFace*`, and `eph_eirika_name.png`) untouched; the pre-fix
+`1,040`-frame cut sequence fails `op_frames`, `gather_frame`, `montage_frame`,
+`end_bgm_status == 0x000000DB`, and `cutin_hit_mask`; and non-zero tile `0`,
+`Blur2` `tid > 255`, out-of-window `OpAnimFace*` pixels, miswired ROM symbols,
+or vertically flipped PPU name strips fail their respective assertions.
 
 ### Interactions and save compatibility
 
 Project-scoped under `examples/restoration-of-grado/project.mk`,
-`examples/restoration-of-grado/providers/`, and `graphics/op_anim/grado/`.
-Dependencies and conflicts: none (`none`). Zero changes to `src/`, zero
-EWRAM/IWRAM delta, and preserves Grado schema v1
+`examples/restoration-of-grado/providers/data_opanim_gfx.c`, and
+`graphics/op_anim/grado/`, paired with the `src/data/data_AA6BFA.c` OAM window
+fix (`TC-OPANIM-OBJWIN-001`). Dependencies: `TC-OPANIM-OBJWIN-001`. Conflicts:
+none (`none`). Zero EWRAM/IWRAM delta, and preserves Grado schema v1
 (`EXPANSION_SAVE_COMPAT_EPOCH=256`).
 
 ### Automation
 
 - `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v`
-  verifies 11-bank palettes, `256x160` / `512x160` tile/TSA/BG_HOFS invariants,
-  1D OAM name sprites, ROM payload embedding, live `OBJ_VRAM0 + 0x08C0` across
-  `en`/`ja`/`zh-Hans`, exact `2,432`-frame BGM synchronization, and live PPU
-  rendering of `"Duessel"` and `"Amelia"`.
+  verifies 8-hero 11-bank palettes, `256x160` / `512x160` tile/TSA/BG_HOFS
+  invariants, 11 `OpAnimFace*` window-fit bounds, 1D OAM name sprites, 90+72 ROM
+  symbol payloads, live `OBJ_VRAM0 + 0x08C0` across `en`/`ja`/`zh-Hans`, exact
+  `2,432`-frame BGM synchronization, and live PPU rendering of `"Duessel"`,
+  `"Amelia"`, all 8 cut-ins, and all 12 Face Montage segments.
 
 ### Cleanup and limitations
 

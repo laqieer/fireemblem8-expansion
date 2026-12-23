@@ -9,13 +9,6 @@ struct OamObject
     u16 oam2;
 } __attribute__((packed));
 
-/* A sprite object list: a count followed by `count` packed OAM objects. */
-struct OamObjectList
-{
-    u16 count;
-    struct OamObject objects[0];
-} __attribute__((packed));
-
 void OpAnimScrollBg3Loop(struct Proc * proc);
 void OpAnimDarkenBg2Init(struct Proc * proc);
 void OpAnimDarkenBg2In(struct Proc * proc);
@@ -50,7 +43,15 @@ u16 Obj_OpanimClassReelUnitSprite[] = INCBIN_U16("graphics/misc/gUnknown_08AA709
 
 u16 Obj_OpanimTitleFlyInSeg1ObjWindow[] = INCBIN_U16("graphics/misc/gUnknown_08AA70BC.4bpp");
 
-struct OamObjectList Obj_OpanimTitleFlyInSeg2ObjWindow =
+/* Fixed-length packed OAM object lists so both agbcc (archival 2-byte aligned
+ * layout at 0x08AA70DC..0x08AA71C8) and modern arm-none-eabi-gcc (-std=gnu11,
+ * where zero-length objects[0] silently drops excess array initializers) emit
+ * every OAM0_WINDOW sprite entry identically. */
+struct
+{
+    u16 count;
+    struct OamObject objects[2];
+} __attribute__((packed)) Obj_OpanimTitleFlyInSeg2ObjWindow =
 {
     2,
     {
@@ -59,7 +60,11 @@ struct OamObjectList Obj_OpanimTitleFlyInSeg2ObjWindow =
     },
 };
 
-struct OamObjectList Obj_OpanimTitleFlyInSeg3ObjWindow =
+struct
+{
+    u16 count;
+    struct OamObject objects[7];
+} __attribute__((packed)) Obj_OpanimTitleFlyInSeg3ObjWindow =
 {
     7,
     {
@@ -73,7 +78,11 @@ struct OamObjectList Obj_OpanimTitleFlyInSeg3ObjWindow =
     },
 };
 
-struct OamObjectList Obj_OpanimTitleFlyInSeg4ObjWindow =
+struct
+{
+    u16 count;
+    struct OamObject objects[3];
+} __attribute__((packed)) Obj_OpanimTitleFlyInSeg4ObjWindow =
 {
     3,
     {
@@ -83,7 +92,11 @@ struct OamObjectList Obj_OpanimTitleFlyInSeg4ObjWindow =
     },
 };
 
-struct OamObjectList Obj_OpanimTitleFlyInSeg10ObjWindow =
+struct
+{
+    u16 count;
+    struct OamObject objects[8];
+} __attribute__((packed)) Obj_OpanimTitleFlyInSeg10ObjWindow =
 {
     8,
     {
@@ -98,7 +111,11 @@ struct OamObjectList Obj_OpanimTitleFlyInSeg10ObjWindow =
     },
 };
 
-struct OamObjectList Obj_OpanimTitleFlyInSeg9ObjWindow =
+struct
+{
+    u16 count;
+    struct OamObject objects[9];
+} __attribute__((packed)) Obj_OpanimTitleFlyInSeg9ObjWindow =
 {
     9,
     {
