@@ -143,7 +143,7 @@ static void RenderPhase(u32 phase)
         FaceMouth_Loop(&sMouth);
         FaceBlink_PutEyeSprite(&sBlink, 0);
     }
-    else
+    else if (phase == 3)
     {
         /* Flipped full 96x80 bust, talking open mouth + closed blink eye frame. */
         disp = FACE_DISP_KIND(FACE_96x80) | FACE_DISP_FLIPPED | FACE_DISP_TALK_1;
@@ -153,6 +153,16 @@ static void RenderPhase(u32 phase)
         Face_OnIdle(&sFace);
         FaceMouth_Loop(&sMouth);
         FaceBlink_PutEyeSprite(&sBlink, 0);
+    }
+    else
+    {
+        /* Unflipped full 96x80 bust, talking half-open mouth (blinkControl 0 -> phase 1 -> offset+8). */
+        disp = FACE_DISP_KIND(FACE_96x80) | FACE_DISP_TALK_1;
+        SetFaceDisplayBits(&sFace, disp);
+        sMouth.blinkControl = 0;
+        sMouth.unk_32 = 0;
+        Face_OnIdle(&sFace);
+        FaceMouth_Loop(&sMouth);
     }
 
     PushSpriteLayerObjects(5);
@@ -190,10 +200,10 @@ void PlannerRuntime_Main(void)
     /* Mode 0 + OBJ enabled + 2D OBJ tile mapping (bit 6 = 0). */
     *dispcnt = 0x1000;
 
-    for (phase = 0; phase < 4; ++phase)
+    for (phase = 0; phase < 5; ++phase)
     {
         RenderPhase(phase);
-        if (phase < 3)
+        if (phase < 4)
         {
             WaitVBlank();
             WaitVBlank();

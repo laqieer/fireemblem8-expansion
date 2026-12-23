@@ -792,6 +792,87 @@ class AssetManifestTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("mouth transfer outside generated component", result.stderr)
 
+    def test_v2_portrait_mouth_half_cycles_three_states_and_rejects_bad_geometry(self):
+        record = valid_portrait_record(TEST_ROOT)
+        record["options"]["adapterVersion"] = 2
+        record["resources"]["mainBytes"] = 3840
+        v2_frames = dict(manifest.FormattedPortraitPackageKind.frame_layout_for_version(2))
+        meta_path = os.path.join(REPO_ROOT, record["sources"][1])
+        with open(meta_path, encoding="utf-8") as handle:
+            meta = json.load(handle)
+        meta["frames"] = {k: list(v) for k, v in v2_frames.items()}
+        meta["frames"]["mouthHalf"] = [64, 80, 32, 16]
+        with open(meta_path, "w", encoding="utf-8") as handle:
+            json.dump(meta, handle)
+
+        sheet = os.path.join(REPO_ROOT, record["sources"][0])
+        rows = []
+        for y in range(112):
+            row = bytearray(64)
+            if 80 <= y < 96:
+                row[0:16] = b"\x11" * 16   # mouthClosed (0..31)
+                row[16:32] = b"\x22" * 16  # mouthOpen   (32..63)
+                row[32:48] = b"\x33" * 16  # mouthHalf   (64..95)
+            rows.append(b"\0" + row)
+        write_indexed_png_stream(sheet, idat=zlib.compress(b"".join(rows)))
+
+        source = self.write_manifest([record])
+        out_dir = os.path.join(TEST_ROOT, "out-v2-half")
+        with mock.patch.object(manifest, "_repo_path", side_effect=lambda path, *_: path):
+            records = manifest.generate(source, out_dir)
+            manifest.check(source, out_dir)
+        mouth = os.path.join(out_dir, "portraits", record["id"], "mouth.4bpp")
+        with open(mouth, "rb") as handle:
+            mouth_bytes = handle.read()
+        self.assertEqual(len(mouth_bytes), 1536)
+        self.assertEqual(mouth_bytes, (b"\x22" * 256 + b"\x33" * 256 + b"\x11" * 256) * 2)
+
+        driver = os.path.join(TEST_ROOT, "portrait-mouth-driver-v2")
+        subprocess.run(
+            [
+                "cc", "-std=gnu99", "-Wno-int-to-pointer-cast", "-Wno-pointer-to-int-cast",
+                "-ffunction-sections", "-fdata-sections", "-I", os.path.join(REPO_ROOT, "include"),
+                os.path.join(REPO_ROOT, "src", "face.c"),
+                os.path.join(REPO_ROOT, "scripts", "assets", "tests", "portrait_mouth_driver.c"),
+                "-Wl,--gc-sections", "-o", driver,
+            ],
+            check=True,
+        )
+        subprocess.run([driver, mouth, "three-state"], check=True)
+
+        # Backwards-compat control: omitting mouthHalf on v2 falls back to duplicating mouthOpen.
+        del meta["frames"]["mouthHalf"]
+        with open(meta_path, "w", encoding="utf-8") as handle:
+            json.dump(meta, handle)
+        generated_2state = manifest.portrait_component_outputs(records, TEST_ROOT)
+        mouth_2state = next(data for path, data in generated_2state.items() if path.endswith("mouth.4bpp"))
+        self.assertEqual(mouth_2state, (b"\x22" * 256 + b"\x22" * 256 + b"\x11" * 256) * 2)
+
+        # Negative control: wrong mouthHalf geometry on v2 fails closed.
+        meta["frames"]["mouthHalf"] = [64, 96, 32, 16]
+        with open(meta_path, "w", encoding="utf-8") as handle:
+            json.dump(meta, handle)
+        with mock.patch.object(manifest, "_repo_path", side_effect=lambda path, *_: path):
+            with self.assertRaises(GeneratedDataValidationError) as ctx:
+                manifest.generate(source, os.path.join(TEST_ROOT, "out-v2-bad-half"))
+        self.assertIn("canonical 128x112 layout", str(ctx.exception))
+
+        # Negative control: mouthHalf is rejected on adapterVersion 1.
+        v1_root = os.path.join(TEST_ROOT, "v1-neg-half")
+        os.makedirs(v1_root, exist_ok=True)
+        v1_record = valid_portrait_record(v1_root)
+        v1_meta_path = os.path.join(REPO_ROOT, v1_record["sources"][1])
+        with open(v1_meta_path, encoding="utf-8") as handle:
+            v1_meta = json.load(handle)
+        v1_meta["frames"]["mouthHalf"] = [64, 80, 32, 16]
+        with open(v1_meta_path, "w", encoding="utf-8") as handle:
+            json.dump(v1_meta, handle)
+        v1_source = self.write_manifest([v1_record])
+        with mock.patch.object(manifest, "_repo_path", side_effect=lambda path, *_: path):
+            with self.assertRaises(GeneratedDataValidationError) as ctx:
+                manifest.generate(v1_source, os.path.join(TEST_ROOT, "out-v1-bad-half"))
+        self.assertIn("six canonical components", str(ctx.exception))
+
     def test_portrait_rejects_unhashable_adapter_version(self):
         base = valid_portrait_record(TEST_ROOT)
         for bad_version in ([], {}, "2", True, 99):

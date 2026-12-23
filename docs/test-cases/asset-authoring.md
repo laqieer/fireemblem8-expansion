@@ -648,6 +648,74 @@ Temporary generation directories under `build/` are removed automatically by
 than by pixel hash.
 
 
+## TC-GRADO-PORTRAIT-MOUTH-001: Verify 3-frame aligned FE8-style talking mouths for all 27 new Grado portraits
+
+- **Feature / originating issue:** `formatted-portrait-package` /
+  [#612](https://github.com/laqieer/fireemblem8-expansion/issues/612)
+- **Supported profile / artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; 32 MiB; epoch 256),
+  plus `adapterVersion: 1` and 6-frame `adapterVersion: 2` compatibility
+  controls in `scripts/assets/tests/test_manifest.py`
+
+### Prerequisites
+
+Clean repository checkout with Python 3, Pillow, host C compiler, modern
+`arm-none-eabi` toolchain, and `libmGBA`.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_manifest scripts.assets.tests.test_grado_visuals -v`.
+2. Run `python3 -B -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime -v`.
+3. Build `make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`
+   and visually verify CH-02 Ingrid dialogue talking animation alongside all 27
+   original Grado portrait sheets.
+
+### Expected result
+
+All 27 original Grado portraits (`graphics/portraits/grado/*`) declare
+`"mouthHalf": [64, 80, 32, 16]` alongside `mouthClosed` and `mouthOpen`, pack
+1,536-byte `mouth.4bpp == (open + half + closed) * 2` with zero ROM/RAM growth,
+keep `mouthClosed == main_mouth` with 3 distinct speaking states, align
+`mouthHalf` and `mouthOpen` compactly over each character's drawn resting
+mouth (`4 <= diff_px <= 24`, bounding box `<= 8x4` with `mouthHalf` nested
+inside `mouthOpen`), clip zero `32x16` tile border pixels (`border_diff == 0`),
+and introduce zero harsh outline-black (`palette idx 1`, luminance `< 25`)
+rectangles. Both host `portrait_mouth_driver.c` (`three-state`) and target-ROM
+ARM7TDMI `libmGBA` PPU (`portrait_v2_render_runtime.c`) prove `src/face.c::FaceMouth_Loop`
+cycles all 3 distinct mouth frames cleanly.
+
+### Negative control
+
+`adapterVersion: 1` rejects `mouthHalf` and retains 2-state `(open, open, closed)`
+compatibility; omitting `mouthHalf` on `adapterVersion: 2` preserves 2-state
+fallback; invalid `mouthHalf` coordinates fail manifest validation; shifting any
+Grado mouth anchor horizontally by 1 tile fails alignment (`diff > 48`); and
+introducing outline-black (`idx 1`) or border-clipping mouth pixels fails
+`test_grado_visuals.py`.
+
+### Interactions and save compatibility
+
+Additive optional `mouthHalf` on `adapterVersion: 2` preserves `adapterVersion: 1`,
+existing aliases, `1536`-byte `mouth.4bpp` size, and save compatibility (epoch
+256 / schema v1, no save format changes).
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_manifest scripts.assets.tests.test_grado_visuals -v`
+  — `scripts/assets/tests/test_manifest.py`, `scripts/assets/tests/portrait_mouth_driver.c`,
+  `scripts/assets/tests/test_grado_visuals.py`.
+- `python3 -B -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime -v`
+  — `tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py`,
+  `tools/gba-playtest/tests/c/portrait_v2_render_runtime.c`.
+
+### Cleanup and limitations
+
+Temporary build and unittest directories are cleaned up automatically on
+teardown. Subjective pixel-art polish is verified visually across resting,
+half-open, and wide-open composites in addition to automated structural,
+palette, border, alignment, and live GBA PPU assertions.
+
+
 ## TC-GRADO-MAPS-002: Coherent multi-tile map arrangement, landmark integrity, and 22-chapter ground walkability
 
 - **Feature / originating issue:** `grado-native-visuals` /

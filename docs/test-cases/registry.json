@@ -496,12 +496,14 @@
       "title": "Formatted portrait package",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/63",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/499"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/499",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/612"
       ],
       "reference": "docs/portrait_packages.md",
       "status": "current",
       "required_cases": [
-        "TC-PORTRAIT-GENERATED-MOUTH-001"
+        "TC-PORTRAIT-GENERATED-MOUTH-001",
+        "TC-GRADO-PORTRAIT-MOUTH-001"
       ]
     },
     {
@@ -7477,6 +7479,39 @@
       ],
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/566"
+      ]
+    },
+    {
+      "id": "TC-GRADO-PORTRAIT-MOUTH-001",
+      "title": "Verify 3-frame aligned FE8-style talking mouths for all 27 new Grado portraits",
+      "feature_id": "formatted-portrait-package",
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-portrait-mouth-001-verify-3-frame-aligned-fe8-style-talking-mouths-for-all-27-new-grado-portraits",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; 32M; epoch 256)",
+        "adapterVersion: 1 and 6-frame adapterVersion: 2 compatibility controls"
+      ],
+      "purpose": "Verify optional adapterVersion 2 mouthHalf ([64, 80, 32, 16]) packs 3-state mouth.4bpp ((open + half + closed) * 2) for src/face.c::FaceMouth_Loop, and verify all 27 original Grado portraits align compact, border-clean, warm-toned 3-frame talking mouths directly over each character's drawn resting mouth without harsh outline-black blocks.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler, modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_manifest scripts.assets.tests.test_grado_visuals -v and GBA_PLAYTEST_HOST_ONLY=0 python3 -B -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime -v; verify CH-02 Ingrid talking animation and all 27 portrait resting/half/open composites visually.",
+      "expected_result": "All 27 Grado portraits declare mouthHalf=[64,80,32,16], pack 1536-byte mouth.4bpp == (open + half + closed) * 2 with 3 distinct states, keep mouthClosed == main_mouth, align compact mouthHalf/mouthOpen patches (4..24 changed pixels, bbox <= 8x4, mouthHalf nested inside mouthOpen) with zero border clipping (border_diff == 0) and zero new outline-black (idx 1, lum < 25) pixels; host portrait_mouth_driver.c and target-ROM ARM7TDMI libmGBA PPU render all 3 distinct mouth states cleanly through src/face.c::FaceMouth_Loop.",
+      "negative_control": "adapterVersion 1 rejects mouthHalf and preserves 2-state packing; omitting mouthHalf on adapterVersion 2 falls back to 2-state packing; bad mouthHalf coordinates fail manifest validation; shifting a Grado mouth anchor by 1 tile fails alignment; and outline-black or border-clipping mouth frames fail test_grado_visuals.py.",
+      "interactions": "Backwards-compatible optional mouthHalf slot on adapterVersion 2 preserves adapterVersion 1, existing portrait aliases, 1536-byte mouth.4bpp size, and default-project builds.",
+      "save_compatibility": "No save layout or compatibility epoch change (Grado schema v1, epoch 256).",
+      "cleanup": "Temporary build and unittest directories are removed automatically on teardown.",
+      "limitations": "Automated checks enforce 3-state FaceMouth_Loop PPU rendering, exact 4bpp packing, border cleanliness, warm non-black palette indices, and compact resting-mouth alignment; subjective pixel-art polish is verified visually.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_manifest scripts.assets.tests.test_grado_visuals -v",
+          "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=0 python3 -B -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime -v",
+          "evidence": "tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py"
+        }
+      ],
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/612"
       ]
     },
     {
