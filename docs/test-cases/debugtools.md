@@ -1174,7 +1174,7 @@ and zero save-format or SRAM impact.
 ### Automation
 
 - `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanHostTests tools.gba-playtest.tests.test_debugtools_music tools.gba-playtest.tests.test_debugtools_registry tools.gba-playtest.tests.test_debugtools_phase_control -v`
-- `python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live -v`
+- `python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_grado_zh_hans_diagnostics_refresh_and_helpboxes_live -v`
 - `make expansion-modern-debugtools-diagnostics-check expansion-modern-debugtools-music-check expansion-modern-debugtools-tools-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
 - `make expansion-modern-budget-check expansion-modern-localization-budget-check MODERN_CONFIG=release MODERN_ABI=aapcs`
 - `python3 scripts/check_docs.py --check`

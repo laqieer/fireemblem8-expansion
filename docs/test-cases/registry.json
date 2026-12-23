@@ -7670,7 +7670,7 @@
           "evidence": "tools/gba-playtest/tests/c/debugtools_menus_and_flag_driver.c"
         },
         {
-          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live -v",
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_diagnostics_refresh_no_corruption_proc_consistent_flag_save_bgm_live tools.gba-playtest.tests.test_debugtools_ui_clean.DebugToolsUiCleanRuntimeTests.test_issue610_grado_zh_hans_diagnostics_refresh_and_helpboxes_live -v",
           "evidence": "tools/gba-playtest/tests/test_debugtools_ui_clean.py"
         },
         {
