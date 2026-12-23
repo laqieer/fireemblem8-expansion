@@ -42,6 +42,7 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
+#include "grado_tc3_terrains.h"
 
 /* gPlaySt and gBmSt come from real linked src/bm.c. */
 struct Unit gUnitArrayBlue[62];
@@ -77,6 +78,7 @@ static u8 sTestBmMapTerrainRows[20][20];
 static u8 * sTestBmMapTerrainPtrs[20];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
 static u16 sTestBmMapBaseTileRows[20][20];
+static int sTestTc3TerrainActive = 0;
 struct Vec2 gBmMapSize = { 19, 14 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static int sTestGameClock = 4321;
@@ -244,7 +246,38 @@ static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controlle
     gPlaySt.chapterStateBits = chapterStateBits;
     gPlaySt.config.controller = controller;
     gPlaySt.partyGoldAmount = 1000;
+    sTestTc3TerrainActive = 0;
     ResetPermanentFlags();
+}
+
+static void LoadRealTc3MarIntoTestWorld(const char * marPath, int expectW, int expectH)
+{
+    FILE * fp = fopen(marPath, "rb");
+    u8 raw[20 * 20 * 2];
+    size_t wantBytes = (size_t)(expectW * expectH * 2);
+    size_t got;
+    int x, y;
+
+    EXPECT(fp != NULL);
+    EXPECT(expectW > 0 && expectW <= 20 && expectH > 0 && expectH <= 20);
+    got = fread(raw, 1, sizeof(raw), fp);
+    fclose(fp);
+    EXPECT(got == wantBytes);
+    gBmMapSize.x = (s16)expectW;
+    gBmMapSize.y = (s16)expectH;
+    sTestTc3TerrainActive = 1;
+    for (y = 0; y < expectH; y++)
+    {
+        for (x = 0; x < expectW; x++)
+        {
+            size_t off = (size_t)((y * expectW + x) * 2);
+            u16 word = (u16)raw[off] | ((u16)raw[off + 1] << 8);
+            u16 baseTile = (u16)(word >> 3);
+            u16 metatile = (u16)((baseTile >> 2) & 0x3FFu);
+            sTestBmMapBaseTileRows[y][x] = baseTile;
+            sTestBmMapTerrainRows[y][x] = sGradoTc3TerrainLookup[metatile];
+        }
+    }
 }
 
 static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
@@ -592,7 +625,9 @@ void CallTileChangeEvent(u16 id)
                         int ty = mc->yOrigin + iy;
                         EXPECT(tx >= 0 && tx < gBmMapSize.x && ty >= 0 && ty < gBmMapSize.y);
                         sTestBmMapBaseTileRows[ty][tx] = tile;
-                        if ((tile >> 2) == 1u)
+                        if (sTestTc3TerrainActive)
+                            sTestBmMapTerrainRows[ty][tx] = sGradoTc3TerrainLookup[(tile >> 2) & 0x3FFu];
+                        else if ((tile >> 2) == 1u)
                             sTestBmMapTerrainRows[ty][tx] = TERRAIN_CHEST_EMPTY;
                         else if ((tile >> 2) == 33u)
                             sTestBmMapTerrainRows[ty][tx] = TERRAIN_CHEST_FULL;
@@ -604,7 +639,10 @@ void CallTileChangeEvent(u16 id)
         ++mc;
     }
 }
-int NextRN_100(void) { return 50; }
+static int sTestNextRn100 = 50;
+static int sTestUnitLuckBonus = 0;
+int NextRN_100(void) { return sTestNextRn100; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck + sTestUnitLuckBonus : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
 void StartVendorScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
@@ -2347,7 +2385,7 @@ static void RunTestReview6403486787Regressions(void)
         u16 expectRuinsGateTile;
         u16 expectClosedTile;
     } kM3Villages[4] = {
-        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0CD0u, 0x0CD0u }, /* TC3 indoor office 1x2 */
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0B44u, 0x0B44u }, /* TC3 indoor stairwell 1x2 */
         { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 4,  1, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 12, 9, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 7,  8, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
@@ -2386,6 +2424,251 @@ static void RunTestReview6403486787Regressions(void)
             ++mc;
         }
         EXPECT(foundPillage == 1 && foundClose == 1);
+    }
+
+    /* CH-08 5 authentic FE8 Desert Hidden Treasures + indoor TC3 stairwell VisitCommandUsability (#597). */
+    {
+        static const struct {
+            u16 flag;
+            s8 x1, y1, x2, y2;
+            u16 expectItem;
+        } kDesertTreasures[5] = {
+            { EVFLAG_TMP(26), 0,  0,  2,  2,  ITEM_SWORD_KILLER },
+            { EVFLAG_TMP(27), 6,  1,  8,  2,  ITEM_BOOSTER_SPD  },
+            { EVFLAG_TMP(28), 16, 0,  18, 2,  ITEM_ANIMA_ELFIRE },
+            { EVFLAG_TMP(29), 0,  5,  1,  7,  ITEM_BOOSTER_DEF  },
+            { EVFLAG_TMP(30), 16, 11, 18, 13, ITEM_STAFF_PHYSIC },
+        };
+        const EventListScr * mev;
+        int foundAreas = 0;
+
+        ResetTestWorld(GRADO_CHAPTER_CH08, 0, 1);
+        GradoCh08_InitOpeningState();
+        mev = gGradoCh08Events.miscBasedEvents;
+        EXPECT(mev != NULL);
+        while ((mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+            {
+                u16 flg = (u16)((mev[0] >> 16) & 0xFFFFu);
+                const EventScr * scr = (const EventScr *)(uintptr_t)mev[1];
+                u32 xy = (u32)mev[2];
+                s8 ax1 = (s8)(xy & 0xFFu);
+                s8 ay1 = (s8)((xy >> 8) & 0xFFu);
+                s8 ax2 = (s8)((xy >> 16) & 0xFFu);
+                s8 ay2 = (s8)((xy >> 24) & 0xFFu);
+                struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+                int idx = foundAreas;
+
+                EXPECT(idx < 5);
+                EXPECT(flg == kDesertTreasures[idx].flag);
+                EXPECT(ax1 == kDesertTreasures[idx].x1 && ay1 == kDesertTreasures[idx].y1);
+                EXPECT(ax2 == kDesertTreasures[idx].x2 && ay2 == kDesertTreasures[idx].y2);
+                EXPECT(amelia != NULL && krahl != NULL);
+
+                /* 1. Negative control: Enemy stepping into desert zone clears flag & finds nothing */
+                SetFlag(flg);
+                gActiveUnit = krahl;
+                sTestNextRn100 = 0;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && gEventSlots[EVT_SLOT_C] == 0);
+
+                /* 2. Negative control: Phantom summon clears flag & finds nothing */
+                SetFlag(flg);
+                amelia->pClassData = &sTestClassData[CLASS_PHANTOM];
+                amelia->lck = 30;
+                gActiveUnit = amelia;
+                sTestNextRn100 = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && gEventSlots[EVT_SLOT_C] == 0);
+
+                /* 2b. Negative control: Dead or 0-HP player unit (killed on counterattack inside AREA) never consumes buried item */
+                SetFlag(flg);
+                amelia->pClassData = &sTestClassData[CLASS_THIEF];
+                amelia->state |= US_DEAD;
+                amelia->curHP = 0;
+                memset(amelia->items, 0, sizeof(amelia->items));
+                gActiveUnit = amelia;
+                sTestNextRn100 = 0;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && amelia->items[0] == 0 && gEventSlots[EVT_SLOT_C] == 0);
+                amelia->state &= ~US_DEAD;
+                amelia->curHP = 20;
+
+                /* 3. Negative control: Non-thief player unit with RN == GetUnitLuck (15 == 15) misses & keeps treasure retryable */
+                amelia->pClassData = &sTestClassData[CLASS_RECRUIT];
+                amelia->lck = 10;
+                sTestUnitLuckBonus = 5;
+                memset(amelia->items, 0, sizeof(amelia->items));
+                SetFlag(flg);
+                sTestNextRn100 = 15;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(!CheckFlag(flg) && sExecGiveItemCount == 0 && amelia->items[0] == 0);
+
+                /* 4. Positive GetUnitLuck% roll: RN < Lck + bonus (14 < 10 + 5) finds exact buried item & keeps flag set */
+                SetFlag(flg);
+                sTestNextRn100 = 14;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(CheckFlag(flg) && sExecGiveItemCount == 1 && gEventSlots[EVT_SLOT_C] == 1);
+                EXPECT(ITEM_INDEX(amelia->items[0]) == kDesertTreasures[idx].expectItem);
+                sTestUnitLuckBonus = 0;
+
+                /* 5. Positive Thief 100% guarantee: CLASS_THIEF & CLASS_ROGUE succeed even with Lck=0 and RN=99 */
+                memset(amelia->items, 0, sizeof(amelia->items));
+                amelia->pClassData = &sTestClassData[(idx % 2 == 0) ? CLASS_THIEF : CLASS_ROGUE];
+                amelia->lck = 0;
+                SetFlag(flg);
+                sTestNextRn100 = 99;
+                sExecGiveItemCount = 0;
+                ExecuteTestEventScript(scr, NULL, 0);
+                EXPECT(CheckFlag(flg) && sExecGiveItemCount == 1 && gEventSlots[EVT_SLOT_C] == 1);
+                EXPECT(ITEM_INDEX(amelia->items[0]) == kDesertTreasures[idx].expectItem);
+
+                amelia->pClassData = &sTestClassData[CLASS_RECRUIT];
+                foundAreas++;
+            }
+            mev += 3;
+        }
+        sTestNextRn100 = 50;
+        EXPECT(foundAreas == 5);
+
+        /* Indoor TC3 VisitCommandUsability + real .mar + LOCA + MapChange coverage across all 4 landmarks:
+         *   1) CH-05 (3,2) Steward stairwell (`TERRAIN_STAIRS` -> `0x0B44` `TERRAIN_FLOOR_REGULAR`)
+         *   2) CH-05X (7,8) Study Archive stairwell (`TERRAIN_STAIRS` House -> `GRADO_FLAG_CH05X_LETTER_B`)
+         *   3) CH-17 (10,2) Prayer Stele (`TERRAIN_PILLAR` -> `0x0D38` `TERRAIN_PILLAR` + `GRADO_FLAG_CH18X_OPEN`)
+         *   4) CH-18 (16,10) Elwin Holding Cell stairwell (`TERRAIN_STAIRS` -> `0x0C44` `TERRAIN_FLOOR_REGULAR`
+         *      when Elwin survived CH-14, and pre-closed `MENU_NOTSHOWN` when Elwin died in CH-14) */
+        {
+            extern void GradoCh17_InitOpeningState(void);
+            extern void GradoCh18_InitOpeningState(void);
+            static const struct {
+                u8 ch;
+                const char * marPath;
+                int w, h;
+                s8 x, y;
+                u8 expectPreTerrain;
+                int hasClosureChange;
+                s8 expectCloseChangeId;
+                s8 expectTopChangeId;
+                u16 expectPostBaseTile;
+                u8 expectPostTerrain;
+                u16 expectStateSymbol;
+            } kIndoorLandmarks[4] = {
+                {
+                    GRADO_CHAPTER_CH05, "graphics/map/layout/grado/CH05.mar", 17, 12,
+                    3, 2, TERRAIN_STAIRS, 1, 4, 3, 0x0B44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH05_STEWARD
+                },
+                {
+                    GRADO_CHAPTER_CH05X, "graphics/map/layout/grado/CH05X.mar", 15, 11,
+                    7, 8, TERRAIN_STAIRS, 0, -1, -1, 0u, TERRAIN_STAIRS, GRADO_FLAG_CH05X_LETTER_B
+                },
+                {
+                    GRADO_CHAPTER_CH17, "graphics/map/layout/grado/CH17.mar", 20, 14,
+                    10, 2, TERRAIN_PILLAR, 1, 1, 0, 0x0D38u, TERRAIN_PILLAR, GRADO_FLAG_CH18X_OPEN
+                },
+                {
+                    GRADO_CHAPTER_CH18, "graphics/map/layout/grado/CH18.mar", 20, 14,
+                    16, 10, TERRAIN_STAIRS, 1, 1, 0, 0x0C44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH18_ELWIN_FREED
+                },
+            };
+            int li;
+
+            for (li = 0; li < 4; li++)
+            {
+                const struct ChapterEventGroup * lgrp;
+                const EventListScr * lev;
+                struct Unit * am;
+                u16 lval = 0;
+                int foundVisitLoca = 0;
+
+                ResetTestWorld(kIndoorLandmarks[li].ch, 0, 1);
+                if (kIndoorLandmarks[li].ch == GRADO_CHAPTER_CH18)
+                    GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH14, 1);
+
+                LoadRealTc3MarIntoTestWorld(
+                    kIndoorLandmarks[li].marPath, kIndoorLandmarks[li].w, kIndoorLandmarks[li].h);
+                if (kIndoorLandmarks[li].ch == GRADO_CHAPTER_CH05)
+                    GradoCh05_InitOpeningState();
+                else if (kIndoorLandmarks[li].ch == GRADO_CHAPTER_CH05X)
+                    GradoCh05x_InitOpeningState();
+                else if (kIndoorLandmarks[li].ch == GRADO_CHAPTER_CH17)
+                    GradoCh17_InitOpeningState();
+                else
+                    GradoCh18_InitOpeningState();
+
+                /* Decoded .mar terrain matches expected TC3 stairwell/pillar without manual override! */
+                EXPECT(sTestBmMapTerrainRows[kIndoorLandmarks[li].y][kIndoorLandmarks[li].x]
+                       == kIndoorLandmarks[li].expectPreTerrain);
+
+                am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                EXPECT(am != NULL);
+                am->xPos = kIndoorLandmarks[li].x;
+                am->yPos = kIndoorLandmarks[li].y;
+                am->state &= ~US_HAS_MOVED;
+                gActiveUnit = am;
+                EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+
+                lgrp = GetChapterEventDataPointer(kIndoorLandmarks[li].ch);
+                EXPECT(lgrp != NULL && lgrp->locationBasedEvents != NULL);
+                lev = lgrp->locationBasedEvents;
+                while ((lev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+                {
+                    if ((lev[0] & 0xFFFFu) == EVT_LIST_CMD_VILL
+                        || (lev[0] & 0xFFFFu) == EVT_LIST_CMD_LOCA)
+                    {
+                        u16 lflg = (u16)((lev[0] >> 16) & 0xFFFFu);
+                        const EventScr * lscr = (const EventScr *)(uintptr_t)lev[1];
+                        s8 lx = (s8)(lev[2] & 0xFFu);
+                        s8 ly = (s8)((lev[2] >> 8) & 0xFFu);
+                        u8 lcmd = (u8)((lev[2] >> 16) & 0xFFu);
+                        if (lx == kIndoorLandmarks[li].x && ly == kIndoorLandmarks[li].y
+                            && lcmd == TILE_COMMAND_VISIT)
+                        {
+                            SetFlag(lflg);
+                            ExecuteTestEventScript(lscr, NULL, 0);
+                            if (kIndoorLandmarks[li].hasClosureChange)
+                            {
+                                int cid = GetMapChangeIdAt(lx, ly);
+                                EXPECT(cid == kIndoorLandmarks[li].expectCloseChangeId);
+                                EXPECT(GetMapChangeIdAt(lx, (s8)(ly - 1))
+                                       == kIndoorLandmarks[li].expectTopChangeId);
+                                CallTileChangeEvent((u16)cid);
+                                EXPECT(sTestBmMapBaseTileRows[ly][lx]
+                                       == kIndoorLandmarks[li].expectPostBaseTile);
+                            }
+                            foundVisitLoca = 1;
+                            break;
+                        }
+                    }
+                    lev += 3;
+                }
+                EXPECT(foundVisitLoca == 1);
+                EXPECT(sTestBmMapTerrainRows[kIndoorLandmarks[li].y][kIndoorLandmarks[li].x]
+                       == kIndoorLandmarks[li].expectPostTerrain);
+                EXPECT(GradoState_ReadSymbol(
+                           kIndoorLandmarks[li].expectStateSymbol, kIndoorLandmarks[li].ch, &lval)
+                       == GRADO_STATE_VALUE_VALID && lval == 1);
+                EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+            }
+
+            /* CH-18 negative control: when Elwin was NOT saved in CH-14, opening init pre-closes
+             * EVFLAG_TMP(20) so VisitCommandUsability at (16,10) is immediately MENU_NOTSHOWN! */
+            ResetTestWorld(GRADO_CHAPTER_CH18, 0, 1);
+            LoadRealTc3MarIntoTestWorld("graphics/map/layout/grado/CH18.mar", 20, 14);
+            GradoCh18_InitOpeningState();
+            {
+                struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                EXPECT(am != NULL);
+                am->xPos = 16;
+                am->yPos = 10;
+                am->state &= ~US_HAS_MOVED;
+                gActiveUnit = am;
+                EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+            }
+        }
     }
 
     /* CH-06 closing scene with Cormag retired vs active (4942645164). */

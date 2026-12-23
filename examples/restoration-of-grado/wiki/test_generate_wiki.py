@@ -158,6 +158,33 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             # Ch.01 & Ch.03 Prep-screen P# tables use generic deployment slots (no dummy sentinel names)
             ch00_p_sec = ch00_md.split("###")[1] if "###" in ch00_md else ch00_md
             self.assertIn(self.game.playable_by_slug["DUESSEL"].names[loc], ch00_md)
+
+            # Ch.08 documents all 5 Desert Hidden Treasures (Areas A..E) and Ch.09 documents playable Arena (13, 10)
+            ch08_md = self.pages[f"Restoration-of-Grado-{slug}-Ch08.md"]
+            for area_lbl in ("**`A`**", "**`B`**", "**`C`**", "**`D`**", "**`E`**"):
+                self.assertIn(area_lbl, ch08_md)
+            self.assertIn("(0, 0)–(2, 2)", ch08_md)
+            self.assertIn("(16, 11)–(18, 13)", ch08_md)
+
+            ch09_md = self.pages[f"Restoration-of-Grado-{slug}-Ch09.md"]
+            self.assertIn("(13, 10)", ch09_md)
+            ch09_rows = {
+                int(ln.split("|")[0].strip()): ln.split("|")[1]
+                for ln in ch09_md.splitlines()
+                if "|" in ln and ln.split("|")[0].strip().isdigit()
+            }
+            self.assertEqual(ch09_rows[10][13], "@")
+            self.assertEqual(ch09_rows[9][12:15], "###")
+
+            # Indoor stairwell/stele Visit/House overlays render at exact map cells too
+            for ch_tag, vx, vy, exp_ch in (("Ch05", 3, 2, "V"), ("Ch05x", 7, 8, "H"), ("Ch17", 10, 2, "V"), ("Ch18", 16, 10, "V")):
+                in_md = self.pages[f"Restoration-of-Grado-{slug}-{ch_tag}.md"]
+                in_rows = {
+                    int(ln.split("|")[0].strip()): ln.split("|")[1]
+                    for ln in in_md.splitlines()
+                    if "|" in ln and ln.split("|")[0].strip().isdigit()
+                }
+                self.assertEqual(in_rows[vy][vx], exp_ch)
             ch01_md = self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"]
             ch01_p_lines = [ln for ln in ch01_md.splitlines() if ln.startswith("| **`P")]
             self.assertTrue(ch01_p_lines)
@@ -229,6 +256,23 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("Lv.11", cormag_rows[0])
             portal_md = self.pages[f"Restoration-of-Grado-{slug}.md"]
             self.assertIn(f"Restoration-of-Grado-{slug}-Differences", portal_md)
+
+    def test_negative_control_missing_arena_glyph_fails_rendered_map_cell(self) -> None:
+        ch09 = next(ch for ch in self.game.chapters if ch.key == "CH09")
+        orig = generate_wiki.TERRAIN_CHAR.get("TERRAIN_ARENA_REGULAR")
+        try:
+            generate_wiki.TERRAIN_CHAR["TERRAIN_ARENA_REGULAR"] = "."
+            mutated_md = generate_wiki.render_tactical_map(self.game, ch09, "en")
+            rows = {
+                int(ln.split("|")[0].strip()): ln.split("|")[1]
+                for ln in mutated_md.splitlines()
+                if "|" in ln and ln.split("|")[0].strip().isdigit()
+            }
+            self.assertNotEqual(rows[10][13], "@")
+            self.assertEqual(rows[10][13], ".")
+        finally:
+            if orig is not None:
+                generate_wiki.TERRAIN_CHAR["TERRAIN_ARENA_REGULAR"] = orig
 
     def test_pixel_level_map_decoding_overlays_and_negative_controls(self) -> None:
         from dataclasses import replace

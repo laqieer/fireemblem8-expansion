@@ -461,6 +461,7 @@ TERRAIN_NAMES: dict[str, dict[str, str]] = {
     "TERRAIN_HOUSE":           {"zh-Hans": "民家",   "en": "House",         "ja": "民家"},
     "TERRAIN_ARMORY":          {"zh-Hans": "武器店", "en": "Armory",        "ja": "武器屋"},
     "TERRAIN_VENDOR":          {"zh-Hans": "道具店", "en": "Vendor",        "ja": "道具屋"},
+    "TERRAIN_ARENA_REGULAR":   {"zh-Hans": "斗技场", "en": "Arena",         "ja": "闘技場"},
     "TERRAIN_SAND":            {"zh-Hans": "沙地",   "en": "Sand",          "ja": "砂地"},
     "TERRAIN_DESERT":          {"zh-Hans": "沙漠",   "en": "Desert",        "ja": "砂漠"},
     "TERRAIN_RIVER":           {"zh-Hans": "河川",   "en": "River",         "ja": "川"},

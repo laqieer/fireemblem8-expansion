@@ -656,6 +656,31 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "en": "Lyon's Final Desk (Energy Ring + Lyon's Wish flag)",
         "ja": "リオンの机（エナジーリング＋リオンの願い）",
     },
+    "EventScr_GradoCh08_DesertTreasure1": {
+        "zh-Hans": "沙漠埋藏财宝 A — **必杀剑（Killing Edge）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "en": "Desert Hidden Treasure A — **Killing Edge** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
+        "ja": "砂漠の埋蔵財宝 A — **キルソード**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
+    },
+    "EventScr_GradoCh08_DesertTreasure2": {
+        "zh-Hans": "沙漠埋藏财宝 B — **疾风之羽（Speedwings）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "en": "Desert Hidden Treasure B — **Speedwings** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
+        "ja": "砂漠の埋蔵財宝 B — **はやての羽**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
+    },
+    "EventScr_GradoCh08_DesertTreasure3": {
+        "zh-Hans": "沙漠埋藏财宝 C — **业火之书（Elfire）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "en": "Desert Hidden Treasure C — **Elfire** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
+        "ja": "砂漠の埋蔵財宝 C — **エルファイアー**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
+    },
+    "EventScr_GradoCh08_DesertTreasure4": {
+        "zh-Hans": "沙漠埋藏财宝 D — **龙之盾（Dracoshield）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "en": "Desert Hidden Treasure D — **Dracoshield** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
+        "ja": "砂漠の埋蔵財宝 D — **竜の盾**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
+    },
+    "EventScr_GradoCh08_DesertTreasure5": {
+        "zh-Hans": "沙漠埋藏财宝 E — **远愈之杖（Physic）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "en": "Desert Hidden Treasure E — **Physic** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
+        "ja": "砂漠の埋蔵財宝 E — **リブロー**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
+    },
     "EventScr_GradoCh09_RetakeDepot": {
         "zh-Hans": "北侧补给库（踩踏夺回并获复原杖）",
         "en": "North Supply Depot (reclaim for Restore staff)",

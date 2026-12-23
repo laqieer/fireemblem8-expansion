@@ -66,6 +66,22 @@ u8 VisitCommandUsability(const struct MenuItemDef * def, int number)
         return MENU_ENABLED;
     }
 
+    /* Indoor castle/crypt chapters (TC3): allow native Visit on indoor stairwells
+     * (CH-05 Steward's Office, CH-05X Study Archive, CH-18 Holding Cell -> TERRAIN_STAIRS)
+     * and carved steles (CH-17 Prayer Stele -> TERRAIN_PILLAR) whenever a TILE_COMMAND_VISIT
+     * location event is active at the unit's position. */
+    if (gActiveUnit != NULL
+        && gActiveUnit->pClassData->number != CLASS_PHANTOM
+        && (gActiveUnit->state & US_HAS_MOVED) == 0
+        && (gBmMapTerrain[gActiveUnit->yPos][gActiveUnit->xPos] == TERRAIN_STAIRS
+            || gBmMapTerrain[gActiveUnit->yPos][gActiveUnit->xPos] == TERRAIN_PILLAR)
+        && GetAvailableTileEventCommand(gActiveUnit->xPos, gActiveUnit->yPos) == TILE_COMMAND_VISIT)
+    {
+        if (IsUnitMagicSealed(gActiveUnit))
+            return MENU_DISABLED;
+        return MENU_ENABLED;
+    }
+
     return GradoNative_VisitCommandUsability(def, number);
 }
 

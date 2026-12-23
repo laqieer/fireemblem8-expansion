@@ -605,6 +605,7 @@ void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (voi
 void RefreshAllies(void) {}
 void RefreshTerrainBmMap(void) {}
 int NextRN_100(void) { return 50; }
+int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
 CONST_DATA EventScr EventScr_GameOver[] = { ENDA };
@@ -638,12 +639,16 @@ static u16 GetChapterClosedChestTile(u8 ch)
 static u8 GetChapterVisitOpenTerrain(u8 ch)
 {
     u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
-    return (tcNum == 3u) ? TERRAIN_HOUSE : TERRAIN_VILLAGE_REGULAR;
+    if (ch == GRADO_CHAPTER_CH17)
+        return TERRAIN_PILLAR;
+    return (tcNum == 3u) ? TERRAIN_STAIRS : TERRAIN_VILLAGE_REGULAR;
 }
 
 static u8 GetChapterVisitClosedTerrain(u8 ch)
 {
     u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
+    if (ch == GRADO_CHAPTER_CH17)
+        return TERRAIN_PILLAR;
     return (tcNum == 3u) ? TERRAIN_FLOOR_REGULAR : TERRAIN_VILLAGE_CLOSED;
 }
 
