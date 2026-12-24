@@ -46,7 +46,7 @@ PLAYABLE_ROSTER: list[tuple[str, str, str, str, str, str, str, str, int]] = [
     ("NATASHA",  "CHARACTER_NATASHA",  "SupportData_Natasha",  "core",      "FID_Natasha",     "Natasha",  "ナターシャ", "娜塔莎",   0),
     # Original 8 (degree 3 each)
     ("ODO",      "CHARACTER_GILLIAM",  "SupportData_Gilliam",  "original",  "FID_GradoOdo",    "Odo",      "オド",       "奥多",     2),
-    ("REVA",     "CHARACTER_ROSS",     "SupportData_Ross",     "original",  "FID_GradoReva",   "Reva",     "レヴァ",     "蕾娃",     1),
+    ("REVA",     "CHARACTER_ROSS",     "SupportData_Ross",     "original",  "FID_GradoReva",   "Reva",     "レーヴァ",   "蕾娃",     1),
     ("REIN",     "CHARACTER_INNES",    "SupportData_Innes",    "original",  "FID_GradoRein",   "Rein",     "ライン",     "莱因",     4),
     ("ELNA",     "CHARACTER_MOULDER",  "SupportData_Moulder",  "original",  "FID_GradoElna",   "Elna",     "エルナ",     "艾尔娜",   10),
     ("FALK",     "CHARACTER_KYLE",     "SupportData_Kyle",     "original",  "FID_GradoFalk",   "Falk",     "ファルク",   "法尔克",   8),
@@ -54,23 +54,80 @@ PLAYABLE_ROSTER: list[tuple[str, str, str, str, str, str, str, str, int]] = [
     ("VERA",     "CHARACTER_SYRENE",   "SupportData_Syrene",   "original",  "FID_GradoVera",   "Vera",     "ヴェラ",     "薇拉",     5),
     ("HALRIC",   "CHARACTER_GARCIA",   "SupportData_Garcia",   "original",  "FID_GradoHalric", "Halric",   "ハルリク",   "哈里克",   9),
     # Returning 13 (degree 3 each)
-    ("GERIK",    "CHARACTER_GERIK",    "SupportData_Gerik",    "returning", "FID_Gerik",       "Gerik",    "ジスト",     "杰里克",   6),
-    ("TETHYS",   "CHARACTER_TETHYS",   "SupportData_Tethys",   "returning", "FID_Tethys",      "Tethys",   "テティス",   "蒂蒂丝",   6),
-    ("MARISA",   "CHARACTER_MARISA",   "SupportData_Marisa",   "returning", "FID_Marisa",      "Marisa",   "マリカ",     "玛丽莎",   6),
-    ("VANESSA",  "CHARACTER_VANESSA",  "SupportData_Vanessa",  "returning", "FID_Vanessa",     "Vanessa",  "ヴァネッサ", "温妮莎",   7),
-    ("FRANZ",    "CHARACTER_FRANZ",    "SupportData_Franz",    "returning", "FID_Franz",       "Franz",    "フランツ",   "弗兰兹",   7),
-    ("NEIMI",    "CHARACTER_NEIMI",    "SupportData_Neimi",    "returning", "FID_Neimi",       "Neimi",    "ネイミー",   "内美",     7),
-    ("COLM",     "CHARACTER_COLM",     "SupportData_Colm",     "returning", "FID_Colm",        "Colm",     "コーマ",     "寇尔姆",   7),
-    ("SALEH",    "CHARACTER_SALEH",    "SupportData_Saleh",    "returning", "FID_Saleh",       "Saleh",    "サレフ",     "萨雷",     13),
-    ("EWAN",     "CHARACTER_EWAN",     "SupportData_Ewan",     "returning", "FID_Ewan",        "Ewan",     "ユアン",     "尤安",     13),
-    ("ARTUR",    "CHARACTER_ARTUR",    "SupportData_Artur",    "returning", "FID_Artur",       "Artur",    "アスレイ",   "亚瑟",     10),
+    ("GERIK",    "CHARACTER_GERIK",    "SupportData_Gerik",    "returning", "FID_Gerik",       "Gerik",    "ジスト",     "杰斯特",   6),
+    ("TETHYS",   "CHARACTER_TETHYS",   "SupportData_Tethys",   "returning", "FID_Tethys",      "Tethys",   "テティス",   "特缇斯",   6),
+    ("MARISA",   "CHARACTER_MARISA",   "SupportData_Marisa",   "returning", "FID_Marisa",      "Marisa",   "マリカ",     "玛莉卡",   6),
+    ("VANESSA",  "CHARACTER_VANESSA",  "SupportData_Vanessa",  "returning", "FID_Vanessa",     "Vanessa",  "ヴァネッサ", "瓦内萨",   7),
+    ("FRANZ",    "CHARACTER_FRANZ",    "SupportData_Franz",    "returning", "FID_Franz",       "Franz",    "フランツ",   "弗朗茨",   7),
+    ("NEIMI",    "CHARACTER_NEIMI",    "SupportData_Neimi",    "returning", "FID_Neimi",       "Neimi",    "ネイミー",   "梅米",     7),
+    ("COLM",     "CHARACTER_COLM",     "SupportData_Colm",     "returning", "FID_Colm",        "Colm",     "コーマ",     "科曼",     7),
+    ("SALEH",    "CHARACTER_SALEH",    "SupportData_Saleh",    "returning", "FID_Saleh",       "Saleh",    "サレフ",     "塞勒夫",   13),
+    ("EWAN",     "CHARACTER_EWAN",     "SupportData_Ewan",     "returning", "FID_Ewan",        "Ewan",     "ユアン",     "尤恩",     13),
+    ("ARTUR",    "CHARACTER_ARTUR",    "SupportData_Artur",    "returning", "FID_Artur",       "Artur",    "アスレイ",   "阿斯雷",   10),
     ("LARACHEL", "CHARACTER_LARACHEL", "SupportData_LArachel", "returning", "FID_LArachel",    "L'Arachel","ラーチェル", "拉切尔",   16),
-    ("DOZLA",    "CHARACTER_DOZLA",    "SupportData_Dozla",    "returning", "FID_Dozla",       "Dozla",    "ドズラ",     "德兹拉",   16),
+    ("DOZLA",    "CHARACTER_DOZLA",    "SupportData_Dozla",    "returning", "FID_Dozla",       "Dozla",    "ドズラ",     "多兹拉",   16),
     ("TANA",     "CHARACTER_TANA",     "SupportData_Tana",     "returning", "FID_Tana",        "Tana",     "ターナ",     "塔娜",     14),
 ]
 
 ROSTER_BY_SLUG = {r[0]: r for r in PLAYABLE_ROSTER}
-ZH_SPEAKER_TO_SLUG = {r[7]: r[0] for r in PLAYABLE_ROSTER}
+# Legacy manuscript speaker labels from Restoration_of_Grado-Design@7dbecc6c13 preserved as
+# --import-design aliases while PLAYABLE_ROSTER retains canonical live in-game display names (#623).
+LEGACY_ZH_SPEAKER_ALIASES: dict[str, str] = {
+    "阿米莉亚": "AMELIA",
+    "库格":     "CORMAG",
+    "杰里克":   "GERIK",
+    "蒂蒂丝":   "TETHYS",
+    "玛丽莎":   "MARISA",
+    "温妮莎":   "VANESSA",
+    "弗兰兹":   "FRANZ",
+    "内美":     "NEIMI",
+    "寇尔姆":   "COLM",
+    "萨雷":     "SALEH",
+    "尤安":     "EWAN",
+    "亚瑟":     "ARTUR",
+    "德兹拉":   "DOZLA",
+}
+ZH_SPEAKER_TO_SLUG = {
+    **LEGACY_ZH_SPEAKER_ALIASES,
+    **{r[7]: r[0] for r in PLAYABLE_ROSTER},
+}
+# Prose normalizations applied during --import-design so re-importing upstream manuscripts
+# emits canonical live in-game character/location names matching adapter.py (#623).
+_IMPORT_TEXT_NORMALIZATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "zh-Hans": (
+        ("阿米莉亚", "阿米莉娅"),
+        ("库格", "科玛古"),
+        ("里昂", "利昂"),
+        ("巴尔德里克", "巴德里克"),
+        ("弗兰兹", "弗朗茨"),
+        ("温妮莎", "瓦内萨"),
+        ("内美", "梅米"),
+        ("寇尔姆", "科曼"),
+        ("亚瑟", "阿斯雷"),
+        ("杰里克", "杰斯特"),
+        ("蒂蒂丝", "特缇斯"),
+        ("玛丽莎", "玛莉卡"),
+        ("萨雷", "塞勒夫"),
+        ("尤安", "尤恩"),
+        ("德兹拉", "多兹拉"),
+        ("卡尔佩里恩", "珀卡拉"),
+    ),
+    "ja": (
+        ("レヴァ", "レーヴァ"),
+        ("ロデリヒ", "ローデリヒ"),
+        ("バルドリック", "バルド"),
+        ("バルドリク", "バルド"),
+        ("サレハ", "サレフ"),
+        ("シルヴァ", "シルバ"),
+    ),
+}
+
+
+def _normalize_imported_text(text: str, loc: str) -> str:
+    out = text
+    for old, new in _IMPORT_TEXT_NORMALIZATIONS.get(loc, ()):
+        out = out.replace(old, new)
+    return out
 
 # Explicitly reserved / excluded SUP IDs (DOC-GD-SUPPORT §2, TEST-SUPPORT-RESERVED)
 RESERVED_SUPPORT_IDS: tuple[str, ...] = (
@@ -446,7 +503,7 @@ def _convert_support_scene(
         chunks: list[str] = [f"[OpenMidLeft][LoadFace][{fid_left}][OpenMidRight][LoadFace][{fid_right}][OpenMidLeft]"]
         prev_spk: str | None = None
         for spk, raw_body in spoken[loc]:
-            body = raw_body.strip()
+            body = _normalize_imported_text(raw_body.strip(), loc)
             while body.endswith("<分页>"):
                 body = body[:-len("<分页>")].strip()
             body = body.replace("<分页>", "[A][NL2]").replace("<换行>", "[NL]").replace("<停顿>", "[....]")
@@ -478,7 +535,7 @@ def _format_ending_card(
 
     def clean_part(raw: str) -> str:
         sep = " " if loc == "en" else ""
-        s = raw.replace("<停顿>", "").replace("<分页>", sep).replace("<换行>", sep).strip()
+        s = _normalize_imported_text(raw, loc).replace("<停顿>", "").replace("<分页>", sep).replace("<换行>", sep).strip()
         return re.sub(r"\s+", " ", s) if loc == "en" else re.sub(r"\s+", "", s)
 
     def wrap(text: str) -> list[str]:

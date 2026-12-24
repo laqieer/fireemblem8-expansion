@@ -15,7 +15,7 @@ from typing import Any
 CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     "CH00": {
         "story": {
-            "zh-Hans": "圣魔战役结束半年后，古拉德旧都一片残垣。阿米莉娅、老将杜塞尔与修女娜塔莎护送维加德皇帝与利昂王子的葬礼仪仗队前往皇陵，却遭到拒不承认战败的旧帝国护旗暴徒突袭。",
+            "zh-Hans": "圣魔战役结束半年后，古拉德旧都一片残垣。阿米莉娅、老将杜塞尔与修女娜塔莎护送彼加尔德皇帝与利昂王子的葬礼仪仗队前往皇陵，却遭到拒不承认战败的旧帝国护旗暴徒突袭。",
             "en": "Six months after the War of the Stones, Amelia, General Duessel, and Cleric Natasha escort the imperial funeral cortege for Emperor Vigarde and Prince Lyon when fanatical banner-guard raiders ambush the memorial chamber.",
             "ja": "聖魔戦役から半年後。崩壊したグラド帝都でヴィガルド皇帝とリオン王子の葬列を護衛していたアメリア・デュッセル・ナターシャの前に、敗戦を認めない旧帝国護旗隊の暴徒が立ちはだかる。",
         },
@@ -87,7 +87,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "story": {
             "zh-Hans": "一行人沿乡间大道前往帝都途中，遭遇趁火打劫的山贼、帝国逃兵与零星魔物。阿米莉娅在东南方的故乡附近村庄重逢青梅竹马的女弓箭手蕾娃。",
             "en": "En route to the capital, Amelia's small band clears brigands, imperial deserters, and stray monsters threatening roadside villages, reuniting with her childhood friend Reva.",
-            "ja": "帝都へ向かう道中、山賊・脱走兵・魔物の襲撃から村々を守る戦いに。アメリアは南東の村で幼なじみの弓兵レヴァと再会する。",
+            "ja": "帝都へ向かう道中、山賊・脱走兵・魔物の襲撃から村々を守る戦いに。アメリアは南東の村で幼なじみの弓兵レーヴァと再会する。",
         },
         "walkthrough": {
             "zh-Hans": [
@@ -105,21 +105,21 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "ja": [
                 "本章から進撃準備が解禁。山賊が村を狙うため、序盤から素早く前線を押し上げましょう。",
                 "北西の村 `(5, 4)` は誰でも **1,000G**、中央の民家 `(8, 5)` で **てやり（Javelin）** を入手可能。",
-                "**重要加入**：南東の村 `(11, 7)` は必ず**アメリア本人**で訪問してください！**500G** に加え、アーチャーの**レヴァ（Lv2）**がその場で仲間になります（逃しても第2章開始時に合流）。",
-                "3・4ターン目敵軍フェイズに増援（イージーは第2波なし）、5ターン目にボス**ガル（Lv7 山賊）**が突撃してきます。森地形とレヴァの間接攻撃を活かして敵を全滅させましょう。",
+                "**重要加入**：南東の村 `(11, 7)` は必ず**アメリア本人**で訪問してください！**500G** に加え、アーチャーの**レーヴァ（Lv2）**がその場で仲間になります（逃しても第2章開始時に合流）。",
+                "3・4ターン目敵軍フェイズに増援（イージーは第2波なし）、5ターン目にボス**ガル（Lv7 山賊）**が突撃してきます。森地形とレーヴァの間接攻撃を活かして敵を全滅させましょう。",
             ],
         },
         "tips": {
             "zh-Hans": ["利用阿米莉娅新到手的投枪与蕾娃的铁弓进行 2 格安全消耗，可稳步提升两位新兵的等级。"],
             "en": ["Combine Amelia's new Javelin with Reva's Iron Bow for safe 2-range chip XP."],
-            "ja": ["民家で得たてやりとレヴァの鉄の弓で2マス間接攻撃を活用すると安全に育成できます。"],
+            "ja": ["民家で得たてやりとレーヴァの鉄の弓で2マス間接攻撃を活用すると安全に育成できます。"],
         },
         "rewards": [
             {"coord": "(5, 4)", "kind": {"zh-Hans": "村庄", "en": "Village", "ja": "村"},
              "reward": {"zh-Hans": "1,000G", "en": "1,000G", "ja": "1,000G"},
              "cond": {"zh-Hans": "任意我方单位访问", "en": "Visit with any unit", "ja": "味方で訪問"}},
             {"coord": "(11, 7)", "kind": {"zh-Hans": "村庄", "en": "Village", "ja": "村"},
-             "reward": {"zh-Hans": "500G + 招募**蕾娃**（阿米莉娅访问）", "en": "500G + Recruit **Reva** (when visited by Amelia)", "ja": "500G＋**レヴァ**加入（アメリア訪問時）"},
+             "reward": {"zh-Hans": "500G + 招募**蕾娃**（阿米莉娅访问）", "en": "500G + Recruit **Reva** (when visited by Amelia)", "ja": "500G＋**レーヴァ**加入（アメリア訪問時）"},
              "cond": {"zh-Hans": "建议由阿米莉娅访问", "en": "Visit with Amelia to recruit Reva", "ja": "アメリアで訪問推奨"}},
             {"coord": "(8, 5)", "kind": {"zh-Hans": "民家", "en": "House", "ja": "民家"},
              "reward": {"zh-Hans": "投枪（Javelin）", "en": "Javelin", "ja": "てやり"},
@@ -169,7 +169,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
                 "Break through Boss **Drus** (Lv.8 Armor Knight, 14 Def) using Odo's Heavy Spear, then **Seize `(14, 1)`** with **Amelia or active Duessel**. **Knoll** (Lv.9 Shaman) joins automatically upon clearing!",
             ],
             "ja": [
-                "開始時に軍資金 **+1,500G** を獲得（第1章でレヴァ未加入ならここで合流）。",
+                "開始時に軍資金 **+1,500G** を獲得（第1章でレーヴァ未加入ならここで合流）。",
                 "**オド＆ペラン加入**：**アメリアまたはデュッセル**で友軍のアーマーナイト**オド** `(7, 4)` とソシアルナイト**ペラン** `(4, 7)` に会話して仲間に。オド所持の**ホースキラー系ではなく重装特効「貫きの槍（Heavy Spear）」**がボス対策の切り札です！",
                 "**2T 重大選択（`CHOICE-LEGITIMACY`）**：\n  - **強い摂政令（CENTRAL）**：動揺守備隊が即時友軍化、武器屋 `(1, 10)` 即時開放、増援最軽量。\n  - **会議の共治（COUNCIL）**：標準ルート、武器屋は4T開放。\n  - **地方に委ねる（LOCAL）**：武器屋5T開放＋第3章に敵ドラゴンナイト1体追加。",
                 "東の市民庁 `(13, 5)` を訪問して **+500G**。武器屋 `(1, 10)` で宝の鍵を買い、東の宝箱 `(14, 5)` から **天使の衣（最大HP+7）** を回収しましょう。",
@@ -242,7 +242,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "ja": [
                 "開始時に**クーガー（Lv9 ドラゴンナイト）**が自動加入し、前章合流の**ノール**も出撃可能。魔防の低い竜騎士にはノールの闇魔法が絶大な威力を発揮します。",
                 "**重要説得**：**クーガーまたはアメリア**で敵将**カーン**に会話すると、動揺竜騎士隊が戦線離脱して負担が激減し、温存数フラグ（`GRADO_FLAG_CH03_WYVERN_KEPT`）が記録されます。",
-                "強硬派の竜騎士はレヴァの弓（飛行特効×3）とノールのミィルで各個撃破しましょう。",
+                "強硬派の竜騎士はレーヴァの弓（飛行特効×3）とノールのミィルで各個撃破しましょう。",
                 "バルドは撃破するとイベント撤退します。北の軍旗 `(8, 2)` を踏むとオーメンおよび陣営転換イベントが発生します（それだけではクリアにならず、**残りの敵を全滅**させてクリア・**+1,500G** 獲得）。",
             ],
         },
@@ -328,7 +328,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "zh-Hans": [
                 "**外传解锁必做！！** 一定要在制压前派**莱因**（或持宝箱钥匙的单位）开启北侧中央宝箱 `(8, 2)` 抢救**利昂的研究箱**——这是开启**第 5 章外传《未寄出的信》**的唯一条件（`GRADO_FLAG_CH05X_OPEN = 1`）！",
                 "**招募薇拉**：用任意我方单位与 `(5, 2)` 处的绿军女魔道士 **薇拉（Vera，Lv3）** 对话加入（即使未对话，只要她存活至过关也会自动加入）。",
-                "室内全 4 处档案点可一并回收：总管室 `(3, 2)` 拜访得 **+1,000G**；右上宝箱 `(13, 1)` 得 **业火（Elfire）**；右下宝箱 `(13, 10)` 得 **+1,500G**。",
+                "室内全 4 处档案点可一并回收：总管室 `(3, 2)` 拜访得 **+1,000G**；右上宝箱 `(13, 1)` 得 **地狱业火（Elfire）**；右下宝箱 `(13, 10)` 得 **+1,500G**。",
                 "第 4～6 回合有纵火贼增援，注意保护宝箱路径。击败东侧 Boss **科尔本（Corbin，Lv10 佣兵，速度 13）** 后，由阿米莉娅制压 `(15, 5)` 过关！",
             ],
             "en": [
@@ -357,7 +357,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "+1,000G（财政物流档案）", "en": "+1,000G (Treasury archive)", "ja": "+1,000G（財政記録）"},
              "cond": {"zh-Hans": "访问 `(3, 2)`", "en": "Visit `(3, 2)`", "ja": "`(3, 2)` を訪問"}},
             {"coord": "(13, 1)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "业火（Elfire）", "en": "Elfire", "ja": "エルファイアー"},
+             "reward": {"zh-Hans": "地狱业火（Elfire）", "en": "Elfire", "ja": "エルファイアー"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(13, 10)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
              "reward": {"zh-Hans": "+1,500G", "en": "+1,500G", "ja": "+1,500G"},
@@ -421,15 +421,15 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH06": {
         "story": {
-            "zh-Hans": "鲁内斯王国派出弗兰兹、温妮莎、内美、寇尔姆 4 名使节携带物资前来边境驿站。击退伏击使节的边境暴徒塞拉斯后，我方需在「全面合作 / 有限协约 / 独自重建」中抉择古拉德的对鲁内斯政策。",
+            "zh-Hans": "鲁内斯王国派出弗朗茨、瓦内萨、梅米、科曼 4 名使节携带物资前来边境驿站。击退伏击使节的边境暴徒塞拉斯后，我方需在「全面合作 / 有限协约 / 独自重建」中抉择古拉德的对鲁内斯政策。",
             "en": "Renais dispatches envoys Franz, Vanessa, Neimi, and Colm to the border station. After fighting through ambusher captain Selas, you decide how far Grado will accept Renais's relief treaty.",
             "ja": "ルネス王国からフランツ・ヴァネッサ・ネイミー・コーマの4使節が国境駅站へ到着。待ち伏せするセラス一味を突破し、ルネスとの協力方針を決断する。",
         },
         "walkthrough": {
             "zh-Hans": [
-                "开场自动加入 **4 名鲁内斯回归同伴**：轻骑士 **弗兰兹（Lv6）**、天马骑士 **温妮莎（Lv6）**、弓箭手 **内美（Lv5）** 与盗贼 **寇尔姆（Lv5）**！我方阵容瞬间成型。",
+                "开场自动加入 **4 名鲁内斯回归同伴**：轻骑士 **弗朗茨（Lv6）**、天马骑士 **瓦内萨（Lv6）**、弓箭手 **梅米（Lv5）** 与盗贼 **科曼（Lv5）**！我方阵容瞬间成型。",
                 "左上角有本章首座**道具店 `(2, 2)`**（售卖火/闪电/暗流魔法、治疗杖、伤药、门钥匙），记得为克诺鲁、薇拉与娜塔莎补货！",
-                "派天马温妮莎或飞龙科玛古迅速拜访北村 `(5, 2)` 拿 **+1,000G**，并推进至南村 `(13, 10)` 拿 **大治疗杖（Mend）**。",
+                "派天马瓦内萨或飞龙科玛古迅速拜访北村 `(5, 2)` 拿 **+1,000G**，并推进至南村 `(13, 10)` 拿 **治疗之杖（Mend）**。",
                 "第 4 回合敌方增援出现。东侧 Boss **塞拉斯（Selas，Lv11 弓箭手）** 无法近战反击，直接用 1 格近战贴身围攻即可无伤击破，随后阿米莉娅制压 `(17, 6)`。",
                 "**过关重大抉择（`CHOICE-RENAIS`）**：选 **全面接纳援军** 得 **+2,000G**（且第11章额外 +1,000G）；**有限对等合作** 得 **+1,000G**（无第11章补贴）；**谢绝外援自立** 得 0G（4 名鲁内斯同伴均正常留队）。",
             ],
@@ -449,7 +449,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["如果预算紧张，选择「全面接纳」（合计 3,000G）或「有限合作」（1,000G）带来的资金对中后期买银武器和大师之证极为关键。"],
+            "zh-Hans": ["如果预算紧张，选择「全面接纳」（合计 3,000G）或「有限合作」（1,000G）带来的资金对中后期买银武器和统帅之证极为关键。"],
             "en": ["Full Accord (3,000G total including Ch.11's 1,000G subsidy) or Limited Pact (1,000G) provides valuable mid-game liquidity for Silver weapons and promotion seals."],
             "ja": ["中盤以降の銀武器やマスタープルフ資金を考えると、全面協定（第11章補助込み計3,000G）か限定協力（+1,000G）が経済的に有利です。"],
         },
@@ -458,7 +458,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "+1,000G", "en": "+1,000G", "ja": "+1,000G"},
              "cond": {"zh-Hans": "访问 `(5, 2)`", "en": "Visit `(5, 2)`", "ja": "`(5, 2)` を訪問"}},
             {"coord": "(13, 10)", "kind": {"zh-Hans": "南村庄", "en": "South Village", "ja": "南の村"},
-             "reward": {"zh-Hans": "大治疗杖（Mend）", "en": "Mend", "ja": "リカバー"},
+             "reward": {"zh-Hans": "治疗之杖（Mend）", "en": "Mend", "ja": "リライブ"},
              "cond": {"zh-Hans": "访问 `(13, 10)`", "en": "Visit `(13, 10)`", "ja": "`(13, 10)` を訪問"}},
             {"coord": "(2, 2)", "kind": {"zh-Hans": "道具店", "en": "Vendor", "ja": "道具屋"},
              "reward": {"zh-Hans": "魔法/杖/伤药/门钥匙（6种）", "en": "Tomes, Heal, Vulnerary, Door Key (6 items)", "ja": "魔法・ライブ・傷薬・扉の鍵（6種）"},
@@ -483,8 +483,8 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "walkthrough": {
             "zh-Hans": [
                 "**两大关键对话**：\n  1. **必须由科玛古**与 `(10, 8)` 的绿军飞龙 **法尔克（Falk，Lv7）** 对话才能招募入队！（阿米莉娅对话会被法尔克婉拒，但不会锁死，随后仍可改由科玛古招募。）\n  2. 用 **科玛古** 与敌方动摇将领 **奥兰（Oran）** 对话，可令奥兰与动摇飞龙小队全体停战撤离，显著减少敌军数量并记录 `GRADO_FLAG_CH07_GUARD_KEPT`！",
-                "注意地图上的**弓箭弩车（Ballista）**陷阱（困难模式数量更多）——飞行单位（科玛古、温妮莎、法尔克）切勿盲目进入弩车射程！",
-                "巴德里克在本章依然是可击退撤离事件敌将；优先派魔法师（克诺鲁、薇拉）与弓箭手（蕾娃、内美）清除高防飞龙，最后集火击破 Boss **德尔文（Delvin，Lv11 飞龙骑士，力 16 / 守 15）** 即可直接过关并获 **+2,000G**！",
+                "注意地图上的**弓箭弩车（Ballista）**陷阱（困难模式数量更多）——飞行单位（科玛古、瓦内萨、法尔克）切勿盲目进入弩车射程！",
+                "巴德里克在本章依然是可击退撤离事件敌将；优先派魔法师（克诺鲁、薇拉）与弓箭手（蕾娃、梅米）清除高防飞龙，最后集火击破 Boss **德尔文（Delvin，Lv11 飞龙骑士，力 16 / 守 15）** 即可直接过关并获 **+2,000G**！",
             ],
             "en": [
                 "**Two Key Talks**:\n  1. Talk to Green Wyvern Rider **Falk** `(10, 8)` with **Cormag ONLY** to recruit him! (Talking with Amelia is rejected, though it resets so Cormag can still recruit him afterward.)\n  2. Have **Cormag** Talk to **Oran** so Oran and the wavering wyverns stand down and leave the field (`GRADO_FLAG_CH07_GUARD_KEPT`).",
@@ -516,17 +516,17 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH08": {
         "story": {
-            "zh-Hans": "盐路税关爆发抗税叛乱，暴徒首领克拉尔企图劫掠商队。杰里克佣兵团（杰里克、玛丽莎、舞者蒂蒂丝）应邀前来助阵，矿工出身的斧战士哈里克也在混战中挺身而出。",
+            "zh-Hans": "盐路税关爆发抗税叛乱，暴徒首领克拉尔企图劫掠商队。杰斯特佣兵团（杰斯特、玛莉卡、舞者特缇斯）应邀前来助阵，矿工出身的斧战士哈里克也在混战中挺身而出。",
             "en": "A tax revolt erupts along the desert Salt Road led by warrior Krahl. Gerik's Mercenaries (Gerik, Marisa, and Dancer Tethys) join your banner as local fighter Halric defends the trade convoy.",
             "ja": "砂漠の塩の道で重税への反乱が勃発し、クラール一味が補給隊を狙う。ジスト傭兵団（ジスト・マリカ・踊り子テティス）が合流し、地元の戦士ハルリクも立ち上がる。",
         },
         "walkthrough": {
             "zh-Hans": [
-                "开场自动加入 **杰里克（Lv10 佣兵）、玛丽莎（Lv5 剑士，剑等级自动升至 C 可直接用必杀剑）与舞者蒂蒂丝（Lv1）**！舞者的再行动能力将使全军战术发生质变。",
+                "开场自动加入 **杰斯特（Lv10 佣兵）、玛莉卡（Lv5 剑士，剑等级自动升至 C 可直接用必杀剑）与舞者特缇斯（Lv1）**！舞者的再行动能力将使全军战术发生质变。",
                 "**招募哈里克**：迅速派任意单位与 `(8, 10)` 处的绿军斧战士 **哈里克（Halric，Lv5）** 对话加入，同时顺手保护一旁的友军商队马车 `(6, 11)`（存活至过关记录 `GRADO_FLAG_CH08_CONVOY_SAFE`）。",
                 "左下方 **道具/武器综合店 `(3, 11)`** 售卖全套钢制武器、手斧、伤药与宝箱钥匙；访问村庄 `(8, 10)` 得 **+800G**，右上民家/仓库 `(16, 3)` 得 **+1,000G**。",
-                "**沙漠全 5 处埋藏财宝（强烈推荐派科尔姆/莱因挖掘！）**：遵循《圣魔之光石》经典沙漠寻宝规则——**盗贼/侠盗 100% 必出**，其他我方单位待机按 **幸运%** 概率发现（未挖出不会消失，后续回合可继续尝试）：`A (0..2, 0..2)` **必杀剑**、`B (6..8, 1..2)` **疾风之羽**、`C (16..18, 0..2)` **业火之书**、`D (0..1, 5..7)` **龙之盾**、`E (16..18, 11..13)` **远愈之杖**！",
-                "击败税关的 Boss **克拉尔（Krahl，Lv8 勇士，HP44/力18，本次会撤退至第11章再战）** 后，由阿米莉娅制压 `(13, 4)` 获得 **+2,000G + 大师之证（Master Seal）**！",
+                "**沙漠全 5 处埋藏财宝（强烈推荐派科曼/莱因挖掘！）**：遵循《圣魔之光石》经典沙漠寻宝规则——**盗贼/侠盗 100% 必出**，其他我方单位待机按 **幸运%** 概率发现（未挖出不会消失，后续回合可继续尝试）：`A (0..2, 0..2)` **必杀剑**、`B (6..8, 1..2)` **疾风之羽**、`C (16..18, 0..2)` **地狱业火**、`D (0..1, 5..7)` **龙之盾**、`E (16..18, 11..13)` **治愈之杖**！",
+                "击败税关的 Boss **克拉尔（Krahl，Lv8 勇士，HP44/力18，本次会撤退至第11章再战）** 后，由阿米莉娅制压 `(13, 4)` 获得 **+2,000G + 统帅之证（Master Seal）**！",
                 "**过关重大抉择（`CHOICE-SALTROAD`）**：在 **收归中央直管 / 减税共治公约 / 下放地方自治** 三项中选择盐路治理方案。",
             ],
             "en": [
@@ -547,7 +547,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["利用沙漠地形特性：魔法师与飞行单位不受沙地减速惩罚，而骑兵移动会受阻，多让飞龙/天马与蒂蒂丝配合推进。"],
+            "zh-Hans": ["利用沙漠地形特性：魔法师与飞行单位不受沙地减速惩罚，而骑兵移动会受阻，多让飞龙/天马与特缇斯配合推进。"],
             "en": ["Fliers and mages ignore desert movement penalties—pair Tethys with Cormag/Vanessa/Knoll to outmaneuver the rebels."],
             "ja": ["砂漠マップでは飛行系と魔道士が移動制限を受けません。クーガーやヴァネッサとテティスを組み合わせて進軍しましょう。"],
         },
@@ -562,10 +562,10 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "全套钢武器、手斧、伤药、宝箱钥匙（7种）", "en": "Steel weapons, Hand Axe, Vulnerary, Chest Key (7 items)", "ja": "鋼武器一式・ておの・傷薬・宝の鍵（7種）"},
              "cond": {"zh-Hans": "全章开放", "en": "Open all chapter", "ja": "常時利用可能"}},
             {"coord": "(13, 4)", "kind": {"zh-Hans": "制压报酬", "en": "Seize Reward", "ja": "制圧報酬"},
-             "reward": {"zh-Hans": "+2,000G + **大师之证（Master Seal）**", "en": "+2,000G + **Master Seal**", "ja": "+2,000G ＋ **マスタープルフ**"},
+             "reward": {"zh-Hans": "+2,000G + **统帅之证（Master Seal）**", "en": "+2,000G + **Master Seal**", "ja": "+2,000G ＋ **マスタープルフ**"},
              "cond": {"zh-Hans": "阿米莉娅制压税关", "en": "Seize with Amelia", "ja": "アメリアで制圧"}},
             {"coord": "A–E", "kind": {"zh-Hans": "沙漠埋藏财宝", "en": "5 Desert Treasures", "ja": "砂漠の埋蔵財宝5種"},
-             "reward": {"zh-Hans": "必杀剑、疾风之羽、业火之书、龙之盾、远愈之杖", "en": "Killing Edge, Speedwings, Elfire, Dracoshield, Physic", "ja": "キルソード・はやての羽・エルファイアー・竜の盾・リブロー"},
+             "reward": {"zh-Hans": "必杀剑、疾风之羽、地狱业火、龙之盾、治愈之杖", "en": "Killing Edge, Speedwings, Elfire, Dracoshield, Physic", "ja": "キルソード・はやての羽・エルファイアー・竜の盾・リブロー"},
              "cond": {"zh-Hans": "盗贼 100% / 其他我方幸运%", "en": "Thief/Rogue 100% / others Luck%", "ja": "盗賊100%／その他は幸運%"}},
         ],
         "reinforcements": {
@@ -577,17 +577,17 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH09": {
         "story": {
-            "zh-Hans": "疫病与恐慌蔓延下的白色医疗营地遭到暴徒煽动官围攻。坚守营地救治伤民的修女艾尔娜与修道士亚瑟陷入危局，急需驰援。",
+            "zh-Hans": "疫病与恐慌蔓延下的白色医疗营地遭到暴徒首领围攻。坚守营地救治伤民的修女艾尔娜与修道士阿斯雷陷入危局，急需驰援。",
             "en": "Panic and plague grip the white relief tents as an agitator mob storms the camp. Cleric Elna and Monk Artur stand beside the doctors, holding out for rescue.",
             "ja": "疫病と不安が広がる白い救護天幕を暴徒の煽動官が襲撃。医師たちを守るシスター・エルナと修道士アスレイを救出し、8ターン守り抜け。",
         },
         "walkthrough": {
             "zh-Hans": [
                 "本章为**防守 8 回合（或全灭敌军提前过关）**。",
-                "**开场立刻收编 2 人**：第 1 回合就近用任意我方单位与绿军 **艾尔娜（Elna，Lv6 修女）** `(5, 8)` 和 **亚瑟（Artur，Lv9 修道士）** `(10, 8)` 对话招募！同时保住营地内的两位绿军医师（关系到医疗网评级 `GRADO_FLAG_CH09_MEDNET`）。",
-                "**重要机制 — 救护站先访问再购物**：派人访问右上救护站 `(13, 3)` 即可领取 **+500G**，**同时在同一格解锁道具店**（售卖治疗/大治疗/复原杖、伤药、特效药、门钥匙）！",
-                "顺路访问左上村庄 `(2, 3)` 得 **+1,000G**，踩踏正北补给库 `(8, 2)` 夺回物资获得 **复原杖（Restore）**；东南角 `(13, 10)` 还设有一座完整开放的 **斗技场（Arena）**，防守空余回合可派角色入场挑战赚取赏金与经验（注意随时按 B 键撤退，避免阵亡）！",
-                "击败敌方 Boss **煽动官（Lv12 佣兵）** 并全灭敌军（或撑满 8 回合）即可过关。",
+                "**开场立刻收编 2 人**：第 1 回合就近用任意我方单位与绿军 **艾尔娜（Elna，Lv6 修女）** `(5, 8)` 和 **阿斯雷（Artur，Lv9 修道士）** `(10, 8)` 对话招募！同时保住营地内的两位绿军医师（关系到医疗网评级 `GRADO_FLAG_CH09_MEDNET`）。",
+                "**重要机制 — 救护站先访问再购物**：派人访问右上救护站 `(13, 3)` 即可领取 **+500G**，**同时在同一格解锁道具店**（售卖回复之杖/治疗之杖/复原之杖、伤药、特效药、门钥匙）！",
+                "顺路访问左上村庄 `(2, 3)` 得 **+1,000G**，踩踏正北补给库 `(8, 2)` 夺回物资获得 **复原之杖（Restore）**；东南角 `(13, 10)` 还设有一座完整开放的 **斗技场（Arena）**，防守空余回合可派角色入场挑战赚取赏金与经验（注意随时按 B 键撤退，避免阵亡）！",
+                "击败敌方 Boss **暴徒首领（Lv12 佣兵）** 并全灭敌军（或撑满 8 回合）即可过关。",
             ],
             "en": [
                 "Objective: **Defend for 8 turns** (or **Rout** all enemies early).",
@@ -605,7 +605,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["利用 `(13, 3)` 道具店备足大治疗杖（Mend）与复原杖（Restore），后续第 10 章敌方有睡眠杖，复原杖非常有用！"],
+            "zh-Hans": ["利用 `(13, 3)` 道具店备足治疗之杖（Mend）与复原之杖（Restore），后续第 10 章敌方有睡眠之杖，复原之杖非常有用！"],
             "en": ["Buy extra Mend and Restore staves at `(13, 3)`—Ch.10 features Sleep-staff threats where Restore shines!"],
             "ja": ["`(13, 3)` の道具屋でリカバーとレストを補充しておくと、次章（第10章）のスリプ対策に大活躍します。"],
         },
@@ -614,10 +614,10 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "+1,000G", "en": "+1,000G", "ja": "+1,000G"},
              "cond": {"zh-Hans": "访问 `(2, 3)`", "en": "Visit `(2, 3)`", "ja": "`(2, 3)` を訪問"}},
             {"coord": "(13, 3)", "kind": {"zh-Hans": "救护站→道具店", "en": "Relief Station → Vendor", "ja": "救護所→道具屋"},
-             "reward": {"zh-Hans": "+500G 并解锁道具店（含复原杖、特效药）", "en": "+500G and unlocks Vendor (Restore, Elixir, etc.)", "ja": "+500G＋道具屋開放（レスト・特効薬等）"},
+             "reward": {"zh-Hans": "+500G 并解锁道具店（含复原之杖、特效药）", "en": "+500G and unlocks Vendor (Restore, Elixir, etc.)", "ja": "+500G＋道具屋開放（レスト・特効薬等）"},
              "cond": {"zh-Hans": "先访问一次 `(13, 3)` 解锁商店", "en": "Visit `(13, 3)` once to unlock shop", "ja": "`(13, 3)` を1回訪問すると開店"}},
             {"coord": "(8, 2)", "kind": {"zh-Hans": "补给库区域", "en": "Depot Area", "ja": "補給庫"},
-             "reward": {"zh-Hans": "复原杖（Restore）", "en": "Restore staff", "ja": "レストの杖"},
+             "reward": {"zh-Hans": "复原之杖（Restore）", "en": "Restore staff", "ja": "レストの杖"},
              "cond": {"zh-Hans": "任意我方单位踏入 `(8, 2)`", "en": "Step on `(8, 2)` with a blue unit", "ja": "味方が `(8, 2)` に到達"}},
             {"coord": "(13, 10)", "kind": {"zh-Hans": "斗技场", "en": "Arena", "ja": "闘技場"},
              "reward": {"zh-Hans": "赏金与战斗经验值", "en": "Wagered gold & combat EXP", "ja": "賞金＆戦闘経験値"},
@@ -639,8 +639,8 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "walkthrough": {
             "zh-Hans": [
                 "本章为**防守 10 回合（或全灭敌军）**，核心要点是保护大厅内的 **绿军证人**！如果全部证人阵亡，过关时将无法选择「全面公开真相」而被迫封存档案！",
-                "敌方 Boss **韦斯（Weiss，Lv5 德鲁伊）** 携带有**睡眠杖（Sleep）**，务必给娜塔莎或艾尔娜带上第 9 章得到的**复原杖**随时解除睡眠；韦斯在本章被击败后会撤退（第 16 章决战）。",
-                "北侧档案室有 2 座必拿宝箱：左上 `(2, 1)` 为 **引导之环（Guiding Ring）**（可供克诺鲁、薇拉、亚瑟、娜塔莎、艾尔娜转职！），右上 `(14, 1)` 为 **+1,500G**！",
+                "敌方 Boss **韦斯（Weiss，Lv5 德鲁伊）** 携带有**睡眠之杖（Sleep）**，务必给娜塔莎或艾尔娜带上第 9 章得到的**复原之杖**随时解除睡眠；韦斯在本章被击败后会撤退（第 16 章决战）。",
+                "北侧档案室有 2 座必拿宝箱：左上 `(2, 1)` 为 **指引之戒（Guiding Ring）**（可供克诺鲁、薇拉、阿斯雷、娜塔莎、艾尔娜转职！），右上 `(14, 1)` 为 **+1,500G**！",
                 "过关获 **+500G** 并进入重大抉择 **`CHOICE-TRUTH`**：建议在证人存活下选择 **全面公开** 或 **有限公开**（若选择封存记录，终章将额外刷出暗影射蛇发女妖！）。",
             ],
             "en": [
@@ -657,13 +657,13 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["利用第 8 章的大师之证与本章的引导之环，可以开始安排第一批满级/高级主力（如科玛古、杰里克、克诺鲁或娜塔莎）转职！"],
+            "zh-Hans": ["利用第 8 章的统帅之证与本章的指引之戒，可以开始安排第一批满级/高级主力（如科玛古、杰斯特、克诺鲁或娜塔莎）转职！"],
             "en": ["Between Ch.8's Master Seal and Ch.10's Guiding Ring, start promoting your top combat units and healers!"],
             "ja": ["第8章のマスタープルフと本章の導きの指輪で、主力のクラスチェンジを順次進めていきましょう。"],
         },
         "rewards": [
             {"coord": "(2, 1)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "引导之环（Guiding Ring）", "en": "Guiding Ring", "ja": "導きの指輪"},
+             "reward": {"zh-Hans": "指引之戒（Guiding Ring）", "en": "Guiding Ring", "ja": "導きの指輪"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(14, 1)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
              "reward": {"zh-Hans": "+1,500G", "en": "+1,500G", "ja": "+1,500G"},
@@ -737,16 +737,16 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH12": {
         "story": {
-            "zh-Hans": "黑暗圣殿深处出现自称复活利昂的“王子之影”。贤者萨雷与弟子尤安赶来支援，与古拉德众人一同揭穿虚假的亡灵幻象。",
+            "zh-Hans": "黑暗圣殿深处出现自称复活利昂的“王子之影”。贤者塞勒夫与弟子尤恩赶来支援，与古拉德众人一同揭穿虚假的亡灵幻象。",
             "en": "Deep inside a dark sanctum, a false resurrection calling itself the 'Prince's Shadow' summons shades to lure broken citizens. Sage Saleh and his pupil Ewan join to shatter the illusion.",
             "ja": "闇の神殿に現れた偽りのリオン『王子の影』。賢者サレフと弟子ユアンが助太刀に現れ、グラドの仲間たちと共に虚偽の幻影を打ち砕く。",
         },
         "walkthrough": {
             "zh-Hans": [
-                "开场自动加入强力贤者 **萨雷（Saleh，Lv2 贤者，业火/神圣/大治疗）** 与 **尤安（Ewan，Lv5 见习魔道士 T1）**！",
-                "**3 座重磅宝箱必拿**（击破 Boss 即直接过关，务必要先拿完再杀 Boss！）：\n  - 左上 `(2, 2)`：**天空之鞭（Elysian Whip）**（温妮莎 / 科玛古 / 法尔克转职道具！）\n  - 右上 `(15, 2)`：**大师之证（Master Seal）**！\n  - 右下 `(15, 10)`：**+1,500G**！",
-                "第 3、6 回合敌方阶段会召唤骸骨/魔物增援，萨雷的光魔法与转职后的司祭可轻松清场。",
-                "Boss **王子影（Lv8 死灵术士，HP46/魔18/魔防17，持吸星暗魔法）** 拥有回复能力，建议先清理周边再用高攻物理主力（杜塞尔、科玛古、杰里克或阿米莉娅）一回合集火秒杀，过关获 **+1,000G**！",
+                "开场自动加入强力贤者 **塞勒夫（Saleh，Lv2 贤者，地狱业火/神圣/治疗之杖）** 与 **尤恩（Ewan，Lv5 见习魔道士 T1）**！",
+                "**3 座重磅宝箱必拿**（击破 Boss 即直接过关，务必要先拿完再杀 Boss！）：\n  - 左上 `(2, 2)`：**天空之鞭（Elysian Whip）**（瓦内萨 / 科玛古 / 法尔克转职道具！）\n  - 右上 `(15, 2)`：**统帅之证（Master Seal）**！\n  - 右下 `(15, 10)`：**+1,500G**！",
+                "第 3、6 回合敌方阶段会召唤骸骨/魔物增援，塞勒夫的光魔法与转职后的司祭可轻松清场。",
+                "Boss **王子之影（Lv8 死灵术士，HP46/魔18/魔防17，持吸星暗魔法）** 拥有回复能力，建议先清理周边再用高攻物理主力（杜塞尔、科玛古、杰斯特或阿米莉娅）一回合集火秒杀，过关获 **+1,000G**！",
             ],
             "en": [
                 "**Saleh** (Lv.2 Sage) and **Ewan** (Lv.5 Pupil Tier 1) join automatically at chapter opening!",
@@ -762,7 +762,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["让寇尔姆或莱因带盗贼钥匙走两翼开箱，同时大部队正面顶住第 3、6 回合召唤波即可稳拿全部 3 个宝箱。"],
+            "zh-Hans": ["让科曼或莱因带盗贼钥匙走两翼开箱，同时大部队正面顶住第 3、6 回合召唤波即可稳拿全部 3 个宝箱。"],
             "en": ["Send Colm and Rein up opposite wings so all 3 chests are looted by Turn 6."],
             "ja": ["コーマとラインを左右に分けて走らせれば、6ターン目までに全宝箱を回収できます。"],
         },
@@ -771,17 +771,17 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "天空之鞭（Elysian Whip）", "en": "Elysian Whip", "ja": "天空のムチ"},
              "cond": {"zh-Hans": "开锁（杀 Boss 前必拿）", "en": "Open before killing boss", "ja": "ボス撃破前に開錠"}},
             {"coord": "(15, 2)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "**大师之证（Master Seal）**", "en": "**Master Seal**", "ja": "**マスタープルフ**"},
+             "reward": {"zh-Hans": "**统帅之证（Master Seal）**", "en": "**Master Seal**", "ja": "**マスタープルフ**"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(15, 10)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
              "reward": {"zh-Hans": "+1,500G", "en": "+1,500G", "ja": "+1,500G"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "过关", "kind": {"zh-Hans": "过关报酬", "en": "Clear Reward", "ja": "クリア報酬"},
              "reward": {"zh-Hans": "+1,000G", "en": "+1,000G", "ja": "+1,000G"},
-             "cond": {"zh-Hans": "击破王子影", "en": "Defeat Shadow", "ja": "王子の影を撃破"}},
+             "cond": {"zh-Hans": "击破王子之影", "en": "Defeat Shadow", "ja": "王子の影を撃破"}},
         ],
         "reinforcements": {
-            "zh-Hans": ["**第 3 / 6 回合敌方阶段**：Boss 王子影存活时殿堂召唤暗影魔物增援（若第 10 章选择 `TRUTH = FULL` 全面公开，则免除第 6 回合增援）。"],
+            "zh-Hans": ["**第 3 / 6 回合敌方阶段**：Boss 王子之影存活时殿堂召唤暗影魔物增援（若第 10 章选择 `TRUTH = FULL` 全面公开，则免除第 6 回合增援）。"],
             "en": ["**Turns 3 & 6 Enemy Phase**: Summoned shade reinforcements while Boss Shadow is alive (Turn 6 wave is suppressed if Ch.10 `STATE-TRUTH = FULL`)."],
             "ja": ["**3・6T 敵軍フェイズ**：ボス「王子の影」生存中、亡霊・魔物の召喚増援（第10章で `STATE-TRUTH = FULL` 選択時は6T目が免除）。"],
         },
@@ -841,17 +841,17 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH14": {
         "story": {
-            "zh-Hans": "回到阿米莉娅的故乡希尔瓦村，却见伦德伯爵的手下沃斯克勾结复辟派伪造公文强征土地。保住证人艾尔温与村民代表，才能在日后彻底揭穿伦德的阴谋！",
+            "zh-Hans": "回到阿米莉娅的故乡希鲁巴村，却见伦德伯爵的手下沃斯克勾结复辟派伪造公文强征土地。保住证人埃尔文与村代表，才能在日后彻底揭穿伦德的阴谋！",
             "en": "Returning to Amelia's home village of Silva, you discover Count Lund's lackey Vosk occupying the manor with forged deeds. Save witness Elwin and the village rep to expose Lund's conspiracy!",
-            "ja": "アメリアの故郷シルヴァ村へ戻ると、ルンド伯の配下ヴォスクが偽造証書で村を占拠していた。証人エルウィンと村代表を守り抜き、ルンドの陰謀を暴け！",
+            "ja": "アメリアの故郷シルバ村へ戻ると、ルンド伯の配下ヴォスクが偽造証書で村を占拠していた。証人エルウィンと村代表を守り抜き、ルンドの陰謀を暴け！",
         },
         "walkthrough": {
             "zh-Hans": [
-                "**保住艾尔温（影响第 18 章伦德结局！！）**：开场第一时间冲上前营救并保护绿军 **艾尔温（Elwin）** 与 **村民代表**！只有艾尔温在本章存活，第 18 章才能解救他并当众揭穿、封锁伦德伯爵的逃跑路线！",
+                "**保住埃尔文（影响第 18 章伦德结局！！）**：开场第一时间冲上前营救并保护绿军 **埃尔文（Elwin）** 与 **村代表**！只有埃尔文在本章存活，第 18 章才能解救他并当众揭穿、封锁伦德伯爵的逃跑路线！",
                 "**访问左下村庄 `(2, 10)`**：拿取 **+800G** 并揭露伦德的伪造罪证（`GRADO_FLAG_CH14_LUND_EXPOSED`）。",
                 "**利用重磅武器店 `(5, 10)`**：本章武器店开始出售全套 **银武器（银剑/银枪/银斧）、必杀枪、钢武器与宝箱钥匙**！强烈建议在此为高熟主力购齐银枪/银斧/银剑！",
                 "开启右上宝箱 `(15, 2)` 获取 **霸者之证（Ocean Seal）**，击败 Boss **沃斯克（Vosk，Lv8 圣骑士，HP46/力18/速15/守15）** 后由阿米莉娅制压庄园大门 `(16, 2)`（**+1,700G**）！",
-                "**过关重大抉择（`CHOICE-VILLAGE`）**：为希尔瓦村选择 **地方自治 / 直接驻军 / 调停协约**。",
+                "**过关重大抉择（`CHOICE-VILLAGE`）**：为希鲁巴村选择 **地方自治 / 直接驻军 / 调停协约**。",
             ],
             "en": [
                 "**Keep Elwin Alive (Crucial for Ch.18!)**: Rush forward to shield Green NPCs **Elwin** and the **Village Rep**. Keeping Elwin alive here unlocks rescuing him in Ch.18 to trap Count Lund!",
@@ -896,16 +896,16 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
     },
     "CH15": {
         "story": {
-            "zh-Hans": "罗斯顿圣教国公主拉切尔携德兹拉与特使前来谈判，提出援助医疗体系与接管暗魔石研究资料的双重条件。护送特使冲破边境暴徒赫尔克的阻截，并在战火中做出关乎国家主权的双重抉择。",
+            "zh-Hans": "罗斯顿圣教国公主拉切尔携多兹拉与特使前来谈判，提出援助医疗体系与接管暗魔石研究资料的双重条件。护送特使冲破边境暴徒赫尔克的阻截，并在战火中做出关乎国家主权的双重抉择。",
             "en": "Princess L'Arachel, Dozla, and a Rausten Envoy arrive to negotiate medical aid and custody of Grado's dark-stone research. Escort the Envoy safely to the temple hall through Holk's ambush and make a critical dual sovereignty choice.",
             "ja": "ロストン聖教国の王女ラーチェルとドズラ、そして特使が交渉に訪れる。特使を神殿まで護衛しつつ、医療支援と闇魔石研究資料の帰属という二重の主権選択を下せ。",
         },
         "walkthrough": {
             "zh-Hans": [
-                "开场自动加入最后 2 名我方角色：**女武神拉切尔（Lv3，杖/光等级 C）** 与 **狂战士德兹拉（Lv5，战斧 + 特效药）**！至此全 26 人集结完毕！",
+                "开场自动加入最后 2 名我方角色：**女武神拉切尔（Lv3，杖/光等级 C）** 与 **狂战士多兹拉（Lv5，战斧 + 特效药）**！至此全 26 人集结完毕！",
                 "**特殊败北条件**：绿军**罗斯顿特使**绝不能阵亡，否则直接 Game Over！用高机动力单位护送特使进入东侧神殿区 `(14..16, 4..6)` 后，阿米莉娅才可制压 `(15, 5)`（或者守满 9 回合 / 全灭敌军亦可过关）。",
                 "**双重抉择（第 2 回合 / 与特使对话 / 抵达神殿触发）**：\n  1. **医疗援助（`STATE-RAUSTEN-MED`）**：选 **全面医疗合作** 得 **+1,500G** 且终章派驻友军司祭；选 **有限合作** 同样保留商店与终章司祭；**选拒绝监督会立刻关闭 `(4, 2)` 道具店且取消终章友军司祭！**\n  2. **研究资料（`STATE-RAUSTEN-DATA`）**：选 **移交** 或 **共同监管** 稳妥安全；选 **古拉德自留** 将在第 16 章 `(16, 8)` 额外刷出暗影射蛇发女妖（Lv5），并在终章 `(10, 4)` 额外刷出红莲之眼魔眼怪（Lv15）！",
-                "别忘了在道具店 `(4, 2)`（若未关闭）采购**远疗杖（Physic）、复原杖与特效药**，并开启右上宝箱 `(14, 2)` 获取 **远疗杖 + 1,200G**！击破 Boss **赫尔克（Holk，Lv7 勇士，HP50/力20）**，过关获 **+800G**。",
+                "别忘了在道具店 `(4, 2)`（若未关闭）采购**治愈之杖（Physic）、复原之杖与特效药**，并开启右上宝箱 `(14, 2)` 获取 **治愈之杖 + 1,200G**！击破 Boss **赫尔克（Holk，Lv7 勇士，HP50/力20）**，过关获 **+800G**。",
             ],
             "en": [
                 "Your final 2 allies join automatically at opening: **L'Arachel** (Lv.3 Valkyrie, Staff & Light C) and **Dozla** (Lv.5 Berserker)—completing all 26 playable characters!",
@@ -921,16 +921,16 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             ],
         },
         "tips": {
-            "zh-Hans": ["即使打算选拒绝医疗，也请在第 2 回合做出选择前先派高机动单位在 `(4, 2)` 道具店买完远疗杖与特效药！"],
+            "zh-Hans": ["即使打算选拒绝医疗，也请在第 2 回合做出选择前先派高机动单位在 `(4, 2)` 道具店买完治愈之杖与特效药！"],
             "en": ["Even if you plan to Refuse medical oversight, shop at `(4, 2)` on Turn 1 BEFORE the Turn 2 negotiation closes it!"],
             "ja": ["医療拒否ルートを選ぶ場合でも、2ターン目の交渉前に1ターン目で道具屋 `(4, 2)` を利用しておくと損しません！"],
         },
         "rewards": [
             {"coord": "(14, 2)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "远疗杖（Physic）+ 1,200G", "en": "Physic + 1,200G", "ja": "リブロー + 1,200G"},
+             "reward": {"zh-Hans": "治愈之杖（Physic）+ 1,200G", "en": "Physic + 1,200G", "ja": "リブロー + 1,200G"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(4, 2)", "kind": {"zh-Hans": "道具店", "en": "Vendor", "ja": "道具屋"},
-             "reward": {"zh-Hans": "远疗/复原/大治疗杖、圣光魔法、特效药（8种）", "en": "Physic, Restore, Mend, Shine, Elixir (8 items)", "ja": "リブロー・レスト・シャイン・特効薬等（8種）"},
+             "reward": {"zh-Hans": "治愈/复原/治疗之杖、圣光魔法、特效药（8种）", "en": "Physic, Restore, Mend, Shine, Elixir (8 items)", "ja": "リブロー・レスト・シャイン・特効薬等（8種）"},
              "cond": {"zh-Hans": "若选 `MED = REFUSE` 则立即关闭", "en": "Closes immediately if `MED = REFUSE`", "ja": "`MED = REFUSE` 選択で即時閉店"}},
             {"coord": "谈判 / 过关", "kind": {"zh-Hans": "援助 / 报酬", "en": "Aid / Clear", "ja": "援助・報酬"},
              "reward": {"zh-Hans": "全面医疗 +1,500G；过关 +800G", "en": "Full Medical +1,500G; Clear +800G", "ja": "全面医療 +1,500G／クリア +800G"},
@@ -956,7 +956,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "walkthrough": {
             "zh-Hans": [
                 "**地形剧变预警！** 第 3 回合预警后，**第 4 回合我方阶段大地震会在中路 `(8..9, 5)` 与 `(8..9, 7)` 撕开两道不可通行的悬崖裂缝！** 请提前安排步兵与骑兵走位，不要被切孤立在裂缝东侧！",
-                "**必去！！终极秘密武器店 `(16, 3)`**：地图右上 `(16, 3)` 设有全作最强秘密商店，直接售卖 **银枪、银剑、银斧、银弓、特效药、宝箱钥匙与大师之证（Master Seal）**！务必带足军费在此一次性完成终盘武装与全员转职准备！",
+                "**必去！！终极秘密武器店 `(16, 3)`**：地图右上 `(16, 3)` 设有全作最强秘密商店，直接售卖 **银枪、银剑、银斧、银弓、特效药、宝箱钥匙与统帅之证（Master Seal）**！务必带足军费在此一次性完成终盘武装与全员转职准备！",
                 "**对魔物神器宝库！** 开启右下宝库宝箱 `(16, 10)` 获得 **袭魔之枪（Bright Lance，E 级 60 耐久，魔物特效）** 与 **+1,500G**！",
                 "保护撤离中的绿军难民，正面击破宿敌 Boss **韦斯（Weiss，装备暗魔法芬里尔/吸星）**；全员西撤 `(1, 4..8)` 或全灭敌军均可过关（**+1,500G**）。",
             ],
@@ -992,7 +992,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "**袭魔之枪（Bright Lance，魔物特效）** + 1,500G", "en": "**Bright Lance (Monster-effective)** + 1,500G", "ja": "**撃魔のやり（魔物特効）** + 1,500G"},
              "cond": {"zh-Hans": "开锁（必拿！）", "en": "Open chest (do not miss!)", "ja": "開錠（必見！）"}},
             {"coord": "(16, 3)", "kind": {"zh-Hans": "秘密武器店", "en": "Secret Armory", "ja": "秘密の武器屋"},
-             "reward": {"zh-Hans": "全套银武器、特效药、宝箱钥匙、大师之证（7种）", "en": "All Silver weapons, Elixir, Chest Key, Master Seal (7 items)", "ja": "銀武器4種・特効薬・宝の鍵・マスタープルフ（7種）"},
+             "reward": {"zh-Hans": "全套银武器、特效药、宝箱钥匙、统帅之证（7种）", "en": "All Silver weapons, Elixir, Chest Key, Master Seal (7 items)", "ja": "銀武器4種・特効薬・宝の鍵・マスタープルフ（7種）"},
              "cond": {"zh-Hans": "直接进入购物（无需会员卡）", "en": "Accessible directly at `(16, 3)`", "ja": "`(16, 3)` で直接利用可能"}},
             {"coord": "开场 / 过关", "kind": {"zh-Hans": "支援 / 报酬", "en": "Grant / Clear", "ja": "支援・報酬"},
              "reward": {"zh-Hans": "开场 +500G（飞龙盾）；过关 +1,500G", "en": "Start +500G (Wyvern Shield); Clear +1,500G", "ja": "開始+500G（盾選択時）／クリア+1,500G"},
@@ -1014,8 +1014,8 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "walkthrough": {
             "zh-Hans": [
                 "**外传解锁必做！！** 一定要在击破全部五将幻影前，派任意我方单位**访问正北祈愿石碑 `(10, 2)`**——这是解锁**第 18 章外传《希望大家都能幸福》**的唯一条件（`GRADO_FLAG_CH18X_OPEN = 1`）！",
-                "**帝国双圣器全回收！！**（同样务必在击杀最后一名幻影前拿完！）：\n  - 左上宝箱 `(3, 2)`：**黑斧·加姆（Garm，速度 +5 / 魔物特效）**！\n  - 右上宝箱 `(16, 2)`：**魔典·格莱普尼尔（Gleipnir，技 +5，S 级高威力暗魔法）**！\n  - 右下宝箱 `(16, 11)`：**大师之证（Master Seal）+ 3,000G**！",
-                "**逐个击破五将幻影**：\n  - **瓦尔特（龙骑统帅 Lv13，贯通）**：优先用弓箭与魔法集火秒杀，勿让脆皮吃贯通。\n  - **塞莱娜（魔法骑士 Lv13）**：魔防高达 17，用物理近战猛攻。\n  - **凯瑟达（勇者 Lv13）**：攻守均衡，用枪系克制与魔法消耗。\n  - **阿维（司祭 Lv13，技 21 / 速 19）**：极高回避与光魔法，物理爆发优先。\n  - **格伦（龙骑领主 Lv14，力 20 / 守 18）**：魔防仅 5，交给萨雷/克诺鲁/薇拉/尤安一击重创！",
+                "**帝国双圣器全回收！！**（同样务必在击杀最后一名幻影前拿完！）：\n  - 左上宝箱 `(3, 2)`：**黑斧·贾尔姆（Garm，速度 +5 / 魔物特效）**！\n  - 右上宝箱 `(16, 2)`：**魔典·格雷普尼尔（Gleipnir，技 +5，S 级高威力暗魔法）**！\n  - 右下宝箱 `(16, 11)`：**统帅之证（Master Seal）+ 3,000G**！",
+                "**逐个击破五将幻影**：\n  - **瓦尔特（龙骑统帅 Lv13，贯通）**：优先用弓箭与魔法集火秒杀，勿让脆皮吃贯通。\n  - **塞莱娜（魔法骑士 Lv13）**：魔防高达 17，用物理近战猛攻。\n  - **凯瑟达（勇者 Lv13）**：攻守均衡，用枪系克制与魔法消耗。\n  - **阿维（司祭 Lv13，技 21 / 速 19）**：极高回避与光魔法，物理爆发优先。\n  - **格伦（龙骑领主 Lv14，力 20 / 守 18）**：魔防仅 5，交给塞勒夫/克诺鲁/薇拉/尤恩一击重创！",
                 "罗德里希会于事件中撤退至第 18 章决战；清完五将幻影且确认拿完石碑与 3 座宝箱后即可胜利过关。",
             ],
             "en": [
@@ -1033,7 +1033,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         },
         "tips": {
             "zh-Hans": [
-                "加姆（杜塞尔/德兹拉/哈里克）与格莱普尼尔（克诺鲁/尤安）配合上一章的袭魔之枪（阿米莉娅/科玛古/塔娜），是对抗终章魔物与「帝国之梦」的绝对王牌！",
+                "贾尔姆（杜塞尔/多兹拉/哈里克）与格雷普尼尔（克诺鲁/尤恩）配合上一章的袭魔之枪（阿米莉娅/科玛古/塔娜），是对抗终章魔物与「帝国之梦」的绝对王牌！",
                 "皇陵左下方 `(2..5, 11..13)` 设有下沉式水池地形，天马与飞龙单位可飞越水面机动或救出步兵单位避开地面敌军追击。",
             ],
             "en": [
@@ -1050,13 +1050,13 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "reward": {"zh-Hans": "**解锁第 18 章外传《希望大家都能幸福》**", "en": "**Unlocks Ch.18x: May Everyone Be Happy**", "ja": "**第18章外伝『皆が幸せであるように』解放**"},
              "cond": {"zh-Hans": "访问 `(10, 2)`（清场前必做）", "en": "Visit `(10, 2)` before routing", "ja": "全滅前に `(10, 2)` を訪問"}},
             {"coord": "(3, 2)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "**黑斧·加姆（Garm）**", "en": "**Garm (Sacred Twin Axe)**", "ja": "**ガルム（双聖器）**"},
+             "reward": {"zh-Hans": "**黑斧·贾尔姆（Garm）**", "en": "**Garm (Sacred Twin Axe)**", "ja": "**ガルム（双聖器）**"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(16, 2)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "**魔典·格莱普尼尔（Gleipnir）**", "en": "**Gleipnir (Sacred Twin Dark Tome)**", "ja": "**グレイプニル（双聖器）**"},
+             "reward": {"zh-Hans": "**魔典·格雷普尼尔（Gleipnir）**", "en": "**Gleipnir (Sacred Twin Dark Tome)**", "ja": "**グレイプニル（双聖器）**"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
             {"coord": "(16, 11)", "kind": {"zh-Hans": "宝箱", "en": "Chest", "ja": "宝箱"},
-             "reward": {"zh-Hans": "**大师之证（Master Seal）** + 3,000G", "en": "**Master Seal** + 3,000G", "ja": "**マスタープルフ** + 3,000G"},
+             "reward": {"zh-Hans": "**统帅之证（Master Seal）** + 3,000G", "en": "**Master Seal** + 3,000G", "ja": "**マスタープルフ** + 3,000G"},
              "cond": {"zh-Hans": "开锁", "en": "Open chest", "ja": "開錠"}},
         ],
         "reinforcements": {
@@ -1076,7 +1076,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
             "zh-Hans": [
                 "本章为**防守制宪会场 10 回合（或全灭敌军）**，开场立即保护大厅两侧的 **4 名绿军代表**（代表存活数决定新政过渡基调：平稳 / 混合 / 冲突）。",
                 "**非致命捕缚罗德里希（强烈推荐！）**：让 **阿米莉娅或杜塞尔** 靠近 Boss **摄政罗德里希（Lv15 将军，银枪 + 战斧投斧）** 并执行 **对话（Talk）**，确认选择**捕缚**即可令罗德里希当场束手就擒！这样不仅不损耗战力，还能**彻底避免终章刷出殉道者圣骑士增援波**！（若直接将其击杀，终章会多出 1 名强力投枪圣骑士！）",
-                "**拦截伦德伯爵（需第 14 章艾尔温存活）**：尽早派高机动单位在**第 5 回合前**访问右下禁闭室 `(16, 10)` **解救艾尔温**！艾尔温的证词会封锁会场出口，令伦德（Lv10 贤者）自第 5 回合起的逃跑彻底失败并被后台抛弃捕缚（`ABANDONED`）！（若未救艾尔温，也可直接击破伦德，防止他从 `(17..18, 10..12)` 逃走。）",
+                "**拦截伦德伯爵（需第 14 章埃尔文存活）**：尽早派高机动单位在**第 5 回合前**访问右下禁闭室 `(16, 10)` **解救埃尔文**！埃尔文的证词会封锁会场出口，令伦德（Lv10 贤者）自第 5 回合起的逃跑彻底失败并被后台抛弃捕缚（`ABANDONED`）！（若未救埃尔文，也可直接击破伦德，防止他从 `(17..18, 10..12)` 逃走。）",
                 "过关获 **+2,000G** 并弹出 **4 大国家政体终极抉择（`STATE-DIRECTION`）**：\n  1. **中央统一政体（CENTRAL）**\n  2. **地方自治联合（AUTONOMY）**\n  3. **周边协约政体（FOREIGN）**\n  4. **真相清算政体（RECKONING）**\n  该选项直接决定你的最终国家结局！若第 17 章已拜访祈愿石碑，随后将进入 **第 18 章外传**，否则直通 **终章**！",
             ],
             "en": [
@@ -1099,8 +1099,8 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         },
         "rewards": [
             {"coord": "(16, 10)", "kind": {"zh-Hans": "禁闭室", "en": "Holding Room", "ja": "監禁室"},
-             "reward": {"zh-Hans": "解救艾尔温 → 第 5 回合起封锁出口拦截伦德", "en": "Free Elwin → traps Lund on Turn 5+ escape", "ja": "エルウィン救出 → 5T以降のルンド逃亡を封鎖"},
-             "cond": {"zh-Hans": "第 14 章艾尔温存活且本章访问 `(16, 10)`", "en": "Elwin survived Ch.14 & visit `(16, 10)`", "ja": "第14章エルウィン生還＋`(16, 10)` 訪問"}},
+             "reward": {"zh-Hans": "解救埃尔文 → 第 5 回合起封锁出口拦截伦德", "en": "Free Elwin → traps Lund on Turn 5+ escape", "ja": "エルウィン救出 → 5T以降のルンド逃亡を封鎖"},
+             "cond": {"zh-Hans": "第 14 章埃尔文存活且本章访问 `(16, 10)`", "en": "Elwin survived Ch.14 & visit `(16, 10)`", "ja": "第14章エルウィン生還＋`(16, 10)` 訪問"}},
             {"coord": "对话罗德里希", "kind": {"zh-Hans": "非致命捕缚", "en": "Non-Lethal Capture", "ja": "非殺傷捕縛"},
              "reward": {"zh-Hans": "捕缚罗德里希并避免终章殉道者增援", "en": "Captures Roderich & avoids Ch.Final Martyr wave", "ja": "ローデリヒ捕縛＆終章殉教者増援回避"},
              "cond": {"zh-Hans": "阿米莉娅或杜塞尔与罗德里希对话", "en": "Amelia or Duessel talks to Roderich", "ja": "アメリアまたはデュッセルで会話"}},
@@ -1109,7 +1109,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
              "cond": {"zh-Hans": "守满 10 回合或全灭政变军", "en": "Defend 10 turns or rout coup forces", "ja": "10T防衛または敵全滅"}},
         ],
         "reinforcements": {
-            "zh-Hans": ["**第 5～10 回合敌方**：伦德伯爵尝试向右下 `(17..18, 10..12)` 逃脱（若艾尔温已获救则触发拦截失败）。", "**第 10 回合我方**：防守成功进入国家政体表决。"],
+            "zh-Hans": ["**第 5～10 回合敌方**：伦德伯爵尝试向右下 `(17..18, 10..12)` 逃脱（若埃尔文已获救则触发拦截失败）。", "**第 10 回合我方**：防守成功进入国家政体表决。"],
             "en": ["**Turns 5–10 Enemy**: Count Lund attempts to flee toward `(17..18, 10..12)` (intercepted if Elwin was freed).", "**Turn 10 Player**: Defense clear and 4-way constitutional vote."],
             "ja": ["**5〜10T 敵軍**：ルンド伯が南東 `(17..18, 10..12)` へ脱出を試みる（エルウィン救出済みなら阻止）。", "**10T 自軍**：防衛達成＋国家体制選択。"],
         },
@@ -1124,7 +1124,7 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         "walkthrough": {
             "zh-Hans": [
                 "本章目标为**在 9 回合内踩踏全部 5 处记忆坐标**（全部收集后立即提前胜利过关；也可撑至第 9 回合自动离开）。",
-                "**全部 5 处记忆坐标**：\n  1. 北中央 `(9, 2)`\n  2. 西北 `(4, 3)`\n  3. 东北 `(13, 3)`\n  4. 西南 `(4, 9)`\n  5. 东南 `(13, 9)`\n  派骑兵、飞行单位配合舞者蒂蒂丝分四路包抄，5～6 回合即可收齐全部 5 段记忆！",
+                "**全部 5 处记忆坐标**：\n  1. 北中央 `(9, 2)`\n  2. 西北 `(4, 3)`\n  3. 东北 `(13, 3)`\n  4. 西南 `(4, 9)`\n  5. 东南 `(13, 9)`\n  派骑兵、飞行单位配合舞者特缇斯分四路包抄，5～6 回合即可收齐全部 5 段记忆！",
                 "**千万别漏掉南侧宝箱 `(9, 10)`**：在踩完第 5 处记忆前先打开 `(9, 10)` 领取 **特效药 + 1,500G**！",
                 "完成本章外传不仅获得补给与经验，还会解锁**阿米莉娅的专属 CH-18X 结局追加段**！",
             ],
@@ -1169,10 +1169,10 @@ CHAPTER_GUIDES: dict[str, dict[str, Any]] = {
         },
         "walkthrough": {
             "zh-Hans": [
-                "**战前最终整备**：把全军最精锐的 12 人排入出击表！务必装备帝国双圣器与特效武器：**加姆（S斧，魔物特效，速+5）**、**格莱普尼尔（S暗，技+5）**、**袭魔之枪（E枪，魔物特效）**，以及司祭（魔物克星）、远疗/复原杖、特效药与舞者蒂蒂丝！",
-                "**留意友军医疗司祭与因果波次**：\n  - 只要第 15 章**未选择拒绝医疗监督**，我方 `(7, 11)` 会出现 1 名友军**罗斯顿司祭（Lv10，远疗 + 复原）**全力协助治疗！\n  - 根据你此前的具体抉择，地图上可能额外出现最多 4 个具名因果敌兵（第10章封存→暗影射蛇发女妖；第11章仅保帝都→银枪死灵骑士；第15章自留资料→红莲之眼魔眼怪；第18章击杀罗德里希→投枪圣骑士）。请优先点杀长射程的蛇发女妖与魔眼怪！",
-                "**清扫护卫强敌**：先诱杀左右两翼的 **尸龙（Draco Zombie，无视防御吐息，切勿用脆皮硬接，优先用加姆/袭魔之枪/司祭一回合集火秒杀！）** 与 **独眼巨人（Cyclops）**。",
-                "**决战最终 Boss「帝国之梦」（Lv20 死灵术士，纳格法尔 + 吸星）**：\n  - 简单：`HP66 / 魔22 / 技18 / 速16 / 守20 / 魔防20`\n  - 普通：`HP72 / 魔24 / 技20 / 速18 / 守22 / 魔防22`\n  - 困难：`HP78 / 魔26 / 技22 / 速20 / 守24 / 魔防24`\n  - Boss 攻击力极高且有吸星回复，切忌拖泥带水！在满血满支援站位下，先由高魔防主力（如装备加姆/银武器或高光系角色）发动攻势，配合**蒂蒂丝再行动**与远疗杖一回合集中火力将其彻底封印！",
+                "**战前最终整备**：把全军最精锐的 12 人排入出击表！务必装备帝国双圣器与特效武器：**贾尔姆（S斧，魔物特效，速+5）**、**格雷普尼尔（S暗，技+5）**、**袭魔之枪（E枪，魔物特效）**，以及司祭（魔物克星）、治愈之杖/复原之杖、特效药与舞者特缇斯！",
+                "**留意友军医疗司祭与因果波次**：\n  - 只要第 15 章**未选择拒绝医疗监督**，我方 `(7, 11)` 会出现 1 名友军**罗斯顿司祭（Lv10，治愈之杖 + 复原之杖）**全力协助治疗！\n  - 根据你此前的具体抉择，地图上可能额外出现最多 4 个具名因果敌兵（第10章封存→暗影射蛇发女妖；第11章仅保帝都→银枪死灵骑士；第15章自留资料→红莲之眼魔眼怪；第18章击杀罗德里希→投枪圣骑士）。请优先点杀长射程的蛇发女妖与魔眼怪！",
+                "**清扫护卫强敌**：先诱杀左右两翼的 **尸龙（Draco Zombie，无视防御吐息，切勿用脆皮硬接，优先用贾尔姆/袭魔之枪/司祭一回合集火秒杀！）** 与 **独眼巨人（Cyclops）**。",
+                "**决战最终 Boss「帝国之梦」（Lv20 死灵术士，纳格法尔 + 吸星）**：\n  - 简单：`HP66 / 魔22 / 技18 / 速16 / 守20 / 魔防20`\n  - 普通：`HP72 / 魔24 / 技20 / 速18 / 守22 / 魔防22`\n  - 困难：`HP78 / 魔26 / 技22 / 速20 / 守24 / 魔防24`\n  - Boss 攻击力极高且有吸星回复，切忌拖泥带水！在满血满支援站位下，先由高魔防主力（如装备贾尔姆/银武器或高光系角色）发动攻势，配合**特缇斯再行动**与治愈之杖一回合集中火力将其彻底封印！",
                 "击败「帝国之梦」后立即进入通关盛典：依次展示你选择的 **国家结局（4大平行路线 + 14组动态条件段落）** 与全员 **双人/个人结局**！",
             ],
             "en": [

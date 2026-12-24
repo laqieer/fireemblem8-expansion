@@ -903,7 +903,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             # Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
             d = _copy_text_dir(work / "overwide_name")
             cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
-            cat["strings"]["UI-NAME-BOSS-CH00-RAIDER"] = "Banner Captain[X]"
+            cat["strings"]["UI-NAME-BOSS-CH02-DRUS"] = "Banner Captain[X]"
             (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             out = work / "overwide_emit"
             files = self.adapter.emit_grado_build_inputs(d, out, repo_root=ROOT)
@@ -934,7 +934,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
 
             d_ja = _copy_text_dir(work / "overwide_ja_name")
             cat_ja = json.loads((d_ja / "catalog.ja.json").read_text(encoding="utf-8"))
-            cat_ja["strings"]["UI-NAME-BOSS-CH00-RAIDER"] = "旧帝国親衛護旗大隊長[X]"
+            cat_ja["strings"]["UI-NAME-BOSS-CH02-DRUS"] = "旧帝国親衛護旗大隊長[X]"
             (d_ja / "catalog.ja.json").write_text(json.dumps(cat_ja, ensure_ascii=False), encoding="utf-8")
             out_ja = work / "overwide_ja_emit"
             files_ja = self.adapter.emit_grado_build_inputs(d_ja, out_ja, repo_root=ROOT)
@@ -970,6 +970,130 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     font_metrics=font_metrics_ja,
                     enabled_locales=("ja", "zh-Hans"),
                 )
+
+    def test_terminology_consistency_and_negative_controls(self):
+        """TC-GRADO-TEXT-CONSISTENCY-001: boss/goal parity, roster parity, and drift negative controls (#623)."""
+        report = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        cats = report["catalogs"]
+
+        # 1. Exact CH-00, CH-07, CH-12, CH-FINAL boss unit-card <-> objective/notice parity.
+        self.assertEqual(cats["zh-Hans"]["UI-NAME-BOSS-CH00-RAIDER"], "护旗队长[X]")
+        self.assertEqual(cats["zh-Hans"]["UI-OBJ-CH-00"], "击破护旗队长[X]")
+        self.assertIn("击破护旗队长", cats["zh-Hans"]["SCN-CH00-OPEN-01.OBJECTIVE_NOTICE"])
+        self.assertIn("護旗隊長", cats["ja"]["UI-OBJ-CH-00"])
+        self.assertIn("護旗隊長", cats["ja"]["SCN-CH00-OPEN-01.OBJECTIVE_NOTICE"])
+        self.assertIn("captain", cats["en"]["SCN-CH00-OPEN-01.OBJECTIVE_NOTICE"].lower())
+        self.assertEqual(cats["zh-Hans"]["UI-NAME-BOSS-NEWLYON"], "王子之影[X]")
+        self.assertIn("王子之影", cats["zh-Hans"]["UI-OBJ-CH-12"])
+        self.assertIn("Shadow", cats["en"]["UI-OBJ-CH-12"])
+        self.assertEqual(cats["ja"]["UI-OBJ-CH-02"], "裁決壇を制圧[X]")
+        self.assertEqual(cats["zh-Hans"]["UI-NAME-NPC-CH04-CIVILIAN"], "村民[X]")
+        self.assertEqual(cats["zh-Hans"]["UI-NAME-BOSS-CH09-AGITATOR"], "暴徒首领[X]")
+
+        # 2. Exact parity between m7_reviewed_corpus.json and trilingual catalogs.
+        corpus = json.loads(
+            (ROOT / "examples/restoration-of-grado/data/m7_reviewed_corpus.json").read_text(encoding="utf-8")
+        )
+        for seg in corpus["segments"]:
+            sid = seg["segment_id"]
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertEqual(seg[loc], cats[loc][sid], f"m7_reviewed_corpus drift on {loc}:{sid}")
+
+        # 3. Exact parity between build_grado_supports.PLAYABLE_ROSTER and live in-game unit-card names
+        #    resolved from characters.json + Grado release_mapping / base FE8 indexed tables.
+        sup_spec = importlib.util.spec_from_file_location(
+            "build_grado_supports_consistency",
+            ROOT / "examples/restoration-of-grado/data/build_grado_supports.py",
+        )
+        sup_mod = importlib.util.module_from_spec(sup_spec)
+        assert sup_spec is not None and sup_spec.loader is not None
+        sup_spec.loader.exec_module(sup_mod)
+
+        chars_by_id = {
+            row["character"]: row
+            for row in json.loads(
+                (ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8")
+            )["characters"]
+            if "character" in row
+        }
+        rm = json.loads((GRADO_TEXT_DIR / "release_mapping.json").read_text(encoding="utf-8"))
+        grado_key_by_mid = {int(r["target_id"], 16): r["source"]["translation_key"] for r in rm["rows"]}
+        tmap_by_mid = {
+            int(r["target_id"], 16): r["source"]
+            for r in json.loads((ROOT / "texts/locales/mapping/fe8u_target_map.json").read_text(encoding="utf-8"))["rows"]
+        }
+
+        def _parse_indexed_table(path: Path) -> dict[int, str]:
+            out: dict[int, str] = {}
+            cur: int | None = None
+            buf: list[str] = []
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("#0x"):
+                    if cur is not None:
+                        out[cur] = "\n".join(buf).strip()
+                    cur = int(line.split()[0][1:], 16)
+                    buf = []
+                elif cur is not None:
+                    buf.append(line)
+            if cur is not None:
+                out[cur] = "\n".join(buf).strip()
+            return out
+
+        base_idx = {
+            "ja": _parse_indexed_table(ROOT / "texts/locales/ja/indexed.txt"),
+            "zh-Hans": _parse_indexed_table(ROOT / "texts/locales/zh-Hans/indexed.txt"),
+        }
+        base_auth = {
+            loc: json.loads((ROOT / f"texts/locales/authored/catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+            for loc in ("ja", "zh-Hans")
+        }
+        for _slug, fe8_char, _sym, _role, _fid, _en_n, ja_n, zh_n, _ch in sup_mod.PLAYABLE_ROSTER:
+            nid = int(chars_by_id[fe8_char]["nameTextId"])
+            for loc, expected in (("ja", ja_n), ("zh-Hans", zh_n)):
+                if nid in grado_key_by_mid:
+                    actual = cats[loc][grado_key_by_mid[nid]].removesuffix("[X]")
+                else:
+                    src = tmap_by_mid[nid]
+                    if src["kind"] == "indexed":
+                        actual = base_idx[loc][int(src["id"], 16)]
+                    else:
+                        actual = base_auth[loc][src["translation_key"]].removesuffix("[X]")
+                self.assertEqual(
+                    expected,
+                    actual,
+                    f"PLAYABLE_ROSTER {fe8_char} ({loc}) {expected!r} != live unit card {actual!r}",
+                )
+
+        # 4. Negative controls: injecting pre-fix boss/goal mismatch or any drifted entity/item spelling fails closed.
+        with tempfile.TemporaryDirectory(prefix="grado-terminology-neg-") as tmp:
+            work = Path(tmp)
+            negative_cases = [
+                ("zh_ch00_reported_bug", "zh-Hans", "UI-OBJ-CH-00", "击破护旗首领[X]", "does not match boss unit-card name"),
+                ("zh_ch00_arbitrary_boss_mismatch", "zh-Hans", "UI-OBJ-CH-00", "击破蒙面将领[X]", "does not match boss unit-card name"),
+                ("zh_ch00_notice_mismatch", "zh-Hans", "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "目标：击破护旗首领。[NL]护住送葬队列可获战后奖励。[A][X]", "does not match boss unit-card name"),
+                ("ja_ch00_notice_mismatch", "ja", "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "軍旗を守る兵の隊長を倒せ。[NL]葬列を守り抜けば報酬を得られる。[A][X]", "does not match boss unit-card name"),
+                ("en_ch00_notice_mismatch", "en", "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "Defeat the banner guard's leader.[A][NL2]Protect the funeral procession[NL]to earn a survival reward.[A][X]", "does not match boss unit-card name"),
+                ("zh_ch04_civ_mismatch", "zh-Hans", "UI-NAME-NPC-CH04-CIVILIAN", "平民[X]", "inconsistent with description"),
+                ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
+                ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
+                ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
+                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂愿望的残响，[NL]并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……我们仍可以用[NL]活下去的方式回应这份记忆。[A][X]", "inconsistent translation '里昂'"),
+                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidRight][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
+                ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
+                ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
+                ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[X]", "inconsistent translation 'レヴァ'"),
+                ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
+                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidRight][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
+                ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", "[OpenMidLeft][LoadFace][FID_Knoll]サレハとユアンも裂け目の調査に[NL]駆けつけてくれたか。[A][OpenRight][LoadFace][FID_Saleh]あの影はリオン王子ではない。[NL]本体を討ち、召喚を断つのだ！[A][X]", "inconsistent translation 'サレハ'"),
+            ]
+            for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
+                case_dir = _copy_text_dir(work / case_name)
+                cpath = case_dir / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                cdoc["strings"][seg_id] = bad_val
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
+                    self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
@@ -1030,6 +1154,8 @@ int main(int argc, char **argv) {
     uint32_t gBG0TilemapBuffer = (uint32_t)strtoul(argv[6], NULL, 0);
     uint32_t gDefaultFont = (uint32_t)strtoul(argv[7], NULL, 0);
     const char *fb_out = argv[8];
+    int locale_downs = (argc >= 10) ? atoi(argv[9]) : 0;
+    const char *vram_out = (argc >= 11) ? argv[10] : "";
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -1042,8 +1168,8 @@ int main(int argc, char **argv) {
         return 4;
     core->reset(core);
 
-    /* Proven CH-00 New Game boot sequence (English default, blank SRAM):
-     * locale confirm -> skip intro/title -> New Game -> Normal -> World Map OP -> CH-00 opening. */
+    /* Proven CH-00 New Game boot sequence (blank SRAM; locale_downs=0 EN, 1 JA, 2 ZH-Hans):
+     * locale select -> skip intro/title -> New Game -> Normal -> World Map OP -> CH-00 opening. */
     static const struct { int start; int end; uint32_t key; } script[] = {
         {   90,   95, KEY_A },
         {  155,  160, KEY_START },
@@ -1063,6 +1189,10 @@ int main(int argc, char **argv) {
 
     for (int f = 0; f < 2350; f++) {
         uint32_t k = 0;
+        if (locale_downs >= 1 && f >= 650 && f <= 656)
+            k |= KEY_DOWN;
+        if (locale_downs >= 2 && f >= 675 && f <= 681)
+            k |= KEY_DOWN;
         for (int s = 0; s < script_len; s++) {
             if (f >= script[s].start && f <= script[s].end) {
                 k |= script[s].key;
@@ -1114,33 +1244,43 @@ int main(int argc, char **argv) {
 
     /* Inspect exact 8x2 4bpp tiles in BG0 VRAM rendered for proc->texts[0]. */
     int min_x = 64, max_x = -1, ink_pixels = 0;
-    int col_ink[64];
-    for (int i = 0; i < 64; i++) col_ink[i] = 0;
+    uint8_t vram_grid[16 * 64];
+    for (int i = 0; i < 16 * 64; i++) vram_grid[i] = 0;
     for (int col = 0; col < 8; col++) {
         for (int half = 0; half < 2; half++) {
             uint32_t tile_addr = vram_dest + (uint32_t)(chr_pos + col) * 64u + (uint32_t)half * 32u;
             for (int py = 0; py < 8; py++) {
+                int gy = half * 8 + py;
                 for (int px = 0; px < 8; px += 2) {
                     uint8_t b = rd8(core, tile_addr + (uint32_t)(py * 4 + px / 2));
                     uint8_t p0 = b & 0x0Fu;
                     uint8_t p1 = (b >> 4) & 0x0Fu;
                     int gx0 = col * 8 + px;
                     int gx1 = gx0 + 1;
+                    vram_grid[gy * 64 + gx0] = p0;
+                    vram_grid[gy * 64 + gx1] = p1;
                     if (p0 != 0) {
                         ink_pixels++;
-                        col_ink[gx0]++;
                         if (gx0 < min_x) min_x = gx0;
                         if (gx0 > max_x) max_x = gx0;
                     }
                     if (p1 != 0) {
                         ink_pixels++;
-                        col_ink[gx1]++;
                         if (gx1 < min_x) min_x = gx1;
                         if (gx1 > max_x) max_x = gx1;
                     }
                 }
             }
         }
+    }
+    if (vram_out[0] != '\0') {
+        FILE *vfp = fopen(vram_out, "wb");
+        if (!vfp) {
+            core->deinit(core);
+            return 7;
+        }
+        fwrite(vram_grid, 1, sizeof(vram_grid), vfp);
+        fclose(vfp);
     }
 
     /* Locate proc->texts[0] consecutive 8-tile span inside live gBG0TilemapBuffer. */
@@ -1308,6 +1448,129 @@ class GradoNarrativeLiveGoalWindowTests(unittest.TestCase):
                 out_path = Path(screenshot_out)
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 Image.frombytes("RGB", (240, 160), bytes(rgb)).save(out_path)
+
+    def test_ch00_zh_hans_goal_window_renders_boss_name_consistently(self):
+        """TC-GRADO-TEXT-CONSISTENCY-001: live CH-00 zh-Hans Goal Window renders '击破护旗队长' pixel-accurately (#623)."""
+        import struct
+
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM", "0") == "1"
+        if not _DEFAULT_PRIMARY_ROM.is_file() or not _DEFAULT_PRIMARY_ELF.is_file():
+            if require_live:
+                self.fail(
+                    f"GRADO_REQUIRE_LIVE_ROM=1 but primary ROM/ELF missing: {_DEFAULT_PRIMARY_ROM}"
+                )
+            self.skipTest("primary Restoration of Grado release ROM/ELF not built")
+        if shutil.which("gcc") is None or shutil.which("arm-none-eabi-nm") is None:
+            if require_live:
+                self.fail("gcc and arm-none-eabi-nm are required for live Goal Window probe")
+            self.skipTest("gcc or arm-none-eabi-nm unavailable")
+
+        nm_out = subprocess.check_output(
+            ["arm-none-eabi-nm", str(_DEFAULT_PRIMARY_ELF)],
+            text=True,
+        )
+        syms: dict[str, int] = {}
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                syms[parts[2]] = int(parts[0], 16)
+        for sym in (
+            "sProcArray",
+            "gPlaySt",
+            "gProcScr_GoalDisplay",
+            "gProcScr_PlayerPhase",
+            "gBG0TilemapBuffer",
+            "gDefaultFont",
+        ):
+            self.assertIn(sym, syms, f"missing ELF symbol {sym}")
+
+        work_root = ROOT / "build"
+        work_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work_root, prefix="grado-goal-zh-mgba-") as td_s:
+            td = Path(td_s)
+            src_c = td / "goal_probe.c"
+            exe = td / "goal_probe"
+            fb_raw = td / "ch00_goal_zh.rgba32"
+            vram_raw = td / "ch00_goal_zh.vram"
+            src_c.write_text(_LIVE_GOAL_LIBMGBA_PROBE_C, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cc.returncode != 0:
+                if require_live:
+                    self.fail(f"failed to compile libmGBA Goal Window probe:\n{cc.stderr}")
+                self.skipTest(f"libmGBA unavailable: {cc.stderr.strip()}")
+
+            res = subprocess.run(
+                [
+                    str(exe),
+                    str(_DEFAULT_PRIMARY_ROM),
+                    hex(syms["sProcArray"]),
+                    hex(syms["gPlaySt"]),
+                    hex(syms["gProcScr_GoalDisplay"]),
+                    hex(syms["gProcScr_PlayerPhase"]),
+                    hex(syms["gBG0TilemapBuffer"]),
+                    hex(syms["gDefaultFont"]),
+                    str(fb_raw),
+                    "2",  # locale index 2 = zh-Hans
+                    str(vram_raw),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"probe failed (rc={res.returncode}):\n{res.stderr}\n{res.stdout}")
+            report = json.loads(res.stdout)
+
+            # "击破护旗队长" measures 58px advance in zh-Hans.system:
+            # centered start_x = (64 - 58) / 2 = 3, final text->x = 3 + 58 = 61 <= 64.
+            self.assertEqual(report["chapter"], 0)
+            self.assertGreaterEqual(report["turn"], 1)
+            self.assertEqual(report["tile_width"], 8)
+            self.assertEqual(report["hide_contents"], 0)
+            self.assertEqual(report["text_x"], 61)
+            self.assertGreaterEqual(report["vram_min_x"], 3)
+            self.assertLessEqual(report["vram_max_x"], 61)
+            self.assertEqual(report["bg0_matched_cols"], 8)
+
+            # Exact 16x64 BG0 VRAM ink-mask proof against committed zh-Hans.system 2bpp bitmaps:
+            # live VRAM MUST match "击破护旗队长" pixel-for-pixel and reject pre-fix "击破护旗首领".
+            font_dir = ROOT / "graphics/fonts/grado"
+            cp_bytes = (font_dir / "zh-Hans.system.codepoints.u32le").read_bytes()
+            w_bytes = (font_dir / "zh-Hans.system.widths.u8").read_bytes()
+            tile_bytes = (font_dir / "zh-Hans.system.glyphs.2bpp").read_bytes()
+            cps = struct.unpack(f"<{len(w_bytes)}I", cp_bytes)
+            glyph_map = {
+                cp: (int(w), struct.unpack_from("<16I", tile_bytes, i * 64))
+                for i, (cp, w) in enumerate(zip(cps, w_bytes))
+            }
+
+            def _render_mask(text: str) -> bytes:
+                adv = sum(glyph_map[ord(ch)][0] for ch in text)
+                x = max(0, (64 - adv) // 2)
+                mask = bytearray(16 * 64)
+                for ch in text:
+                    w, rows = glyph_map[ord(ch)]
+                    for gy in range(16):
+                        row = rows[gy]
+                        for gx in range(16):
+                            if ((row >> (gx * 2)) & 0x3) != 0 and 0 <= x + gx < 64:
+                                mask[gy * 64 + x + gx] = 1
+                    x += w
+                return bytes(mask)
+
+            live_grid = vram_raw.read_bytes()
+            self.assertEqual(len(live_grid), 16 * 64)
+            live_mask = bytes(1 if b != 0 else 0 for b in live_grid)
+            expected_mask = _render_mask("击破护旗队长")
+            buggy_mask = _render_mask("击破护旗首领")
+            self.assertEqual(live_mask, expected_mask, "live CH-00 zh-Hans Goal Window VRAM != '击破护旗队长'")
+            self.assertNotEqual(live_mask, buggy_mask, "live CH-00 zh-Hans Goal Window still renders '击破护旗首领'")
 
 
 if __name__ == "__main__":

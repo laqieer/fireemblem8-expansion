@@ -342,7 +342,7 @@ Before the imperial tombs.[NL]A state funeral, six months late.[A][X]
 As the old imperial banner[NL]is about to be lowered,[A][NL2]it stirs.[NL]There is no wind.[A][X]
 
 ## GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE
-Defeat the banner guard's leader.[A][NL2]Protect the funeral procession[NL]to earn a survival reward.[A][X]
+Defeat the banner guard's captain.[A][NL2]Protect the funeral procession[NL]to earn a survival reward.[A][X]
 
 ## GRADO_MSG_SCN_CH00_REINFORCE_WARN_NARRATION
 The northern shrine's door[NL]begins to open.[A][NL2]The southern shrine[NL]raises its flag.[A][X]
@@ -1023,7 +1023,7 @@ Protect trial[X]
 Escort grain[X]
 
 ## GRADO_MSG_UI_OBJ_CH_12
-Slay shadow[X]
+Slay Shadow[X]
 
 ## GRADO_MSG_UI_NAME_CHAR_ELNA
 Elna[X]

@@ -862,4 +862,85 @@ across all 66 trilingual objectives, ARM GCC selected-text admission, and live
 CH-00 BG0 VRAM/EWRAM rendering; subjective prose review remains separate from
 automated width compliance.
 
+## TC-GRADO-TEXT-CONSISTENCY-001: Enforce Restoration of Grado boss/goal, roster, item, and trilingual terminology consistency
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#623](https://github.com/laqieer/fireemblem8-expansion/issues/623).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Validate Restoration of Grado narrative bindings, release providers, M7
+   supports/endings corpus, and trilingual wiki generation:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_terminology_consistency_and_negative_controls -v
+   python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v
+   ```
+
+2. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-00 `zh-Hans` Goal Window verification:
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveGoalWindowTests -v
+   ```
+
+3. Boot the primary ROM in `zh-Hans`, start CH-00, move the cursor onto the
+   boss unit (`CHARACTER_ONEILL`), and inspect both the boss unit card and the
+   map Goal Window.
+
+### Expected result
+
+`UI-NAME-BOSS-CH00-RAIDER` (`护旗队长`), `UI-OBJ-CH-00` (`击破护旗队长`), and
+`SCN-CH00-OPEN-01.OBJECTIVE_NOTICE` (`目标：击破护旗队长。`) all use the exact
+same boss title (`护旗队长`), matching JA (`護旗隊長`) and EN (`Captain`/`captain`).
+Every defeat-boss objective (`CH-00`, `CH-07`, `CH-12`, `CH-FINAL`), CH-02 JA
+dais objective (`裁決壇を制圧`), CH-04 ZH villager unit/notices (`村民`), CH-05x
+unlock notices (no doubled `外传`/`外伝`), CH-09 boss (`暴徒首领`) and JA camp
+wording (`救護営`), all 26 playable roster names (`build_grado_supports.py`,
+`characters.json`, base FE8 unit cards, `m7_reviewed_corpus.json`, and wiki),
+chest/village reward item notices, and hometown/title references are consistent
+across `zh-Hans`, `ja`, and `en` with zero new CJK glyphs. On live headless
+`libmGBA` CH-00 `zh-Hans`, `GoalDisplay` renders `击破护旗队长` (`58px` advance,
+`text->x == 61 <= 64`) with a 100% pixel-for-pixel BG0 VRAM ink-mask match
+against committed `zh-Hans.system` bitmaps.
+
+### Negative control
+
+Mutating `UI-OBJ-CH-00` back to pre-fix `击破护旗首领[X]`, mismatching any
+boss/objective pair, or introducing any documented drifted character, item,
+location, or UI term (`阿米莉亚`, `库格`, `里昂`, `巴尔德里克`, `弗兰兹`,
+`大师之证`, `レヴァ`, `ロデリヒ`, `バルドリック`, `サレハ`, etc.) causes
+`adapter.py validate` to fail closed; the live `zh-Hans` BG0 VRAM mask also
+differs from pre-fix `击破护旗首领`.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` with zero new CJK glyphs,
+no compile-time flag, and no save-format, compatibility-epoch, default-profile,
+or archival-lane changes.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_terminology_consistency_and_negative_controls -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveGoalWindowTests -v`
+  — live headless `libmGBA` CH-00 `en` and `zh-Hans` BG0 VRAM proof.
+
+### Cleanup and limitations
+
+Transient unittest sandboxes are deleted on teardown. Automated checks verify
+exact boss/goal parity, live `zh-Hans` BG0 VRAM rendering, and regression
+blocking of audited drift terms; broader literary/stylistic editorial LQA
+remains outside automated consistency enforcement.
+
+
 
