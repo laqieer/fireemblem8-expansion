@@ -32,7 +32,7 @@ impact).
 # Default English modern debug ROM (Debug Tools enabled)
 make MODERN_CONFIG=debug
 
-# Project / CJK example: Restoration of Grado primary debug ROM (zh-Hans)
+# Project / CJK example: Restoration of Grado primary debug ROM (en,ja,zh-Hans; default en — switch locale in-game, or use FE8_PROJECT_PROFILE=zh-Hans-backup for zh-Hans default)
 make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug
 
 # Modern release ROM (Debug Tools omitted; SELECT+R does nothing)
