@@ -353,6 +353,76 @@ class GradoM7SupportsEndingsTests(unittest.TestCase):
         self.assertIn(ending_repl, primary_prof["code_replacements"])
         self.assertIn(trigger_repl, primary_prof["code_replacements"])
 
+    def test_m7_manuscript_import_preserves_legacy_speaker_aliases_and_normalizes_prose(self) -> None:
+        builder = _load_module(
+            "build_grado_supports",
+            "examples/restoration-of-grado/data/build_grado_supports.py",
+        )
+        en_w, cjk_w = builder._load_width_tables(REPO_ROOT)
+
+        # 1. Both canonical display names and legacy manuscript speaker labels resolve cleanly.
+        for label, expected_slug in (
+            ("杰斯特", "GERIK"),
+            ("杰里克", "GERIK"),
+            ("弗朗茨", "FRANZ"),
+            ("弗兰兹", "FRANZ"),
+            ("梅米", "NEIMI"),
+            ("内美", "NEIMI"),
+            ("瓦内萨", "VANESSA"),
+            ("温妮莎", "VANESSA"),
+            ("科曼", "COLM"),
+            ("寇尔姆", "COLM"),
+            ("特缇斯", "TETHYS"),
+            ("蒂蒂丝", "TETHYS"),
+            ("玛莉卡", "MARISA"),
+            ("玛丽莎", "MARISA"),
+            ("塞勒夫", "SALEH"),
+            ("萨雷", "SALEH"),
+            ("尤恩", "EWAN"),
+            ("尤安", "EWAN"),
+            ("阿斯雷", "ARTUR"),
+            ("亚瑟", "ARTUR"),
+            ("多兹拉", "DOZLA"),
+            ("德兹拉", "DOZLA"),
+        ):
+            cond, slug, body = builder._parse_manuscript_line(f"{label}[肖像:正常]：测试对白。")
+            self.assertIsNone(cond)
+            self.assertEqual(slug, expected_slug)
+            self.assertEqual(body, "测试对白。")
+
+        # 2. Converting a support scene authored with legacy speaker labels & prose normalizes to canonical names.
+        speakers, payloads = builder._convert_support_scene(
+            "FRANZ",
+            "NEIMI",
+            {
+                "en": [
+                    "弗兰兹[肖像:正常]：Neimi, we march together.",
+                    "内美[肖像:正常]：Franz, I will cover you.",
+                ],
+                "ja": [
+                    "弗兰兹[肖像:正常]：ネイミー、レヴァも一緒だ。",
+                    "内美[肖像:正常]：フランツ、バルドリクには負けないよ。",
+                ],
+                "zh-Hans": [
+                    "弗兰兹[肖像:正常]：内美，又是我们同行。",
+                    "内美[肖像:正常]：弗兰兹，好久不见。",
+                ],
+            },
+        )
+        self.assertEqual(speakers, ["CHAR-FRANZ", "CHAR-NEIMI"])
+        self.assertIn("梅米", payloads["zh-Hans"])
+        self.assertIn("弗朗茨", payloads["zh-Hans"])
+        self.assertNotIn("内美", payloads["zh-Hans"])
+        self.assertNotIn("弗兰兹", payloads["zh-Hans"])
+        self.assertIn("レーヴァ", payloads["ja"])
+        self.assertIn("バルド", payloads["ja"])
+        self.assertNotIn("レヴァ", payloads["ja"])
+        self.assertNotIn("バルドリク", payloads["ja"])
+
+        # 3. Ending formatter normalizes legacy manuscript hometown/name aliases during --import-design.
+        zh_end = builder._format_ending_card(["卡尔佩里恩，后会有期。"], [], "zh-Hans", 5, en_w, cjk_w)
+        self.assertEqual(zh_end, "珀卡拉，后会有期。[X]")
+
 
 if __name__ == "__main__":
     unittest.main()
