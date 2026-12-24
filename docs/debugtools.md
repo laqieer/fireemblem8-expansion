@@ -66,38 +66,46 @@ The hub always keeps built-in action positions stable and grays out
 (`MENU_DISABLED`) tools that do not apply to the current screen. Pressing
 `A` on a grayed-out row plays the reject sound without modifying state.
 
-| Built-in tool (EN / `zh-Hans`) | Hub page | Title Screen | Prep `AtMenu` | Prep View-Map | Map Player Phase |
-| --- | --- | --- | --- | --- | --- |
-| 1. `Fast Boot: Chapter 2` / `快速启动: 第2章` | `1/2` | Enabled | Enabled | Enabled | Enabled |
-| 2. `Weather` / `天气` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled |
-| 3. `Fog` / `迷雾` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled |
-| 4. `Chapter/Skirmish` / `章节/魔物战` | `1/2` | Enabled | Enabled | Enabled | Enabled |
-| 5. `Unit Inspect` / `单位查看` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled |
-| 6. `Convoy Inspect` / `运输队查看` | `1/2` | Disabled (gray) | Enabled | Enabled | Enabled |
-| 7. `Flag/Chapter` / `标记/章节` | `1/2` | Disabled (gray) | Enabled (flag only; phase rows gray) | Enabled (flag only; phase rows gray) | Enabled (all rows) |
-| 8. `RNG Inspect` / `RNG查看` | `2/2` | Enabled | Enabled | Enabled | Enabled |
-| 9. `Save State` / `保存状态` | `2/2` | Enabled (full volatile RAM fixture loader) | Enabled (read-only state banner) | Enabled (read-only state banner) | Enabled (read-only state banner) |
-| 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled |
-| `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) |
+| Built-in tool (EN / `zh-Hans`) | Hub page | Title Screen | Prep `AtMenu` | Prep View-Map | Map Player Phase | Battle / Events |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1. `Fast Boot: Chapter 2` / `快速启动: 第2章` | `1/2` | Enabled (launches immediately) | Title-only handoff (use `Chapter/Skirmish` here) | Title-only handoff (use `Chapter/Skirmish` here) | Title-only handoff (use `Chapter/Skirmish` here) | Unavailable (hub does not open) |
+| 2. `Weather` / `天气` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 3. `Fog` / `迷雾` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 4. `Chapter/Skirmish` / `章节/魔物战` | `1/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 5. `Unit Inspect` / `单位查看` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 6. `Convoy Inspect` / `运输队查看` | `1/2` | Disabled (gray) | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 7. `Flag/Chapter` / `标记/章节` | `1/2` | Disabled (gray) | Enabled (flag only; phase rows gray) | Enabled (flag only; phase rows gray) | Enabled (all rows) | Unavailable (hub does not open) |
+| 8. `RNG Inspect` / `RNG查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 9. `Save State` / `保存状态` | `2/2` | Enabled (volatile RAM fixture loader, or `Save Blocked` if active) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Unavailable (hub does not open) |
+| 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) | Unavailable (hub does not open) |
 
 ### 4. Built-in tool reference
 
 #### 1. `Fast Boot: Chapter 2` (`快速启动: 第2章`)
-- **What it does:** Immediately launches Chapter 2 directly onto the battle
-  map (`LGAMECTRL_EXEC_BM_EXT`), skipping the World Map tutorial and
-  pre-chapter intro cutscenes.
-- **Controls:** Press **`A`** on the row to launch immediately.
+- **What it does:** From the **Title Screen**, immediately launches
+  Chapter 2 directly onto the battle map (`LGAMECTRL_EXEC_BM_EXT`),
+  skipping the World Map tutorial and pre-chapter intro cutscenes.
+- **Controls:** Press **`A`** on the Title Screen hub to launch
+  immediately.
+- **Context note:** The pending launch flag is consumed only by
+  `Title_IDLE` / `GameControl_PostIntro`. Selecting this row from Prep or
+  Map does not launch immediately (and leaves the pending flag armed until
+  a later Title Screen return); to warp chapters directly from Prep or Map,
+  use tool #4 (**`Chapter/Skirmish`**) instead.
 - **Save safety:** Suppresses automatic boot-time suspend/song-room SRAM
   writes during the jump so your existing save file is untouched.
 
 #### 2. `Weather` (`天气`)
 - **What it does:** Previews and applies any of the 7 GBA map weather
   effects live (`Clear`, `Sand`, `Snow`, `Flurry`, `Rain`, `Night`, `Lave`
-  / `晴朗`, `沙暴`, `雪`, `风雪`, `雨`, `夜晚`, `熔岩`).
+  [vanilla FE8's literal `MSG_6B7` spelling for Lava] / `晴朗`, `沙暴`,
+  `雪`, `风雪`, `雨`, `夜晚`, `熔岩`).
 - **Controls:**
   - **`LEFT` / `RIGHT`**: cycles through all 7 weather types and applies
     each live immediately.
-  - **`A`**: re-applies the displayed weather and closes back to the hub.
+  - **`A`**: re-applies the displayed weather (stays in the Weather
+    submenu).
   - **`R`**: opens the Help Box.
   - **`B`**: returns to the hub keeping the currently shown weather active.
 - **Availability:** Map Player Phase and Prep View-Map only (grayed out on
@@ -233,8 +241,9 @@ The hub always keeps built-in action positions stable and grays out
 #### 9. `Save State` (`保存状态`)
 - **On Map and Prep Screens (read-only inspector):**
   - Displays `Title Only (S:<N>)` / `仅标题画面 (S:<N>)` in the top banner
-    and offers **`Back`** (`返回`) plus **`R`** for the Help Box. It never
-    writes to SRAM.
+    normally, or `Save Blocked` / `禁止保存` when a volatile RAM save
+    fixture is currently active and blocking SRAM writes. Offers **`Back`**
+    (`返回`) plus **`R`** for the Help Box, and never writes to SRAM.
   - The `<N>` status code matches `enum SaveCompatState` (`include/save_format.h`):
     `0` = Empty/erased SRAM, `1` = Legacy/vanilla save (no expansion
     metadata), `2` = Corrupt header, `3` = Corrupt metadata, `4` = Current
