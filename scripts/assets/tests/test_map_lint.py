@@ -342,6 +342,21 @@ class MapQualityLintTests(unittest.TestCase):
             _, ed_dmg, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "dmg.mar", 5, [[588]], apply_fixes=True)
             self.assertEqual([e for e in ed_dmg if e.rule_id == "no-unscripted-damaged-walls"], [])
 
+            # 9. Unified-predicate redesign regressions:
+            # - TERRAIN_NONE rejected by is_mt_permitted
+            # - allowed_h_pairs_by_tileset / allowed_v_pairs_by_tileset honored in suggest_candidates
+            # - non-plains lateral TC6 cut [[433, 660]] reported even without safe auto-replacement
+            self.assertFalse(self.ctx.is_mt_permitted(6, 0))
+            f_lat, _, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "lat.mar", 6, [[433, 660]], apply_fixes=False)
+            self.assertTrue(any(f.rule_id == "tc6-desert-green-sand-continuity" for f in f_lat))
+
+            pair_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            for r in pair_doc["rules"]:
+                if r["id"] == "subtile-edge-compatibility":
+                    r.setdefault("allowed_h_pairs_by_tileset", {}).setdefault("2", []).append([516, 484])
+            pair_ctx = map_lint.Fe8CorpusContext(ROOT, pair_doc)
+            self.assertIn(484, pair_ctx.suggest_candidates(2, [[516, 518]], 1, 0, "TERRAIN_ROAD", limit=64))
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

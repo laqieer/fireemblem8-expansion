@@ -450,6 +450,7 @@ class Fe8CorpusContext:
             int,
             tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]],
         ] | None = None
+        self._allowed_pairs_cache: dict[tuple[int, str], set[tuple[int, int]]] = {}
 
     def q_key(self, ot_b: bytes, q: int) -> str | tuple[bytes, int]:
         tid, fl = q & 0x3FF, q & 0xC00
@@ -707,7 +708,26 @@ class Fe8CorpusContext:
             sh = (0.0, 0.0)
         return nh, sh, wh, eh
 
+    def _allowed_edge_pairs(self, tc_num: int, field_name: str) -> set[tuple[int, int]]:
+        cache_key = (tc_num, field_name)
+        cached = self._allowed_pairs_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        pairs: set[tuple[int, int]] = set()
+        for rule in self.rules_doc.get("rules", []):
+            if not rule.get("enabled", True) or rule.get("kind") != "subtile_edges":
+                continue
+            rtcs = rule.get("tilesets")
+            if rtcs is not None and tc_num not in rtcs:
+                continue
+            for p in rule.get(field_name, {}).get(str(tc_num), []):
+                pairs.add((int(p[0]), int(p[1])))
+        self._allowed_pairs_cache[cache_key] = pairs
+        return pairs
+
     def edge_ok_h(self, tc_num: int, m1: int, m2: int, east_next_mt: int = -1) -> bool:
+        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_h_pairs_by_tileset"):
+            return True
         tcs = self.terrains[tc_num]
         qs = self.masked_quads[tc_num]
         ot_b = self.ot_bytes[tc_num]
@@ -720,7 +740,7 @@ class Fe8CorpusContext:
         if tc_num == 2 and m1 == 489 and m2 == 484 and east_next_mt == 977:
             return True
         if tc_num == 6:
-            if 192 in (m1, m2) and {tcs[m1], tcs[m2]} <= {"TERRAIN_FOREST", "TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"}:
+            if m1 == 192 and tcs[m2] in {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"}:
                 return True
             if m1 == 264 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_DESERT"}:
                 return True
@@ -738,6 +758,8 @@ class Fe8CorpusContext:
         return False
 
     def edge_ok_v(self, tc_num: int, m1: int, m2: int) -> bool:
+        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_v_pairs_by_tileset"):
+            return True
         tcs = self.terrains[tc_num]
         qs = self.masked_quads[tc_num]
         ot_b = self.ot_bytes[tc_num]
@@ -765,10 +787,38 @@ class Fe8CorpusContext:
                 return True
         return False
 
+    def meadow_16bit_ok_h(self, tc_num: int, m1: int, m2: int) -> bool:
+        if tc_num not in (1, 4):
+            return True
+        tcs = self.terrains[tc_num]
+        if not (0 <= m1 < 192 and 0 <= m2 < 192 and tcs[m1] == "TERRAIN_PLAINS" and tcs[m2] == "TERRAIN_PLAINS"):
+            return True
+        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_h_pairs_by_tileset"):
+            return True
+        fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
+        _, ftr1, _, fbr1 = fq1[m1]
+        ftl2, _, fbl2, _ = fq1[m2]
+        return ((ftr1, fbr1), (ftl2, fbl2)) in self.van_qh_1
+
+    def meadow_16bit_ok_v(self, tc_num: int, m1: int, m2: int) -> bool:
+        if tc_num not in (1, 4):
+            return True
+        tcs = self.terrains[tc_num]
+        if not (0 <= m1 < 192 and 0 <= m2 < 192 and tcs[m1] == "TERRAIN_PLAINS" and tcs[m2] == "TERRAIN_PLAINS"):
+            return True
+        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_v_pairs_by_tileset"):
+            return True
+        fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
+        _, _, fbl1, fbr1 = fq1[m1]
+        ftl2, ftr2, _, _ = fq1[m2]
+        return ((fbl1, fbr1), (ftl2, ftr2)) in self.van_qv_1
+
     def is_mt_permitted(self, tc_num: int, mt: int) -> bool:
         if tc_num not in self.terrains or not (0 <= mt < 1024):
             return False
         tr = self.terrains[tc_num][mt]
+        if tr == "TERRAIN_NONE":
+            return False
         for rule in self.rules_doc.get("rules", []):
             if not rule.get("enabled", True) or rule.get("kind") != "allowed_metatiles":
                 continue
@@ -817,26 +867,13 @@ class Fe8CorpusContext:
         cur_mt = grid[y][x]
         forbid = set(disallowed or set())
         forbid.add(cur_mt)
-        wl = set(allowed_whitelist) if allowed_whitelist is not None else None
-        for rule in self.rules_doc.get("rules", []):
-            if not rule.get("enabled", True) or rule.get("kind") != "allowed_metatiles":
-                continue
-            rtcs = rule.get("tilesets")
-            if rtcs is not None and tc_num not in rtcs:
-                continue
-            forbid.update(int(v) for v in rule.get("disallowed_by_tileset", {}).get(str(tc_num), []))
-            rule_wl = rule.get("allowed_terrain_whitelist_by_tileset", {}).get(str(tc_num), {}).get(want_terrain)
-            if rule_wl is not None:
-                rwset = {int(v) for v in rule_wl}
-                wl = rwset if wl is None else (wl & rwset)
-
         exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num)
         tc6_nat = {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"}
         matches: list[int] = []
         for cand in range(1024):
-            if tcs[cand] != want_terrain or cand in forbid:
+            if tcs[cand] != want_terrain or cand in forbid or not self.is_mt_permitted(tc_num, cand):
                 continue
-            if wl is not None and cand not in wl:
+            if allowed_whitelist is not None and cand not in allowed_whitelist:
                 continue
             ok = True
             if y > 0:
@@ -880,24 +917,14 @@ class Fe8CorpusContext:
                     if _half_edge_has_cut(ce, nw):
                         ok = False
             if ok and tc_num in (1, 4) and want_terrain == "TERRAIN_PLAINS" and cand < 192:
-                fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
-                ftl, ftr, fbl, fbr = fq1[cand]
-                if x > 0 and 0 <= grid[y][x - 1] < 192 and tcs[grid[y][x - 1]] == "TERRAIN_PLAINS":
-                    _, ftrw, _, fbrw = fq1[grid[y][x - 1]]
-                    if ((ftrw, fbrw), (ftl, fbl)) not in self.van_qh_1:
-                        ok = False
-                if ok and x + 1 < w and 0 <= grid[y][x + 1] < 192 and tcs[grid[y][x + 1]] == "TERRAIN_PLAINS":
-                    ftle, _, fble, _ = fq1[grid[y][x + 1]]
-                    if ((ftr, fbr), (ftle, fble)) not in self.van_qh_1:
-                        ok = False
-                if ok and y > 0 and 0 <= grid[y - 1][x] < 192 and tcs[grid[y - 1][x]] == "TERRAIN_PLAINS":
-                    _, _, fbln, fbrn = fq1[grid[y - 1][x]]
-                    if ((fbln, fbrn), (ftl, ftr)) not in self.van_qv_1:
-                        ok = False
-                if ok and y + 1 < h and 0 <= grid[y + 1][x] < 192 and tcs[grid[y + 1][x]] == "TERRAIN_PLAINS":
-                    ftls, ftrs, _, _ = fq1[grid[y + 1][x]]
-                    if ((fbl, fbr), (ftls, ftrs)) not in self.van_qv_1:
-                        ok = False
+                if x > 0 and not self.meadow_16bit_ok_h(tc_num, grid[y][x - 1], cand):
+                    ok = False
+                if ok and x + 1 < w and not self.meadow_16bit_ok_h(tc_num, cand, grid[y][x + 1]):
+                    ok = False
+                if ok and y > 0 and not self.meadow_16bit_ok_v(tc_num, grid[y - 1][x], cand):
+                    ok = False
+                if ok and y + 1 < h and not self.meadow_16bit_ok_v(tc_num, cand, grid[y + 1][x]):
+                    ok = False
             if ok:
                 matches.append(cand)
         def_mt = self.default_by_terrain.get(tc_num, {}).get(want_terrain)
@@ -1186,16 +1213,6 @@ def evaluate_and_optionally_fix(
                         )
 
         elif kind == "subtile_edges":
-            qs = ctx.masked_quads[tc_num]
-            ot_b = ctx.ot_bytes[tc_num]
-            allow_h_pairs = {
-                (int(p[0]), int(p[1]))
-                for p in rule.get("allowed_h_pairs_by_tileset", {}).get(str(tc_num), [])
-            }
-            allow_v_pairs = {
-                (int(p[0]), int(p[1]))
-                for p in rule.get("allowed_v_pairs_by_tileset", {}).get(str(tc_num), [])
-            }
             lm_cells: set[tuple[int, int]] = set(ctx._tc6_exempt_lake_cells(work, tc_num))
             for y in range(h):
                 for x in range(w):
@@ -1211,121 +1228,70 @@ def evaluate_and_optionally_fix(
                             for dx in range(-1, 2):
                                 lm_cells.add((x + dx, y + dy))
 
-            tc2_fringe_w = {521, 553, 585, 519, 458, 490, 426}
-            tc2_fringe_n = {457, 555, 553, 554, 488, 458, 426, 427}
             for y in range(h):
                 for x in range(w):
                     m1 = work[y][x]
                     if not (0 <= m1 < 1024):
                         continue
-                    tl1, tr1, bl1, br1 = [ctx.q_key(ot_b, q) for q in qs[m1]]
                     if x + 1 < w and 0 <= work[y][x + 1] < 1024 and (
                         ((x, y) not in lm_cells and (x + 1, y) not in lm_cells)
                         or (tc_num == 3 and m1 == 985 and work[y][x + 1] == 985)
                     ):
                         m2 = work[y][x + 1]
-                        tl2, _, bl2, _ = [ctx.q_key(ot_b, q) for q in qs[m2]]
-                        if (tr1, tl2) not in ctx.univ_h or (br1, bl2) not in ctx.univ_h:
-                            ok_special = (
-                                (m1, m2) in allow_h_pairs
-                                or (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_w)
-                                or (tc_num == 2 and m1 == 489 and m2 == 484 and x + 2 < w and work[y][x + 2] == 977)
-                                or (
-                                    tc_num == 6
-                                    and (
-                                        (m1 == 192 and tcs[m2] in {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
-                                        or (m1 == 264 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_DESERT"})
-                                        or (m1 == 273 and tcs[m2] == "TERRAIN_SAND")
-                                        or (
-                                            tcs[m1] == "TERRAIN_PLAINS"
-                                            and tcs[m2] == "TERRAIN_PLAINS"
-                                            and _tc6_halves_phase_match(
-                                                ctx.tc6_half_edges_green_share(m1)[3],
-                                                ctx.tc6_half_edges_green_share(m2)[2],
-                                            )
-                                        )
-                                    )
+                        east_next = work[y][x + 2] if x + 2 < w and 0 <= work[y][x + 2] < 1024 else -1
+                        if not ctx.edge_ok_h(tc_num, m1, m2, east_next):
+                            sugs_l = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
+                            sugs_r = ctx.suggest_candidates(tc_num, work, x + 1, y, tcs[m2])
+                            if sugs_l:
+                                _record_or_fix(
+                                    x,
+                                    y,
+                                    rule,
+                                    f"horizontal subtile seam ({x},{y})->({x+1},{y}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    sugs_l,
                                 )
-                            )
-                            if not ok_special:
-                                sugs_l = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
-                                sugs_r = ctx.suggest_candidates(tc_num, work, x + 1, y, tcs[m2])
-                                if sugs_l:
-                                    _record_or_fix(
-                                        x,
-                                        y,
-                                        rule,
-                                        f"horizontal subtile seam ({x},{y})->({x+1},{y}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
-                                        sugs_l,
-                                    )
-                                else:
-                                    _record_or_fix(
-                                        x + 1,
-                                        y,
-                                        rule,
-                                        f"horizontal subtile seam ({x},{y})->({x+1},{y}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
-                                        sugs_r,
-                                    )
+                            else:
+                                _record_or_fix(
+                                    x + 1,
+                                    y,
+                                    rule,
+                                    f"horizontal subtile seam ({x},{y})->({x+1},{y}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    sugs_r,
+                                )
                     m1 = work[y][x]
                     if not (0 <= m1 < 1024):
                         continue
-                    tl1, tr1, bl1, br1 = [ctx.q_key(ot_b, q) for q in qs[m1]]
                     if y + 1 < h and 0 <= work[y + 1][x] < 1024 and (x, y) not in lm_cells and (x, y + 1) not in lm_cells:
                         m2 = work[y + 1][x]
-                        tl2, tr2, _, _ = [ctx.q_key(ot_b, q) for q in qs[m2]]
-                        if (bl1, tl2) not in ctx.univ_v or (br1, tr2) not in ctx.univ_v:
-                            ok_special_v = (
-                                (m1, m2) in allow_v_pairs
-                                or (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_n)
-                                or (tc_num == 2 and m1 in (422, 484) and m2 in (521, 522))
-                                or (
-                                    tc_num == 6
-                                    and (
-                                        (192 in (m1, m2) and {tcs[m1], tcs[m2]} <= {"TERRAIN_FOREST", "TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
-                                        or (m1 == 236 and m2 == 198)
-                                        or (
-                                            tcs[m1] == "TERRAIN_PLAINS"
-                                            and tcs[m2] == "TERRAIN_PLAINS"
-                                            and _tc6_halves_phase_match(
-                                                ctx.tc6_half_edges_green_share(m1)[1],
-                                                ctx.tc6_half_edges_green_share(m2)[0],
-                                            )
-                                        )
-                                    )
+                        if not ctx.edge_ok_v(tc_num, m1, m2):
+                            sugs_t = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
+                            sugs_b = ctx.suggest_candidates(tc_num, work, x, y + 1, tcs[m2])
+                            if sugs_b:
+                                _record_or_fix(
+                                    x,
+                                    y + 1,
+                                    rule,
+                                    f"vertical subtile seam ({x},{y})->({x},{y+1}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    sugs_b,
                                 )
-                            )
-                            if not ok_special_v:
-                                sugs_t = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
-                                sugs_b = ctx.suggest_candidates(tc_num, work, x, y + 1, tcs[m2])
-                                if sugs_b:
-                                    _record_or_fix(
-                                        x,
-                                        y + 1,
-                                        rule,
-                                        f"vertical subtile seam ({x},{y})->({x},{y+1}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
-                                        sugs_b,
-                                    )
-                                else:
-                                    _record_or_fix(
-                                        x,
-                                        y,
-                                        rule,
-                                        f"vertical subtile seam ({x},{y})->({x},{y+1}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
-                                        sugs_t,
-                                    )
+                            else:
+                                _record_or_fix(
+                                    x,
+                                    y,
+                                    rule,
+                                    f"vertical subtile seam ({x},{y})->({x},{y+1}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    sugs_t,
+                                )
 
             if tc_num in (1, 4):
-                fq1 = ctx.full_quads.get(tc_num) or ctx.full_quads[1]
                 for y in range(h):
                     for x in range(w):
                         m1 = work[y][x]
                         if not (0 <= m1 < 192) or tcs[m1] != "TERRAIN_PLAINS":
                             continue
-                        _, ftr1, fbl1, fbr1 = fq1[m1]
                         if x + 1 < w and 0 <= work[y][x + 1] < 192 and tcs[work[y][x + 1]] == "TERRAIN_PLAINS":
                             m2 = work[y][x + 1]
-                            ftl2, _, fbl2, _ = fq1[m2]
-                            if (m1, m2) not in allow_h_pairs and ((ftr1, fbr1), (ftl2, fbl2)) not in ctx.van_qh_1:
+                            if not ctx.meadow_16bit_ok_h(tc_num, m1, m2):
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1337,11 +1303,9 @@ def evaluate_and_optionally_fix(
                         m1 = work[y][x]
                         if not (0 <= m1 < 192):
                             continue
-                        _, _, fbl1, fbr1 = fq1[m1]
                         if y + 1 < h and 0 <= work[y + 1][x] < 192 and tcs[work[y + 1][x]] == "TERRAIN_PLAINS":
                             m2 = work[y + 1][x]
-                            ftl2, ftr2, _, _ = fq1[m2]
-                            if (m1, m2) not in allow_v_pairs and ((fbl1, fbr1), (ftl2, ftr2)) not in ctx.van_qv_1:
+                            if not ctx.meadow_16bit_ok_v(tc_num, m1, m2):
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1465,6 +1429,14 @@ def evaluate_and_optionally_fix(
                                     f"sharp green-to-sand horizontal cut ({x},{y})->({x+1},{y}): {m1}->{m2}",
                                     _pick_tc6_plains(x + 1, y) or _fb6("plains_west", [303, 231]),
                                 )
+                            else:
+                                _record_or_fix(
+                                    x,
+                                    y,
+                                    rule,
+                                    f"sharp green-to-sand horizontal cut ({x},{y})->({x+1},{y}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    [],
+                                )
                     m1 = work[y][x]
                     if not (0 <= m1 < 1024):
                         continue
@@ -1525,6 +1497,14 @@ def evaluate_and_optionally_fix(
                                     rule,
                                     f"sharp green-to-sand vertical cut ({x},{y})->({x},{y+1}): {m1}->{m2}",
                                     _pick_tc6_plains(x, y + 1) or _fb6("plains_north", [304, 232]),
+                                )
+                            else:
+                                _record_or_fix(
+                                    x,
+                                    y,
+                                    rule,
+                                    f"sharp green-to-sand vertical cut ({x},{y})->({x},{y+1}): {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})",
+                                    [],
                                 )
 
     return findings, edits, work
