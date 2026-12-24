@@ -129,13 +129,15 @@
       "title": "Grado typed narrative bindings and trilingual text pipeline",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/316",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/601"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/601",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/623"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
       "status": "current",
       "required_cases": [
         "TC-GRADO-NARRATIVE-001",
-        "TC-GRADO-GOAL-WIDTH-001"
+        "TC-GRADO-GOAL-WIDTH-001",
+        "TC-GRADO-TEXT-CONSISTENCY-001"
       ]
     },
     {
@@ -7848,6 +7850,38 @@
         },
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-TEXT-CONSISTENCY-001",
+      "title": "Enforce Restoration of Grado boss/goal, roster, item, and trilingual terminology consistency",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/623"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-text-consistency-001-enforce-restoration-of-grado-bossgoal-roster-item-and-trilingual-terminology-consistency",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Prove that Restoration of Grado boss unit-card names match chapter goals and opening notices (including CH-00 zh-Hans '护旗队长' / '击破护旗队长'), that all 26 playable roster names, reward item notices, hometowns, M7 corpus, and wiki modules are internally consistent with live in-game names across zh-Hans/ja/en with zero new CJK glyphs, and that live headless libmGBA CH-00 zh-Hans BG0 VRAM renders '击破护旗队长' pixel-for-pixel.",
+      "prerequisites": "Clean checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run adapter.py validate, adapter.py check-release, scripts.localization.game_catalog.tests.test_grado_narrative_bindings, examples/restoration-of-grado/wiki/test_generate_wiki.py, and live headless libmGBA CH-00 zh-Hans verification against the built 32 MiB primary Grado release ROM.",
+      "expected_result": "UI-NAME-BOSS-CH00-RAIDER ('护旗队长'), UI-OBJ-CH-00 ('击破护旗队长'), and SCN-CH00-OPEN-01.OBJECTIVE_NOTICE align identically; CH-02 JA dais ('裁決壇を制圧'), CH-04 ZH civilian ('村民'), CH-05x unlock notices, CH-09 boss ('暴徒首领') and JA camp ('救護営'), CH-12 boss ('王子之影'/'Shadow'), all 26 PLAYABLE_ROSTER names vs characters.json/base FE8 unit cards, M7 corpus, reward item popups, hometowns, and wiki outputs pass consistently with zero new CJK glyphs; and live headless libmGBA CH-00 zh-Hans GoalDisplay renders '击破护旗队长' (58px advance, text->x == 61 <= 64) matching committed zh-Hans.system bitmaps pixel-for-pixel.",
+      "negative_control": "Injecting pre-fix '击破护旗首领' into zh-Hans UI-OBJ-CH-00, mismatching any boss/objective pair, or introducing any documented drifted character, item, location, or UI spelling causes adapter.py validate to fail closed; live zh-Hans BG0 VRAM also differs from pre-fix '击破护旗首领'.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ with zero new CJK glyphs, no compile-time flag, and no default-profile or archival-lane impact.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Transient unittest sandboxes are deleted automatically on teardown.",
+      "limitations": "Automated checks verify boss/goal parity, live zh-Hans BG0 VRAM rendering, roster/item/hometown consistency, and drift blocking; broader literary/stylistic editorial LQA remains separate.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_terminology_consistency_and_negative_controls -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveGoalWindowTests -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
         }
       ]

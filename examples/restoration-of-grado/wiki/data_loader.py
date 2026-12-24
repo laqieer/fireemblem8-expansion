@@ -702,7 +702,7 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "神殿到着エリア（ロストン特使到達で `(15, 5)` 制圧解禁）",
     },
     "EventScr_GradoCh16_Armory": {
-        "zh-Hans": "秘密武器店区域（银武器、特效药、钥匙、大师之证）",
+        "zh-Hans": "秘密武器店区域（银武器、特效药、钥匙、统帅之证）",
         "en": "Secret Armory Tile (Silver weapons, Elixir, Chest Key, Master Seal)",
         "ja": "秘密の武器屋マス（銀武器・特効薬・鍵・マスタープルフ）",
     },
@@ -844,7 +844,7 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
     "CH12": [
         ("sGradoCh12SummonWave",
          {"zh-Hans": "第 3 / 6 回合敌方阶段 — 暗影召唤增援（Boss 存活；第 6 回合需非 `TRUTH = FULL`）", "en": "Turns 3 & 6 Enemy Phase — Summoned Shade Wave (Boss alive; T6 skipped if `TRUTH = FULL`)", "ja": "3・6T 敵軍フェイズ — 召喚亡霊増援（ボス生存時／6T目は `TRUTH = FULL` で免除）"},
-         {"zh-Hans": "需 Boss 王子影存活；若第 10 章选择全面公开（`STATE-TRUTH = FULL`）则免除第 6 回合召唤波", "en": "Requires Boss Shadow alive; Turn 6 wave is suppressed if Ch.10 choice was `STATE-TRUTH = FULL`", "ja": "ボス「王子の影」生存中のみ発生。第10章で全面公開（`STATE-TRUTH = FULL`）選択時は6T目が免除"}),
+         {"zh-Hans": "需 Boss 王子之影存活；若第 10 章选择全面公开（`STATE-TRUTH = FULL`）则免除第 6 回合召唤波", "en": "Requires Boss Shadow alive; Turn 6 wave is suppressed if Ch.10 choice was `STATE-TRUTH = FULL`", "ja": "ボス「王子の影」生存中のみ発生。第10章で全面公開（`STATE-TRUTH = FULL`）選択時は6T目が免除"}),
     ],
     "CH13": [
         ("sGradoCh13RuinSurge",

@@ -412,7 +412,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                     self.assertNotIn("3,000G", line)
                 if "`(16, 11)`" in line:
                     self.assertIn("3,000G", line)
-                if "Gleipnir" in line or "格莱普尼尔" in line or "グレイプニル" in line:
+                if "Gleipnir" in line or "格雷普尼尔" in line or "グレイプニル" in line:
                     self.assertNotIn("Monster-effective", line)
                     self.assertNotIn("魔物特效", line)
                     self.assertNotIn("魔物特効", line)

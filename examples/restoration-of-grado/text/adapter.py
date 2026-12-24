@@ -1222,6 +1222,8 @@ def validate_grado_bindings(
             f"{bindings_path}: short_ui_resources missing UI-* segment(s): {missing_ui[:5]}"
         )
 
+    _validate_terminology_consistency(catalogs)
+
     return {
         "target_count": target_count,
         "segment_count": len(raw_segments),
@@ -1232,6 +1234,123 @@ def validate_grado_bindings(
         "catalogs": catalogs,
         "page_counts": page_counts,
     }
+
+
+# Chapter objective / notice -> boss unit-card name parity rules.
+# Each entry enforces that when both keys are present in a locale catalog, the
+# objective/notice payload uses the exact live boss name from UI-NAME-BOSS-*.
+_BOSS_OBJECTIVE_PARITY_RULES: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
+    ("UI-OBJ-CH-00", "UI-NAME-BOSS-CH00-RAIDER", ("ja", "zh-Hans"), False),
+    ("SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "UI-NAME-BOSS-CH00-RAIDER", ("en", "ja", "zh-Hans"), True),
+    ("UI-OBJ-CH-07", "UI-NAME-BOSS-CH07-DELVIN", ("en", "ja", "zh-Hans"), False),
+    ("UI-OBJ-CH-12", "UI-NAME-BOSS-NEWLYON", ("en", "ja", "zh-Hans"), False),
+    ("UI-OBJ-CH-FINAL", "UI-NAME-BOSS-DREAM", ("en", "ja", "zh-Hans"), False),
+)
+# Documented drifted/inconsistent spellings rejected across all active Grado segments
+# in favor of each entity's live in-game unit-card, item-popup, or bio canonical form.
+_FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
+    "zh-Hans": (
+        ("护旗首领", "护旗队长 (UI-NAME-BOSS-CH00-RAIDER)"),
+        ("王子影", "王子之影 (UI-NAME-BOSS-NEWLYON)"),
+        ("煽动官", "暴徒首领 (UI-NAME-BOSS-CH09-AGITATOR)"),
+        ("阿米莉亚", "阿米莉娅 (UI-NAME-CHAR-AMELIA)"),
+        ("库格", "科玛古 (UI-NAME-CHAR-CORMAG)"),
+        ("里昂", "利昂"),
+        ("巴尔德里克", "巴德里克 (UI-NAME-CHAR-BALDRIC)"),
+        ("盐道", "盐路"),
+        ("虎眼石", "虎目石"),
+        ("西尔瓦", "希鲁巴"),
+        ("卡尔佩里恩", "珀卡拉"),
+        ("外传第5章外传", "第5章外传"),
+        ("弗兰兹", "弗朗茨 (base FE8 0x215)"),
+        ("温妮莎", "瓦内萨 (base FE8 0x217)"),
+        ("内美", "梅米 (base FE8 0x219)"),
+        ("寇尔姆", "科曼 (base FE8 0x21a)"),
+        ("亚瑟", "阿斯雷 (base FE8 0x224)"),
+        ("杰里克", "杰斯特 (base FE8 0x225)"),
+        ("蒂蒂丝", "特缇斯 (base FE8 0x226)"),
+        ("玛丽莎", "玛莉卡 (base FE8 0x227)"),
+        ("萨雷", "塞勒夫 (base FE8 0x228)"),
+        ("尤安", "尤恩 (base FE8 0x229)"),
+        ("德兹拉", "多兹拉 (base FE8 0x22b)"),
+        ("大师之证", "统帅之证 (base FE8 0x3f4)"),
+        ("黑斧加姆", "贾尔姆 (base FE8 0x389)"),
+        ("暗书魔咒", "格雷普尼尔 (base FE8 0x3bb)"),
+        ("强火魔道书", "地狱业火魔道书 (base FE8 0x3ab)"),
+        ("引导之戒", "指引之戒 (base FE8 0x3e1)"),
+        ("力量之戒", "能量之环 (base FE8 0x3d5)"),
+        ("开锁工具", "盗贼钥匙 (base FE8 0x3e4)"),
+        ("远程治疗杖", "治愈之杖 (base FE8 0x3c5)"),
+        ("回复杖", "治疗之杖 (base FE8 0x3c3)"),
+    ),
+    "ja": (
+        ("レヴァ", "レーヴァ (UI-NAME-CHAR-REVA)"),
+        ("ロデリヒ", "ローデリヒ (UI-NAME-CHAR-RODERICH)"),
+        ("バルドリック", "バルド (UI-NAME-CHAR-BALDRIC)"),
+        ("バルドリク", "バルド (UI-NAME-CHAR-BALDRIC)"),
+        ("サレハ", "サレフ (base FE8 0x228)"),
+        ("シルヴァ", "シルバ"),
+        ("外伝・第5章外伝", "第5章外伝"),
+        ("避難営", "救護営"),
+    ),
+}
+
+
+def _strip_terminal_x(payload: str) -> str:
+    return payload[:-3] if payload.endswith("[X]") else payload
+
+
+def _validate_terminology_consistency(
+    catalogs: Mapping[str, Mapping[str, str]],
+) -> None:
+    """Enforce boss/objective name parity and reject drifted translations across catalogs."""
+    for obj_seg, boss_seg, locales, case_insensitive_en in _BOSS_OBJECTIVE_PARITY_RULES:
+        for locale in locales:
+            loc_cat = catalogs.get(locale)
+            if not loc_cat or obj_seg not in loc_cat or boss_seg not in loc_cat:
+                continue
+            boss_name = _strip_terminal_x(loc_cat[boss_seg]).strip()
+            obj_text = _strip_terminal_x(loc_cat[obj_seg])
+            if not boss_name:
+                continue
+            matched = (
+                (boss_name.lower() in obj_text.lower())
+                if (locale == "en" and case_insensitive_en)
+                else (boss_name in obj_text)
+            )
+            if not matched:
+                raise GradoNarrativeError(
+                    f"{locale}:{obj_seg}: objective/notice {obj_text!r} does not match "
+                    f"boss unit-card name {boss_name!r} from {boss_seg}"
+                )
+
+    zh_cat = catalogs.get("zh-Hans", {})
+    if "UI-NAME-NPC-CH04-CIVILIAN" in zh_cat and "UI-DESC-NPC-CH04-CIV" in zh_cat:
+        civ_name = _strip_terminal_x(zh_cat["UI-NAME-NPC-CH04-CIVILIAN"]).strip()
+        civ_desc = _strip_terminal_x(zh_cat["UI-DESC-NPC-CH04-CIV"])
+        if civ_name and civ_name not in civ_desc:
+            raise GradoNarrativeError(
+                f"zh-Hans:UI-NAME-NPC-CH04-CIVILIAN: unit name {civ_name!r} is inconsistent "
+                f"with description {civ_desc!r} in UI-DESC-NPC-CH04-CIV"
+            )
+
+    ja_cat = catalogs.get("ja", {})
+    if "UI-OBJ-CH-02" in ja_cat and "SCN-CH02-OPEN-01.PART4" in ja_cat:
+        if "裁決壇" in ja_cat["SCN-CH02-OPEN-01.PART4"] and "裁決壇" not in ja_cat["UI-OBJ-CH-02"]:
+            raise GradoNarrativeError(
+                f"ja:UI-OBJ-CH-02: objective {ja_cat['UI-OBJ-CH-02']!r} does not match "
+                f"CH-02 dais wording '裁決壇' in SCN-CH02-OPEN-01.PART4"
+            )
+
+    for locale, rules in _FORBIDDEN_TERMINOLOGY_DRIFT.items():
+        loc_cat = catalogs.get(locale, {})
+        for seg_id, payload in loc_cat.items():
+            for drifted, canonical in rules:
+                if drifted in payload:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: inconsistent translation {drifted!r}; "
+                        f"use canonical {canonical}"
+                    )
 
 
 def _build_character_consumer_entries(
