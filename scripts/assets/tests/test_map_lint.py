@@ -309,6 +309,39 @@ class MapQualityLintTests(unittest.TestCase):
                 self.ctx.corpus_sources.pop()
                 self.ctx._activate_corpus_excluding(None)
 
+            # 8. Round-2 regressions:
+            # - explicit JSON null container rejected with exit 2
+            # - anti-phase half-edge cut [[232], [303]] detected on TC6
+            # - disallowed replacement_overrides target falls back instead of inserting forbidden metatile
+            # - damaged walls are non-autofixing by default
+            null_rules = Path(tmp) / "null_container.json"
+            null_rules.write_text(
+                json.dumps({"version": 1, "rules": [{"id": "r_null", "kind": "allowed_metatiles", "severity": "error", "disallowed_by_tileset": None}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(null_rules)]),
+                2,
+            )
+
+            f_half, _, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "half.mar", 6, [[232], [303]], apply_fixes=False)
+            self.assertTrue(
+                any(f.rule_id == "tc6-desert-green-sand-continuity" for f in f_half),
+                f"Expected anti-phase half-edge cut on [[232], [303]], got {f_half}",
+            )
+
+            ov_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            for r in ov_doc["rules"]:
+                if r["id"] == "valid-metatile-and-allowed-palette":
+                    r["disallowed_by_tileset"]["5"].append(664)
+            ov_ctx = map_lint.Fe8CorpusContext(ROOT, ov_doc)
+            f_ov, ed_ov, _ = map_lint.evaluate_and_optionally_fix(ov_ctx, "ov.mar", 5, [[665, 668]], apply_fixes=True)
+            self.assertTrue(all(664 not in f.suggested_replacements for f in f_ov))
+            self.assertTrue(all(e.new_metatile != 664 for e in ed_ov))
+
+            _, ed_dmg, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "dmg.mar", 5, [[588]], apply_fixes=True)
+            self.assertEqual([e for e in ed_dmg if e.rule_id == "no-unscripted-damaged-walls"], [])
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

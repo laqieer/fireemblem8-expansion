@@ -156,8 +156,8 @@
       "kind": "forbid_terrain",
       "enabled": true,
       "severity": "warning",
-      "autofix": true,
-      "description": "Flag TERRAIN_WALL_DAMAGED cells that require obstacle HP and MapChange scripts; auto-fix replaces them with neighbor-compatible intact TERRAIN_WALL_REGULAR metatiles.",
+      "autofix": false,
+      "description": "Warn on TERRAIN_WALL_DAMAGED cells so authors confirm chapter mapCrackedWallHeath and MapChange support; opt-in autofix replaces them with neighbor-compatible intact TERRAIN_WALL_REGULAR metatiles.",
       "forbidden_terrains": ["TERRAIN_WALL_DAMAGED"],
       "replace_with_terrain": "TERRAIN_WALL_REGULAR"
     },
@@ -255,9 +255,32 @@
       "severity": "error",
       "autofix": true,
       "tilesets": [6],
-      "description": "Reject sharp 16-pixel green-to-sand cuts across desert plains, sand, desert dunes, palm forest, and 2x2 oasis pond shorelines.",
+      "description": "Reject sharp per-8px half-edge green-to-sand cuts across desert plains, sand, desert dunes, palm forest, and 2x2 oasis pond shorelines.",
       "green_share_cut_threshold": 0.5,
-      "natural_terrains": ["TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"]
+      "sand_share_max_threshold": 0.125,
+      "natural_terrains": ["TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"],
+      "ruins_south_sand_override_mts": [781, 782, 783],
+      "palm_forest_mt": 192,
+      "floating_strip_mt": 305,
+      "companion_oasis_sand_by_lake_mt": {
+        "692": 273
+      },
+      "companion_oasis_sand_default_mt": 433,
+      "companion_sand_below_269_for_mt": {
+        "66": 434
+      },
+      "fallbacks": {
+        "palm_east": [303],
+        "palm_south": [304],
+        "l_corner": [232],
+        "plains_east": [236, 198, 232],
+        "plains_west": [303, 231],
+        "oasis_south_692": [66, 269],
+        "oasis_south_other": [198],
+        "floating_strip": [433],
+        "plains_south": [269, 198],
+        "plains_north": [304, 232]
+      }
     },
     {
       "id": "subtile-edge-compatibility",
