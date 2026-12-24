@@ -77,7 +77,8 @@ Flashcart-safety and EZ-FLASH OMEGA procedures are
 The feature-gated map unit stat debug menu procedure is
 [`TC-UNITSTAT-001`](unit-stat-debug-menu.md#tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map).
 Community asset-adapter procedures are in
-[`asset-authoring.md`](asset-authoring.md), and repository delivery-policy
+[`asset-authoring.md`](asset-authoring.md), rule-driven map quality lint and
+auto-repair procedures are in [`map-lint.md`](map-lint.md), and repository delivery-policy
 procedures are in [`workflow-governance.md`](workflow-governance.md).
 Issue #84's security/correctness procedures are
 [`TC-SIO-084`](codeql-alerts.md#tc-sio-084-bounded-link-arena-transfer) and

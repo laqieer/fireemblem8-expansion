@@ -1,0 +1,354 @@
+"""Unit and CLI integration tests for scripts/assets/map_lint.py (TC-ASSETS-MAP-LINT-001)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from scripts.assets import map_lint, tmx as tmx_adapter
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _read_mar_grid(path: Path, w: int, h: int) -> list[list[int]]:
+    raw = path.read_bytes()
+    return [[struct.unpack_from("<H", raw, 2 * (y * w + x))[0] >> 5 for x in range(w)] for y in range(h)]
+
+
+def _write_mar_grid(path: Path, grid: list[list[int]]) -> None:
+    h, w = len(grid), len(grid[0])
+    buf = bytearray(2 * w * h)
+    for y in range(h):
+        for x in range(w):
+            struct.pack_into("<H", buf, 2 * (y * w + x), grid[y][x] << 5)
+    path.write_bytes(bytes(buf))
+
+
+class MapQualityLintTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.rules_doc = map_lint.validate_and_load_rules(map_lint.DEFAULT_RULES_PATH)
+        cls.ctx = map_lint.Fe8CorpusContext(ROOT, cls.rules_doc)
+
+    def test_clean_maps_pass_check_mode_for_mar_and_tmx(self) -> None:
+        ch06 = ROOT / "graphics/map/layout/grado/CH06.mar"
+        ch02 = ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx"
+        van_ch2 = ROOT / "assets/tmx/Ch2Map.tmx"
+        rep06 = map_lint.lint_map(self.ctx, ch06, mode="check")
+        rep02 = map_lint.lint_map(self.ctx, ch02, mode="check")
+        rep_van2 = map_lint.lint_map(self.ctx, van_ch2, mode="check", tileset=1)
+        self.assertEqual(rep06.final_findings, [])
+        self.assertEqual(rep02.final_findings, [])
+        self.assertEqual(
+            [f for f in rep_van2.final_findings if f.rule_id == "subtile-edge-compatibility"],
+            [],
+        )
+
+    def test_dry_run_previews_repairs_without_modifying_disk_and_autofix_repairs_mar(self) -> None:
+        src = ROOT / "graphics/map/layout/grado/CH06.mar"
+        w, h = 19, 12
+        grid = _read_mar_grid(src, w, h)
+        # Inject 3 distinct defect classes on TC2 CH06:
+        # 1. Chopped grass-to-stone fringe at (14, 0): 521 -> 516 (adjacent to lawn 128 at (13, 0))
+        # 2. Orphan grass fringe at (17, 10): 516 -> 522 (no grass emitter on E)
+        # 3. Unbacked west-shadow road at (8, 6): -> 422 (west neighbor is open road, not wall/fence)
+        orig_14_0 = grid[0][14]
+        orig_17_10 = grid[10][17]
+        grid[0][14] = 516
+        grid[10][17] = 522
+        grid[6][8] = 422
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_mar = Path(tmp) / "bad_ch06.mar"
+            fixed_mar = Path(tmp) / "fixed_ch06.mar"
+            _write_mar_grid(bad_mar, grid)
+            before_bytes = bad_mar.read_bytes()
+
+            # 1. check mode returns exit 1 and concrete suggestions
+            cp_check = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_mar), "--width", str(w), "--height", str(h), "--tileset", "2",
+                    "--mode", "check", "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_check.returncode, 1, cp_check.stderr)
+            check_json = json.loads(cp_check.stdout)
+            self.assertGreaterEqual(check_json["summary"]["final_errors"], 3)
+            findings = check_json["reports"][0]["final_findings"]
+            self.assertTrue(any(f["x"] == 14 and f["y"] == 0 and orig_14_0 in f["suggested_replacements"] for f in findings))
+            self.assertTrue(any(f["x"] == 17 and f["y"] == 10 and orig_17_10 in f["suggested_replacements"] for f in findings))
+            self.assertTrue(any(f["x"] == 8 and f["y"] == 6 and f["rule_id"] == "directional-shadow-backing" for f in findings))
+
+            # 2. dry-run computes fixes -> 0 residual errors WITHOUT mutating bad_mar
+            cp_dry = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_mar), "--width", str(w), "--height", str(h), "--tileset", "2",
+                    "--dry-run", "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_dry.returncode, 0, cp_dry.stderr + cp_dry.stdout)
+            self.assertEqual(bad_mar.read_bytes(), before_bytes, "dry-run must not mutate input map")
+            dry_json = json.loads(cp_dry.stdout)
+            self.assertEqual(dry_json["summary"]["final_errors"], 0)
+            self.assertGreaterEqual(dry_json["summary"]["applied_fixes"], 2)
+            self.assertTrue(all(ed["terrain_preserved"] for ed in dry_json["reports"][0]["applied_fixes"]))
+
+            # 3. autofix writes repaired .mar and subsequent check passes with 0 errors
+            cp_fix = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_mar), "--width", str(w), "--height", str(h), "--tileset", "2",
+                    "--autofix", "--output", str(fixed_mar),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_fix.returncode, 0, cp_fix.stderr + cp_fix.stdout)
+            self.assertTrue(fixed_mar.exists())
+            repaired_grid = _read_mar_grid(fixed_mar, w, h)
+            self.assertEqual(repaired_grid[0][14], orig_14_0)
+            self.assertEqual(repaired_grid[10][17], orig_17_10)
+
+            cp_recheck = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(fixed_mar), "--width", str(w), "--height", str(h), "--tileset", "2",
+                    "--check",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_recheck.returncode, 0, cp_recheck.stdout)
+
+    def test_tc1_clearing_foothill_and_tmx_autofix_roundtrip(self) -> None:
+        # 1. TC1 CH11: inject unclosed clearing 70, canopy-shadow 161, and high-ID foothill seam 742->745
+        src11 = ROOT / "graphics/map/layout/grado/CH11.mar"
+        w11, h11 = 20, 13
+        g11 = _read_mar_grid(src11, w11, h11)
+        g11[0][6] = 70
+        g11[0][7] = 161
+        g11[10][0] = 742
+        g11[10][1] = 745
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad11 = Path(tmp) / "CH11.mar"
+            out11 = Path(tmp) / "CH11_fixed.mar"
+            _write_mar_grid(bad11, g11)
+            rep = map_lint.lint_map(self.ctx, bad11, mode="autofix", width=w11, height=h11, tileset=1, output_path=out11)
+            self.assertGreaterEqual(rep.initial_error_count, 3)
+            self.assertEqual(rep.final_error_count, 0, f"Residual: {rep.final_findings}")
+            self.assertTrue(all(ed.terrain_preserved for ed in rep.applied_fixes))
+
+            # 2. TMX round-trip: inject grass-tuft road shadow 762 (gid 3049) and unbacked floor shadow 824 (gid 3297) on CH02.tmx
+            bad_tmx = Path(tmp) / "CH02_bad.tmx"
+            fixed_tmx = Path(tmp) / "CH02_fixed.tmx"
+            tmx_txt = (ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx").read_text(encoding="utf-8")
+            tmx_txt = tmx_txt.replace("2657,", "3049,", 1).replace("3285,", "3297,", 1)
+            bad_tmx.write_text(tmx_txt, encoding="utf-8")
+            rep_tmx = map_lint.lint_map(self.ctx, bad_tmx, mode="autofix", tileset=5, output_path=fixed_tmx)
+            self.assertGreaterEqual(rep_tmx.initial_error_count, 2)
+            self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in rep_tmx.initial_findings))
+            self.assertEqual(rep_tmx.final_error_count, 0, f"Residual TMX: {rep_tmx.final_findings}")
+            # Validate output TMX conforms strictly to tmx-safe-v1 parser
+            tw, th, tids = tmx_adapter.parse_tmx(fixed_tmx)
+            self.assertEqual((tw, th, len(tids)), (16, 12, 192))
+
+    def test_tc6_non_mutation_autofix_override_bounds_and_fail_closed_cli(self) -> None:
+        # 1. TC6 oasis shoreline cut: verify check mode & autofix=false never mutate grid, while autofix records companion FixEdit
+        tc6_grid = [
+            [433, 660, 597, 433],
+            [433, 692, 629, 433],
+            [433, 813, 813, 433],
+            [433, 305, 433, 433],
+        ]
+        snapshot = [r[:] for r in tc6_grid]
+        f_chk, ed_chk, w_chk = map_lint.evaluate_and_optionally_fix(self.ctx, "tc6.mar", 6, tc6_grid, apply_fixes=False)
+        self.assertEqual(w_chk, snapshot, "check mode must never mutate working grid")
+        self.assertEqual(ed_chk, [])
+        self.assertTrue(any(f.rule_id == "tc6-desert-green-sand-continuity" for f in f_chk))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tc6_mar = Path(tmp) / "tc6.mar"
+            _write_mar_grid(tc6_mar, tc6_grid)
+            orig_bytes = tc6_mar.read_bytes()
+
+            # Override autofix=false on all rules -> --autofix --in-place must NOT mutate disk bytes
+            no_fix_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            for r in no_fix_doc["rules"]:
+                r["autofix"] = False
+            no_fix_ctx = map_lint.Fe8CorpusContext(ROOT, no_fix_doc)
+            rep_nofix = map_lint.lint_map(
+                no_fix_ctx, tc6_mar, mode="autofix", width=4, height=4, tileset=6, output_path=tc6_mar
+            )
+            self.assertEqual(rep_nofix.applied_fixes, [])
+            self.assertEqual(tc6_mar.read_bytes(), orig_bytes)
+
+            # With autofix=true, companion row y+2 edit (305 -> 273) is recorded in applied_fixes
+            tc6_out = Path(tmp) / "tc6_fixed.mar"
+            rep_fix = map_lint.lint_map(
+                self.ctx, tc6_mar, mode="autofix", width=4, height=4, tileset=6, output_path=tc6_out
+            )
+            self.assertTrue(any((e.x, e.y) == (1, 3) and e.new_metatile == 273 for e in rep_fix.applied_fixes))
+
+            # 2. Adjacent out-of-range metatiles (>= 1024) must not raise IndexError in check or autofix
+            oor_grid = [[433, 1024, 1500], [433, 433, 433]]
+            f_oor, _, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "oor.mar", 6, oor_grid, apply_fixes=False)
+            self.assertGreaterEqual(len(f_oor), 2)
+            _, ed_oor, w_oor = map_lint.evaluate_and_optionally_fix(self.ctx, "oor.mar", 6, oor_grid, apply_fixes=True)
+            self.assertEqual(len(ed_oor), 2)
+            self.assertTrue(all(0 <= c < 1024 for row in w_oor for c in row))
+
+            # 3. Fail-closed exit status 2 on invalid --tileset, --width 0, external CH06.mar without --tileset, and misaligned .mar/.tmx
+            ext_ch06 = Path(tmp) / "CH06.mar"
+            shutil.copy2(ROOT / "graphics/map/layout/grado/CH06.mar", ext_ch06)
+            self.assertEqual(map_lint.main([str(ext_ch06), "--check"]), 2)
+            self.assertEqual(map_lint.main([str(ext_ch06), "--width", "0", "--height", "12", "--tileset", "2", "--check"]), 2)
+            self.assertEqual(map_lint.main([str(ext_ch06), "--width", "19", "--height", "12", "--tileset", "7", "--check"]), 2)
+
+            mis_mar = Path(tmp) / "misaligned.mar"
+            mis_mar.write_bytes(struct.pack("<4H", 66 << 5, (66 << 5) | 1, 66 << 5, 66 << 5))
+            self.assertEqual(map_lint.main([str(mis_mar), "--width", "2", "--height", "2", "--tileset", "1", "--check"]), 2)
+
+            bad_tilesets_rules = Path(tmp) / "bad_tilesets.json"
+            bad_tilesets_rules.write_text(
+                json.dumps({"version": 1, "tilesets": [], "rules": [{"id": "r1", "kind": "allowed_metatiles", "severity": "error"}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(bad_tilesets_rules)]), 2)
+
+    def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
+        # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
+        src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
+        w0, h0 = 16, 12
+        g0 = _read_mar_grid(src00, w0, h0)
+        damaged_mt = next(i for i, tr in enumerate(self.ctx.terrains[5]) if tr == "TERRAIN_WALL_DAMAGED")
+        g0[0][2] = damaged_mt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad00 = Path(tmp) / "ch00_damaged.mar"
+            _write_mar_grid(bad00, g0)
+
+            # Default rules: no-unscripted-damaged-walls is "warning" -> exit 0 without --fail-on-warning, exit 1 with --fail-on-warning
+            # Disable subtile-edge-compatibility in a custom ruleset to isolate the warning behavior cleanly
+            warn_rules = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            for r in warn_rules["rules"]:
+                if r["id"] == "subtile-edge-compatibility":
+                    r["enabled"] = False
+            warn_rules_path = Path(tmp) / "warn_rules.json"
+            warn_rules_path.write_text(json.dumps(warn_rules), encoding="utf-8")
+
+            cp_warn_ok = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    "--rules", str(warn_rules_path), "--check", "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_warn_ok.returncode, 0, cp_warn_ok.stdout)
+            res_w = json.loads(cp_warn_ok.stdout)
+            self.assertEqual(res_w["summary"]["final_errors"], 0)
+            self.assertEqual(res_w["summary"]["final_warnings"], 1)
+
+            cp_warn_fail = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    "--rules", str(warn_rules_path), "--check", "--fail-on-warning",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_warn_fail.returncode, 1)
+
+            # Promote no-unscripted-damaged-walls severity to "error" -> exit 1 even without --fail-on-warning
+            for r in warn_rules["rules"]:
+                if r["id"] == "no-unscripted-damaged-walls":
+                    r["severity"] = "error"
+            err_rules_path = Path(tmp) / "err_rules.json"
+            err_rules_path.write_text(json.dumps(warn_rules), encoding="utf-8")
+            cp_err = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    "--rules", str(err_rules_path), "--check",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_err.returncode, 1)
+
+            # Malformed ruleset fails closed with exit code 2
+            bad_rules_path = Path(tmp) / "bad_rules.json"
+            bad_rules_path.write_text(json.dumps({"version": 1, "rules": [{"id": "x", "kind": "unknown", "severity": "error"}]}), encoding="utf-8")
+            cp_bad = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    "--rules", str(bad_rules_path), "--check",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_bad.returncode, 2)
+
+    def test_clean_checkout_opens_only_tracked_repository_assets(self) -> None:
+        tracked = {
+            (ROOT / p).resolve()
+            for p in subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+            if p.strip()
+        }
+        untracked_opens: list[str] = []
+
+        def _hook(event: str, args: tuple[object, ...]) -> None:
+            if event == "open" and args and isinstance(args[0], (str, Path)):
+                p = Path(args[0])
+                p = (ROOT / p).resolve() if not p.is_absolute() else p.resolve()
+                try:
+                    rel = p.relative_to(ROOT)
+                except ValueError:
+                    return
+                if rel.parts and rel.parts[0] in ("graphics", "src", "examples", "include", "assets", "build"):
+                    if p not in tracked:
+                        untracked_opens.append(str(rel))
+
+        sys.addaudithook(_hook)
+        fresh_ctx = map_lint.Fe8CorpusContext(ROOT, self.rules_doc)
+        rep = map_lint.lint_map(fresh_ctx, ROOT / "graphics/map/layout/grado/CH06.mar", mode="check")
+        _ = fresh_ctx.tc6_edges_green_share(198)
+        self.assertEqual(rep.final_findings, [])
+        self.assertEqual(untracked_opens, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

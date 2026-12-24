@@ -512,4 +512,7 @@ ROM linker gate runs.
 covers the disposable authoring validate/generate/check/test loop and its
 cross-table diagnostic control. [`TC-CORE-010`](test-cases/core-framework.md#tc-core-010-typed-authoring-lowers-through-existing-routes)
 covers the typed class, unit, event-list, and helper lowering routes without
-changing the default Chapter 2 source behavior.
+changing the default Chapter 2 source behavior. For linting and deterministic
+auto-repair of authored `.mar` and `.tmx` chapter maps against configurable
+visual/subtile rules, see [`docs/map_quality_lint.md`](map_quality_lint.md)
+and [`TC-ASSETS-MAP-LINT-001`](test-cases/map-lint.md#tc-assets-map-lint-001-audit-and-auto-repair-map-edge-halo-and-shadow-defects-via-declarative-rules).

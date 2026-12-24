@@ -38,6 +38,7 @@ and are checked by CI.
 | Author a strict community battle-animation text/PNG package | [`battle_animation_packages.md`](battle_animation_packages.md) |
 | Author a strict formatted full-portrait package | [`portrait_packages.md`](portrait_packages.md) |
 | Author a safe Tiled chapter map layout | [`tmx_map_layouts.md`](tmx_map_layouts.md) |
+| Lint or auto-fix chapter map tile transitions, halos, and shadows | [`map_quality_lint.md`](map_quality_lint.md) |
 | Author expansion-localized UI text/locales | [`localization.md`](localization.md) |
 | Build or verify the patch-only maximal profile artifact | [`patch_release.md`](patch_release.md) |
 | Generate or test localized full-game message catalogs | [`game_localization_catalog.md`](game_localization_catalog.md) |
@@ -105,6 +106,7 @@ numbers mark merged (closed) contracts only:
 | Battle-animation packages (issue #62) | Strict text/PNG package adapter through the existing battle-animation and compressor seams | [`battle_animation_packages.md`](battle_animation_packages.md) |
 | Formatted portrait packages (issue #63) | Strict sheet contract, generated FaceData registration, and tester procedure | [`portrait_packages.md`](portrait_packages.md) |
 | Safe TMX chapter maps (issue #64) | Fail-closed Tiled 1.10 map-layout subset and source workflow | [`tmx_map_layouts.md`](tmx_map_layouts.md) |
+| Map quality lint and auto-fix CLI (issue #617) | `python3 -m scripts.assets.map_lint` (`check`/`dry-run`/`autofix`) + declarative ruleset `scripts/assets/fe8_map_rules.json` | [`map_quality_lint.md`](map_quality_lint.md) |
 | Localization (issue #18) | `ExpansionLocaleId`/`ExpansionMsgId`, `texts/expansion/`, prefs + selector/settings APIs | [`localization.md`](localization.md), [`save_format.md`](save_format.md) |
 | Runtime test harness (issue #13) | JSON scenario format + fingerprints, `GBA_PLAYTEST_HOST_ONLY` | [`../tools/gba-playtest/README.md`](../tools/gba-playtest/README.md) |
 | Upstream-port review tooling | `python3 -m scripts.upstream_port {scan,drift,verify,update-state}` | [`upstream-porting.md`](upstream-porting.md) |
@@ -168,6 +170,7 @@ and
 | [`battle_animation_packages.md`](battle_animation_packages.md) | Current | Strict versioned community battle-animation text/PNG package adapter (issue #62) |
 | [`portrait_packages.md`](portrait_packages.md) | Current | Strict formatted portrait package, generated FaceData registration, and tester procedure (issue #63) |
 | [`tmx_map_layouts.md`](tmx_map_layouts.md) | Current | Fail-closed TMX map-layout adapter and Tiled authoring boundary (issue #64) |
+| [`map_quality_lint.md`](map_quality_lint.md) | Current | Declarative rule-driven map quality linter and auto-fixer CLI (`check`/`dry-run`/`autofix`, issue #617) |
 | [`localization.md`](localization.md) | Current | Stable locale/message IDs, authoring, prefs/UI, budgets and matrices (issue #18) |
 | [`patch_release.md`](patch_release.md) | Current | Trusted BPS-only maximal-profile artifact and local verification contract (issue #49) |
 | [`ui_presentation_registry.md`](ui_presentation_registry.md) | Current | Typed battle-animation, chapter/screen manifest, and utility-preference registries (issues #41/#43/#44) |
@@ -178,6 +181,7 @@ and
 | [`test-cases/optional-gameplay.md`](test-cases/optional-gameplay.md) | Current | Optional gameplay procedures, profiles, controls, and automation (issue #55) |
 | [`test-cases/presentation-audio-utility.md`](test-cases/presentation-audio-utility.md) | Current | Presentation, audio, and utility procedures, profiles, controls, and automation (issue #58) |
 | [`test-cases/asset-authoring.md`](test-cases/asset-authoring.md) | Current | Source-asset adapter procedures, controls, runtime evidence, and cleanup (issue #62) |
+| [`test-cases/map-lint.md`](test-cases/map-lint.md) | Current | Indexed rule-driven map quality linter and auto-fixer procedure `TC-ASSETS-MAP-LINT-001` (issue #617) |
 | [`test-cases/workflow-governance.md`](test-cases/workflow-governance.md) | Current | Trusted/immediate-push, WIP visibility, CI-wait, manual-handoff, stacked-CI, workflow-pilot, sibling-family review, metadata-edit, and safe completed-worktree cleanup procedures (issues #93/#169/#171/#176/#177/#179/#207/#208) |
 | [`test-cases/debugtools.md`](test-cases/debugtools.md) | Current | Cursor-unit editor and bounded music-preview procedures, teardown negatives, and save-neutral evidence (issues #125 and #126) |
 | [`test-cases/localization.md`](test-cases/localization.md) | Current | Localization and locale-persistence procedures, semantic runtime mappings, and negative controls (issue #56) |

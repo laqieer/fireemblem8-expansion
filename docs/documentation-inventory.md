@@ -106,6 +106,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/battle_animation_packages.md | laqieer | current | Strict versioned community battle-animation text/PNG package adapter (issue #62)
 - docs/portrait_packages.md | laqieer | current | Strict formatted portrait package, generated FaceData registration, and tester procedure (issue #63)
 - docs/tmx_map_layouts.md | laqieer | current | Fail-closed Tiled TMX map-layout subset, source workflow, and compatibility boundary (issue #64)
+- docs/map_quality_lint.md | laqieer | current | Declarative rule-driven map quality linter and auto-fixer CLI for .mar/.tmx maps (issue #617)
 - docs/bgm_routing.md | laqieer | current | Typed BGM context routing, action selectors, and preserve/continue policy
 - docs/audio.md | laqieer | current | Default-off HQ MP2K PCM mixer configuration, resource, and runtime contract (issue #83)
 - docs/flashcart.md | laqieer | current | Flashcart-safety gates for autosave suppression, ROM header masking, and EZ-FLASH OMEGA builds (issue #558)
@@ -126,6 +127,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/test-cases/patch-release.md | laqieer | current | Indexed BPS artifact validation/application and fail-closed input procedures (issue #49)
 - docs/test-cases/autoplay.md | laqieer | current | Controller smoke, bounded termination, Charge delegation, and accelerated-fidelity procedures (issues #85/#86/#87/#88)
 - docs/test-cases/asset-authoring.md | laqieer | current | Indexed source-asset adapter procedure, controls, runtime evidence, and cleanup (issue #62)
+- docs/test-cases/map-lint.md | laqieer | current | Indexed rule-driven map quality linter and auto-fixer procedure TC-ASSETS-MAP-LINT-001 (issue #617)
 - docs/test-cases/workflow-governance.md | laqieer | current | Indexed trusted/immediate-push, WIP visibility, CI-wait, manual-handoff, stacked-CI, pilot-baseline, sibling-family review, metadata-edit, and safe completed-worktree cleanup procedures (issues #93/#169/#171/#176/#177/#179/#207/#208)
 - docs/test-cases/codeql-alerts.md | laqieer | current | Link Arena and confirmed CodeQL alert regression procedures (issue #84)
 - docs/test-cases/debug-save-fixtures.md | laqieer | current | Byte-level volatile save-fixture isolation and recovery procedure (issue #128)
