@@ -667,7 +667,7 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "砂漠の埋蔵財宝 B — **はやての羽**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
     },
     "EventScr_GradoCh08_DesertTreasure3": {
-        "zh-Hans": "沙漠埋藏财宝 C — **业火之书（Elfire）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "zh-Hans": "沙漠埋藏财宝 C — **地狱业火（Elfire）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
         "en": "Desert Hidden Treasure C — **Elfire** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
         "ja": "砂漠の埋蔵財宝 C — **エルファイアー**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
     },
@@ -677,12 +677,12 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "砂漠の埋蔵財宝 D — **竜の盾**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
     },
     "EventScr_GradoCh08_DesertTreasure5": {
-        "zh-Hans": "沙漠埋藏财宝 E — **远愈之杖（Physic）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
+        "zh-Hans": "沙漠埋藏财宝 E — **治愈之杖（Physic）**（盗贼/侠盗 100% 发现，其他我方单位按幸运%发现；未发现可重试）",
         "en": "Desert Hidden Treasure E — **Physic** (Thief/Rogue 100%, other blue units Luck%; retryable until found)",
         "ja": "砂漠の埋蔵財宝 E — **リブロー**（盗賊・ローグ100%、他の味方は幸運%で発見・未発見時は再挑戦可）",
     },
     "EventScr_GradoCh09_RetakeDepot": {
-        "zh-Hans": "北侧补给库（踩踏夺回并获复原杖）",
+        "zh-Hans": "北侧补给库（踩踏夺回并获复原之杖）",
         "en": "North Supply Depot (reclaim for Restore staff)",
         "ja": "北側補給庫（奪還でレストの杖を入手）",
     },
@@ -712,7 +712,7 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "西側脱出エリア（避難民・救出輸送の離脱地点／アメリア到達で即クリア）",
     },
     "EventScr_GradoCh18_LundEscapeArea": {
-        "zh-Hans": "伦德伯爵逃脱区（第5回合起若未救出艾尔温则伦德由此潜逃）",
+        "zh-Hans": "伦德伯爵逃脱区（第5回合起若未救出埃尔文则伦德由此潜逃）",
         "en": "Count Lund Escape Zone (Turn 5+ exit unless Elwin was freed)",
         "ja": "ルンド伯逃亡エリア（エルウィン未救出だと5T以降ここから脱出）",
     },

@@ -630,6 +630,30 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         ))
         self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], am_wrong_std))
 
+    def test_all_generated_wiki_pages_free_of_drifted_terminology(self) -> None:
+        """TC-GRADO-TEXT-CONSISTENCY-001: all 107 generated wiki pages stay aligned with adapter.py terminology (#623)."""
+        adapter_spec = importlib.util.spec_from_file_location(
+            "grado_text_adapter_wiki",
+            REPO_ROOT / "examples/restoration-of-grado/text/adapter.py",
+        )
+        assert adapter_spec is not None and adapter_spec.loader is not None
+        adapter_mod = importlib.util.module_from_spec(adapter_spec)
+        adapter_spec.loader.exec_module(adapter_mod)
+
+        zh_rules = list(adapter_mod._FORBIDDEN_TERMINOLOGY_DRIFT["zh-Hans"])
+        ja_rules = list(adapter_mod._FORBIDDEN_TERMINOLOGY_DRIFT["ja"])
+        findings: list[str] = []
+        for page_name, content in sorted(self.pages.items()):
+            if "-ZH" in page_name or page_name in ("Home.md", "_Sidebar.md"):
+                for drifted, canonical in zh_rules:
+                    if drifted in content:
+                        findings.append(f"{page_name}: {drifted!r} -> {canonical}")
+            if "-JA" in page_name:
+                for drifted, canonical in ja_rules:
+                    if drifted in content:
+                        findings.append(f"{page_name}: {drifted!r} -> {canonical}")
+        self.assertEqual(findings, [], f"drifted terminology found in generated wiki pages: {findings}")
+
 
 if __name__ == "__main__":
     unittest.main()
