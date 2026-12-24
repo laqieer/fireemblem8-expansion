@@ -5644,5 +5644,183 @@ class UnitStatDebugMenuFlagTests(unittest.TestCase):
         )
 
 
+class ProjectBootFingerprintSelectionTests(unittest.TestCase):
+    """Issue #624 optional FE8_PROJECT_{BOOT,TITLE}_FINGERPRINT project-selection contract."""
+
+    def _run_project_selection(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["make", "--no-print-directory", "-s", "-f", "project_selection.mk", *args],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def _resolve_modern_var(self, var: str, *args: str) -> str:
+        res = subprocess.run(
+            [
+                "make",
+                "--no-print-directory",
+                "-sn",
+                "NODEP=1",
+                "MODERN_DRY_RUN=1",
+                f"print-{var}",
+                *args,
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        for line in res.stdout.splitlines():
+            if f"{var} is a " in line and "set to [" in line and line.rstrip().endswith("]"):
+                return line.split("set to [", 1)[1].rstrip()[:-1]
+        self.fail(f"could not parse {var} from:\n{res.stdout}")
+
+    def test_default_and_grado_profiles_resolve_expected_boot_and_title_fingerprints(self):
+        for project, profile, exp_boot, exp_t_dbg, exp_t_rel in (
+            ("default", "default", "", "", ""),
+            ("restoration-of-grado", "reference", "", "", ""),
+            (
+                "restoration-of-grado",
+                "primary",
+                "examples/restoration-of-grado/boot_fingerprint.json",
+                "examples/restoration-of-grado/title_progression_primary_debug.json",
+                "examples/restoration-of-grado/title_progression_primary_release.json",
+            ),
+            ("restoration-of-grado", "en-backup", "examples/restoration-of-grado/boot_fingerprint.json", "", ""),
+            ("restoration-of-grado", "ja-backup", "examples/restoration-of-grado/boot_fingerprint.json", "", ""),
+            ("restoration-of-grado", "zh-Hans-backup", "examples/restoration-of-grado/boot_fingerprint.json", "", ""),
+        ):
+            res = self._run_project_selection(
+                "--eval=probe:;@printf '%s|%s|%s\\n' '$(FE8_PROJECT_BOOT_FINGERPRINT)' '$(FE8_PROJECT_TITLE_FINGERPRINT_debug)' '$(FE8_PROJECT_TITLE_FINGERPRINT_release)'",
+                "probe",
+                f"FE8_PROJECT={project}",
+                f"FE8_PROJECT_PROFILE={profile}",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertEqual(
+                res.stdout.strip(),
+                f"{exp_boot}|{exp_t_dbg}|{exp_t_rel}",
+                f"{project}/{profile}",
+            )
+
+        self.assertEqual(
+            self._resolve_modern_var("MODERN_BOOT_FINGERPRINT", "MODERN_CONFIG=release", "FE8_PROJECT=default"),
+            "tools/gba-playtest/fingerprints/boot.json",
+        )
+        self.assertEqual(
+            self._resolve_modern_var(
+                "MODERN_BOOT_FINGERPRINT",
+                "MODERN_CONFIG=release",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/boot_fingerprint.json",
+        )
+        self.assertEqual(
+            self._resolve_modern_var(
+                "MODERN_TITLE_FINGERPRINT",
+                "MODERN_CONFIG=release",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/title_progression_primary_release.json",
+        )
+        self.assertEqual(
+            self._resolve_modern_var(
+                "MODERN_TITLE_FINGERPRINT",
+                "MODERN_CONFIG=debug",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/title_progression_primary_debug.json",
+        )
+
+    def test_invalid_project_fingerprint_declarations_fail_closed_including_traversal_and_symlinks(self):
+        cases = [
+            (
+                ["FE8_PROJECT=default", "FE8_PROJECT_BOOT_FINGERPRINT=tools/gba-playtest/fingerprints/boot.json"],
+                "only supported for non-default projects",
+            ),
+            (
+                [
+                    "FE8_PROJECT=default",
+                    "FE8_PROJECT_TITLE_FINGERPRINT_release=tools/gba-playtest/fingerprints/title-progression-modern-release.json",
+                ],
+                "only supported for non-default projects",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=tools/gba-playtest/fingerprints/boot.json",
+                ],
+                "must belong to examples/restoration-of-grado",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=examples/restoration-of-grado/../../tools/gba-playtest/fingerprints/boot.json",
+                ],
+                "must not contain parent traversal",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_TITLE_FINGERPRINT_debug=examples/restoration-of-grado/../../tools/gba-playtest/fingerprints/title-progression-modern-debug.json",
+                ],
+                "must not contain parent traversal",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=examples/restoration-of-grado/does-not-exist.json",
+                ],
+                "missing FE8_PROJECT_BOOT_FINGERPRINT",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=examples/restoration-of-grado/a.json examples/restoration-of-grado/b.json",
+                ],
+                "requires one path",
+            ),
+        ]
+        for args, expected_err in cases:
+            with self.subTest(args=args):
+                res = self._run_project_selection("project-selection-config", *args)
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertIn(expected_err, res.stderr + res.stdout)
+
+        # Symlink inside the selected project directory resolving outside must fail closed.
+        escape_link = ROOT / "examples/restoration-of-grado/.tmp_escape_fp_test.json"
+        target = ROOT / "tools/gba-playtest/fingerprints/boot.json"
+        try:
+            escape_link.symlink_to(target)
+            for var in (
+                "FE8_PROJECT_BOOT_FINGERPRINT",
+                "FE8_PROJECT_TITLE_FINGERPRINT_debug",
+                "FE8_PROJECT_TITLE_FINGERPRINT_release",
+            ):
+                with self.subTest(symlink_var=var):
+                    res = self._run_project_selection(
+                        "project-selection-config",
+                        "FE8_PROJECT=restoration-of-grado",
+                        "FE8_PROJECT_PROFILE=primary",
+                        f"{var}=examples/restoration-of-grado/.tmp_escape_fp_test.json",
+                    )
+                    self.assertNotEqual(res.returncode, 0, res.stdout)
+                    self.assertIn("resolves outside examples/restoration-of-grado", res.stderr + res.stdout)
+        finally:
+            if escape_link.is_symlink() or escape_link.exists():
+                escape_link.unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -111,6 +111,19 @@ guards still apply to event-code replacements. Additional or replacement
 modules must provide the intended symbols exactly once; normal compilation
 and linking remain authoritative.
 
+A project that customizes early boot or title visuals (such as replacing the
+start-game info screen via `src/data/data_opanim_gfx.c`) may also declare
+optional `FE8_PROJECT_BOOT_FINGERPRINT := examples/NAME/boot_fingerprint.json`
+and config-scoped `FE8_PROJECT_TITLE_FINGERPRINT_debug` /
+`FE8_PROJECT_TITLE_FINGERPRINT_release` paths in `examples/NAME/project.mk`.
+When set, every declared path must stay lexically and after realpath/symlink
+resolution strictly inside `examples/NAME/` (parent `..` traversal and escaping
+symlinks fail closed) and is consumed by `expansion-modern-boot-check`,
+`expansion-modern-title-check`, and `expansion-modern-shifted-check` with
+`--policy behavior`. Profiles that omit them continue checking against
+`tools/gba-playtest/fingerprints/boot.json` and
+`tools/gba-playtest/fingerprints/title-progression-modern-$(MODERN_CONFIG).json`.
+
 The selected gameplay header is used both by C compilation and by item,
 character and class validation. Item symbols resolve against that same
 header, including during loading. UI presentation IDs resolve against the

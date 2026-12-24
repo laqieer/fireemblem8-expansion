@@ -27,6 +27,9 @@ FE8_PROJECT_DEFAULT_PROFILE := default
 FE8_PROJECT_REQUIRED_SETTINGS :=
 FE8_PROJECT_INHERIT := $(FE8_PROJECT_MODULES)
 FE8_PROJECT_REPLACE :=
+FE8_PROJECT_BOOT_FINGERPRINT :=
+FE8_PROJECT_TITLE_FINGERPRINT_debug :=
+FE8_PROJECT_TITLE_FINGERPRINT_release :=
 else
 FE8_PROJECT_DIR := examples/$(FE8_PROJECT)
 FE8_PROJECT_DECLARATION := $(FE8_PROJECT_DIR)/project.mk
@@ -209,6 +212,33 @@ ifneq ($(strip $(FE8_PROJECT_SOURCE_assets)),)
 $(error asset input requires the replace provider for assets)
 endif
 endif
+
+define fe8_require_project_json_path
+ifneq ($$(strip $$($(1))),)
+ifeq ($$(FE8_PROJECT),default)
+$$(error $(1) is only supported for non-default projects)
+endif
+ifneq ($$(words $$($(1))),1)
+$$(error $(1) requires one path)
+endif
+ifneq ($$(filter ..,$$(subst /, ,$$($(1)))),)
+$$(error $(1) must not contain parent traversal: '$$($(1))')
+endif
+ifneq ($$(filter $$(FE8_PROJECT_DIR)/%.json,$$($(1))),$$($(1)))
+$$(error $(1) must belong to $$(FE8_PROJECT_DIR): '$$($(1))')
+endif
+ifeq ($$(wildcard $$($(1))),)
+$$(error missing $(1): $$($(1)))
+endif
+ifeq ($$(realpath $$($(1))),)
+$$(error missing $(1): $$($(1)))
+endif
+ifneq ($$(filter $$(realpath $$(FE8_PROJECT_DIR))/%.json,$$(realpath $$($(1)))),$$(realpath $$($(1))))
+$$(error $(1) resolves outside $$(FE8_PROJECT_DIR): '$$($(1))')
+endif
+endif
+endef
+$(foreach variable,FE8_PROJECT_BOOT_FINGERPRINT FE8_PROJECT_TITLE_FINGERPRINT_debug FE8_PROJECT_TITLE_FINGERPRINT_release,$(eval $(call fe8_require_project_json_path,$(variable))))
 
 fe8_project_source = $(if $(filter $(1),$(FE8_PROJECT_REPLACE)),$(FE8_PROJECT_SOURCE_$(1)),$(2))
 fe8_project_c_source = $(or $(call fe8_project_pair_value,$(filter $(1)=%,$(FE8_PROJECT_C_REPLACEMENTS))),$(1))

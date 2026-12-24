@@ -282,7 +282,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/585",
         "https://github.com/laqieer/fireemblem8-expansion/issues/586",
         "https://github.com/laqieer/fireemblem8-expansion/issues/600",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/609"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/609",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/624"
       ],
       "reference": "docs/test-cases/asset-authoring.md",
       "status": "current",
@@ -291,7 +292,8 @@
         "TC-GRADO-OPENING-CLEAN-001",
         "TC-GRADO-TITLE-CREDIT-001",
         "TC-OPANIM-OBJWIN-001",
-        "TC-GRADO-OP-MOVIE-SYNC-001"
+        "TC-GRADO-OP-MOVIE-SYNC-001",
+        "TC-START-INFO-SCREEN-001"
       ]
     },
     {
@@ -7924,6 +7926,40 @@
         {
           "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
           "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-START-INFO-SCREEN-001",
+      "title": "Modern start-game 1st info screen for default framework and Restoration of Grado",
+      "feature_id": "grado-title-opening-op",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/624"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-start-info-screen-001-modern-start-game-1st-info-screen-for-default-framework-and-restoration-of-grado",
+      "profiles": [
+        "FE8_PROJECT=default modern AAPCS debug and release",
+        "FE8_PROJECT=restoration-of-grado primary, en-backup, ja-backup, zh-Hans-backup",
+        "Negative controls: FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference and archival lane (FE8_EXPANSION_MODERN_BUILD=0)"
+      ],
+      "purpose": "Verify the modern default start-game 1st info screen states this is a fan project built on laqieer/fireemblem8-expansion with github.com/laqieer/fireemblem8-expansion, the Restoration of Grado start-game 1st info screen states it is a bundled example project of laqieer/fireemblem8-expansion and reminds players of the trilingual walkthrough & game-data wiki, GitHub Issues & Discussions bug reporting, and github.com/laqieer/fireemblem8-expansion, FE8_PROJECT_BOOT_FINGERPRINT selects per-project boot fingerprints cleanly, and archival builds keep vanilla Health & Safety untouched.",
+      "prerequisites": "Repository root with Python 3, Pillow, tools/gbagfx/gbagfx, tools/preproc/preproc, modern arm-none-eabi toolchain, and headless libmGBA; build default release and Grado primary ROMs before live checks.",
+      "actions": "Run python3 scripts/assets/start_info_screen.py --check, START_INFO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_start_info_screen -v, python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v, and expansion-modern-boot-check/title-check on default and Grado primary ROMs.",
+      "expected_result": "Both committed asset sets match start_info_screen.py --check byte-for-byte, convert cleanly via gbagfx with CRLF JASC .pal files, stay strictly below 768 VRAM tiles (212 and 299 tiles), render opaque BG1 notices and BG0 bottom pulsing prompt strictly inside y=136..155 over white backing, build complete scaninc INCBIN closures before preprocessing and embed distinctly in ARM objects for modern default vs Grado while archival retains vanilla Health & Safety, resolve MODERN_BOOT_FINGERPRINT and MODERN_TITLE_FINGERPRINT per profile (including shifted-check propagation), match live libmGBA PPU framebuffers byte-for-byte at frame 120 (7d53a2ed2b18cdc4 default; 952fa4d5be045d7a Grado), pulse BG0 cleanly at frame 154, retain y<136 unchanged without input at frame 209, fade y<136 completely to black on A dismissal, and pass boot-check and title-check for both default and Grado primary.",
+      "negative_control": "FE8_EXPANSION_MODERN_BUILD=0 preserves vanilla OpAnimHealthSafetyScreen* and legacy title-progression.json (aa44dbf1d49c5808); test_start_info_screen.py rejects hash tampering, VRAM >768 overflow, BG0 y<136 leaks, and BG1 transparent holes while proving no-key frames keep y<136 unchanged; ProjectBootFingerprintSelectionTests rejects default, outside, parent-traversal (..), escaping-symlink, missing, and multi-word FE8_PROJECT_{BOOT,TITLE}_FINGERPRINT* values.",
+      "interactions": "Modern default asset selection under #if FE8_EXPANSION_MODERN_BUILD in src/data/data_opanim_gfx.c, Grado provider override in examples/restoration-of-grado/providers/data_opanim_gfx.c, and optional FE8_PROJECT_BOOT_FINGERPRINT in project_selection.mk / modern.mk; dependencies: ProcScr_GameEarlyStartUI, gbagfx, project_selection.mk, modern.mk; conflicts: none.",
+      "save_compatibility": "Zero RAM or save layout impact; EXPANSION_SAVE_COMPAT_EPOCH unchanged for both default (2) and Grado (256).",
+      "cleanup": "Temporary build-local test directories under build/ are removed automatically on test exit.",
+      "limitations": "Subjective pixel-font legibility is supplemented by 1x and 3x live libmGBA screenshot inspection.",
+      "automation": [
+        {
+          "command": "START_INFO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_start_info_screen -v",
+          "evidence": "scripts/assets/tests/test_start_info_screen.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
         }
       ]
     }

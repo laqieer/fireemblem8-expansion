@@ -142,7 +142,7 @@ else
     verify_scenario \
         "BOOT" \
         "tools/gba-playtest/scenarios/boot.json" \
-        "tools/gba-playtest/fingerprints/boot.json" ||
+        "${SHIFTCHECK_BOOT_EXPECTED:-tools/gba-playtest/fingerprints/boot.json}" ||
         exit 1
     verify_scenario \
         "TITLE" \

@@ -113,6 +113,11 @@ FE8_PROJECT_SOURCE_game-mapping := examples/restoration-of-grado/text/release_ma
 FE8_PROJECT_SOURCE_game-fixed-width-aliases := examples/restoration-of-grado/text/release_fixed_width_aliases.json
 FE8_PROJECT_SOURCE_game-authored-ja := examples/restoration-of-grado/text/release_authored_ja.json
 FE8_PROJECT_SOURCE_game-authored-zh-Hans := examples/restoration-of-grado/text/release_authored_zh_hans.json
+FE8_PROJECT_BOOT_FINGERPRINT := examples/restoration-of-grado/boot_fingerprint.json
+ifeq ($(_GRADO_PROFILE),primary)
+FE8_PROJECT_TITLE_FINGERPRINT_debug := examples/restoration-of-grado/title_progression_primary_debug.json
+FE8_PROJECT_TITLE_FINGERPRINT_release := examples/restoration-of-grado/title_progression_primary_release.json
+endif
 FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_VISUAL_CODE_REPLACEMENTS) $(_GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS) $(_GRADO_STATE_CODE_REPLACEMENTS)
 FE8_PROJECT_C_SOURCES := \
 	$(_GRADO_STATE_C_SOURCES) \

@@ -397,7 +397,14 @@ u16 Pal_GameIntroNintendo[] = INCBIN_U16("graphics/op_anim/GameIntroNintendo.gba
 u8 Tsa_IntelligentSystems[] = INCBIN_U8("graphics/op_anim/IntelligentSystems.fetsa2.bin.lz");
 u8 Img_IntelligentSystems[] = INCBIN_U8("graphics/op_anim/IntelligentSystems.feimg2.bin.lz");
 u16 Pal_IntelligentSystems[] = INCBIN_U16("graphics/op_anim/IntelligentSystems.gbapal");
+#if FE8_EXPANSION_MODERN_BUILD
+u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG1[] = INCBIN_U8("graphics/op_anim/expansion/StartInfoScreenBG1.tsa.bin.lz");
+u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG0[] = INCBIN_U8("graphics/op_anim/expansion/StartInfoScreenBG0.tsa.bin.lz");
+u8 ALIGNED(4) Img_OpAnimHealthSafetyScreen[] = INCBIN_U8("graphics/op_anim/expansion/StartInfoScreen.4bpp.lz");
+u16 ALIGNED(4) Pal_OpAnimHealthSafetyScreen[] = INCBIN_U16("graphics/op_anim/expansion/StartInfoScreen.gbapal");
+#else
 u8 Tsa_OpAnimHealthSafetyScreenBG1[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreenBG1.tsa.bin.lz");
 u8 Tsa_OpAnimHealthSafetyScreenBG0[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreenBG0.tsa.bin.lz");
 u8 Img_OpAnimHealthSafetyScreen[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreen.4bpp.lz");
 u16 Pal_OpAnimHealthSafetyScreen[] = INCBIN_U16("graphics/op_anim/OpAnimHealthSafetyScreen.gbapal");
+#endif
