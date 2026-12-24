@@ -162,6 +162,40 @@ def _check_mt_id(val: object, ctx_label: str) -> int:
     return val
 
 
+def _check_mt_key(key: object, ctx_label: str) -> int:
+    if not isinstance(key, str):
+        raise RulesetError(f"{ctx_label}: key must be an integer string, got {key!r}")
+    try:
+        parsed = int(key)
+    except ValueError as exc:
+        raise RulesetError(f"{ctx_label}: key '{key}' must be an integer in 0..1023") from exc
+    return _check_mt_id(parsed, ctx_label)
+
+
+def _require_dict(val: object, ctx_label: str) -> dict[str, Any]:
+    if val is None:
+        return {}
+    if not isinstance(val, dict):
+        raise RulesetError(f"{ctx_label} must be an object")
+    return val
+
+
+def _require_mt_list(val: object, ctx_label: str) -> list[int]:
+    if val is None:
+        return []
+    if not isinstance(val, list):
+        raise RulesetError(f"{ctx_label} must be a list")
+    return [_check_mt_id(v, ctx_label) for v in val]
+
+
+def _require_str_list(val: object, ctx_label: str) -> list[str]:
+    if val is None:
+        return []
+    if not isinstance(val, list) or any(not isinstance(v, str) or not v.strip() for v in val):
+        raise RulesetError(f"{ctx_label} must be a list of non-empty strings")
+    return val
+
+
 def _safe_tr(tcs: list[str], mt: int) -> str:
     return tcs[mt] if 0 <= mt < 1024 else "OUT_OF_RANGE"
 
@@ -188,8 +222,16 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
                 raise RulesetError(f"{rules_path}: tilesets['{tc_k}'].tile_config_asm must be a non-empty string")
             if not isinstance(tc_info.get("object_type_png"), str) or not tc_info["object_type_png"].strip():
                 raise RulesetError(f"{rules_path}: tilesets['{tc_k}'].object_type_png must be a non-empty string")
-            for tr_k, def_mt in (tc_info.get("default_by_terrain") or {}).items():
+            for opt_path_field in ("palette_pal", "anim_png"):
+                if opt_path_field in tc_info and tc_info[opt_path_field] is not None:
+                    if not isinstance(tc_info[opt_path_field], str) or not tc_info[opt_path_field].strip():
+                        raise RulesetError(f"{rules_path}: tilesets['{tc_k}'].{opt_path_field} must be a non-empty string")
+            for tr_k, def_mt in _require_dict(tc_info.get("default_by_terrain"), f"{rules_path}: tilesets['{tc_k}'].default_by_terrain").items():
                 _check_mt_id(def_mt, f"{rules_path}: tilesets['{tc_k}'].default_by_terrain['{tr_k}']")
+            for grp_k, grp_mts in _require_dict(tc_info.get("open_ground_groups"), f"{rules_path}: tilesets['{tc_k}'].open_ground_groups").items():
+                _require_mt_list(grp_mts, f"{rules_path}: tilesets['{tc_k}'].open_ground_groups['{grp_k}']")
+            for sgrp_k, stids in _require_dict(tc_info.get("solid_ground_subtiles"), f"{rules_path}: tilesets['{tc_k}'].solid_ground_subtiles").items():
+                _require_mt_list(stids, f"{rules_path}: tilesets['{tc_k}'].solid_ground_subtiles['{sgrp_k}']")
     rules = raw.get("rules")
     if not isinstance(rules, list) or not rules:
         raise RulesetError(f"{rules_path}: 'rules' must be a non-empty list")
@@ -225,44 +267,69 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
         rtcs = rule.get("tilesets")
         if rtcs is not None and (not isinstance(rtcs, list) or any(isinstance(v, bool) or not isinstance(v, int) for v in rtcs)):
             raise RulesetError(f"{rules_path}: rule '{rid}' tilesets must be a list of integers")
+        pfx = f"{rules_path}: rule '{rid}'"
         if kind == "allowed_metatiles":
-            for tc_s, vals in (rule.get("disallowed_by_tileset") or {}).items():
-                if not isinstance(vals, list):
-                    raise RulesetError(f"{rules_path}: rule '{rid}' disallowed_by_tileset['{tc_s}'] must be a list")
-                for v in vals:
-                    _check_mt_id(v, f"{rules_path}: rule '{rid}' disallowed")
-            for tc_s, tr_map in (rule.get("allowed_terrain_whitelist_by_tileset") or {}).items():
-                if not isinstance(tr_map, dict):
-                    raise RulesetError(f"{rules_path}: rule '{rid}' whitelist['{tc_s}'] must be an object")
-                for tr_k, vals in tr_map.items():
-                    if not isinstance(vals, list):
-                        raise RulesetError(f"{rules_path}: rule '{rid}' whitelist['{tc_s}']['{tr_k}'] must be a list")
-                    for v in vals:
-                        _check_mt_id(v, f"{rules_path}: rule '{rid}' whitelist")
-            for tc_s, ov_map in (rule.get("replacement_overrides") or {}).items():
-                if not isinstance(ov_map, dict):
-                    raise RulesetError(f"{rules_path}: rule '{rid}' replacement_overrides['{tc_s}'] must be an object")
-                for ok_k, ov_v in ov_map.items():
-                    _check_mt_id(int(ok_k), f"{rules_path}: rule '{rid}' override key")
-                    _check_mt_id(ov_v, f"{rules_path}: rule '{rid}' override value")
+            for tc_s, vals in _require_dict(rule.get("disallowed_by_tileset"), f"{pfx}.disallowed_by_tileset").items():
+                _require_mt_list(vals, f"{pfx}.disallowed_by_tileset['{tc_s}']")
+            for tc_s, tr_map in _require_dict(rule.get("allowed_terrain_whitelist_by_tileset"), f"{pfx}.allowed_terrain_whitelist_by_tileset").items():
+                for tr_k, vals in _require_dict(tr_map, f"{pfx}.whitelist['{tc_s}']").items():
+                    _require_mt_list(vals, f"{pfx}.whitelist['{tc_s}']['{tr_k}']")
+            for tc_s, ov_map in _require_dict(rule.get("replacement_overrides"), f"{pfx}.replacement_overrides").items():
+                for ok_k, ov_v in _require_dict(ov_map, f"{pfx}.replacement_overrides['{tc_s}']").items():
+                    _check_mt_key(ok_k, f"{pfx}.replacement_overrides['{tc_s}']")
+                    _check_mt_id(ov_v, f"{pfx}.replacement_overrides['{tc_s}']['{ok_k}']")
+        elif kind == "forbid_terrain":
+            _require_str_list(rule.get("forbidden_terrains"), f"{pfx}.forbidden_terrains")
+            if "replace_with_terrain" in rule and (not isinstance(rule["replace_with_terrain"], str) or not rule["replace_with_terrain"].strip()):
+                raise RulesetError(f"{pfx}.replace_with_terrain must be a non-empty string")
         elif kind == "directional_shadows":
-            for tc_s, scfg in (rule.get("by_tileset") or {}).items():
-                if not isinstance(scfg, dict):
-                    raise RulesetError(f"{rules_path}: rule '{rid}' by_tileset['{tc_s}'] must be an object")
-                for tr_k, fb_v in (scfg.get("clean_fallback_by_terrain") or {}).items():
-                    _check_mt_id(fb_v, f"{rules_path}: rule '{rid}' fallback['{tr_k}']")
+            for tc_s, scfg in _require_dict(rule.get("by_tileset"), f"{pfx}.by_tileset").items():
+                scfg_d = _require_dict(scfg, f"{pfx}.by_tileset['{tc_s}']")
+                for mt_field in ("west_shadow_mts", "north_shadow_mts", "north_casters_mts", "south_shadow_mts"):
+                    _require_mt_list(scfg_d.get(mt_field), f"{pfx}.by_tileset['{tc_s}'].{mt_field}")
+                for tr_field in ("west_casters_terrains", "north_casters_terrains", "south_casters_terrains"):
+                    _require_str_list(scfg_d.get(tr_field), f"{pfx}.by_tileset['{tc_s}'].{tr_field}")
+                for tr_k, fb_v in _require_dict(scfg_d.get("clean_fallback_by_terrain"), f"{pfx}.by_tileset['{tc_s}'].clean_fallback_by_terrain").items():
+                    _check_mt_id(fb_v, f"{pfx}.fallback['{tr_k}']")
         elif kind == "tc2_grass_halo":
-            for d_k, fm_v in (rule.get("fringe_by_dirs") or {}).items():
-                _check_mt_id(fm_v, f"{rules_path}: rule '{rid}' fringe_by_dirs['{d_k}']")
+            _require_mt_list(rule.get("grass_lawn_mts"), f"{pfx}.grass_lawn_mts")
+            for d_k, fm_v in _require_dict(rule.get("fringe_by_dirs"), f"{pfx}.fringe_by_dirs").items():
+                _check_mt_id(fm_v, f"{pfx}.fringe_by_dirs['{d_k}']")
+            for alt_k, alt_v in _require_dict(rule.get("alternate_fringe_dirs"), f"{pfx}.alternate_fringe_dirs").items():
+                _check_mt_key(alt_k, f"{pfx}.alternate_fringe_dirs")
+                _require_str_list(alt_v, f"{pfx}.alternate_fringe_dirs['{alt_k}']")
         elif kind == "closed_stamps":
+            _require_mt_list(rule.get("stamp_member_mts"), f"{pfx}.stamp_member_mts")
             if "orphan_replacement_mt" in rule:
-                _check_mt_id(rule["orphan_replacement_mt"], f"{rules_path}: rule '{rid}' orphan_replacement_mt")
+                _check_mt_id(rule["orphan_replacement_mt"], f"{pfx}.orphan_replacement_mt")
             stamps = rule.get("valid_stamps", [])
             if not isinstance(stamps, list):
-                raise RulesetError(f"{rules_path}: rule '{rid}' valid_stamps must be a list")
-            for st in stamps:
-                if not isinstance(st, list) or not st or any(not isinstance(r, list) or not r for r in st):
-                    raise RulesetError(f"{rules_path}: rule '{rid}' each stamp in valid_stamps must be a non-empty 2D list")
+                raise RulesetError(f"{pfx}.valid_stamps must be a list")
+            for s_idx, st in enumerate(stamps):
+                if not isinstance(st, list) or not st or not isinstance(st[0], list) or not st[0]:
+                    raise RulesetError(f"{pfx}.valid_stamps[{s_idx}] must be a non-empty 2D list")
+                row_w = len(st[0])
+                for r_idx, row in enumerate(st):
+                    if not isinstance(row, list) or len(row) != row_w:
+                        raise RulesetError(f"{pfx}.valid_stamps[{s_idx}] must be rectangular (row {r_idx} width != {row_w})")
+                    for cell_v in row:
+                        _check_mt_id(cell_v, f"{pfx}.valid_stamps[{s_idx}]")
+        elif kind == "tc6_green_sand_cut":
+            if "green_share_cut_threshold" in rule:
+                thr = rule["green_share_cut_threshold"]
+                if isinstance(thr, bool) or not isinstance(thr, (int, float)) or not (0.0 <= float(thr) <= 1.0):
+                    raise RulesetError(f"{pfx}.green_share_cut_threshold must be a number in 0.0..1.0")
+            _require_str_list(rule.get("natural_terrains"), f"{pfx}.natural_terrains")
+        elif kind == "subtile_edges":
+            for pair_field in ("allowed_h_pairs_by_tileset", "allowed_v_pairs_by_tileset"):
+                for tc_s, pairs in _require_dict(rule.get(pair_field), f"{pfx}.{pair_field}").items():
+                    if not isinstance(pairs, list):
+                        raise RulesetError(f"{pfx}.{pair_field}['{tc_s}'] must be a list of [m1, m2] pairs")
+                    for p in pairs:
+                        if not isinstance(p, list) or len(p) != 2:
+                            raise RulesetError(f"{pfx}.{pair_field}['{tc_s}'] entries must be [m1, m2] pairs")
+                        _check_mt_id(p[0], f"{pfx}.{pair_field}")
+                        _check_mt_id(p[1], f"{pfx}.{pair_field}")
     return raw
 
 
@@ -305,18 +372,24 @@ class Fe8CorpusContext:
                     for fl in (0x000, 0x400, 0x800, 0xC00):
                         self.canon_by_4bpp[(sl, fl)] = tag
 
-        self.CanonTC6SolidSubtiles = {0, 2, 3, 33, 34, 35}
-        for tid6 in self.CanonTC6SolidSubtiles:
-            if 6 in self.ot_bytes:
-                sl6 = self.ot_bytes[6][tid6 * 32 : (tid6 + 1) * 32].ljust(32, b"\x00")
-                for fl6 in (0x000, 0x400, 0x800, 0xC00):
-                    self.canon_by_4bpp[(sl6, fl6)] = "MEADOW"
-
+        self.base_metatile_h: set[tuple[object, object]] = set()
+        self.base_metatile_v: set[tuple[object, object]] = set()
+        self.corpus_sources: list[
+            tuple[
+                Path,
+                set[tuple[object, object]],
+                set[tuple[object, object]],
+                set[tuple[tuple[int, int], tuple[int, int]]],
+                set[tuple[tuple[int, int], tuple[int, int]]],
+            ]
+        ] = []
         self.univ_h: set[tuple[object, object]] = set()
         self.univ_v: set[tuple[object, object]] = set()
         self.van_qh_1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
         self.van_qv_1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+        self._active_excluded_source: Path | None = None
         self._build_vanilla_corpus()
+        self._activate_corpus_excluding(None)
         self._tc6_green_cache: dict[int, tuple[float, float, float, float]] | None = None
 
     def q_key(self, ot_b: bytes, q: int) -> str | tuple[bytes, int]:
@@ -324,23 +397,47 @@ class Fe8CorpusContext:
         sl = ot_b[tid * 32 : (tid + 1) * 32].ljust(32, b"\x00")
         return self.canon_by_4bpp.get((sl, fl), (sl, fl))
 
-    def _ingest_4bpp_grid(self, vg: list[list[int]], ot_b: bytes, qs: list[tuple[int, int, int, int]]) -> None:
+    def _activate_corpus_excluding(self, exclude_path: Path | None) -> None:
+        resolved_ex = exclude_path.resolve() if exclude_path is not None else None
+        if resolved_ex == self._active_excluded_source and self.univ_h:
+            return
+        self._active_excluded_source = resolved_ex
+        self.univ_h = set(self.base_metatile_h)
+        self.univ_v = set(self.base_metatile_v)
+        self.van_qh_1 = set()
+        self.van_qv_1 = set()
+        for src_p, sh, sv, sqh1, sqv1 in self.corpus_sources:
+            if resolved_ex is not None and src_p == resolved_ex:
+                continue
+            self.univ_h.update(sh)
+            self.univ_v.update(sv)
+            self.van_qh_1.update(sqh1)
+            self.van_qv_1.update(sqv1)
+
+    def _ingest_4bpp_grid_into(
+        self,
+        vg: list[list[int]],
+        ot_b: bytes,
+        qs: list[tuple[int, int, int, int]],
+        dst_h: set[tuple[object, object]],
+        dst_v: set[tuple[object, object]],
+    ) -> None:
         gh, gw = len(vg), len(vg[0])
         for gy in range(gh):
             for gx in range(gw):
                 tl, tr, bl, br = [self.q_key(ot_b, q) for q in qs[vg[gy][gx]]]
-                self.univ_h.add((tl, tr))
-                self.univ_h.add((bl, br))
-                self.univ_v.add((tl, bl))
-                self.univ_v.add((tr, br))
+                dst_h.add((tl, tr))
+                dst_h.add((bl, br))
+                dst_v.add((tl, bl))
+                dst_v.add((tr, br))
                 if gx + 1 < gw:
                     tl2, _, bl2, _ = [self.q_key(ot_b, q) for q in qs[vg[gy][gx + 1]]]
-                    self.univ_h.add((tr, tl2))
-                    self.univ_h.add((br, bl2))
+                    dst_h.add((tr, tl2))
+                    dst_h.add((br, bl2))
                 if gy + 1 < gh:
                     tl2, tr2, _, _ = [self.q_key(ot_b, q) for q in qs[vg[gy + 1][gx]]]
-                    self.univ_v.add((bl, tl2))
-                    self.univ_v.add((br, tr2))
+                    dst_v.add((bl, tl2))
+                    dst_v.add((br, tr2))
 
     def _build_vanilla_corpus(self) -> None:
         c8b = (self.repo_root / "src/data/data_8B363C.c").read_text(encoding="utf-8")
@@ -390,34 +487,40 @@ class Fe8CorpusContext:
             for mt_idx, (tl, tr, bl, br) in enumerate(qs):
                 if trs[mt_idx] != "TERRAIN_NONE":
                     ktl, ktr, kbl, kbr = [self.q_key(ot_b, q) for q in (tl, tr, bl, br)]
-                    self.univ_h.add((ktl, ktr))
-                    self.univ_h.add((kbl, kbr))
-                    self.univ_v.add((ktl, kbl))
-                    self.univ_v.add((ktr, kbr))
+                    self.base_metatile_h.add((ktl, ktr))
+                    self.base_metatile_h.add((kbl, kbr))
+                    self.base_metatile_v.add((ktl, kbl))
+                    self.base_metatile_v.add((ktr, kbr))
             mar_p = self.repo_root / f"graphics/map/layout/{main_sym}.mar"
             json_p = self.repo_root / f"graphics/map/layout/{main_sym}.json"
             tmx_p = self.repo_root / f"assets/tmx/{main_sym}.tmx"
             if mar_p.exists() and json_p.exists():
+                src_resolved = mar_p.resolve()
                 meta = json.loads(json_p.read_text(encoding="utf-8"))
                 vw, vh = int(meta["width"]), int(meta["height"])
                 vraw = mar_p.read_bytes()
                 vbase = [[struct.unpack_from("<H", vraw, 2 * (y * vw + x))[0] >> 5 for x in range(vw)] for y in range(vh)]
             elif tmx_p.exists():
+                src_resolved = tmx_p.resolve()
                 vw, vh, vraw_ids = tmx_adapter.parse_tmx(tmx_p)
                 vbase = [[vraw_ids[y * vw + x] >> 2 for x in range(vw)] for y in range(vh)]
             else:
                 continue
-            self._ingest_4bpp_grid(vbase, ot_b, qs)
+            sh: set[tuple[object, object]] = set()
+            sv: set[tuple[object, object]] = set()
+            sqh1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+            sqv1: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+            self._ingest_4bpp_grid_into(vbase, ot_b, qs, sh, sv)
             if mp["tileConfigId"] == 3 and fq1 is not None:
                 for y in range(vh):
                     for x in range(vw):
                         tl1, tr1, bl1, br1 = fq1[vbase[y][x]]
                         if x + 1 < vw:
                             tl2, _, bl2, _ = fq1[vbase[y][x + 1]]
-                            self.van_qh_1.add(((tr1, br1), (tl2, bl2)))
+                            sqh1.add(((tr1, br1), (tl2, bl2)))
                         if y + 1 < vh:
                             tl2, tr2, _, _ = fq1[vbase[y + 1][x]]
-                            self.van_qv_1.add(((bl1, br1), (tl2, tr2)))
+                            sqv1.add(((bl1, br1), (tl2, tr2)))
             if chg_sym:
                 chg_json = self.repo_root / f"src/data/map/change/{chg_sym}.json"
                 if chg_json.exists():
@@ -430,17 +533,18 @@ class Fe8CorpusContext:
                         for idx, val in enumerate(vals):
                             if val != 0 and 0 <= ox + idx % xs < vw and 0 <= oy + idx // xs < vh:
                                 vg2[oy + idx // xs][ox + idx % xs] = val >> 2
-                        self._ingest_4bpp_grid(vg2, ot_b, qs)
+                        self._ingest_4bpp_grid_into(vg2, ot_b, qs, sh, sv)
                         if mp["tileConfigId"] == 3 and fq1 is not None:
                             for y in range(vh):
                                 for x in range(vw):
                                     tl1, tr1, bl1, br1 = fq1[vg2[y][x]]
                                     if x + 1 < vw:
                                         tl2, _, bl2, _ = fq1[vg2[y][x + 1]]
-                                        self.van_qh_1.add(((tr1, br1), (tl2, bl2)))
+                                        sqh1.add(((tr1, br1), (tl2, bl2)))
                                     if y + 1 < vh:
                                         tl2, tr2, _, _ = fq1[vg2[y + 1][x]]
-                                        self.van_qv_1.add(((bl1, br1), (tl2, tr2)))
+                                        sqv1.add(((bl1, br1), (tl2, tr2)))
+            self.corpus_sources.append((src_resolved, sh, sv, sqh1, sqv1))
 
     def tc6_edges_green_share(self, mt_id: int) -> tuple[float, float, float, float]:
         if self._tc6_green_cache is None:
@@ -558,6 +662,26 @@ class Fe8CorpusContext:
             ):
                 return True
         return False
+
+    def is_mt_permitted(self, tc_num: int, mt: int) -> bool:
+        if tc_num not in self.terrains or not (0 <= mt < 1024):
+            return False
+        tr = self.terrains[tc_num][mt]
+        for rule in self.rules_doc.get("rules", []):
+            if not rule.get("enabled", True) or rule.get("kind") != "allowed_metatiles":
+                continue
+            rtcs = rule.get("tilesets")
+            if rtcs is not None and tc_num not in rtcs:
+                continue
+            if mt in {int(v) for v in rule.get("disallowed_by_tileset", {}).get(str(tc_num), [])}:
+                return False
+            rule_wl = rule.get("allowed_terrain_whitelist_by_tileset", {}).get(str(tc_num), {}).get(tr)
+            if rule_wl is not None and mt not in {int(v) for v in rule_wl}:
+                return False
+        return True
+
+    def filter_permitted_mts(self, tc_num: int, candidates: list[int]) -> list[int]:
+        return [c for c in candidates if self.is_mt_permitted(tc_num, c)]
 
     @staticmethod
     def _tc6_exempt_lake_cells(grid: list[list[int]], tc_num: int) -> set[tuple[int, int]]:
@@ -722,7 +846,7 @@ def evaluate_and_optionally_fix(
         chosen: int,
         rule: dict[str, Any],
     ) -> None:
-        if not (apply_fixes and rule.get("autofix", False)) or not (0 <= chosen < 1024):
+        if not (apply_fixes and rule.get("autofix", False)) or not ctx.is_mt_permitted(tc_num, chosen):
             return
         cur_mt = work[cy][cx]
         if cur_mt == chosen:
@@ -878,7 +1002,7 @@ def evaluate_and_optionally_fix(
                     if bad_dirs:
                         sugs = ctx.suggest_candidates(tc_num, work, x, y, tr, disallowed=all_shadow_mts)
                         fb = fallbacks.get(tr)
-                        if fb is not None and fb not in sugs:
+                        if fb is not None and fb not in sugs and ctx.is_mt_permitted(tc_num, fb):
                             sugs.insert(0, fb)
                         _record_or_fix(
                             x,
@@ -922,7 +1046,9 @@ def evaluate_and_optionally_fix(
                     got_dirs = set(dirs_by_mt.get(mt, frozenset()))
                     if want_dirs != got_dirs:
                         want_key = frozenset(want_dirs)
-                        sugs = [fringe_by_dirs[want_key]] if want_key in fringe_by_dirs else []
+                        sugs = ctx.filter_permitted_mts(
+                            tc_num, [fringe_by_dirs[want_key]] if want_key in fringe_by_dirs else []
+                        )
                         _record_or_fix(
                             x,
                             y,
@@ -948,7 +1074,7 @@ def evaluate_and_optionally_fix(
                     if 0 <= mt < 1024 and mt in member_mts and (x, y) not in covered:
                         sugs = ctx.suggest_candidates(
                             tc_num, work, x, y, tcs[mt], disallowed=member_mts
-                        ) or [orphan_rep]
+                        ) or ctx.filter_permitted_mts(tc_num, [orphan_rep])
                         _record_or_fix(
                             x,
                             y,
@@ -960,6 +1086,14 @@ def evaluate_and_optionally_fix(
         elif kind == "subtile_edges":
             qs = ctx.masked_quads[tc_num]
             ot_b = ctx.ot_bytes[tc_num]
+            allow_h_pairs = {
+                (int(p[0]), int(p[1]))
+                for p in rule.get("allowed_h_pairs_by_tileset", {}).get(str(tc_num), [])
+            }
+            allow_v_pairs = {
+                (int(p[0]), int(p[1]))
+                for p in rule.get("allowed_v_pairs_by_tileset", {}).get(str(tc_num), [])
+            }
             lm_cells: set[tuple[int, int]] = set(ctx._tc6_exempt_lake_cells(work, tc_num))
             for y in range(h):
                 for x in range(w):
@@ -991,7 +1125,8 @@ def evaluate_and_optionally_fix(
                         tl2, _, bl2, _ = [ctx.q_key(ot_b, q) for q in qs[m2]]
                         if (tr1, tl2) not in ctx.univ_h or (br1, bl2) not in ctx.univ_h:
                             ok_special = (
-                                (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_w)
+                                (m1, m2) in allow_h_pairs
+                                or (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_w)
                                 or (tc_num == 2 and m1 == 489 and m2 == 484 and x + 2 < w and work[y][x + 2] == 977)
                                 or (
                                     tc_num == 6
@@ -1036,7 +1171,8 @@ def evaluate_and_optionally_fix(
                         tl2, tr2, _, _ = [ctx.q_key(ot_b, q) for q in qs[m2]]
                         if (bl1, tl2) not in ctx.univ_v or (br1, tr2) not in ctx.univ_v:
                             ok_special_v = (
-                                (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_n)
+                                (m1, m2) in allow_v_pairs
+                                or (tc_num == 2 and m1 == 578 and m2 in tc2_fringe_n)
                                 or (tc_num == 2 and m1 in (422, 484) and m2 in (521, 522))
                                 or (
                                     tc_num == 6
@@ -1083,7 +1219,7 @@ def evaluate_and_optionally_fix(
                         if x + 1 < w and 0 <= work[y][x + 1] < 192 and tcs[work[y][x + 1]] == "TERRAIN_PLAINS":
                             m2 = work[y][x + 1]
                             ftl2, _, fbl2, _ = fq1[m2]
-                            if ((ftr1, fbr1), (ftl2, fbl2)) not in ctx.van_qh_1:
+                            if (m1, m2) not in allow_h_pairs and ((ftr1, fbr1), (ftl2, fbl2)) not in ctx.van_qh_1:
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1099,7 +1235,7 @@ def evaluate_and_optionally_fix(
                         if y + 1 < h and 0 <= work[y + 1][x] < 192 and tcs[work[y + 1][x]] == "TERRAIN_PLAINS":
                             m2 = work[y + 1][x]
                             ftl2, ftr2, _, _ = fq1[m2]
-                            if ((fbl1, fbr1), (ftl2, ftr2)) not in ctx.van_qv_1:
+                            if (m1, m2) not in allow_v_pairs and ((fbl1, fbr1), (ftl2, ftr2)) not in ctx.van_qv_1:
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1112,15 +1248,19 @@ def evaluate_and_optionally_fix(
         elif kind == "tc6_green_sand_cut":
             thresh = float(rule.get("green_share_cut_threshold", 0.5))
             nat = set(rule.get("natural_terrains", []))
-            pl6_mts = [
-                cand for cand in range(1024)
-                if tcs[cand] == "TERRAIN_PLAINS" and cand in (
-                    66, 98, 130, 164, 198, 199, 201, 230, 231, 232, 235, 236, 264, 265, 266, 269, 295, 297, 300, 303, 304
-                )
-            ]
+            pl6_mts = ctx.filter_permitted_mts(
+                tc_num,
+                [
+                    cand for cand in range(1024)
+                    if tcs[cand] == "TERRAIN_PLAINS" and cand in (
+                        66, 98, 130, 164, 198, 199, 201, 230, 231, 232, 235, 236, 264, 265, 266, 269, 295, 297, 300, 303, 304
+                    )
+                ],
+            )
 
             def _pick_tc6_plains(cx: int, cy: int) -> list[int]:
                 scored: list[tuple[int, int]] = []
+                sub_valid = set(ctx.suggest_candidates(tc_num, work, cx, cy, "TERRAIN_PLAINS", limit=1024))
                 for cand in pl6_mts:
                     if cand == work[cy][cx]:
                         continue
@@ -1143,10 +1283,12 @@ def evaluate_and_optionally_fix(
                         if (ce > thresh and nw == 0.0) or (nw > thresh and ce == 0.0):
                             cuts += 1
                     if cuts == 0:
-                        sub_ok = cand in ctx.suggest_candidates(tc_num, work, cx, cy, "TERRAIN_PLAINS", limit=32)
-                        scored.append((0 if sub_ok else 1, cand))
+                        scored.append((0 if cand in sub_valid else 1, cand))
                 scored.sort()
                 return [c for _, c in scored[:5]]
+
+            def _fb6(cands: list[int]) -> list[int]:
+                return ctx.filter_permitted_mts(tc_num, cands)
 
             for y in range(h):
                 for x in range(w):
@@ -1164,7 +1306,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"sharp palm-to-meadow horizontal cut ({x},{y})->({x+1},{y}): {m1}->{m2}",
-                                    _pick_tc6_plains(x + 1, y) or [303],
+                                    _pick_tc6_plains(x + 1, y) or _fb6([303]),
                                 )
                             elif (
                                 e1 > thresh
@@ -1179,7 +1321,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"missing L-corner meadow transition at ({x+1},{y}) between ({x},{y})={m1} and ({x+1},{y+1})={work[y+1][x+1]}",
-                                    _pick_tc6_plains(x + 1, y) or [232],
+                                    _pick_tc6_plains(x + 1, y) or _fb6([232]),
                                     allow_terrain_change=True,
                                 )
                             elif tcs[m1] == "TERRAIN_PLAINS":
@@ -1188,7 +1330,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"sharp green-to-sand horizontal cut ({x},{y})->({x+1},{y}): {m1}->{m2}",
-                                    _pick_tc6_plains(x, y) or [236, 198, 232],
+                                    _pick_tc6_plains(x, y) or _fb6([236, 198, 232]),
                                 )
                             elif tcs[m2] == "TERRAIN_PLAINS":
                                 _record_or_fix(
@@ -1196,7 +1338,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"sharp green-to-sand horizontal cut ({x},{y})->({x+1},{y}): {m1}->{m2}",
-                                    _pick_tc6_plains(x + 1, y) or [303, 231],
+                                    _pick_tc6_plains(x + 1, y) or _fb6([303, 231]),
                                 )
                     m1 = work[y][x]
                     if not (0 <= m1 < 1024):
@@ -1207,7 +1349,7 @@ def evaluate_and_optionally_fix(
                         n2, _s2, _w2, _e2 = ctx.tc6_edges_green_share(m2)
                         if (s1 > thresh and n2 == 0.0) or (n2 > thresh and s1 == 0.0):
                             if tcs[m1] == "TERRAIN_LAKE":
-                                sugs = _pick_tc6_plains(x, y + 1) or ([66, 269] if m1 == 692 else [198])
+                                sugs = _pick_tc6_plains(x, y + 1) or _fb6([66, 269] if m1 == 692 else [198])
                                 if _record_or_fix(
                                     x,
                                     y + 1,
@@ -1224,7 +1366,7 @@ def evaluate_and_optionally_fix(
                                     y + 1,
                                     rule,
                                     f"sharp palm-to-meadow vertical cut ({x},{y})->({x},{y+1}): {m1}->{m2}",
-                                    _pick_tc6_plains(x, y + 1) or [304],
+                                    _pick_tc6_plains(x, y + 1) or _fb6([304]),
                                 )
                             elif m1 == 305 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_PLAINS"}:
                                 _record_or_fix(
@@ -1232,7 +1374,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"floating green strip on sand ({x},{y})->({x},{y+1}): {m1}->{m2}",
-                                    [433],
+                                    _fb6([433]),
                                 )
                             elif tcs[m1] == "TERRAIN_PLAINS":
                                 if _record_or_fix(
@@ -1240,7 +1382,7 @@ def evaluate_and_optionally_fix(
                                     y,
                                     rule,
                                     f"sharp green-to-sand vertical cut ({x},{y})->({x},{y+1}): {m1}->{m2}",
-                                    _pick_tc6_plains(x, y) or [269, 198],
+                                    _pick_tc6_plains(x, y) or _fb6([269, 198]),
                                 ):
                                     if m1 == 66 and tcs[m2] == "TERRAIN_SAND" and work[y][x] == 269:
                                         _apply_companion_edit(x, y + 1, 434, rule)
@@ -1250,7 +1392,7 @@ def evaluate_and_optionally_fix(
                                     y + 1,
                                     rule,
                                     f"sharp green-to-sand vertical cut ({x},{y})->({x},{y+1}): {m1}->{m2}",
-                                    _pick_tc6_plains(x, y + 1) or [304, 232],
+                                    _pick_tc6_plains(x, y + 1) or _fb6([304, 232]),
                                 )
 
     return findings, edits, work
@@ -1416,6 +1558,7 @@ def lint_map(
 ) -> MapLintReport:
     gmeta = grado_meta if grado_meta is not None else _discover_grado_metadata(ctx.repo_root)
     fmt, w, h, tc_num, grid = load_map_file(map_path, width, height, tileset, gmeta, ctx.repo_root)
+    ctx._activate_corpus_excluding(map_path)
     label = str(map_path)
 
     if mode == "check":
@@ -1579,6 +1722,37 @@ def main(argv: list[str] | None = None) -> int:
         if args.output is not None and len(map_paths) != 1:
             parser.error("--output can only be used with a single input map (use --output-dir for multiple maps)")
 
+    planned_io: list[tuple[Path, Path | None]] = []
+    if mode == "autofix":
+        all_inputs_resolved = {mp.resolve() for mp in map_paths}
+        seen_outputs: dict[Path, Path] = {}
+        for mp in map_paths:
+            if args.in_place:
+                out_p = mp
+            elif args.output is not None:
+                out_p = args.output
+            else:
+                out_p = args.output_dir / mp.name
+            out_resolved = out_p.resolve()
+            if out_resolved in seen_outputs:
+                print(
+                    f"error: duplicate autofix output destination '{out_p}' for inputs "
+                    f"'{seen_outputs[out_resolved]}' and '{mp}'",
+                    file=sys.stderr,
+                )
+                return 2
+            if not args.in_place and out_resolved in all_inputs_resolved:
+                print(
+                    f"error: autofix output destination '{out_p}' overlaps input map "
+                    f"(use --in-place to modify inputs directly)",
+                    file=sys.stderr,
+                )
+                return 2
+            seen_outputs[out_resolved] = mp
+            planned_io.append((mp, out_p))
+    else:
+        planned_io = [(mp, None) for mp in map_paths]
+
     try:
         ctx = Fe8CorpusContext(ROOT, rules_doc)
     except (OSError, ValueError, KeyError, RulesetError) as exc:
@@ -1586,15 +1760,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     grado_meta = _discover_grado_metadata(ROOT)
     reports: list[MapLintReport] = []
-    for mp in map_paths:
-        out_p: Path | None = None
-        if mode == "autofix":
-            if args.in_place:
-                out_p = mp
-            elif args.output is not None:
-                out_p = args.output
-            elif args.output_dir is not None:
-                out_p = args.output_dir / mp.name
+    for mp, out_p in planned_io:
         try:
             rep = lint_map(
                 ctx=ctx,

@@ -237,6 +237,78 @@ class MapQualityLintTests(unittest.TestCase):
             )
             self.assertEqual(map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(bad_tilesets_rules)]), 2)
 
+            # 4. Malformed nested rules (non-dict disallowed_by_tileset, ragged valid_stamps) fail closed with exit 2
+            for bad_rule in (
+                {"id": "r1", "kind": "allowed_metatiles", "severity": "error", "disallowed_by_tileset": [1]},
+                {"id": "r2", "kind": "closed_stamps", "severity": "error", "valid_stamps": [[[70, 71], [102]]]},
+            ):
+                p_bad = Path(tmp) / f"{bad_rule['id']}.json"
+                p_bad.write_text(json.dumps({"version": 1, "rules": [bad_rule]}), encoding="utf-8")
+                self.assertEqual(
+                    map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(p_bad)]),
+                    2,
+                )
+
+            # 5. Empty TC6 TERRAIN_PLAINS whitelist prevents shoreline autofix from inserting forbidden plains tiles
+            empty_pl6_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            for r in empty_pl6_doc["rules"]:
+                if r["id"] == "valid-metatile-and-allowed-palette":
+                    r["allowed_terrain_whitelist_by_tileset"]["6"]["TERRAIN_PLAINS"] = []
+            empty_pl6_ctx = map_lint.Fe8CorpusContext(ROOT, empty_pl6_doc)
+            tc6_empty_out = Path(tmp) / "tc6_empty_wl.mar"
+            rep_empty_wl = map_lint.lint_map(
+                empty_pl6_ctx, tc6_mar, mode="autofix", width=4, height=4, tileset=6, output_path=tc6_empty_out
+            )
+            self.assertEqual(
+                [e for e in rep_empty_wl.applied_fixes if empty_pl6_ctx.terrains[6][e.new_metatile] == "TERRAIN_PLAINS"],
+                [],
+            )
+
+            # 6. Duplicate autofix destinations (same basename in --output-dir) fail closed before writing
+            sub_a = Path(tmp) / "dir_a" / "dup.mar"
+            sub_b = Path(tmp) / "dir_b" / "dup.mar"
+            out_dup_dir = Path(tmp) / "out_dup"
+            sub_a.parent.mkdir()
+            sub_b.parent.mkdir()
+            _write_mar_grid(sub_a, tc6_grid)
+            _write_mar_grid(sub_b, tc6_grid)
+            self.assertEqual(
+                map_lint.main(
+                    [
+                        str(sub_a), str(sub_b),
+                        "--width", "4", "--height", "4", "--tileset", "6",
+                        "--autofix", "--output-dir", str(out_dup_dir),
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse((out_dup_dir / "dup.mar").exists())
+
+            # 7. Input map exclusion from reference learning: an injected seam inside a corpus source path is caught
+            fake_src = (Path(tmp) / "Ch2Map_mutated.tmx").resolve()
+            mut_tmx = (ROOT / "assets/tmx/Ch2Map.tmx").read_text(encoding="utf-8")
+            # Replace first cell (mt 917 -> mt 742 peak-foothill seam next to forest)
+            first_comma = mut_tmx.index(",", mut_tmx.index("<data"))
+            line_start = mut_tmx.rfind("\n", 0, first_comma) + 1
+            mut_tmx = mut_tmx[:line_start] + str((742 << 2) + 1) + mut_tmx[first_comma:]
+            fake_src.write_text(mut_tmx, encoding="utf-8")
+            # Even if fake_src had been registered as a corpus source with a synthetic seam, linting fake_src excludes it
+            w_m, h_m, r_m = tmx_adapter.parse_tmx(fake_src)
+            g_m = [[r_m[y * w_m + x] >> 2 for x in range(w_m)] for y in range(h_m)]
+            sh_m: set[tuple[object, object]] = set()
+            sv_m: set[tuple[object, object]] = set()
+            self.ctx._ingest_4bpp_grid_into(g_m, self.ctx.ot_bytes[1], self.ctx.masked_quads[1], sh_m, sv_m)
+            self.ctx.corpus_sources.append((fake_src, sh_m, sv_m, set(), set()))
+            try:
+                rep_mut = map_lint.lint_map(self.ctx, fake_src, mode="check", tileset=1)
+                self.assertTrue(
+                    any(f.rule_id == "subtile-edge-compatibility" and f.x in (0, 1) and f.y in (0, 1) for f in rep_mut.final_findings),
+                    f"Expected subtile seam on mutated corpus source, got {rep_mut.final_findings[:3]}",
+                )
+            finally:
+                self.ctx.corpus_sources.pop()
+                self.ctx._activate_corpus_excluding(None)
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

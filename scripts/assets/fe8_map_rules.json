@@ -265,7 +265,14 @@
       "enabled": true,
       "severity": "error",
       "autofix": true,
-      "description": "Require adjacent continuous-terrain metatiles across all tilesets to satisfy observed vanilla FE8 directional 8x8 4bpp subtile compatibility (plus 16-bit meadow flip/palette continuity on TC1/TC4)."
+      "description": "Require adjacent continuous-terrain metatiles across all tilesets to satisfy observed vanilla FE8 directional 8x8 4bpp subtile compatibility (plus 16-bit meadow flip/palette continuity on TC1/TC4).",
+      "allowed_h_pairs_by_tileset": {
+        "1": [[14, 130], [44, 167], [70, 111], [71, 130], [71, 748], [112, 167], [130, 102], [130, 112], [130, 166], [307, 749], [352, 718], [384, 386], [386, 497], [401, 297], [401, 337], [493, 424], [528, 776], [529, 817], [544, 585], [553, 747], [560, 817], [718, 815], [720, 781], [720, 817], [743, 384], [746, 613], [749, 618], [751, 70], [816, 130], [817, 142], [848, 720]],
+        "6": [[198, 273]]
+      },
+      "allowed_v_pairs_by_tileset": {
+        "1": [[14, 167], [44, 130], [70, 167], [71, 80], [71, 167], [102, 130], [111, 784], [130, 719], [142, 102], [167, 785], [326, 71], [384, 424], [431, 71], [431, 750], [527, 559], [527, 618], [529, 545], [553, 528], [560, 815], [560, 817], [585, 613], [609, 618], [613, 494], [613, 751], [617, 549], [626, 527], [719, 130], [720, 112], [720, 848], [747, 776], [750, 527], [751, 44], [784, 386], [785, 497], [816, 626], [816, 749], [817, 71], [817, 593], [817, 750]]
+      }
     }
   ]
 }
