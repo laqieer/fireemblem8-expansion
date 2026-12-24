@@ -497,6 +497,11 @@ class MapQualityLintTests(unittest.TestCase):
                 2,
             )
 
+            # 17. Shared landmark/throne-halo subtile exemption between validation and candidate selection
+            throne_mt = next(i for i, tr in enumerate(self.ctx.terrains[3]) if tr == "TERRAIN_THRONE")
+            throne_grid = [[459, 0], [459, throne_mt]]
+            self.assertTrue(self.ctx.suggest_candidates(3, throne_grid, 1, 0, "TERRAIN_FLOOR_REGULAR", limit=16))
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

@@ -921,17 +921,54 @@ class Fe8CorpusContext:
         return [c for c in candidates if self.is_mt_permitted(tc_num, c)]
 
     @staticmethod
-    def _tc6_exempt_lake_cells(grid: list[list[int]], tc_num: int) -> set[tuple[int, int]]:
-        if tc_num != 6:
-            return set()
+    def _completes_tc6_lake_stamp(grid: list[list[int]], x: int, y: int, cand: int) -> bool:
+        h, w = len(grid), len(grid[0])
+        stamp = ((660, 597), (692, 629))
+        for sy in range(max(0, y - 1), min(y + 1, h - 1)):
+            for sx in range(max(0, x - 1), min(x + 1, w - 1)):
+                if all(
+                    (cand if (sx + dx == x and sy + dy == y) else grid[sy + dy][sx + dx]) == stamp[dy][dx]
+                    for dy in (0, 1)
+                    for dx in (0, 1)
+                ):
+                    return True
+        return False
+
+    def _subtile_exempt_cells(
+        self,
+        tc_num: int,
+        grid: list[list[int]],
+        ignore_xy: tuple[int, int] | None = None,
+    ) -> set[tuple[int, int]]:
+        tcs = self.terrains[tc_num]
         h, w = len(grid), len(grid[0])
         cells: set[tuple[int, int]] = set()
-        for ly in range(h - 1):
-            for lx in range(w - 1):
-                if ((grid[ly][lx], grid[ly][lx + 1]), (grid[ly + 1][lx], grid[ly + 1][lx + 1])) == ((660, 597), (692, 629)):
-                    for dy in (0, 1):
-                        for dx in (0, 1):
-                            cells.add((lx + dx, ly + dy))
+        if tc_num == 6:
+            for ly in range(h - 1):
+                for lx in range(w - 1):
+                    if ignore_xy is not None and ignore_xy in {
+                        (lx, ly), (lx + 1, ly), (lx, ly + 1), (lx + 1, ly + 1)
+                    }:
+                        continue
+                    if ((grid[ly][lx], grid[ly][lx + 1]), (grid[ly + 1][lx], grid[ly + 1][lx + 1])) == ((660, 597), (692, 629)):
+                        for dy in (0, 1):
+                            for dx in (0, 1):
+                                cells.add((lx + dx, ly + dy))
+        for cy in range(h):
+            for cx in range(w):
+                if ignore_xy == (cx, cy):
+                    continue
+                mt = grid[cy][cx]
+                if not (0 <= mt < 1024):
+                    cells.add((cx, cy))
+                    continue
+                tr = tcs[mt]
+                if tr in STAMP_LANDMARK_TERRAINS:
+                    cells.add((cx, cy))
+                if tr == "TERRAIN_THRONE" and tc_num in (2, 3):
+                    for dy in range(-2, 1):
+                        for dx in range(-1, 2):
+                            cells.add((cx + dx, cy + dy))
         return cells
 
     def _active_rules(self, tc_num: int, kind: str) -> list[dict[str, Any]]:
@@ -988,7 +1025,7 @@ class Fe8CorpusContext:
                 unbacked_shadow_forbid.update(int(v) for v in scfg.get("south_shadow_mts", []))
         forbid.update(unbacked_shadow_forbid)
 
-        exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num) if subtile_rules else set()
+        base_lm = self._subtile_exempt_cells(tc_num, grid, ignore_xy=(x, y)) if subtile_rules else set()
         matches: list[int] = []
         for cand in range(1024):
             if tcs[cand] != want_terrain or cand in forbid or not self.is_mt_permitted(tc_num, cand):
@@ -1051,29 +1088,38 @@ class Fe8CorpusContext:
                         break
             if not ok:
                 continue
+            cand_exempt = (
+                want_terrain in STAMP_LANDMARK_TERRAINS
+                or (x, y) in base_lm
+                or (tc_num == 6 and self._completes_tc6_lake_stamp(grid, x, y, cand))
+            )
             for sub_rule in subtile_rules:
-                if y > 0:
+                if y > 0 and not cand_exempt and (x, y - 1) not in base_lm:
                     nb_n = grid[y - 1][x]
-                    if 0 <= nb_n < 1024 and tcs[nb_n] not in STAMP_LANDMARK_TERRAINS and (x, y - 1) not in exempt_lakes:
-                        if not self.edge_ok_v(tc_num, nb_n, cand, sub_rule):
-                            ok = False
-                            break
-                if y + 1 < h:
+                    if 0 <= nb_n < 1024 and not self.edge_ok_v(tc_num, nb_n, cand, sub_rule):
+                        ok = False
+                        break
+                if y + 1 < h and not cand_exempt and (x, y + 1) not in base_lm:
                     nb_s = grid[y + 1][x]
-                    if 0 <= nb_s < 1024 and tcs[nb_s] not in STAMP_LANDMARK_TERRAINS and (x, y + 1) not in exempt_lakes:
-                        if not self.edge_ok_v(tc_num, cand, nb_s, sub_rule):
-                            ok = False
-                            break
+                    if 0 <= nb_s < 1024 and not self.edge_ok_v(tc_num, cand, nb_s, sub_rule):
+                        ok = False
+                        break
                 if x > 0:
                     nb_w = grid[y][x - 1]
-                    if 0 <= nb_w < 1024 and tcs[nb_w] not in STAMP_LANDMARK_TERRAINS and (x - 1, y) not in exempt_lakes:
+                    if 0 <= nb_w < 1024 and (
+                        (not cand_exempt and (x - 1, y) not in base_lm)
+                        or (tc_num == 3 and nb_w == 985 and cand == 985)
+                    ):
                         east_n = grid[y][x + 1] if x + 1 < w and 0 <= grid[y][x + 1] < 1024 else -1
                         if not self.edge_ok_h(tc_num, nb_w, cand, east_n, sub_rule):
                             ok = False
                             break
                 if x + 1 < w:
                     nb_e = grid[y][x + 1]
-                    if 0 <= nb_e < 1024 and tcs[nb_e] not in STAMP_LANDMARK_TERRAINS and (x + 1, y) not in exempt_lakes:
+                    if 0 <= nb_e < 1024 and (
+                        (not cand_exempt and (x + 1, y) not in base_lm)
+                        or (tc_num == 3 and cand == 985 and nb_e == 985)
+                    ):
                         east2 = grid[y][x + 2] if x + 2 < w and 0 <= grid[y][x + 2] < 1024 else -1
                         if not self.edge_ok_h(tc_num, cand, nb_e, east2, sub_rule):
                             ok = False
@@ -1425,20 +1471,7 @@ def evaluate_and_optionally_fix(
                         )
 
         elif kind == "subtile_edges":
-            lm_cells: set[tuple[int, int]] = set(ctx._tc6_exempt_lake_cells(work, tc_num))
-            for y in range(h):
-                for x in range(w):
-                    mt = work[y][x]
-                    if not (0 <= mt < 1024):
-                        lm_cells.add((x, y))
-                        continue
-                    tr = tcs[mt]
-                    if tr in STAMP_LANDMARK_TERRAINS:
-                        lm_cells.add((x, y))
-                    if tr == "TERRAIN_THRONE" and tc_num in (2, 3):
-                        for dy in range(-2, 1):
-                            for dx in range(-1, 2):
-                                lm_cells.add((x + dx, y + dy))
+            lm_cells = ctx._subtile_exempt_cells(tc_num, work)
 
             for y in range(h):
                 for x in range(w):
