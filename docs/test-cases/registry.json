@@ -13,6 +13,7 @@
       "casual-defeat-policy",
       "aoe-reference-module",
       "optional-gameplay-combinations",
+      "map-quality-lint",
       "transient-blue-computer-control",
       "one-phase-blue-delegation",
       "bounded-semantic-run-until",
@@ -210,6 +211,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M5-001"
+      ]
+    },
+    {
+      "id": "map-quality-lint",
+      "title": "Declarative rule-driven map quality linter and auto-fixer CLI",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/617"
+      ],
+      "reference": "docs/map_quality_lint.md",
+      "status": "current",
+      "required_cases": [
+        "TC-ASSETS-MAP-LINT-001"
       ]
     },
     {
@@ -1554,7 +1567,7 @@
       ],
       "purpose": "Execute the complete M0B stop/go qualification contract (TEST-TEXT-CJK-PREFLIGHT, TEST-I18N-BUILD-PARITY, TEST-TEXT-CJK-GLYPHS, TEST-ROM-SPACE, TEST-SAVE-COMPAT) over real unified four-profile 32 MiB release builds, real #325/#326/#327/#316 inputs, and headless libmGBA runtime scenarios.",
       "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and libmGBA from ./scripts/quickstart.sh; no external ROM or user save required.",
-      "actions": "Run python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles and check-corpus; run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.fonttools.cjk.tests.test_grado_fonts scripts.assets.tests.test_grado_visuals -v; build and boot-verify all four \u00a72.3 profiles under a fresh MODERN_BUILD_ROOT and run qualify_m0b.py check-all --build-root <dir> --design-repo <design-repo>; run the 3-locale headless libmGBA selector/persistence scenarios on primary and the 2-locale backup scenarios (examples/restoration-of-grado/m0b/scenarios/grado-ja-backup-first-start.json and grado-zh-hans-backup-first-start.json) on ja-backup and zh-Hans-backup.",
+      "actions": "Run python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles and check-corpus; run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.fonttools.cjk.tests.test_grado_fonts scripts.assets.tests.test_grado_visuals -v; build and boot-verify all four §2.3 profiles under a fresh MODERN_BUILD_ROOT and run qualify_m0b.py check-all --build-root <dir> --design-repo <design-repo>; run the 3-locale headless libmGBA selector/persistence scenarios on primary and the 2-locale backup scenarios (examples/restoration-of-grado/m0b/scenarios/grado-ja-backup-first-start.json and grado-zh-hans-backup-first-start.json) on ja-backup and zh-Hans-backup.",
       "expected_result": "All four 32 MiB GRADO RESTOR release ROMs link, boot-verify, pass verify_rom_header and bytewise ELF-to-ROM binding, link all 3,535 wired message slots (3,414 stock + 121 Grado narrative segments), satisfy ROM/EWRAM/IWRAM/stack and full-corpus manuscript message-storage budgets with go_decision=conditional-primary (deterministic_checks_passed=true with --design-repo, >= 6 MiB free ROM reserve after full-corpus text), preserve identical non-locale gameplay/unit/flag/world-map ELF symbol sizes and compiled ROM epoch 256, reject partial CJK font leakage, reject unaccepted per-locale lqa_status, achieve zero missing glyphs across all 7,829 Grado CJK glyphs with lossless Huffman round-trip, and pass 3-locale primary and 2-locale backup headless libmGBA selector/persistence scenarios.",
       "negative_control": "Contradicting MODERN_ROM_SIZE=16M or EXPANSION_SAVE_COMPAT_EPOCH=2 overrides on primary fail closed; unselected default builds preserve epoch 2 and stock CJK fonts; test_grado_m0b_qualification verifies ROM reserve overflow (including after full-corpus storage), IWRAM stack overflow, ELF/ROM mismatch, compiled epoch drift, missing wired Grado gMsgTable slots, non-locale symbol parity drift, unaccepted per-locale lqa_status, and single-table CJK font leakage on disabled profiles each fail loudly.",
       "interactions": "Unifies #325 visual assets/providers, #326 full-corpus CJK fonts, #327 243-symbol state/save/guide/choice providers, and #316 typed narrative bindings under examples/restoration-of-grado/project.mk while keeping FE8_PROJECT=default and archival fireemblem8.gba untouched.",
@@ -2033,6 +2046,35 @@
         {
           "command": "make expansion-modern-starter-hook-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/scenarios/starter-hook-clean-modern-release.json"
+        }
+      ]
+    },
+    {
+      "id": "TC-ASSETS-MAP-LINT-001",
+      "title": "Audit and auto-repair map edge, halo, and shadow defects via declarative rules",
+      "feature_id": "map-quality-lint",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/617"
+      ],
+      "document": "docs/test-cases/map-lint.md",
+      "anchor": "tc-assets-map-lint-001-audit-and-auto-repair-map-edge-halo-and-shadow-defects-via-declarative-rules",
+      "profiles": [
+        "FE8_PROJECT=default",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary"
+      ],
+      "purpose": "Verify scripts/assets/map_lint.py and scripts/assets/fe8_map_rules.json audit .mar and tmx-safe-v1 .tmx maps in check mode, preview non-mutating repairs in dry-run mode, write valid repaired maps in autofix mode, and honor user-configured error/warning severities.",
+      "prerequisites": "Clean repository checkout with Python 3 and Pillow; no pre-built .4bpp or .gbapal outputs required.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_map_lint -v, run map_lint.py in check, dry-run, and autofix modes on clean and mutated .mar/.tmx maps, and run check_docs.py --check and artifact_guard.py --index.",
+      "expected_result": "Clean .mar and .tmx maps exit 0 with 0 findings; defective maps report exact coordinates, rule_id, severity, and concrete replacement suggestions (exit 1 on error, exit 0 on warning-only unless --fail-on-warning); dry-run previews deterministic fixes without mutating disk; autofix writes valid .mar/.tmx maps that pass subsequent check mode with 0 errors; malformed rulesets fail closed with exit 2.",
+      "negative_control": "Injected chopped TC2 road fringes, unbacked 422/824 shadows, unclosed TC1 clearings, grass-tuft TC5 shadows, promoted TERRAIN_WALL_DAMAGED errors, high-ID 742->745 plains seams, and invalid rule schemas fail closed with non-zero exit codes.",
+      "interactions": "Host-only authoring and validation CLI; dependencies and conflicts: none; zero ROM, RAM, or archival-lane impact.",
+      "save_compatibility": "Host-only tool; zero save-format or EXPANSION_SAVE_COMPAT_EPOCH impact.",
+      "cleanup": "Temporary test directories are removed automatically on test exit.",
+      "limitations": "Multi-tile landmark placement choices without a single-cell terrain-preserving replacement remain authoring decisions.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_map_lint -v",
+          "evidence": "scripts/assets/tests/test_map_lint.py"
         }
       ]
     },
@@ -6538,7 +6580,7 @@
       "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
       "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cross_style_palette_remapping_and_committed_pack_invariants -v, and build make FE8_PROJECT=restoration-of-grado to capture and verify live libmGBA dark-UI screenshots in zh-Hans locale.",
       "expected_result": "remap_cross_style_indices() and _collect_fehrr_sources() remap Talk-to-System and System-to-Talk 2bpp bitmaps cleanly, preserve widths and alignment, decode 2-color and multi-color RGB FEHRR PNGs to style-appropriate palette indices, leave 0 inverted glyphs across all Grado and default CJK System and Talk packs, and render reported zh-Hans System glyphs cleanly in white-with-dark-outline on dark UI in live libmGBA screenshots.",
-      "negative_control": "Raw un-remapped Talk tiles (including col-14 stroke / col-15 shadow edge cases) trigger is_inverted_talk_in_system_tile(), raw System tiles (including committed \u4eba and \u5165) or missing-stroke RGB tiles trigger is_inverted_system_in_talk_tile(), and injecting an inverted glyph into a Grado pack with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() to fail loudly.",
+      "negative_control": "Raw un-remapped Talk tiles (including col-14 stroke / col-15 shadow edge cases) trigger is_inverted_talk_in_system_tile(), raw System tiles (including committed 人 and 入) or missing-stroke RGB tiles trigger is_inverted_system_in_talk_tile(), and injecting an inverted glyph into a Grado pack with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() to fail loudly.",
       "interactions": "Preserves existing FEHRR_PRIORITY_POLICY, glyph codepoints, glyph advance widths, line-wrap metrics, and Latin font rendering.",
       "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
       "cleanup": "Temporary fixture directories created by unit tests are removed automatically upon test exit.",
@@ -6568,10 +6610,10 @@
         "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
         "Default framework CJK font packs under graphics/fonts/cjk/ (en, ja, zh-Hans)"
       ],
-      "purpose": "Prove FEHRR-imported CJK horizontal midline bars (U+2014, U+2015, U+2500) are deterministically centered onto each style's midline band with preserved advance widths so Japanese dialogue dashes (such as \u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015) render at character midline rather than pinned to the top edge of the 16x16 cell.",
+      "purpose": "Prove FEHRR-imported CJK horizontal midline bars (U+2014, U+2015, U+2500) are deterministically centered onto each style's midline band with preserved advance widths so Japanese dialogue dashes (such as 誰が許した――) render at character midline rather than pinned to the top edge of the 16x16 cell.",
       "prerequisites": "Clean checkout with Python 3; tests run in isolated temporary directories without mutating tracked assets.",
-      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v, and build make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary to verify Japanese SCN-CH00-OPEN-01 dialogue (\u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015) in headless libmGBA.",
-      "expected_result": "normalize_cjk_midline_dash() shifts top-pinned FEHRR U+2015 tiles onto y=7..8 for ja.talk (1px dark ink at row 7 + 1px Talk shadow at row 8, w=6) and y=8..10 for ja.system (white interior at row 9 with dark outline at rows 8 and 10, w=7), leaves zh-Hans and default framework packs byte-unchanged with zero misaligned dashes, passes check_grado_fonts() and check_compact_assets(), and renders \u8ab0\u304c\u8a31\u3057\u305f\u2015\u2015 centered at character midline in live libmGBA Japanese dialogue.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check, python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts.GradoCjkFontTests.test_cjk_midline_dash_normalization_and_committed_alignment_invariants scripts.fonttools.cjk.tests.test_cjk_fonts.CjkFontTests.test_compact_asset_check_rejects_misaligned_cjk_midline_dash -v, and build make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary to verify Japanese SCN-CH00-OPEN-01 dialogue (誰が許した――) in headless libmGBA.",
+      "expected_result": "normalize_cjk_midline_dash() shifts top-pinned FEHRR U+2015 tiles onto y=7..8 for ja.talk (1px dark ink at row 7 + 1px Talk shadow at row 8, w=6) and y=8..10 for ja.system (white interior at row 9 with dark outline at rows 8 and 10, w=7), leaves zh-Hans and default framework packs byte-unchanged with zero misaligned dashes, passes check_grado_fonts() and check_compact_assets(), and renders 誰が許した―― centered at character midline in live libmGBA Japanese dialogue.",
       "negative_control": "Top-pinned U+2015/U+2014/U+2500 tiles trigger is_misaligned_cjk_dash_tile(), and injecting a top-pinned dash tile into Grado ja.{talk,system} or framework zh-Hans.{talk,system} with refreshed manifest and FEHRR lock hashes causes check_grado_fonts() and check_compact_assets() to fail loudly.",
       "interactions": "Preserves glyph advance widths (w=6 for ja.talk U+2015, w=7 for ja.system U+2015), codepoints, line-wrapping contracts, Latin font rendering, and FEHRR_PRIORITY_POLICY.",
       "save_compatibility": "Read-only font bitmap fix; no save layout, migration, or compatibility epoch change.",
@@ -6608,7 +6650,7 @@
       ],
       "purpose": "Prove Restoration of Grado M1 delivers playable CH-00 and CH-02 chapters with walkable map spawns, #325 original portrait roster bindings, strict-linked native C contract coverage across all 6 CH00/CH02 contracts, 3 legitimacy branches, and 3 difficulties, four-profile 32 MiB ROM compilation/boot, and live trilingual headless libmGBA CH-00 Turn-1 verification.",
       "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA from ./scripts/quickstart.sh; start from clean SRAM.",
-      "actions": "Run python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m1_vertical_slice -v, build all four \u00a72.3 release profiles, and verify examples/restoration-of-grado/m1/scenarios/grado-m1-ch00-turn1-{en,ja,zh-hans}.json via gba_playtest.py verify --policy behavior.",
+      "actions": "Run python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m1_vertical_slice -v, build all four §2.3 release profiles, and verify examples/restoration-of-grado/m1/scenarios/grado-m1-ch00-turn1-{en,ja,zh-hans}.json via gba_playtest.py verify --policy behavior.",
       "expected_result": "All 66 CH-00/CH-02 UnitDefinition spawns land on walkable TileConfiguration5 tiles with Throne landmarks at CH-00 (4,3) and CH-02 (14,1); all 4 #325 portraits match characters.json; the strict-linked native C harness passes all 6 contracts across 3 difficulties and 3 CH-02 legitimacy branches without softlock; all 4 32 MiB ROMs link and boot; and live headless libmGBA enters CH-00 Turn 1 (16x12, Amelia at (2,5), cursor moving (2,5)->(3,5)->(3,6)) with distinct rendered framebuffers across en, ja, and zh-Hans and zero crashes.",
       "negative_control": "Moving a CH-00 UnitDefinition onto an impassable wall tile fails check_maps(); default FE8_PROJECT=default builds exclude all Grado M1 providers and event sources; retired Duessel or non-leader units fail CanUnitSeize() while Amelia continues to seize cleanly; a second CH-02 legitimacy commit preserves the first choice idempotently.",
       "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; builds on #328/#316/#325/#326/#327/#374/#375 with zero impact on default or archival builds.",
@@ -7146,7 +7188,7 @@
       "prerequisites": "Repository root with Python 3, Pillow, tools/gbagfx/gbagfx, modern arm-none-eabi toolchain, and headless libmGBA; build the primary ROM before live emulator verification.",
       "actions": "Run GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op -v (after building the primary ROM; omit GRADO_REQUIRE_LIVE_ROM=1 for host-only checks) and python3 examples/restoration-of-grado/text/adapter.py validate && python3 examples/restoration-of-grado/text/adapter.py check-release.",
       "expected_result": "EN/JA/ZH-Hans Grado title banner PNGs preserve non-ribbon/non-credit pixels (CJK logo shadow, FIREEMBLEM, Press Start/start, ribbon silhouette), carry the updated 2026 laqieer credit strip per TC-GRADO-TITLE-CREDIT-001, compress cleanly via gbagfx to distinct .4bpp.lz payloads, and match the built primary ROM at gGfx_SubtitlePressStart, sLocalizedUiJaTitleLabelsPng, and sLocalizedUiZhHansTitleLabelsPng; opinfo.c Class Set 0 leads with Amelia Recruit, Duessel Great Knight, Natasha Cleric, Knoll Shaman, and Cormag Wyvern Rider with zero Eirika/Ephraim Lords; Grado runs stock src/opanim-main.c paired with providers/data_opanim_gfx.c so all 12 Face Montage segments render Grado's cast; SCN-WM-PROLOGUE-OP passes talk-font glyph, 212px width, 4 BreakTalk/TEXTCONT parity, and >=32-frame STAL portrait-stagger checks; headless libmGBA renders 3 distinct locale title ribbons, launches Class Reel with CLASS_RECRUIT, and finishes an unskipped A-button playthrough of EventScrWM_Prologue_Beginning with CHARACTER_AMELIA on WM_NODE_BorderMulan cleanly into CH-00 with gPlaySt.chapterIndex == 0; GRADO_REQUIRE_LIVE_ROM=1 fails closed when the built ROM/ELF is absent.",
-      "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference omit Grado's visual/opening providers and retain vanilla THE SACRED STONES / \u8056\u9b54\u306e\u5149\u77f3 / \u5723\u9b54\u4e4b\u5149\u77f3 banners, stock CLASS_EIRIKA_LORD Class Set 0, stock Rennac/L'Arachel/Dozla montage, and stock CHARACTER_EIRIKA + 0x08DB EventScrWM_Prologue_Beginning.",
+      "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference omit Grado's visual/opening providers and retain vanilla THE SACRED STONES / 聖魔の光石 / 圣魔之光石 banners, stock CLASS_EIRIKA_LORD Class Set 0, stock Rennac/L'Arachel/Dozla montage, and stock CHARACTER_EIRIKA + 0x08DB EventScrWM_Prologue_Beginning.",
       "interactions": "Isolated under examples/restoration-of-grado/project.mk and examples/restoration-of-grado/text/; preserves static_guide_worldmap.c stock-header native length checks and all default framework builds.",
       "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout change.",
       "cleanup": "Disposable temporary directories under build/ are removed automatically on test exit.",

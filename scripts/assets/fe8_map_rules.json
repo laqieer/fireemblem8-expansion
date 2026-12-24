@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "description": "Declarative Fire Emblem (GBA FE8) map quality lint and terrain-preserving auto-fix ruleset.",
+  "tilesets": {
+    "1": {
+      "name": "Fields / Plains",
+      "object_type_png": "graphics/map/ObjectType1.png",
+      "tile_config_asm": "graphics/map/TileConfiguration1.S",
+      "palette_pal": "graphics/map/MapPalette1.pal",
+      "anim_png": "graphics/map/TileAnimations1_frame_0.png",
+      "open_ground_groups": {
+        "MEADOW": [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165]
+      },
+      "default_by_terrain": {
+        "TERRAIN_PLAINS": 99,
+        "TERRAIN_FOREST": 782,
+        "TERRAIN_ROAD": 299
+      }
+    },
+    "2": {
+      "name": "Town / Village",
+      "object_type_png": "graphics/map/ObjectType2.png",
+      "tile_config_asm": "graphics/map/TileConfiguration2.S",
+      "palette_pal": "graphics/map/MapPalette4.pal",
+      "anim_png": "graphics/map/TileAnimations2_frame_0.png",
+      "open_ground_groups": {
+        "ROAD2": [516, 518],
+        "LAWN2": [128, 192, 224],
+        "FLOOR2": [528, 559, 589, 590]
+      },
+      "default_by_terrain": {
+        "TERRAIN_PLAINS": 128,
+        "TERRAIN_ROAD": 516,
+        "TERRAIN_FOREST": 578,
+        "TERRAIN_FLOOR_REGULAR": 528,
+        "TERRAIN_WALL_REGULAR": 687
+      }
+    },
+    "3": {
+      "name": "Castle Interior",
+      "object_type_png": "graphics/map/ObjectType3.png",
+      "tile_config_asm": "graphics/map/TileConfiguration3.S",
+      "palette_pal": "graphics/map/MapPalette6.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "FLOOR3": [721, 722, 783, 784, 785, 821, 822]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 721,
+        "TERRAIN_WALL_REGULAR": 459,
+        "TERRAIN_PILLAR": 719
+      }
+    },
+    "4": {
+      "name": "Fortress / Meadow Border",
+      "object_type_png": "graphics/map/ObjectType4.png",
+      "tile_config_asm": "graphics/map/TileConfiguration4.S",
+      "palette_pal": "graphics/map/MapPalette12.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "MEADOW": [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165]
+      },
+      "default_by_terrain": {
+        "TERRAIN_PLAINS": 99,
+        "TERRAIN_FOREST": 780
+      }
+    },
+    "5": {
+      "name": "Palace / Castle Courtyard",
+      "object_type_png": "graphics/map/ObjectType5.png",
+      "tile_config_asm": "graphics/map/TileConfiguration5.S",
+      "palette_pal": "graphics/map/MapPalette15.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "FLOOR5": [721, 722, 821, 822]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 821,
+        "TERRAIN_ROAD": 724,
+        "TERRAIN_WALL_REGULAR": 460
+      }
+    },
+    "6": {
+      "name": "Desert / Oasis",
+      "object_type_png": "graphics/map/ObjectType6.png",
+      "tile_config_asm": "graphics/map/TileConfiguration6.S",
+      "palette_pal": "graphics/map/MapPalette8.pal",
+      "anim_png": "graphics/map/TileAnimations1_frame_0.png",
+      "open_ground_groups": {
+        "SAND6": [305, 433, 434],
+        "DESERT6": [813, 845, 877, 878, 909, 910, 941, 942, 973, 974],
+        "MEADOW": [66, 98, 130, 164]
+      },
+      "solid_ground_subtiles": {
+        "MEADOW": [0, 2, 3, 33, 34, 35]
+      },
+      "default_by_terrain": {
+        "TERRAIN_PLAINS": 66,
+        "TERRAIN_SAND": 433,
+        "TERRAIN_DESERT": 813,
+        "TERRAIN_FOREST": 192
+      }
+    },
+    "8": {
+      "name": "Dark Temple / Ruins",
+      "object_type_png": "graphics/map/ObjectType8.png",
+      "tile_config_asm": "graphics/map/TileConfiguration8.S",
+      "palette_pal": "graphics/map/MapPalette19.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "FLOOR8": [946, 948, 979, 1013]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 946,
+        "TERRAIN_PILLAR": 623
+      }
+    }
+  },
+  "rules": [
+    {
+      "id": "valid-metatile-and-allowed-palette",
+      "kind": "allowed_metatiles",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "description": "Reject TERRAIN_NONE, out-of-range metatiles, broken legacy autotiles, outdoor grass-tuft road shadows in stone halls, and unbacked canopy/dirt plains.",
+      "disallowed_by_tileset": {
+        "1": [3, 20, 21],
+        "3": [128],
+        "5": [665, 695, 696, 697, 727, 728, 729, 730, 731, 732, 734, 761, 762, 763, 764, 765, 793, 794]
+      },
+      "allowed_terrain_whitelist_by_tileset": {
+        "1": {
+          "TERRAIN_PLAINS": [66, 67, 70, 71, 79, 98, 99, 100, 102, 103, 111, 130, 131, 132, 133, 162, 163, 164, 165, 742, 743, 745, 774, 777]
+        },
+        "2": {
+          "TERRAIN_PLAINS": [128, 160, 161, 192, 193, 224, 225, 256, 257, 288, 289, 320, 321, 419, 578, 579]
+        },
+        "4": {
+          "TERRAIN_PLAINS": [66, 67, 70, 71, 79, 98, 99, 100, 102, 103, 111, 130, 131, 132, 133, 162, 163, 164, 165, 742, 743, 745, 774, 777]
+        },
+        "6": {
+          "TERRAIN_PLAINS": [66, 98, 130, 164, 198, 199, 201, 230, 231, 232, 235, 236, 264, 265, 266, 269, 295, 297, 300, 303, 304]
+        }
+      },
+      "replacement_overrides": {
+        "5": {
+          "665": 664,
+          "731": 756,
+          "762": 756
+        }
+      }
+    },
+    {
+      "id": "no-unscripted-damaged-walls",
+      "kind": "forbid_terrain",
+      "enabled": true,
+      "severity": "warning",
+      "autofix": false,
+      "description": "Warn on TERRAIN_WALL_DAMAGED cells so authors confirm chapter mapCrackedWallHeath and MapChange support; opt-in autofix replaces them with neighbor-compatible intact TERRAIN_WALL_REGULAR metatiles.",
+      "forbidden_terrains": ["TERRAIN_WALL_DAMAGED"],
+      "replace_with_terrain": "TERRAIN_WALL_REGULAR"
+    },
+    {
+      "id": "directional-shadow-backing",
+      "kind": "directional_shadows",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "description": "Require directional road and indoor floor shadow metatiles to have an adjacent shadow-casting wall, fence, pillar, stairs, or doorway in the shadow's source direction.",
+      "by_tileset": {
+        "2": {
+          "west_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_FENCE_REGULAR"],
+          "west_shadow_mts": [422, 454, 461, 486],
+          "north_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_FENCE_REGULAR", "TERRAIN_DOOR", "TERRAIN_STAIRS"],
+          "north_casters_mts": [641, 644, 647],
+          "north_shadow_mts": [548, 549, 520],
+          "south_casters_terrains": ["TERRAIN_FENCE_REGULAR", "TERRAIN_TILE_2E", "TERRAIN_STAIRS"],
+          "south_shadow_mts": [580],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_ROAD": 516
+          }
+        },
+        "3": {
+          "west_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR"],
+          "west_shadow_mts": [720, 723, 784, 787, 820, 823],
+          "north_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR"],
+          "north_shadow_mts": [722, 723, 786, 787, 823, 824, 854],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_FLOOR_REGULAR": 721
+          }
+        },
+        "5": {
+          "west_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS"],
+          "west_shadow_mts": [720, 723, 820, 823],
+          "north_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS"],
+          "north_casters_mts": [160],
+          "north_shadow_mts": [722, 723, 823, 824, 825],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_FLOOR_REGULAR": 821
+          }
+        }
+      }
+    },
+    {
+      "id": "tc2-bidirectional-grass-halo",
+      "kind": "tc2_grass_halo",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "tilesets": [2],
+      "description": "Require every TC2 TERRAIN_ROAD tile bordering grass-emitting lawn, forest, shop, village, or arena edges to use the exact directional grass-fringe road metatile, and forbid orphan grass fringes without an adjacent grass emitter.",
+      "grass_lawn_mts": [128, 160, 161, 192, 193, 224, 225, 256, 257, 288, 289, 320, 321, 419, 578, 579],
+      "fringe_by_dirs": {
+        "": 516,
+        "N": 457,
+        "S": 489,
+        "W": 521,
+        "E": 522,
+        "N,W": 553,
+        "N,E": 554,
+        "S,W": 585,
+        "S,E": 586,
+        "N,S": 488,
+        "W,E": 519,
+        "N,W,E": 458,
+        "S,W,E": 490,
+        "N,S,W": 426,
+        "N,S,E": 427
+      },
+      "alternate_fringe_dirs": {
+        "555": ["N"],
+        "520": ["S"]
+      }
+    },
+    {
+      "id": "closed-meadow-clearings",
+      "kind": "closed_stamps",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "tilesets": [1, 4],
+      "description": "Require light-green meadow clearing metatiles (70, 71, 79, 102, 103, 111) to form complete closed 2x2 or 3x2 clearing stamps.",
+      "stamp_member_mts": [70, 71, 79, 102, 103, 111],
+      "valid_stamps": [
+        [[70, 71], [102, 103]],
+        [[70, 79, 71], [102, 111, 103]]
+      ],
+      "orphan_replacement_mt": 99
+    },
+    {
+      "id": "tc6-desert-green-sand-continuity",
+      "kind": "tc6_green_sand_cut",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "tilesets": [6],
+      "description": "Reject sharp per-8px half-edge green-to-sand cuts across desert plains, sand, desert dunes, palm forest, and 2x2 oasis pond shorelines.",
+      "green_share_cut_threshold": 0.5,
+      "sand_share_max_threshold": 0.125,
+      "natural_terrains": ["TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"],
+      "ruins_south_sand_override_mts": [781, 782, 783],
+      "palm_forest_mt": 192,
+      "floating_strip_mt": 305,
+      "companion_oasis_sand_by_lake_mt": {
+        "692": 273
+      },
+      "companion_oasis_sand_default_mt": 433,
+      "companion_sand_below_269_for_mt": {
+        "66": 434
+      },
+      "fallbacks": {
+        "palm_east": [303],
+        "palm_south": [304],
+        "l_corner": [232],
+        "plains_east": [236, 198, 232],
+        "plains_west": [303, 231],
+        "oasis_south_692": [66, 269],
+        "oasis_south_other": [198],
+        "floating_strip": [433],
+        "plains_south": [269, 198],
+        "plains_north": [304, 232]
+      }
+    },
+    {
+      "id": "subtile-edge-compatibility",
+      "kind": "subtile_edges",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "description": "Require adjacent continuous-terrain metatiles across all tilesets to satisfy observed vanilla FE8 directional 8x8 4bpp subtile compatibility (plus 16-bit meadow flip/palette continuity on TC1/TC4).",
+      "allowed_h_pairs_by_tileset": {
+        "1": [[14, 130], [44, 167], [70, 111], [71, 130], [71, 748], [112, 167], [130, 102], [130, 112], [130, 166], [307, 749], [352, 718], [384, 386], [386, 497], [401, 297], [401, 337], [493, 424], [528, 776], [529, 817], [544, 585], [553, 747], [560, 817], [718, 815], [720, 781], [720, 817], [743, 384], [746, 613], [749, 618], [751, 70], [816, 130], [817, 142], [848, 720]],
+        "6": [[198, 273]]
+      },
+      "allowed_v_pairs_by_tileset": {
+        "1": [[14, 167], [44, 130], [70, 167], [71, 80], [71, 167], [102, 130], [111, 784], [130, 719], [142, 102], [167, 785], [326, 71], [384, 424], [431, 71], [431, 750], [527, 559], [527, 618], [529, 545], [553, 528], [560, 815], [560, 817], [585, 613], [609, 618], [613, 494], [613, 751], [617, 549], [626, 527], [719, 130], [720, 112], [720, 848], [747, 776], [750, 527], [751, 44], [784, 386], [785, 497], [816, 626], [816, 749], [817, 71], [817, 593], [817, 750]]
+      }
+    }
+  ]
+}
