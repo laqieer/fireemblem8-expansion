@@ -15,8 +15,8 @@ quality linter and auto-fixer (`scripts/assets/map_lint.py` and
 ### Actions
 
 1. Run `python3 -B -m unittest scripts.assets.tests.test_map_lint -v`.
-2. Run `python3 -m scripts.assets.map_lint graphics/map/layout/grado/CH06.mar --mode check` and `python3 -m scripts.assets.map_lint examples/restoration-of-grado/assets/maps/CH02.tmx --mode check`.
-3. Create a temporary mutated `.mar` or `.tmx` map containing a chopped `TC2` grass-to-stone fringe (`516` adjacent to `128`), an unbacked `422` road shadow, an unclosed `70` meadow clearing, and a `742 -> 745` foothill seam; run `python3 -m scripts.assets.map_lint <temp-map> --dry-run` and verify the input file is unchanged, then run `--autofix --output <repaired-map>` and re-run `--check` on `<repaired-map>`.
+2. Run `python3 -m scripts.assets.map_lint graphics/map/layout/grado/CH06.mar --mode check`, `python3 -m scripts.assets.map_lint examples/restoration-of-grado/assets/maps/CH02.tmx --mode check`, and `python3 -m scripts.assets.map_lint --grado-all --mode check`.
+3. Copy `graphics/map/layout/grado/CH06.mar` (`19x12`, `TC2`) to a temporary `.mar` file and inject a chopped `TC2` grass-to-stone fringe (`516` adjacent to `128`) and an unbacked `422` road shadow; run `python3 -m scripts.assets.map_lint <temp-tc2.mar> --width 19 --height 12 --tileset 2 --dry-run` and verify `<temp-tc2.mar>` is unchanged, then run `python3 -m scripts.assets.map_lint <temp-tc2.mar> --width 19 --height 12 --tileset 2 --autofix --output <repaired-tc2.mar>` and `python3 -m scripts.assets.map_lint <repaired-tc2.mar> --width 19 --height 12 --tileset 2 --check`. Repeat on a temporary copy of `graphics/map/layout/grado/CH11.mar` (`20x13`, `TC1`) with an unclosed `70` meadow clearing and `742 -> 745` foothill seam using `--width 20 --height 13 --tileset 1`.
 4. Run `python3 scripts/check_docs.py --check` and `python3 scripts/artifact_guard.py --index`.
 
 ### Expected result

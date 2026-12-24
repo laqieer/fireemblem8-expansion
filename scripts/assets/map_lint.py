@@ -959,6 +959,29 @@ class Fe8CorpusContext:
         forbid.add(cur_mt)
         subtile_rules = self._active_rules(tc_num, "subtile_edges")
         tc6_rules = self._active_rules(tc_num, "tc6_green_sand_cut") if tc_num == 6 else []
+        shadow_rules = self._active_rules(tc_num, "directional_shadows")
+        halo_rules = self._active_rules(tc_num, "tc2_grass_halo") if tc_num == 2 else []
+        stamp_rules = self._active_rules(tc_num, "closed_stamps")
+        forbid_tr_rules = self._active_rules(tc_num, "forbid_terrain")
+        for ftr_rule in forbid_tr_rules:
+            if want_terrain in set(ftr_rule.get("forbidden_terrains", [])):
+                return []
+
+        unbacked_shadow_forbid: set[int] = set()
+        for s_rule in shadow_rules:
+            scfg = s_rule.get("by_tileset", {}).get(str(tc_num))
+            if not scfg:
+                continue
+            if not (x > 0 and _safe_tr(tcs, grid[y][x - 1]) in set(scfg.get("west_casters_terrains", []))):
+                unbacked_shadow_forbid.update(int(v) for v in scfg.get("west_shadow_mts", []))
+            n_trs = set(scfg.get("north_casters_terrains", []))
+            n_extra = {int(v) for v in scfg.get("north_casters_mts", [])}
+            if not (y > 0 and (_safe_tr(tcs, grid[y - 1][x]) in n_trs or grid[y - 1][x] in n_extra)):
+                unbacked_shadow_forbid.update(int(v) for v in scfg.get("north_shadow_mts", []))
+            if not (y + 1 < h and _safe_tr(tcs, grid[y + 1][x]) in set(scfg.get("south_casters_terrains", []))):
+                unbacked_shadow_forbid.update(int(v) for v in scfg.get("south_shadow_mts", []))
+        forbid.update(unbacked_shadow_forbid)
+
         exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num) if subtile_rules else set()
         matches: list[int] = []
         for cand in range(1024):
@@ -967,6 +990,61 @@ class Fe8CorpusContext:
             if allowed_whitelist is not None and cand not in allowed_whitelist:
                 continue
             ok = True
+            if halo_rules and want_terrain == "TERRAIN_ROAD":
+                n_mt = grid[y - 1][x] if y > 0 else -1
+                s_mt = grid[y + 1][x] if y + 1 < h else -1
+                w_mt = grid[y][x - 1] if x > 0 else -1
+                e_mt = grid[y][x + 1] if x + 1 < w else -1
+                for h_rule in halo_rules:
+                    grass_lawn = {int(v) for v in h_rule.get("grass_lawn_mts", [])}
+                    fringe_by_dirs = {
+                        frozenset(d for d in k.split(",") if d): int(v)
+                        for k, v in h_rule.get("fringe_by_dirs", {}).items()
+                    }
+                    dirs_by_mt = {mt_v: dset for dset, mt_v in fringe_by_dirs.items() if dset}
+                    for alt_mt, alt_dirs in h_rule.get("alternate_fringe_dirs", {}).items():
+                        dirs_by_mt[int(alt_mt)] = frozenset(alt_dirs)
+                    want_dirs: set[str] = set()
+                    if 0 <= n_mt < 1024 and _tc2_emits_grass(n_mt, "S", grass_lawn):
+                        want_dirs.add("N")
+                    if 0 <= s_mt < 1024 and _tc2_emits_grass(s_mt, "N", grass_lawn):
+                        want_dirs.add("S")
+                    if 0 <= w_mt < 1024 and _tc2_emits_grass(w_mt, "E", grass_lawn):
+                        want_dirs.add("W")
+                    if 0 <= e_mt < 1024 and _tc2_emits_grass(e_mt, "W", grass_lawn):
+                        want_dirs.add("E")
+                    if cand == 484 and e_mt == 977:
+                        want_dirs.discard("S")
+                    if set(dirs_by_mt.get(cand, frozenset())) != want_dirs:
+                        ok = False
+                        break
+            if ok and stamp_rules:
+                for st_rule in stamp_rules:
+                    member_mts = {int(v) for v in st_rule.get("stamp_member_mts", [])}
+                    if cand not in member_mts:
+                        continue
+                    stamps = [[[int(c) for c in r] for r in st] for st in st_rule.get("valid_stamps", [])]
+                    completes_stamp = False
+                    for st in stamps:
+                        sh, sw = len(st), len(st[0])
+                        for sy in range(max(0, y - sh + 1), min(y + 1, h - sh + 1)):
+                            for sx in range(max(0, x - sw + 1), min(x + 1, w - sw + 1)):
+                                if all(
+                                    (cand if (sx + dx == x and sy + dy == y) else grid[sy + dy][sx + dx]) == st[dy][dx]
+                                    for dy in range(sh)
+                                    for dx in range(sw)
+                                ):
+                                    completes_stamp = True
+                                    break
+                            if completes_stamp:
+                                break
+                        if completes_stamp:
+                            break
+                    if not completes_stamp:
+                        ok = False
+                        break
+            if not ok:
+                continue
             for sub_rule in subtile_rules:
                 if y > 0:
                     nb_n = grid[y - 1][x]

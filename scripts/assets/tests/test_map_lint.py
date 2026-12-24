@@ -468,6 +468,14 @@ class MapQualityLintTests(unittest.TestCase):
             )
             self.assertFalse(wide_tmx.exists())
 
+            # 15. suggest_candidates enforces active directional_shadows, tc2_grass_halo, and closed_stamps rules
+            cands_tc2_road = self.ctx.suggest_candidates(2, [[128, 0]], 1, 0, "TERRAIN_ROAD", limit=64)
+            self.assertIn(521, cands_tc2_road)
+            self.assertNotIn(422, cands_tc2_road)
+            self.assertNotIn(516, cands_tc2_road)
+            cands_tc1_open = self.ctx.suggest_candidates(1, [[99, 0], [99, 99]], 1, 0, "TERRAIN_PLAINS", limit=128)
+            self.assertNotIn(70, cands_tc1_open)
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
