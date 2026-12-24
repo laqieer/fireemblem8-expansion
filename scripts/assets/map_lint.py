@@ -129,6 +129,8 @@ def load_object_type_4bpp_from_png(png_path: Path) -> bytes:
         if im.mode not in ("L", "P"):
             raise ValueError(f"{png_path} expected grayscale L or indexed P PNG, got {im.mode}")
         w, h = im.size
+        if w <= 0 or h <= 0 or (w % 8) != 0 or (h % 8) != 0:
+            raise ValueError(f"{png_path}: PNG dimensions {w}x{h} must be positive multiples of 8")
         mode = im.mode
         px = im.tobytes()
     out = bytearray()
@@ -150,9 +152,11 @@ def load_object_type_4bpp_from_png(png_path: Path) -> bytes:
 def _parse_tile_config_asm(tc_path: Path) -> tuple[list[str], list[tuple[int, int, int, int]], list[tuple[int, int, int, int]]]:
     txt = tc_path.read_text(encoding="utf-8")
     full_quads = [
-        tuple(int(tok.strip(), 0) for tok in m.group(1).split(","))
+        tuple(int(tok.strip(), 0) for tok in m.group(1).split(",") if tok.strip())
         for m in re.finditer(r"\bmetatile\s+([^\n]+)", txt)
     ]
+    if len(full_quads) != 1024 or any(len(q) != 4 for q in full_quads):
+        raise ValueError(f"{tc_path}: expected 1024 4-subtile metatile entries")
     masked_quads = [tuple(q & 0x0FFF for q in quad) for quad in full_quads]
     terrains = [
         tok.strip()
@@ -160,8 +164,8 @@ def _parse_tile_config_asm(tc_path: Path) -> tuple[list[str], list[tuple[int, in
         for tok in m.group(1).split(",")
         if tok.strip()
     ]
-    if len(full_quads) != 1024 or len(terrains) != 1024:
-        raise ValueError(f"{tc_path}: expected 1024 metatiles and terrains")
+    if len(terrains) != 1024:
+        raise ValueError(f"{tc_path}: expected 1024 terrain entries, got {len(terrains)}")
     return terrains, masked_quads, full_quads
 
 
@@ -687,6 +691,8 @@ class Fe8CorpusContext:
                 raise ValueError(f"{pal_rel}: expected JASC-PAL header with colour count")
             pal_count = int(pal_lines[2])
             pal_rgb = [tuple(int(v) for v in ln.split()) for ln in pal_lines[3 : 3 + min(pal_count, 160)]]
+            if any(len(rgb) != 3 for rgb in pal_rgb):
+                raise ValueError(f"{pal_rel}: each JASC-PAL entry must contain 3 RGB integers")
             while len(pal_rgb) < 160:
                 pal_rgb.append((0, 0, 0))
             ot6_raw = (

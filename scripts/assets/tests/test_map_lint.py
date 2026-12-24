@@ -476,6 +476,27 @@ class MapQualityLintTests(unittest.TestCase):
             cands_tc1_open = self.ctx.suggest_candidates(1, [[99, 0], [99, 99]], 1, 0, "TERRAIN_PLAINS", limit=128)
             self.assertNotIn(70, cands_tc1_open)
 
+            # 16. Non-tile-aligned PNG dimensions fail closed with exit status 2
+            from PIL import Image as PilImage
+            bad_png = Path(tmp) / "unaligned.png"
+            PilImage.new("L", (10, 8), 0).save(bad_png)
+            bad_png_rules = Path(tmp) / "bad_png_rules.json"
+            bad_png_doc = {
+                "version": 1,
+                "tilesets": {
+                    "1": {
+                        "object_type_png": str(bad_png),
+                        "tile_config_asm": "graphics/map/TileConfiguration1.S",
+                    }
+                },
+                "rules": [{"id": "r_png", "kind": "allowed_metatiles", "severity": "error"}],
+            }
+            bad_png_rules.write_text(json.dumps(bad_png_doc), encoding="utf-8")
+            self.assertEqual(
+                map_lint.main([str(wide_mar), "--width", "256", "--height", "1", "--tileset", "1", "--rules", str(bad_png_rules)]),
+                2,
+            )
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
