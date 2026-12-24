@@ -428,7 +428,14 @@ class Fe8CorpusContext:
         self.ot_bytes: dict[int, bytes] = {}
         self.default_by_terrain: dict[int, dict[str, int]] = {}
 
-        for tc_str, info in rules_doc.get("tilesets", {}).items():
+        effective_tilesets = (
+            rules_doc["tilesets"]
+            if "tilesets" in rules_doc
+            else json.loads(DEFAULT_RULES_PATH.read_text(encoding="utf-8"))["tilesets"]
+        )
+        self._effective_tilesets = effective_tilesets
+
+        for tc_str, info in effective_tilesets.items():
             tc_num = int(tc_str)
             tr, mq, fq = _parse_tile_config_asm(repo_root / info["tile_config_asm"])
             self.terrains[tc_num] = tr
@@ -440,7 +447,7 @@ class Fe8CorpusContext:
             }
 
         self.canon_by_4bpp: dict[tuple[bytes, int], str] = {}
-        for tc_str, info in rules_doc.get("tilesets", {}).items():
+        for tc_str, info in effective_tilesets.items():
             tc_num = int(tc_str)
             ot_b = self.ot_bytes[tc_num]
             mq = self.masked_quads[tc_num]
@@ -558,6 +565,11 @@ class Fe8CorpusContext:
                 )
 
         fq1 = self.full_quads.get(1)
+        if fq1 is None:
+            tc1_asm = self.repo_root / "graphics/map/TileConfiguration1.S"
+            if tc1_asm.exists():
+                _, _, fq1 = _parse_tile_config_asm(tc1_asm)
+        self._ref_fq1: list[tuple[int, int, int, int]] | None = fq1
         seen_vanilla: set[tuple[str, str]] = set()
         for ch in ch_settings:
             mp = ch["map"]
@@ -659,7 +671,7 @@ class Fe8CorpusContext:
     def tc6_edges_green_share(self, mt_id: int) -> tuple[float, float, float, float]:
         if self._tc6_green_cache is None:
             self._tc6_green_cache = {}
-            tc6_cfg = self.rules_doc.get("tilesets", {}).get("6", {})
+            tc6_cfg = self._effective_tilesets.get("6", {})
             pal_rel = tc6_cfg.get("palette_pal") or "graphics/map/MapPalette8.pal"
             anim_rel = (
                 tc6_cfg["anim_png"]
@@ -692,7 +704,11 @@ class Fe8CorpusContext:
                 for idx_a, sub_a in enumerate(anim_subs):
                     if 0x100 + idx_a < 1024:
                         tiles[0x100 + idx_a] = sub_a
-            fq6 = self.full_quads[6]
+            fq6 = self.full_quads.get(6)
+            if fq6 is None:
+                _, _, fq6 = _parse_tile_config_asm(
+                    self.repo_root / (tc6_cfg.get("tile_config_asm") or "graphics/map/TileConfiguration6.S")
+                )
             for mid in range(1024):
                 pix = [[(0, 0, 0)] * 16 for _ in range(16)]
                 for ci, entry in enumerate(fq6[mid]):
@@ -848,7 +864,9 @@ class Fe8CorpusContext:
             return True
         if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_h_pairs_by_tileset"):
             return True
-        fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
+        fq1 = self.full_quads.get(tc_num) or self._ref_fq1
+        if fq1 is None:
+            return True
         _, ftr1, _, fbr1 = fq1[m1]
         ftl2, _, fbl2, _ = fq1[m2]
         return ((ftr1, fbr1), (ftl2, fbl2)) in self.van_qh_1
@@ -867,7 +885,9 @@ class Fe8CorpusContext:
             return True
         if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_v_pairs_by_tileset"):
             return True
-        fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
+        fq1 = self.full_quads.get(tc_num) or self._ref_fq1
+        if fq1 is None:
+            return True
         _, _, fbl1, fbr1 = fq1[m1]
         ftl2, ftr2, _, _ = fq1[m2]
         return ((fbl1, fbr1), (ftl2, ftr2)) in self.van_qv_1
@@ -1233,6 +1253,8 @@ def evaluate_and_optionally_fix(
                         )
 
         elif kind == "tc2_grass_halo":
+            if tc_num != 2:
+                continue
             grass_lawn = {int(v) for v in rule.get("grass_lawn_mts", [])}
             fringe_by_dirs = {
                 frozenset(d for d in k.split(",") if d): int(v)
@@ -1407,6 +1429,8 @@ def evaluate_and_optionally_fix(
                                 )
 
         elif kind == "tc6_green_sand_cut":
+            if tc_num != 6:
+                continue
             thresh = float(rule.get("green_share_cut_threshold", 0.5))
             lo_thresh = float(rule.get("sand_share_max_threshold", 0.125))
             nat = set(rule.get("natural_terrains", DEFAULT_TC6_NATURAL_TERRAINS))

@@ -419,6 +419,30 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertTrue(any(f.rule_id == "strict-sub" and f.severity == "error" for f in f_scoped))
             self.assertNotIn(516, scoped_ctx.suggest_candidates(2, [[522, 521]], 1, 0, "TERRAIN_ROAD", limit=1024))
 
+            # 12. Round-6 regressions:
+            # - TC4-only ruleset builds TC1 meadow reference sets without requiring tileset "1"
+            # - unscoped tc6_green_sand_cut / tc2_grass_halo rules safely skip non-matching tilesets
+            tc4_only_doc = {
+                "version": 1,
+                "tilesets": {"4": self.rules_doc["tilesets"]["4"]},
+                "rules": [{"id": "sub4", "kind": "subtile_edges", "severity": "error"}],
+            }
+            tc4_ctx = map_lint.Fe8CorpusContext(ROOT, tc4_only_doc)
+            f_tc4, _, _ = map_lint.evaluate_and_optionally_fix(tc4_ctx, "tc4.mar", 4, [[99, 99], [99, 99]], apply_fixes=False)
+            self.assertEqual(f_tc4, [])
+
+            tc1_only_unscoped = {
+                "version": 1,
+                "tilesets": {"1": self.rules_doc["tilesets"]["1"]},
+                "rules": [
+                    {"id": "unscoped-tc6", "kind": "tc6_green_sand_cut", "severity": "error"},
+                    {"id": "unscoped-tc2", "kind": "tc2_grass_halo", "severity": "error"},
+                ],
+            }
+            tc1_unscoped_ctx = map_lint.Fe8CorpusContext(ROOT, tc1_only_unscoped)
+            f_unscoped, _, _ = map_lint.evaluate_and_optionally_fix(tc1_unscoped_ctx, "tc1.mar", 1, [[66]], apply_fixes=False)
+            self.assertEqual(f_unscoped, [])
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
