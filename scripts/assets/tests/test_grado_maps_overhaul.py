@@ -1441,7 +1441,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             3: [("FLOOR3", [721, 722, 783, 784, 785, 821, 822])],
             4: [("MEADOW", [66, 67, 98, 99, 130, 131, 132, 162, 163, 164, 165])],
             5: [("FLOOR5", [721, 722, 821, 822])],
-            6: [("SAND6", [305, 433]), ("DESERT6", [877, 878, 909, 910, 941, 942, 973, 974]), ("MEADOW", [66, 98, 130])],
+            6: [
+                ("SAND6", [305, 433, 434]),
+                ("DESERT6", [813, 845, 877, 878, 909, 910, 941, 942, 973, 974]),
+                ("MEADOW", [66, 98, 130, 164]),
+            ],
             8: [("FLOOR8", [946, 948, 979, 1013])],
         }
         ot_by_tc = {
@@ -1457,6 +1461,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     for q in qs[mt_idx]:
                         tid, fl = q & 0x3FF, q & 0xC00
                         canon_by_4bpp[(ot_b[tid * 32 : (tid + 1) * 32].ljust(32, b"\x00"), fl)] = tag
+        # Solid-green TC6 8x8 meadow subtiles (tiles 0, 2, 3, 33, 34, 35 in any flip)
+        for tid6 in (0, 2, 3, 33, 34, 35):
+            sl6 = ot_by_tc[6][tid6 * 32 : (tid6 + 1) * 32].ljust(32, b"\x00")
+            for fl6 in (0x000, 0x400, 0x800, 0xC00):
+                canon_by_4bpp[(sl6, fl6)] = "MEADOW"
 
         def _q_key(ot_b: bytes, q: int) -> str | tuple[bytes, int]:
             tid, fl = q & 0x3FF, q & 0xC00
@@ -1592,6 +1601,89 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         })
         clearing_mts = frozenset({70, 71, 79, 102, 103, 111})
 
+        # Precompute TC6 16-pixel border green-share table from committed PNG/PAL sources
+        pal8_lines = [
+            ln.strip()
+            for ln in (ROOT / "graphics/map/MapPalette8.pal").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        pal8_count = int(pal8_lines[2])
+        pal8_rgb = [
+            tuple(int(v) for v in ln.split())
+            for ln in pal8_lines[3 : 3 + min(pal8_count, 160)]
+        ]
+        while len(pal8_rgb) < 160:
+            pal8_rgb.append((0, 0, 0))
+        with Image.open(ROOT / "graphics/map/ObjectType6.png") as im6:
+            im6_l = im6.convert("L")
+            w6, h6 = im6_l.size
+            px6 = im6_l.tobytes()
+        tc6_tiles: list[list[list[int]]] = []
+        for ty in range(0, h6, 8):
+            for tx in range(0, w6, 8):
+                tc6_tiles.append(
+                    [[(255 - px6[(ty + r) * w6 + tx + c]) // 17 for c in range(8)] for r in range(8)]
+                )
+        while len(tc6_tiles) < 1024:
+            tc6_tiles.append([[0] * 8 for _ in range(8)])
+        with Image.open(ROOT / "graphics/map/TileAnimations1_frame_0.png") as anim6:
+            anim6_l = anim6.convert("L")
+            aw6, ah6 = anim6_l.size
+            apx6 = anim6_l.tobytes()
+        anim_tid = 0x100
+        for ty in range(0, ah6, 8):
+            for tx in range(0, aw6, 8):
+                if anim_tid < 1024:
+                    tc6_tiles[anim_tid] = [
+                        [(255 - apx6[(ty + r) * aw6 + tx + c]) // 17 for c in range(8)] for r in range(8)
+                    ]
+                anim_tid += 1
+        tc6_full_mts = [
+            tuple(int(tok.strip(), 0) for tok in m.group(1).split(","))
+            for m in re.finditer(r"\bmetatile\s+([^\n]+)", (ROOT / "graphics/map/TileConfiguration6.S").read_text(encoding="utf-8"))
+        ]
+        tc6_mt_half_green: dict[
+            int,
+            tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]],
+        ] = {}
+
+        def _tc6_half_edges_green_share(
+            mt_id: int,
+        ) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]:
+            cached = tc6_mt_half_green.get(mt_id)
+            if cached is not None:
+                return cached
+            pix = [[(0, 0, 0)] * 16 for _ in range(16)]
+            for ci, entry in enumerate(tc6_full_mts[mt_id]):
+                tid = entry & 0x3FF
+                hf = (entry >> 10) & 1
+                vf = (entry >> 11) & 1
+                pidx = (entry >> 12) & 0xF
+                if pidx >= 10:
+                    pidx = 0
+                ox = 8 if (ci & 1) else 0
+                oy = 8 if (ci & 2) else 0
+                sub = tc6_tiles[tid]
+                for r in range(8):
+                    sr = 7 - r if vf else r
+                    for c in range(8):
+                        sc = 7 - c if hf else c
+                        pix[oy + r][ox + c] = pal8_rgb[pidx * 16 + sub[sr][sc]]
+            n_l = sum(1 for c in range(8) if pix[0][c][1] - pix[0][c][0] > 15) / 8.0
+            n_r = sum(1 for c in range(8, 16) if pix[0][c][1] - pix[0][c][0] > 15) / 8.0
+            s_l = sum(1 for c in range(8) if pix[15][c][1] - pix[15][c][0] > 15) / 8.0
+            s_r = sum(1 for c in range(8, 16) if pix[15][c][1] - pix[15][c][0] > 15) / 8.0
+            w_t = sum(1 for r in range(8) if pix[r][0][1] - pix[r][0][0] > 15) / 8.0
+            w_b = sum(1 for r in range(8, 16) if pix[r][0][1] - pix[r][0][0] > 15) / 8.0
+            e_t = sum(1 for r in range(8) if pix[r][15][1] - pix[r][15][0] > 15) / 8.0
+            e_b = sum(1 for r in range(8, 16) if pix[r][15][1] - pix[r][15][0] > 15) / 8.0
+            res = ((n_l, n_r), (s_l, s_r), (w_t, w_b), (e_t, e_b))
+            tc6_mt_half_green[mt_id] = res
+            return res
+
+        def _tc6_half_cut(a: float, b: float) -> bool:
+            return (a >= 0.5 and b <= 0.125) or (b >= 0.5 and a <= 0.125)
+
         def _audit_maps_004(grids: dict[str, list[list[int]]]) -> list[str]:
             errs: list[str] = []
             tc2 = self.tile_configs[2]
@@ -1688,11 +1780,14 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if (tr1, tl2) not in univ_h or (br1, bl2) not in univ_h:
                                 tc2_lawn_tree_h = tc_num == 2 and m1 == 578 and "W" in tc2_fringe_dirs.get(m2, frozenset())
                                 tc2_wall_curb_h = tc_num == 2 and m1 == 489 and m2 == 484 and x + 2 < w and g[y][x + 2] == 977
-                                tc6_palm_or_tuft_h = tc_num == 6 and (
+                                tc6_palm_or_shore_h = tc_num == 6 and (
                                     (m1 == 192 and tcs[m2] in {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
-                                    or (m1 == 231 and m2 == 433)
+                                    or (m1 == 264 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_DESERT"})
+                                    or (m1 == 273 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_DESERT"})
+                                    or (m1 == 304 and m2 == 235)
+                                    or (m1 == 198 and m2 == 273)
                                 )
-                                if not (tc2_lawn_tree_h or tc2_wall_curb_h or tc6_palm_or_tuft_h):
+                                if not (tc2_lawn_tree_h or tc2_wall_curb_h or tc6_palm_or_shore_h):
                                     errs.append(
                                         f"{ch_all} ({x},{y})->({x+1},{y}) subtile seam {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})"
                                     )
@@ -1702,11 +1797,13 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if (bl1, tl2) not in univ_v or (br1, tr2) not in univ_v:
                                 tc2_lawn_tree_v = tc_num == 2 and m1 == 578 and "N" in tc2_fringe_dirs.get(m2, frozenset())
                                 tc2_shadow_curb_v = tc_num == 2 and m1 in (422, 484) and m2 in (521, 522)
-                                tc6_palm_or_tuft_v = tc_num == 6 and (
+                                tc6_palm_or_shore_v = tc_num == 6 and (
                                     (192 in (m1, m2) and {tcs[m1], tcs[m2]} <= {"TERRAIN_FOREST", "TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT"})
-                                    or (m1 == 433 and m2 == 198)
+                                    or (m1 in (230, 236) and m2 == 198)
+                                    or (m1 == 303 and m2 == 235)
+                                    or (m1 == 273 and tcs[m2] in {"TERRAIN_SAND", "TERRAIN_DESERT"})
                                 )
-                                if not (tc2_lawn_tree_v or tc2_shadow_curb_v or tc6_palm_or_tuft_v):
+                                if not (tc2_lawn_tree_v or tc2_shadow_curb_v or tc6_palm_or_shore_v):
                                     errs.append(
                                         f"{ch_all} ({x},{y})->({x},{y+1}) subtile seam {m1} ({tcs[m1]}) -> {m2} ({tcs[m2]})"
                                     )
@@ -1751,9 +1848,37 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     if mt in tc5_grass_road_mts or (y == 11 and x >= 10 and mt != 756):
                         errs.append(f"CH02 ({x},{y}) grass-tuft road shadow {mt} under stone wall")
 
-            # CH08 (15, 1) sand continuity & CH17 (10, 3) pillar base shadow
-            if self.tile_configs[6][grids["CH08"][1][15]] != "TERRAIN_SAND":
-                errs.append(f"CH08 (15,1) expected TERRAIN_SAND, got {self.tile_configs[6][grids['CH08'][1][15]]}")
+            # CH08 (TC6) per-8px subtile half-edge green-to-sand & oasis-shoreline continuity
+            tc6_natural = frozenset({
+                "TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE",
+            })
+            tc6_ruins_south = frozenset({781, 782, 783})
+            g08 = grids["CH08"]
+            tcs6 = self.tile_configs[6]
+            h08, w08 = len(g08), len(g08[0])
+            for y in range(h08):
+                for x in range(w08):
+                    m1 = g08[y][x]
+                    if m1 in (692, 629) and y + 1 < h08 and tcs6[g08[y + 1][x]] != "TERRAIN_PLAINS":
+                        errs.append(
+                            f"CH08 ({x},{y})->({x},{y+1}) oasis bottom {m1} lacks TERRAIN_PLAINS shoreline ({tcs6[g08[y+1][x]]})"
+                        )
+                    if x + 1 < w08 and tcs6[m1] in tc6_natural and tcs6[g08[y][x + 1]] in tc6_natural:
+                        m2 = g08[y][x + 1]
+                        e1 = _tc6_half_edges_green_share(m1)[3]
+                        w2 = _tc6_half_edges_green_share(m2)[2]
+                        if _tc6_half_cut(e1[0], w2[0]) or _tc6_half_cut(e1[1], w2[1]):
+                            errs.append(f"CH08 ({x},{y})->({x+1},{y}) green-to-sand cut {m1}->{m2}")
+                    if y + 1 < h08:
+                        m2 = g08[y + 1][x]
+                        if (tcs6[m1] in tc6_natural and tcs6[m2] in tc6_natural) or (
+                            m1 in tc6_ruins_south and tcs6[m2] in tc6_natural
+                        ):
+                            s1 = _tc6_half_edges_green_share(m1)[1]
+                            n2 = _tc6_half_edges_green_share(m2)[0]
+                            if _tc6_half_cut(s1[0], n2[0]) or _tc6_half_cut(s1[1], n2[1]):
+                                errs.append(f"CH08 ({x},{y})->({x},{y+1}) green-to-sand cut {m1}->{m2}")
+
             if grids["CH17"][3][10] != 815:
                 errs.append(f"CH17 (10,3) expected pillar base shadow 815, got {grids['CH17'][3][10]}")
 
@@ -1844,6 +1969,30 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("CH05X (9,1)->(10,1) subtile seam 985" in e for e in np_errs))
         self.assertTrue(any("CH02 (15,4)->(15,5) subtile seam 426" in e for e in np_errs))
         self.assertTrue(any("CHFINAL (1,10)->(1,11) subtile seam 884" in e for e in np_errs))
+
+        # 9. CH08 (TC6) desert grass-to-sand cuts, anti-phase half-cuts, ruins cuts, & oasis shoreline
+        bad_ch08 = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch08["CH08"][1][14] = 231
+        bad_ch08["CH08"][1][15] = 433
+        bad_ch08["CH08"][2][15] = 198   # missing NE grass corner at (15,1)
+        bad_ch08["CH08"][8][15] = 813
+        bad_ch08["CH08"][8][16] = 270   # sliced East Oasis bottom shoreline (including 1/16-fringe sand 270)
+        bad_ch08["CH08"][7][0] = 66     # unbordered grass below desert palm (0,6)=192
+        bad_ch08["CH08"][5][12] = 66    # unbordered grass beneath stone ruins (12,4)=781
+        ch08_errs = _audit_maps_004(bad_ch08)
+        self.assertTrue(any("CH08 (14,1)->(15,1)" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (15,1)->(15,2)" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (15,7)->(15,8) green-to-sand cut 692->813" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (16,7)->(16,8) green-to-sand cut 629->270" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (0,6)->(0,7) green-to-sand cut 192->66" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (12,4)->(12,5) green-to-sand cut 781->66" in e for e in ch08_errs))
+
+        bad_ch08_antiphase = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch08_antiphase["CH08"][2][15] = 303  # anti-phase W-sand/E-grass beneath (15,1)=232 W-grass/E-sand
+        bad_ch08_antiphase["CH08"][2][16] = 270
+        bad_ch08_antiphase["CH08"][3][15] = 199
+        ap_errs = _audit_maps_004(bad_ch08_antiphase)
+        self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
 
 
 if __name__ == "__main__":

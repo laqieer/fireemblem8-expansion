@@ -1031,7 +1031,11 @@ interior `TERRAIN_PLAINS` pairs and closed `2x2`/`3x2` light-green clearings,
 and frame `CH04 (0, 3..5)` with the `3`-tile west-edge road curb (`760`, `790`,
 `792`); `CH02.tmx` uses clean stone wall caps and south-wall shadows
 `756`/`664`/`824` without grass-tuft `665`/`762` leaks or legacy wall seams;
-`CH08 (15..16, 1)` maintains `TERRAIN_SAND` continuity (`433`); `CH17 (10, 3)`
+`CH08` (`TC6`) connects its northeast ruins tuft `(14..15, 1..2)` via
+`(295, 232 / 264)`, frames the East Oasis `((660, 597), (692, 629))` bottom
+shoreline `(14..16, 8..9)` with `(66, 66, 198)` over `(273, 273, 433)`, uses
+inner corner `235` at `(1, 7)`, and has zero per-8px half-edge green-to-sand
+cuts across all natural, oasis, palm, and ruins-south boundaries; `CH17 (10, 3)`
 uses pillar base shadow `815` below Prayer Stele `719`; all 107 trilingual wiki
 pages (`zh-Hans`, `en`, `ja`) and 22 map PNGs validate cleanly; and `M9` (`22/22`)
 plus `M10` live `libmGBA` (`22/22` + `20/20`) campaigns pass uninterrupted.
@@ -1047,9 +1051,11 @@ or `CH09 (13, 4) -> 521`), an unbacked canopy-corner shadow (`170` on
 `CH07 (2, 3)` or `171` on `CH07 (11, 7)`), mismatched grass cap / forest shadow
 (`82` on `CH11 (3, 2)` or `161` on `CH11 (7, 0)`), unclosed clearing (`70` on
 `CH11 (8, 0)`), high-ID `TC1` plains seam (`742 -> 745` on `CH11 (0..1, 10)` or
-`CH16 (18..19, 10)`, or disallowed `593`/`624`), or non-plains seam (`CH03`
+`CH16 (18..19, 10)`, or disallowed `593`/`624`), non-plains seam (`CH03`
 forest `816 -> 99`, `CH00` `TC5` floor `814 -> 821`, `CH05X` `TC3` wall `985`,
-or `CHFINAL` `TC8` truncated floor stain `884 -> 946`) is reintroduced, or
+or `CHFINAL` `TC8` truncated floor stain `884 -> 946`), or `CH08` `TC6`
+green-to-sand / oasis-shoreline cut (`(15, 1) -> 433` or `(15..16, 8) -> (813, 433)`)
+is reintroduced, or
 grass-tuft road shadows (`665`, `762`) are restored under `CH02` castle walls.
 
 ### Interactions and save compatibility
