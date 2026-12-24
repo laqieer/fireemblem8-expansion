@@ -443,6 +443,21 @@ class MapQualityLintTests(unittest.TestCase):
             f_unscoped, _, _ = map_lint.evaluate_and_optionally_fix(tc1_unscoped_ctx, "tc1.mar", 1, [[66]], apply_fixes=False)
             self.assertEqual(f_unscoped, [])
 
+            # 13. Cross-format autofix (.mar -> .tmx and .tmx -> .mar) and invalid output extension exit 2
+            mar_to_tmx = Path(tmp) / "converted.tmx"
+            map_lint.lint_map(self.ctx, tc6_mar, mode="autofix", width=4, height=4, tileset=6, output_path=mar_to_tmx)
+            cw, ch, c_ids = tmx_adapter.parse_tmx(mar_to_tmx)
+            self.assertEqual((cw, ch, len(c_ids)), (4, 4, 16))
+
+            tmx_to_mar = Path(tmp) / "converted_back.mar"
+            map_lint.lint_map(self.ctx, mar_to_tmx, mode="autofix", tileset=6, output_path=tmx_to_mar)
+            self.assertEqual(len(tmx_to_mar.read_bytes()), 32)
+
+            self.assertEqual(
+                map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--autofix", "--output", str(Path(tmp) / "bad.bin")]),
+                2,
+            )
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

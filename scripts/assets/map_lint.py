@@ -1752,9 +1752,25 @@ def load_map_file(
     raise ValueError(f"{path}: unsupported map extension '{path.suffix}' (expected .mar or .tmx)")
 
 
+def _map_format_from_path(path: Path) -> str:
+    suf = path.suffix.lower()
+    if suf == ".mar":
+        return "mar"
+    if suf == ".tmx":
+        return "tmx"
+    raise ValueError(f"{path}: unsupported map extension '{path.suffix}' (expected .mar or .tmx)")
+
+
 def write_map_file(path: Path, fmt: str, grid: list[list[int]], template_tmx: Path | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if fmt not in ("mar", "tmx"):
+        raise ValueError(f"{path}: unsupported output format {fmt!r}")
     h, w = len(grid), len(grid[0])
+    for y in range(h):
+        for x in range(w):
+            mt = grid[y][x]
+            if not (0 <= mt < 1024):
+                raise ValueError(f"{path}: cell ({x},{y}) metatile {mt} is outside 0..1023; cannot serialize {fmt}")
+    path.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "mar":
         buf = bytearray(2 * w * h)
         for y in range(h):
@@ -1765,7 +1781,10 @@ def write_map_file(path: Path, fmt: str, grid: list[list[int]], template_tmx: Pa
 
     tiled_ver = "1.10.2"
     if template_tmx is not None and template_tmx.exists():
-        m = re.search(r'tiledversion="([^"]+)"', template_tmx.read_text(encoding="utf-8"))
+        try:
+            m = re.search(r'tiledversion="([^"]+)"', template_tmx.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            m = None
         if m:
             tiled_ver = m.group(1)
     rows_csv: list[str] = []
@@ -1831,10 +1850,16 @@ def lint_map(
     if mode == "autofix":
         if output_path is None:
             raise ValueError("autofix mode requires --output, --output-dir, or --in-place")
+        out_fmt = _map_format_from_path(output_path)
         if output_path.resolve() == map_path.resolve() and not all_edits:
             written = str(output_path)
         else:
-            write_map_file(output_path, fmt, cur_grid, template_tmx=map_path if fmt == "tmx" else None)
+            write_map_file(
+                output_path,
+                out_fmt,
+                cur_grid,
+                template_tmx=map_path if fmt == "tmx" and out_fmt == "tmx" else None,
+            )
             written = str(output_path)
 
     return MapLintReport(
