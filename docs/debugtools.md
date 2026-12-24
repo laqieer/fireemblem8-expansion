@@ -1,21 +1,335 @@
 # Debug-tools subsystem (issues #11, #125, and #126)
 
 This document is the single reference for the debug-tools subsystem built
-for issue #11: a release-safe config gate; a fixed-capacity, hardened
-contributor action-registration API (capacity/id/label/callback/reentrancy
-all explicitly validated); title/map/prep-screen hub hotkeys; the Chapter 2
-deterministic launcher; the issue #123 bounded chapter/skirmish selector
-(which supersedes the former standalone Chapter 4 action at stable built-in
-ID 4); the Weather/Fog actions; a bounded diagnostics foundation (log
-ring + non-fatal assert record); five bounded validated tools (unit,
-convoy, flag/chapter, RNG, save-state); issue #125's cursor-selected typed
-unit inspector/editor; issue #126's bounded reversible music-preview action;
-and the playtest/host-test evidence that proves all of it. See
-`reports/debugtools_issue11_closure.md` for issue #11's original
-frozen-checklist mapping. The tester procedures are
-[`TC-DEBUGTOOLS-PROTOTYPE-003`](test-cases/debugtools.md#tc-debugtools-prototype-003-cursor-selected-bounded-unit-inspectoreditor)
+for issue #11 (and extended by issues #123–#128, #583, #584, #599, and
+#610). Manual testers can start directly with the
+[Tester User Guide & Manual](#tester-user-guide--manual) below; engineers
+and contributors can jump to the [implementation and API reference](#files)
+that follows it.
+
+See `reports/debugtools_issue11_closure.md` for issue #11's original
+frozen-checklist mapping, and [`docs/test-cases/debugtools.md`](test-cases/debugtools.md)
+for indexed verification procedures including
+[`TC-DEBUGTOOLS-PROTOTYPE-003`](test-cases/debugtools.md#tc-debugtools-prototype-003-cursor-selected-bounded-unit-inspectoreditor),
+[`TC-DEBUGTOOLS-PROTOTYPE-004`](test-cases/debugtools.md#tc-debugtools-prototype-004-preview-bounded-music-and-restore-its-owner),
+[`TC-DEBUGTOOLS-USABILITY-001`](test-cases/debugtools.md#tc-debugtools-usability-001-functional-weatherfog-titleprep-context-gating-direct-fast-boot-unitconvoyflag-usability-and-r-helpbox),
 and
-[`TC-DEBUGTOOLS-PROTOTYPE-004`](test-cases/debugtools.md#tc-debugtools-prototype-004-preview-bounded-music-and-restore-its-owner).
+[`TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001`](test-cases/debugtools.md#tc-debugtools-diagnostics-refresh-001-diagnostics-refresh-vram-safety-consistent-engine-proc-count-flag-prep-gatingpending-turn-banner-and-savebgm-polish).
+
+## Tester User Guide & Manual
+
+This manual explains how to build a debug ROM, open and navigate the
+in-game Debug Tools hub, and operate every built-in tool and diagnostics
+view during manual playtesting.
+
+### 1. Building a debug ROM vs. release ROM
+
+Debug Tools are **enabled automatically in modern debug builds** and
+**completely compiled out of modern release builds** (`0` byte release
+impact).
+
+```bash
+# Default English modern debug ROM (Debug Tools enabled)
+make MODERN_CONFIG=debug
+
+# Project / CJK example: Restoration of Grado primary debug ROM (en,ja,zh-Hans; default en — switch locale in-game, or use FE8_PROJECT_PROFILE=zh-Hans-backup for zh-Hans default)
+make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug
+
+# Modern release ROM (Debug Tools omitted; SELECT+R does nothing)
+make MODERN_CONFIG=release
+```
+
+Output ROMs live under `build/expansion-modern/debug/aapcs/fireemblem8.gba`
+(or `build/projects/<project>/<profile>/debug/aapcs/fireemblem8.gba` for
+project builds). Load the `.gba` file in mGBA or another GBA emulator.
+
+### 2. Opening, navigating, and closing the Debug Hub
+
+| Control | Where it works | Effect |
+| --- | --- | --- |
+| **`SELECT + R`** | Title Screen (idle), Prep `AtMenu` / `PrepMapMenu` / View-Map, Map Player Phase (idle) | Opens the **Debug Tools** hub (`DBGTOOLS` / `调试工具`). Repeating `SELECT + R` while open is safely ignored. |
+| **`UP` / `DOWN`** | Hub and all submenus | Moves the selection cursor between rows. |
+| **`L` / `R`** | Inside the Hub root menu | Cycles pages: **Actions Page 1 (`1/2`)** ↔ **Actions Page 2 (`2/2`)** ↔ **`State` (`状态`)** ↔ **`Engine` (`系统`)** (plus extra action pages if contributor actions are registered). |
+| **`R`** | Inside Map/Prep submenus (`Weather`, `Fog`, `Unit Inspect` & editors, `Convoy Inspect`, `Flag/Chapter`, `RNG Inspect`, `Save State`, `Music Preview`) | Opens a localized on-screen **Help Box** describing the highlighted row's controls (`B` closes the Help Box). Disabled on Title Screen. |
+| **`A`** | Hub and submenus | Opens the selected tool, confirms a staged edit, or triggers an action. |
+| **`B`** or **`Back` (`返回`)** | Hub and submenus | Cancels any unconfirmed preview, returns one level up, or closes the hub and restores the underlying screen cleanly. |
+
+**When `SELECT + R` intentionally does not open:**
+- During active **battles**, **battle animations**, **cutscenes/event scripts**,
+  **screen fades**, **camera movement**, **unit movement**, or **Link Arena**
+  — wait until normal idle control returns on Title Screen, Prep Screen, or
+  Player Phase.
+
+### 3. Context availability matrix
+
+The hub always keeps built-in action positions stable and grays out
+(`MENU_DISABLED`) tools that do not apply to the current screen. Pressing
+`A` on a grayed-out row plays the reject sound without modifying state.
+
+| Built-in tool (EN / `zh-Hans`) | Hub page | Title Screen | Prep `AtMenu` | Prep View-Map | Map Player Phase | Battle / Events |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1. `Fast Boot: Chapter 2` / `快速启动: 第2章` | `1/2` | Enabled (launches immediately) | Title-only handoff (use `Chapter/Skirmish` here) | Title-only handoff (use `Chapter/Skirmish` here) | Title-only handoff (use `Chapter/Skirmish` here) | Unavailable (hub does not open) |
+| 2. `Weather` / `天气` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 3. `Fog` / `迷雾` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 4. `Chapter/Skirmish` / `章节/魔物战` | `1/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 5. `Unit Inspect` / `单位查看` | `1/2` | Disabled (gray) | Disabled (gray) | Enabled | Enabled | Unavailable (hub does not open) |
+| 6. `Convoy Inspect` / `运输队查看` | `1/2` | Disabled (gray) | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 7. `Flag/Chapter` / `标记/章节` | `1/2` | Disabled (gray) | Enabled (flag only; phase rows gray) | Enabled (flag only; phase rows gray) | Enabled (all rows) | Unavailable (hub does not open) |
+| 8. `RNG Inspect` / `RNG查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 9. `Save State` / `保存状态` | `2/2` | Enabled (volatile RAM fixture loader, or `Save Blocked` if active) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Unavailable (hub does not open) |
+| 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) | Unavailable (hub does not open) |
+
+### 4. Built-in tool reference
+
+#### 1. `Fast Boot: Chapter 2` (`快速启动: 第2章`)
+- **What it does:** From the **Title Screen**, immediately launches
+  Chapter 2 directly onto the battle map (`LGAMECTRL_EXEC_BM_EXT`),
+  skipping the World Map tutorial and pre-chapter intro cutscenes.
+- **Controls:** Press **`A`** on the Title Screen hub to launch
+  immediately.
+- **Context note:** The pending launch flag is consumed only by
+  `Title_IDLE` / `GameControl_PostIntro`. Selecting this row from Prep or
+  Map does not launch immediately (and leaves the pending flag armed until
+  a later Title Screen return); to warp chapters directly from Prep or Map,
+  use tool #4 (**`Chapter/Skirmish`**) instead.
+- **Save safety:** Suppresses automatic boot-time suspend/song-room SRAM
+  writes during the jump so your existing save file is untouched.
+
+#### 2. `Weather` (`天气`)
+- **What it does:** Previews and applies any of the 7 GBA map weather
+  effects live (`Clear`, `Sand`, `Snow`, `Flurry`, `Rain`, `Night`, `Lave`
+  [vanilla FE8's literal `MSG_6B7` spelling for Lava] / `晴朗`, `沙暴`,
+  `雪`, `风雪`, `雨`, `夜晚`, `熔岩`).
+- **Controls:**
+  - **`LEFT` / `RIGHT`**: cycles through all 7 weather types and applies
+    each live immediately.
+  - **`A`**: re-applies the displayed weather (stays in the Weather
+    submenu).
+  - **`R`**: opens the Help Box.
+  - **`B`**: returns to the hub keeping the currently shown weather active.
+- **Availability:** Map Player Phase and Prep View-Map only (grayed out on
+  Title Screen and Prep `AtMenu`).
+
+#### 3. `Fog` (`迷雾`)
+- **What it does:** Toggles Fog of War and adjusts vision range (`0` = `OFF`
+  / `关`, `1`–`8` = `ON <N>` / `开 <N>`), including activating fog on
+  chapters that normally have no fog.
+- **Controls:**
+  - **`LEFT` / `RIGHT`**: steps vision range (`0` ↔ `1..8`; stepping `RIGHT`
+    from `0` jumps straight to the chapter's natural fog range, or `3` on
+    non-fog chapters).
+  - **`A`**: toggles directly between `OFF` (`0`) and default fog (`3` or
+    the chapter's initial fog range).
+  - **`R`**: opens the Help Box.
+  - **`B`**: returns to the hub.
+- **Availability:** Map Player Phase and Prep View-Map only (grayed out on
+  Title Screen and Prep `AtMenu` so Title/Prep backgrounds are never
+  blacked out).
+
+#### 4. `Chapter/Skirmish` (`章节/魔物战`)
+- **What it does:** Jumps straight into any valid campaign chapter or
+  skirmish discovered from the active ROM's chapter metadata (supports
+  Eirika/Ephraim routes and project-specific chapter rosters).
+- **Controls:**
+  - **`LEFT` / `RIGHT`**: cycles through available chapter and skirmish
+    targets.
+  - **`A`**: launches directly into the selected target.
+  - **`L + A`** (hold `L` while pressing `A` on Chapter 4): uses the
+    compatibility route that traverses into Chapter 4 Prep Screen.
+  - **`B`**: cancels back to the hub.
+- **Save safety:** Creates transient RAM chapter state and suppresses
+  automatic boot-time SRAM writes.
+
+#### 5. `Unit Inspect` (`单位查看`)
+- **How to target a unit:** Move the map cursor directly onto any unit
+  (Blue, Red, or Green) before pressing `SELECT + R`. Opening `Unit Inspect`
+  on an empty tile safely rejects with a `UNIT N/A` (`无单位`) status line.
+- **Root menu layout:**
+  - Top banner: `<Unit Name> <curHP>/<maxHP>`
+  - Rows 0–1 (read-only): localized **`Unit`** (`人物`) name and **`Class`**
+    (`职业`) name. The cursor automatically starts on row 2.
+  - Row 2 — **`Confirm Heal to Full`** (`完全恢复`): presses **`A`** to
+    restore current HP to Max HP immediately and refresh the map.
+  - Row 3 — **`Edit HP`** (`编辑生命`): opens the Current HP editor (`1` to
+    current Max HP).
+  - Row 4 — **`Edit Stats`** (`编辑能力`): opens bounded editors for
+    `Max HP`, `Power`, `Skill`, `Speed`, `Defense`, `Resistance`, and `Luck`
+    (clamped to the unit's class caps).
+  - Row 5 — **`Edit AI`** (`编辑AI`): adjusts `AI A` (`AI1`) and `AI B`
+    (`AI2`) numeric IDs with concise preset labels beside each number (e.g.,
+    `0 AtkRng` / `0 范围攻击`, `0 Pursue` / `0 主动追击`, `3 Stay` / `3 原地待命`).
+  - Row 6 — **`Confirm Clear Status`** (`清除状态`): shows the active status
+    and remaining turns (e.g., `Poison 5` / `中毒 5`, or `--` when healthy);
+    press **`A`** to clear any clearable status (`Poison`, `Sleep`,
+    `Silence`, `Berserk`, `Petrify`, etc.). Disabled (gray) when the unit
+    has no clearable status.
+  - Row 7 — **`Back`** (`返回`): returns to the hub.
+- **Inside `Edit HP`, `Edit Stats`, and `Edit AI`:**
+  - **`LEFT` / `RIGHT`**: previews `-1` / `+1` without mutating the unit yet.
+  - **`A`**: commits the highlighted field's previewed value to the unit.
+  - **`R`**: opens the Help Box.
+  - **`B`**: discards any unconfirmed preview and returns to `Unit Inspect`.
+- **Availability:** Map Player Phase and Prep View-Map only (grayed out on
+  Title Screen and Prep `AtMenu`). Note: if you want a full-screen battle/stat
+  balance editor for all four factions, see the separate optional feature
+  [`docs/unit_stat_debug_menu.md`](unit_stat_debug_menu.md)
+  (`EXPANSION_UNIT_STAT_DEBUG_MENU=1`).
+
+#### 6. `Convoy Inspect` (`运输队查看`)
+- **What it does:** Displays convoy occupancy (`CONVOY <used>/100` /
+  `运输队 <used>/100`), lets you add any valid item at full durability, and
+  lets you browse all items currently stored in the convoy.
+- **Controls:**
+  - Row 0 — **`+<ID> <Item Name>`**: press **`LEFT` / `RIGHT`** to step
+    through valid item IDs (`1..ITEM_ID_CONFIGURED_CAP`, including starter/
+    expansion items; defaults to Vulnerary `+6C`), press **`L`** to jump
+    ahead `+10` valid items, and press **`A`** to add one full-durability
+    copy to the convoy (safe logged no-op if convoy is full at `100/100`).
+  - Row 1 — **`View`** (`查看`): displays `View: Empty` (`查看: 空`) when
+    empty, or `<slot>/<count> <Item Name>(<uses>)` when occupied. Press
+    **`LEFT` / `RIGHT`** while highlighted on row 1 to browse every occupied
+    convoy slot without modifying anything.
+  - **`R`**: opens the Help Box for row 0 or row 1.
+  - **`B`** / **`Back`**: returns to the hub.
+- **Availability:** Map Player Phase, Prep `AtMenu`, and Prep View-Map
+  (grayed out on Title Screen).
+
+#### 7. `Flag/Chapter` (`标记/章节`)
+- **What it does:** Inspects and toggles chapter event flags and queues
+  transient next-phase turn or Red/Green faction overrides.
+- **Top banner:**
+  - Normal: `C<chapter> T<turn> R:<mode> G:<mode>` (e.g.,
+    `C2 T1 R:CPU G:CPU` / `C2 T1 R:电脑 G:电脑`).
+  - When a turn override is queued: `C<chapter> T<current>><target>` (e.g.,
+    `C2 T1>2`), with the corresponding turn row highlighted green.
+- **Controls:**
+  - Row 0 — **`FLAG <id>:ON/OFF`** (`标记 <id>:开/关`): defaults to scratch
+    flag `39`. Press **`LEFT` / `RIGHT`** to pick any valid chapter flag ID
+    (`1` to `GetChapterFlagBitsSize()*8 - 1`, normally `1..39`), and press
+    **`A`** to toggle it `ON` / `OFF`.
+  - Rows 1–2 — **`Apply Turn +1`** / **`Apply Turn -1`** (`回合数 +1` /
+    `回合数 -1`): queues a **next-phase-boundary** turn override
+    (`current + 1` or `current - 1`). It takes effect on the next phase
+    switch (when Player Phase ends) and automatically keeps persistent
+    suspend/chapter-stat turn counts clean.
+  - Rows 3–6 — **`Apply R CPU`**, **`Apply R Block`**, **`Apply G CPU`**,
+    **`Apply G Block`** (`红军:电脑控制`, `红军:禁止行动`, `绿军:电脑控制`,
+    `绿军:禁止行动`): highlights the currently active/queued mode in green.
+    Selecting `Block` skips that faction's AI actions on its upcoming phase
+    (traps still process normally) and restores normal AI automatically
+    afterward.
+  - **`R`**: opens the Help Box for the highlighted row.
+  - **`B`** / **`Back`**: returns to the hub without queuing an override.
+- **Important rules to remember:**
+  - **Only 1 phase-control override can be pending at a time.** If you queue
+    `Apply Turn +1` (`C2 T1>2`), subsequent clicks on `Apply R Block` or
+    `Apply Turn +1` reject until the next phase transition consumes the
+    pending request.
+  - **Map Player Phase only for rows 1–6:** On Prep Screen (`AtMenu` or
+    View-Map), rows 1–6 are grayed out (`MENU_DISABLED`) while row 0
+    (`FLAG`) stays usable.
+
+#### 8. `RNG Inspect` (`RNG查看`)
+- **What it does:** Samples the current first RNG seed word in the top
+  banner (`RNG SEED <XXXX>` / `随机种子 <XXXX>`) and lets you reseed the
+  RNG to a deterministic debug seed (`0x1EE7C0DE`).
+- **Controls:** Press **`A`** on **`Confirm Reseed`** (`重设随机数`) to
+  reseed immediately, **`R`** for the Help Box, or **`B`** / **`Back`** to
+  cancel without changing RNG state.
+
+#### 9. `Save State` (`保存状态`)
+- **On Map and Prep Screens (read-only inspector):**
+  - Displays `Title Only (S:<N>)` / `仅标题画面 (S:<N>)` in the top banner
+    normally, or `Save Blocked` / `禁止保存` when a volatile RAM save
+    fixture is currently active and blocking SRAM writes. Offers **`Back`**
+    (`返回`) plus **`R`** for the Help Box, and never writes to SRAM.
+  - The `<N>` status code matches `enum SaveCompatState` (`include/save_format.h`):
+    `0` = Empty/erased SRAM, `1` = Legacy/vanilla save (no expansion
+    metadata), `2` = Corrupt header, `3` = Corrupt metadata, `4` = Current
+    compatible build, `5` = Older migratable format, `6` = Newer unsupported
+    format, `7` = Config-incompatible epoch.
+- **On Title Screen (volatile RAM fixture loader):**
+  - Lets you test any existing SRAM save slot (`Game 0`, `Game 1`, `Game 2`,
+    or `Suspend` / `最新中断`) in **volatile RAM only** with hard SRAM write
+    blocking so your real `.sav` file is never altered:
+    1. Pick a source slot (`Game 0`–`Game 2` or `Suspend`).
+    2. Optional overrides on the preview screen: press **`A`** on
+       **`Clears:`** (`通关次数:`) to cycle `0..12`, or **`A`** on
+       **`Name:`** (`军师名:`) to toggle `Fixture` (`测试`) vs. `Keep`
+       (`保留`).
+    3. Select **`Arm RAM`** (`准备临时数据`).
+    4. On the final screen, hold **`L + R`** and press **`A`** on
+       **`Run RAM`** (`从RAM继续`) to boot the volatile copy (plain `A`
+       alone is intentionally rejected as a safety guard).
+    5. Soft reset (`A + B + START + SELECT`) or reboot clears the volatile
+       fixture and re-enables normal saving. See
+       [`docs/debug_save_fixtures.md`](debug_save_fixtures.md) for full
+       contract details.
+
+#### 10. `Music Preview` (`BGM查看`)
+- **What it does:** Browses and previews tracks from the Sound Room catalog
+  and automatically restores the previous BGM (or silence) when closed.
+- **Top banner:** `BGM <index>/<total> (#<hex song ID>)`, updating live as
+  you browse.
+- **Controls:**
+  - **`LEFT` / `RIGHT`**: cycles through valid Sound Room tracks.
+  - **`A`**: starts previewing the displayed track without closing the menu.
+  - **`R`**: opens the Help Box.
+  - **`B`** / **`Back`**: stops preview, restores the previous track, and
+    returns to the hub.
+
+### 5. Diagnostics views: `State` (`状态`) and `Engine` (`系统`)
+
+Press **`L`** or **`R`** inside the Debug Hub root menu to switch to the
+two read-only live diagnostics pages. The cursor starts on **`Refresh`**
+(`更新`) so you can re-sample at any time with **`A`**, or exit with
+**`B`** / **`Back`** (`返回`).
+
+- **`State` (`状态`) rows:**
+  - Row 0: `CTX <TITLE|MAP|PREP> CLK <frames>` (`场景 … 时钟 …`)
+  - Row 1: `CH <id> T <turn> <PLAYER|ENEMY|NPC>` (or `CH N/A` / `章节 不可用` on Title Screen)
+  - Row 2: `W <weather> F <fog> XY <x>,<y>` (or `W N/A` / `天气 不可用` on Title Screen)
+  - Row 3: `U <slot> C <charId> J <classId>` (or `U N/A` / `单位 不可用` when the cursor is not on a unit)
+  - Row 4: `HP <cur>/<max>` (or `HP N/A` / `生命 不可用` when the cursor is not on a unit)
+  - Row 5: `RNG <w0> <w1> <w2>` (all three 16-bit RNG state words in hex)
+- **`Engine` (`系统`) rows:**
+  - Row 0: `PROC <live proc count> EVENT <0|1>` (`进程 … 事件 …`)
+  - Row 1: `ACT <registered actions> LOG <retained>/8` (`操作 … 日志 …`)
+  - Row 2: `WRITES <total log events>` (`写入 …`)
+  - Row 3: `LAST LOG <event code>` (`末日志 …`)
+  - Row 4: `ASSERT <non-fatal assert count>` (`断言 …`)
+  - Row 5: `LAST ASSERT <assert code>` (`末断言 …`)
+
+### 6. Quick troubleshooting & FAQ
+
+- **Why didn't `Apply Turn +1` change the turn number immediately?**
+  Turn and faction overrides are **next-phase-boundary** requests
+  (`TC-DEBUGTOOLS-PROTOTYPE-002`). Re-open `Flag/Chapter` to confirm the
+  banner shows `C<ch> T<cur>><target>` and the row is green, then end Player
+  Phase (`End` / `结束`) for it to take effect. Note that if you queue
+  `Turn +1` on Turn 1 (`T1>2`), Red/Green run on Turn 2 and the natural
+  Green→Blue phase switch then increments to Turn 3.
+- **Why did `Apply R Block` buzz/reject after I clicked `Apply Turn +1`?**
+  Only one phase-control request can be queued at a time; wait until the
+  pending turn override executes on phase change before queuing a faction
+  block.
+- **Why does `Save State` say `Title Only (S:4)` on the map?**
+  Loading volatile RAM save fixtures is only safe from the Title Screen. On
+  Map/Prep, `Save State` still inspects your live SRAM compatibility code
+  `(S:<N>)` read-only.
+- **Why is `Supply` / `Convoy` unavailable in gameplay on a custom project
+  chapter even after adding items with `Convoy Inspect`?**
+  `Convoy Inspect` adds items directly to the engine's convoy array, but a
+  downstream project (such as Restoration of Grado Chapter 1) may
+  intentionally lock the in-game Supply command until a later chapter. You
+  can always confirm stored items via row 1 (`View`) inside `Convoy Inspect`.
+- **Where is the full-screen all-faction unit stat balance menu?**
+  That is a separate opt-in compile flag
+  (`EXPANSION_UNIT_STAT_DEBUG_MENU=1`, opened from the live map menu); see
+  [`docs/unit_stat_debug_menu.md`](unit_stat_debug_menu.md).
+
+---
 
 ## Files
 
@@ -25,7 +339,7 @@ and
 | `src/debugtools_registry.c` | Registry storage, hub menu construction/diagnostics, title/map/prep hotkey checks, `gDebugToolsProbe` |
 | `src/debugtools_launcher.c` | The built-in "Fast Boot: Chapter 2" action, bootstrap-suppression observer, and source-compatible Chapter 4 initializer alias |
 | `src/debugtools_selector.c` | Built-in ID-4 Chapter/Skirmish submenu, metadata-derived target enumeration, typed one-shot request, and deferred live-map/prep GameControl handoff |
-| `src/debugtools_actions.c` (slice 2) | Built-in Weather/Fog actions: registers each as a bounded one-item submenu whose `MenuItemDef` reuses the dormant `DebugMenu_Weather*`/`DebugMenu_Fog*` functions in `src/bmdebug.c` by pointer, with its own Back/B handling |
+| `src/debugtools_actions.c` (slice 2 + issue #599) | Built-in Weather/Fog actions: self-contained bounded one-item submenus calling `SetWeather()` and `UpdateMapViewWithFog()` directly with context guards and `R`-button HelpBoxes (no `ProcScr_DebugMonitor` dependency; `src/bmdebug.c` stays untouched) |
 | `src/titlescreen.c` | The title-screen hotkey call site (`Title_IDLE`); also detects the pending launch request after the hub MenuProc closes, before deferred allocator cleanup releases session ownership |
 | `src/playerphase.c` (slice 2) | The map-phase hotkey call site: `PlayerPhase_MainIdle` calls `DebugTools_MapHotkeyCheck()` and returns immediately while the hub is active, as its first statements |
 | `src/prep_menuproc.c` (issue #583) | The main Prep menu / Prep map menu hotkey call site: `PrepMenu_CtrlLoop` guards against an active hub, calls `DebugTools_PrepHotkeyCheck()` ahead of bare `R`/`A`/`B`/`START` handling when idle (`!proc->do_help && !CheckInLinkArena() && (gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN)`), and redraws `AtMenu` / `PrepMapMenu` cleanly on hub close |
@@ -46,15 +360,13 @@ and
 | `tools/gba-playtest/tests/test_debugtools_registry.py` + `tools/gba-playtest/tests/c/*.c` | Host tests (see "Host tests" below) |
 
 This feature deliberately does **not** touch `src/bmdebug.c`, `src/uidebug.c`,
-or `src/menu_def.c` -- those dormant tools stay unreachable, and the
-Weather/Fog actions only ever reference their existing
-`DebugMenu_WeatherDraw/Idle`/`DebugMenu_FogDraw/Idle` functions **by
-pointer** from `src/debugtools_actions.c`. `src/debugtools_diag.c` and
-`src/debugtools_tools.c` (issue #11 closure) follow the identical
-by-pointer/never-copy discipline for the engine helpers they call
-(`SetUnitHp`, `UnitCheckStatCaps`, `ChangeUnitAi`, `SetUnitStatus`,
-`AddItemToConvoy`, `SetFlag`/`ClearFlag`, `SetLCGRNValue`,
-`ClassifySramSaveCompat`, etc. -- see "Five bounded validated tools" below).
+or `src/menu_def.c` -- those dormant tools stay unreachable, and
+`src/debugtools_actions.c` (updated by issue #599), `src/debugtools_diag.c`,
+and `src/debugtools_tools.c` call only existing engine helpers
+(`SetWeather`, `UpdateMapViewWithFog`, `SetUnitHp`, `UnitCheckStatCaps`,
+`ChangeUnitAi`, `SetUnitStatus`, `AddItemToConvoy`, `SetFlag`/`ClearFlag`,
+`SetLCGRNValue`, `ClassifySramSaveCompat`, etc. -- see "Five bounded
+validated tools" below).
 
 ## Config gate
 

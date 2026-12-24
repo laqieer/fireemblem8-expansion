@@ -92,7 +92,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/project_selection.md | laqieer | current | Explicit project/profile input providers, isolated outputs and TC-PROJECT-SELECTION-001
 - docs/save_format.md | laqieer | current | Save format + compatibility gate reference (issue #2)
 - docs/id_space.md | laqieer | current | Extensible ID space DEFAULT vs ACTIVE contract reference (issue #10)
-- docs/debugtools.md | laqieer | current | Debug-tools reference: action registry, hotkey hub, bounded chapter/skirmish selector, save fixtures, diagnostics, lifecycle/release safety, and non-goals (issues #11/#123/#127/#128)
+- docs/debugtools.md | laqieer | current | Debug-tools tester user guide/manual and engineering reference: action registry, hotkey hub, bounded chapter/skirmish selector, save fixtures, diagnostics, lifecycle/release safety, and non-goals (issues #11/#123/#127/#128/#599/#610/#621)
 - docs/debug_save_fixtures.md | laqieer | current | Typed volatile save-fixture isolation, confirmation, game-control, write-block, and recovery contract (issue #128)
 - docs/generated_data.md | laqieer | current | Full generated-data platform design/reference (issue #5)
 - docs/generated_data_tutorial.md | laqieer | current | Contributor-facing generated-data authoring walkthrough
