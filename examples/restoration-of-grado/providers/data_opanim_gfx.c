@@ -1,11 +1,15 @@
 #include "global.h"
 
-/* Restoration of Grado Opening Animation graphics provider (#600 / #609).
- * Runs 100% stock src/opanim-main.c and src/data/opanim.c while replacing:
- * 1) First-half 8 cut-in heroes & Lord names with Core 5 (Duessel, Amelia,
+/* Restoration of Grado Opening Animation & Start Info graphics provider (#600 / #609 / #624).
+ * Runs 100% stock src/opanim-main.c, src/opanim-healthsafetyscreen.c, and
+ * src/data/opanim.c while replacing:
+ * 1) Start-game 1st info screen (BG1/BG0/4bpp/pal) with the Restoration of
+ *    Grado bundled-example notice, trilingual wiki reminder, GitHub Issues &
+ *    Discussions bug-report reminder, and repository link.
+ * 2) First-half 8 cut-in heroes & Lord names with Core 5 (Duessel, Amelia,
  *    Cormag, Knoll, Natasha) + Original 3 (Vera, Perrin, Reva) and 1D OAM
  *    "Duessel" / "Amelia" name sprites.
- * 2) Second-half 11 non-returning Face Montage portraits with Grado's 8
+ * 3) Second-half 11 non-returning Face Montage portraits with Grado's 8
  *    original playable allies (Odo, Perrin, Reva, Rein, Vera, Falk, Halric,
  *    Elna) + Ingrid, Weiss, and Roderich, keeping all 24 returning Grado cast
  *    members (including Marisa in Seg 2) in their exact official segments.
@@ -404,7 +408,7 @@ u16 ALIGNED(4) Pal_GameIntroNintendo[] = INCBIN_U16("graphics/op_anim/GameIntroN
 u8 ALIGNED(4) Tsa_IntelligentSystems[] = INCBIN_U8("graphics/op_anim/IntelligentSystems.fetsa2.bin.lz");
 u8 ALIGNED(4) Img_IntelligentSystems[] = INCBIN_U8("graphics/op_anim/IntelligentSystems.feimg2.bin.lz");
 u16 ALIGNED(4) Pal_IntelligentSystems[] = INCBIN_U16("graphics/op_anim/IntelligentSystems.gbapal");
-u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG1[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreenBG1.tsa.bin.lz");
-u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG0[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreenBG0.tsa.bin.lz");
-u8 ALIGNED(4) Img_OpAnimHealthSafetyScreen[] = INCBIN_U8("graphics/op_anim/OpAnimHealthSafetyScreen.4bpp.lz");
-u16 ALIGNED(4) Pal_OpAnimHealthSafetyScreen[] = INCBIN_U16("graphics/op_anim/OpAnimHealthSafetyScreen.gbapal");
+u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG1[] = INCBIN_U8("graphics/op_anim/grado/StartInfoScreenBG1.tsa.bin.lz");
+u8 ALIGNED(4) Tsa_OpAnimHealthSafetyScreenBG0[] = INCBIN_U8("graphics/op_anim/grado/StartInfoScreenBG0.tsa.bin.lz");
+u8 ALIGNED(4) Img_OpAnimHealthSafetyScreen[] = INCBIN_U8("graphics/op_anim/grado/StartInfoScreen.4bpp.lz");
+u16 ALIGNED(4) Pal_OpAnimHealthSafetyScreen[] = INCBIN_U16("graphics/op_anim/grado/StartInfoScreen.gbapal");

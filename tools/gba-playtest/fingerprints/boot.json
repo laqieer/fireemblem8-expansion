@@ -8,13 +8,13 @@
     },
     {
       "frame": 60,
-      "framebuffer_hash": "fnv1a64-rgb24:aa44dbf1d49c5808",
+      "framebuffer_hash": "fnv1a64-rgb24:7d53a2ed2b18cdc4",
       "name": "boot-animation",
       "probes": []
     },
     {
       "frame": 120,
-      "framebuffer_hash": "fnv1a64-rgb24:aa44dbf1d49c5808",
+      "framebuffer_hash": "fnv1a64-rgb24:7d53a2ed2b18cdc4",
       "name": "boot-settled",
       "probes": []
     }

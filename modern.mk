@@ -3062,7 +3062,7 @@ MODERN_ROM := $(MODERN_OUTPUT_DIR)/fireemblem8.gba
 MODERN_ROM_HEADER_VERIFIER := scripts/modernize/verify_rom_header.py
 MODERN_ROM_HEADER_FINALIZER := scripts/modernize/finalize_rom_header.py
 MODERN_BOOT_SCENARIO := tools/gba-playtest/scenarios/boot.json
-MODERN_BOOT_FINGERPRINT := tools/gba-playtest/fingerprints/boot.json
+MODERN_BOOT_FINGERPRINT := $(or $(FE8_PROJECT_BOOT_FINGERPRINT),tools/gba-playtest/fingerprints/boot.json)
 MODERN_TITLE_SCENARIO := tools/gba-playtest/scenarios/title-progression.json
 MODERN_TITLE_FINGERPRINT := tools/gba-playtest/fingerprints/title-progression-modern-$(MODERN_CONFIG).json
 # Unlike MODERN_TITLE_SCENARIO above, the debugtools scenario path itself

@@ -27,6 +27,7 @@ FE8_PROJECT_DEFAULT_PROFILE := default
 FE8_PROJECT_REQUIRED_SETTINGS :=
 FE8_PROJECT_INHERIT := $(FE8_PROJECT_MODULES)
 FE8_PROJECT_REPLACE :=
+FE8_PROJECT_BOOT_FINGERPRINT :=
 else
 FE8_PROJECT_DIR := examples/$(FE8_PROJECT)
 FE8_PROJECT_DECLARATION := $(FE8_PROJECT_DIR)/project.mk
@@ -207,6 +208,21 @@ ASSET_MANIFEST := $(FE8_PROJECT_SOURCE_assets)
 else
 ifneq ($(strip $(FE8_PROJECT_SOURCE_assets)),)
 $(error asset input requires the replace provider for assets)
+endif
+endif
+
+ifneq ($(strip $(FE8_PROJECT_BOOT_FINGERPRINT)),)
+ifeq ($(FE8_PROJECT),default)
+$(error FE8_PROJECT_BOOT_FINGERPRINT is only supported for non-default projects)
+endif
+ifneq ($(words $(FE8_PROJECT_BOOT_FINGERPRINT)),1)
+$(error FE8_PROJECT_BOOT_FINGERPRINT requires one path)
+endif
+ifneq ($(filter $(FE8_PROJECT_DIR)/%.json,$(FE8_PROJECT_BOOT_FINGERPRINT)),$(FE8_PROJECT_BOOT_FINGERPRINT))
+$(error FE8_PROJECT_BOOT_FINGERPRINT must belong to $(FE8_PROJECT_DIR): '$(FE8_PROJECT_BOOT_FINGERPRINT)')
+endif
+ifeq ($(wildcard $(FE8_PROJECT_BOOT_FINGERPRINT)),)
+$(error missing FE8_PROJECT_BOOT_FINGERPRINT: $(FE8_PROJECT_BOOT_FINGERPRINT))
 endif
 endif
 

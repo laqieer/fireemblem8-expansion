@@ -1083,5 +1083,107 @@ Temporary build and wiki-validation directories are removed automatically on
 test exit. Subjective map aesthetics remain supplementary visual inspection
 alongside deterministic subtile-seam, shadow-backing, runtime, and wiki checks.
 
+## TC-START-INFO-SCREEN-001: Modern start-game 1st info screen for default framework and Restoration of Grado
+
+- **Feature / originating issue:** `grado-title-opening-op` /
+  [issue #624](https://github.com/laqieer/fireemblem8-expansion/issues/624).
+- **Supported configuration or artifact:** modern AAPCS builds for
+  `FE8_PROJECT=default` (`debug` and `release`),
+  `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`,
+  `zh-Hans-backup`), and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`;
+  archival lane (`FE8_EXPANSION_MODERN_BUILD=0` / `make legacy`) negative control.
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  Pillow, `tools/gbagfx/gbagfx`, `tools/preproc/preproc`, the modern
+  `arm-none-eabi` toolchain, and headless `libmGBA`. Build the default modern
+  release ROM (`make expansion-modern-rom MODERN_CONFIG=release MODERN_ABI=aapcs`)
+  and Restoration of Grado primary ROM
+  (`make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`)
+  before running live assertions with `START_INFO_REQUIRE_LIVE_ROM=1`.
+
+### Actions
+
+1. Run `python3 scripts/assets/start_info_screen.py --check`.
+2. Run
+   `START_INFO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_start_info_screen -v`
+   (omit `START_INFO_REQUIRE_LIVE_ROM=1` for host + `gbagfx` + ARM-object
+   checks without built ROMs).
+3. Run
+   `python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v`.
+4. Run `make expansion-modern-boot-check expansion-modern-title-check MODERN_CONFIG=release MODERN_ABI=aapcs`,
+   `make expansion-modern-boot-check expansion-modern-title-check MODERN_CONFIG=debug MODERN_ABI=aapcs`,
+   and `make expansion-modern-boot-check FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`.
+
+### Expected result
+
+Committed assets under `graphics/op_anim/expansion/StartInfoScreen.{png,pal}`,
+`StartInfoScreenBG{0,1}.tsa.bin` (default modern framework) and
+`graphics/op_anim/grado/StartInfoScreen.{png,pal}`,
+`StartInfoScreenBG{0,1}.tsa.bin` (Restoration of Grado) match
+`scripts/assets/start_info_screen.py --check` byte-for-byte, use CRLF JASC
+`.pal` files converting to 32-byte `.gbapal` palettes, stay strictly under the
+`768`-tile (`0x6000`-byte) BG0-screenbase VRAM cap (`212` and `299` tiles),
+reserve tile `0` as all-transparent, render 100%-opaque BG1 notices with zero
+transparent bleed, and place BG0's pulsing `"Press any button to continue."`
+prompt strictly inside `y = 136..155` over BG1's pure-white backing. The default
+screen states that this is a fan project built on the
+`laqieer/fireemblem8-expansion` framework and displays
+`github.com/laqieer/fireemblem8-expansion`; the Restoration of Grado screen
+states that Restoration of Grado is a bundled example project of the
+`laqieer/fireemblem8-expansion` framework, reminds players of the trilingual
+(`EN / JA / ZH-Hans`) player walkthrough and game-data wiki and bug reports /
+feedback via GitHub Issues & Discussions, and displays
+`github.com/laqieer/fireemblem8-expansion`. ARM-compiled objects embed
+`expansion/StartInfoScreen*` for `src/data/data_opanim_gfx.c` with
+`FE8_EXPANSION_MODERN_BUILD=1` and `grado/StartInfoScreen*` for
+`examples/restoration-of-grado/providers/data_opanim_gfx.c`. `MODERN_BOOT_FINGERPRINT`
+resolves to `tools/gba-playtest/fingerprints/boot.json` for `default` and
+`reference`, and to `examples/restoration-of-grado/boot_fingerprint.json` for
+all four non-`reference` Grado profiles. In live headless `libmGBA`, both ROMs
+match their decoded BG1 PPU models byte-for-byte at frame 120
+(`fnv1a64-rgb24:7d53a2ed2b18cdc4` default; `fnv1a64-rgb24:952fa4d5be045d7a`
+Grado), pulse BG0 strictly in `y >= 136` at frame 154 with zero top-region
+corruption, dismiss cleanly on `A`, and pass `expansion-modern-boot-check` and
+`expansion-modern-title-check` (with frames 300/600/900 of title progression
+unchanged).
+
+### Negative control
+
+Compiling `src/data/data_opanim_gfx.c` with `FE8_EXPANSION_MODERN_BUILD=0`
+(archival lane) keeps vanilla `graphics/op_anim/OpAnimHealthSafetyScreen*`
+byte-for-byte and legacy `tools/gba-playtest/fingerprints/title-progression.json`
+remains untouched (`fnv1a64-rgb24:aa44dbf1d49c5808` at frame 120).
+`test_start_info_screen.py` fails loudly on single-pixel hash tampering,
+`> 768`-tile VRAM overflow, BG0 pixels leaking into `y < 136`, or BG1
+transparent index `0` holes; `ProjectBootFingerprintSelectionTests` fails closed
+when `FE8_PROJECT_BOOT_FINGERPRINT` is supplied for `FE8_PROJECT=default`,
+points outside `$(FE8_PROJECT_DIR)`, references a missing file, or contains
+multiple paths.
+
+### Interactions and save compatibility
+
+Modern-only default asset switch (`#if FE8_EXPANSION_MODERN_BUILD` in
+`src/data/data_opanim_gfx.c`), project-scoped Grado override in
+`examples/restoration-of-grado/providers/data_opanim_gfx.c`, and optional
+`FE8_PROJECT_BOOT_FINGERPRINT` in `project_selection.mk` / `modern.mk`.
+Dependencies: `ProcScr_GameEarlyStartUI`, `tools/gbagfx/gbagfx`,
+`project_selection.mk`, `modern.mk`. Conflicts: none (`none`). Zero EWRAM/IWRAM
+or save-layout impact (`EXPANSION_SAVE_COMPAT_EPOCH` unchanged).
+
+### Automation
+
+- `START_INFO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_start_info_screen -v`
+  verifies generator determinism, `gbagfx` conversion, decoded BG0/BG1 PPU
+  bounds/hashes, negative controls, ARM-compiled modern/archival/Grado object
+  payloads, Make fingerprint selection, and live `libmGBA` PPU rendering and
+  button dismissal.
+- `python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v`
+  verifies `FE8_PROJECT_BOOT_FINGERPRINT` resolution and fail-closed guards.
+
+### Cleanup and limitations
+
+Temporary build-local test directories under `build/` are removed automatically
+on test exit. Subjective pixel-font legibility and visual polish are
+supplemented by 1x and 3x live `libmGBA` screenshot inspection.
+
 
 

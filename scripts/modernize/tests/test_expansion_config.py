@@ -5644,5 +5644,108 @@ class UnitStatDebugMenuFlagTests(unittest.TestCase):
         )
 
 
+class ProjectBootFingerprintSelectionTests(unittest.TestCase):
+    """Issue #624 optional FE8_PROJECT_BOOT_FINGERPRINT project-selection contract."""
+
+    def _run_project_selection(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["make", "--no-print-directory", "-s", "-f", "project_selection.mk", *args],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def _resolve_modern_boot_fingerprint(self, *args: str) -> str:
+        res = subprocess.run(
+            [
+                "make",
+                "--no-print-directory",
+                "-sn",
+                "NODEP=1",
+                "MODERN_DRY_RUN=1",
+                "MODERN_CONFIG=release",
+                "print-MODERN_BOOT_FINGERPRINT",
+                *args,
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        for line in res.stdout.splitlines():
+            if "MODERN_BOOT_FINGERPRINT is a " in line and "set to [" in line and line.rstrip().endswith("]"):
+                return line.split("set to [", 1)[1].rstrip()[:-1]
+        self.fail(f"could not parse MODERN_BOOT_FINGERPRINT from:\n{res.stdout}")
+
+    def test_default_and_grado_profiles_resolve_expected_boot_fingerprints(self):
+        for project, profile, expected in (
+            ("default", "default", ""),
+            ("restoration-of-grado", "reference", ""),
+            ("restoration-of-grado", "primary", "examples/restoration-of-grado/boot_fingerprint.json"),
+            ("restoration-of-grado", "en-backup", "examples/restoration-of-grado/boot_fingerprint.json"),
+            ("restoration-of-grado", "ja-backup", "examples/restoration-of-grado/boot_fingerprint.json"),
+            ("restoration-of-grado", "zh-Hans-backup", "examples/restoration-of-grado/boot_fingerprint.json"),
+        ):
+            res = self._run_project_selection(
+                "--eval=probe:;@printf '%s\\n' '$(FE8_PROJECT_BOOT_FINGERPRINT)'",
+                "probe",
+                f"FE8_PROJECT={project}",
+                f"FE8_PROJECT_PROFILE={profile}",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertEqual(res.stdout.strip(), expected, f"{project}/{profile}")
+
+        self.assertEqual(
+            self._resolve_modern_boot_fingerprint("FE8_PROJECT=default"),
+            "tools/gba-playtest/fingerprints/boot.json",
+        )
+        self.assertEqual(
+            self._resolve_modern_boot_fingerprint(
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/boot_fingerprint.json",
+        )
+
+    def test_invalid_project_boot_fingerprint_declarations_fail_closed(self):
+        cases = [
+            (
+                ["FE8_PROJECT=default", "FE8_PROJECT_BOOT_FINGERPRINT=tools/gba-playtest/fingerprints/boot.json"],
+                "only supported for non-default projects",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=tools/gba-playtest/fingerprints/boot.json",
+                ],
+                "must belong to examples/restoration-of-grado",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=examples/restoration-of-grado/does-not-exist.json",
+                ],
+                "missing FE8_PROJECT_BOOT_FINGERPRINT",
+            ),
+            (
+                [
+                    "FE8_PROJECT=restoration-of-grado",
+                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_BOOT_FINGERPRINT=examples/restoration-of-grado/a.json examples/restoration-of-grado/b.json",
+                ],
+                "requires one path",
+            ),
+        ]
+        for args, expected_err in cases:
+            with self.subTest(args=args):
+                res = self._run_project_selection("project-selection-config", *args)
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertIn(expected_err, res.stderr + res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
