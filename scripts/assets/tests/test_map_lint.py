@@ -458,6 +458,16 @@ class MapQualityLintTests(unittest.TestCase):
                 2,
             )
 
+            # 14. TMX 255-tile dimension limit enforced before writing (256x1 fails with exit 2)
+            wide_mar = Path(tmp) / "wide256.mar"
+            _write_mar_grid(wide_mar, [[66] * 256])
+            wide_tmx = Path(tmp) / "wide256.tmx"
+            self.assertEqual(
+                map_lint.main([str(wide_mar), "--width", "256", "--height", "1", "--tileset", "1", "--autofix", "--output", str(wide_tmx)]),
+                2,
+            )
+            self.assertFalse(wide_tmx.exists())
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"

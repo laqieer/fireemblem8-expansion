@@ -1182,10 +1182,18 @@ def evaluate_and_optionally_fix(
                     tr = tcs[mt]
                     wl = whitelists.get(tr)
                     if mt in disallowed or (wl is not None and mt not in wl):
-                        if mt in overrides and overrides[mt] != mt and ctx.is_mt_permitted(tc_num, overrides[mt]):
-                            sugs = [overrides[mt]]
+                        sugs_all = ctx.suggest_candidates(tc_num, work, x, y, tr, disallowed, wl, limit=1024)
+                        ov_mt = overrides.get(mt)
+                        if ov_mt is not None and ov_mt != mt and ctx.is_mt_permitted(tc_num, ov_mt):
+                            if ov_mt in sugs_all:
+                                sugs_all.remove(ov_mt)
+                                sugs = [ov_mt, *sugs_all[:4]]
+                            elif not sugs_all:
+                                sugs = [ov_mt]
+                            else:
+                                sugs = sugs_all[:5]
                         else:
-                            sugs = ctx.suggest_candidates(tc_num, work, x, y, tr, disallowed, wl)
+                            sugs = sugs_all[:5]
                         _record_or_fix(
                             x,
                             y,
@@ -1240,10 +1248,17 @@ def evaluate_and_optionally_fix(
                     if mt in s_mts and not (y + 1 < h and _safe_tr(tcs, work[y + 1][x]) in s_trs):
                         bad_dirs.append("south")
                     if bad_dirs:
-                        sugs = ctx.suggest_candidates(tc_num, work, x, y, tr, disallowed=all_shadow_mts)
+                        sugs_all = ctx.suggest_candidates(
+                            tc_num, work, x, y, tr, disallowed=all_shadow_mts, limit=1024
+                        )
                         fb = fallbacks.get(tr)
-                        if fb is not None and fb not in sugs and ctx.is_mt_permitted(tc_num, fb):
-                            sugs.insert(0, fb)
+                        if fb is not None and fb in sugs_all:
+                            sugs_all.remove(fb)
+                            sugs = [fb, *sugs_all[:4]]
+                        elif not sugs_all and fb is not None and ctx.is_mt_permitted(tc_num, fb):
+                            sugs = [fb]
+                        else:
+                            sugs = sugs_all[:5]
                         _record_or_fix(
                             x,
                             y,
@@ -1488,7 +1503,8 @@ def evaluate_and_optionally_fix(
                     if cuts == 0:
                         scored.append((0 if cand in sub_valid else 1, cand))
                 scored.sort()
-                return [c for _, c in scored[:5]]
+                sub_only = [c for s, c in scored if s == 0]
+                return (sub_only or [c for _, c in scored])[:5]
 
             def _fb6(key: str, default_cands: list[int]) -> list[int]:
                 vals = [int(v) for v in fb_cfg.get(key, default_cands)]
@@ -1779,13 +1795,16 @@ def write_map_file(path: Path, fmt: str, grid: list[list[int]], template_tmx: Pa
         path.write_bytes(bytes(buf))
         return
 
+    if not (1 <= w <= 255 and 1 <= h <= 255):
+        raise ValueError(f"{path}: TMX map dimensions {w}x{h} exceed tmx-safe-v1 1..255 limit")
+
     tiled_ver = "1.10.2"
     if template_tmx is not None and template_tmx.exists():
         try:
             m = re.search(r'tiledversion="([^"]+)"', template_tmx.read_text(encoding="utf-8"))
         except UnicodeDecodeError:
             m = None
-        if m:
+        if m and tmx_adapter.TILED_VERSION_RE.fullmatch(m.group(1)):
             tiled_ver = m.group(1)
     rows_csv: list[str] = []
     for y, row in enumerate(grid):
@@ -1801,7 +1820,12 @@ def write_map_file(path: Path, fmt: str, grid: list[list[int]], template_tmx: Pa
         + "\n".join(rows_csv)
         + "\n</data>\n </layer>\n</map>\n"
     )
-    path.write_text(xml_out, encoding="utf-8")
+    xml_bytes = xml_out.encode("utf-8")
+    if len(xml_bytes) > tmx_adapter.MAX_TMX_BYTES:
+        raise ValueError(
+            f"{path}: generated TMX ({len(xml_bytes)} bytes) exceeds {tmx_adapter.MAX_TMX_BYTES}-byte limit"
+        )
+    path.write_bytes(xml_bytes)
 
 
 def lint_map(
