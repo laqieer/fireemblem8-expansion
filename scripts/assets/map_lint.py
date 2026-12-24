@@ -237,6 +237,21 @@ def _tc6_halves_phase_match(
     )
 
 
+def _unpack_4bpp_subtiles(raw_4bpp: bytes) -> list[list[list[int]]]:
+    tiles: list[list[list[int]]] = []
+    for base in range(0, len(raw_4bpp), 32):
+        chunk = raw_4bpp[base : base + 32].ljust(32, b"\x00")
+        sub: list[list[int]] = []
+        for r in range(8):
+            row: list[int] = []
+            for c_byte in chunk[r * 4 : (r + 1) * 4]:
+                row.append(c_byte & 0x0F)
+                row.append((c_byte >> 4) & 0x0F)
+            sub.append(row)
+        tiles.append(sub)
+    return tiles
+
+
 def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(rules_path.read_text(encoding="utf-8"))
@@ -244,6 +259,8 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
         raise RulesetError(f"failed to load ruleset {rules_path}: {exc}") from exc
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise RulesetError(f"{rules_path}: ruleset 'version' must be 1")
+    if "description" in raw and not isinstance(raw["description"], str):
+        raise RulesetError(f"{rules_path}: 'description' must be a string")
     if "tilesets" in raw:
         tilesets = raw["tilesets"]
         if not isinstance(tilesets, dict):
@@ -255,6 +272,8 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
                 raise RulesetError(f"{rules_path}: tilesets key '{tc_k}' must be an integer string") from exc
             if tc_int <= 0 or not isinstance(tc_info, dict):
                 raise RulesetError(f"{rules_path}: tilesets['{tc_k}'] must be an object with positive id")
+            if "name" in tc_info and not isinstance(tc_info["name"], str):
+                raise RulesetError(f"{rules_path}: tilesets['{tc_k}'].name must be a string")
             if not isinstance(tc_info.get("tile_config_asm"), str) or not tc_info["tile_config_asm"].strip():
                 raise RulesetError(f"{rules_path}: tilesets['{tc_k}'].tile_config_asm must be a non-empty string")
             if not isinstance(tc_info.get("object_type_png"), str) or not tc_info["object_type_png"].strip():
@@ -294,11 +313,11 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
             raise RulesetError(f"{rules_path}: duplicate rule id '{rid}'")
         seen_ids.add(rid)
         kind = rule.get("kind")
-        if kind not in valid_kinds:
-            raise RulesetError(f"{rules_path}: rule '{rid}' has unsupported kind '{kind}'")
+        if not isinstance(kind, str) or kind not in valid_kinds:
+            raise RulesetError(f"{rules_path}: rule '{rid}' has unsupported kind {kind!r}")
         sev = rule.get("severity")
-        if sev not in ("error", "warning"):
-            raise RulesetError(f"{rules_path}: rule '{rid}' severity must be 'error' or 'warning', got '{sev}'")
+        if not isinstance(sev, str) or sev not in ("error", "warning"):
+            raise RulesetError(f"{rules_path}: rule '{rid}' severity must be 'error' or 'warning', got {sev!r}")
         if "enabled" in rule and not isinstance(rule["enabled"], bool):
             raise RulesetError(f"{rules_path}: rule '{rid}' enabled must be boolean")
         if "autofix" in rule and not isinstance(rule["autofix"], bool):
@@ -559,8 +578,16 @@ class Fe8CorpusContext:
             tmx_p = self.repo_root / f"assets/tmx/{main_sym}.tmx"
             if mar_p.exists() and json_p.exists():
                 src_resolved = mar_p.resolve()
-                meta = json.loads(json_p.read_text(encoding="utf-8"))
-                vw, vh = int(meta["width"]), int(meta["height"])
+                try:
+                    meta = json.loads(json_p.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(meta, dict):
+                    continue
+                mw, mh = meta.get("width"), meta.get("height")
+                if isinstance(mw, bool) or not isinstance(mw, int) or isinstance(mh, bool) or not isinstance(mh, int):
+                    continue
+                vw, vh = mw, mh
                 vraw = mar_p.read_bytes()
                 if vw <= 0 or vh <= 0 or len(vraw) != 2 * vw * vh:
                     continue
@@ -625,39 +652,37 @@ class Fe8CorpusContext:
             self._tc6_green_cache = {}
             tc6_cfg = self.rules_doc.get("tilesets", {}).get("6", {})
             pal_rel = tc6_cfg.get("palette_pal") or "graphics/map/MapPalette8.pal"
-            ot6_rel = tc6_cfg.get("object_type_png") or "graphics/map/ObjectType6.png"
-            anim_rel = tc6_cfg.get("anim_png") or "graphics/map/TileAnimations1_frame_0.png"
+            anim_rel = (
+                tc6_cfg["anim_png"]
+                if "anim_png" in tc6_cfg
+                else "graphics/map/TileAnimations1_frame_0.png"
+            )
             pal_lines = [
                 ln.strip()
                 for ln in (self.repo_root / pal_rel).read_text(encoding="utf-8").splitlines()
                 if ln.strip()
             ]
+            if len(pal_lines) < 3:
+                raise ValueError(f"{pal_rel}: expected JASC-PAL header with colour count")
             pal_count = int(pal_lines[2])
             pal_rgb = [tuple(int(v) for v in ln.split()) for ln in pal_lines[3 : 3 + min(pal_count, 160)]]
             while len(pal_rgb) < 160:
                 pal_rgb.append((0, 0, 0))
-            with Image.open(self.repo_root / ot6_rel) as im6:
-                im6_l = im6.convert("L")
-                w6, h6 = im6_l.size
-                px6 = im6_l.tobytes()
-            tiles: list[list[list[int]]] = []
-            for ty in range(0, h6, 8):
-                for tx in range(0, w6, 8):
-                    tiles.append([[(255 - px6[(ty + r) * w6 + tx + c]) // 17 for c in range(8)] for r in range(8)])
+            ot6_raw = (
+                self.ot_bytes[6]
+                if 6 in self.ot_bytes
+                else load_object_type_4bpp_from_png(
+                    self.repo_root / (tc6_cfg.get("object_type_png") or "graphics/map/ObjectType6.png")
+                )
+            )
+            tiles = _unpack_4bpp_subtiles(ot6_raw)
             while len(tiles) < 1024:
                 tiles.append([[0] * 8 for _ in range(8)])
-            with Image.open(self.repo_root / anim_rel) as anim6:
-                anim_l = anim6.convert("L")
-                aw6, ah6 = anim_l.size
-                apx6 = anim_l.tobytes()
-            anim_tid = 0x100
-            for ty in range(0, ah6, 8):
-                for tx in range(0, aw6, 8):
-                    if anim_tid < 1024:
-                        tiles[anim_tid] = [
-                            [(255 - apx6[(ty + r) * aw6 + tx + c]) // 17 for c in range(8)] for r in range(8)
-                        ]
-                    anim_tid += 1
+            if anim_rel is not None:
+                anim_subs = _unpack_4bpp_subtiles(load_object_type_4bpp_from_png(self.repo_root / anim_rel))
+                for idx_a, sub_a in enumerate(anim_subs):
+                    if 0x100 + idx_a < 1024:
+                        tiles[0x100 + idx_a] = sub_a
             fq6 = self.full_quads[6]
             for mid in range(1024):
                 pix = [[(0, 0, 0)] * 16 for _ in range(16)]
@@ -849,6 +874,17 @@ class Fe8CorpusContext:
                             cells.add((lx + dx, ly + dy))
         return cells
 
+    def _active_rules(self, tc_num: int, kind: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for rule in self.rules_doc.get("rules", []):
+            if not rule.get("enabled", True) or rule.get("kind") != kind:
+                continue
+            rtcs = rule.get("tilesets")
+            if rtcs is not None and tc_num not in rtcs:
+                continue
+            out.append(rule)
+        return out
+
     def suggest_candidates(
         self,
         tc_num: int,
@@ -867,8 +903,9 @@ class Fe8CorpusContext:
         cur_mt = grid[y][x]
         forbid = set(disallowed or set())
         forbid.add(cur_mt)
-        exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num)
-        tc6_nat = {"TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"}
+        check_subtile = bool(self._active_rules(tc_num, "subtile_edges"))
+        tc6_rules = self._active_rules(tc_num, "tc6_green_sand_cut") if tc_num == 6 else []
+        exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num) if check_subtile else set()
         matches: list[int] = []
         for cand in range(1024):
             if tcs[cand] != want_terrain or cand in forbid or not self.is_mt_permitted(tc_num, cand):
@@ -876,55 +913,72 @@ class Fe8CorpusContext:
             if allowed_whitelist is not None and cand not in allowed_whitelist:
                 continue
             ok = True
-            if y > 0:
-                nb_n = grid[y - 1][x]
-                if 0 <= nb_n < 1024 and tcs[nb_n] not in STAMP_LANDMARK_TERRAINS and (x, y - 1) not in exempt_lakes:
-                    if not self.edge_ok_v(tc_num, nb_n, cand):
+            if check_subtile:
+                if y > 0:
+                    nb_n = grid[y - 1][x]
+                    if 0 <= nb_n < 1024 and tcs[nb_n] not in STAMP_LANDMARK_TERRAINS and (x, y - 1) not in exempt_lakes:
+                        if not self.edge_ok_v(tc_num, nb_n, cand):
+                            ok = False
+                if ok and y + 1 < h:
+                    nb_s = grid[y + 1][x]
+                    if 0 <= nb_s < 1024 and tcs[nb_s] not in STAMP_LANDMARK_TERRAINS and (x, y + 1) not in exempt_lakes:
+                        if not self.edge_ok_v(tc_num, cand, nb_s):
+                            ok = False
+                if ok and x > 0:
+                    nb_w = grid[y][x - 1]
+                    if 0 <= nb_w < 1024 and tcs[nb_w] not in STAMP_LANDMARK_TERRAINS and (x - 1, y) not in exempt_lakes:
+                        east_n = grid[y][x + 1] if x + 1 < w and 0 <= grid[y][x + 1] < 1024 else -1
+                        if not self.edge_ok_h(tc_num, nb_w, cand, east_n):
+                            ok = False
+                if ok and x + 1 < w:
+                    nb_e = grid[y][x + 1]
+                    if 0 <= nb_e < 1024 and tcs[nb_e] not in STAMP_LANDMARK_TERRAINS and (x + 1, y) not in exempt_lakes:
+                        east2 = grid[y][x + 2] if x + 2 < w and 0 <= grid[y][x + 2] < 1024 else -1
+                        if not self.edge_ok_h(tc_num, cand, nb_e, east2):
+                            ok = False
+                if ok and tc_num in (1, 4) and want_terrain == "TERRAIN_PLAINS" and cand < 192:
+                    if x > 0 and not self.meadow_16bit_ok_h(tc_num, grid[y][x - 1], cand):
                         ok = False
-            if ok and y + 1 < h:
-                nb_s = grid[y + 1][x]
-                if 0 <= nb_s < 1024 and tcs[nb_s] not in STAMP_LANDMARK_TERRAINS and (x, y + 1) not in exempt_lakes:
-                    if not self.edge_ok_v(tc_num, cand, nb_s):
+                    if ok and x + 1 < w and not self.meadow_16bit_ok_h(tc_num, cand, grid[y][x + 1]):
                         ok = False
-            if ok and x > 0:
-                nb_w = grid[y][x - 1]
-                if 0 <= nb_w < 1024 and tcs[nb_w] not in STAMP_LANDMARK_TERRAINS and (x - 1, y) not in exempt_lakes:
-                    east_n = grid[y][x + 1] if x + 1 < w and 0 <= grid[y][x + 1] < 1024 else -1
-                    if not self.edge_ok_h(tc_num, nb_w, cand, east_n):
+                    if ok and y > 0 and not self.meadow_16bit_ok_v(tc_num, grid[y - 1][x], cand):
                         ok = False
-            if ok and x + 1 < w:
-                nb_e = grid[y][x + 1]
-                if 0 <= nb_e < 1024 and tcs[nb_e] not in STAMP_LANDMARK_TERRAINS and (x + 1, y) not in exempt_lakes:
-                    east2 = grid[y][x + 2] if x + 2 < w and 0 <= grid[y][x + 2] < 1024 else -1
-                    if not self.edge_ok_h(tc_num, cand, nb_e, east2):
+                    if ok and y + 1 < h and not self.meadow_16bit_ok_v(tc_num, cand, grid[y + 1][x]):
                         ok = False
-            if ok and tc_num == 6 and want_terrain in tc6_nat:
-                cn, cs, cw, ce = self.tc6_half_edges_green_share(cand, {781, 782, 783})
-                if y > 0 and 0 <= grid[y - 1][x] < 1024 and (tcs[grid[y - 1][x]] in tc6_nat or grid[y - 1][x] in {781, 782, 783}):
-                    ns = self.tc6_half_edges_green_share(grid[y - 1][x], {781, 782, 783})[1]
-                    if _half_edge_has_cut(ns, cn):
-                        ok = False
-                if ok and y + 1 < h and 0 <= grid[y + 1][x] < 1024 and tcs[grid[y + 1][x]] in tc6_nat:
-                    nn = self.tc6_half_edges_green_share(grid[y + 1][x], {781, 782, 783})[0]
-                    if _half_edge_has_cut(cs, nn):
-                        ok = False
-                if ok and x > 0 and 0 <= grid[y][x - 1] < 1024 and tcs[grid[y][x - 1]] in tc6_nat:
-                    ne = self.tc6_half_edges_green_share(grid[y][x - 1], {781, 782, 783})[3]
-                    if _half_edge_has_cut(ne, cw):
-                        ok = False
-                if ok and x + 1 < w and 0 <= grid[y][x + 1] < 1024 and tcs[grid[y][x + 1]] in tc6_nat:
-                    nw = self.tc6_half_edges_green_share(grid[y][x + 1], {781, 782, 783})[2]
-                    if _half_edge_has_cut(ce, nw):
-                        ok = False
-            if ok and tc_num in (1, 4) and want_terrain == "TERRAIN_PLAINS" and cand < 192:
-                if x > 0 and not self.meadow_16bit_ok_h(tc_num, grid[y][x - 1], cand):
-                    ok = False
-                if ok and x + 1 < w and not self.meadow_16bit_ok_h(tc_num, cand, grid[y][x + 1]):
-                    ok = False
-                if ok and y > 0 and not self.meadow_16bit_ok_v(tc_num, grid[y - 1][x], cand):
-                    ok = False
-                if ok and y + 1 < h and not self.meadow_16bit_ok_v(tc_num, cand, grid[y + 1][x]):
-                    ok = False
+            if ok and tc6_rules:
+                for c_rule in tc6_rules:
+                    c_nat = set(
+                        c_rule.get(
+                            "natural_terrains",
+                            ["TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"],
+                        )
+                    )
+                    if want_terrain not in c_nat:
+                        continue
+                    c_hi = float(c_rule.get("green_share_cut_threshold", 0.5))
+                    c_lo = float(c_rule.get("sand_share_max_threshold", 0.125))
+                    c_ruins = {int(v) for v in c_rule.get("ruins_south_sand_override_mts", [781, 782, 783])}
+                    cn, cs, cw, ce = self.tc6_half_edges_green_share(cand, c_ruins)
+                    if y > 0 and 0 <= grid[y - 1][x] < 1024 and (tcs[grid[y - 1][x]] in c_nat or grid[y - 1][x] in c_ruins):
+                        ns = self.tc6_half_edges_green_share(grid[y - 1][x], c_ruins)[1]
+                        if _half_edge_has_cut(ns, cn, c_hi, c_lo):
+                            ok = False
+                            break
+                    if y + 1 < h and 0 <= grid[y + 1][x] < 1024 and tcs[grid[y + 1][x]] in c_nat:
+                        nn = self.tc6_half_edges_green_share(grid[y + 1][x], c_ruins)[0]
+                        if _half_edge_has_cut(cs, nn, c_hi, c_lo):
+                            ok = False
+                            break
+                    if x > 0 and 0 <= grid[y][x - 1] < 1024 and tcs[grid[y][x - 1]] in c_nat:
+                        ne = self.tc6_half_edges_green_share(grid[y][x - 1], c_ruins)[3]
+                        if _half_edge_has_cut(ne, cw, c_hi, c_lo):
+                            ok = False
+                            break
+                    if x + 1 < w and 0 <= grid[y][x + 1] < 1024 and tcs[grid[y][x + 1]] in c_nat:
+                        nw = self.tc6_half_edges_green_share(grid[y][x + 1], c_ruins)[2]
+                        if _half_edge_has_cut(ce, nw, c_hi, c_lo):
+                            ok = False
+                            break
             if ok:
                 matches.append(cand)
         def_mt = self.default_by_terrain.get(tc_num, {}).get(want_terrain)
@@ -1593,9 +1647,22 @@ def load_map_file(
         tc_num = tileset
         adj_json = path.with_suffix(".json")
         if (w is None or h is None) and adj_json.exists():
-            meta = json.loads(adj_json.read_text(encoding="utf-8"))
-            w = w if w is not None else int(meta["width"])
-            h = h if h is not None else int(meta["height"])
+            try:
+                meta = json.loads(adj_json.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{adj_json}: invalid JSON metadata: {exc}") from exc
+            if not isinstance(meta, dict):
+                raise ValueError(f"{adj_json}: metadata root must be a JSON object")
+            if w is None:
+                mw = meta.get("width")
+                if isinstance(mw, bool) or not isinstance(mw, int) or mw <= 0:
+                    raise ValueError(f"{adj_json}: 'width' must be a positive integer")
+                w = mw
+            if h is None:
+                mh = meta.get("height")
+                if isinstance(mh, bool) or not isinstance(mh, int) or mh <= 0:
+                    raise ValueError(f"{adj_json}: 'height' must be a positive integer")
+                h = mh
         if in_grado and stem_upper in grado_meta:
             gw, gh, gtc = grado_meta[stem_upper]
             w = w if w is not None else gw

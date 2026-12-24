@@ -357,6 +357,33 @@ class MapQualityLintTests(unittest.TestCase):
             pair_ctx = map_lint.Fe8CorpusContext(ROOT, pair_doc)
             self.assertIn(484, pair_ctx.suggest_candidates(2, [[516, 518]], 1, 0, "TERRAIN_ROAD", limit=64))
 
+            # 10. Round-4 regressions:
+            # - unhashable kind ([] / {}) fails closed with exit 2
+            # - malformed .mar sidecar JSON (missing/null width) fails closed with exit 2
+            # - anim_png: null skips stock animation overlay cleanly
+            # - disabling tc6_green_sand_cut disables green-share candidate rejection
+            bad_kind_p = Path(tmp) / "bad_kind_list.json"
+            bad_kind_p.write_text(json.dumps({"version": 1, "rules": [{"id": "rk", "kind": [], "severity": "error"}]}), encoding="utf-8")
+            self.assertEqual(map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(bad_kind_p)]), 2)
+
+            side_mar = Path(tmp) / "sidecar_bad.mar"
+            _write_mar_grid(side_mar, [[66, 66], [66, 66]])
+            side_mar.with_suffix(".json").write_text(json.dumps({"width": None}), encoding="utf-8")
+            self.assertEqual(map_lint.main([str(side_mar), "--tileset", "1", "--check"]), 2)
+
+            no_cont_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+            no_cont_doc["tilesets"]["6"]["anim_png"] = None
+            for r in no_cont_doc["rules"]:
+                if r["id"] == "tc6-desert-green-sand-continuity":
+                    r["enabled"] = False
+                elif r["id"] == "valid-metatile-and-allowed-palette":
+                    r["allowed_terrain_whitelist_by_tileset"]["6"]["TERRAIN_PLAINS"] = [303]
+                elif r["id"] == "subtile-edge-compatibility":
+                    r.setdefault("allowed_v_pairs_by_tileset", {}).setdefault("6", []).extend([[433, 66], [433, 303]])
+            no_cont_ctx = map_lint.Fe8CorpusContext(ROOT, no_cont_doc)
+            _ = no_cont_ctx.tc6_half_edges_green_share(660)
+            self.assertIn(303, no_cont_ctx.suggest_candidates(6, [[433], [66]], 0, 1, "TERRAIN_PLAINS", limit=16))
+
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
