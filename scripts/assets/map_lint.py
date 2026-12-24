@@ -55,6 +55,15 @@ STAMP_LANDMARK_TERRAINS = frozenset({
     "TERRAIN_BRACE",
 })
 
+DEFAULT_TC6_NATURAL_TERRAINS = (
+    "TERRAIN_PLAINS",
+    "TERRAIN_SAND",
+    "TERRAIN_DESERT",
+    "TERRAIN_FOREST",
+    "TERRAIN_LAKE",
+)
+DEFAULT_TC6_RUINS_SOUTH_MTS = (781, 782, 783)
+
 
 @dataclass(frozen=True)
 class LintFinding:
@@ -255,7 +264,7 @@ def _unpack_4bpp_subtiles(raw_4bpp: bytes) -> list[list[list[int]]]:
 def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(rules_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RulesetError(f"failed to load ruleset {rules_path}: {exc}") from exc
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise RulesetError(f"{rules_path}: ruleset 'version' must be 1")
@@ -469,7 +478,7 @@ class Fe8CorpusContext:
             int,
             tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]],
         ] | None = None
-        self._allowed_pairs_cache: dict[tuple[int, str], set[tuple[int, int]]] = {}
+        self._allowed_pairs_cache: dict[tuple[str, int, str], set[tuple[int, int]]] = {}
 
     def q_key(self, ot_b: bytes, q: int) -> str | tuple[bytes, int]:
         tid, fl = q & 0x3FF, q & 0xC00
@@ -580,7 +589,7 @@ class Fe8CorpusContext:
                 src_resolved = mar_p.resolve()
                 try:
                     meta = json.loads(json_p.read_text(encoding="utf-8"))
-                except json.JSONDecodeError:
+                except (UnicodeDecodeError, json.JSONDecodeError):
                     continue
                 if not isinstance(meta, dict):
                     continue
@@ -733,25 +742,32 @@ class Fe8CorpusContext:
             sh = (0.0, 0.0)
         return nh, sh, wh, eh
 
-    def _allowed_edge_pairs(self, tc_num: int, field_name: str) -> set[tuple[int, int]]:
-        cache_key = (tc_num, field_name)
+    def _allowed_edge_pairs_for_rule(
+        self,
+        rule: dict[str, Any],
+        tc_num: int,
+        field_name: str,
+    ) -> set[tuple[int, int]]:
+        cache_key = (str(rule.get("id", id(rule))), tc_num, field_name)
         cached = self._allowed_pairs_cache.get(cache_key)
         if cached is not None:
             return cached
-        pairs: set[tuple[int, int]] = set()
-        for rule in self.rules_doc.get("rules", []):
-            if not rule.get("enabled", True) or rule.get("kind") != "subtile_edges":
-                continue
-            rtcs = rule.get("tilesets")
-            if rtcs is not None and tc_num not in rtcs:
-                continue
-            for p in rule.get(field_name, {}).get(str(tc_num), []):
-                pairs.add((int(p[0]), int(p[1])))
+        pairs = {
+            (int(p[0]), int(p[1]))
+            for p in rule.get(field_name, {}).get(str(tc_num), [])
+        }
         self._allowed_pairs_cache[cache_key] = pairs
         return pairs
 
-    def edge_ok_h(self, tc_num: int, m1: int, m2: int, east_next_mt: int = -1) -> bool:
-        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_h_pairs_by_tileset"):
+    def edge_ok_h(
+        self,
+        tc_num: int,
+        m1: int,
+        m2: int,
+        east_next_mt: int = -1,
+        rule: dict[str, Any] | None = None,
+    ) -> bool:
+        if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_h_pairs_by_tileset"):
             return True
         tcs = self.terrains[tc_num]
         qs = self.masked_quads[tc_num]
@@ -782,8 +798,14 @@ class Fe8CorpusContext:
                 return True
         return False
 
-    def edge_ok_v(self, tc_num: int, m1: int, m2: int) -> bool:
-        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_v_pairs_by_tileset"):
+    def edge_ok_v(
+        self,
+        tc_num: int,
+        m1: int,
+        m2: int,
+        rule: dict[str, Any] | None = None,
+    ) -> bool:
+        if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_v_pairs_by_tileset"):
             return True
         tcs = self.terrains[tc_num]
         qs = self.masked_quads[tc_num]
@@ -812,26 +834,38 @@ class Fe8CorpusContext:
                 return True
         return False
 
-    def meadow_16bit_ok_h(self, tc_num: int, m1: int, m2: int) -> bool:
+    def meadow_16bit_ok_h(
+        self,
+        tc_num: int,
+        m1: int,
+        m2: int,
+        rule: dict[str, Any] | None = None,
+    ) -> bool:
         if tc_num not in (1, 4):
             return True
         tcs = self.terrains[tc_num]
         if not (0 <= m1 < 192 and 0 <= m2 < 192 and tcs[m1] == "TERRAIN_PLAINS" and tcs[m2] == "TERRAIN_PLAINS"):
             return True
-        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_h_pairs_by_tileset"):
+        if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_h_pairs_by_tileset"):
             return True
         fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
         _, ftr1, _, fbr1 = fq1[m1]
         ftl2, _, fbl2, _ = fq1[m2]
         return ((ftr1, fbr1), (ftl2, fbl2)) in self.van_qh_1
 
-    def meadow_16bit_ok_v(self, tc_num: int, m1: int, m2: int) -> bool:
+    def meadow_16bit_ok_v(
+        self,
+        tc_num: int,
+        m1: int,
+        m2: int,
+        rule: dict[str, Any] | None = None,
+    ) -> bool:
         if tc_num not in (1, 4):
             return True
         tcs = self.terrains[tc_num]
         if not (0 <= m1 < 192 and 0 <= m2 < 192 and tcs[m1] == "TERRAIN_PLAINS" and tcs[m2] == "TERRAIN_PLAINS"):
             return True
-        if (m1, m2) in self._allowed_edge_pairs(tc_num, "allowed_v_pairs_by_tileset"):
+        if rule is not None and (m1, m2) in self._allowed_edge_pairs_for_rule(rule, tc_num, "allowed_v_pairs_by_tileset"):
             return True
         fq1 = self.full_quads.get(tc_num) or self.full_quads[1]
         _, _, fbl1, fbr1 = fq1[m1]
@@ -903,9 +937,9 @@ class Fe8CorpusContext:
         cur_mt = grid[y][x]
         forbid = set(disallowed or set())
         forbid.add(cur_mt)
-        check_subtile = bool(self._active_rules(tc_num, "subtile_edges"))
+        subtile_rules = self._active_rules(tc_num, "subtile_edges")
         tc6_rules = self._active_rules(tc_num, "tc6_green_sand_cut") if tc_num == 6 else []
-        exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num) if check_subtile else set()
+        exempt_lakes = self._tc6_exempt_lake_cells(grid, tc_num) if subtile_rules else set()
         matches: list[int] = []
         for cand in range(1024):
             if tcs[cand] != want_terrain or cand in forbid or not self.is_mt_permitted(tc_num, cand):
@@ -913,51 +947,54 @@ class Fe8CorpusContext:
             if allowed_whitelist is not None and cand not in allowed_whitelist:
                 continue
             ok = True
-            if check_subtile:
+            for sub_rule in subtile_rules:
                 if y > 0:
                     nb_n = grid[y - 1][x]
                     if 0 <= nb_n < 1024 and tcs[nb_n] not in STAMP_LANDMARK_TERRAINS and (x, y - 1) not in exempt_lakes:
-                        if not self.edge_ok_v(tc_num, nb_n, cand):
+                        if not self.edge_ok_v(tc_num, nb_n, cand, sub_rule):
                             ok = False
-                if ok and y + 1 < h:
+                            break
+                if y + 1 < h:
                     nb_s = grid[y + 1][x]
                     if 0 <= nb_s < 1024 and tcs[nb_s] not in STAMP_LANDMARK_TERRAINS and (x, y + 1) not in exempt_lakes:
-                        if not self.edge_ok_v(tc_num, cand, nb_s):
+                        if not self.edge_ok_v(tc_num, cand, nb_s, sub_rule):
                             ok = False
-                if ok and x > 0:
+                            break
+                if x > 0:
                     nb_w = grid[y][x - 1]
                     if 0 <= nb_w < 1024 and tcs[nb_w] not in STAMP_LANDMARK_TERRAINS and (x - 1, y) not in exempt_lakes:
                         east_n = grid[y][x + 1] if x + 1 < w and 0 <= grid[y][x + 1] < 1024 else -1
-                        if not self.edge_ok_h(tc_num, nb_w, cand, east_n):
+                        if not self.edge_ok_h(tc_num, nb_w, cand, east_n, sub_rule):
                             ok = False
-                if ok and x + 1 < w:
+                            break
+                if x + 1 < w:
                     nb_e = grid[y][x + 1]
                     if 0 <= nb_e < 1024 and tcs[nb_e] not in STAMP_LANDMARK_TERRAINS and (x + 1, y) not in exempt_lakes:
                         east2 = grid[y][x + 2] if x + 2 < w and 0 <= grid[y][x + 2] < 1024 else -1
-                        if not self.edge_ok_h(tc_num, cand, nb_e, east2):
+                        if not self.edge_ok_h(tc_num, cand, nb_e, east2, sub_rule):
                             ok = False
-                if ok and tc_num in (1, 4) and want_terrain == "TERRAIN_PLAINS" and cand < 192:
-                    if x > 0 and not self.meadow_16bit_ok_h(tc_num, grid[y][x - 1], cand):
+                            break
+                if tc_num in (1, 4) and want_terrain == "TERRAIN_PLAINS" and cand < 192:
+                    if x > 0 and not self.meadow_16bit_ok_h(tc_num, grid[y][x - 1], cand, sub_rule):
                         ok = False
-                    if ok and x + 1 < w and not self.meadow_16bit_ok_h(tc_num, cand, grid[y][x + 1]):
+                        break
+                    if x + 1 < w and not self.meadow_16bit_ok_h(tc_num, cand, grid[y][x + 1], sub_rule):
                         ok = False
-                    if ok and y > 0 and not self.meadow_16bit_ok_v(tc_num, grid[y - 1][x], cand):
+                        break
+                    if y > 0 and not self.meadow_16bit_ok_v(tc_num, grid[y - 1][x], cand, sub_rule):
                         ok = False
-                    if ok and y + 1 < h and not self.meadow_16bit_ok_v(tc_num, cand, grid[y + 1][x]):
+                        break
+                    if y + 1 < h and not self.meadow_16bit_ok_v(tc_num, cand, grid[y + 1][x], sub_rule):
                         ok = False
+                        break
             if ok and tc6_rules:
                 for c_rule in tc6_rules:
-                    c_nat = set(
-                        c_rule.get(
-                            "natural_terrains",
-                            ["TERRAIN_PLAINS", "TERRAIN_SAND", "TERRAIN_DESERT", "TERRAIN_FOREST", "TERRAIN_LAKE"],
-                        )
-                    )
+                    c_nat = set(c_rule.get("natural_terrains", DEFAULT_TC6_NATURAL_TERRAINS))
                     if want_terrain not in c_nat:
                         continue
                     c_hi = float(c_rule.get("green_share_cut_threshold", 0.5))
                     c_lo = float(c_rule.get("sand_share_max_threshold", 0.125))
-                    c_ruins = {int(v) for v in c_rule.get("ruins_south_sand_override_mts", [781, 782, 783])}
+                    c_ruins = {int(v) for v in c_rule.get("ruins_south_sand_override_mts", DEFAULT_TC6_RUINS_SOUTH_MTS)}
                     cn, cs, cw, ce = self.tc6_half_edges_green_share(cand, c_ruins)
                     if y > 0 and 0 <= grid[y - 1][x] < 1024 and (tcs[grid[y - 1][x]] in c_nat or grid[y - 1][x] in c_ruins):
                         ns = self.tc6_half_edges_green_share(grid[y - 1][x], c_ruins)[1]
@@ -1293,7 +1330,7 @@ def evaluate_and_optionally_fix(
                     ):
                         m2 = work[y][x + 1]
                         east_next = work[y][x + 2] if x + 2 < w and 0 <= work[y][x + 2] < 1024 else -1
-                        if not ctx.edge_ok_h(tc_num, m1, m2, east_next):
+                        if not ctx.edge_ok_h(tc_num, m1, m2, east_next, rule):
                             sugs_l = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
                             sugs_r = ctx.suggest_candidates(tc_num, work, x + 1, y, tcs[m2])
                             if sugs_l:
@@ -1317,7 +1354,7 @@ def evaluate_and_optionally_fix(
                         continue
                     if y + 1 < h and 0 <= work[y + 1][x] < 1024 and (x, y) not in lm_cells and (x, y + 1) not in lm_cells:
                         m2 = work[y + 1][x]
-                        if not ctx.edge_ok_v(tc_num, m1, m2):
+                        if not ctx.edge_ok_v(tc_num, m1, m2, rule):
                             sugs_t = ctx.suggest_candidates(tc_num, work, x, y, tcs[m1])
                             sugs_b = ctx.suggest_candidates(tc_num, work, x, y + 1, tcs[m2])
                             if sugs_b:
@@ -1345,7 +1382,7 @@ def evaluate_and_optionally_fix(
                             continue
                         if x + 1 < w and 0 <= work[y][x + 1] < 192 and tcs[work[y][x + 1]] == "TERRAIN_PLAINS":
                             m2 = work[y][x + 1]
-                            if not ctx.meadow_16bit_ok_h(tc_num, m1, m2):
+                            if not ctx.meadow_16bit_ok_h(tc_num, m1, m2, rule):
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1359,7 +1396,7 @@ def evaluate_and_optionally_fix(
                             continue
                         if y + 1 < h and 0 <= work[y + 1][x] < 192 and tcs[work[y + 1][x]] == "TERRAIN_PLAINS":
                             m2 = work[y + 1][x]
-                            if not ctx.meadow_16bit_ok_v(tc_num, m1, m2):
+                            if not ctx.meadow_16bit_ok_v(tc_num, m1, m2, rule):
                                 sugs = ctx.suggest_candidates(tc_num, work, x, y, "TERRAIN_PLAINS")
                                 _record_or_fix(
                                     x,
@@ -1372,8 +1409,8 @@ def evaluate_and_optionally_fix(
         elif kind == "tc6_green_sand_cut":
             thresh = float(rule.get("green_share_cut_threshold", 0.5))
             lo_thresh = float(rule.get("sand_share_max_threshold", 0.125))
-            nat = set(rule.get("natural_terrains", []))
-            ruins_south_mts = {int(v) for v in rule.get("ruins_south_sand_override_mts", [781, 782, 783])}
+            nat = set(rule.get("natural_terrains", DEFAULT_TC6_NATURAL_TERRAINS))
+            ruins_south_mts = {int(v) for v in rule.get("ruins_south_sand_override_mts", DEFAULT_TC6_RUINS_SOUTH_MTS)}
             palm_mt = int(rule.get("palm_forest_mt", 192))
             strip_mt = int(rule.get("floating_strip_mt", 305))
             comp_oasis_by_lake = {
@@ -1649,7 +1686,7 @@ def load_map_file(
         if (w is None or h is None) and adj_json.exists():
             try:
                 meta = json.loads(adj_json.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise ValueError(f"{adj_json}: invalid JSON metadata: {exc}") from exc
             if not isinstance(meta, dict):
                 raise ValueError(f"{adj_json}: metadata root must be a JSON object")

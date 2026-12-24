@@ -353,9 +353,9 @@ class MapQualityLintTests(unittest.TestCase):
             pair_doc = json.loads(map_lint.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
             for r in pair_doc["rules"]:
                 if r["id"] == "subtile-edge-compatibility":
-                    r.setdefault("allowed_h_pairs_by_tileset", {}).setdefault("2", []).append([516, 484])
+                    r.setdefault("allowed_h_pairs_by_tileset", {}).setdefault("2", []).append([522, 516])
             pair_ctx = map_lint.Fe8CorpusContext(ROOT, pair_doc)
-            self.assertIn(484, pair_ctx.suggest_candidates(2, [[516, 518]], 1, 0, "TERRAIN_ROAD", limit=64))
+            self.assertIn(516, pair_ctx.suggest_candidates(2, [[522, 521]], 1, 0, "TERRAIN_ROAD", limit=1024))
 
             # 10. Round-4 regressions:
             # - unhashable kind ([] / {}) fails closed with exit 2
@@ -383,6 +383,41 @@ class MapQualityLintTests(unittest.TestCase):
             no_cont_ctx = map_lint.Fe8CorpusContext(ROOT, no_cont_doc)
             _ = no_cont_ctx.tc6_half_edges_green_share(660)
             self.assertIn(303, no_cont_ctx.suggest_candidates(6, [[433], [66]], 0, 1, "TERRAIN_PLAINS", limit=16))
+
+            # 11. Round-5 regressions:
+            # - invalid UTF-8 rules file returns exit 2
+            # - omitted natural_terrains on tc6_green_sand_cut uses DEFAULT_TC6_NATURAL_TERRAINS
+            # - per-rule subtile_edges scoping prevents a warning rule's allowed pair from suppressing a strict error rule
+            bad_utf8_rules = Path(tmp) / "bad_utf8.json"
+            bad_utf8_rules.write_bytes(b"\xff\xfe{}")
+            self.assertEqual(map_lint.main([str(tc6_mar), "--width", "4", "--height", "4", "--tileset", "6", "--rules", str(bad_utf8_rules)]), 2)
+
+            omit_nat_doc = {
+                "version": 1,
+                "tilesets": self.rules_doc["tilesets"],
+                "rules": [{"id": "tc6-omit-nat", "kind": "tc6_green_sand_cut", "severity": "error"}],
+            }
+            omit_nat_ctx = map_lint.Fe8CorpusContext(ROOT, omit_nat_doc)
+            f_omit, _, _ = map_lint.evaluate_and_optionally_fix(omit_nat_ctx, "omit.mar", 6, [[232], [303]], apply_fixes=False)
+            self.assertTrue(any(f.rule_id == "tc6-omit-nat" for f in f_omit))
+
+            scoped_doc = {
+                "version": 1,
+                "tilesets": self.rules_doc["tilesets"],
+                "rules": [
+                    {"id": "strict-sub", "kind": "subtile_edges", "severity": "error"},
+                    {
+                        "id": "lenient-warn",
+                        "kind": "subtile_edges",
+                        "severity": "warning",
+                        "allowed_h_pairs_by_tileset": {"2": [[522, 516]]},
+                    },
+                ],
+            }
+            scoped_ctx = map_lint.Fe8CorpusContext(ROOT, scoped_doc)
+            f_scoped, _, _ = map_lint.evaluate_and_optionally_fix(scoped_ctx, "scoped.mar", 2, [[522, 516]], apply_fixes=False)
+            self.assertTrue(any(f.rule_id == "strict-sub" and f.severity == "error" for f in f_scoped))
+            self.assertNotIn(516, scoped_ctx.suggest_candidates(2, [[522, 521]], 1, 0, "TERRAIN_ROAD", limit=1024))
 
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
         # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
