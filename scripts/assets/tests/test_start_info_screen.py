@@ -17,6 +17,7 @@ from scripts.assets import start_info_screen as sis
 ROOT = Path(__file__).resolve().parents[3]
 GBAGFX = ROOT / "tools/gbagfx/gbagfx"
 PREPROC = ROOT / "tools/preproc/preproc"
+SCANINC = ROOT / "tools/scaninc/scaninc"
 DEFAULT_RELEASE_ROM = ROOT / "build/expansion-modern/release/aapcs/fireemblem8.gba"
 DEFAULT_RELEASE_ELF = ROOT / "build/expansion-modern/release/aapcs/fireemblem8.elf"
 GRADO_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
@@ -61,7 +62,8 @@ static void dump_rgb(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 5) return 2;
+    if (argc < 6) return 2;
+    int press_a = atoi(argv[5]);
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(argv[1]);
     if (!core) return 3;
@@ -76,11 +78,16 @@ int main(int argc, char **argv) {
         if (f == 120) dump_rgb(argv[2]);
         if (f == 154) dump_rgb(argv[3]);
     }
-    /* Tap A to dismiss and confirm clean fade-out transition off the info screen. */
-    core->setKeys(core, 1u);
-    for (int i = 0; i < 4; i++) core->runFrame(core);
-    core->setKeys(core, 0u);
-    for (int i = 0; i < 45; i++) core->runFrame(core);
+    /* When press_a == 1, tap A to dismiss and confirm fade-out; when press_a == 0,
+     * hold no keys so the negative control proves the BG1 notice stays on screen. */
+    if (press_a) {
+        core->setKeys(core, 1u);
+        for (int i = 0; i < 4; i++) core->runFrame(core);
+        core->setKeys(core, 0u);
+        for (int i = 0; i < 45; i++) core->runFrame(core);
+    } else {
+        for (int i = 0; i < 49; i++) core->runFrame(core);
+    }
     dump_rgb(argv[4]);
     core->deinit(core);
     return 0;
@@ -373,6 +380,8 @@ class StartInfoScreenTests(unittest.TestCase):
             (ROOT / "tools/gba-playtest/fingerprints/title-progression-modern-release.json", "expansion", [120]),
             (ROOT / "tools/gba-playtest/fingerprints/title-progression-modern-debug.json", "expansion", [120]),
             (ROOT / "examples/restoration-of-grado/boot_fingerprint.json", "grado", [60, 120]),
+            (ROOT / "examples/restoration-of-grado/title_progression_primary_release.json", "grado", [120]),
+            (ROOT / "examples/restoration-of-grado/title_progression_primary_debug.json", "grado", [120]),
         ]
         for path, variant, frames in fp_specs:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -416,7 +425,7 @@ class StartInfoScreenTests(unittest.TestCase):
                 prof,
             )
 
-        def _resolve_modern_fp(*args: str) -> str:
+        def _resolve_modern_var(var: str, *args: str) -> str:
             res = subprocess.run(
                 [
                     "make",
@@ -424,8 +433,7 @@ class StartInfoScreenTests(unittest.TestCase):
                     "-sn",
                     "NODEP=1",
                     "MODERN_DRY_RUN=1",
-                    "MODERN_CONFIG=release",
-                    "print-MODERN_BOOT_FINGERPRINT",
+                    f"print-{var}",
                     *args,
                 ],
                 cwd=ROOT,
@@ -435,38 +443,76 @@ class StartInfoScreenTests(unittest.TestCase):
                 timeout=120,
             )
             for line in res.stdout.splitlines():
-                if "MODERN_BOOT_FINGERPRINT is a " in line and "set to [" in line and line.rstrip().endswith("]"):
+                if f"{var} is a " in line and "set to [" in line and line.rstrip().endswith("]"):
                     return line.split("set to [", 1)[1].rstrip()[:-1]
-            raise AssertionError(f"could not parse MODERN_BOOT_FINGERPRINT from:\n{res.stdout}")
+            raise AssertionError(f"could not parse {var} from:\n{res.stdout}")
 
-        self.assertEqual(_resolve_modern_fp("FE8_PROJECT=default"), "tools/gba-playtest/fingerprints/boot.json")
         self.assertEqual(
-            _resolve_modern_fp("FE8_PROJECT=restoration-of-grado", "FE8_PROJECT_PROFILE=primary"),
+            _resolve_modern_var("MODERN_BOOT_FINGERPRINT", "MODERN_CONFIG=release", "FE8_PROJECT=default"),
+            "tools/gba-playtest/fingerprints/boot.json",
+        )
+        self.assertEqual(
+            _resolve_modern_var(
+                "MODERN_BOOT_FINGERPRINT",
+                "MODERN_CONFIG=release",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
             "examples/restoration-of-grado/boot_fingerprint.json",
+        )
+        self.assertEqual(
+            _resolve_modern_var(
+                "MODERN_TITLE_FINGERPRINT",
+                "MODERN_CONFIG=release",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/title_progression_primary_release.json",
+        )
+        self.assertEqual(
+            _resolve_modern_var(
+                "MODERN_TITLE_FINGERPRINT",
+                "MODERN_CONFIG=debug",
+                "FE8_PROJECT=restoration-of-grado",
+                "FE8_PROJECT_PROFILE=primary",
+            ),
+            "examples/restoration-of-grado/title_progression_primary_debug.json",
         )
 
     def test_arm_compiled_data_opanim_gfx_separates_modern_grado_and_archival_payloads(self) -> None:
         if shutil.which("arm-none-eabi-gcc") is None:
             self.skipTest("arm-none-eabi-gcc unavailable")
-        if not PREPROC.is_file() or not GBAGFX.is_file():
-            self.skipTest("tools/preproc or tools/gbagfx unavailable")
+        if not PREPROC.is_file() or not GBAGFX.is_file() or not SCANINC.is_file():
+            self.skipTest("tools/preproc, tools/gbagfx, or tools/scaninc unavailable")
 
-        # Ensure derived .4bpp.lz / .tsa.bin.lz / .gbapal inputs exist before invoking preproc.
-        derived_targets = [
-            "graphics/op_anim/expansion/StartInfoScreen.4bpp.lz",
-            "graphics/op_anim/expansion/StartInfoScreenBG0.tsa.bin.lz",
-            "graphics/op_anim/expansion/StartInfoScreenBG1.tsa.bin.lz",
-            "graphics/op_anim/expansion/StartInfoScreen.gbapal",
-            "graphics/op_anim/grado/StartInfoScreen.4bpp.lz",
-            "graphics/op_anim/grado/StartInfoScreenBG0.tsa.bin.lz",
-            "graphics/op_anim/grado/StartInfoScreenBG1.tsa.bin.lz",
-            "graphics/op_anim/grado/StartInfoScreen.gbapal",
-            "graphics/op_anim/OpAnimHealthSafetyScreen.4bpp.lz",
-            "graphics/op_anim/OpAnimHealthSafetyScreenBG0.tsa.bin.lz",
-            "graphics/op_anim/OpAnimHealthSafetyScreenBG1.tsa.bin.lz",
-            "graphics/op_anim/OpAnimHealthSafetyScreen.gbapal",
-        ]
-        subprocess.run(["make", "--no-print-directory", *derived_targets], cwd=ROOT, check=True, timeout=120)
+        # Build the complete INCBIN derivative closure for both translation units via scaninc
+        # so tools/preproc succeeds on clean checkouts without requiring a full ROM build.
+        derived_set: set[str] = set()
+        for src_path in (
+            "src/data/data_opanim_gfx.c",
+            "examples/restoration-of-grado/providers/data_opanim_gfx.c",
+        ):
+            scan_out = subprocess.check_output(
+                [str(SCANINC), "-I", "include", "-I", "", src_path],
+                cwd=ROOT,
+                text=True,
+                timeout=30,
+            )
+            for line in scan_out.splitlines():
+                dep = line.strip()
+                if dep.startswith("graphics/"):
+                    derived_set.add(dep)
+        derived_targets = sorted(derived_set)
+        self.assertIn("graphics/op_anim/expansion/StartInfoScreen.4bpp.lz", derived_targets)
+        self.assertIn("graphics/op_anim/grado/StartInfoScreen.4bpp.lz", derived_targets)
+        self.assertIn("graphics/op_anim/OpAnimHealthSafetyScreen.4bpp.lz", derived_targets)
+        jobs = str(max(1, os.cpu_count() or 1))
+        subprocess.run(
+            ["make", "--no-print-directory", f"-j{jobs}", "NODEP=1", *derived_targets],
+            cwd=ROOT,
+            check=True,
+            timeout=180,
+        )
 
         with tempfile.TemporaryDirectory(dir=_work_root(), prefix="arm-obj-") as td:
             work = Path(td)
@@ -552,12 +598,17 @@ class StartInfoScreenTests(unittest.TestCase):
             for name, rom, _elf in rom_specs:
                 f120 = work / f"{name}_120.rgb"
                 f154 = work / f"{name}_154.rgb"
-                f209 = work / f"{name}_209.rgb"
-                subprocess.run([str(probe_bin), str(rom), str(f120), str(f154), str(f209)], check=True, timeout=60)
+                f209_after_a = work / f"{name}_209_a.rgb"
+                f120_nk = work / f"{name}_120_nk.rgb"
+                f154_nk = work / f"{name}_154_nk.rgb"
+                f209_nokey = work / f"{name}_209_nk.rgb"
+                subprocess.run([str(probe_bin), str(rom), str(f120), str(f154), str(f209_after_a), "1"], check=True, timeout=60)
+                subprocess.run([str(probe_bin), str(rom), str(f120_nk), str(f154_nk), str(f209_nokey), "0"], check=True, timeout=60)
 
                 rgb120 = f120.read_bytes()
                 rgb154 = f154.read_bytes()
-                rgb209 = f209.read_bytes()
+                rgb209_after_a = f209_after_a.read_bytes()
+                rgb209_nokey = f209_nokey.read_bytes()
                 self.assertEqual(len(rgb120), 240 * 160 * 3)
                 self.assertEqual(_fnv1a64_rgb24(rgb120), EXPECTED_BG1_HASHES[name], name)
 
@@ -584,8 +635,25 @@ class StartInfoScreenTests(unittest.TestCase):
                 )
                 self.assertGreaterEqual(bot_changed, 250, f"{name}: BG0 prompt did not render at frame 154")
 
-                # Pressing A must dismiss the start info screen cleanly.
-                self.assertNotEqual(rgb209, rgb120, f"{name}: A press failed to dismiss start screen")
+                # Negative control (no key pressed): stable BG1 notice region (y < 136) stays visible
+                # identically at frame 209, proving BG0 pulsing alone cannot alter y < 136.
+                self.assertEqual(
+                    rgb209_nokey[:top_bytes],
+                    rgb120[:top_bytes],
+                    f"{name}: BG1 notice disappeared without button press",
+                )
+                # Positive dismissal (A pressed at frames 161..164): GameIntroHealthSafetyFadeOUT
+                # fades the entire stable BG1 notice region (y < 136) to black by frame 209.
+                self.assertNotEqual(
+                    rgb209_after_a[:top_bytes],
+                    rgb120[:top_bytes],
+                    f"{name}: A press did not dismiss BG1 notice",
+                )
+                self.assertEqual(
+                    rgb209_after_a[:top_bytes],
+                    bytes(top_bytes),
+                    f"{name}: BG1 notice did not complete fade-out to black after A press",
+                )
 
 
 if __name__ == "__main__":

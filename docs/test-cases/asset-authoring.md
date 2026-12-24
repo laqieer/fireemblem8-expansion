@@ -1111,7 +1111,8 @@ alongside deterministic subtile-seam, shadow-backing, runtime, and wiki checks.
    `python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v`.
 4. Run `make expansion-modern-boot-check expansion-modern-title-check MODERN_CONFIG=release MODERN_ABI=aapcs`,
    `make expansion-modern-boot-check expansion-modern-title-check MODERN_CONFIG=debug MODERN_ABI=aapcs`,
-   and `make expansion-modern-boot-check FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`.
+   `make expansion-modern-boot-check expansion-modern-title-check FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`,
+   and `make expansion-modern-boot-check expansion-modern-title-check FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=debug MODERN_ABI=aapcs`.
 
 ### Expected result
 
@@ -1132,19 +1133,23 @@ states that Restoration of Grado is a bundled example project of the
 `laqieer/fireemblem8-expansion` framework, reminds players of the trilingual
 (`EN / JA / ZH-Hans`) player walkthrough and game-data wiki and bug reports /
 feedback via GitHub Issues & Discussions, and displays
-`github.com/laqieer/fireemblem8-expansion`. ARM-compiled objects embed
-`expansion/StartInfoScreen*` for `src/data/data_opanim_gfx.c` with
-`FE8_EXPANSION_MODERN_BUILD=1` and `grado/StartInfoScreen*` for
-`examples/restoration-of-grado/providers/data_opanim_gfx.c`. `MODERN_BOOT_FINGERPRINT`
-resolves to `tools/gba-playtest/fingerprints/boot.json` for `default` and
-`reference`, and to `examples/restoration-of-grado/boot_fingerprint.json` for
-all four non-`reference` Grado profiles. In live headless `libmGBA`, both ROMs
-match their decoded BG1 PPU models byte-for-byte at frame 120
-(`fnv1a64-rgb24:7d53a2ed2b18cdc4` default; `fnv1a64-rgb24:952fa4d5be045d7a`
-Grado), pulse BG0 strictly in `y >= 136` at frame 154 with zero top-region
-corruption, dismiss cleanly on `A`, and pass `expansion-modern-boot-check` and
-`expansion-modern-title-check` (with frames 300/600/900 of title progression
-unchanged).
+`github.com/laqieer/fireemblem8-expansion`. ARM-compiled objects (building the complete `scaninc` INCBIN derivative closure
+before preprocessing) embed `expansion/StartInfoScreen*` for
+`src/data/data_opanim_gfx.c` with `FE8_EXPANSION_MODERN_BUILD=1` and
+`grado/StartInfoScreen*` for `examples/restoration-of-grado/providers/data_opanim_gfx.c`.
+`MODERN_BOOT_FINGERPRINT` resolves to `tools/gba-playtest/fingerprints/boot.json`
+for `default` and `reference`, and to `examples/restoration-of-grado/boot_fingerprint.json`
+for all four non-`reference` Grado profiles; `MODERN_TITLE_FINGERPRINT` resolves
+to `examples/restoration-of-grado/title_progression_primary_{debug,release}.json`
+for Grado `primary`, and both propagate into `expansion-modern-shifted-check`.
+In live headless `libmGBA`, both ROMs match their decoded BG1 PPU models
+byte-for-byte at frame 120 (`fnv1a64-rgb24:7d53a2ed2b18cdc4` default;
+`fnv1a64-rgb24:952fa4d5be045d7a` Grado), pulse BG0 strictly in `y >= 136` at
+frame 154 with zero top-region corruption, retain the unchanged BG1 notice
+(`y < 136`) at frame 209 when no button is pressed, fade the entire `y < 136`
+notice region to black by frame 209 when `A` is pressed, and pass
+`expansion-modern-boot-check` and `expansion-modern-title-check` (with default
+frames 300/600/900 unchanged).
 
 ### Negative control
 
@@ -1154,10 +1159,11 @@ byte-for-byte and legacy `tools/gba-playtest/fingerprints/title-progression.json
 remains untouched (`fnv1a64-rgb24:aa44dbf1d49c5808` at frame 120).
 `test_start_info_screen.py` fails loudly on single-pixel hash tampering,
 `> 768`-tile VRAM overflow, BG0 pixels leaking into `y < 136`, or BG1
-transparent index `0` holes; `ProjectBootFingerprintSelectionTests` fails closed
-when `FE8_PROJECT_BOOT_FINGERPRINT` is supplied for `FE8_PROJECT=default`,
-points outside `$(FE8_PROJECT_DIR)`, references a missing file, or contains
-multiple paths.
+transparent index `0` holes, and verifies the no-key control keeps `y < 136`
+unchanged at frame 209; `ProjectBootFingerprintSelectionTests` fails closed when
+`FE8_PROJECT_{BOOT,TITLE}_FINGERPRINT*` is supplied for `FE8_PROJECT=default`,
+points outside `$(FE8_PROJECT_DIR)`, uses `..` parent traversal or an escaping
+symlink, references a missing file, or contains multiple paths.
 
 ### Interactions and save compatibility
 

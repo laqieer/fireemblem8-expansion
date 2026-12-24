@@ -1,0 +1,30 @@
+{
+  "checkpoints": [
+    {
+      "frame": 120,
+      "framebuffer_hash": "fnv1a64-rgb24:952fa4d5be045d7a",
+      "name": "early-title-sequence",
+      "probes": []
+    },
+    {
+      "frame": 300,
+      "framebuffer_hash": "fnv1a64-rgb24:3855f352b10ce427",
+      "name": "title-input-progression",
+      "probes": []
+    },
+    {
+      "frame": 600,
+      "framebuffer_hash": "fnv1a64-rgb24:cfa5924426a8b35c",
+      "name": "intro-menu-progression",
+      "probes": []
+    },
+    {
+      "frame": 900,
+      "framebuffer_hash": "fnv1a64-rgb24:2d9ab45bcfc84b25",
+      "name": "post-title-progression",
+      "probes": []
+    }
+  ],
+  "format_version": 2,
+  "scenario": "title-progression"
+}

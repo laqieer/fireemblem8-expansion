@@ -3064,7 +3064,7 @@ MODERN_ROM_HEADER_FINALIZER := scripts/modernize/finalize_rom_header.py
 MODERN_BOOT_SCENARIO := tools/gba-playtest/scenarios/boot.json
 MODERN_BOOT_FINGERPRINT := $(or $(FE8_PROJECT_BOOT_FINGERPRINT),tools/gba-playtest/fingerprints/boot.json)
 MODERN_TITLE_SCENARIO := tools/gba-playtest/scenarios/title-progression.json
-MODERN_TITLE_FINGERPRINT := tools/gba-playtest/fingerprints/title-progression-modern-$(MODERN_CONFIG).json
+MODERN_TITLE_FINGERPRINT := $(or $(FE8_PROJECT_TITLE_FINGERPRINT_$(MODERN_CONFIG)),tools/gba-playtest/fingerprints/title-progression-modern-$(MODERN_CONFIG).json)
 # Unlike MODERN_TITLE_SCENARIO above, the debugtools scenario path itself
 # (not just the fingerprint) is $(MODERN_CONFIG)-suffixed: the release
 # scenario probes gDebugToolsProbe expecting it to stay all-zero (issue #11
@@ -4815,6 +4815,7 @@ expansion-modern-shifted-check: expansion-modern-boot-preflight expansion-modern
 	SHIFTCHECK_ROM_SIZE_BYTES="$(MODERN_ROM_SIZE_BYTES)" \
 	SHIFTCHECK_ROM_SIZE="$(MODERN_ROM_SIZE)" \
 	SHIFTCHECK_PAD_TO="$(MODERN_PAD_TO)" \
+	SHIFTCHECK_BOOT_EXPECTED="$(MODERN_BOOT_FINGERPRINT)" \
 	SHIFTCHECK_TITLE_EXPECTED="$(MODERN_TITLE_FINGERPRINT)" \
 	"$(MODERN_SHIFTED_SCRIPT)" "$(MODERN_SHIFT_AMOUNT)"
 
