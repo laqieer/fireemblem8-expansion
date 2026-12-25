@@ -109,6 +109,18 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 构建 → 运行主机与 ROM 检查 → 使用有界调试工具与 libmGBA 场景测试套件排查问题。
 项目 Wiki 仅作为可选导航门户，上述流程并不依赖 Wiki。
 
+## 基于本框架构建的项目
+
+基于 `fireemblem8-expansion` 构建的项目汇总于
+**[基于 Fire Emblem 8 Expansion 构建的项目列表](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-ZH)**
+Wiki 页面，当前收录内置示例战役
+**[《古拉德复兴录》(Restoration of Grado)](examples/restoration-of-grado/README.md)**。
+
+如果你基于本框架制作了游戏、战役或工具，非常欢迎向 `docs/i18n/wiki_portal.json`
+提交 Pull Request 或创建
+[GitHub Issue](https://github.com/laqieer/fireemblem8-expansion/issues/new/choose)，
+将你的项目加入该 Wiki 列表。
+
 ## 支持、兼容性与治理
 
 - **支持范围**：[`docs/zh-Hans/framework-support.md`](docs/zh-Hans/framework-support.md)

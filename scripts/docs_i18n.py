@@ -93,9 +93,23 @@ REQUIRED_HOME_COPY_KEYS = (
     "lane_supported",
     "lane_archival",
     "index_note",
+    "projects_link_note",
     "legal_heading",
     "legal_p1",
     "legal_p2",
+)
+REQUIRED_PROJECTS_COPY_KEYS = (
+    "title",
+    "back_to_home",
+    "intro",
+    "list_heading",
+    "table_headers",
+    "source_label",
+    "wiki_label",
+    "submit_heading",
+    "submit_intro",
+    "submit_steps",
+    "legal_note",
 )
 KANA_RE = re.compile(r"[\u3040-\u30ff]")
 HAN_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -392,43 +406,104 @@ def load_wiki_portal(root: str):
                 f"wiki portal field {field!r} must be a non-empty string",
             ))
 
-    home_pages = data.get("home_pages")
-    if not isinstance(home_pages, dict) or set(home_pages) != set(SUPPORTED_LOCALES):
-        findings.append(Finding(
-            WIKI_PORTAL_PATH, 0,
-            f"home_pages must map exactly {list(SUPPORTED_LOCALES)!r}",
-        ))
-    else:
-        grado_slugs_cf = {s.casefold() for s in _load_grado_wiki_slugs(root)}
-        seen_slugs: dict[str, str] = {}
+    grado_slugs_cf = {s.casefold() for s in _load_grado_wiki_slugs(root)}
+    seen_slugs: dict[str, str] = {}
+
+    def _validate_wiki_page_map(field_name: str) -> None:
+        page_map = data.get(field_name)
+        if not isinstance(page_map, dict) or set(page_map) != set(SUPPORTED_LOCALES):
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"{field_name} must map exactly {list(SUPPORTED_LOCALES)!r}",
+            ))
+            return
         for loc in SUPPORTED_LOCALES:
-            slug = home_pages.get(loc)
+            slug = page_map.get(loc)
             if not isinstance(slug, str) or not SAFE_WIKI_SLUG_RE.match(slug):
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
-                    f"home_pages[{loc!r}] slug {slug!r} must be a safe single-segment wiki slug",
+                    f"{field_name}[{loc!r}] slug {slug!r} must be a safe single-segment wiki slug",
                 ))
                 continue
             cf = slug.casefold()
             if cf == "_sidebar":
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
-                    f"home_pages[{loc!r}] slug {slug!r} collides with reserved _Sidebar",
+                    f"{field_name}[{loc!r}] slug {slug!r} collides with reserved _Sidebar",
                 ))
                 continue
             if cf in grado_slugs_cf:
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
-                    f"home_pages[{loc!r}] slug {slug!r} collides with Restoration of Grado Wiki slug",
+                    f"{field_name}[{loc!r}] slug {slug!r} collides with Restoration of Grado Wiki slug",
                 ))
                 continue
             if cf in seen_slugs:
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
-                    f"home_pages[{loc!r}] slug {slug!r} duplicates {seen_slugs[cf]!r}",
+                    f"{field_name}[{loc!r}] slug {slug!r} duplicates {seen_slugs[cf]!r}",
                 ))
                 continue
-            seen_slugs[cf] = loc
+            seen_slugs[cf] = f"{field_name}[{loc!r}]"
+
+    _validate_wiki_page_map("home_pages")
+    _validate_wiki_page_map("projects_pages")
+
+    projects_list = data.get("projects_list")
+    if not isinstance(projects_list, list) or not projects_list:
+        findings.append(Finding(WIKI_PORTAL_PATH, 0, "projects_list must be a non-empty list"))
+    else:
+        seen_proj_ids: set[str] = set()
+        for i, proj in enumerate(projects_list, start=1):
+            if not isinstance(proj, dict):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}] must be an object"))
+                continue
+            pid = proj.get("id")
+            if not isinstance(pid, str) or not DOC_ID_RE.match(pid):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].id {pid!r} is invalid"))
+            elif pid in seen_proj_ids:
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"duplicate projects_list id {pid!r}"))
+            else:
+                seen_proj_ids.add(pid)
+            for field_k in ("name", "kind", "summary"):
+                _validate_localized_label_map(proj.get(field_k), f"projects_list[{i}].{field_k}", findings)
+            if not isinstance(proj.get("languages"), str) or not proj["languages"].strip():
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].languages must be a non-empty string"))
+            src_doc = proj.get("source_doc")
+            ext_url = proj.get("url")
+            if src_doc is not None and (not isinstance(src_doc, str) or not src_doc.strip()):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].source_doc must be a non-empty string"))
+            if ext_url is not None and (not isinstance(ext_url, str) or not ext_url.startswith(("https://", "http://"))):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].url must be an http/https URL"))
+            if src_doc is None and ext_url is None:
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}] must specify source_doc or url"))
+            wslugs = proj.get("wiki_slugs")
+            if wslugs is not None:
+                _validate_localized_label_map(wslugs, f"projects_list[{i}].wiki_slugs", findings)
+
+    projects_copy = data.get("projects_copy")
+    if not isinstance(projects_copy, dict) or set(projects_copy) != set(SUPPORTED_LOCALES):
+        findings.append(Finding(
+            WIKI_PORTAL_PATH, 0,
+            f"projects_copy must map exactly {list(SUPPORTED_LOCALES)!r}",
+        ))
+    else:
+        for loc in SUPPORTED_LOCALES:
+            entry = projects_copy.get(loc)
+            if not isinstance(entry, dict):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_copy[{loc!r}] must be an object"))
+                continue
+            for key in REQUIRED_PROJECTS_COPY_KEYS:
+                val = entry.get(key)
+                if key == "table_headers":
+                    if not isinstance(val, list) or len(val) != 5 or not all(isinstance(x, str) and x.strip() for x in val):
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_copy[{loc!r}].table_headers must be 5 non-empty strings"))
+                elif key == "submit_steps":
+                    if not isinstance(val, list) or not val or not all(isinstance(x, str) and x.strip() for x in val):
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_copy[{loc!r}].submit_steps must be a non-empty list of strings"))
+                else:
+                    if not isinstance(val, str) or not val.strip():
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_copy[{loc!r}].{key} must be a non-empty string"))
 
     suffix_map = data.get("english_only_suffix")
     if suffix_map is not None:
@@ -880,12 +955,19 @@ def _extract_canonical_inline_tokens(
     return tokens
 
 
-def _canonicalize_external_url(url: str, wiki_home_urls: dict[str, str], repo_url: str) -> str:
-    """Normalize locale-paired GitHub Wiki Home URLs to a shared canonical key."""
+def _canonicalize_external_url(
+    url: str,
+    wiki_home_urls: dict[str, str],
+    repo_url: str,
+    wiki_projects_urls: dict[str, str] | None = None,
+) -> str:
+    """Normalize locale-paired GitHub Wiki Home and Projects URLs to shared canonical keys."""
     cleaned = url.rstrip("/")
     wiki_root = f"{repo_url.rstrip('/')}/wiki"
     if cleaned == wiki_root or cleaned in wiki_home_urls.values():
         return "wiki:home"
+    if wiki_projects_urls and cleaned in wiki_projects_urls.values():
+        return "wiki:projects"
     return url
 
 
@@ -1185,6 +1267,7 @@ def _check_document_parity(
     wiki_home_urls: dict[str, str],
     repo_url: str,
     heading_index_cache: dict[str, dict[str, int]] | None = None,
+    wiki_projects_urls: dict[str, str] | None = None,
 ) -> list[Finding]:
     cd = _load_check_docs()
     findings: list[Finding] = []
@@ -1342,17 +1425,23 @@ def _check_document_parity(
             en_distinct_wiki_homes = {
                 url.rstrip("/")
                 for url in en_raw_urls
-                if _canonicalize_external_url(url, wiki_home_urls, repo_url) == "wiki:home"
+                if _canonicalize_external_url(url, wiki_home_urls, repo_url, wiki_projects_urls) == "wiki:home"
+            }
+            en_distinct_wiki_projects = {
+                url.rstrip("/")
+                for url in en_raw_urls
+                if _canonicalize_external_url(url, wiki_home_urls, repo_url, wiki_projects_urls) == "wiki:projects"
             }
             en_ext = Counter(
-                _canonicalize_external_url(url, wiki_home_urls, repo_url)
+                _canonicalize_external_url(url, wiki_home_urls, repo_url, wiki_projects_urls)
                 for url in en_raw_urls
             )
 
             tr_ext = Counter()
             expected_loc_wiki = wiki_home_urls.get(loc)
+            expected_loc_projects = wiki_projects_urls.get(loc) if wiki_projects_urls else None
             for abs_ln, url in tr_ext_entries:
-                canon_url = _canonicalize_external_url(url, wiki_home_urls, repo_url)
+                canon_url = _canonicalize_external_url(url, wiki_home_urls, repo_url, wiki_projects_urls)
                 tr_ext[canon_url] += 1
                 if (
                     canon_url == "wiki:home"
@@ -1364,6 +1453,17 @@ def _check_document_parity(
                         tr_path, abs_ln,
                         f"wiki portal link {url!r} should target localized wiki home "
                         f"{expected_loc_wiki!r}",
+                    ))
+                elif (
+                    canon_url == "wiki:projects"
+                    and expected_loc_projects
+                    and len(en_distinct_wiki_projects) <= 1
+                    and url.rstrip("/") != expected_loc_projects
+                ):
+                    findings.append(Finding(
+                        tr_path, abs_ln,
+                        f"wiki projects link {url!r} should target localized wiki projects page "
+                        f"{expected_loc_projects!r}",
                     ))
 
             if tr_ext != en_ext:
@@ -1478,7 +1578,9 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
     repo_url = portal["repo_url"].rstrip("/")
     branch = portal["branch"]
     home_pages = portal["home_pages"]
+    projects_pages = portal["projects_pages"]
     en_suffix = portal.get("english_only_suffix", {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"})
+    issues_url = f"{repo_url}/issues/new/choose"
 
     pages: dict[str, str] = {}
 
@@ -1551,6 +1653,8 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             c["index_note"].format(docs_index_url=docs_index_url),
             "",
+            c["projects_link_note"].format(projects_page_slug=projects_pages[loc]),
+            "",
             f"## {c['legal_heading']}",
             "",
             c["legal_p1"],
@@ -1565,6 +1669,54 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
 
         pages[f"{home_pages[loc]}.md"] = "\n".join(lines) + "\n"
 
+    # Render trilingual Projects Built on Fire Emblem 8 Expansion pages
+    for loc in SUPPORTED_LOCALES:
+        pc = portal["projects_copy"][loc]
+        p_switcher = (
+            f"{_render_wiki_home_switcher(loc, projects_pages, locale_labels)} · "
+            f"[{pc['back_to_home']}]({home_pages[loc]})"
+        )
+        plines: list[str] = [
+            f"# {pc['title']}",
+            "",
+            p_switcher,
+            "",
+            pc["intro"].format(repo_url=repo_url),
+            "",
+            f"## {pc['list_heading']}",
+            "",
+            f"| {pc['table_headers'][0]} | {pc['table_headers'][1]} | {pc['table_headers'][2]} | {pc['table_headers'][3]} | {pc['table_headers'][4]} |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for proj in portal["projects_list"]:
+            link_parts: list[str] = []
+            if proj.get("source_doc"):
+                src_url, _ = _wiki_doc_url(proj["source_doc"], loc, canonical_to_locales, repo_url, branch)
+                link_parts.append(f"[{pc['source_label']}]({src_url})")
+            if proj.get("url"):
+                link_parts.append(f"[{pc['source_label']}]({proj['url']})")
+            if proj.get("wiki_slugs"):
+                link_parts.append(f"[{pc['wiki_label']}]({proj['wiki_slugs'][loc]})")
+            plines.append(
+                f"| **{proj['name'][loc]}** | {proj['kind'][loc]} | {proj['languages']} | "
+                f"{proj['summary'][loc]} | {' · '.join(link_parts)} |"
+            )
+
+        plines.extend([
+            "",
+            f"## {pc['submit_heading']}",
+            "",
+            pc["submit_intro"],
+            "",
+        ])
+        for idx, step in enumerate(pc["submit_steps"], start=1):
+            plines.append(f"{idx}. {step.format(issues_url=issues_url)}")
+        plines.extend([
+            "",
+            f"> {pc['legal_note']}",
+        ])
+        pages[f"{projects_pages[loc]}.md"] = "\n".join(plines) + "\n"
+
     # Render trilingual _Sidebar.md
     sidebar: list[str] = [
         "**Fire Emblem 8 Expansion**",
@@ -1572,6 +1724,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
         f"- [Home (English)]({home_pages['en']})",
         f"- [日本語ホーム]({home_pages['ja']})",
         f"- [简体中文首页]({home_pages['zh-Hans']})",
+        f"- [Projects built on this framework]({projects_pages['en']}) ([日本語]({projects_pages['ja']}) · [简体中文]({projects_pages['zh-Hans']}))",
         "",
         "**Restoration of Grado Wiki**",
         "",
@@ -1620,6 +1773,15 @@ def get_wiki_home_pages(root: str) -> dict[str, str]:
     return dict(portal["home_pages"])
 
 
+def get_wiki_projects_pages(root: str) -> dict[str, str]:
+    """Return the validated ``projects_pages`` slug mapping from ``docs/i18n/wiki_portal.json``."""
+    portal, p_findings = load_wiki_portal(root)
+    if p_findings or portal is None:
+        msgs = [f"{f.file}: {f.message}" for f in p_findings]
+        raise ValueError("Invalid wiki portal configuration: " + "; ".join(msgs))
+    return dict(portal["projects_pages"])
+
+
 def _load_grado_wiki_slugs(root: str) -> frozenset[str]:
     """Load the pure-stdlib Restoration of Grado Wiki slug set without optional rendering deps."""
     for base in (root, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
@@ -1648,13 +1810,19 @@ def _check_wiki_portal(
     branch = portal["branch"]
     blob_prefix = f"{repo_url}/blob/{branch}/"
     home_pages = portal["home_pages"]
+    projects_pages = portal["projects_pages"]
 
     try:
         pages = render_wiki_framework_pages(root)
     except ValueError as exc:
         return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
 
-    valid_wiki_slugs = set(home_pages.values()) | {"_Sidebar"} | set(_load_grado_wiki_slugs(root))
+    valid_wiki_slugs = (
+        set(home_pages.values())
+        | set(projects_pages.values())
+        | {"_Sidebar"}
+        | set(_load_grado_wiki_slugs(root))
+    )
     heading_index_cache: dict[str, dict[str, int]] = {}
 
     def _canonicalize_wiki_blob_url(url: str) -> str:
@@ -1753,113 +1921,123 @@ def _check_wiki_portal(
                         f"generated wiki page {page_fn} references unknown `make {target}`",
                     ))
 
-    # 2. Verify complete structural, hygiene & technical-fact parity across Home.md, Home-JA.md, and Home-ZH.md.
-    en_fn = f"{home_pages['en']}.md"
-    if en_fn not in stripped_pages:
-        return findings
-    # Check English Home page for locale contamination too (exact symmetry with _check_document_parity).
-    findings.extend(_check_locale_hygiene(f"wiki/{en_fn}", CANONICAL_LOCALE, stripped_pages[en_fn], switcher_line=3))
-    en_home = pages[en_fn]
-    en_secs = _split_sections(en_home)
-    en_levels = [s.level for s in en_secs]
-    en_ref_defs, _, en_ref_def_lines = cd.extract_reference_definitions(
-        [cd.blank_inline_code_spans(ln) for ln in stripped_pages[en_fn].split("\n")]
-    )
+    # 2. Verify complete structural, hygiene & technical-fact parity across BOTH Home* and Projects* trilingual sets.
     home_slug_set = set(home_pages.values())
+    projects_slug_set = set(projects_pages.values())
+    project_wiki_slug_groups: dict[str, str] = {}
+    for proj in portal.get("projects_list", []):
+        if isinstance(proj, dict) and isinstance(proj.get("wiki_slugs"), dict):
+            pid = proj.get("id", "project")
+            for slug in proj["wiki_slugs"].values():
+                if isinstance(slug, str):
+                    project_wiki_slug_groups[slug] = f"wiki:project:{pid}"
 
-    for loc in TRANSLATED_LOCALES:
-        tr_fn = f"{home_pages[loc]}.md"
-        if tr_fn not in stripped_pages:
+    def _canonicalize_internal_wiki_target(target: str) -> str:
+        slug = target.split("#", 1)[0]
+        if slug in home_slug_set:
+            return "wiki:home"
+        if slug in projects_slug_set:
+            return "wiki:projects"
+        if slug in project_wiki_slug_groups:
+            return project_wiki_slug_groups[slug]
+        return target
+
+    for page_map in (home_pages, projects_pages):
+        en_fn = f"{page_map['en']}.md"
+        if en_fn not in stripped_pages:
             continue
-        tr_home = pages[tr_fn]
-        tr_secs = _split_sections(tr_home)
-        if [s.level for s in tr_secs] != en_levels:
-            findings.append(Finding(
-                WIKI_PORTAL_PATH, 0,
-                f"generated wiki {tr_fn} heading hierarchy diverges from {en_fn}",
-            ))
-            continue
-        # Line 3 in generated Home pages is the rendered switcher bar.
-        findings.extend(_check_locale_hygiene(f"wiki/{tr_fn}", loc, stripped_pages[tr_fn], switcher_line=3))
-        tr_ref_defs, _, tr_ref_def_lines = cd.extract_reference_definitions(
-            [cd.blank_inline_code_spans(ln) for ln in stripped_pages[tr_fn].split("\n")]
+        # Check English page for locale contamination too (exact symmetry with _check_document_parity).
+        findings.extend(_check_locale_hygiene(f"wiki/{en_fn}", CANONICAL_LOCALE, stripped_pages[en_fn], switcher_line=3))
+        en_doc = pages[en_fn]
+        en_secs = _split_sections(en_doc)
+        en_levels = [s.level for s in en_secs]
+        en_ref_defs, _, en_ref_def_lines = cd.extract_reference_definitions(
+            [cd.blank_inline_code_spans(ln) for ln in stripped_pages[en_fn].split("\n")]
         )
-        for en_s, tr_s in zip(en_secs, tr_secs):
-            if _extract_fenced_blocks(en_s.body) != _extract_fenced_blocks(tr_s.body):
+
+        for loc in TRANSLATED_LOCALES:
+            tr_fn = f"{page_map[loc]}.md"
+            if tr_fn not in stripped_pages:
+                continue
+            tr_doc = pages[tr_fn]
+            tr_secs = _split_sections(tr_doc)
+            if [s.level for s in tr_secs] != en_levels:
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} fenced code blocks diverge from {en_fn}",
+                    f"generated wiki {tr_fn} heading hierarchy diverges from {en_fn}",
                 ))
-            en_start = en_s.line + (1 if en_s.level > 0 else 0)
-            tr_start = tr_s.line + (1 if tr_s.level > 0 else 0)
-            en_strip = _blank_line_number(cd.strip_fenced_blocks(en_s.body), 3, start_line=en_start)
-            tr_strip = _blank_line_number(cd.strip_fenced_blocks(tr_s.body), 3, start_line=tr_start)
-            if _extract_tables(en_strip) != _extract_tables(tr_strip):
-                findings.append(Finding(
-                    WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} table geometry diverges from {en_fn}",
-                ))
-            # Inline technical token parity (e.g. `make`, `make legacy`, `./scripts/quickstart.sh`, `baserom.gba`, `master`).
-            en_tokens = _extract_canonical_inline_tokens(
-                en_s.heading + "\n" + en_strip, WIKI_PORTAL_PATH, root, path_to_canonical
+                continue
+            # Line 3 in generated framework pages is the rendered switcher bar.
+            findings.extend(_check_locale_hygiene(f"wiki/{tr_fn}", loc, stripped_pages[tr_fn], switcher_line=3))
+            tr_ref_defs, _, tr_ref_def_lines = cd.extract_reference_definitions(
+                [cd.blank_inline_code_spans(ln) for ln in stripped_pages[tr_fn].split("\n")]
             )
-            tr_tokens = _extract_canonical_inline_tokens(
-                tr_s.heading + "\n" + tr_strip, WIKI_PORTAL_PATH, root, path_to_canonical
-            )
-            if tr_tokens != en_tokens:
-                missing = list((en_tokens - tr_tokens).elements())
-                extra = list((tr_tokens - en_tokens).elements())
-                findings.append(Finding(
-                    WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} section #{en_s.index} inline technical tokens diverge "
-                    f"from {en_fn}: missing={missing[:8]}, extra={extra[:8]}",
-                ))
-            # Issue/TC reference parity across Home sections.
-            if _extract_issue_and_tc_refs(en_s.heading + "\n" + en_strip) != _extract_issue_and_tc_refs(
-                tr_s.heading + "\n" + tr_strip
-            ):
-                findings.append(Finding(
-                    WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} section #{en_s.index} issue/case references diverge from {en_fn}",
-                ))
-            # Link parity (internal Wiki slugs + external/blob URLs + localized mirrors) across heading + body.
-            en_wint, en_wext = _extract_section_internal_and_external_links(
-                en_s, en_strip, en_start, en_ref_defs, en_ref_def_lines
-            )
-            tr_wint, tr_wext = _extract_section_internal_and_external_links(
-                tr_s, tr_strip, tr_start, tr_ref_defs, tr_ref_def_lines
-            )
-            en_int_set = Counter(
-                "wiki:home" if t.split("#", 1)[0] in home_slug_set else t
-                for _ln, t in en_wint
-            )
-            tr_int_set = Counter(
-                "wiki:home" if t.split("#", 1)[0] in home_slug_set else t
-                for _ln, t in tr_wint
-            )
-            if tr_int_set != en_int_set:
-                findings.append(Finding(
-                    WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} section #{en_s.index} internal Wiki links diverge from {en_fn}",
-                ))
-            en_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in en_wext)
-            tr_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in tr_wext)
-            if tr_ext_set != en_ext_set:
-                findings.append(Finding(
-                    WIKI_PORTAL_PATH, 0,
-                    f"generated wiki {tr_fn} section #{en_s.index} external/repo URLs diverge from {en_fn}",
-                ))
-            # Verify blob links on localized Home pages point to localized mirrors when available.
-            for _ln, url in tr_wext:
-                if url.startswith(blob_prefix):
-                    rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])))
-                    canonical = path_to_canonical.get(rel, rel)
-                    expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
-                    if expected_mirror and rel != expected_mirror:
-                        findings.append(Finding(
-                            WIKI_PORTAL_PATH, 0,
-                            f"generated wiki {tr_fn} links to {rel!r} instead of {expected_mirror!r}",
-                        ))
+            for en_s, tr_s in zip(en_secs, tr_secs):
+                if _extract_fenced_blocks(en_s.body) != _extract_fenced_blocks(tr_s.body):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} fenced code blocks diverge from {en_fn}",
+                    ))
+                en_start = en_s.line + (1 if en_s.level > 0 else 0)
+                tr_start = tr_s.line + (1 if tr_s.level > 0 else 0)
+                en_strip = _blank_line_number(cd.strip_fenced_blocks(en_s.body), 3, start_line=en_start)
+                tr_strip = _blank_line_number(cd.strip_fenced_blocks(tr_s.body), 3, start_line=tr_start)
+                if _extract_tables(en_strip) != _extract_tables(tr_strip):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} table geometry diverges from {en_fn}",
+                    ))
+                en_tokens = _extract_canonical_inline_tokens(
+                    en_s.heading + "\n" + en_strip, WIKI_PORTAL_PATH, root, path_to_canonical
+                )
+                tr_tokens = _extract_canonical_inline_tokens(
+                    tr_s.heading + "\n" + tr_strip, WIKI_PORTAL_PATH, root, path_to_canonical
+                )
+                if tr_tokens != en_tokens:
+                    missing = list((en_tokens - tr_tokens).elements())
+                    extra = list((tr_tokens - en_tokens).elements())
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} section #{en_s.index} inline technical tokens diverge "
+                        f"from {en_fn}: missing={missing[:8]}, extra={extra[:8]}",
+                    ))
+                if _extract_issue_and_tc_refs(en_s.heading + "\n" + en_strip) != _extract_issue_and_tc_refs(
+                    tr_s.heading + "\n" + tr_strip
+                ):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} section #{en_s.index} issue/case references diverge from {en_fn}",
+                    ))
+                en_wint, en_wext = _extract_section_internal_and_external_links(
+                    en_s, en_strip, en_start, en_ref_defs, en_ref_def_lines
+                )
+                tr_wint, tr_wext = _extract_section_internal_and_external_links(
+                    tr_s, tr_strip, tr_start, tr_ref_defs, tr_ref_def_lines
+                )
+                en_int_set = Counter(_canonicalize_internal_wiki_target(t) for _ln, t in en_wint)
+                tr_int_set = Counter(_canonicalize_internal_wiki_target(t) for _ln, t in tr_wint)
+                if tr_int_set != en_int_set:
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} section #{en_s.index} internal Wiki links diverge from {en_fn}",
+                    ))
+                en_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in en_wext)
+                tr_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in tr_wext)
+                if tr_ext_set != en_ext_set:
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {tr_fn} section #{en_s.index} external/repo URLs diverge from {en_fn}",
+                    ))
+                for _ln, url in tr_wext:
+                    if url.startswith(blob_prefix):
+                        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])))
+                        canonical = path_to_canonical.get(rel, rel)
+                        expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
+                        if expected_mirror and rel != expected_mirror:
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"generated wiki {tr_fn} links to {rel!r} instead of {expected_mirror!r}",
+                            ))
 
     return findings
 
@@ -1913,6 +2091,22 @@ def check_multilingual_docs(
         loc: f"{repo_url}/wiki/{slug}"
         for loc, slug in home_pages.items()
     }
+    raw_projects_pages = portal.get("projects_pages") if isinstance(portal, dict) else None
+    projects_pages = (
+        raw_projects_pages
+        if isinstance(raw_projects_pages, dict)
+        and set(raw_projects_pages) == set(SUPPORTED_LOCALES)
+        and all(isinstance(v, str) and SAFE_WIKI_SLUG_RE.match(v) for v in raw_projects_pages.values())
+        else {
+            "en": "Projects-Built-on-FE8-Expansion",
+            "ja": "Projects-Built-on-FE8-Expansion-JA",
+            "zh-Hans": "Projects-Built-on-FE8-Expansion-ZH",
+        }
+    )
+    wiki_projects_urls = {
+        loc: f"{repo_url}/wiki/{slug}"
+        for loc, slug in projects_pages.items()
+    }
 
     heading_index_cache: dict[str, dict[str, int]] = {}
     documents = manifest.get("documents", [])
@@ -1933,6 +2127,7 @@ def check_multilingual_docs(
                 wiki_home_urls=wiki_home_urls,
                 repo_url=repo_url,
                 heading_index_cache=heading_index_cache,
+                wiki_projects_urls=wiki_projects_urls,
             ))
 
     if portal is not None and not p_findings and not m_findings:

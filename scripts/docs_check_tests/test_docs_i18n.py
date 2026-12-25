@@ -95,6 +95,67 @@ def _build_valid_fixture_repo(root: str) -> None:
         "repo_url": "https://github.com/laqieer/fireemblem8-expansion",
         "branch": "master",
         "home_pages": {"en": "Home", "ja": "Home-JA", "zh-Hans": "Home-ZH"},
+        "projects_pages": {
+            "en": "Projects-Built-on-FE8-Expansion",
+            "ja": "Projects-Built-on-FE8-Expansion-JA",
+            "zh-Hans": "Projects-Built-on-FE8-Expansion-ZH",
+        },
+        "projects_list": [
+            {
+                "id": "restoration-of-grado",
+                "name": {"en": "Restoration of Grado", "ja": "『グラド復興記』", "zh-Hans": "《古拉德复兴录》"},
+                "kind": {"en": "Example campaign", "ja": "サンプル作品", "zh-Hans": "示例战役"},
+                "languages": "`en`, `ja`, `zh-Hans`",
+                "summary": {"en": "Playable campaign.", "ja": "プレイアブル作品。", "zh-Hans": "可游玩战役。"},
+                "source_doc": "docs/guide.md",
+                "wiki_slugs": {
+                    "en": "Restoration-of-Grado-EN",
+                    "ja": "Restoration-of-Grado-JA",
+                    "zh-Hans": "Restoration-of-Grado-ZH",
+                },
+            }
+        ],
+        "projects_copy": {
+            "en": {
+                "title": "Projects Built on FE8",
+                "back_to_home": "Back to Home",
+                "intro": "Projects built on [`repo`]({repo_url}).",
+                "list_heading": "Projects",
+                "table_headers": ["Project", "Type", "Langs", "Summary", "Links"],
+                "source_label": "Source",
+                "wiki_label": "Wiki",
+                "submit_heading": "Add yours",
+                "submit_intro": "Add via `docs/i18n/wiki_portal.json`:",
+                "submit_steps": ["Open a [GitHub Issue]({issues_url})."],
+                "legal_note": "No ROMs.",
+            },
+            "ja": {
+                "title": "FE8 製プロジェクト一覧",
+                "back_to_home": "ホームへ戻る",
+                "intro": "[`repo`]({repo_url}) で作られた作品一覧です。",
+                "list_heading": "登録プロジェクト",
+                "table_headers": ["作品", "種別", "言語", "概要", "リンク"],
+                "source_label": "ソース",
+                "wiki_label": "Wiki",
+                "submit_heading": "追加方法",
+                "submit_intro": "`docs/i18n/wiki_portal.json` へ追記してください。",
+                "submit_steps": ["[GitHub Issue]({issues_url}) を起票します。"],
+                "legal_note": "ROM 配布禁止。",
+            },
+            "zh-Hans": {
+                "title": "基于 FE8 构建的项目",
+                "back_to_home": "返回首页",
+                "intro": "汇总基于 [`repo`]({repo_url}) 构建的作品。",
+                "list_heading": "收录项目",
+                "table_headers": ["项目", "类型", "语言", "简介", "链接"],
+                "source_label": "源码",
+                "wiki_label": "Wiki",
+                "submit_heading": "提交项目",
+                "submit_intro": "通过 `docs/i18n/wiki_portal.json` 提交：",
+                "submit_steps": ["创建 [GitHub Issue]({issues_url})。"],
+                "legal_note": "禁止分发 ROM。",
+            },
+        },
         "english_only_suffix": {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"},
         "quickstart_command": "./scripts/quickstart.sh",
         "grado_portals": [
@@ -151,6 +212,7 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "lane_supported": "Use `make all`.",
                 "lane_archival": "Use `make clean`.",
                 "index_note": "See [index]({docs_index_url}).",
+                "projects_link_note": "See [projects]({projects_page_slug}).",
                 "legal_heading": "Legal",
                 "legal_p1": "No ROM required.",
                 "legal_p2": "Source only.",
@@ -172,6 +234,7 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "lane_supported": "`make all` を使用します。",
                 "lane_archival": "`make clean` を使用します。",
                 "index_note": "[目次]({docs_index_url})を参照。",
+                "projects_link_note": "[プロジェクト]({projects_page_slug})を参照。",
                 "legal_heading": "法的境界",
                 "legal_p1": "ROM 不要。",
                 "legal_p2": "ソースのみ。",
@@ -193,6 +256,7 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "lane_supported": "使用 `make all`。",
                 "lane_archival": "使用 `make clean`。",
                 "index_note": "参见[索引]({docs_index_url})。",
+                "projects_link_note": "参见[项目列表]({projects_page_slug})。",
                 "legal_heading": "法律边界",
                 "legal_p1": "无需原版 ROM。",
                 "legal_p2": "仅发布源码。",
@@ -290,18 +354,33 @@ class MultilingualDocsRealRepoTests(unittest.TestCase):
         )
         self.assertEqual(findings, [])
 
-    def test_real_repository_renders_all_four_wiki_framework_pages(self) -> None:
+    def test_real_repository_renders_all_seven_wiki_framework_pages(self) -> None:
         pages = docs_i18n.render_wiki_framework_pages(REAL_REPO_ROOT)
         self.assertEqual(
             set(pages.keys()),
-            {"Home.md", "Home-JA.md", "Home-ZH.md", "_Sidebar.md"},
+            {
+                "Home.md",
+                "Home-JA.md",
+                "Home-ZH.md",
+                "Projects-Built-on-FE8-Expansion.md",
+                "Projects-Built-on-FE8-Expansion-JA.md",
+                "Projects-Built-on-FE8-Expansion-ZH.md",
+                "_Sidebar.md",
+            },
         )
         self.assertIn("[日本語](Home-JA)", pages["Home.md"])
         self.assertIn("[简体中文](Home-ZH)", pages["Home.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion", pages["Home.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion-JA", pages["Home-JA.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion-ZH", pages["Home-ZH.md"])
+        self.assertIn("Restoration of Grado", pages["Projects-Built-on-FE8-Expansion.md"])
+        self.assertIn("『グラド復興記』", pages["Projects-Built-on-FE8-Expansion-JA.md"])
+        self.assertIn("《古拉德复兴录》", pages["Projects-Built-on-FE8-Expansion-ZH.md"])
         self.assertIn("blob/master/docs/ja/quickstart.md", pages["Home-JA.md"])
         self.assertIn("blob/master/docs/zh-Hans/quickstart.md", pages["Home-ZH.md"])
         self.assertIn("blob/master/README.ja.md", pages["_Sidebar.md"])
         self.assertIn("blob/master/README.zh-Hans.md", pages["_Sidebar.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion", pages["_Sidebar.md"])
 
 
 class MultilingualDocsMutationTests(unittest.TestCase):
@@ -498,7 +577,7 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, wiki_dir, True)
         # Missing files fail closed.
         missing = docs_i18n.check_wiki_checkout_sync(self.root, wiki_dir)
-        self.assertEqual(len(missing), 4)
+        self.assertEqual(len(missing), 7)
 
         # Writing generated pages passes cleanly.
         rc = docs_i18n.main(["--root", self.root, "--write-wiki-portal", wiki_dir])
@@ -841,6 +920,45 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         findings = self._run_check()
         self.assertTrue(
             any("collides with Restoration of Grado Wiki slug" in f.message for f in findings),
+            findings,
+        )
+
+        # 5. Projects showcase slug colliding with Home slug or empty projects_list fails closed.
+        mut_pcol = json.loads(json.dumps(orig))
+        mut_pcol["projects_pages"]["en"] = "Home"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_pcol, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(any("duplicates" in f.message for f in findings), findings)
+
+        mut_empty = json.loads(json.dumps(orig))
+        mut_empty["projects_list"] = []
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_empty, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(any("projects_list must be a non-empty list" in f.message for f in findings), findings)
+
+    def test_cross_locale_wiki_projects_link_in_readme_fails(self) -> None:
+        _write(
+            self.root,
+            "README.md",
+            _read(self.root, "README.md")
+            + "\nSee [projects](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion).\n",
+        )
+        # JA mistakenly links to ZH Projects page instead of JA Projects page.
+        _write(
+            self.root,
+            "README.ja.md",
+            _read(self.root, "README.ja.md")
+            + "\n[一覧](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-ZH) を参照。\n",
+        )
+        _write(
+            self.root,
+            "README.zh-Hans.md",
+            _read(self.root, "README.zh-Hans.md")
+            + "\n参见 [列表](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-ZH)。\n",
+        )
+        findings = self._run_check()
+        self.assertTrue(
+            any("should target localized wiki projects page" in f.message for f in findings),
             findings,
         )
 
