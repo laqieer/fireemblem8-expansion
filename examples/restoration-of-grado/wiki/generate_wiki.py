@@ -42,26 +42,14 @@ import data_loader  # noqa: E402
 import i18n  # noqa: E402
 import render_maps  # noqa: E402
 import render_portraits  # noqa: E402
+import wiki_slugs  # noqa: E402
 from scripts import docs_i18n  # noqa: E402
 
-LOCALES = data_loader.LOCALES
-LOCALE_SLUG = data_loader.LOCALE_SLUG
+LOCALES = wiki_slugs.GRADO_LOCALES
+LOCALE_SLUG = wiki_slugs.GRADO_LOCALE_SLUG
 WPN_RANK_LETTER = data_loader.WPN_RANK_LETTER
 
-DATA_PAGES: tuple[tuple[str, str], ...] = (
-    ("Differences",            "page_differences"),
-    ("Characters-Recruitment", "page_recruit"),
-    ("Characters-Stats",       "page_stats"),
-    ("Characters-Growths",     "page_growths"),
-    ("Classes",                "page_classes"),
-    ("Items",                  "page_items"),
-    ("Shops-Chests",           "page_shops"),
-    ("Supports",               "page_supports"),
-    ("Mechanics",              "page_mechanics"),
-    ("Choices-Endings",        "page_choices"),
-    ("Bosses",                 "page_bosses"),
-    ("Play-Guide",             "page_play"),
-)
+DATA_PAGES: tuple[tuple[str, str], ...] = wiki_slugs.GRADO_DATA_PAGES
 
 # Compact ASCII tactical map glyphs (100% original data-derived, zero bitmap copyright issues)
 TERRAIN_CHAR: dict[str, str] = {
@@ -355,21 +343,20 @@ def compute_expected_stats(
     return stats
 
 
-HOME_SLUG_BY_LOCALE: dict[str, str] = {
-    "en": "Home",
-    "ja": "Home-JA",
-    "zh-Hans": "Home-ZH",
-}
+def get_home_slugs(repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    """Read validated framework Home slugs from ``docs/i18n/wiki_portal.json``."""
+    return docs_i18n.get_wiki_home_pages(str(repo_root))
 
 
 def render_framework_pages(repo_root: Path = REPO_ROOT) -> dict[str, str]:
-    """Render trilingual Home.md, Home-JA.md, Home-ZH.md, and _Sidebar.md from single source."""
+    """Render trilingual Home pages and _Sidebar.md from single source."""
     return docs_i18n.render_wiki_framework_pages(str(repo_root))
 
 
 def render_home_md(locale: str = "en", repo_root: Path = REPO_ROOT) -> str:
     """Render localized root Home page from docs/i18n/wiki_portal.json."""
-    return render_framework_pages(repo_root)[f"{HOME_SLUG_BY_LOCALE[locale]}.md"]
+    home_slugs = get_home_slugs(repo_root)
+    return render_framework_pages(repo_root)[f"{home_slugs[locale]}.md"]
 
 
 def render_sidebar_md(repo_root: Path = REPO_ROOT) -> str:
@@ -377,9 +364,14 @@ def render_sidebar_md(repo_root: Path = REPO_ROOT) -> str:
     return render_framework_pages(repo_root)["_Sidebar.md"]
 
 
-def render_portal(g: data_loader.GradoGameData, locale: str) -> str:
+def render_portal(
+    g: data_loader.GradoGameData,
+    locale: str,
+    home_slugs: dict[str, str] | None = None,
+) -> str:
     u = i18n.UI[locale]
-    home_slug = HOME_SLUG_BY_LOCALE[locale]
+    resolved_homes = home_slugs if home_slugs is not None else get_home_slugs(REPO_ROOT)
+    home_slug = resolved_homes[locale]
     lines: list[str] = [
         f"# {u['game_title']}",
         "",
@@ -1446,9 +1438,10 @@ def render_play_guide(locale: str) -> str:
 
 def build_all_pages(g: data_loader.GradoGameData, repo_root: Path = REPO_ROOT) -> dict[str, str]:
     """Generate the complete 109-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
+    home_slugs = get_home_slugs(repo_root)
     pages: dict[str, str] = render_framework_pages(repo_root)
     for locale in LOCALES:
-        pages[f"{page_name(locale)}.md"] = render_portal(g, locale)
+        pages[f"{page_name(locale)}.md"] = render_portal(g, locale, home_slugs=home_slugs)
         for idx, ch in enumerate(g.chapters):
             pages[f"{page_name(locale, ch.slug)}.md"] = render_chapter(g, ch, idx, locale)
         pages[f"{page_name(locale, 'Differences')}.md"] = render_differences(g, locale)
@@ -1499,9 +1492,15 @@ def _extract_page_anchors(content: str) -> set[str]:
     return anchors
 
 
-def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[str]:
+def validate_pages(
+    pages: dict[str, str],
+    g: data_loader.GradoGameData,
+    repo_root: Path = REPO_ROOT,
+    home_slugs: dict[str, str] | None = None,
+) -> list[str]:
     """Run strict structural, link-closure, fragment-anchor, slug-uniqueness, and trilingual parity checks."""
     errors: list[str] = []
+    resolved_homes = home_slugs if home_slugs is not None else get_home_slugs(repo_root)
 
     # 1. Exact page count & case-insensitive unique GitHub Wiki slugs
     expected_per_locale = 1 + len(g.chapters) + len(DATA_PAGES)
@@ -1575,13 +1574,13 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
                     errors.append(f"{fn}: broken fragment wikilink -> [[{wl}]]")
 
     # 3. Verify 3-language symmetry & language switcher on Home pages and every Grado page
-    for loc, slug in HOME_SLUG_BY_LOCALE.items():
+    for loc, slug in resolved_homes.items():
         fn = f"{slug}.md"
         if fn not in pages:
             errors.append(f"Missing trilingual framework Home page: {fn}")
             continue
         content = pages[fn]
-        for other_loc, other_slug in HOME_SLUG_BY_LOCALE.items():
+        for other_loc, other_slug in resolved_homes.items():
             if other_loc == loc:
                 continue
             if f"]({other_slug})" not in content:
@@ -1700,7 +1699,7 @@ def main(argv: list[str] | None = None) -> int:
     pages = build_all_pages(g, repo_root=args.repo_root)
 
     if args.validate or args.out_dir is None:
-        errors = validate_pages(pages, g)
+        errors = validate_pages(pages, g, repo_root=args.repo_root)
         if errors:
             for err in errors[:30]:
                 print(f"ERROR: {err}", file=sys.stderr)

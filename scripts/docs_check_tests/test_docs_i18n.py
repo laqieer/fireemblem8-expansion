@@ -663,6 +663,106 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         findings = docs_i18n._check_locale_hygiene("README.zh-Hans.md", "zh-Hans", stripped, switcher_line=3)
         self.assertTrue(any("contains no Han prose" in f.message for f in findings), findings)
 
+    def test_fenced_code_preserves_trailing_whitespace_on_line_continuation(self) -> None:
+        # Trailing space after backslash breaks shell continuation and must fail parity.
+        en_block = "\n```bash\n./configure \\\n  --help\n```\n"
+        ja_broken = "\n```bash\n./configure \\ \n  --help\n```\n"
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + en_block)
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + ja_broken)
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + en_block)
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/guide.md" and "fenced code blocks" in f.message for f in findings),
+            findings,
+        )
+
+    def test_table_body_row_extra_cell_fails_geometry_check(self) -> None:
+        en_tbl = "\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+        ja_bad_row = "\n| A | B |\n| --- | --- |\n| 1 | 2 | extra |\n"
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + en_tbl)
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + ja_bad_row)
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + en_tbl)
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/guide.md" and "table geometry" in f.message for f in findings),
+            findings,
+        )
+
+    def test_internal_link_fragment_drift_and_dropped_fragment_fail(self) -> None:
+        # Add two headings to docs/guide.md across all 3 locales and link to #sec-two from docs/README.md.
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + "\n## Sec One\n\nOne.\n\n## Sec Two\n\nTwo.\n")
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + "\n## 第1節\n\n一。\n\n## 第2節\n\n二。\n")
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + "\n## 第一节\n\n一。\n\n## 第二节\n\n二。\n")
+
+        _write(self.root, "docs/README.md", _read(self.root, "docs/README.md") + "\nSee [two](guide.md#sec-two).\n")
+        # JA links to wrong heading (#第1節 instead of #第2節); ZH drops fragment altogether.
+        _write(self.root, "docs/ja/README.md", _read(self.root, "docs/ja/README.md") + "\n[二](guide.md#第1節) を参照。\n")
+        _write(self.root, "docs/zh-Hans/README.md", _read(self.root, "docs/zh-Hans/README.md") + "\n见 [二](guide.md)。\n")
+
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/README.md" and "internal link targets" in f.message for f in findings),
+            findings,
+        )
+        self.assertTrue(
+            any(f.file == "docs/zh-Hans/README.md" and "internal link targets" in f.message for f in findings),
+            findings,
+        )
+
+        # Fixing both to point to heading index #2 (Sec Two / 第2節 / 第二节) passes cleanly.
+        _write(self.root, "docs/ja/README.md", _read(self.root, "docs/ja/README.md").replace("#第1節", "#第2節"))
+        _write(self.root, "docs/zh-Hans/README.md", _read(self.root, "docs/zh-Hans/README.md").replace("[二](guide.md)", "[二](guide.md#第二节)"))
+        self.assertEqual(self._run_check(), [])
+
+    def test_wiki_portal_rejects_unknown_internal_grado_wiki_slug(self) -> None:
+        portal = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+        portal["grado_portals"][0]["highlights"].append(["Typo", "Restoration-of-Grado-EN-NoSuchPage"])
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(portal, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("unknown Wiki slug 'Restoration-of-Grado-EN-NoSuchPage'" in f.message for f in findings),
+            findings,
+        )
+
+    def test_ci_diff_base_detection_and_check_docs_integration(self) -> None:
+        base_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md").replace("Run ", "Always run "))
+        _git(self.root, "add", "docs/guide.md")
+        _git(self.root, "commit", "-q", "-m", "english-only prose edit")
+
+        event_file = os.path.join(self.root, ".tmp-event.json")
+        with open(event_file, "w", encoding="utf-8") as fh:
+            json.dump({"pull_request": {"base": {"sha": base_sha}}}, fh)
+        self.addCleanup(lambda: os.path.exists(event_file) and os.remove(event_file))
+
+        # Matching GITHUB_WORKSPACE resolves base_sha and detects stale ja/zh-Hans.
+        ci_env = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_WORKSPACE": self.root,
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_EVENT_PATH": event_file,
+        }
+        detected, det_findings = docs_i18n.detect_ci_diff_base(self.root, environ=ci_env)
+        self.assertEqual(det_findings, [])
+        self.assertEqual(detected, base_sha)
+
+        # check_docs.run_checks with diff_base catches the English-only prose edit directly.
+        cd_findings, _, _ = check_docs.run_checks(self.root, diff_base=detected)
+        self.assertTrue(
+            any(f.file == "docs/guide.md" and "without updating synchronized translations" in f.message for f in cd_findings),
+            cd_findings,
+        )
+
+        # Different GITHUB_WORKSPACE (unit-test TempRepo running inside CI) does not misbind.
+        other_env = dict(ci_env, GITHUB_WORKSPACE="/nonexistent/outer/workspace")
+        self.assertEqual(docs_i18n.detect_ci_diff_base(self.root, environ=other_env), (None, []))
+
+        # Missing/unresolvable base commit on matching CI PR fails closed.
+        bad_env = dict(ci_env, GITHUB_EVENT_PATH="/nonexistent/event.json")
+        bad_base, bad_findings = docs_i18n.detect_ci_diff_base(self.root, environ=bad_env)
+        self.assertIsNone(bad_base)
+        self.assertTrue(any("cannot resolve authoritative pull_request diff base" in f.message for f in bad_findings))
+
 
 if __name__ == "__main__":
     unittest.main()

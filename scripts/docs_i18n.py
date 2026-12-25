@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, namedtuple
+import importlib.util
 import json
 import os
 import posixpath
@@ -570,7 +571,12 @@ def _split_sections(text: str) -> list[Section]:
 
 
 def _extract_fenced_blocks(section_body: str) -> list[tuple[str, tuple[str, ...]]]:
-    """Return ordered list of ``(lang, normalized_lines)`` for fenced blocks."""
+    """Return ordered list of ``(lang, verbatim_lines)`` for fenced blocks.
+
+    Trailing spaces are intentionally preserved (only trailing ``\\r`` is
+    normalized) so meaningful syntax drift such as a trailing space after a
+    shell line-continuation backslash fails parity checking.
+    """
     cd = _load_check_docs()
     lines = section_body.split("\n")
     blocks: list[tuple[str, tuple[str, ...]]] = []
@@ -584,7 +590,7 @@ def _extract_fenced_blocks(section_body: str) -> list[tuple[str, tuple[str, ...]
         if in_fence:
             if cd.is_fence_closing(line, fence_char, fence_len):
                 in_fence = False
-                blocks.append((cur_lang, tuple(ln.rstrip() for ln in cur_lines)))
+                blocks.append((cur_lang, tuple(ln.rstrip("\r") for ln in cur_lines)))
             else:
                 cur_lines.append(line)
             continue
@@ -699,10 +705,10 @@ def _is_table_delim_row(row_line: str) -> int | None:
     return len(cells)
 
 
-def _extract_tables(stripped_body: str) -> list[tuple[int, int]]:
-    """Return ordered list of ``(col_count, data_row_count)`` for GFM tables."""
+def _extract_tables(stripped_body: str) -> list[tuple[int, tuple[int, ...]]]:
+    """Return ordered list of ``(col_count, per_row_cell_counts)`` for GFM tables."""
     lines = stripped_body.split("\n")
-    tables: list[tuple[int, int]] = []
+    tables: list[tuple[int, tuple[int, ...]]] = []
     i = 0
     n = len(lines)
     while i + 1 < n:
@@ -710,11 +716,11 @@ def _extract_tables(stripped_body: str) -> list[tuple[int, int]]:
             delim_cols = _is_table_delim_row(lines[i + 1])
             if delim_cols is not None and len(_split_table_cells(lines[i])) == delim_cols:
                 j = i + 2
-                rows = 0
+                row_widths: list[int] = []
                 while j < n and lines[j].strip() and "|" in lines[j]:
-                    rows += 1
+                    row_widths.append(len(_split_table_cells(lines[j])))
                     j += 1
-                tables.append((delim_cols, rows))
+                tables.append((delim_cols, tuple(row_widths)))
                 i = j
                 continue
         i += 1
@@ -1047,6 +1053,58 @@ def _extract_reference_link_targets_in_section(
 # Per-document structural & technical-fact parity check
 # ---------------------------------------------------------------------------
 
+def _heading_index_by_slug(
+    root: str,
+    rel_path: str,
+    cache: dict[str, dict[str, int]],
+) -> dict[str, int]:
+    """Return ``{heading_slug: 0-based heading ordinal}`` for a Markdown file."""
+    if rel_path in cache:
+        return cache[rel_path]
+    cd = _load_check_docs()
+    mapping: dict[str, int] = {}
+    abs_p = _safe_resolve_under_root(root, rel_path)
+    if abs_p is not None and os.path.isfile(abs_p) and cd.is_recognized_markdown_path(rel_path):
+        try:
+            slugs = cd.compute_heading_slugs(cd.strip_fenced_blocks(cd.read_text(abs_p)))
+            for idx, slug in enumerate(slugs):
+                mapping[slug] = idx
+        except cd.DocsCheckError:
+            mapping = {}
+    cache[rel_path] = mapping
+    return mapping
+
+
+def _canonicalize_internal_link_key(
+    root: str,
+    source_path: str,
+    target: str,
+    canonical_to_locales: dict[str, dict[str, str]],
+    path_to_canonical: dict[str, str],
+    heading_index_cache: dict[str, dict[str, int]],
+) -> tuple[str, str, str]:
+    """Return ``(resolved_path, canonical_path, canonical_link_key_with_fragment)``.
+
+    Fragments pointing into registered trilingual documents are mapped to their
+    0-based heading ordinal so localized heading anchors compare semantically
+    across ``en``/``ja``/``zh-Hans``; fragments pointing into English-only
+    targets are preserved verbatim.
+    """
+    resolved = _resolve_internal_target_path(source_path, target)
+    canonical = path_to_canonical.get(resolved, resolved)
+    if "#" not in target:
+        return resolved, canonical, canonical
+    frag = target.split("#", 1)[1]
+    if not frag:
+        return resolved, canonical, canonical
+    if canonical in canonical_to_locales:
+        idx = _heading_index_by_slug(root, resolved, heading_index_cache).get(frag)
+        if idx is not None:
+            return resolved, canonical, f"{canonical}#heading:{idx}"
+        return resolved, canonical, f"{canonical}#missing:{frag}"
+    return resolved, canonical, f"{canonical}#{frag}"
+
+
 def _check_document_parity(
     root: str,
     doc: dict,
@@ -1055,9 +1113,12 @@ def _check_document_parity(
     locale_labels: dict[str, str],
     wiki_home_urls: dict[str, str],
     repo_url: str,
+    heading_index_cache: dict[str, dict[str, int]] | None = None,
 ) -> list[Finding]:
     cd = _load_check_docs()
     findings: list[Finding] = []
+    if heading_index_cache is None:
+        heading_index_cache = {}
     loc_map: dict[str, str] = doc["locales"]
     sections_by_loc: dict[str, list[Section]] = {}
     switcher_line_by_loc: dict[str, int | None] = {}
@@ -1167,7 +1228,7 @@ def _check_document_parity(
                     f"expected {en_tables}, got {tr_tables}",
                 ))
 
-            # 4. Canonical internal link target parity (inline + reference-style) + locale-preferred link check.
+            # 4. Canonical internal link target + fragment parity (inline + reference-style) + locale-preferred link check.
             en_internal = Counter()
             en_ref_targets = _extract_reference_link_targets_in_section(
                 en_stripped, en_ref_defs, en_ref_def_lines, en_body_start
@@ -1175,8 +1236,10 @@ def _check_document_parity(
             for _ln, target in list(cd.extract_internal_link_targets(en_stripped)) + en_ref_targets:
                 if cd._is_external(target):
                     continue
-                resolved = _resolve_internal_target_path(en_path, target)
-                en_internal[path_to_canonical.get(resolved, resolved)] += 1
+                _resolved, _canonical, link_key = _canonicalize_internal_link_key(
+                    root, en_path, target, canonical_to_locales, path_to_canonical, heading_index_cache
+                )
+                en_internal[link_key] += 1
 
             tr_internal = Counter()
             tr_ref_targets = _extract_reference_link_targets_in_section(
@@ -1185,9 +1248,10 @@ def _check_document_parity(
             for rel_ln, target in list(cd.extract_internal_link_targets(tr_stripped)) + tr_ref_targets:
                 if cd._is_external(target):
                     continue
-                resolved = _resolve_internal_target_path(tr_path, target)
-                canonical = path_to_canonical.get(resolved, resolved)
-                tr_internal[canonical] += 1
+                resolved, canonical, link_key = _canonicalize_internal_link_key(
+                    root, tr_path, target, canonical_to_locales, path_to_canonical, heading_index_cache
+                )
+                tr_internal[link_key] += 1
                 # Enforce locale-preferred internal linking when a mirror exists.
                 mirror = canonical_to_locales.get(canonical, {}).get(loc)
                 if mirror and resolved != mirror:
@@ -1481,6 +1545,33 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
     return pages
 
 
+WIKI_SLUGS_REL_PATH = "examples/restoration-of-grado/wiki/wiki_slugs.py"
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+ZERO_SHA = "0" * 40
+
+
+def get_wiki_home_pages(root: str) -> dict[str, str]:
+    """Return the validated ``home_pages`` slug mapping from ``docs/i18n/wiki_portal.json``."""
+    portal, p_findings = load_wiki_portal(root)
+    if p_findings or portal is None:
+        msgs = [f"{f.file}: {f.message}" for f in p_findings]
+        raise ValueError("Invalid wiki portal configuration: " + "; ".join(msgs))
+    return dict(portal["home_pages"])
+
+
+def _load_grado_wiki_slugs(root: str) -> frozenset[str]:
+    """Load the pure-stdlib Restoration of Grado Wiki slug set without optional rendering deps."""
+    for base in (root, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        candidate = _safe_resolve_under_root(base, WIKI_SLUGS_REL_PATH)
+        if candidate is not None and os.path.isfile(candidate):
+            spec = importlib.util.spec_from_file_location("_fe8_wiki_slugs", candidate)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return frozenset(mod.all_grado_wiki_slugs())
+    return frozenset()
+
+
 def _check_wiki_portal(
     root: str,
     manifest: dict,
@@ -1488,7 +1579,7 @@ def _check_wiki_portal(
     literal_targets=None,
     pattern_targets=None,
 ) -> list[Finding]:
-    """Validate rendered trilingual Wiki portal pages against live repository files."""
+    """Validate rendered trilingual Wiki portal pages against live repository files and Wiki slugs."""
     cd = _load_check_docs()
     findings: list[Finding] = []
     canonical_to_locales, path_to_canonical, _ = build_locale_maps(manifest)
@@ -1502,8 +1593,11 @@ def _check_wiki_portal(
     except ValueError as exc:
         return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
 
-    # 1. Verify every repo blob URL in all 4 Wiki framework pages resolves to a real repo file.
+    valid_wiki_slugs = set(home_pages.values()) | {"_Sidebar"} | set(_load_grado_wiki_slugs(root))
+
+    # 1. Verify every repo blob URL, internal Wiki link, and Make target in all 4 Wiki framework pages.
     stripped_pages: dict[str, str] = {}
+    rendered_anchors: dict[str, set[str]] = {}
     for page_fn, content in sorted(pages.items()):
         try:
             stripped = cd.strip_fenced_blocks(content)
@@ -1514,6 +1608,12 @@ def _check_wiki_portal(
             ))
             continue
         stripped_pages[page_fn] = stripped
+        page_slug = page_fn[:-3] if page_fn.endswith(".md") else page_fn
+        rendered_anchors[page_slug] = set(cd.compute_heading_slugs(stripped))
+
+    for page_fn, stripped in sorted(stripped_pages.items()):
+        content = pages[page_fn]
+        cur_slug = page_fn[:-3] if page_fn.endswith(".md") else page_fn
         for lineno, url in cd.extract_external_urls(stripped):
             if url.startswith(blob_prefix):
                 rel = urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])
@@ -1522,6 +1622,35 @@ def _check_wiki_portal(
                     findings.append(Finding(
                         WIKI_PORTAL_PATH, 0,
                         f"generated wiki page {page_fn}:{lineno} links to missing repo file {rel!r}",
+                    ))
+        # Validate every internal Wiki link target (and fragment when targeting a rendered framework page).
+        blanked_lines = [cd.blank_inline_code_spans(ln) for ln in stripped.split("\n")]
+        ref_defs, _ref_issues, ref_def_lines = cd.extract_reference_definitions(blanked_lines)
+        ref_targets = _extract_reference_link_targets_in_section(stripped, ref_defs, ref_def_lines, 1)
+        for lineno, target in list(cd.extract_internal_link_targets(stripped)) + ref_targets:
+            if cd._is_external(target):
+                continue
+            if target.startswith("#"):
+                frag = target[1:].strip()
+                if not frag or frag not in rendered_anchors.get(cur_slug, set()):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki page {page_fn}:{lineno} has broken internal fragment {target!r}",
+                    ))
+                continue
+            page_part, has_hash, frag_part = target.partition("#")
+            slug = page_part[:-3] if page_part.endswith(".md") else page_part
+            if slug not in valid_wiki_slugs:
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki page {page_fn}:{lineno} links to unknown Wiki slug {target!r}",
+                ))
+            elif has_hash and slug in rendered_anchors:
+                frag = frag_part.strip()
+                if not frag or frag not in rendered_anchors[slug]:
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki page {page_fn}:{lineno} has broken fragment {target!r}",
                     ))
         # Also validate every `make TARGET` mentioned in generated wiki pages.
         if literal_targets is not None and pattern_targets is not None:
@@ -1635,6 +1764,7 @@ def check_multilingual_docs(
         for loc, slug in home_pages.items()
     }
 
+    heading_index_cache: dict[str, dict[str, int]] = {}
     documents = manifest.get("documents", [])
     if isinstance(documents, list):
         for doc in documents:
@@ -1652,6 +1782,7 @@ def check_multilingual_docs(
                 locale_labels=locale_labels,
                 wiki_home_urls=wiki_home_urls,
                 repo_url=repo_url,
+                heading_index_cache=heading_index_cache,
             ))
 
     if portal is not None and not p_findings and not m_findings:
@@ -1670,6 +1801,75 @@ def check_multilingual_docs(
 # ---------------------------------------------------------------------------
 # Git diff sync guard & local Wiki checkout verification
 # ---------------------------------------------------------------------------
+
+def _git_commit_exists(root: str, rev: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "-e", f"{rev}^{{commit}}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode == 0
+    except OSError:
+        return False
+
+
+def detect_ci_diff_base(root: str, environ: dict[str, str] | None = None) -> tuple[str | None, list[Finding]]:
+    """Detect the authoritative diff base ref when running inside GitHub Actions CI.
+
+    Applies ONLY when ``GITHUB_ACTIONS=true`` and ``root`` matches the active
+    ``GITHUB_WORKSPACE`` checkout so synthetic unit-test ``TempRepo`` fixtures
+    running inside CI are never misbound to the outer repository's PR event.
+    Fails closed when a CI pull_request event lacks a resolvable base commit.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("GITHUB_ACTIONS") != "true":
+        return None, []
+    workspace = env.get("GITHUB_WORKSPACE")
+    if not workspace or os.path.realpath(root) != os.path.realpath(workspace):
+        return None, []
+
+    event_name = env.get("GITHUB_EVENT_NAME", "")
+    event_path = env.get("GITHUB_EVENT_PATH", "")
+    payload = None
+    if event_path and os.path.isfile(event_path):
+        try:
+            with open(event_path, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError) as exc:
+            if event_name == "pull_request":
+                return None, [Finding(MANIFEST_PATH, 0, f"cannot parse CI GITHUB_EVENT_PATH: {exc}")]
+
+    if event_name == "pull_request":
+        base_sha = None
+        if isinstance(payload, dict):
+            pr_obj = payload.get("pull_request")
+            if isinstance(pr_obj, dict) and isinstance(pr_obj.get("base"), dict):
+                cand = pr_obj["base"].get("sha")
+                if isinstance(cand, str) and HEX40_RE.match(cand):
+                    base_sha = cand
+        if base_sha and _git_commit_exists(root, base_sha):
+            return base_sha, []
+        base_ref = env.get("GITHUB_BASE_REF", "").strip()
+        if base_ref:
+            origin_ref = f"origin/{base_ref}"
+            if _git_commit_exists(root, origin_ref):
+                return origin_ref, []
+        return None, [Finding(
+            MANIFEST_PATH, 0,
+            "cannot resolve authoritative pull_request diff base commit in CI for translation sync check",
+        )]
+
+    if event_name == "push":
+        if isinstance(payload, dict):
+            before = payload.get("before")
+            if isinstance(before, str) and HEX40_RE.match(before) and before != ZERO_SHA:
+                if _git_commit_exists(root, before):
+                    return before, []
+    return None, []
+
 
 def check_git_diff_sync(root: str, base_ref: str, head_ref: str = "HEAD") -> list[Finding]:
     """Fail if a Git diff modifies a canonical ``en`` doc without updating ``ja``/``zh-Hans``."""

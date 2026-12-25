@@ -2236,7 +2236,7 @@ def run_all_safe_examples(root):
 # Top-level orchestration
 # ---------------------------------------------------------------------------
 
-def run_checks(root, check_examples=False):
+def run_checks(root, check_examples=False, diff_base=None):
     findings = []
     markdown_files = discover_markdown_files(root)
     fence_findings, structure_safe_files = check_fenced_blocks(markdown_files, root)
@@ -2272,6 +2272,15 @@ def run_checks(root, check_examples=False):
         pattern_targets=pattern_targets,
     ):
         findings.append(Finding(i18n_finding.file, i18n_finding.line, i18n_finding.message))
+
+    effective_diff_base = diff_base
+    if effective_diff_base is None:
+        effective_diff_base, ci_base_findings = docs_i18n.detect_ci_diff_base(root)
+        for ci_finding in ci_base_findings:
+            findings.append(Finding(ci_finding.file, ci_finding.line, ci_finding.message))
+    if effective_diff_base is not None:
+        for diff_finding in docs_i18n.check_git_diff_sync(root, effective_diff_base):
+            findings.append(Finding(diff_finding.file, diff_finding.line, diff_finding.message))
 
     example_results = []
     if check_examples:
@@ -2309,6 +2318,11 @@ def main(argv=None):
         "--root", default=None,
         help="Repository root (default: auto-detect via `git rev-parse --show-toplevel`).",
     )
+    parser.add_argument(
+        "--diff-base", default=None,
+        help="Optional Git base ref for enforcing canonical-to-translated diff synchronization "
+             "(auto-detected from GitHub Actions pull_request/push events in CI).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -2318,7 +2332,9 @@ def main(argv=None):
         return 2
 
     try:
-        findings, markdown_files, example_results = run_checks(root, check_examples=args.check_examples)
+        findings, markdown_files, example_results = run_checks(
+            root, check_examples=args.check_examples, diff_base=args.diff_base
+        )
     except DocsCheckError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
