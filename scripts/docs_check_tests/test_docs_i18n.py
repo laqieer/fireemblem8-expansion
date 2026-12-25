@@ -763,6 +763,67 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         self.assertIsNone(bad_base)
         self.assertTrue(any("cannot resolve authoritative pull_request diff base" in f.message for f in bad_findings))
 
+    def test_pipeless_gfm_table_body_rows_are_counted_until_interruption(self) -> None:
+        # 1-column GFM table whose body row omits pipes; deleting that row in ja must fail.
+        tbl_en = "\n| Item |\n| --- |\nfirst row\nsecond row\n\nParagraph after table.\n"
+        tbl_ja = "\n| 項目 |\n| --- |\n最初の行\n\n表の後の段落。\n"
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + tbl_en)
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + tbl_ja)
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + tbl_en)
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/guide.md" and "table geometry" in f.message for f in findings),
+            findings,
+        )
+
+    def test_inline_code_preserves_internal_spaces_and_tabs(self) -> None:
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + "\nRun `printf '%s' 'a  b'`.\n")
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + "\n`printf '%s' 'a b'` を実行します。\n")
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + "\n运行 `printf '%s' 'a  b'`。\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/guide.md" and "inline technical tokens" in f.message for f in findings),
+            findings,
+        )
+
+    def test_heading_links_checked_for_parity_and_locale_mirror(self) -> None:
+        _write(self.root, "docs/guide.md", _read(self.root, "docs/guide.md") + "\n## See [index](README.md)\n\nBody.\n")
+        # JA heading falls back to English ../README.md; ZH heading drops the link.
+        _write(self.root, "docs/ja/guide.md", _read(self.root, "docs/ja/guide.md") + "\n## [目次](../README.md) を参照\n\n本文。\n")
+        _write(self.root, "docs/zh-Hans/guide.md", _read(self.root, "docs/zh-Hans/guide.md") + "\n## 参见索引\n\n正文。\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "docs/ja/guide.md" and "instead of localized counterpart" in f.message for f in findings),
+            findings,
+        )
+        self.assertTrue(
+            any(f.file == "docs/zh-Hans/guide.md" and "internal link targets" in f.message for f in findings),
+            findings,
+        )
+
+    def test_wiki_portal_validates_repo_blob_fragments_and_home_inline_tokens(self) -> None:
+        orig = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+
+        # 1. Nonexistent fragment on a repository blob link fails closed.
+        mut_frag = json.loads(json.dumps(orig))
+        mut_frag["home_copy"]["en"]["index_note"] = "See [index]({docs_index_url}#does-not-exist)."
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_frag, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("missing anchor #does-not-exist" in f.message for f in findings),
+            findings,
+        )
+
+        # 2. Diverged inline command token (`make clean` vs `make all`) in Home-JA fails parity.
+        mut_tok = json.loads(json.dumps(orig))
+        mut_tok["home_copy"]["ja"]["lane_supported"] = "`make clean` を使用します。"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_tok, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("inline technical tokens diverge" in f.message for f in findings),
+            findings,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

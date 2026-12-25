@@ -303,7 +303,7 @@
     "en": {
       "title": "Fire Emblem 8 Expansion",
       "welcome": "Welcome to the project wiki for [`fireemblem8-expansion`]({repo_url}), a modern GCC/AAPCS framework for building Fire Emblem: The Sacred Stones expansions.",
-      "policy": "**Documentation policy:** for the core framework, the versioned Markdown files in the repository (`docs/`) remain the authoritative technical documentation and are checked by CI across **English**, **Japanese**, and **Simplified Chinese**. For the playable example campaign (**Restoration of Grado**), this wiki also hosts complete trilingual player walkthroughs and game data generated directly from the repository's live game sources.",
+      "policy": "**Documentation policy:** for the core framework, the versioned Markdown files in the repository (`docs/`, `docs/ja/`, `docs/zh-Hans/`) remain the authoritative technical documentation and are checked by CI across **English**, **Japanese**, and **Simplified Chinese**. For the playable example campaign (**Restoration of Grado**), this wiki also hosts complete trilingual player walkthroughs and game data generated directly from the repository's live game sources.",
       "grado_heading": "Example Project Player Wiki — Restoration of Grado",
       "grado_intro": "Complete chapter-by-chapter walkthroughs (22 chapters), character recruitment, base stats, growth rates & Lv.20 averages, class caps & promotions, weapons & items, shops & chests, supports, combat formulas, branching choices, and all endings in all **3 supported in-game languages**:",
       "grado_table_headers": ["Language", "Player Wiki Portal", "Direct Highlights"],

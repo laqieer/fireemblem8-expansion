@@ -20,7 +20,8 @@
 使用します。UI 検証用の派生疑似ロケール `qps-ploc` も利用できますが、
 実際の翻訳ではありません。
 
-永続プロファイルには `./configure --with-enabled-locales=... --with-default-locale=... --with-rom-size=32M`
+永続プロファイルには `./configure --with-enabled-locales=... --with-default-locale=... \
+--with-rom-size=32M`
 を使用し、単発ビルドには名前付きの `expansion-modern-localization-profile-*`
 Make ターゲットを使用します。完全なロケール対応表、テキスト作成手順、
 来歴ルール、ランタイム言語切替の挙動、検証コマンドは

@@ -705,8 +705,34 @@ def _is_table_delim_row(row_line: str) -> int | None:
     return len(cells)
 
 
+THEMATIC_BREAK_RE = re.compile(r"^[ ]{0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$")
+BLOCK_LIST_ITEM_RE = re.compile(r"^[ ]{0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)")
+
+
+def _is_gfm_table_interruption(line: str) -> bool:
+    """Return True when ``line`` interrupts a GFM table body per the GFM Tables spec."""
+    cd = _load_check_docs()
+    if not line.strip():
+        return True
+    if cd.parse_atx_heading(line) is not None:
+        return True
+    if cd.parse_fence_opening(line, 1) is not None:
+        return True
+    if THEMATIC_BREAK_RE.match(line):
+        return True
+    if re.match(r"^[ ]{0,3}>", line):
+        return True
+    if BLOCK_LIST_ITEM_RE.match(line):
+        return True
+    return False
+
+
 def _extract_tables(stripped_body: str) -> list[tuple[int, tuple[int, ...]]]:
-    """Return ordered list of ``(col_count, per_row_cell_counts)`` for GFM tables."""
+    """Return ordered list of ``(col_count, per_row_cell_counts)`` for GFM tables.
+
+    Continues reading body rows (including pipeless rows in 1-column tables)
+    until a blank line or block-level interruption per the GFM Tables spec.
+    """
     lines = stripped_body.split("\n")
     tables: list[tuple[int, tuple[int, ...]]] = []
     i = 0
@@ -717,7 +743,7 @@ def _extract_tables(stripped_body: str) -> list[tuple[int, tuple[int, ...]]]:
             if delim_cols is not None and len(_split_table_cells(lines[i])) == delim_cols:
                 j = i + 2
                 row_widths: list[int] = []
-                while j < n and lines[j].strip() and "|" in lines[j]:
+                while j < n and not _is_gfm_table_interruption(lines[j]):
                     row_widths.append(len(_split_table_cells(lines[j])))
                     j += 1
                 tables.append((delim_cols, tuple(row_widths)))
@@ -749,9 +775,8 @@ INLINE_CODE_LINK_RE = re.compile(r"\[`([^`\n]+)`\]\(([^)\s]+)\)")
 
 
 def _normalize_inline_code_text(token: str) -> str:
-    """CommonMark inline code normalization: collapse line wraps and backslash-newlines."""
-    collapsed = re.sub(r"\\\s*\n\s*", " ", token)
-    return " ".join(collapsed.split())
+    """Normalize Markdown code-span line endings while preserving internal spaces/tabs verbatim."""
+    return re.sub(r"\r?\n[ \t]*|\r", " ", token)
 
 
 def _canonicalize_code_token(
@@ -1053,6 +1078,45 @@ def _extract_reference_link_targets_in_section(
 # Per-document structural & technical-fact parity check
 # ---------------------------------------------------------------------------
 
+def _extract_section_internal_and_external_links(
+    sec: Section,
+    stripped_body: str,
+    body_start_line: int,
+    ref_defs: dict,
+    ref_def_lines: set[int],
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Extract inline/reference internal links and external URLs from BOTH heading and body.
+
+    Returns ``(internal_targets, external_urls)`` where every entry carries its
+    exact 1-based source line number in the file.
+    """
+    cd = _load_check_docs()
+    internal: list[tuple[int, str]] = []
+    external: list[tuple[int, str]] = []
+
+    sources: list[tuple[int, str]] = []
+    if sec.heading:
+        sources.append((sec.line, sec.heading))
+    sources.append((body_start_line, stripped_body))
+
+    for start_ln, text in sources:
+        for rel_ln, target in cd.extract_internal_link_targets(text):
+            abs_ln = start_ln + rel_ln - 1
+            if not cd._is_external(target):
+                internal.append((abs_ln, target))
+        for rel_ln, url in cd.extract_external_urls(text):
+            external.append((start_ln + rel_ln - 1, url))
+        for rel_ln, target in _extract_reference_link_targets_in_section(
+            text, ref_defs, ref_def_lines, start_ln
+        ):
+            abs_ln = start_ln + rel_ln - 1
+            if cd._is_external(target):
+                external.append((abs_ln, target))
+            else:
+                internal.append((abs_ln, target))
+    return internal, external
+
+
 def _heading_index_by_slug(
     root: str,
     rel_path: str,
@@ -1228,26 +1292,23 @@ def _check_document_parity(
                     f"expected {en_tables}, got {tr_tables}",
                 ))
 
-            # 4. Canonical internal link target + fragment parity (inline + reference-style) + locale-preferred link check.
-            en_internal = Counter()
-            en_ref_targets = _extract_reference_link_targets_in_section(
-                en_stripped, en_ref_defs, en_ref_def_lines, en_body_start
+            # 4 & 5. Canonical internal link + fragment parity AND external URL parity (heading + body, inline + reference-style).
+            en_int_entries, en_ext_entries = _extract_section_internal_and_external_links(
+                en_sec, en_stripped, en_body_start, en_ref_defs, en_ref_def_lines
             )
-            for _ln, target in list(cd.extract_internal_link_targets(en_stripped)) + en_ref_targets:
-                if cd._is_external(target):
-                    continue
+            tr_int_entries, tr_ext_entries = _extract_section_internal_and_external_links(
+                tr_sec, tr_stripped, tr_body_start, tr_ref_defs, tr_ref_def_lines
+            )
+
+            en_internal = Counter()
+            for _abs_ln, target in en_int_entries:
                 _resolved, _canonical, link_key = _canonicalize_internal_link_key(
                     root, en_path, target, canonical_to_locales, path_to_canonical, heading_index_cache
                 )
                 en_internal[link_key] += 1
 
             tr_internal = Counter()
-            tr_ref_targets = _extract_reference_link_targets_in_section(
-                tr_stripped, tr_ref_defs, tr_ref_def_lines, tr_body_start
-            )
-            for rel_ln, target in list(cd.extract_internal_link_targets(tr_stripped)) + tr_ref_targets:
-                if cd._is_external(target):
-                    continue
+            for abs_ln, target in tr_int_entries:
                 resolved, canonical, link_key = _canonicalize_internal_link_key(
                     root, tr_path, target, canonical_to_locales, path_to_canonical, heading_index_cache
                 )
@@ -1256,7 +1317,7 @@ def _check_document_parity(
                 mirror = canonical_to_locales.get(canonical, {}).get(loc)
                 if mirror and resolved != mirror:
                     findings.append(Finding(
-                        tr_path, tr_sec.line + rel_ln,
+                        tr_path, abs_ln,
                         f"internal link {target!r} points to {resolved!r} instead of "
                         f"localized counterpart {mirror!r}",
                     ))
@@ -1270,11 +1331,7 @@ def _check_document_parity(
                     f"missing={missing[:8]}, extra={extra[:8]}",
                 ))
 
-            # 5. Canonical external URL parity (including inline/bare/reference URLs & localized Wiki Home).
-            en_raw_urls = [url for _ln, url in cd.extract_external_urls(en_stripped)]
-            for _ln, target in en_ref_targets:
-                if cd._is_external(target):
-                    en_raw_urls.append(target)
+            en_raw_urls = [url for _abs_ln, url in en_ext_entries]
             en_distinct_wiki_homes = {
                 url.rstrip("/")
                 for url in en_raw_urls
@@ -1287,10 +1344,7 @@ def _check_document_parity(
 
             tr_ext = Counter()
             expected_loc_wiki = wiki_home_urls.get(loc)
-            tr_url_entries = list(cd.extract_external_urls(tr_stripped)) + [
-                (ln, target) for ln, target in tr_ref_targets if cd._is_external(target)
-            ]
-            for rel_ln, url in tr_url_entries:
+            for abs_ln, url in tr_ext_entries:
                 canon_url = _canonicalize_external_url(url, wiki_home_urls, repo_url)
                 tr_ext[canon_url] += 1
                 if (
@@ -1300,7 +1354,7 @@ def _check_document_parity(
                     and url.rstrip("/") != expected_loc_wiki
                 ):
                     findings.append(Finding(
-                        tr_path, tr_sec.line + rel_ln,
+                        tr_path, abs_ln,
                         f"wiki portal link {url!r} should target localized wiki home "
                         f"{expected_loc_wiki!r}",
                     ))
@@ -1594,8 +1648,24 @@ def _check_wiki_portal(
         return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
 
     valid_wiki_slugs = set(home_pages.values()) | {"_Sidebar"} | set(_load_grado_wiki_slugs(root))
+    heading_index_cache: dict[str, dict[str, int]] = {}
 
-    # 1. Verify every repo blob URL, internal Wiki link, and Make target in all 4 Wiki framework pages.
+    def _canonicalize_wiki_blob_url(url: str) -> str:
+        if not url.startswith(blob_prefix):
+            return url
+        raw_path, has_hash, frag_part = url[len(blob_prefix):].partition("#")
+        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(raw_path)))
+        canonical = path_to_canonical.get(rel, rel)
+        if not has_hash or not frag_part:
+            return f"blob:{canonical}"
+        if canonical in canonical_to_locales:
+            idx = _heading_index_by_slug(root, rel, heading_index_cache).get(frag_part)
+            if idx is not None:
+                return f"blob:{canonical}#heading:{idx}"
+            return f"blob:{canonical}#missing:{frag_part}"
+        return f"blob:{canonical}#{frag_part}"
+
+    # 1. Verify every repo blob URL (+ fragment), internal Wiki link, and Make target in all 4 Wiki framework pages.
     stripped_pages: dict[str, str] = {}
     rendered_anchors: dict[str, set[str]] = {}
     for page_fn, content in sorted(pages.items()):
@@ -1616,13 +1686,26 @@ def _check_wiki_portal(
         cur_slug = page_fn[:-3] if page_fn.endswith(".md") else page_fn
         for lineno, url in cd.extract_external_urls(stripped):
             if url.startswith(blob_prefix):
-                rel = urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])
+                raw_path, has_hash, frag_part = url[len(blob_prefix):].partition("#")
+                rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(raw_path)))
                 abs_p = _safe_resolve_under_root(root, rel)
                 if abs_p is None or not os.path.isfile(abs_p):
                     findings.append(Finding(
                         WIKI_PORTAL_PATH, 0,
                         f"generated wiki page {page_fn}:{lineno} links to missing repo file {rel!r}",
                     ))
+                elif has_hash:
+                    if not frag_part.strip():
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"generated wiki page {page_fn}:{lineno} has empty fragment on repo blob link {url!r}",
+                        ))
+                    elif cd.is_recognized_markdown_path(rel):
+                        if frag_part not in _heading_index_by_slug(root, rel, heading_index_cache):
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"generated wiki page {page_fn}:{lineno} links to missing anchor #{frag_part} in {rel!r}",
+                            ))
         # Validate every internal Wiki link target (and fragment when targeting a rendered framework page).
         blanked_lines = [cd.blank_inline_code_spans(ln) for ln in stripped.split("\n")]
         ref_defs, _ref_issues, ref_def_lines = cd.extract_reference_definitions(blanked_lines)
@@ -1663,13 +1746,18 @@ def _check_wiki_portal(
                         f"generated wiki page {page_fn} references unknown `make {target}`",
                     ))
 
-    # 2. Verify structural parity across Home.md, Home-JA.md, and Home-ZH.md.
+    # 2. Verify complete structural & technical-fact parity across Home.md, Home-JA.md, and Home-ZH.md.
     en_fn = f"{home_pages['en']}.md"
     if en_fn not in stripped_pages:
         return findings
     en_home = pages[en_fn]
     en_secs = _split_sections(en_home)
     en_levels = [s.level for s in en_secs]
+    en_ref_defs, _, en_ref_def_lines = cd.extract_reference_definitions(
+        [cd.blank_inline_code_spans(ln) for ln in stripped_pages[en_fn].split("\n")]
+    )
+    home_slug_set = set(home_pages.values())
+
     for loc in TRANSLATED_LOCALES:
         tr_fn = f"{home_pages[loc]}.md"
         if tr_fn not in stripped_pages:
@@ -1684,6 +1772,9 @@ def _check_wiki_portal(
             continue
         # Line 3 in generated Home pages is the rendered switcher bar.
         findings.extend(_check_locale_hygiene(f"wiki/{tr_fn}", loc, stripped_pages[tr_fn], switcher_line=3))
+        tr_ref_defs, _, tr_ref_def_lines = cd.extract_reference_definitions(
+            [cd.blank_inline_code_spans(ln) for ln in stripped_pages[tr_fn].split("\n")]
+        )
         for en_s, tr_s in zip(en_secs, tr_secs):
             if _extract_fenced_blocks(en_s.body) != _extract_fenced_blocks(tr_s.body):
                 findings.append(Finding(
@@ -1699,10 +1790,60 @@ def _check_wiki_portal(
                     WIKI_PORTAL_PATH, 0,
                     f"generated wiki {tr_fn} table geometry diverges from {en_fn}",
                 ))
+            # Inline technical token parity (e.g. `make`, `make legacy`, `./scripts/quickstart.sh`, `baserom.gba`, `master`).
+            en_tokens = _extract_canonical_inline_tokens(
+                en_s.heading + "\n" + en_strip, WIKI_PORTAL_PATH, root, path_to_canonical
+            )
+            tr_tokens = _extract_canonical_inline_tokens(
+                tr_s.heading + "\n" + tr_strip, WIKI_PORTAL_PATH, root, path_to_canonical
+            )
+            if tr_tokens != en_tokens:
+                missing = list((en_tokens - tr_tokens).elements())
+                extra = list((tr_tokens - en_tokens).elements())
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} section #{en_s.index} inline technical tokens diverge "
+                    f"from {en_fn}: missing={missing[:8]}, extra={extra[:8]}",
+                ))
+            # Issue/TC reference parity across Home sections.
+            if _extract_issue_and_tc_refs(en_s.heading + "\n" + en_strip) != _extract_issue_and_tc_refs(
+                tr_s.heading + "\n" + tr_strip
+            ):
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} section #{en_s.index} issue/case references diverge from {en_fn}",
+                ))
+            # Link parity (internal Wiki slugs + external/blob URLs + localized mirrors) across heading + body.
+            en_wint, en_wext = _extract_section_internal_and_external_links(
+                en_s, en_strip, en_start, en_ref_defs, en_ref_def_lines
+            )
+            tr_wint, tr_wext = _extract_section_internal_and_external_links(
+                tr_s, tr_strip, tr_start, tr_ref_defs, tr_ref_def_lines
+            )
+            en_int_set = Counter(
+                "wiki:home" if t.split("#", 1)[0] in home_slug_set else t
+                for _ln, t in en_wint
+            )
+            tr_int_set = Counter(
+                "wiki:home" if t.split("#", 1)[0] in home_slug_set else t
+                for _ln, t in tr_wint
+            )
+            if tr_int_set != en_int_set:
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} section #{en_s.index} internal Wiki links diverge from {en_fn}",
+                ))
+            en_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in en_wext)
+            tr_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in tr_wext)
+            if tr_ext_set != en_ext_set:
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} section #{en_s.index} external/repo URLs diverge from {en_fn}",
+                ))
             # Verify blob links on localized Home pages point to localized mirrors when available.
-            for _ln, url in cd.extract_external_urls(tr_strip):
+            for _ln, url in tr_wext:
                 if url.startswith(blob_prefix):
-                    rel = urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])
+                    rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])))
                     canonical = path_to_canonical.get(rel, rel)
                     expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
                     if expected_mirror and rel != expected_mirror:

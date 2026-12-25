@@ -16,7 +16,8 @@
 **西班牙语**与**意大利语**。英语保持为默认语言；所有真实多语言配置均使用 32 MiB ROM。
 此外还提供派生伪语言 `qps-ploc` 用于 UI 测试，但它并非真实翻译。
 
-如需持久化配置，请运行 `./configure --with-enabled-locales=... --with-default-locale=... --with-rom-size=32M`；
+如需持久化配置，请运行 `./configure --with-enabled-locales=... --with-default-locale=... \
+--with-rom-size=32M`；
 如需单次构建，可使用命名的 `expansion-modern-localization-profile-*` Make 目标。
 完整语言矩阵、文本编写流程、来源规范、运行时语言切换行为与验证命令详见
 [`docs/localization.md`](docs/localization.md)。
