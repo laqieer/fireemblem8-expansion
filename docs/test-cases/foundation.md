@@ -188,3 +188,70 @@ against temporary Git snapshots, including separate negative controls.
 No cleanup is required. This case covers the policy documentation and
 host-side semantic mutations only; it does not prove target-ROM behavior or
 complete current-feature catalog coverage.
+
+## TC-DOCS-I18N-001: Multilingual README, docs, and Wiki sync enforces trilingual parity
+
+- **Feature / originating issue:** `multilingual-documentation-sync` /
+  [issue #627](https://github.com/laqieer/fireemblem8-expansion/issues/627).
+- **Reference doc:** [`docs/multilingual_docs.md`](../multilingual_docs.md).
+- **Supported configuration or artifact:** clean source checkout with Python
+  3; no ROM, emulator, artifact, optional feature profile, or save state.
+- **Prerequisites and clean starting state:** start in the repository root
+  with `docs/i18n/manifest.json`, `docs/i18n/wiki_portal.json`,
+  `scripts/docs_i18n.py`, `scripts/check_docs.py`, and
+  `examples/restoration-of-grado/wiki/generate_wiki.py` present.
+
+### Actions
+
+1. Inspect `docs/i18n/manifest.json`, `docs/i18n/wiki_portal.json`, and the
+   trilingual README/doc mirrors (`README.md`, `README.ja.md`,
+   `README.zh-Hans.md`, `docs/ja/*.md`, `docs/zh-Hans/*.md`).
+2. Run `python3 scripts/docs_i18n.py --check`.
+3. Run `python3 -m unittest scripts.docs_check_tests.test_docs_i18n -v`.
+4. Run `python3 scripts/check_docs.py --check --check-examples`.
+5. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+
+### Expected result
+
+All registered `en`, `ja`, and `zh-Hans` document sets pass reciprocal
+language-switcher, heading-hierarchy, fenced-code, inline technical-token,
+table-geometry, canonical internal/external link, locale-preferred internal
+link, issue/case reference, and locale script-hygiene checks. All 109
+generated Wiki pages (including single-source `Home.md`, `Home-JA.md`,
+`Home-ZH.md`, and `_Sidebar.md`) resolve every repository blob link and
+internal Wiki target deterministically with zero findings.
+
+### Negative control
+
+`scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on
+temporary Git repositories and asserts each fails closed: missing/orphan
+translations under `docs/ja/` or root `README.<loc>.md`, broken/asymmetric
+language switchers, heading level/count drift, altered fenced code commands,
+altered inline technical tokens, table row/column mismatches, links falling
+back to English when a localized mirror exists, issue/case reference drift,
+untranslated or cross-script text leakage, placeholder tokens, broken Wiki
+portal repository blob links, local Wiki checkout drift (`--check-wiki`), and
+Git diffs touching canonical `en` docs without updating `ja`/`zh-Hans`
+(`--check-diff`).
+
+### Interactions and save compatibility
+
+Depends on `scripts/check_docs.py` (issues #7/#17/#54) and
+`examples/restoration-of-grado/wiki/generate_wiki.py` (`TC-GRADO-WIKI-001`).
+No conflicts (`none`); zero ROM, RAM, configuration, generated-data,
+archival-lane, or save-format impact.
+
+### Automation
+
+`python3 -m unittest scripts.docs_check_tests.test_docs_i18n -v`,
+`python3 scripts/check_docs.py --check --check-examples`, and
+`python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`
+automate every deterministic assertion. No manual-only criterion applies.
+
+### Cleanup and limitations
+
+Temporary fixture repositories are cleaned up automatically on test exit.
+Static structural/token parity plus `--check-diff` catch drift deterministically
+without committed hash ledgers, while prose translation idiomaticity remains
+reviewed through normal PR review.

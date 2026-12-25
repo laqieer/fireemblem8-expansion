@@ -1,0 +1,367 @@
+{
+  "schema_version": 1,
+  "repo_url": "https://github.com/laqieer/fireemblem8-expansion",
+  "branch": "master",
+  "home_pages": {
+    "en": "Home",
+    "ja": "Home-JA",
+    "zh-Hans": "Home-ZH"
+  },
+  "english_only_suffix": {
+    "en": "",
+    "ja": "（英語）",
+    "zh-Hans": "（英文）"
+  },
+  "quickstart_command": "./scripts/quickstart.sh",
+  "grado_portals": [
+    {
+      "locale": "zh-Hans",
+      "lang_label": "**简体中文 (Simplified Chinese)**",
+      "portal_slug": "Restoration-of-Grado-ZH",
+      "portal_title": "《古拉德复兴录》攻略与资料首页",
+      "highlights": [
+        ["与原版区别", "Restoration-of-Grado-ZH-Differences"],
+        ["人物加入", "Restoration-of-Grado-ZH-Characters-Recruitment"],
+        ["全武器道具", "Restoration-of-Grado-ZH-Items"],
+        ["分支与结局", "Restoration-of-Grado-ZH-Choices-Endings"]
+      ]
+    },
+    {
+      "locale": "en",
+      "lang_label": "**English**",
+      "portal_slug": "Restoration-of-Grado-EN",
+      "portal_title": "Restoration of Grado — Walkthrough & Data Home",
+      "highlights": [
+        ["Differences vs FE8", "Restoration-of-Grado-EN-Differences"],
+        ["Recruitment", "Restoration-of-Grado-EN-Characters-Recruitment"],
+        ["Weapons & Items", "Restoration-of-Grado-EN-Items"],
+        ["Choices & Endings", "Restoration-of-Grado-EN-Choices-Endings"]
+      ]
+    },
+    {
+      "locale": "ja",
+      "lang_label": "**日本語 (Japanese)**",
+      "portal_slug": "Restoration-of-Grado-JA",
+      "portal_title": "『グラド復興記』攻略＆データベース トップ",
+      "highlights": [
+        ["原作との違い", "Restoration-of-Grado-JA-Differences"],
+        ["仲間加入表", "Restoration-of-Grado-JA-Characters-Recruitment"],
+        ["武器・アイテム", "Restoration-of-Grado-JA-Items"],
+        ["分岐・ED一覧", "Restoration-of-Grado-JA-Choices-Endings"]
+      ]
+    }
+  ],
+  "quickstart_links": [
+    {
+      "doc": "docs/quickstart.md",
+      "label": {
+        "en": "Full quick-start guide",
+        "ja": "クイックスタート完全ガイド",
+        "zh-Hans": "完整快速开始指南"
+      }
+    },
+    {
+      "doc": "docs/framework-support.md",
+      "label": {
+        "en": "Supported hosts, toolchains, and targets",
+        "ja": "サポート対象ホスト・ツールチェイン・ターゲット",
+        "zh-Hans": "支持的主机、工具链与构建目标"
+      }
+    },
+    {
+      "doc": "README.md",
+      "label": {
+        "en": "Repository README",
+        "ja": "リポジトリ README（日本語）",
+        "zh-Hans": "仓库 README（简体中文）"
+      }
+    }
+  ],
+  "contributor_paths": [
+    {
+      "goal": {
+        "en": "Understand the framework",
+        "ja": "フレームワークの全体構造を理解する",
+        "zh-Hans": "了解框架整体架构"
+      },
+      "links": [
+        {
+          "doc": "docs/architecture.md",
+          "label": {
+            "en": "Architecture",
+            "ja": "アーキテクチャ概要",
+            "zh-Hans": "架构概览"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Author characters, classes, items, chapters, and events",
+        "ja": "キャラクター・クラス・アイテム・章・イベントを作成する",
+        "zh-Hans": "编写角色、职业、道具、章节与事件数据"
+      },
+      "links": [
+        {
+          "doc": "docs/generated_data_tutorial.md",
+          "label": {
+            "en": "Generated-data tutorial",
+            "ja": "生成データチュートリアル",
+            "zh-Hans": "生成数据教程"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Enable or extend starter mechanics and Threat Range",
+        "ja": "スターター機能や危険範囲表示を有効化・拡張する",
+        "zh-Hans": "启用或扩展入门机制与危险范围显示"
+      },
+      "links": [
+        {
+          "doc": "docs/starter_features.md",
+          "label": {
+            "en": "Starter features",
+            "ja": "スターター機能",
+            "zh-Hans": "入门特性"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Author expansion UI text and locale catalogs",
+        "ja": "拡張 UI テキストやロケールカタログを作成する",
+        "zh-Hans": "编写扩展 UI 文本与多语言目录"
+      },
+      "links": [
+        {
+          "doc": "docs/localization.md",
+          "label": {
+            "en": "Localization",
+            "ja": "ローカライズガイド",
+            "zh-Hans": "本地化指南"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Keep README, docs, and Wiki synchronized across EN / JA / ZH-Hans",
+        "ja": "README・ドキュメント・Wiki の英・日・中同期を維持する",
+        "zh-Hans": "保持 README、文档与 Wiki 的英/日/中三语同步"
+      },
+      "links": [
+        {
+          "doc": "docs/multilingual_docs.md",
+          "label": {
+            "en": "Multilingual documentation sync",
+            "ja": "多言語ドキュメント同期ガイド",
+            "zh-Hans": "多语言文档同步指南"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Debug or add deterministic runtime scenarios",
+        "ja": "デバッグや決定論的ランタイムシナリオを追加する",
+        "zh-Hans": "调试或编写确定性运行时测试场景"
+      },
+      "links": [
+        {
+          "doc": "docs/debugtools.md",
+          "label": {
+            "en": "Debug tools",
+            "ja": "デバッグツール",
+            "zh-Hans": "调试工具"
+          }
+        },
+        {
+          "doc": "tools/gba-playtest/README.md",
+          "label": {
+            "en": "gba-playtest",
+            "ja": "gba-playtest",
+            "zh-Hans": "gba-playtest"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Contribute code or documentation",
+        "ja": "コードやドキュメントに貢献する",
+        "zh-Hans": "贡献代码或文档"
+      },
+      "links": [
+        {
+          "doc": "CONTRIBUTING.md",
+          "label": {
+            "en": "Contribution guide",
+            "ja": "コントリビューションガイド",
+            "zh-Hans": "贡献指南"
+          }
+        }
+      ]
+    },
+    {
+      "goal": {
+        "en": "Perform archival byte-matching work",
+        "ja": "アーカイブ用途のバイト一致デコンパイル作業を行う",
+        "zh-Hans": "执行归档用字节一致反编译匹配工作"
+      },
+      "links": [
+        {
+          "doc": "docs/archival-decomp.md",
+          "label": {
+            "en": "Archival decomp guide",
+            "ja": "アーカイブ・デコンパイルガイド",
+            "zh-Hans": "归档反编译指南"
+          }
+        }
+      ]
+    }
+  ],
+  "governance_links": [
+    {
+      "doc": "docs/project-governance.md",
+      "label": {
+        "en": "Project governance",
+        "ja": "プロジェクトガバナンス",
+        "zh-Hans": "项目治理"
+      }
+    },
+    {
+      "doc": "docs/issue-resolution-policy.md",
+      "label": {
+        "en": "Issue resolution policy",
+        "ja": "Issue 解決ポリシー",
+        "zh-Hans": "Issue 解决策略"
+      }
+    },
+    {
+      "doc": "docs/multilingual_docs.md",
+      "label": {
+        "en": "Multilingual documentation sync",
+        "ja": "多言語ドキュメント同期ガイド",
+        "zh-Hans": "多语言文档同步指南"
+      }
+    }
+  ],
+  "sidebar_docs": [
+    {
+      "doc": "README.md",
+      "label": "README"
+    },
+    {
+      "doc": "docs/README.md",
+      "label": "Documentation index"
+    },
+    {
+      "doc": "docs/quickstart.md",
+      "label": "Quick start"
+    },
+    {
+      "doc": "docs/architecture.md",
+      "label": "Architecture"
+    },
+    {
+      "doc": "docs/framework-support.md",
+      "label": "Support matrix"
+    },
+    {
+      "doc": "docs/multilingual_docs.md",
+      "label": "Multilingual sync"
+    },
+    {
+      "doc": "docs/generated_data_tutorial.md",
+      "label": "Generated data"
+    },
+    {
+      "doc": "docs/starter_features.md",
+      "label": "Starter features"
+    },
+    {
+      "doc": "docs/localization.md",
+      "label": "Localization"
+    },
+    {
+      "doc": "docs/debugtools.md",
+      "label": "Debug tools"
+    },
+    {
+      "doc": "CONTRIBUTING.md",
+      "label": "Contributing"
+    },
+    {
+      "doc": "docs/project-governance.md",
+      "label": "Governance"
+    }
+  ],
+  "home_copy": {
+    "en": {
+      "title": "Fire Emblem 8 Expansion",
+      "welcome": "Welcome to the project wiki for [`fireemblem8-expansion`]({repo_url}), a modern GCC/AAPCS framework for building Fire Emblem: The Sacred Stones expansions.",
+      "policy": "**Documentation policy:** for the core framework, the versioned Markdown files in the repository (`docs/`) remain the authoritative technical documentation and are checked by CI across **English**, **Japanese**, and **Simplified Chinese**. For the playable example campaign (**Restoration of Grado**), this wiki also hosts complete trilingual player walkthroughs and game data generated directly from the repository's live game sources.",
+      "grado_heading": "Example Project Player Wiki — Restoration of Grado",
+      "grado_intro": "Complete chapter-by-chapter walkthroughs (22 chapters), character recruitment, base stats, growth rates & Lv.20 averages, class caps & promotions, weapons & items, shops & chests, supports, combat formulas, branching choices, and all endings in all **3 supported in-game languages**:",
+      "grado_table_headers": ["Language", "Player Wiki Portal", "Direct Highlights"],
+      "quickstart_heading": "Quick start (Framework)",
+      "quickstart_intro": "From a repository checkout:",
+      "quickstart_body": "This installs or verifies the supported modern toolchain, builds the release ROM, and runs the deterministic boot check. The original agbcc build remains available only through the explicit archival path.",
+      "contributor_heading": "Contributor paths",
+      "contributor_headers": ["Goal", "Authoritative guide"],
+      "joiner": " and ",
+      "lanes_heading": "Supported and archival lanes",
+      "lane_supported": "**Supported:** modern `arm-none-eabi` GCC with AAPCS. A bare `make` builds and boot-verifies this lane.",
+      "lane_archival": "**Archival:** agbcc matching through `make legacy` or `./scripts/quickstart.sh --legacy`. It is not a release framework lane.",
+      "index_note": "See the [documentation index]({docs_index_url}) for every maintained guide and subsystem reference.",
+      "legal_heading": "Legal and release boundary",
+      "legal_p1": "The build requires no original ROM. A legally obtained `baserom.gba` is optional and used only for archival disassembly comparison. Do not distribute ROMs, saves, savestates, patches, generated binary outputs, or unapproved game assets.",
+      "legal_p2": "The repository currently publishes source development on `master`; a public versioned release remains subject to the repository's provenance and human approval gates."
+    },
+    "ja": {
+      "title": "Fire Emblem 8 Expansion",
+      "welcome": "[`fireemblem8-expansion`]({repo_url}) のプロジェクト Wiki へようこそ。現代的な GCC/AAPCS ツールチェインで『ファイアーエムブレム 聖魔の光石』の拡張ベースを構築するためのフレームワークです。",
+      "policy": "**ドキュメント方針:** コアフレームワークの権威ある技術ドキュメントはリポジトリ内のバージョン管理された Markdown ファイル（`docs/`・`docs/ja/`・`docs/zh-Hans/`）であり、CI により**英語・日本語・簡体字中国語**の同期整合性が検証されます。同梱のプレイアブル作品（**『グラド復興記』 / Restoration of Grado**）については、リポジトリのソースデータから直接生成された3言語完全攻略＆データベース Wiki も公開しています。",
+      "grado_heading": "サンプル作品プレイヤー Wiki — 『グラド復興記』(Restoration of Grado)",
+      "grado_intro": "全22章の攻略チャート、仲間加入条件、初期能力・成長率・Lv.20期待値、クラス上限・クラスチェンジ補正、武器・アイテム、店・宝箱、支援会話、戦闘計算式、ルート分岐・全エンディングを**ゲーム対応の3言語すべて**で収録しています。",
+      "grado_table_headers": ["言語", "プレイヤー Wiki ポータル", "主なダイレクトリンク"],
+      "quickstart_heading": "クイックスタート（フレームワーク）",
+      "quickstart_intro": "リポジトリのチェックアウト直下で次を実行します。",
+      "quickstart_body": "これによりサポート対象のモダンツールチェインを自動導入または検証し、リリース ROM をビルドして決定論的起動チェックを実行します。旧来の agbcc ビルドは明示的なアーカイブ経路でのみ利用可能です。",
+      "contributor_heading": "コントリビューター向けガイド",
+      "contributor_headers": ["目的", "参照ガイド"],
+      "joiner": "・",
+      "lanes_heading": "サポート経路とアーカイブ経路",
+      "lane_supported": "**サポート対象:** AAPCS を採用したモダン `arm-none-eabi` GCC。引数なしの `make` でこの経路をビルド・起動検証します。",
+      "lane_archival": "**アーカイブ専用:** `make legacy` または `./scripts/quickstart.sh --legacy` による agbcc バイト一致ビルド。リリースフレームワーク経路ではありません。",
+      "index_note": "管理されている全ガイドとサブシステムリファレンスの一覧は[ドキュメント目次]({docs_index_url})を参照してください。",
+      "legal_heading": "法的・リリース境界",
+      "legal_p1": "ビルドに元の ROM は不要です。合法的に入手した `baserom.gba` は任意であり、アーカイブ用途の逆アセンブル比較にのみ使用します。ROM・セーブデータ・ステートセーブ・パッチ・生成バイナリ・未承認ゲームアセットを配布しないでください。",
+      "legal_p2": "現在このリポジトリは `master` ブランチでソース開発を公開しています。公式バージョンリリースは引き続き来歴検証および人的承認ゲートの対象です。"
+    },
+    "zh-Hans": {
+      "title": "Fire Emblem 8 Expansion",
+      "welcome": "欢迎访问 [`fireemblem8-expansion`]({repo_url}) 项目 Wiki。这是一个基于现代 GCC/AAPCS 工具链构建《火焰之纹章：圣魔之光石》扩展作品的开发框架。",
+      "policy": "**文档策略：** 对于核心框架，仓库中受版本控制的 Markdown 文件（`docs/`、`docs/ja/`、`docs/zh-Hans/`）始终是权威技术文档，并由 CI 强制校验**英文、日文与简体中文**内容同步。对于内置可游玩示例战役（**《古拉德复兴录》 / Restoration of Grado**），本 Wiki 同时托管直接从仓库源码数据生成的完整三语玩家攻略与资料库。",
+      "grado_heading": "示例作品玩家 Wiki — 《古拉德复兴录》(Restoration of Grado)",
+      "grado_intro": "包含全部 22 章图文攻略、角色加入条件、初始能力、成长率与 Lv.20 期望值、职业上限与转职加成、武器道具、商店宝箱、支援对话、战斗公式、剧情分支及全部结局，完整支持**游戏内置全部 3 种语言**：",
+      "grado_table_headers": ["语言", "玩家 Wiki 首页", "常用直达入口"],
+      "quickstart_heading": "快速开始（框架）",
+      "quickstart_intro": "在仓库根目录运行：",
+      "quickstart_body": "该脚本会自动安装或验证受支持的现代工具链，构建 Release ROM，并执行确定性启动检查。原版 agbcc 构建仅作为显式的归档路径保留。",
+      "contributor_heading": "贡献者指引",
+      "contributor_headers": ["目标", "权威文档"],
+      "joiner": " 与 ",
+      "lanes_heading": "受支持路径与归档路径",
+      "lane_supported": "**受支持路径：** 采用 AAPCS 的现代 `arm-none-eabi` GCC。直接运行 `make` 即可构建并完成启动验证。",
+      "lane_archival": "**归档路径：** 通过 `make legacy` 或 `./scripts/quickstart.sh --legacy` 执行 agbcc 字节匹配构建，不属于发布框架路径。",
+      "index_note": "所有受维护指南与子系统参考请查阅[文档索引]({docs_index_url})。",
+      "legal_heading": "法律与发布边界",
+      "legal_p1": "构建过程不需要原版 ROM。合法获取的 `baserom.gba` 为可选项，仅用于归档反汇编对比。请勿分发 ROM、存档、即时存档、补丁、生成二进制产物或未经批准的游戏资源。",
+      "legal_p2": "本仓库当前在 `master` 分支进行源码开发；公开版本发布仍受仓库来源验证与人工审批门槛约束。"
+    }
+  }
+}

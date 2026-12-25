@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "canonical_locale": "en",
+  "locales": [
+    "en",
+    "ja",
+    "zh-Hans"
+  ],
+  "locale_labels": {
+    "en": "English",
+    "ja": "日本語",
+    "zh-Hans": "简体中文"
+  },
+  "required_canonical_paths": [
+    "README.md",
+    "docs/README.md"
+  ],
+  "localized_roots": [
+    "docs/ja",
+    "docs/zh-Hans"
+  ],
+  "documents": [
+    {
+      "id": "readme",
+      "locales": {
+        "en": "README.md",
+        "ja": "README.ja.md",
+        "zh-Hans": "README.zh-Hans.md"
+      }
+    },
+    {
+      "id": "docs-index",
+      "locales": {
+        "en": "docs/README.md",
+        "ja": "docs/ja/README.md",
+        "zh-Hans": "docs/zh-Hans/README.md"
+      }
+    },
+    {
+      "id": "quickstart",
+      "locales": {
+        "en": "docs/quickstart.md",
+        "ja": "docs/ja/quickstart.md",
+        "zh-Hans": "docs/zh-Hans/quickstart.md"
+      }
+    },
+    {
+      "id": "architecture",
+      "locales": {
+        "en": "docs/architecture.md",
+        "ja": "docs/ja/architecture.md",
+        "zh-Hans": "docs/zh-Hans/architecture.md"
+      }
+    },
+    {
+      "id": "framework-support",
+      "locales": {
+        "en": "docs/framework-support.md",
+        "ja": "docs/ja/framework-support.md",
+        "zh-Hans": "docs/zh-Hans/framework-support.md"
+      }
+    },
+    {
+      "id": "project-governance",
+      "locales": {
+        "en": "docs/project-governance.md",
+        "ja": "docs/ja/project-governance.md",
+        "zh-Hans": "docs/zh-Hans/project-governance.md"
+      }
+    },
+    {
+      "id": "migration-from-decomp",
+      "locales": {
+        "en": "docs/migration-from-decomp.md",
+        "ja": "docs/ja/migration-from-decomp.md",
+        "zh-Hans": "docs/zh-Hans/migration-from-decomp.md"
+      }
+    },
+    {
+      "id": "issue-resolution-policy",
+      "locales": {
+        "en": "docs/issue-resolution-policy.md",
+        "ja": "docs/ja/issue-resolution-policy.md",
+        "zh-Hans": "docs/zh-Hans/issue-resolution-policy.md"
+      }
+    },
+    {
+      "id": "multilingual-docs",
+      "locales": {
+        "en": "docs/multilingual_docs.md",
+        "ja": "docs/ja/multilingual_docs.md",
+        "zh-Hans": "docs/zh-Hans/multilingual_docs.md"
+      }
+    }
+  ]
+}

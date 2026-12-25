@@ -2205,6 +2205,7 @@ def _safe_examples(root):
         ("quickstart-help", [os.path.join(root, "scripts", "quickstart.sh"), "--help"]),
         ("upstream-port-help", [sys.executable, "-m", "scripts.upstream_port", "--help"]),
         ("check-docs-help", [sys.executable, os.path.join(root, "scripts", "check_docs.py"), "--help"]),
+        ("docs-i18n-help", [sys.executable, os.path.join(root, "scripts", "docs_i18n.py"), "--help"]),
     ]
 
 
@@ -2259,6 +2260,18 @@ def run_checks(root, check_examples=False):
     findings.extend(check_make_targets(
         structure_safe_files, root, literal_targets, pattern_targets
     ))
+
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import docs_i18n  # noqa: PLC0415
+    for i18n_finding in docs_i18n.check_multilingual_docs(
+        root,
+        markdown_files=markdown_files,
+        literal_targets=literal_targets,
+        pattern_targets=pattern_targets,
+    ):
+        findings.append(Finding(i18n_finding.file, i18n_finding.line, i18n_finding.message))
 
     example_results = []
     if check_examples:

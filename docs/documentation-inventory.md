@@ -62,6 +62,8 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001
 - README.md | laqieer | current | Top-level project overview, quick start, and doc-index pointer
+- README.ja.md | laqieer | current | Synchronized Japanese (ja) top-level README mirror governed by docs/i18n/manifest.json (issue #627)
+- README.zh-Hans.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) top-level README mirror governed by docs/i18n/manifest.json (issue #627)
 - CONTRIBUTING.md | laqieer | current | Contribution workflow: prep, fast checks, full gates, PR provenance
 - .github/copilot-instructions.md | laqieer | current | GitHub Copilot agent guidance for this repository
 - .github/skills/development-workflow/SKILL.md | laqieer | current | Project-scoped Copilot skill for feature and bug triage, implementation, evidence, and autonomous merge
@@ -76,6 +78,23 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/README.md | laqieer | current | Documentation index: learning paths and full document list/status
 - docs/documentation-inventory.md | laqieer | current | This file: exact-coverage Markdown inventory consumed by scripts/check_docs.py
 - docs/external-link-registry.md | laqieer | current | External-URL host/prefix ownership+status registry consumed by scripts/check_docs.py
+- docs/multilingual_docs.md | laqieer | current | Trilingual (en, ja, zh-Hans) README, core docs, and GitHub Wiki synchronization contract (issue #627)
+- docs/ja/README.md | laqieer | current | Synchronized Japanese (ja) documentation index governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/quickstart.md | laqieer | current | Synchronized Japanese (ja) quick-start guide governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/architecture.md | laqieer | current | Synchronized Japanese (ja) architecture overview governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/framework-support.md | laqieer | current | Synchronized Japanese (ja) framework support matrix governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/project-governance.md | laqieer | current | Synchronized Japanese (ja) project governance guide governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/migration-from-decomp.md | laqieer | current | Synchronized Japanese (ja) decomp-to-modern migration guide governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/issue-resolution-policy.md | laqieer | current | Synchronized Japanese (ja) issue resolution policy governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/multilingual_docs.md | laqieer | current | Synchronized Japanese (ja) multilingual documentation sync reference governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/README.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) documentation index governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/quickstart.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) quick-start guide governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/architecture.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) architecture overview governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/framework-support.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) framework support matrix governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/project-governance.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) project governance guide governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/migration-from-decomp.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) decomp-to-modern migration guide governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/issue-resolution-policy.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) issue resolution policy governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/multilingual_docs.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) multilingual documentation sync reference governed by docs/i18n/manifest.json (issue #627)
 - docs/architecture.md | laqieer | current | Concise architecture map + later-integration-slot pointers
 - docs/framework-support.md | laqieer | current | Supported hosts/toolchains/targets/outputs matrix
 - docs/project-governance.md | laqieer | current | Contribution/security/copyright/credits/compatibility governance entry point

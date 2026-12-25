@@ -1,5 +1,7 @@
 # Framework support matrix
 
+🌐 **English** | [日本語](ja/framework-support.md) | [简体中文](zh-Hans/framework-support.md)
+
 This is the authoritative reference for **which hosts, toolchains, build
 targets, and outputs are actually supported** by this repository, and where
 to go for setup steps and troubleshooting. It intentionally does not

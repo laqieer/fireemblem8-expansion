@@ -1,5 +1,7 @@
 # Architecture overview
 
+🌐 **English** | [日本語](ja/architecture.md) | [简体中文](zh-Hans/architecture.md)
+
 This is a concise map of the expansion framework's architecture. Each
 section links to the source paths and deep docs that are the actual
 authority — this document does not restate their full contents.

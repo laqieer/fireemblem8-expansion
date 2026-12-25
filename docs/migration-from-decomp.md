@@ -1,5 +1,7 @@
 # Migrating from the decomp-base/agbcc workflow to the modern framework
 
+🌐 **English** | [日本語](ja/migration-from-decomp.md) | [简体中文](zh-Hans/migration-from-decomp.md)
+
 This is a practical guide for contributors used to the original
 decomp-base/agbcc workflow (`make fireemblem8.gba`, byte-matching against
 `asm/`) who now want to work on the **supported modern GCC/AAPCS

@@ -393,3 +393,16 @@ minimum match distance (`gbagfx in out.lz -mindist N`, default 2) and pin the
 winning value per-target via `LZ_FLAGS := -mindist N` in the `Makefile` — this
 is a min-distance mismatch, not incompatible compression. See
 `docs/lz_suffix_diagnostic.md`.
+
+### Multilingual documentation and Wiki sync
+
+Keep `README.md`, registered core docs under `docs/`, and the trilingual
+GitHub Wiki framework portal (`Home.md`, `Home-JA.md`, `Home-ZH.md`,
+`_Sidebar.md`) synchronized across English (`en`), Japanese (`ja`), and
+Simplified Chinese (`zh-Hans`) per `docs/multilingual_docs.md`. Whenever
+editing a canonical English document listed in `docs/i18n/manifest.json`,
+update its `ja` and `zh-Hans` mirrors in the same commit and run
+`python3 scripts/docs_i18n.py --check --check-diff origin/master` plus
+`python3 scripts/check_docs.py --check --check-examples`. Wiki portal edits
+must go through `docs/i18n/wiki_portal.json` and
+`examples/restoration-of-grado/wiki/generate_wiki.py --validate`.

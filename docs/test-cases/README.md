@@ -59,9 +59,10 @@ python3 scripts/check_docs.py --check
 ```
 
 The foundation procedures are
-[`TC-CATALOG-001`](foundation.md#tc-catalog-001-tester-case-catalog-foundation)
+[`TC-CATALOG-001`](foundation.md#tc-catalog-001-tester-case-catalog-foundation),
+[`TC-TEST-QUALITY-001`](foundation.md#tc-test-quality-001-meaningful-test-evidence-policy-rejects-semantic-mutations),
 and
-[`TC-TEST-QUALITY-001`](foundation.md#tc-test-quality-001-meaningful-test-evidence-policy-rejects-semantic-mutations).
+[`TC-DOCS-I18N-001`](foundation.md#tc-docs-i18n-001-multilingual-readme-docs-and-wiki-sync-enforces-trilingual-parity).
 The core framework and authoring procedures are in
 [`core-framework.md`](core-framework.md); optional gameplay procedures are in
 [`optional-gameplay.md`](optional-gameplay.md); presentation, audio, and

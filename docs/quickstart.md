@@ -1,5 +1,7 @@
 # Fire Emblem 8U Quick Start
 
+🌐 **English** | [日本語](ja/quickstart.md) | [简体中文](zh-Hans/quickstart.md)
+
 > Part of the [documentation index](README.md). This is the setup guide for
 > both the supported modern framework (default) and the archival agbcc
 > lane (`--legacy`) — see [`framework-support.md`](framework-support.md)

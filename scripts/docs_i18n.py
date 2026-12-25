@@ -1,0 +1,1825 @@
+#!/usr/bin/env python3
+"""Deterministic multilingual documentation & GitHub Wiki synchronization tool.
+
+Single authoritative engine for keeping English (canonical), Japanese (`ja`),
+and Simplified Chinese (`zh-Hans`) documentation and GitHub Wiki portals in
+sync without committed per-file content-hash ledgers.
+
+Enforces fail-closed invariants consumed by ``scripts/check_docs.py`` in CI:
+  1. Manifest schema & exact coverage: every registered document set covers
+     ``en``, ``ja``, and ``zh-Hans``; zero orphan translated Markdown files
+     exist under ``docs/ja/``, ``docs/zh-Hans/``, or root ``README.<loc>.md``;
+     ``README.md`` and ``docs/README.md`` are always registered.
+  2. Reciprocal language-switcher bars at the top of every multilingual doc.
+  3. Per-section structural & technical-fact parity across ``en``, ``ja``, and
+     ``zh-Hans``:
+       - identical ATX heading-level hierarchy;
+       - verbatim fenced code block language tag and command/code lines;
+       - canonicalized inline technical code-span multisets;
+       - identical GFM Markdown table geometry (column & row counts);
+       - canonical internal link target multisets, plus locale-preferred
+         internal linking (translated docs must link to sibling translations
+         whenever available);
+       - canonical external URL multisets (mapping locale-specific Wiki Home
+         URLs cleanly);
+       - issue/PR (``#NNN``) and tester-case (``TC-...``) reference multisets;
+       - locale script hygiene (kana presence in ``ja``, Han presence and no
+         leaked kana in ``zh-Hans``, no stray CJK in ``en`` outside switchers
+         and language names) and no translation placeholder tokens.
+  4. Single-source deterministic Wiki framework portal generation
+     (``Home.md``, ``Home-JA.md``, ``Home-ZH.md``, ``_Sidebar.md``) shared
+     with ``examples/restoration-of-grado/wiki/generate_wiki.py`` and verified
+     against live repository paths and Makefile targets.
+  5. Optional Git diff sync guard (``--check-diff <base>``) catching pure-prose
+     edits to canonical ``en`` files that omit ``ja``/``zh-Hans`` updates, and
+     local Wiki checkout verification (``--check-wiki <wiki_dir>``).
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, namedtuple
+import json
+import os
+import posixpath
+import re
+import subprocess
+import sys
+import urllib.parse
+
+MANIFEST_PATH = "docs/i18n/manifest.json"
+WIKI_PORTAL_PATH = "docs/i18n/wiki_portal.json"
+SCHEMA_VERSION = 1
+
+SUPPORTED_LOCALES = ("en", "ja", "zh-Hans")
+CANONICAL_LOCALE = "en"
+TRANSLATED_LOCALES = ("ja", "zh-Hans")
+
+DEFAULT_LOCALE_LABELS = {
+    "en": "English",
+    "ja": "日本語",
+    "zh-Hans": "简体中文",
+}
+
+DOC_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+SAFE_WIKI_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+ROOT_TRANSLATED_README_RE = re.compile(r"^README\.([A-Za-z0-9-]+)\.md$")
+TABLE_DELIM_RE = re.compile(
+    r"^\s*\|?\s*:-*:?\s*(?:\|\s*:-*:?\s*)*\|?\s*$"
+)
+TABLE_CELL_DELIM_RE = re.compile(r"^:?-+:?$")
+ISSUE_REF_RE = re.compile(r"(?<![A-Za-z0-9_/&\]])#([1-9]\d*)(?!\d)")
+TEST_CASE_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])TC-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{3}(?![A-Za-z0-9_-])"
+)
+PLACEHOLDER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:TODO|TBD|FIXME|UNTRANSLATED|MISSING_TEXT)(?![A-Za-z0-9_])"
+)
+REQUIRED_HOME_COPY_KEYS = (
+    "title",
+    "welcome",
+    "policy",
+    "grado_heading",
+    "grado_intro",
+    "grado_table_headers",
+    "quickstart_heading",
+    "quickstart_intro",
+    "quickstart_body",
+    "contributor_heading",
+    "contributor_headers",
+    "joiner",
+    "lanes_heading",
+    "lane_supported",
+    "lane_archival",
+    "index_note",
+    "legal_heading",
+    "legal_p1",
+    "legal_p2",
+)
+KANA_RE = re.compile(r"[\u3040-\u30ff]")
+HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+CJK_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+ALLOWED_CROSS_LOCALE_NAMES = (
+    "日本語",
+    "简体中文",
+    "簡体字中国語",
+    "中文",
+)
+
+Finding = namedtuple("Finding", "file line message")
+Section = namedtuple("Section", "index level heading line body")
+
+
+# ---------------------------------------------------------------------------
+# Lazy import of scripts/check_docs.py helpers (single source of Markdown rules)
+# ---------------------------------------------------------------------------
+
+def _load_check_docs():
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not None and getattr(main_mod, "__file__", None):
+        if os.path.basename(main_mod.__file__) == "check_docs.py" and hasattr(main_mod, "DocsCheckError"):
+            return main_mod
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import check_docs  # noqa: PLC0415
+    return check_docs
+
+
+def _normalize_repo_rel(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def _safe_resolve_under_root(root: str, rel_path: str) -> str | None:
+    if not isinstance(rel_path, str) or not rel_path or os.path.isabs(rel_path):
+        return None
+    norm = os.path.normpath(rel_path)
+    if norm == ".." or norm.startswith(".." + os.sep):
+        return None
+    abs_root = os.path.realpath(root)
+    abs_path = os.path.realpath(os.path.join(abs_root, norm))
+    if os.path.commonpath([abs_root, abs_path]) != abs_root:
+        return None
+    return abs_path
+
+
+# ---------------------------------------------------------------------------
+# Manifest & Wiki portal loading
+# ---------------------------------------------------------------------------
+
+def load_manifest(root: str):
+    """Load and validate ``docs/i18n/manifest.json``."""
+    full_path = _safe_resolve_under_root(root, MANIFEST_PATH)
+    if full_path is None or not os.path.isfile(full_path):
+        return None, [Finding(MANIFEST_PATH, 0, "multilingual manifest does not exist")]
+    try:
+        with open(full_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return None, [Finding(MANIFEST_PATH, 0, f"invalid multilingual manifest JSON: {exc}")]
+
+    findings: list[Finding] = []
+    if not isinstance(data, dict):
+        return None, [Finding(MANIFEST_PATH, 0, "multilingual manifest must be a JSON object")]
+    if data.get("schema_version") != SCHEMA_VERSION:
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            f"multilingual manifest schema_version must be {SCHEMA_VERSION}",
+        ))
+    if data.get("canonical_locale") != CANONICAL_LOCALE:
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            f"canonical_locale must be {CANONICAL_LOCALE!r}",
+        ))
+    locales = data.get("locales")
+    if locales != list(SUPPORTED_LOCALES):
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            f"locales must be exactly {list(SUPPORTED_LOCALES)!r}",
+        ))
+    labels = data.get("locale_labels")
+    if not isinstance(labels, dict) or set(labels) != set(SUPPORTED_LOCALES) or any(
+        not isinstance(v, str) or not v.strip() for v in labels.values()
+    ):
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            "locale_labels must map en, ja, and zh-Hans to non-empty strings",
+        ))
+    documents = data.get("documents")
+    if not isinstance(documents, list) or not documents:
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            "documents must be a non-empty list",
+        ))
+        return data, findings
+
+    cd = _load_check_docs()
+    seen_ids: set[str] = set()
+    seen_paths: dict[str, str] = {}
+    canonical_paths: set[str] = set()
+
+    for idx, doc in enumerate(documents, start=1):
+        label = f"document entry #{idx}"
+        if not isinstance(doc, dict):
+            findings.append(Finding(MANIFEST_PATH, 0, f"{label} must be an object"))
+            continue
+        doc_id = doc.get("id")
+        if not isinstance(doc_id, str) or not DOC_ID_RE.match(doc_id):
+            findings.append(Finding(MANIFEST_PATH, 0, f"{label} has invalid id {doc_id!r}"))
+            continue
+        if doc_id in seen_ids:
+            findings.append(Finding(MANIFEST_PATH, 0, f"duplicate document id {doc_id!r}"))
+            continue
+        seen_ids.add(doc_id)
+
+        loc_map = doc.get("locales")
+        if not isinstance(loc_map, dict) or set(loc_map) != set(SUPPORTED_LOCALES):
+            findings.append(Finding(
+                MANIFEST_PATH, 0,
+                f"document {doc_id!r} must map exactly {list(SUPPORTED_LOCALES)!r}",
+            ))
+            continue
+
+        for loc in SUPPORTED_LOCALES:
+            rel = loc_map.get(loc)
+            if not isinstance(rel, str) or not rel.strip():
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"document {doc_id!r} locale {loc!r} has empty path",
+                ))
+                continue
+            norm_rel = _normalize_repo_rel(posixpath.normpath(rel))
+            if norm_rel != rel or norm_rel.startswith("../") or norm_rel.startswith("/"):
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"document {doc_id!r} locale {loc!r} path {rel!r} must be normalized repo-relative",
+                ))
+                continue
+            if not cd.is_recognized_markdown_path(norm_rel):
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"document {doc_id!r} locale {loc!r} path {norm_rel!r} is not a recognized Markdown file",
+                ))
+                continue
+            if norm_rel in seen_paths:
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"path {norm_rel!r} is registered by both {seen_paths[norm_rel]!r} and {doc_id!r}",
+                ))
+                continue
+            seen_paths[norm_rel] = doc_id
+            abs_p = _safe_resolve_under_root(root, norm_rel)
+            if abs_p is None or not os.path.isfile(abs_p):
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"document {doc_id!r} locale {loc!r} references missing file {norm_rel!r}",
+                ))
+            if loc == CANONICAL_LOCALE:
+                canonical_paths.add(norm_rel)
+
+    localized_roots = data.get("localized_roots")
+    normalized_localized_roots: list[str] = []
+    if not isinstance(localized_roots, list) or not localized_roots:
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            "localized_roots must be a non-empty list of repo-relative directories",
+        ))
+    else:
+        seen_roots: set[str] = set()
+        for entry in localized_roots:
+            if not isinstance(entry, str) or not entry.strip():
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"localized_roots entry {entry!r} must be a non-empty string",
+                ))
+                continue
+            norm_r = _normalize_repo_rel(posixpath.normpath(entry.rstrip("/")))
+            if (
+                norm_r != entry.rstrip("/")
+                or norm_r in ("", ".")
+                or norm_r.startswith("../")
+                or norm_r.startswith("/")
+            ):
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"localized_roots entry {entry!r} must be a normalized repo-relative directory",
+                ))
+                continue
+            if norm_r in seen_roots:
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"duplicate localized_roots entry {norm_r!r}",
+                ))
+                continue
+            seen_roots.add(norm_r)
+            normalized_localized_roots.append(norm_r)
+
+    required = data.get("required_canonical_paths", [])
+    if not isinstance(required, list) or "README.md" not in required or "docs/README.md" not in required:
+        findings.append(Finding(
+            MANIFEST_PATH, 0,
+            "required_canonical_paths must include 'README.md' and 'docs/README.md'",
+        ))
+    else:
+        for req in required:
+            if req not in canonical_paths:
+                findings.append(Finding(
+                    MANIFEST_PATH, 0,
+                    f"required canonical path {req!r} is not registered in documents",
+                ))
+
+    # Ensure every translated subdirectory path is covered by localized_roots
+    # so orphan detection cannot be silently disabled by omitting a root.
+    if normalized_localized_roots:
+        root_prefixes = tuple(r + "/" for r in normalized_localized_roots)
+        for doc in documents:
+            if not isinstance(doc, dict) or not isinstance(doc.get("locales"), dict):
+                continue
+            for loc in TRANSLATED_LOCALES:
+                p = doc["locales"].get(loc)
+                if not isinstance(p, str) or "/" not in p:
+                    continue
+                norm_p = _normalize_repo_rel(posixpath.normpath(p))
+                if not any(norm_p.startswith(prefix) for prefix in root_prefixes):
+                    findings.append(Finding(
+                        MANIFEST_PATH, 0,
+                        f"translated path {norm_p!r} is not covered by localized_roots",
+                    ))
+
+    return data, findings
+
+
+def build_locale_maps(manifest: dict):
+    """Build canonical<->localized path lookup tables from a loaded manifest."""
+    canonical_to_locales: dict[str, dict[str, str]] = {}
+    path_to_canonical: dict[str, str] = {}
+    path_to_locale: dict[str, str] = {}
+    documents = manifest.get("documents", [])
+    if not isinstance(documents, list):
+        return canonical_to_locales, path_to_canonical, path_to_locale
+    for doc in documents:
+        if not isinstance(doc, dict):
+            continue
+        loc_map = doc.get("locales")
+        if not isinstance(loc_map, dict):
+            continue
+        en_path = loc_map.get(CANONICAL_LOCALE)
+        if not isinstance(en_path, str) or not en_path:
+            continue
+        valid_map = {k: v for k, v in loc_map.items() if isinstance(k, str) and isinstance(v, str)}
+        canonical_to_locales[en_path] = valid_map
+        for loc, p in valid_map.items():
+            path_to_canonical[p] = en_path
+            path_to_locale[p] = loc
+    return canonical_to_locales, path_to_canonical, path_to_locale
+
+
+def _validate_localized_label_map(obj, label: str, findings: list[Finding]) -> None:
+    if not isinstance(obj, dict) or set(obj) != set(SUPPORTED_LOCALES) or any(
+        not isinstance(v, str) or not v.strip() for v in obj.values()
+    ):
+        findings.append(Finding(
+            WIKI_PORTAL_PATH, 0,
+            f"{label} must map en, ja, and zh-Hans to non-empty strings",
+        ))
+
+
+def load_wiki_portal(root: str):
+    """Load and structurally validate ``docs/i18n/wiki_portal.json``."""
+    full_path = _safe_resolve_under_root(root, WIKI_PORTAL_PATH)
+    if full_path is None or not os.path.isfile(full_path):
+        return None, [Finding(WIKI_PORTAL_PATH, 0, "wiki portal specification does not exist")]
+    try:
+        with open(full_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return None, [Finding(WIKI_PORTAL_PATH, 0, f"invalid wiki portal JSON: {exc}")]
+
+    findings: list[Finding] = []
+    if not isinstance(data, dict):
+        return None, [Finding(WIKI_PORTAL_PATH, 0, "wiki portal specification must be a JSON object")]
+    if data.get("schema_version") != SCHEMA_VERSION:
+        findings.append(Finding(
+            WIKI_PORTAL_PATH, 0,
+            f"wiki portal schema_version must be {SCHEMA_VERSION}",
+        ))
+    for field in ("repo_url", "branch", "quickstart_command"):
+        val = data.get(field)
+        if not isinstance(val, str) or not val.strip():
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"wiki portal field {field!r} must be a non-empty string",
+            ))
+
+    home_pages = data.get("home_pages")
+    if not isinstance(home_pages, dict) or set(home_pages) != set(SUPPORTED_LOCALES):
+        findings.append(Finding(
+            WIKI_PORTAL_PATH, 0,
+            f"home_pages must map exactly {list(SUPPORTED_LOCALES)!r}",
+        ))
+    else:
+        seen_slugs: dict[str, str] = {}
+        for loc in SUPPORTED_LOCALES:
+            slug = home_pages.get(loc)
+            if not isinstance(slug, str) or not SAFE_WIKI_SLUG_RE.match(slug):
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"home_pages[{loc!r}] slug {slug!r} must be a safe single-segment wiki slug",
+                ))
+                continue
+            cf = slug.casefold()
+            if cf == "_sidebar":
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"home_pages[{loc!r}] slug {slug!r} collides with reserved _Sidebar",
+                ))
+                continue
+            if cf in seen_slugs:
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"home_pages[{loc!r}] slug {slug!r} duplicates {seen_slugs[cf]!r}",
+                ))
+                continue
+            seen_slugs[cf] = loc
+
+    suffix_map = data.get("english_only_suffix")
+    if suffix_map is not None:
+        if not isinstance(suffix_map, dict) or set(suffix_map) != set(SUPPORTED_LOCALES) or any(
+            not isinstance(v, str) for v in suffix_map.values()
+        ):
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                "english_only_suffix must map en, ja, and zh-Hans to strings",
+            ))
+
+    grado_portals = data.get("grado_portals")
+    if not isinstance(grado_portals, list) or not grado_portals:
+        findings.append(Finding(WIKI_PORTAL_PATH, 0, "grado_portals must be a non-empty list"))
+    else:
+        for i, gp in enumerate(grado_portals, start=1):
+            if not isinstance(gp, dict):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"grado_portals[{i}] must be an object"))
+                continue
+            for k in ("lang_label", "portal_slug", "portal_title"):
+                if not isinstance(gp.get(k), str) or not gp[k].strip():
+                    findings.append(Finding(WIKI_PORTAL_PATH, 0, f"grado_portals[{i}].{k} must be a non-empty string"))
+            hl = gp.get("highlights")
+            if not isinstance(hl, list) or any(
+                not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(x, str) and x.strip() for x in pair)
+                for pair in hl
+            ):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"grado_portals[{i}].highlights must be a list of [label, slug] pairs"))
+
+    for list_field in ("quickstart_links", "governance_links"):
+        items = data.get(list_field)
+        if not isinstance(items, list) or not items:
+            findings.append(Finding(WIKI_PORTAL_PATH, 0, f"{list_field} must be a non-empty list"))
+        else:
+            for i, item in enumerate(items, start=1):
+                if not isinstance(item, dict) or not isinstance(item.get("doc"), str) or not item["doc"].strip():
+                    findings.append(Finding(WIKI_PORTAL_PATH, 0, f"{list_field}[{i}].doc must be a non-empty string"))
+                    continue
+                _validate_localized_label_map(item.get("label"), f"{list_field}[{i}].label", findings)
+
+    cpaths = data.get("contributor_paths")
+    if not isinstance(cpaths, list) or not cpaths:
+        findings.append(Finding(WIKI_PORTAL_PATH, 0, "contributor_paths must be a non-empty list"))
+    else:
+        for i, row in enumerate(cpaths, start=1):
+            if not isinstance(row, dict):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"contributor_paths[{i}] must be an object"))
+                continue
+            _validate_localized_label_map(row.get("goal"), f"contributor_paths[{i}].goal", findings)
+            links = row.get("links")
+            if not isinstance(links, list) or not links:
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"contributor_paths[{i}].links must be a non-empty list"))
+            else:
+                for j, lk in enumerate(links, start=1):
+                    if not isinstance(lk, dict) or not isinstance(lk.get("doc"), str) or not lk["doc"].strip():
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"contributor_paths[{i}].links[{j}].doc must be a non-empty string"))
+                        continue
+                    _validate_localized_label_map(lk.get("label"), f"contributor_paths[{i}].links[{j}].label", findings)
+
+    sidebar_docs = data.get("sidebar_docs")
+    if not isinstance(sidebar_docs, list) or not sidebar_docs:
+        findings.append(Finding(WIKI_PORTAL_PATH, 0, "sidebar_docs must be a non-empty list"))
+    else:
+        for i, item in enumerate(sidebar_docs, start=1):
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("doc"), str)
+                or not item["doc"].strip()
+                or not isinstance(item.get("label"), str)
+                or not item["label"].strip()
+            ):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"sidebar_docs[{i}] must specify non-empty doc and label"))
+
+    home_copy = data.get("home_copy")
+    if not isinstance(home_copy, dict) or set(home_copy) != set(SUPPORTED_LOCALES):
+        findings.append(Finding(
+            WIKI_PORTAL_PATH, 0,
+            f"home_copy must map exactly {list(SUPPORTED_LOCALES)!r}",
+        ))
+    else:
+        for loc in SUPPORTED_LOCALES:
+            entry = home_copy.get(loc)
+            if not isinstance(entry, dict):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}] must be an object"))
+                continue
+            for key in REQUIRED_HOME_COPY_KEYS:
+                val = entry.get(key)
+                if key == "grado_table_headers":
+                    if not isinstance(val, list) or len(val) != 3 or not all(isinstance(x, str) and x.strip() for x in val):
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}].grado_table_headers must be 3 non-empty strings"))
+                elif key == "contributor_headers":
+                    if not isinstance(val, list) or len(val) != 2 or not all(isinstance(x, str) and x.strip() for x in val):
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}].contributor_headers must be 2 non-empty strings"))
+                else:
+                    if not isinstance(val, str) or not val.strip():
+                        findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}].{key} must be a non-empty string"))
+
+    return data, findings
+
+
+# ---------------------------------------------------------------------------
+# Markdown structural parsing helpers
+# ---------------------------------------------------------------------------
+
+def _split_sections(text: str) -> list[Section]:
+    """Split raw Markdown into ordered sections respecting fenced code blocks."""
+    cd = _load_check_docs()
+    lines = text.split("\n")
+    sections: list[Section] = []
+    cur_level = 0
+    cur_heading = ""
+    cur_line = 1
+    cur_body: list[str] = []
+
+    in_fence = False
+    fence_char = None
+    fence_len = 0
+
+    for lineno, line in enumerate(lines, start=1):
+        if in_fence:
+            cur_body.append(line)
+            if cd.is_fence_closing(line, fence_char, fence_len):
+                in_fence = False
+            continue
+        opening = cd.parse_fence_opening(line, lineno)
+        if opening is not None:
+            in_fence = True
+            fence_char, fence_len = opening
+            cur_body.append(line)
+            continue
+        heading = cd.parse_atx_heading(line)
+        if heading is not None:
+            if cur_level > 0 or any(ln.strip() for ln in cur_body):
+                sections.append(Section(
+                    len(sections), cur_level, cur_heading, cur_line, "\n".join(cur_body)
+                ))
+            cur_level, cur_heading = heading
+            cur_line = lineno
+            cur_body = []
+            continue
+        cur_body.append(line)
+
+    sections.append(Section(
+        len(sections), cur_level, cur_heading, cur_line, "\n".join(cur_body)
+    ))
+    return sections
+
+
+def _extract_fenced_blocks(section_body: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Return ordered list of ``(lang, normalized_lines)`` for fenced blocks."""
+    cd = _load_check_docs()
+    lines = section_body.split("\n")
+    blocks: list[tuple[str, tuple[str, ...]]] = []
+    in_fence = False
+    fence_char = None
+    fence_len = 0
+    cur_lang = ""
+    cur_lines: list[str] = []
+
+    for lineno, line in enumerate(lines, start=1):
+        if in_fence:
+            if cd.is_fence_closing(line, fence_char, fence_len):
+                in_fence = False
+                blocks.append((cur_lang, tuple(ln.rstrip() for ln in cur_lines)))
+            else:
+                cur_lines.append(line)
+            continue
+        opening = cd.parse_fence_opening(line, lineno)
+        if opening is not None:
+            in_fence = True
+            fence_char, fence_len = opening
+            stripped = line.lstrip(" ")
+            info = stripped[fence_len:].strip()
+            cur_lang = info.split()[0].lower() if info else ""
+            cur_lines = []
+            continue
+    return blocks
+
+
+def _extract_inline_code_spans(text: str) -> list[str]:
+    """Extract CommonMark inline code spans (single or multi-backtick)."""
+    spans: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        if text[i] != "`":
+            i += 1
+            continue
+        tick_start = i
+        while i < n and text[i] == "`":
+            i += 1
+        tick_len = i - tick_start
+        # Find matching closing backtick sequence of exact length tick_len.
+        j = i
+        found = -1
+        while j < n:
+            if text[j] != "`":
+                j += 1
+                continue
+            close_start = j
+            while j < n and text[j] == "`":
+                j += 1
+            if j - close_start == tick_len:
+                found = close_start
+                break
+        if found == -1:
+            continue
+        content = text[i:found]
+        if (
+            len(content) >= 2
+            and content.startswith(" ")
+            and content.endswith(" ")
+            and content.strip(" ")
+        ):
+            content = content[1:-1]
+        spans.append(content)
+        i = found + tick_len
+    return spans
+
+
+def _strip_inline_code_spans(text: str) -> str:
+    """Replace inline code spans with spaces while preserving line structure."""
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        if text[i] != "`":
+            out.append(text[i])
+            i += 1
+            continue
+        tick_start = i
+        while i < n and text[i] == "`":
+            i += 1
+        tick_len = i - tick_start
+        j = i
+        found = -1
+        while j < n:
+            if text[j] != "`":
+                j += 1
+                continue
+            close_start = j
+            while j < n and text[j] == "`":
+                j += 1
+            if j - close_start == tick_len:
+                found = close_start
+                break
+        if found == -1:
+            out.append("`" * tick_len)
+            continue
+        out.append(" ")
+        i = found + tick_len
+    return "".join(out)
+
+
+def _split_table_cells(row_line: str) -> list[str]:
+    s = row_line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", s)]
+
+
+def _is_table_delim_row(row_line: str) -> int | None:
+    """Return column count if ``row_line`` is a valid GFM table delimiter row, else None.
+
+    Requires at least one ``|`` so a bare ``---`` horizontal rule or Setext
+    underline can never match as a 1-column table, while supporting 1- and
+    2-hyphen GFM delimiter cells (e.g. ``| - | - |`` or ``| -- | -- |``).
+    """
+    if "|" not in row_line:
+        return None
+    cells = _split_table_cells(row_line)
+    if not cells or not all(TABLE_CELL_DELIM_RE.match(c) for c in cells):
+        return None
+    return len(cells)
+
+
+def _extract_tables(stripped_body: str) -> list[tuple[int, int]]:
+    """Return ordered list of ``(col_count, data_row_count)`` for GFM tables."""
+    lines = stripped_body.split("\n")
+    tables: list[tuple[int, int]] = []
+    i = 0
+    n = len(lines)
+    while i + 1 < n:
+        if "|" in lines[i]:
+            delim_cols = _is_table_delim_row(lines[i + 1])
+            if delim_cols is not None and len(_split_table_cells(lines[i])) == delim_cols:
+                j = i + 2
+                rows = 0
+                while j < n and lines[j].strip() and "|" in lines[j]:
+                    rows += 1
+                    j += 1
+                tables.append((delim_cols, rows))
+                i = j
+                continue
+        i += 1
+    return tables
+
+
+def _is_switcher_line(line: str) -> bool:
+    return line.lstrip().startswith("🌐 ")
+
+
+def _blank_line_number(text: str, line_no: int | None, start_line: int = 1) -> str:
+    """Blank only the single 1-based ``line_no`` within ``text`` (starting at ``start_line``)."""
+    if line_no is None:
+        return text
+    rel_idx = line_no - start_line
+    lines = text.split("\n")
+    if 0 <= rel_idx < len(lines):
+        lines[rel_idx] = ""
+    return "\n".join(lines)
+
+
+PATH_LIKE_CODE_RE = re.compile(
+    r"(?:/|\\|\.(?:md|markdown|mdown|mkd|mkdn|c|h|s|S|py|mk|json|ld|sh|txt|png|pal|agbpal|mar|tmx|tsa|bin|lz|4bpp|8bpp|gbapal|gba|elf|map|o|d|a|lua|yml|yaml|in|ac)$)"
+)
+INLINE_CODE_LINK_RE = re.compile(r"\[`([^`\n]+)`\]\(([^)\s]+)\)")
+
+
+def _normalize_inline_code_text(token: str) -> str:
+    """CommonMark inline code normalization: collapse line wraps and backslash-newlines."""
+    collapsed = re.sub(r"\\\s*\n\s*", " ", token)
+    return " ".join(collapsed.split())
+
+
+def _canonicalize_code_token(
+    token: str,
+    rel_path: str,
+    root: str,
+    path_to_canonical: dict[str, str],
+) -> str:
+    """Normalize repo-relative file paths inside inline code spans to canonical paths."""
+    norm_tok = _normalize_inline_code_text(token)
+    if not norm_tok or any(ch.isspace() for ch in norm_tok):
+        return norm_tok
+    if not PATH_LIKE_CODE_RE.search(norm_tok):
+        return norm_tok
+    path_part, has_hash, _frag = norm_tok.partition("#")
+    if not path_part:
+        return norm_tok
+    # First check relative to the document's directory.
+    source_dir = posixpath.dirname(rel_path)
+    rel_candidate = _normalize_repo_rel(posixpath.normpath(posixpath.join(source_dir, path_part)))
+    if not rel_candidate.startswith("../") and not rel_candidate.startswith("/"):
+        abs_p = _safe_resolve_under_root(root, rel_candidate)
+        if abs_p is not None and os.path.exists(abs_p):
+            canonical = path_to_canonical.get(rel_candidate, rel_candidate)
+            return f"path:{canonical}" if not has_hash else f"path:{canonical}#anchor"
+    # Second check relative to repository root.
+    root_candidate = _normalize_repo_rel(posixpath.normpath(path_part))
+    if not root_candidate.startswith("../") and not root_candidate.startswith("/"):
+        abs_p = _safe_resolve_under_root(root, root_candidate)
+        if abs_p is not None and os.path.exists(abs_p):
+            canonical = path_to_canonical.get(root_candidate, root_candidate)
+            return f"path:{canonical}" if not has_hash else f"path:{canonical}#anchor"
+    return norm_tok
+
+
+def _code_label_matches_target(
+    code_text: str,
+    rel_path: str,
+    resolved_target: str,
+    canonical_target: str,
+    root: str,
+    path_to_canonical: dict[str, str],
+) -> bool:
+    """Return True only when backticked link text genuinely names the link's target path."""
+    if not code_text or any(ch.isspace() for ch in code_text):
+        return False
+    if not PATH_LIKE_CODE_RE.search(code_text):
+        return False
+    label_path = code_text.partition("#")[0]
+    if not label_path:
+        return False
+    # 1. Exact resolution relative to rel_path or repo root.
+    source_dir = posixpath.dirname(rel_path)
+    rel_candidate = _normalize_repo_rel(posixpath.normpath(posixpath.join(source_dir, label_path)))
+    if path_to_canonical.get(rel_candidate, rel_candidate) == canonical_target:
+        return True
+    root_candidate = _normalize_repo_rel(posixpath.normpath(label_path))
+    if path_to_canonical.get(root_candidate, root_candidate) == canonical_target:
+        return True
+    # 2. Bare filename label (e.g. [`README.md`](../README.md), [`workflow-pilot.md`](../workflow-pilot.md))
+    # matching the exact basename of the target or its canonical counterpart.
+    if "/" not in label_path and "\\" not in label_path:
+        if label_path in (posixpath.basename(resolved_target), posixpath.basename(canonical_target)):
+            return True
+    return False
+
+
+def _extract_canonical_inline_tokens(
+    text: str,
+    rel_path: str,
+    root: str,
+    path_to_canonical: dict[str, str],
+) -> Counter:
+    """Extract canonicalized inline code tokens, verifying path-labeled links against targets."""
+    cd = _load_check_docs()
+    tokens = Counter()
+
+    def _replace_code_link(match: re.Match) -> str:
+        code_text = _normalize_inline_code_text(match.group(1))
+        target = match.group(2)
+        if not cd._is_external(target):
+            resolved = _resolve_internal_target_path(rel_path, target)
+            canonical = path_to_canonical.get(resolved, resolved)
+            if _code_label_matches_target(
+                code_text, rel_path, resolved, canonical, root, path_to_canonical
+            ):
+                tokens[f"path:{canonical}"] += 1
+                return f"[]({target})"
+        return match.group(0)
+
+    remaining = INLINE_CODE_LINK_RE.sub(_replace_code_link, text)
+    for tok in _extract_inline_code_spans(remaining):
+        tokens[_canonicalize_code_token(tok, rel_path, root, path_to_canonical)] += 1
+    return tokens
+
+
+def _canonicalize_external_url(url: str, wiki_home_urls: dict[str, str], repo_url: str) -> str:
+    """Normalize locale-paired GitHub Wiki Home URLs to a shared canonical key."""
+    cleaned = url.rstrip("/")
+    wiki_root = f"{repo_url.rstrip('/')}/wiki"
+    if cleaned == wiki_root or cleaned in wiki_home_urls.values():
+        return "wiki:home"
+    return url
+
+
+def _resolve_internal_target_path(rel_path: str, target: str) -> str:
+    if target.startswith("#"):
+        return rel_path
+    path_part = target.split("#", 1)[0]
+    path_part = urllib.parse.unquote(path_part)
+    source_dir = posixpath.dirname(rel_path)
+    return _normalize_repo_rel(posixpath.normpath(posixpath.join(source_dir, path_part)))
+
+
+def _extract_issue_and_tc_refs(stripped_text: str) -> Counter:
+    """Extract issue/PR (#NNN) and tester-case (TC-...) references from prose."""
+    cd = _load_check_docs()
+    text = _strip_inline_code_spans(stripped_text)
+    # Remove URLs and inline link destinations so URL fragments or PR numbers in URLs
+    # are checked via the link/URL parity check instead of double-counted here.
+    text = cd.URL_RE.sub(" ", text)
+    text = re.sub(r"\]\([^)]*\)", "]", text)
+    refs = Counter()
+    for m in ISSUE_REF_RE.finditer(text):
+        refs[f"#{m.group(1)}"] += 1
+    for m in TEST_CASE_REF_RE.finditer(text):
+        refs[m.group(0)] += 1
+    return refs
+
+
+# ---------------------------------------------------------------------------
+# Language switcher verification
+# ---------------------------------------------------------------------------
+
+def expected_switcher_line(
+    rel_path: str,
+    locale: str,
+    loc_map: dict[str, str],
+    locale_labels: dict[str, str],
+) -> str:
+    """Build the canonical reciprocal language-switcher line for ``rel_path``."""
+    cur_dir = posixpath.dirname(rel_path) or "."
+    parts = []
+    for loc in SUPPORTED_LOCALES:
+        label = locale_labels.get(loc, DEFAULT_LOCALE_LABELS[loc])
+        if loc == locale:
+            parts.append(f"**{label}**")
+        else:
+            rel_target = posixpath.relpath(loc_map[loc], cur_dir)
+            parts.append(f"[{label}]({rel_target})")
+    return "🌐 " + " | ".join(parts)
+
+
+def _check_language_switcher(
+    rel_path: str,
+    locale: str,
+    stripped_text: str,
+    loc_map: dict[str, str],
+    locale_labels: dict[str, str],
+) -> tuple[list[Finding], int | None]:
+    """Verify reciprocal top language-switcher bar before the first ``##`` heading.
+
+    ``stripped_text`` must already have fenced code blocks blanked (preserving
+    1-based line numbers). Returns ``(findings, switcher_lineno_or_None)`` so
+    callers blank only the single validated switcher line, never lines in later
+    sections.
+    """
+    findings: list[Finding] = []
+    cd = _load_check_docs()
+    lines = stripped_text.split("\n")
+    switcher_lines: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, start=1):
+        heading = cd.parse_atx_heading(line)
+        if heading is not None and heading[0] >= 2:
+            break
+        if _is_switcher_line(line):
+            switcher_lines.append((lineno, line.strip()))
+    expected = expected_switcher_line(rel_path, locale, loc_map, locale_labels)
+    if not switcher_lines:
+        findings.append(Finding(
+            rel_path, 1,
+            f"missing top language switcher bar before first section; expected: {expected}",
+        ))
+        return findings, None
+    if len(switcher_lines) > 1:
+        findings.append(Finding(
+            rel_path, switcher_lines[1][0],
+            "duplicate top language switcher bar",
+        ))
+    lineno, actual = switcher_lines[0]
+    if actual != expected:
+        findings.append(Finding(
+            rel_path, lineno,
+            f"language switcher bar out of sync; expected {expected!r}, got {actual!r}",
+        ))
+        return findings, None
+    return findings, lineno
+
+
+# ---------------------------------------------------------------------------
+# Locale script & placeholder hygiene
+# ---------------------------------------------------------------------------
+
+_GRADO_PORTAL_LINK_RE = re.compile(
+    r"\[[^\]]*\]\((?:https://github\.com/laqieer/fireemblem8-expansion/wiki/)?Restoration-of-Grado-[^)]+\)"
+)
+_GRADO_JA_PORTAL_LINK_RE = re.compile(
+    r"\[[^\]]*\]\((?:https://github\.com/laqieer/fireemblem8-expansion/wiki/)?Restoration-of-Grado-JA[^)]*\)"
+)
+
+
+def _strip_allowlisted_cross_locale_tokens(text: str, strip_all_grado: bool = True) -> str:
+    cleaned = _GRADO_PORTAL_LINK_RE.sub("", text) if strip_all_grado else _GRADO_JA_PORTAL_LINK_RE.sub("", text)
+    for allowed in ALLOWED_CROSS_LOCALE_NAMES:
+        cleaned = cleaned.replace(allowed, "")
+    return cleaned
+
+
+def _check_locale_hygiene(
+    rel_path: str,
+    locale: str,
+    stripped_text: str,
+    switcher_line: int | None = None,
+) -> list[Finding]:
+    """Check script authenticity and placeholder absence on fence-stripped ``stripped_text``."""
+    findings: list[Finding] = []
+    no_switcher = _blank_line_number(stripped_text, switcher_line, start_line=1)
+    prose_no_code = _strip_inline_code_spans(no_switcher)
+
+    # Strip allowlisted cross-locale names and Grado portal links BEFORE testing
+    # script presence so a verbatim English README/Home copy cannot satisfy HAN_RE/KANA_RE.
+    effective_prose = _strip_allowlisted_cross_locale_tokens(prose_no_code, strip_all_grado=True)
+    zh_leak_prose = _strip_allowlisted_cross_locale_tokens(prose_no_code, strip_all_grado=False)
+
+    if locale == "ja":
+        if not KANA_RE.search(effective_prose):
+            findings.append(Finding(
+                rel_path, 0,
+                "Japanese document contains no Hiragana/Katakana prose (appears untranslated)",
+            ))
+    elif locale == "zh-Hans":
+        if not HAN_RE.search(effective_prose):
+            findings.append(Finding(
+                rel_path, 0,
+                "Simplified Chinese document contains no Han prose (appears untranslated)",
+            ))
+        for lineno, line in enumerate(zh_leak_prose.split("\n"), start=1):
+            if KANA_RE.search(line):
+                findings.append(Finding(
+                    rel_path, lineno,
+                    "Simplified Chinese document leaks Japanese kana outside language names",
+                ))
+    elif locale == "en":
+        for lineno, line in enumerate(effective_prose.split("\n"), start=1):
+            if CJK_RE.search(line):
+                findings.append(Finding(
+                    rel_path, lineno,
+                    "English document leaks unexpected CJK characters outside language switcher/names",
+                ))
+
+    if locale in TRANSLATED_LOCALES:
+        for lineno, line in enumerate(prose_no_code.split("\n"), start=1):
+            m = PLACEHOLDER_RE.search(line)
+            if m:
+                findings.append(Finding(
+                    rel_path, lineno,
+                    f"translated document contains placeholder token {m.group(0)!r}",
+                ))
+    return findings
+
+
+def _extract_reference_link_targets_in_section(
+    section_stripped: str,
+    ref_defs: dict,
+    ref_def_lines: set[int],
+    section_body_start_line: int,
+) -> list[tuple[int, str]]:
+    """Resolve reference-style Markdown link/image usages in one section against document defs."""
+    cd = _load_check_docs()
+    results: list[tuple[int, str]] = []
+    if not ref_defs:
+        return results
+    lines = section_stripped.split("\n")
+    for rel_ln, raw_line in enumerate(lines, start=1):
+        abs_ln = section_body_start_line + rel_ln - 1
+        if abs_ln in ref_def_lines:
+            continue
+        blanked = cd.blank_inline_code_spans(raw_line)
+        for m in cd.REF_USE_RE.finditer(blanked):
+            raw_label = m.group(2) if m.group(2).strip() else m.group(1)
+            norm = cd.normalize_reference_label(raw_label)
+            defn = ref_defs.get(norm)
+            if defn is not None and defn[0]:
+                results.append((rel_ln, defn[0]))
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Per-document structural & technical-fact parity check
+# ---------------------------------------------------------------------------
+
+def _check_document_parity(
+    root: str,
+    doc: dict,
+    canonical_to_locales: dict[str, dict[str, str]],
+    path_to_canonical: dict[str, str],
+    locale_labels: dict[str, str],
+    wiki_home_urls: dict[str, str],
+    repo_url: str,
+) -> list[Finding]:
+    cd = _load_check_docs()
+    findings: list[Finding] = []
+    loc_map: dict[str, str] = doc["locales"]
+    sections_by_loc: dict[str, list[Section]] = {}
+    switcher_line_by_loc: dict[str, int | None] = {}
+    ref_defs_by_loc: dict[str, dict] = {}
+    ref_def_lines_by_loc: dict[str, set[int]] = {}
+    fence_broken = False
+
+    for loc in SUPPORTED_LOCALES:
+        rel = loc_map[loc]
+        abs_p = _safe_resolve_under_root(root, rel)
+        if abs_p is None or not os.path.isfile(abs_p):
+            return findings  # Already reported by manifest validation.
+        text = cd.read_text(abs_p)
+        try:
+            stripped_doc = cd.strip_fenced_blocks(text)
+        except cd.DocsCheckError as exc:
+            findings.append(Finding(rel, 0, str(exc)))
+            fence_broken = True
+            continue
+        sw_findings, sw_lineno = _check_language_switcher(rel, loc, stripped_doc, loc_map, locale_labels)
+        findings.extend(sw_findings)
+        switcher_line_by_loc[loc] = sw_lineno
+        findings.extend(_check_locale_hygiene(rel, loc, stripped_doc, switcher_line=sw_lineno))
+        blanked_lines = [cd.blank_inline_code_spans(ln) for ln in stripped_doc.split("\n")]
+        ref_defs, _ref_issues, def_lines = cd.extract_reference_definitions(blanked_lines)
+        ref_defs_by_loc[loc] = ref_defs
+        ref_def_lines_by_loc[loc] = def_lines
+        sections_by_loc[loc] = _split_sections(text)
+
+    if fence_broken or CANONICAL_LOCALE not in sections_by_loc:
+        return findings
+
+    en_path = loc_map[CANONICAL_LOCALE]
+    en_sections = sections_by_loc[CANONICAL_LOCALE]
+    en_levels = [s.level for s in en_sections]
+    en_sw_line = switcher_line_by_loc.get(CANONICAL_LOCALE)
+    en_ref_defs = ref_defs_by_loc.get(CANONICAL_LOCALE, {})
+    en_ref_def_lines = ref_def_lines_by_loc.get(CANONICAL_LOCALE, set())
+
+    for loc in TRANSLATED_LOCALES:
+        if loc not in sections_by_loc:
+            continue
+        tr_path = loc_map[loc]
+        tr_sections = sections_by_loc[loc]
+        tr_levels = [s.level for s in tr_sections]
+        tr_sw_line = switcher_line_by_loc.get(loc)
+        tr_ref_defs = ref_defs_by_loc.get(loc, {})
+        tr_ref_def_lines = ref_def_lines_by_loc.get(loc, set())
+        if tr_levels != en_levels:
+            findings.append(Finding(
+                tr_path, 0,
+                f"heading hierarchy mismatch against {en_path}: "
+                f"expected levels {en_levels}, got {tr_levels}",
+            ))
+            continue
+
+        for en_sec, tr_sec in zip(en_sections, tr_sections):
+            sec_tag = (
+                f"section #{en_sec.index} ({en_sec.heading!r})"
+                if en_sec.heading
+                else f"section #{en_sec.index} (preamble)"
+            )
+
+            # 1. Fenced code block parity (language + exact code lines).
+            en_fences = _extract_fenced_blocks(en_sec.body)
+            tr_fences = _extract_fenced_blocks(tr_sec.body)
+            if tr_fences != en_fences:
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"fenced code blocks in {sec_tag} differ from {en_path} "
+                    f"(expected {len(en_fences)} matching block(s), got {len(tr_fences)})",
+                ))
+
+            # Prepare fence-stripped bodies, blanking ONLY the single validated top switcher line.
+            en_body_start = en_sec.line + (1 if en_sec.level > 0 else 0)
+            tr_body_start = tr_sec.line + (1 if tr_sec.level > 0 else 0)
+            en_stripped = _blank_line_number(
+                cd.strip_fenced_blocks(en_sec.body), en_sw_line, start_line=en_body_start
+            )
+            tr_stripped = _blank_line_number(
+                cd.strip_fenced_blocks(tr_sec.body), tr_sw_line, start_line=tr_body_start
+            )
+
+            # 2. Inline technical code-span parity (including heading inline code).
+            en_tokens = _extract_canonical_inline_tokens(
+                en_sec.heading + "\n" + en_stripped, en_path, root, path_to_canonical
+            )
+            tr_tokens = _extract_canonical_inline_tokens(
+                tr_sec.heading + "\n" + tr_stripped, tr_path, root, path_to_canonical
+            )
+            if tr_tokens != en_tokens:
+                missing = list((en_tokens - tr_tokens).elements())
+                extra = list((tr_tokens - en_tokens).elements())
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"inline technical tokens in {sec_tag} out of sync with {en_path}: "
+                    f"missing={missing[:8]}, extra={extra[:8]}",
+                ))
+
+            # 3. Markdown table geometry parity (columns & data rows).
+            en_tables = _extract_tables(en_stripped)
+            tr_tables = _extract_tables(tr_stripped)
+            if tr_tables != en_tables:
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"Markdown table geometry in {sec_tag} differs from {en_path}: "
+                    f"expected {en_tables}, got {tr_tables}",
+                ))
+
+            # 4. Canonical internal link target parity (inline + reference-style) + locale-preferred link check.
+            en_internal = Counter()
+            en_ref_targets = _extract_reference_link_targets_in_section(
+                en_stripped, en_ref_defs, en_ref_def_lines, en_body_start
+            )
+            for _ln, target in list(cd.extract_internal_link_targets(en_stripped)) + en_ref_targets:
+                if cd._is_external(target):
+                    continue
+                resolved = _resolve_internal_target_path(en_path, target)
+                en_internal[path_to_canonical.get(resolved, resolved)] += 1
+
+            tr_internal = Counter()
+            tr_ref_targets = _extract_reference_link_targets_in_section(
+                tr_stripped, tr_ref_defs, tr_ref_def_lines, tr_body_start
+            )
+            for rel_ln, target in list(cd.extract_internal_link_targets(tr_stripped)) + tr_ref_targets:
+                if cd._is_external(target):
+                    continue
+                resolved = _resolve_internal_target_path(tr_path, target)
+                canonical = path_to_canonical.get(resolved, resolved)
+                tr_internal[canonical] += 1
+                # Enforce locale-preferred internal linking when a mirror exists.
+                mirror = canonical_to_locales.get(canonical, {}).get(loc)
+                if mirror and resolved != mirror:
+                    findings.append(Finding(
+                        tr_path, tr_sec.line + rel_ln,
+                        f"internal link {target!r} points to {resolved!r} instead of "
+                        f"localized counterpart {mirror!r}",
+                    ))
+
+            if tr_internal != en_internal:
+                missing = list((en_internal - tr_internal).elements())
+                extra = list((tr_internal - en_internal).elements())
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"internal link targets in {sec_tag} out of sync with {en_path}: "
+                    f"missing={missing[:8]}, extra={extra[:8]}",
+                ))
+
+            # 5. Canonical external URL parity (including inline/bare/reference URLs & localized Wiki Home).
+            en_raw_urls = [url for _ln, url in cd.extract_external_urls(en_stripped)]
+            for _ln, target in en_ref_targets:
+                if cd._is_external(target):
+                    en_raw_urls.append(target)
+            en_distinct_wiki_homes = {
+                url.rstrip("/")
+                for url in en_raw_urls
+                if _canonicalize_external_url(url, wiki_home_urls, repo_url) == "wiki:home"
+            }
+            en_ext = Counter(
+                _canonicalize_external_url(url, wiki_home_urls, repo_url)
+                for url in en_raw_urls
+            )
+
+            tr_ext = Counter()
+            expected_loc_wiki = wiki_home_urls.get(loc)
+            tr_url_entries = list(cd.extract_external_urls(tr_stripped)) + [
+                (ln, target) for ln, target in tr_ref_targets if cd._is_external(target)
+            ]
+            for rel_ln, url in tr_url_entries:
+                canon_url = _canonicalize_external_url(url, wiki_home_urls, repo_url)
+                tr_ext[canon_url] += 1
+                if (
+                    canon_url == "wiki:home"
+                    and expected_loc_wiki
+                    and len(en_distinct_wiki_homes) <= 1
+                    and url.rstrip("/") != expected_loc_wiki
+                ):
+                    findings.append(Finding(
+                        tr_path, tr_sec.line + rel_ln,
+                        f"wiki portal link {url!r} should target localized wiki home "
+                        f"{expected_loc_wiki!r}",
+                    ))
+
+            if tr_ext != en_ext:
+                missing = list((en_ext - tr_ext).elements())
+                extra = list((tr_ext - en_ext).elements())
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"external URLs in {sec_tag} out of sync with {en_path}: "
+                    f"missing={missing[:8]}, extra={extra[:8]}",
+                ))
+
+            # 6. Issue/PR & tester-case reference parity.
+            en_refs = _extract_issue_and_tc_refs(en_sec.heading + "\n" + en_stripped)
+            tr_refs = _extract_issue_and_tc_refs(tr_sec.heading + "\n" + tr_stripped)
+            if tr_refs != en_refs:
+                missing = list((en_refs - tr_refs).elements())
+                extra = list((tr_refs - en_refs).elements())
+                findings.append(Finding(
+                    tr_path, tr_sec.line,
+                    f"issue/case references in {sec_tag} out of sync with {en_path}: "
+                    f"missing={missing[:8]}, extra={extra[:8]}",
+                ))
+
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Orphan translated file detection
+# ---------------------------------------------------------------------------
+
+def _check_orphan_translations(
+    manifest: dict,
+    markdown_files: list[str],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    registered_paths: set[str] = set()
+    documents = manifest.get("documents", [])
+    if isinstance(documents, list):
+        for doc in documents:
+            if not isinstance(doc, dict):
+                continue
+            loc_map = doc.get("locales")
+            if isinstance(loc_map, dict):
+                for val in loc_map.values():
+                    if isinstance(val, str):
+                        registered_paths.add(val)
+
+    raw_roots = manifest.get("localized_roots", [])
+    localized_roots = tuple(
+        r.rstrip("/") + "/"
+        for r in (raw_roots if isinstance(raw_roots, list) else [])
+        if isinstance(r, str) and r.strip()
+    )
+    for path in markdown_files:
+        norm = _normalize_repo_rel(path)
+        if any(norm.startswith(prefix) for prefix in localized_roots):
+            if norm not in registered_paths:
+                findings.append(Finding(
+                    norm, 0,
+                    f"unregistered localized Markdown file under localized_roots; "
+                    f"register it in {MANIFEST_PATH}",
+                ))
+        elif ROOT_TRANSLATED_README_RE.match(norm):
+            if norm not in registered_paths:
+                findings.append(Finding(
+                    norm, 0,
+                    f"unregistered localized root README {norm!r}; "
+                    f"register it in {MANIFEST_PATH}",
+                ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Single-source Trilingual Wiki Framework Portal Generator & Validator
+# ---------------------------------------------------------------------------
+
+def _wiki_doc_url(
+    canonical_doc: str,
+    locale: str,
+    canonical_to_locales: dict[str, dict[str, str]],
+    repo_url: str,
+    branch: str,
+) -> tuple[str, bool]:
+    """Return ``(blob_url, is_translated_in_locale)`` for a repository doc."""
+    loc_map = canonical_to_locales.get(canonical_doc)
+    if loc_map and locale in loc_map:
+        return f"{repo_url.rstrip('/')}/blob/{branch}/{loc_map[locale]}", True
+    return f"{repo_url.rstrip('/')}/blob/{branch}/{canonical_doc}", locale == CANONICAL_LOCALE
+
+
+def _render_wiki_home_switcher(locale: str, home_pages: dict[str, str], locale_labels: dict[str, str]) -> str:
+    parts = []
+    for loc in SUPPORTED_LOCALES:
+        label = locale_labels.get(loc, DEFAULT_LOCALE_LABELS[loc])
+        if loc == locale:
+            parts.append(f"**{label}**")
+        else:
+            parts.append(f"[{label}]({home_pages[loc]})")
+    return "🌐 " + " | ".join(parts)
+
+
+def render_wiki_framework_pages(root: str) -> dict[str, str]:
+    """Deterministically render ``Home.md``, ``Home-JA.md``, ``Home-ZH.md``, and ``_Sidebar.md``."""
+    manifest, m_findings = load_manifest(root)
+    portal, p_findings = load_wiki_portal(root)
+    if m_findings or p_findings or manifest is None or portal is None:
+        msgs = [f"{f.file}: {f.message}" for f in (m_findings + p_findings)]
+        raise ValueError("Cannot render wiki framework pages: " + "; ".join(msgs))
+
+    canonical_to_locales, _p2c, _p2l = build_locale_maps(manifest)
+    locale_labels = manifest.get("locale_labels", DEFAULT_LOCALE_LABELS)
+    repo_url = portal["repo_url"].rstrip("/")
+    branch = portal["branch"]
+    home_pages = portal["home_pages"]
+    en_suffix = portal.get("english_only_suffix", {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"})
+
+    pages: dict[str, str] = {}
+
+    for loc in SUPPORTED_LOCALES:
+        c = portal["home_copy"][loc]
+        docs_index_url, _ = _wiki_doc_url("docs/README.md", loc, canonical_to_locales, repo_url, branch)
+        switcher = _render_wiki_home_switcher(loc, home_pages, locale_labels)
+
+        lines: list[str] = [
+            f"# {c['title']}",
+            "",
+            switcher,
+            "",
+            c["welcome"].format(repo_url=repo_url),
+            "",
+            f"> {c['policy']}",
+            "",
+            f"## {c['grado_heading']}",
+            "",
+            c["grado_intro"],
+            "",
+            f"| {c['grado_table_headers'][0]} | {c['grado_table_headers'][1]} | {c['grado_table_headers'][2]} |",
+            "| --- | --- | --- |",
+        ]
+        for gp in portal["grado_portals"]:
+            hl = " · ".join(f"[{lbl}]({slug})" for lbl, slug in gp["highlights"])
+            lines.append(
+                f"| {gp['lang_label']} | [{gp['portal_title']}]({gp['portal_slug']}) | {hl} |"
+            )
+
+        lines.extend([
+            "",
+            f"## {c['quickstart_heading']}",
+            "",
+            c["quickstart_intro"],
+            "",
+            "```bash",
+            portal["quickstart_command"],
+            "```",
+            "",
+            c["quickstart_body"],
+            "",
+        ])
+        for item in portal["quickstart_links"]:
+            url, is_tr = _wiki_doc_url(item["doc"], loc, canonical_to_locales, repo_url, branch)
+            suffix = "" if is_tr else en_suffix.get(loc, "")
+            lines.append(f"- [{item['label'][loc]}{suffix}]({url})")
+
+        lines.extend([
+            "",
+            f"## {c['contributor_heading']}",
+            "",
+            f"| {c['contributor_headers'][0]} | {c['contributor_headers'][1]} |",
+            "| --- | --- |",
+        ])
+        for row in portal["contributor_paths"]:
+            rendered_links = []
+            for lk in row["links"]:
+                url, is_tr = _wiki_doc_url(lk["doc"], loc, canonical_to_locales, repo_url, branch)
+                suffix = "" if is_tr else en_suffix.get(loc, "")
+                rendered_links.append(f"[{lk['label'][loc]}{suffix}]({url})")
+            lines.append(f"| {row['goal'][loc]} | {c['joiner'].join(rendered_links)} |")
+
+        lines.extend([
+            "",
+            f"## {c['lanes_heading']}",
+            "",
+            f"- {c['lane_supported']}",
+            f"- {c['lane_archival']}",
+            "",
+            c["index_note"].format(docs_index_url=docs_index_url),
+            "",
+            f"## {c['legal_heading']}",
+            "",
+            c["legal_p1"],
+            "",
+            c["legal_p2"],
+            "",
+        ])
+        for item in portal["governance_links"]:
+            url, is_tr = _wiki_doc_url(item["doc"], loc, canonical_to_locales, repo_url, branch)
+            suffix = "" if is_tr else en_suffix.get(loc, "")
+            lines.append(f"- [{item['label'][loc]}{suffix}]({url})")
+
+        pages[f"{home_pages[loc]}.md"] = "\n".join(lines) + "\n"
+
+    # Render trilingual _Sidebar.md
+    sidebar: list[str] = [
+        "**Fire Emblem 8 Expansion**",
+        "",
+        f"- [Home (English)]({home_pages['en']})",
+        f"- [日本語ホーム]({home_pages['ja']})",
+        f"- [简体中文首页]({home_pages['zh-Hans']})",
+        "",
+        "**Restoration of Grado Wiki**",
+        "",
+        "- 🇨🇳 [简体中文首页](Restoration-of-Grado-ZH)",
+        "  - [与原版区别](Restoration-of-Grado-ZH-Differences) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [能力](Restoration-of-Grado-ZH-Characters-Stats) · [成长](Restoration-of-Grado-ZH-Characters-Growths)",
+        "  - [职业](Restoration-of-Grado-ZH-Classes) · [道具](Restoration-of-Grado-ZH-Items) · [商店宝箱](Restoration-of-Grado-ZH-Shops-Chests)",
+        "  - [支援](Restoration-of-Grado-ZH-Supports) · [公式](Restoration-of-Grado-ZH-Mechanics) · [结局](Restoration-of-Grado-ZH-Choices-Endings)",
+        "- 🇬🇧 [English Home](Restoration-of-Grado-EN)",
+        "  - [Diffs vs FE8](Restoration-of-Grado-EN-Differences) · [Recruits](Restoration-of-Grado-EN-Characters-Recruitment) · [Stats](Restoration-of-Grado-EN-Characters-Stats) · [Growths](Restoration-of-Grado-EN-Characters-Growths)",
+        "  - [Classes](Restoration-of-Grado-EN-Classes) · [Items](Restoration-of-Grado-EN-Items) · [Shops/Chests](Restoration-of-Grado-EN-Shops-Chests)",
+        "  - [Supports](Restoration-of-Grado-EN-Supports) · [Formulas](Restoration-of-Grado-EN-Mechanics) · [Endings](Restoration-of-Grado-EN-Choices-Endings)",
+        "- 🇯🇵 [日本語トップ](Restoration-of-Grado-JA)",
+        "  - [原作との違い](Restoration-of-Grado-JA-Differences) · [加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [初期値](Restoration-of-Grado-JA-Characters-Stats) · [成長率](Restoration-of-Grado-JA-Characters-Growths)",
+        "  - [クラス](Restoration-of-Grado-JA-Classes) · [武器道具](Restoration-of-Grado-JA-Items) · [店・宝箱](Restoration-of-Grado-JA-Shops-Chests)",
+        "  - [支援](Restoration-of-Grado-JA-Supports) · [計算式](Restoration-of-Grado-JA-Mechanics) · [分岐・ED](Restoration-of-Grado-JA-Choices-Endings)",
+        "",
+        "**Authoritative repository docs / 公式ドキュメント / 权威仓库文档**",
+        "",
+    ]
+    for item in portal["sidebar_docs"]:
+        doc_path = item["doc"]
+        en_url, _ = _wiki_doc_url(doc_path, "en", canonical_to_locales, repo_url, branch)
+        entry = f"- [{item['label']}]({en_url})"
+        loc_map = canonical_to_locales.get(doc_path)
+        if loc_map:
+            ja_url, _ = _wiki_doc_url(doc_path, "ja", canonical_to_locales, repo_url, branch)
+            zh_url, _ = _wiki_doc_url(doc_path, "zh-Hans", canonical_to_locales, repo_url, branch)
+            entry += f" ([日本語]({ja_url}) · [简体中文]({zh_url}))"
+        sidebar.append(entry)
+
+    pages["_Sidebar.md"] = "\n".join(sidebar) + "\n"
+    return pages
+
+
+def _check_wiki_portal(
+    root: str,
+    manifest: dict,
+    portal: dict,
+    literal_targets=None,
+    pattern_targets=None,
+) -> list[Finding]:
+    """Validate rendered trilingual Wiki portal pages against live repository files."""
+    cd = _load_check_docs()
+    findings: list[Finding] = []
+    canonical_to_locales, path_to_canonical, _ = build_locale_maps(manifest)
+    repo_url = portal["repo_url"].rstrip("/")
+    branch = portal["branch"]
+    blob_prefix = f"{repo_url}/blob/{branch}/"
+    home_pages = portal["home_pages"]
+
+    try:
+        pages = render_wiki_framework_pages(root)
+    except ValueError as exc:
+        return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
+
+    # 1. Verify every repo blob URL in all 4 Wiki framework pages resolves to a real repo file.
+    stripped_pages: dict[str, str] = {}
+    for page_fn, content in sorted(pages.items()):
+        try:
+            stripped = cd.strip_fenced_blocks(content)
+        except cd.DocsCheckError as exc:
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"generated wiki page {page_fn} has malformed fenced code block: {exc}",
+            ))
+            continue
+        stripped_pages[page_fn] = stripped
+        for lineno, url in cd.extract_external_urls(stripped):
+            if url.startswith(blob_prefix):
+                rel = urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])
+                abs_p = _safe_resolve_under_root(root, rel)
+                if abs_p is None or not os.path.isfile(abs_p):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki page {page_fn}:{lineno} links to missing repo file {rel!r}",
+                    ))
+        # Also validate every `make TARGET` mentioned in generated wiki pages.
+        if literal_targets is not None and pattern_targets is not None:
+            for is_bare, target in cd.extract_make_invocations(content):
+                if is_bare or target is None:
+                    continue
+                if not cd.make_target_exists(target, literal_targets, pattern_targets):
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki page {page_fn} references unknown `make {target}`",
+                    ))
+
+    # 2. Verify structural parity across Home.md, Home-JA.md, and Home-ZH.md.
+    en_fn = f"{home_pages['en']}.md"
+    if en_fn not in stripped_pages:
+        return findings
+    en_home = pages[en_fn]
+    en_secs = _split_sections(en_home)
+    en_levels = [s.level for s in en_secs]
+    for loc in TRANSLATED_LOCALES:
+        tr_fn = f"{home_pages[loc]}.md"
+        if tr_fn not in stripped_pages:
+            continue
+        tr_home = pages[tr_fn]
+        tr_secs = _split_sections(tr_home)
+        if [s.level for s in tr_secs] != en_levels:
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"generated wiki {tr_fn} heading hierarchy diverges from {en_fn}",
+            ))
+            continue
+        # Line 3 in generated Home pages is the rendered switcher bar.
+        findings.extend(_check_locale_hygiene(f"wiki/{tr_fn}", loc, stripped_pages[tr_fn], switcher_line=3))
+        for en_s, tr_s in zip(en_secs, tr_secs):
+            if _extract_fenced_blocks(en_s.body) != _extract_fenced_blocks(tr_s.body):
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} fenced code blocks diverge from {en_fn}",
+                ))
+            en_start = en_s.line + (1 if en_s.level > 0 else 0)
+            tr_start = tr_s.line + (1 if tr_s.level > 0 else 0)
+            en_strip = _blank_line_number(cd.strip_fenced_blocks(en_s.body), 3, start_line=en_start)
+            tr_strip = _blank_line_number(cd.strip_fenced_blocks(tr_s.body), 3, start_line=tr_start)
+            if _extract_tables(en_strip) != _extract_tables(tr_strip):
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"generated wiki {tr_fn} table geometry diverges from {en_fn}",
+                ))
+            # Verify blob links on localized Home pages point to localized mirrors when available.
+            for _ln, url in cd.extract_external_urls(tr_strip):
+                if url.startswith(blob_prefix):
+                    rel = urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])
+                    canonical = path_to_canonical.get(rel, rel)
+                    expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
+                    if expected_mirror and rel != expected_mirror:
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"generated wiki {tr_fn} links to {rel!r} instead of {expected_mirror!r}",
+                        ))
+
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Top-level entry point called by scripts/check_docs.py
+# ---------------------------------------------------------------------------
+
+def check_multilingual_docs(
+    root: str,
+    markdown_files: list[str] | None = None,
+    literal_targets=None,
+    pattern_targets=None,
+) -> list[Finding]:
+    """Run all multilingual documentation and Wiki portal synchronization checks."""
+    cd = _load_check_docs()
+    findings: list[Finding] = []
+    manifest, m_findings = load_manifest(root)
+    findings.extend(m_findings)
+    portal, p_findings = load_wiki_portal(root)
+    findings.extend(p_findings)
+    if manifest is None:
+        return findings
+
+    if markdown_files is None:
+        markdown_files = cd.discover_markdown_files(root)
+
+    findings.extend(_check_orphan_translations(manifest, markdown_files))
+
+    canonical_to_locales, path_to_canonical, _ = build_locale_maps(manifest)
+    raw_labels = manifest.get("locale_labels")
+    locale_labels = (
+        raw_labels
+        if isinstance(raw_labels, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in raw_labels.items())
+        else DEFAULT_LOCALE_LABELS
+    )
+    repo_url = (
+        portal["repo_url"].rstrip("/")
+        if isinstance(portal, dict) and isinstance(portal.get("repo_url"), str) and portal["repo_url"].strip()
+        else "https://github.com/laqieer/fireemblem8-expansion"
+    )
+    raw_home_pages = portal.get("home_pages") if isinstance(portal, dict) else None
+    home_pages = (
+        raw_home_pages
+        if isinstance(raw_home_pages, dict)
+        and set(raw_home_pages) == set(SUPPORTED_LOCALES)
+        and all(isinstance(v, str) and SAFE_WIKI_SLUG_RE.match(v) for v in raw_home_pages.values())
+        else {"en": "Home", "ja": "Home-JA", "zh-Hans": "Home-ZH"}
+    )
+    wiki_home_urls = {
+        loc: f"{repo_url}/wiki/{slug}"
+        for loc, slug in home_pages.items()
+    }
+
+    documents = manifest.get("documents", [])
+    if isinstance(documents, list):
+        for doc in documents:
+            if not isinstance(doc, dict) or not isinstance(doc.get("locales"), dict):
+                continue
+            if set(doc["locales"]) != set(SUPPORTED_LOCALES):
+                continue
+            if not all(isinstance(v, str) and v for v in doc["locales"].values()):
+                continue
+            findings.extend(_check_document_parity(
+                root=root,
+                doc=doc,
+                canonical_to_locales=canonical_to_locales,
+                path_to_canonical=path_to_canonical,
+                locale_labels=locale_labels,
+                wiki_home_urls=wiki_home_urls,
+                repo_url=repo_url,
+            ))
+
+    if portal is not None and not p_findings and not m_findings:
+        findings.extend(_check_wiki_portal(
+            root=root,
+            manifest=manifest,
+            portal=portal,
+            literal_targets=literal_targets,
+            pattern_targets=pattern_targets,
+        ))
+
+    findings.sort(key=lambda f: (f.file, f.line, f.message))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Git diff sync guard & local Wiki checkout verification
+# ---------------------------------------------------------------------------
+
+def check_git_diff_sync(root: str, base_ref: str, head_ref: str = "HEAD") -> list[Finding]:
+    """Fail if a Git diff modifies a canonical ``en`` doc without updating ``ja``/``zh-Hans``."""
+    manifest, m_findings = load_manifest(root)
+    if m_findings or manifest is None:
+        return m_findings
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", f"{base_ref}...{head_ref}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return [Finding(MANIFEST_PATH, 0, f"git diff failed for {base_ref}...{head_ref}: {exc}")]
+
+    changed = {_normalize_repo_rel(ln.strip()) for ln in proc.stdout.splitlines() if ln.strip()}
+    findings: list[Finding] = []
+    for doc in manifest.get("documents", []):
+        loc_map = doc.get("locales", {})
+        en_path = loc_map.get(CANONICAL_LOCALE)
+        if en_path not in changed:
+            continue
+        missing_locales = [
+            f"{loc} ({loc_map[loc]})"
+            for loc in TRANSLATED_LOCALES
+            if loc_map.get(loc) not in changed
+        ]
+        if missing_locales:
+            findings.append(Finding(
+                en_path, 0,
+                f"canonical doc {en_path!r} changed in {base_ref}...{head_ref} without updating "
+                f"synchronized translations: {', '.join(missing_locales)}",
+            ))
+    return findings
+
+
+def check_wiki_checkout_sync(root: str, wiki_dir: str) -> list[Finding]:
+    """Verify that a local GitHub Wiki checkout matches generated framework portal pages."""
+    try:
+        expected_pages = render_wiki_framework_pages(root)
+    except ValueError as exc:
+        return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
+
+    findings: list[Finding] = []
+    for page_fn, expected_text in sorted(expected_pages.items()):
+        target = _safe_resolve_under_root(wiki_dir, page_fn)
+        if target is None:
+            findings.append(Finding(page_fn, 0, f"wiki portal page path {page_fn!r} escapes {wiki_dir}"))
+            continue
+        if not os.path.isfile(target):
+            findings.append(Finding(page_fn, 0, f"missing wiki portal page in {wiki_dir}"))
+            continue
+        with open(target, "r", encoding="utf-8") as fh:
+            actual_text = fh.read()
+        if actual_text != expected_text:
+            findings.append(Finding(
+                page_fn, 0,
+                f"wiki portal page {page_fn} in {wiki_dir} is out of sync with {WIKI_PORTAL_PATH}",
+            ))
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    cd = _load_check_docs()
+    parser = argparse.ArgumentParser(
+        description="Multilingual README, documentation, and GitHub Wiki sync checker/generator.",
+    )
+    parser.add_argument(
+        "--root", default=None,
+        help="Repository root (default: auto-detect via git).",
+    )
+    parser.add_argument(
+        "--check", action="store_true",
+        help="Run all multilingual documentation & wiki portal parity checks (default).",
+    )
+    parser.add_argument(
+        "--check-diff", metavar="BASE_REF", default=None,
+        help="Also verify that any canonical English doc modified since BASE_REF updates ja and zh-Hans.",
+    )
+    parser.add_argument(
+        "--check-wiki", metavar="WIKI_DIR", default=None,
+        help="Also verify that Home.md, Home-JA.md, Home-ZH.md, and _Sidebar.md in WIKI_DIR match generated output.",
+    )
+    parser.add_argument(
+        "--write-wiki-portal", metavar="WIKI_DIR", default=None,
+        help="Write generated Home.md, Home-JA.md, Home-ZH.md, and _Sidebar.md into WIKI_DIR.",
+    )
+    parser.add_argument(
+        "--status", action="store_true",
+        help="Print registered multilingual document sets and wiki portal pages.",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        root = args.root or cd.get_repo_root()
+    except cd.DocsCheckError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.status:
+        manifest, m_findings = load_manifest(root)
+        if m_findings or manifest is None:
+            for f in m_findings:
+                print(f"{f.file}: {f.message}", file=sys.stderr)
+            return 1
+        for doc in manifest["documents"]:
+            lm = doc["locales"]
+            print(f"{doc['id']:25s} en={lm['en']} | ja={lm['ja']} | zh-Hans={lm['zh-Hans']}")
+        return 0
+
+    if args.write_wiki_portal:
+        try:
+            pages = render_wiki_framework_pages(root)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        os.makedirs(args.write_wiki_portal, exist_ok=True)
+        for fn, content in sorted(pages.items()):
+            dest = _safe_resolve_under_root(args.write_wiki_portal, fn)
+            if dest is None:
+                print(f"error: wiki page path {fn!r} escapes {args.write_wiki_portal}", file=sys.stderr)
+                return 1
+            with open(dest, "w", encoding="utf-8") as fh:
+                fh.write(content)
+        print(f"docs_i18n: wrote {len(pages)} wiki framework portal page(s) to {args.write_wiki_portal}")
+        return 0
+
+    literal_targets, pattern_targets = cd.parse_make_targets(root)
+    findings = check_multilingual_docs(
+        root,
+        literal_targets=literal_targets,
+        pattern_targets=pattern_targets,
+    )
+    if args.check_diff:
+        findings.extend(check_git_diff_sync(root, args.check_diff))
+    if args.check_wiki:
+        findings.extend(check_wiki_checkout_sync(root, args.check_wiki))
+
+    if findings:
+        for f in findings:
+            loc = f"{f.file}:{f.line}" if f.line else f.file
+            print(f"{loc}: {f.message}")
+        print(f"\n{len(findings)} multilingual sync finding(s).")
+        return 1
+
+    print("docs_i18n: OK -- multilingual README, docs, and Wiki portal are in sync.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
