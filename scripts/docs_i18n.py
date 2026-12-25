@@ -479,7 +479,40 @@ def load_wiki_portal(root: str):
                 findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}] must specify source_doc or url"))
             wslugs = proj.get("wiki_slugs")
             if wslugs is not None:
+                before = len(findings)
                 _validate_localized_label_map(wslugs, f"projects_list[{i}].wiki_slugs", findings)
+                if len(findings) == before:
+                    proj_seen_cf: dict[str, str] = {}
+                    for loc in SUPPORTED_LOCALES:
+                        slug = wslugs[loc]
+                        if not SAFE_WIKI_SLUG_RE.match(slug):
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"projects_list[{i}].wiki_slugs[{loc!r}] slug {slug!r} must be a safe single-segment wiki slug",
+                            ))
+                            continue
+                        cf = slug.casefold()
+                        if cf == "_sidebar":
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"projects_list[{i}].wiki_slugs[{loc!r}] slug {slug!r} collides with reserved _Sidebar",
+                            ))
+                            continue
+                        if cf in seen_slugs:
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"projects_list[{i}].wiki_slugs[{loc!r}] slug {slug!r} collides with {seen_slugs[cf]!r}",
+                            ))
+                            continue
+                        if cf in proj_seen_cf:
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"projects_list[{i}].wiki_slugs[{loc!r}] slug {slug!r} duplicates {proj_seen_cf[cf]!r}",
+                            ))
+                            continue
+                        proj_seen_cf[cf] = f"projects_list[{i}].wiki_slugs[{loc!r}]"
+                    for cf, owner in proj_seen_cf.items():
+                        seen_slugs[cf] = owner
 
     projects_copy = data.get("projects_copy")
     if not isinstance(projects_copy, dict) or set(projects_copy) != set(SUPPORTED_LOCALES):
@@ -1607,7 +1640,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             c["grado_intro"],
             "",
-            f"| {c['grado_table_headers'][0]} | {c['grado_table_headers'][1]} | {c['grado_table_headers'][2]} |",
+            f"| {' | '.join(_esc_md_cell(h) for h in c['grado_table_headers'])} |",
             "| --- | --- | --- |",
         ]
         for gp in portal["grado_portals"]:
@@ -1638,16 +1671,17 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             f"## {c['contributor_heading']}",
             "",
-            f"| {c['contributor_headers'][0]} | {c['contributor_headers'][1]} |",
+            f"| {' | '.join(_esc_md_cell(h) for h in c['contributor_headers'])} |",
             "| --- | --- |",
         ])
+        joiner = re.sub(r"\r?\n", " ", c["joiner"]).replace("|", "\\|")
         for row in portal["contributor_paths"]:
             rendered_links = []
             for lk in row["links"]:
                 url, is_tr = _wiki_doc_url(lk["doc"], loc, canonical_to_locales, repo_url, branch)
                 suffix = "" if is_tr else en_suffix.get(loc, "")
                 rendered_links.append(f"[{_esc_md_cell(lk['label'][loc] + suffix)}]({url})")
-            lines.append(f"| {_esc_md_cell(row['goal'][loc])} | {c['joiner'].join(rendered_links)} |")
+            lines.append(f"| {_esc_md_cell(row['goal'][loc])} | {joiner.join(rendered_links)} |")
 
         lines.extend([
             "",
@@ -1690,18 +1724,20 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             f"## {pc['list_heading']}",
             "",
-            f"| {pc['table_headers'][0]} | {pc['table_headers'][1]} | {pc['table_headers'][2]} | {pc['table_headers'][3]} | {pc['table_headers'][4]} |",
+            f"| {' | '.join(_esc_md_cell(h) for h in pc['table_headers'])} |",
             "| --- | --- | --- | --- | --- |",
         ]
+        src_label = _esc_md_cell(pc["source_label"])
+        wiki_label = _esc_md_cell(pc["wiki_label"])
         for proj in portal["projects_list"]:
             link_parts: list[str] = []
             if proj.get("source_doc"):
                 src_url, _ = _wiki_doc_url(proj["source_doc"], loc, canonical_to_locales, repo_url, branch)
-                link_parts.append(f"[{pc['source_label']}]({src_url})")
+                link_parts.append(f"[{src_label}]({src_url})")
             if proj.get("url"):
-                link_parts.append(f"[{pc['source_label']}]({proj['url']})")
+                link_parts.append(f"[{src_label}]({proj['url']})")
             if proj.get("wiki_slugs"):
-                link_parts.append(f"[{pc['wiki_label']}]({proj['wiki_slugs'][loc]})")
+                link_parts.append(f"[{wiki_label}]({proj['wiki_slugs'][loc]})")
             plines.append(
                 f"| **{_esc_md_cell(proj['name'][loc])}** | {_esc_md_cell(proj['kind'][loc])} | "
                 f"{_esc_md_cell(proj['languages'])} | {_esc_md_cell(proj['summary'][loc])} | {' · '.join(link_parts)} |"
@@ -1787,6 +1823,21 @@ def get_wiki_projects_pages(root: str) -> dict[str, str]:
     return dict(portal["projects_pages"])
 
 
+def get_wiki_declared_project_slugs(root: str) -> frozenset[str]:
+    """Return all validated ``projects_list[*].wiki_slugs`` values from ``docs/i18n/wiki_portal.json``."""
+    portal, p_findings = load_wiki_portal(root)
+    if p_findings or portal is None:
+        msgs = [f"{f.file}: {f.message}" for f in p_findings]
+        raise ValueError("Invalid wiki portal configuration: " + "; ".join(msgs))
+    declared: set[str] = set()
+    for proj in portal.get("projects_list", []):
+        if isinstance(proj, dict) and isinstance(proj.get("wiki_slugs"), dict):
+            for slug in proj["wiki_slugs"].values():
+                if isinstance(slug, str):
+                    declared.add(slug)
+    return frozenset(declared)
+
+
 def _load_grado_wiki_slugs(root: str) -> frozenset[str]:
     """Load the pure-stdlib Restoration of Grado Wiki slug set without optional rendering deps."""
     for base in (root, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
@@ -1822,12 +1873,26 @@ def _check_wiki_portal(
     except ValueError as exc:
         return [Finding(WIKI_PORTAL_PATH, 0, str(exc))]
 
-    valid_wiki_slugs = (
+    declared_project_slugs: set[str] = set()
+    project_wiki_slug_groups: dict[str, str] = {}
+    project_wiki_slug_to_proj: dict[str, dict] = {}
+    for proj in portal.get("projects_list", []):
+        if isinstance(proj, dict) and isinstance(proj.get("wiki_slugs"), dict):
+            pid = proj.get("id", "project")
+            for slug in proj["wiki_slugs"].values():
+                if isinstance(slug, str):
+                    declared_project_slugs.add(slug)
+                    project_wiki_slug_groups[slug] = f"wiki:project:{pid}"
+                    project_wiki_slug_to_proj[slug] = proj
+
+    base_valid_wiki_slugs = (
         set(home_pages.values())
         | set(projects_pages.values())
         | {"_Sidebar"}
         | set(_load_grado_wiki_slugs(root))
     )
+    showcase_valid_wiki_slugs = base_valid_wiki_slugs | declared_project_slugs
+    projects_slug_set = set(projects_pages.values())
     heading_index_cache: dict[str, dict[str, int]] = {}
 
     def _canonicalize_wiki_blob_url(url: str) -> str:
@@ -1903,7 +1968,8 @@ def _check_wiki_portal(
                 continue
             page_part, has_hash, frag_part = target.partition("#")
             slug = page_part[:-3] if page_part.endswith(".md") else page_part
-            if slug not in valid_wiki_slugs:
+            allowed_slugs = showcase_valid_wiki_slugs if cur_slug in projects_slug_set else base_valid_wiki_slugs
+            if slug not in allowed_slugs:
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
                     f"generated wiki page {page_fn}:{lineno} links to unknown Wiki slug {target!r}",
@@ -1928,26 +1994,19 @@ def _check_wiki_portal(
 
     # 2. Verify complete structural, hygiene & technical-fact parity across BOTH Home* and Projects* trilingual sets.
     home_slug_set = set(home_pages.values())
-    projects_slug_set = set(projects_pages.values())
-    project_wiki_slug_groups: dict[str, str] = {}
-    for proj in portal.get("projects_list", []):
-        if isinstance(proj, dict) and isinstance(proj.get("wiki_slugs"), dict):
-            pid = proj.get("id", "project")
-            for slug in proj["wiki_slugs"].values():
-                if isinstance(slug, str):
-                    project_wiki_slug_groups[slug] = f"wiki:project:{pid}"
 
-    def _canonicalize_internal_wiki_target(target: str) -> str:
+    def _canonicalize_internal_wiki_target(target: str, *, collapse_projects: bool) -> str:
         slug = target.split("#", 1)[0]
         if slug in home_slug_set:
             return "wiki:home"
         if slug in projects_slug_set:
             return "wiki:projects"
-        if slug in project_wiki_slug_groups:
+        if collapse_projects and slug in project_wiki_slug_groups:
             return project_wiki_slug_groups[slug]
         return target
 
     for page_map in (home_pages, projects_pages):
+        is_projects_group = page_map is projects_pages
         en_fn = f"{page_map['en']}.md"
         if en_fn not in stripped_pages:
             continue
@@ -2019,8 +2078,14 @@ def _check_wiki_portal(
                 tr_wint, tr_wext = _extract_section_internal_and_external_links(
                     tr_s, tr_strip, tr_start, tr_ref_defs, tr_ref_def_lines
                 )
-                en_int_set = Counter(_canonicalize_internal_wiki_target(t) for _ln, t in en_wint)
-                tr_int_set = Counter(_canonicalize_internal_wiki_target(t) for _ln, t in tr_wint)
+                en_int_set = Counter(
+                    _canonicalize_internal_wiki_target(t, collapse_projects=is_projects_group)
+                    for _ln, t in en_wint
+                )
+                tr_int_set = Counter(
+                    _canonicalize_internal_wiki_target(t, collapse_projects=is_projects_group)
+                    for _ln, t in tr_wint
+                )
                 if tr_int_set != en_int_set:
                     findings.append(Finding(
                         WIKI_PORTAL_PATH, 0,
@@ -2039,6 +2104,13 @@ def _check_wiki_portal(
                             WIKI_PORTAL_PATH, 0,
                             f"generated wiki {tr_fn} links to {slug!r} instead of localized home page {home_pages[loc]!r}",
                         ))
+                    elif is_projects_group and slug in project_wiki_slug_to_proj:
+                        expected_pslug = project_wiki_slug_to_proj[slug]["wiki_slugs"][loc]
+                        if slug != expected_pslug:
+                            findings.append(Finding(
+                                WIKI_PORTAL_PATH, 0,
+                                f"generated wiki {tr_fn} links to {slug!r} instead of localized project wiki page {expected_pslug!r}",
+                            ))
                 en_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in en_wext)
                 tr_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in tr_wext)
                 if tr_ext_set != en_ext_set:

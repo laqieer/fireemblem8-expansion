@@ -1506,12 +1506,15 @@ def validate_pages(
 
     # 1. Exact page count & case-insensitive unique GitHub Wiki slugs
     resolved_projects = docs_i18n.get_wiki_projects_pages(str(repo_root))
+    declared_project_slugs = docs_i18n.get_wiki_declared_project_slugs(str(repo_root))
+    projects_slug_set = set(resolved_projects.values())
     expected_per_locale = 1 + len(g.chapters) + len(DATA_PAGES)
     expected_total = 7 + len(LOCALES) * expected_per_locale
     if len(pages) != expected_total:
         errors.append(f"Expected {expected_total} wiki pages, got {len(pages)}")
 
     slugs = {Path(fn).stem for fn in pages}
+    showcase_slugs = slugs | declared_project_slugs
     lower_counts = Counter(s.lower() for s in slugs)
     for low, cnt in lower_counts.items():
         if cnt > 1:
@@ -1549,6 +1552,7 @@ def validate_pages(
                 errors.append(f"{fn}: unexpected image link -> {img_target}")
 
         # Verify all internal links and fragment anchors resolve
+        allowed_targets = showcase_slugs if cur_slug in projects_slug_set else slugs
         for _lbl, target in link_pat.findall(content):
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
@@ -1559,9 +1563,9 @@ def validate_pages(
                 continue
             page_part, has_hash, frag_part = target.partition("#")
             slug = page_part[:-3] if page_part.endswith(".md") else page_part
-            if slug not in slugs:
+            if slug not in allowed_targets:
                 errors.append(f"{fn}: broken internal link target -> {target}")
-            elif has_hash:
+            elif has_hash and slug in anchors_by_slug:
                 frag = frag_part.strip().lower()
                 if not frag or frag not in anchors_by_slug.get(slug, set()):
                     errors.append(f"{fn}: broken fragment link -> {target}")

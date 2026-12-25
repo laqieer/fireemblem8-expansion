@@ -988,6 +988,71 @@ class MultilingualDocsMutationTests(unittest.TestCase):
             findings,
         )
 
+    def test_table_headers_escape_pipes_and_downstream_project_wiki_slugs_validate(self) -> None:
+        orig = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+
+        # 1. Pipe and newline inside configurable table headers and link labels stay escaped.
+        mut_hdr = json.loads(json.dumps(orig))
+        mut_hdr["projects_copy"]["en"]["table_headers"][0] = "Project | Name\nTitle"
+        mut_hdr["projects_copy"]["ja"]["table_headers"][0] = "プロジェクト | 名前\n見出し"
+        mut_hdr["projects_copy"]["zh-Hans"]["table_headers"][0] = "项目 | 名称\n标题"
+        mut_hdr["projects_copy"]["en"]["source_label"] = "Repo | Src"
+        mut_hdr["projects_copy"]["ja"]["source_label"] = "リポジトリ | ソース"
+        mut_hdr["projects_copy"]["zh-Hans"]["source_label"] = "仓库 | 源码"
+        mut_hdr["home_copy"]["en"]["grado_table_headers"][0] = "Lang | Edition"
+        mut_hdr["home_copy"]["ja"]["grado_table_headers"][0] = "言語 | 版"
+        mut_hdr["home_copy"]["zh-Hans"]["grado_table_headers"][0] = "语言 | 版本"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_hdr, indent=2) + "\n")
+        self.assertEqual(self._run_check(), [])
+        rendered = docs_i18n.render_wiki_framework_pages(self.root)
+        self.assertIn("| Project \\| Name Title |", rendered["Projects-Built-on-FE8-Expansion.md"])
+        self.assertIn("[Repo \\| Src](", rendered["Projects-Built-on-FE8-Expansion.md"])
+        self.assertEqual(docs_i18n._extract_tables(rendered["Projects-Built-on-FE8-Expansion.md"]), [(5, (5,))])
+        self.assertIn("| Lang \\| Edition |", rendered["Home.md"])
+
+        # 2. Downstream project supplying distinct trilingual wiki_slugs validates cleanly.
+        mut_ds = json.loads(json.dumps(orig))
+        mut_ds["projects_list"].append({
+            "id": "custom-campaign",
+            "name": {"en": "Custom Campaign", "ja": "カスタムキャンペーン", "zh-Hans": "自定义战役"},
+            "kind": {"en": "Community project", "ja": "コミュニティ作品", "zh-Hans": "社区项目"},
+            "languages": "EN · JA · ZH",
+            "summary": {
+                "en": "Community campaign built on the framework.",
+                "ja": "フレームワーク上に構築されたコミュニティ作品です。",
+                "zh-Hans": "基于本框架构建的社区战役作品。",
+            },
+            "url": "https://github.com/example/custom-campaign",
+            "wiki_slugs": {
+                "en": "Custom-Campaign-EN",
+                "ja": "Custom-Campaign-JA",
+                "zh-Hans": "Custom-Campaign-ZH",
+            },
+        })
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_ds, indent=2) + "\n")
+        self.assertEqual(self._run_check(), [])
+        self.assertIn("Custom-Campaign-JA", docs_i18n.get_wiki_declared_project_slugs(self.root))
+
+        # 3. Duplicate project wiki_slugs across locales fail closed.
+        mut_dup = json.loads(json.dumps(mut_ds))
+        mut_dup["projects_list"][1]["wiki_slugs"]["ja"] = "Custom-Campaign-EN"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_dup, indent=2) + "\n")
+        dup_findings = self._run_check()
+        self.assertTrue(
+            any("duplicates \"projects_list[2].wiki_slugs['en']\"" in f.message for f in dup_findings),
+            dup_findings,
+        )
+
+        # 4. Unsafe traversal project wiki_slug fails closed.
+        mut_bad = json.loads(json.dumps(mut_ds))
+        mut_bad["projects_list"][1]["wiki_slugs"]["zh-Hans"] = "../escape"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_bad, indent=2) + "\n")
+        bad_findings = self._run_check()
+        self.assertTrue(
+            any("must be a safe single-segment wiki slug" in f.message for f in bad_findings),
+            bad_findings,
+        )
+
     def test_workflow_dispatch_ci_diff_base_propagates_and_fails_closed(self) -> None:
         base_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
         # 1. Explicit CLASSIFIED_BASE_SHA succeeds.
