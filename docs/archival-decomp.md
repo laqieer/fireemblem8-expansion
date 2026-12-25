@@ -1,5 +1,7 @@
 # Archival decomp-matching workflow
 
+🌐 **English** | [日本語](ja/archival-decomp.md) | [简体中文](zh-Hans/archival-decomp.md)
+
 > ⚠️ **Unsupported for expansion releases.** This entire document describes
 > the **archival agbcc lane** (`make legacy` / `make fireemblem8.gba`), kept
 > for byte-for-byte decomp-matching work against the original Fire Emblem:

@@ -13,7 +13,7 @@
   （面向段区管理 ROM、IWRAM、持久 EWRAM 与互斥 EWRAM 覆盖区，并通过链接器断言
   拦截孤立段、内存重叠与溢出）。
 - **归档路径**：`make legacy`（`make fireemblem8.gba`）使用原有 `ldscript.txt`
-  与 agbcc。参见 [`docs/archival-decomp.md`](../archival-decomp.md)。
+  与 agbcc。参见 [`docs/zh-Hans/archival-decomp.md`](archival-decomp.md)。
 - 深入参考：[`docs/zh-Hans/quickstart.md`](quickstart.md)（构建目标、编译参数、
   IWRAM 固定布局原因）与 [`docs/zh-Hans/framework-support.md`](framework-support.md)
   （构建目标与产物矩阵）。
@@ -26,7 +26,7 @@
 `build/generated/data/` 下的生成 C 文件。
 
 - 完整设计与参考：[`docs/generated_data.md`](../generated_data.md)
-- 贡献者实践教程：[`docs/generated_data_tutorial.md`](../generated_data_tutorial.md)
+- 贡献者实践教程：[`docs/zh-Hans/generated_data_tutorial.md`](generated_data_tutorial.md)
 - 可发现数据表与记录清单：[`reports/generated_data_manifest.md`](../../reports/generated_data_manifest.md)
 
 ## 入门扩展层（issue #6）
@@ -37,7 +37,7 @@
 重复注册、长度、关闭态与重入行为。带类型的 `ITEM_EXPANSION_CE` 示例由生成数据/
 内容文本流水线产出，需同时启用钩子开关且活动道具上限至少为 `0xCE`。完整 API、
 依赖、debug/release、正反运行时测试、预算、存档与法律边界详见
-[`../starter_features.md`](../starter_features.md)。
+[`starter_features.md`](starter_features.md)。
 
 ## 本地化层（issue #18）
 
@@ -46,7 +46,7 @@
 现代运行时链接英文目录及派生 `qps-ploc` QA 变换、EWRAM 解析缓存、现有存档元数据中的
 带校验和语言偏好记录、首次启动选择/修复界面以及设置子菜单。该机制独立于原版
 `MSG_*`/`GetLang()` 状态。完整编写方式、存档优先级/迁移、运行时/地址偏移/预算矩阵与
-法律非目标详见 [`../localization.md`](../localization.md) 与 [`../save_format.md`](../save_format.md)。
+法律非目标详见 [`localization.md`](localization.md) 与 [`../save_format.md`](../save_format.md)。
 
 ## 配置身份与存档格式
 
@@ -68,7 +68,7 @@
 - **调试工具（issue #11，已合并）**：发布安全开关（`FE8_EXPANSION_DEBUGTOOLS_ENABLED`）、
   固定容量动作注册 API、标题/地图/出击准备快捷键入口、五项有界校验工具
   （单位/运输队/标志位/随机数/存档状态）及结构化诊断（探针/日志环形缓冲、非致命断言记录）
-  均属于已合并的受支持界面 — 详见 [`docs/debugtools.md`](../debugtools.md) 与
+  均属于已合并的受支持界面 — 详见 [`docs/zh-Hans/debugtools.md`](debugtools.md) 与
   `reports/debugtools_issue11_closure.md`。其“Remaining #11 scope”章节是少数刻意保留
   非目标的权威说明（不提供完整 `mgba_printf` 调试打印协议、交互式调试器或任意内存编辑器；
   将 `bmdebug.c`/`uidebug.c` 中其余休眠章节/BGM 提交工具迁出属于边界明确的后续工作），

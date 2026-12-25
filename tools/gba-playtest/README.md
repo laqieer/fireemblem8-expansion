@@ -1,5 +1,7 @@
 # GBA headless playtest fingerprints
 
+🌐 **English** | [日本語](../../docs/ja/gba-playtest.md) | [简体中文](../../docs/zh-Hans/gba-playtest.md)
+
 ## Capturing mGBA debug-register logs
 
 For an isolated real-core capture, set `GBA_PLAYTEST_LOG_CAPTURE` to a
@@ -247,8 +249,8 @@ matching `docs/issue-resolution-policy.md`'s "Baseline and fingerprint
 review": a mismatch is a signal to investigate the behavior change, not to
 silently regenerate the fingerprint. Before committing a refreshed
 fingerprint, record in the commit/PR: which checkpoints changed, the old vs.
-new hash/probe values, and the semantic reason (the "fingerprint capture 必须
-显式" contract for this harness).
+new hash/probe values, and the semantic reason (the "fingerprint capture must be
+explicit" contract for this harness).
 
 ### Verification policy
 

@@ -15,7 +15,7 @@
   EWRAM オーバーレイをセクション単位で管理し、孤立セクション・重複・オーバーフローを
   リンカアサートで拒否）にあります。
 - **アーカイブ経路**: `make legacy`（`make fireemblem8.gba`）は旧来の
-  `ldscript.txt` と agbcc を使用します。[`docs/archival-decomp.md`](../archival-decomp.md)
+  `ldscript.txt` と agbcc を使用します。[`docs/ja/archival-decomp.md`](archival-decomp.md)
   を参照してください。
 - 詳細リファレンス: [`docs/ja/quickstart.md`](quickstart.md)（ターゲット、フラグ、
   IWRAM 固定配置の根拠）および [`docs/ja/framework-support.md`](framework-support.md)
@@ -30,7 +30,7 @@
 配下の生成 C ファイルの手編集はサポート対象外です。
 
 - 完全設計・リファレンス: [`docs/generated_data.md`](../generated_data.md)
-- コントリビューター向けチュートリアル: [`docs/generated_data_tutorial.md`](../generated_data_tutorial.md)
+- コントリビューター向けチュートリアル: [`docs/ja/generated_data_tutorial.md`](generated_data_tutorial.md)
 - 発見可能なテーブル／レコード台帳: [`reports/generated_data_manifest.md`](../../reports/generated_data_manifest.md)
 
 ## スターター拡張レイヤ (issue #6)
@@ -44,7 +44,7 @@
 生成データ／コンテンツテキストパイプラインで生成され、フックフラグと `0xCE` 以上の
 アクティブアイテム上限の両方を要求します。完全な API・依存関係・デバッグ／リリース・
 正負ランタイム・メモリ予算・セーブ・法的境界は
-[`../starter_features.md`](../starter_features.md) を参照してください。
+[`starter_features.md`](starter_features.md) を参照してください。
 
 ## ローカライズレイヤ (issue #18)
 
@@ -55,7 +55,7 @@
 チェックサム付きロケール設定、初回起動選択／修復、および設定サブメニューを
 リンクします。これは原作の `MSG_*`/`GetLang()` 状態から独立しています。
 作成手順、セーブ優先順位／移行、ランタイム／シフト／予算マトリクスおよび法的非目標は
-[`../localization.md`](../localization.md) と [`../save_format.md`](../save_format.md)
+[`localization.md`](localization.md) と [`../save_format.md`](../save_format.md)
 を参照してください。
 
 ## 設定アイデンティティとセーブ形式
@@ -82,7 +82,7 @@
   タイトル／マップ／進撃準備ホットキーハブ入口、5種の有界検証済みツール
   （ユニット／輸送隊／フラグ／乱数／セーブステート）、および構造化診断
   （プローブ／ログリング、非致命アサート記録）がサポート済みサーフェスです —
-  [`docs/debugtools.md`](../debugtools.md) および `reports/debugtools_issue11_closure.md`
+  [`docs/ja/debugtools.md`](debugtools.md) および `reports/debugtools_issue11_closure.md`
   を参照してください。同ドキュメント内の「Remaining #11 scope」節が、残された少数の
   意図的な非目標（完全な `mgba_printf` デバッグ出力プロトコル、対話型デバッガ、
   任意メモリエディタは対象外であり、`bmdebug.c`/`uidebug.c` に残る休止中の章・BGM 確定

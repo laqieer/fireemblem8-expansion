@@ -1,5 +1,7 @@
 # Starter features (issue #6)
 
+🌐 **English** | [日本語](ja/starter_features.md) | [简体中文](zh-Hans/starter_features.md)
+
 ## Optional casual defeat policy (issue #34)
 
 `EXPANSION_CASUAL_MODE` is an independent, default-off GNU Autoconf/Make/C

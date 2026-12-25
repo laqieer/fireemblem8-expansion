@@ -82,7 +82,7 @@ Issue をクローズできます。クローズ前に、関連 Pull Request ま
 
 ## サポート対象のモダン経路とアーカイブ用デコンパイル経路
 
-[`README.ja.md`](../../README.ja.md) および [`CONTRIBUTING.md`](../../CONTRIBUTING.md) のとおり、
+[`README.ja.md`](../../README.ja.md) および [`CONTRIBUTING.md`](CONTRIBUTING.md) のとおり、
 本リポジトリには2つのビルド経路があります。
 
 - **サポート対象のモダン経路** — `arm-none-eabi` GCC/AAPCS、`make expansion-modern-*`

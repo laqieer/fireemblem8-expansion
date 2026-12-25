@@ -1,5 +1,7 @@
 # Debug-tools subsystem (issues #11, #125, and #126)
 
+🌐 **English** | [日本語](ja/debugtools.md) | [简体中文](zh-Hans/debugtools.md)
+
 This document is the single reference for the debug-tools subsystem built
 for issue #11 (and extended by issues #123–#128, #583, #584, #599, and
 #610). Manual testers can start directly with the

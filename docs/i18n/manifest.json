@@ -91,6 +91,62 @@
         "ja": "docs/ja/multilingual_docs.md",
         "zh-Hans": "docs/zh-Hans/multilingual_docs.md"
       }
+    },
+    {
+      "id": "contributing",
+      "locales": {
+        "en": "CONTRIBUTING.md",
+        "ja": "docs/ja/CONTRIBUTING.md",
+        "zh-Hans": "docs/zh-Hans/CONTRIBUTING.md"
+      }
+    },
+    {
+      "id": "generated-data-tutorial",
+      "locales": {
+        "en": "docs/generated_data_tutorial.md",
+        "ja": "docs/ja/generated_data_tutorial.md",
+        "zh-Hans": "docs/zh-Hans/generated_data_tutorial.md"
+      }
+    },
+    {
+      "id": "starter-features",
+      "locales": {
+        "en": "docs/starter_features.md",
+        "ja": "docs/ja/starter_features.md",
+        "zh-Hans": "docs/zh-Hans/starter_features.md"
+      }
+    },
+    {
+      "id": "localization",
+      "locales": {
+        "en": "docs/localization.md",
+        "ja": "docs/ja/localization.md",
+        "zh-Hans": "docs/zh-Hans/localization.md"
+      }
+    },
+    {
+      "id": "debugtools",
+      "locales": {
+        "en": "docs/debugtools.md",
+        "ja": "docs/ja/debugtools.md",
+        "zh-Hans": "docs/zh-Hans/debugtools.md"
+      }
+    },
+    {
+      "id": "archival-decomp",
+      "locales": {
+        "en": "docs/archival-decomp.md",
+        "ja": "docs/ja/archival-decomp.md",
+        "zh-Hans": "docs/zh-Hans/archival-decomp.md"
+      }
+    },
+    {
+      "id": "gba-playtest",
+      "locales": {
+        "en": "tools/gba-playtest/README.md",
+        "ja": "docs/ja/gba-playtest.md",
+        "zh-Hans": "docs/zh-Hans/gba-playtest.md"
+      }
     }
   ]
 }

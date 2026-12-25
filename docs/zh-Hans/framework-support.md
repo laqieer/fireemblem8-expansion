@@ -76,7 +76,7 @@ Arch 与 macOS 支持由同一脚本逻辑驱动但不在 CI 中复跑，因此�
 | `arm-none-eabi` GCC（现代，AAPCS） | **受支持的发布路径** | 默认 `make`/`make all` 目标、全部 `expansion-modern-*` 目标以及 CI 链接器/启动门禁 |
 | `arm-none-eabi-gdb` 或 `gdb-multiarch` | **受支持的开发者调试器** | 寄存器、调用栈、符号、内存与控制流诊断；由 quickstart 自动安装并校验 ARM 支持，但无人值守 Build CI 不要求 |
 | mGBA SDL GDB 服务器 | **受支持的调试目标** | 在 `mgba --gdb` 下运行交叉编译的 debug ROM；`make expansion-modern-gdb-smoke` 实证远程挂载、寄存器读取、符号断点、继续执行与回溯 |
-| agbcc（原版 GBA 时代 GCC 2.95 分支） | **仅限归档，非受支持发布路径** | `make legacy`（`make fireemblem8.gba`）— 仅用于字节一致反编译匹配；参见 [`docs/archival-decomp.md`](../archival-decomp.md) |
+| agbcc（原版 GBA 时代 GCC 2.95 分支） | **仅限归档，非受支持发布路径** | `make legacy`（`make fireemblem8.gba`）— 仅用于字节一致反编译匹配；参见 [`docs/zh-Hans/archival-decomp.md`](archival-decomp.md) |
 
 裸 `make`/`make all` 绝不要求、构建或解析 `tools/agbcc` 可执行文件或库（issue #15；参见
 `Makefile` 的 `all:` 目标与 `docs/quickstart.md` 的“Modern GCC compile-only object cohort”章节）。
@@ -99,8 +99,8 @@ Arch 与 macOS 支持由同一脚本逻辑驱动但不在 CI 中复跑，因此�
 | `make legacy` / `make fireemblem8.gba` | 归档 agbcc 版 `fireemblem8.gba` | 是 | 否（首次使用时拉取 agbcc） |
 | `make clean` / `make clean_fast` | 清理构建产物（见 [`README.zh-Hans.md`](../../README.zh-Hans.md)） | — | — |
 | `make assets-validate` / `make assets-generate` / `make assets-check` / `make assets-test` | 资源清单校验、生成、漂移检查与主机测试（见 [`../asset_manifest.md`](../asset_manifest.md)） | 否 | 否 |
-| `make generated-data-validate` / `-generate` / `-check` / `-test` | 结构化内容数据编写（见 [`docs/generated_data_tutorial.md`](../generated_data_tutorial.md)） | 否 | 否 |
-| `make localization-validate` / `make localization-generate` / `make localization-check` / `make localization-test` | 扩展语言注册表/目录编写与主机测试（见 [`../localization.md`](../localization.md)） | 否 | 否 |
+| `make generated-data-validate` / `-generate` / `-check` / `-test` | 结构化内容数据编写（见 [`docs/zh-Hans/generated_data_tutorial.md`](generated_data_tutorial.md)） | 否 | 否 |
+| `make localization-validate` / `make localization-generate` / `make localization-check` / `make localization-test` | 扩展语言注册表/目录编写与主机测试（见 [`localization.md`](localization.md)） | 否 | 否 |
 | `make expansion-modern-starter-runtime-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #6 启用/禁用机制与危险范围运行时矩阵 | 是 | 是 |
 | `make expansion-modern-aoe-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #42 带类型 AoE 启用参考与默认禁用语义运行时矩阵 | 是 | 是 |
 | `make expansion-modern-hq-mixer-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #83 启用/禁用 HQ PCM 混音器、链接预算与 libmGBA PCM/中断缓冲矩阵 | 是 | 是 |
@@ -203,20 +203,20 @@ Issue **#6**、**#10**、**#11**、**#13** 与 **#18** 的实现均已合并至�
   带类型回调、8 个槽位、键/标签拷贝存储、确定性顺序、显式错误码与重入保护。debug 与 release 均运行启用态
   与默认禁用态运行时反例；内容配置在当前 `scripts/upstream_port/verify.py` 流程中由
   `modern-itemexpansion-check-debug` 与 `modern-itemexpansion-check-release` 覆盖。参见
-  [`../starter_features.md`](../starter_features.md)。
+  [`starter_features.md`](starter_features.md)。
 - **#10 带类型 ID：** 支持已提交 DEFAULT 与构建本地 ACTIVE 契约、消费者清查以及现代版专用 `0xCE` 道具上限试点；
   其 debug/release 运行时命令为当前上游移植验证器中的 `modern-itemexpansion-check-debug` 与
   `modern-itemexpansion-check-release`。`modern-all-locales-all-features-profile` 单次构建补丁配置并执行
   必需的地图菜单展示场景。不包含职业/章节/单位/角色扩容或隐式存档迁移。参见 [`../id_space.md`](../id_space.md)。
 - **#11 调试工具：** 支持发布安全配置开关、固定容量动作 API、标题/地图/出击准备入口、五项有界工具与标量诊断。
   不宣称完整调试打印协议、任意内存编辑器或 ROM 内交互调试器。外部 ARM GDB 是 quickstart 安装的独立受支持开发工具。
-  参见 [`../debugtools.md`](../debugtools.md)。
+  参见 [`debugtools.md`](debugtools.md)。
 - **#13 运行时测试套件：** 支持确定性 JSON 场景/指纹、`GBA_PLAYTEST_HOST_ONLY=1`、超时/重试/来源策略与真实
   ROM 验证。Ubuntu + `arm-none-eabi` 是唯一 CI 矩阵；macOS/Homebrew 仅属文档化本地支持而非 CI 证据。
 - **#18 本地化：** 支持只增不删的语言/消息 ID、英文与生成的 `qps-ploc`、构建配置/派生宏定义、解析器/缓存、
   独立校验和偏好设置、存档格式/纪元 2 迁移优先级、首次启动选择/修复、设置菜单与软重启持久化、源码/链接预算
   以及主机/debug/release/偏移/存档运行时矩阵。预留语言槽位不含目录内容，伪语言不是真实翻译。参见
-  [`../localization.md`](../localization.md) 与 [`../save_format.md`](../save_format.md)。
+  [`localization.md`](localization.md) 与 [`../save_format.md`](../save_format.md)。
 - **#42 带类型 AoE：** 现代 AAPCS 构建中支持固定容量形状/筛选目标选取、确定性效果执行、统一道具/动作/AI 路由
   注册表、显式经验/动画/事件/AI/存档契约以及默认关闭的项目无关范围治疗参考实现。参见 [`../aoe.md`](../aoe.md)。
 

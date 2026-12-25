@@ -97,7 +97,7 @@ Wiki 变更在独立的 `fireemblem8-expansion.wiki.git` 仓库中维护与复�
   CI 构建并启动验证的默认主线。确切的主机/工具链/构建目标矩阵见
   [`docs/zh-Hans/framework-support.md`](framework-support.md)。
 - **归档 agbcc 路径**（`make legacy`）保持完整可用，但明确不属于默认/受支持发布路径。
-  参见 [`docs/archival-decomp.md`](../archival-decomp.md)。
+  参见 [`docs/zh-Hans/archival-decomp.md`](archival-decomp.md)。
 - 两条路径的兼容性假设（ABI、结构体布局、历史约束、存档格式纪元）不同 — 请按
   [`docs/zh-Hans/issue-resolution-policy.md`](issue-resolution-policy.md#受支持的现代路径与归档反编译路径)
   在 Issue/PR 证据中明确注明变更面向哪条路径。
