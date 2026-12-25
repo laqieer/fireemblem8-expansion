@@ -1043,14 +1043,55 @@ class MultilingualDocsMutationTests(unittest.TestCase):
             dup_findings,
         )
 
-        # 4. Unsafe traversal project wiki_slug fails closed.
-        mut_bad = json.loads(json.dumps(mut_ds))
-        mut_bad["projects_list"][1]["wiki_slugs"]["zh-Hans"] = "../escape"
-        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_bad, indent=2) + "\n")
-        bad_findings = self._run_check()
+        # 4. Unsafe traversal and trailing-newline project wiki_slugs fail closed.
+        for bad_slug in ("../escape", "Custom-Campaign-ZH\n"):
+            mut_bad = json.loads(json.dumps(mut_ds))
+            mut_bad["projects_list"][1]["wiki_slugs"]["zh-Hans"] = bad_slug
+            _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_bad, indent=2) + "\n")
+            bad_findings = self._run_check()
+            self.assertTrue(
+                any("must be a safe single-segment wiki slug" in f.message for f in bad_findings),
+                (bad_slug, bad_findings),
+            )
+
+        # 5. Wrong-locale English Wiki Home link and English README projects link fail closed.
+        mut_en_home = json.loads(json.dumps(orig))
+        mut_en_home["home_copy"]["en"]["projects_link_note"] = (
+            "Browse [Projects](Projects-Built-on-FE8-Expansion-JA) for community hacks."
+        )
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_en_home, indent=2) + "\n")
+        en_home_findings = self._run_check()
         self.assertTrue(
-            any("must be a safe single-segment wiki slug" in f.message for f in bad_findings),
-            bad_findings,
+            any("generated wiki Home.md links to 'Projects-Built-on-FE8-Expansion-JA'" in f.message for f in en_home_findings),
+            en_home_findings,
+        )
+
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(orig, indent=2) + "\n")
+        _write(
+            self.root,
+            "README.md",
+            _read(self.root, "README.md")
+            + "\nSee [projects](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-JA).\n",
+        )
+        _write(
+            self.root,
+            "README.ja.md",
+            _read(self.root, "README.ja.md")
+            + "\n[一覧](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-JA) を参照。\n",
+        )
+        _write(
+            self.root,
+            "README.zh-Hans.md",
+            _read(self.root, "README.zh-Hans.md")
+            + "\n参见 [列表](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-ZH)。\n",
+        )
+        en_readme_findings = self._run_check()
+        self.assertTrue(
+            any(
+                f.file == "README.md" and "should target localized wiki projects page" in f.message
+                for f in en_readme_findings
+            ),
+            en_readme_findings,
         )
 
     def test_workflow_dispatch_ci_diff_base_propagates_and_fails_closed(self) -> None:

@@ -62,8 +62,8 @@ DEFAULT_LOCALE_LABELS = {
     "zh-Hans": "简体中文",
 }
 
-DOC_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
-SAFE_WIKI_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+DOC_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+SAFE_WIKI_SLUG_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 ROOT_TRANSLATED_README_RE = re.compile(r"^README\.([A-Za-z0-9-]+)\.md$")
 TABLE_DELIM_RE = re.compile(
     r"^\s*\|?\s*:-*:?\s*(?:\|\s*:-*:?\s*)*\|?\s*$"
@@ -1345,6 +1345,56 @@ def _check_document_parity(
     en_ref_defs = ref_defs_by_loc.get(CANONICAL_LOCALE, {})
     en_ref_def_lines = ref_def_lines_by_loc.get(CANONICAL_LOCALE, set())
 
+    # Check canonical English external Wiki Home/Projects links once per section so wrong-locale links fail closed.
+    en_wiki_root = f"{repo_url.rstrip('/')}/wiki"
+    en_allowed_wiki_homes = {en_wiki_root}
+    if CANONICAL_LOCALE in wiki_home_urls:
+        en_allowed_wiki_homes.add(wiki_home_urls[CANONICAL_LOCALE])
+    en_expected_wiki_home = wiki_home_urls.get(CANONICAL_LOCALE, en_wiki_root)
+    en_expected_projects = wiki_projects_urls.get(CANONICAL_LOCALE) if wiki_projects_urls else None
+    for en_sec in en_sections:
+        en_body_start = en_sec.line + (1 if en_sec.level > 0 else 0)
+        en_stripped = _blank_line_number(
+            cd.strip_fenced_blocks(en_sec.body), en_sw_line, start_line=en_body_start
+        )
+        _en_int_e, en_ext_e = _extract_section_internal_and_external_links(
+            en_sec, en_stripped, en_body_start, en_ref_defs, en_ref_def_lines
+        )
+        en_urls = [u for _ln, u in en_ext_e]
+        en_dist_homes = {
+            u.rstrip("/")
+            for u in en_urls
+            if _canonicalize_external_url(u, wiki_home_urls, repo_url, wiki_projects_urls) == "wiki:home"
+        }
+        en_dist_projects = {
+            u.rstrip("/")
+            for u in en_urls
+            if _canonicalize_external_url(u, wiki_home_urls, repo_url, wiki_projects_urls) == "wiki:projects"
+        }
+        for abs_ln, url in en_ext_e:
+            canon_url = _canonicalize_external_url(url, wiki_home_urls, repo_url, wiki_projects_urls)
+            if (
+                canon_url == "wiki:home"
+                and len(en_dist_homes) <= 1
+                and url.rstrip("/") not in en_allowed_wiki_homes
+            ):
+                findings.append(Finding(
+                    en_path, abs_ln,
+                    f"wiki portal link {url!r} should target English wiki home "
+                    f"{en_expected_wiki_home!r}",
+                ))
+            elif (
+                canon_url == "wiki:projects"
+                and en_expected_projects
+                and len(en_dist_projects) <= 1
+                and url.rstrip("/") != en_expected_projects
+            ):
+                findings.append(Finding(
+                    en_path, abs_ln,
+                    f"wiki projects link {url!r} should target localized wiki projects page "
+                    f"{en_expected_projects!r}",
+                ))
+
     for loc in TRANSLATED_LOCALES:
         if loc not in sections_by_loc:
             continue
@@ -1801,7 +1851,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
 
 
 WIKI_SLUGS_REL_PATH = "examples/restoration-of-grado/wiki/wiki_slugs.py"
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 ZERO_SHA = "0" * 40
 
 
@@ -2018,6 +2068,33 @@ def _check_wiki_portal(
         en_ref_defs, _, en_ref_def_lines = cd.extract_reference_definitions(
             [cd.blank_inline_code_spans(ln) for ln in stripped_pages[en_fn].split("\n")]
         )
+
+        # Verify canonical English Wiki page internal links outside the switcher target English slugs.
+        for en_s in en_secs:
+            en_start = en_s.line + (1 if en_s.level > 0 else 0)
+            en_strip = _blank_line_number(cd.strip_fenced_blocks(en_s.body), 3, start_line=en_start)
+            en_wint_check, _ = _extract_section_internal_and_external_links(
+                en_s, en_strip, en_start, en_ref_defs, en_ref_def_lines
+            )
+            for _ln, t in en_wint_check:
+                slug = t.split("#", 1)[0]
+                if slug in projects_slug_set and slug != projects_pages[CANONICAL_LOCALE]:
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {en_fn} links to {slug!r} instead of localized projects page {projects_pages[CANONICAL_LOCALE]!r}",
+                    ))
+                elif slug in home_slug_set and slug != home_pages[CANONICAL_LOCALE]:
+                    findings.append(Finding(
+                        WIKI_PORTAL_PATH, 0,
+                        f"generated wiki {en_fn} links to {slug!r} instead of localized home page {home_pages[CANONICAL_LOCALE]!r}",
+                    ))
+                elif is_projects_group and slug in project_wiki_slug_to_proj:
+                    expected_pslug = project_wiki_slug_to_proj[slug]["wiki_slugs"][CANONICAL_LOCALE]
+                    if slug != expected_pslug:
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"generated wiki {en_fn} links to {slug!r} instead of localized project wiki page {expected_pslug!r}",
+                        ))
 
         for loc in TRANSLATED_LOCALES:
             tr_fn = f"{page_map[loc]}.md"
