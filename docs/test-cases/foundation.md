@@ -224,16 +224,7 @@ internal Wiki target deterministically with zero findings.
 
 ### Negative control
 
-`scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on
-temporary Git repositories and asserts each fails closed: missing/orphan
-translations under `docs/ja/` or root `README.<loc>.md`, broken/asymmetric
-language switchers, heading level/count drift, altered fenced code commands,
-altered inline technical tokens, table row/column mismatches, links falling
-back to English when a localized mirror exists, issue/case reference drift,
-untranslated or cross-script text leakage, placeholder tokens, broken Wiki
-portal repository blob links, local Wiki checkout drift (`--check-wiki`), and
-Git diffs touching canonical `en` docs without updating `ja`/`zh-Hans`
-(`--check-diff`).
+- **Negative controls:** `scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on temporary Git repositories and asserts each fails closed: missing/orphan translations under `docs/ja/` or root `README.<loc>.md`, untranslated docs referenced by `docs/i18n/wiki_portal.json`, broken/asymmetric language switchers, heading level/count drift, altered fenced code commands, altered inline technical tokens, table row/column mismatches, links falling back to English when a localized mirror exists, issue/case reference drift, untranslated or cross-script text leakage, placeholder tokens, broken Wiki portal repository blob links, local Wiki checkout drift (`--check-wiki`), and Git diffs touching canonical `en` docs without updating `ja`/`zh-Hans` (`--check-diff`).
 
 ### Interactions and save compatibility
 

@@ -1,5 +1,7 @@
 # Generated-data authoring tutorial (Issue #5)
 
+🌐 **English** | [日本語](ja/generated_data_tutorial.md) | [简体中文](zh-Hans/generated_data_tutorial.md)
+
 This is the **contributor-facing walkthrough** for the deterministic
 generated-data platform. It shows, with runnable commands and real source
 paths, how to add or modify every supported input type without ever

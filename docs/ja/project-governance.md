@@ -109,7 +109,7 @@ Wiki の変更は別リポジトリ `fireemblem8-expansion.wiki.git` で手動�
   CI でビルド・起動検証される経路です。正確なホスト／ツールチェイン／ターゲット一覧は
   [`docs/ja/framework-support.md`](framework-support.md) を参照してください。
 - **アーカイブ agbcc 経路**（`make legacy`）は壊れず維持されますが、明示的にデフォルト・
-  サポート対象リリース経路ではありません。[`docs/archival-decomp.md`](../archival-decomp.md) を参照してください。
+  サポート対象リリース経路ではありません。[`docs/ja/archival-decomp.md`](archival-decomp.md) を参照してください。
 - 互換性前提（ABI、構造体レイアウト、レガシー制約、セーブ形式エポック）は2経路で異なります —
   [`docs/ja/issue-resolution-policy.md`](issue-resolution-policy.md#サポート対象のモダン経路とアーカイブ用デコンパイル経路)
   に従い、Issue／PR 証跡ではどちらの経路を対象とするか明記してください。

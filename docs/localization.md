@@ -1,5 +1,7 @@
 # In-game localization framework (issue #18)
 
+🌐 **English** | [日本語](ja/localization.md) | [简体中文](zh-Hans/localization.md)
+
 Status: English/pseudo, Japanese (`ja`), Simplified Chinese (`zh-Hans`),
 French (`fr`), German (`de`), Spanish (`es`), and Italian (`it`) are
 production-configurable. The default remains English-only and 16 MiB; every

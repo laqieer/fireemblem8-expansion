@@ -20,15 +20,15 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | 初めてプロジェクトをビルドする | [`quickstart.md`](quickstart.md) |
 | 実際にサポートされている範囲（ホスト・ツールチェイン・ターゲット）を確認する | [`framework-support.md`](framework-support.md) |
 | ソースコードを読む前に全体アーキテクチャを把握する | [`architecture.md`](architecture.md) |
-| ゲームデータ（キャラクター／クラス／アイテム等）を作成する | [`../generated_data_tutorial.md`](../generated_data_tutorial.md) |
+| ゲームデータ（キャラクター／クラス／アイテム等）を作成する | [`generated_data_tutorial.md`](generated_data_tutorial.md) |
 | 同梱プロジェクトの入力と分離ビルドプロファイルを選択する | [`../project_selection.md`](../project_selection.md) |
-| スターターコンテンツ、メカニクス、または危険範囲 QoL を有効化・拡張する | [`../starter_features.md`](../starter_features.md) |
+| スターターコンテンツ、メカニクス、または危険範囲 QoL を有効化・拡張する | [`starter_features.md`](starter_features.md) |
 | 有界な範囲効果（AoE）の対象／効果やアイテム経路を追加する | [`../aoe.md`](../aoe.md) |
 | 既存 AI を通じて青軍ユニットを操作・任意委任し、有界意味ランタイムシナリオを実行する | [`../autoplay.md`](../autoplay.md) |
-| 有界オートプレイ用の型付き章目標と AI グループ所属を作成する | [`../generated_data_tutorial.md`](../generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
-| 有界オートプレイ戦略割当または下流プロファイルを作成する | [`../generated_data_tutorial.md`](../generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
+| 有界オートプレイ用の型付き章目標と AI グループ所属を作成する | [`generated_data_tutorial.md`](generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
+| 有界オートプレイ戦略割当または下流プロファイルを作成する | [`generated_data_tutorial.md`](generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
 | 厳格なカスタム戦闘魔法エフェクトパッケージを作成・有効化する | [`../custom_spell_effects.md`](../custom_spell_effects.md) |
-| カジュアル敗北復帰ポリシーを設定する | [`../starter_features.md`](../starter_features.md#optional-casual-defeat-policy-issue-34) |
+| カジュアル敗北復帰ポリシーを設定する | [`starter_features.md`](starter_features.md#オプションのカジュアル敗北ポリシー-issue-34) |
 | オプションの高解像度 MP2K PCM ミキサーを有効化する | [`../audio.md`](../audio.md) |
 | フラッシュカート安全版または EZ-FLASH OMEGA 用 ROM をビルドする（オートセーブ無効化／原作ヘッダマスク） | [`../flashcart.md`](../flashcart.md) |
 | マップ上で青／赤／緑／第4勢力ユニットの能力を RAM 上で調整してバランス検証する | [`../unit_stat_debug_menu.md`](../unit_stat_debug_menu.md) |
@@ -40,16 +40,16 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | 厳格な整形済み顔グラフィックパッケージを作成する | [`../portrait_packages.md`](../portrait_packages.md) |
 | 安全な Tiled 章マップレイアウトを作成する | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) |
 | 章マップのタイル境界・ハロー・影を Lint または自動修正する | [`../map_quality_lint.md`](../map_quality_lint.md) |
-| 拡張ローカライズ UI テキスト／ロケールを作成する | [`../localization.md`](../localization.md) |
+| 拡張ローカライズ UI テキスト／ロケールを作成する | [`localization.md`](localization.md) |
 | 英語・日本語・簡体字中国語の間で README・コアドキュメント・GitHub Wiki を同期維持する | [`multilingual_docs.md`](multilingual_docs.md) |
 | パッチ専用の最大プロファイル成果物をビルド・検証する | [`../patch_release.md`](../patch_release.md) |
 | ローカライズ済み全ゲームメッセージカタログを生成・テストする | [`../game_localization_catalog.md`](../game_localization_catalog.md) |
 | Copilot で機能要求やバグ修正を評価・納品する | [`development-workflow`](../../.github/skills/development-workflow/SKILL.md) |
 | エンジニアリングスキル用の Issue トラッカー・トリアージ・ドメイン文書を設定する | [`../../AGENTS.md`](../../AGENTS.md) |
 | ワークフロー効率ベースライン・イベント選別・厳密 SHA ハンドオフを再現する | [`../workflow-pilot.md`](../workflow-pilot.md) |
-| コード／ドキュメントに貢献しレビュープロセスを確認する | [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md), [`project-governance.md`](project-governance.md) |
+| コード／ドキュメントに貢献しレビュープロセスを確認する | [`CONTRIBUTING.md`](CONTRIBUTING.md), [`project-governance.md`](project-governance.md) |
 | 旧デコンパイルベース／agbcc ワークフローから移行する | [`migration-from-decomp.md`](migration-from-decomp.md) |
-| バイト一致デコンパイル作業を行う | [`../archival-decomp.md`](../archival-decomp.md) |
+| バイト一致デコンパイル作業を行う | [`archival-decomp.md`](archival-decomp.md) |
 | 将来のバージョン間移行ガイドを作成する | [`../release-migration-template.md`](../release-migration-template.md) |
 
 ## 学習パス
@@ -58,21 +58,21 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 1. [`quickstart.md`](quickstart.md) — 導入してビルドと起動検証を行う。
 2. [`../config_identity.md`](../config_identity.md) — アイデンティティ、デバッグ／リリース、スターターフラグ、ロケールを設定する。
 3. [`architecture.md`](architecture.md) — 全体構造を把握する。
-4. [`../generated_data_tutorial.md`](../generated_data_tutorial.md) および
-   [`../localization.md`](../localization.md) — 型付きコンテンツと拡張 UI テキストを作成する。
-5. [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) — ホストチェックと両 ROM ゲートを実行し PR 証跡を記録する。
-6. [`../debugtools.md`](../debugtools.md) および
-   [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) — 有界ランタイム挙動をデバッグする。
+4. [`generated_data_tutorial.md`](generated_data_tutorial.md) および
+   [`localization.md`](localization.md) — 型付きコンテンツと拡張 UI テキストを作成する。
+5. [`CONTRIBUTING.md`](CONTRIBUTING.md) — ホストチェックと両 ROM ゲートを実行し PR 証跡を記録する。
+6. [`debugtools.md`](debugtools.md) および
+   [`gba-playtest.md`](gba-playtest.md) — 有界ランタイム挙動をデバッグする。
 
 **旧デコンパイル優先ワークフローからの移行:**
 1. [`migration-from-decomp.md`](migration-from-decomp.md) — 変更点とその理由。
-2. [`../archival-decomp.md`](../archival-decomp.md) — バイト一致作業が目的であれば、従来どおり*その目的向けに*サポートされています。
+2. [`archival-decomp.md`](archival-decomp.md) — バイト一致作業が目的であれば、従来どおり*その目的向けに*サポートされています。
 
 **フレームワークアイデンティティ・セーブ・型付き ID・デバッグツールの保守:**
 1. [`../config_identity.md`](../config_identity.md)
 2. [`../save_format.md`](../save_format.md)
 3. [`../id_space.md`](../id_space.md) — 型付き ID / DEFAULT 対 ACTIVE 契約 (issue #10)
-4. [`../debugtools.md`](../debugtools.md)
+4. [`debugtools.md`](debugtools.md)
 
 **アップストリームのデコンパイル変更の追跡・適用:**
 1. [`../upstream-porting.md`](../upstream-porting.md)
@@ -84,22 +84,22 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 
 | サブシステム | 公開入口 | リファレンス |
 | --- | --- | --- |
-| 生成データ作成 | `src/data/*.json` の JSON ソース + `scripts/generated_data/*/schema.py` のテーブルスキーマ; `make generated-data-check`/`generated-data-active-heal-check` | [`../generated_data.md`](../generated_data.md), [`../generated_data_tutorial.md`](../generated_data_tutorial.md) |
+| 生成データ作成 | `src/data/*.json` の JSON ソース + `scripts/generated_data/*/schema.py` のテーブルスキーマ; `make generated-data-check`/`generated-data-active-heal-check` | [`../generated_data.md`](../generated_data.md), [`generated_data_tutorial.md`](generated_data_tutorial.md) |
 | 型付き BGM ルーティングと継続制御 | 公開コンテキストルータ、検証済み章／フラグ分岐、踊り子／杖セレクタ、および維持／再開／再始動ポリシー | [`../bgm_routing.md`](../bgm_routing.md), [`../config_identity.md`](../config_identity.md) |
 | オプション HQ PCM ミキサー (issue #83) | デフォルトオフのモダン MP2K ミキサー選択、IWRAM 予算、ターゲット PCM 手順 | [`../audio.md`](../audio.md) |
 | 型付き ID／上限 (issue #10) | `include/id_space.h` (DEFAULT)、`build/generated/data/id_space_active.h` (ACTIVE)、`FE8_ITEM_ID_CAP` | [`../id_space.md`](../id_space.md), [`../../reports/id_space_audit.md`](../../reports/id_space_audit.md) |
 | 設定／ROM アイデンティティ | `struct ExpansionMetadata` (`include/expansion_metadata.h`)、`EXPANSION_SAVE_COMPAT_EPOCH` | [`../config_identity.md`](../config_identity.md), [`../save_format.md`](../save_format.md) |
 | プロジェクト入力選択 | `FE8_PROJECT`、`FE8_PROJECT_PROFILE`、レビュー済み `examples/NAME/project.mk`、既存 inherit/replace プロバイダ | [`../project_selection.md`](../project_selection.md) |
-| デバッグツール拡張 (issues #11/#128) | アクション登録 API (`include/expansion_debugtools.h`)、`FE8_EXPANSION_DEBUGTOOLS_ENABLED`、隔離揮発セーブフィクスチャ | [`../debugtools.md`](../debugtools.md), [`../debug_save_fixtures.md`](../debug_save_fixtures.md) |
-| リリース安全な mGBA ロギング (issue #68) | 有界型付き API (`include/expansion_log.h`)、既存 `FE8_EXPANSION_LOGGING_ENABLED` デバッグプロファイルゲート | [`../debugtools.md`](../debugtools.md#release-safe-mgba-logging-issue-68) |
-| スターター機能 (issue #6) | デフォルトオフの4フラグ; `include/expansion_mechanics.h`; `include/expansion_starter_content.h`; 危険範囲メニュー | [`../starter_features.md`](../starter_features.md) |
+| デバッグツール拡張 (issues #11/#128) | アクション登録 API (`include/expansion_debugtools.h`)、`FE8_EXPANSION_DEBUGTOOLS_ENABLED`、隔離揮発セーブフィクスチャ | [`debugtools.md`](debugtools.md), [`../debug_save_fixtures.md`](../debug_save_fixtures.md) |
+| リリース安全な mGBA ロギング (issue #68) | 有界型付き API (`include/expansion_log.h`)、既存 `FE8_EXPANSION_LOGGING_ENABLED` デバッグプロファイルゲート | [`debugtools.md`](debugtools.md#リリース安全な-mgba-ログ出力課題-68) |
+| スターター機能 (issue #6) | デフォルトオフの4フラグ; `include/expansion_mechanics.h`; `include/expansion_starter_content.h`; 危険範囲メニュー | [`starter_features.md`](starter_features.md) |
 | 型付き範囲効果アクション (issue #42) | `include/expansion_aoe.h`; 有界対象／効果 API と共通アイテム／行動／AI 経路レジストリ | [`../aoe.md`](../aoe.md) |
 | 一時的青軍コンピュータ制御 (issue #85) | `include/expansion_autoplay.h`; `PLAYER`/`COMPUTER` 制御とポインタ非依存セマンティックテレメトリ | [`../autoplay.md`](../autoplay.md) |
-| 有界セマンティック run-until シナリオ (issue #86) | `tools/gba-playtest` スキーマ v2、フィンガープリント形式 v3、7種の型付き終了理由、固定フレーム互換性 | [`../autoplay.md`](../autoplay.md), [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) |
-| 型付き章目標と AI グループ (issue #89) | `include/expansion_chapter_objectives.h`; 生成済み `chapterobjectives` レコード、章バンドル所有権、セマンティックテレメトリ | [`../generated_data_tutorial.md`](../generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
-| 型付きオートプレイ戦略プロファイル (issue #90) | `include/expansion_autoplay_strategies.h`; 生成済み `autoplaystrategies` レジストリと章／グループ／ユニット割当 | [`../generated_data_tutorial.md`](../generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
+| 有界セマンティック run-until シナリオ (issue #86) | `tools/gba-playtest` スキーマ v2、フィンガープリント形式 v3、7種の型付き終了理由、固定フレーム互換性 | [`../autoplay.md`](../autoplay.md), [`gba-playtest.md`](gba-playtest.md) |
+| 型付き章目標と AI グループ (issue #89) | `include/expansion_chapter_objectives.h`; 生成済み `chapterobjectives` レコード、章バンドル所有権、セマンティックテレメトリ | [`generated_data_tutorial.md`](generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
+| 型付きオートプレイ戦略プロファイル (issue #90) | `include/expansion_autoplay_strategies.h`; 生成済み `autoplaystrategies` レジストリと章／グループ／ユニット割当 | [`generated_data_tutorial.md`](generated_data_tutorial.md), [`../autoplay.md`](../autoplay.md) |
 | オプション1フェーズ突撃委任 (issue #87) | `include/expansion_autoplay.h`; #85 制御／テレメトリ API 上に構築されたデフォルトオフの1フェーズマップコマンド | [`../autoplay.md`](../autoplay.md) |
-| 高速化忠実度比較 (issue #88) | `tools/gba-playtest` スキーマ v3、プロファイル内完結のゲーム速度／BANIM オフ構成、意味差分トレース、固定フレーム削減 | [`../autoplay.md`](../autoplay.md), [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) |
+| 高速化忠実度比較 (issue #88) | `tools/gba-playtest` スキーマ v3、プロファイル内完結のゲーム速度／BANIM オフ構成、意味差分トレース、固定フレーム削減 | [`../autoplay.md`](../autoplay.md), [`gba-playtest.md`](gba-playtest.md) |
 | カスタム戦闘魔法エフェクト (issues #77/#78) | `include/custom_spell_effect.h` と `custom-spell-effect` マニフェスト種別; 型付きランタイムと厳格生成パッケージ結合 | [`../custom_spell_effects.md`](../custom_spell_effects.md) |
 | 顔グラフィック／ミニマグ解決器 (issue #35) | レガシーフォールバック付き型付きキャラクター／クラス／章／フラグレジストリ | [`../portrait_resolver.md`](../portrait_resolver.md) |
 | コミュニティ製アセット網羅表 (issue #59) | アセット系統の所有／ギャップカタログ（インポータやランタイム API ではない） | [`../community_asset_coverage.md`](../community_asset_coverage.md) |
@@ -108,8 +108,8 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | 整形済み顔グラフィックパッケージ (issue #63) | 厳格シート契約、生成済み FaceData 登録、テスター手順 | [`../portrait_packages.md`](../portrait_packages.md) |
 | 安全な TMX 章マップ (issue #64) | フェイルクローズな Tiled 1.10 マップレイアウト部分集合とソースワークフロー | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) |
 | マップ品質 Lint・自動修正 CLI (issue #617) | `python3 -m scripts.assets.map_lint` (`check`/`dry-run`/`autofix`) + 宣言的ルールセット `scripts/assets/fe8_map_rules.json` | [`../map_quality_lint.md`](../map_quality_lint.md) |
-| ローカライズ (issue #18) | `ExpansionLocaleId`/`ExpansionMsgId`、`texts/expansion/`、設定永続化 + 選択／設定 API | [`../localization.md`](../localization.md), [`../save_format.md`](../save_format.md) |
-| ランタイムテストハーネス (issue #13) | JSON シナリオ形式 + フィンガープリント、`GBA_PLAYTEST_HOST_ONLY` | [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) |
+| ローカライズ (issue #18) | `ExpansionLocaleId`/`ExpansionMsgId`、`texts/expansion/`、設定永続化 + 選択／設定 API | [`localization.md`](localization.md), [`../save_format.md`](../save_format.md) |
+| ランタイムテストハーネス (issue #13) | JSON シナリオ形式 + フィンガープリント、`GBA_PLAYTEST_HOST_ONLY` | [`gba-playtest.md`](gba-playtest.md) |
 | アップストリーム移植レビューツール | `python3 -m scripts.upstream_port {scan,drift,verify,update-state}` | [`../upstream-porting.md`](../upstream-porting.md) |
 | Proc／ランタイムコア | `include/proc.h` (`struct Proc`, `struct ProcCmd[]`) | [`architecture.md`](architecture.md) |
 
@@ -149,7 +149,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`project-governance.md`](project-governance.md) | Current | コントリビューション／セキュリティ／著作権／クレジット／互換性方針 |
 | [`migration-from-decomp.md`](migration-from-decomp.md) | Current | 旧デコンパイル／agbcc → モダンフレームワーク移行ガイド |
 | [`../release-migration-template.md`](../release-migration-template.md) | Template | 将来の実バージョン移行時に記入するひな形 |
-| [`../archival-decomp.md`](../archival-decomp.md) | Current, archival scope | リリース非対応のバイト一致デコンパイル作業手順 |
+| [`archival-decomp.md`](archival-decomp.md) | Current, archival scope | リリース非対応のバイト一致デコンパイル作業手順 |
 | [`../workflow-pilot.md`](../workflow-pilot.md) | Current | ワークフロー効率ベースライン、イベント／証跡プロトコル、成果物ライフサイクル、厳密 SHA ハンドオフ (issues #176/#177/#178) |
 | [`../ownership-probe-foundation.md`](../ownership-probe-foundation.md) | Current | 制限付きネイティブ Make／レジストリ実行権限、総量予算、ソース受理と下流グラフシーム (issue #206) |
 | [`../ownership-probe-producers.md`](../ownership-probe-producers.md) | Current | ライブ登録プロデューサ、有界公開、ネイティブ再生成と残余総量リソース (issue #225) |
@@ -157,10 +157,10 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`../config_identity.md`](../config_identity.md) | Current | 設定サーフェス + ROM アイデンティティフィンガープリント (issue #8) |
 | [`../save_format.md`](../save_format.md) | Current | セーブ形式 + 互換性ゲート (issue #2) |
 | [`../id_space.md`](../id_space.md) | Current | 型付き ID DEFAULT 対 ACTIVE 契約と上限切替 (issue #10) |
-| [`../debugtools.md`](../debugtools.md) | Current | デバッグツールのテスター向けマニュアル＆技術リファレンス (issues #11/#599/#610/#621); 少数の非目標は同文書「Remaining #11 scope」参照 |
+| [`debugtools.md`](debugtools.md) | Current | デバッグツールのテスター向けマニュアル＆技術リファレンス (issues #11/#599/#610/#621); 少数の非目標は同文書「Remaining #11 scope」参照 |
 | [`../generated_data.md`](../generated_data.md) | Current, reference | 生成データプラットフォーム完全設計リファレンス (issue #5) |
-| [`../generated_data_tutorial.md`](../generated_data_tutorial.md) | Current, tutorial | コントリビューター向け生成データ作成チュートリアル |
-| [`../starter_features.md`](../starter_features.md) | Current | オプトイン4フラグ、型付きメカニクス／コンテンツ API、QoL と検証マトリクス (issue #6) |
+| [`generated_data_tutorial.md`](generated_data_tutorial.md) | Current, tutorial | コントリビューター向け生成データ作成チュートリアル |
+| [`starter_features.md`](starter_features.md) | Current | オプトイン4フラグ、型付きメカニクス／コンテンツ API、QoL と検証マトリクス (issue #6) |
 | [`../aoe.md`](../aoe.md) | Current | 型付き有界 AoE 対象／効果、共通アイテムシーム、デフォルトオフ参照 (issue #42) |
 | [`../autoplay.md`](../autoplay.md) | Current | 一時的青軍制御／テレメトリ、有界セマンティック終了、任意突撃委任、高速化忠実度比較 (issues #85/#86/#87/#88) |
 | [`../custom_spell_effects.md`](../custom_spell_effects.md) | Current | デフォルトオフ型付きカスタム魔法ランタイム、厳格 FEditor サブセットアダプタ、パッケージ仕様、リソースとテストケース (issues #77/#78) |
@@ -171,7 +171,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`../portrait_packages.md`](../portrait_packages.md) | Current | 厳格整形済み顔グラフィックパッケージ、生成 FaceData 登録、テスター手順 (issue #63) |
 | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) | Current | フェイルクローズ TMX マップレイアウトアダプタと Tiled 作成境界 (issue #64) |
 | [`../map_quality_lint.md`](../map_quality_lint.md) | Current | 宣言的ルール駆動マップ品質 Linter・自動修正 CLI (`check`/`dry-run`/`autofix`, issue #617) |
-| [`../localization.md`](../localization.md) | Current | 安定ロケール／メッセージ ID、カタログ作成、設定／UI、予算とマトリクス (issue #18) |
+| [`localization.md`](localization.md) | Current | 安定ロケール／メッセージ ID、カタログ作成、設定／UI、予算とマトリクス (issue #18) |
 | [`../patch_release.md`](../patch_release.md) | Current | 信頼済み BPS 専用最大プロファイル成果物とローカル検証契約 (issue #49) |
 | [`../ui_presentation_registry.md`](../ui_presentation_registry.md) | Current | 型付き戦闘アニメ、章／画面マニフェスト、ユーティリティ設定レジストリ (issues #41/#43/#44) |
 | [`../test-cases/README.md`](../test-cases/README.md) | Current | 登録済みテスター向けテストケースカタログ、スキーマ、段階網羅ライフサイクル (issue #54) |

@@ -87,6 +87,13 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/ja/migration-from-decomp.md | laqieer | current | Synchronized Japanese (ja) decomp-to-modern migration guide governed by docs/i18n/manifest.json (issue #627)
 - docs/ja/issue-resolution-policy.md | laqieer | current | Synchronized Japanese (ja) issue resolution policy governed by docs/i18n/manifest.json (issue #627)
 - docs/ja/multilingual_docs.md | laqieer | current | Synchronized Japanese (ja) multilingual documentation sync reference governed by docs/i18n/manifest.json (issue #627)
+- docs/ja/CONTRIBUTING.md | laqieer | current | Synchronized Japanese (ja) contribution guide governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/generated_data_tutorial.md | laqieer | current | Synchronized Japanese (ja) generated-data authoring tutorial governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/starter_features.md | laqieer | current | Synchronized Japanese (ja) starter features guide governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/localization.md | laqieer | current | Synchronized Japanese (ja) localization reference governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/debugtools.md | laqieer | current | Synchronized Japanese (ja) debug-tools user guide and reference governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/archival-decomp.md | laqieer | current | Synchronized Japanese (ja) archival decomp guide governed by docs/i18n/manifest.json (issue #629)
+- docs/ja/gba-playtest.md | laqieer | current | Synchronized Japanese (ja) gba-playtest harness guide governed by docs/i18n/manifest.json (issue #629)
 - docs/zh-Hans/README.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) documentation index governed by docs/i18n/manifest.json (issue #627)
 - docs/zh-Hans/quickstart.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) quick-start guide governed by docs/i18n/manifest.json (issue #627)
 - docs/zh-Hans/architecture.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) architecture overview governed by docs/i18n/manifest.json (issue #627)
@@ -95,6 +102,13 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/zh-Hans/migration-from-decomp.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) decomp-to-modern migration guide governed by docs/i18n/manifest.json (issue #627)
 - docs/zh-Hans/issue-resolution-policy.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) issue resolution policy governed by docs/i18n/manifest.json (issue #627)
 - docs/zh-Hans/multilingual_docs.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) multilingual documentation sync reference governed by docs/i18n/manifest.json (issue #627)
+- docs/zh-Hans/CONTRIBUTING.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) contribution guide governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/generated_data_tutorial.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) generated-data authoring tutorial governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/starter_features.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) starter features guide governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/localization.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) localization reference governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/debugtools.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) debug-tools user guide and reference governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/archival-decomp.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) archival decomp guide governed by docs/i18n/manifest.json (issue #629)
+- docs/zh-Hans/gba-playtest.md | laqieer | current | Synchronized Simplified Chinese (zh-Hans) gba-playtest harness guide governed by docs/i18n/manifest.json (issue #629)
 - docs/architecture.md | laqieer | current | Concise architecture map + later-integration-slot pointers
 - docs/framework-support.md | laqieer | current | Supported hosts/toolchains/targets/outputs matrix
 - docs/project-governance.md | laqieer | current | Contribution/security/copyright/credits/compatibility governance entry point

@@ -67,7 +67,7 @@ Issue 评论应以纯文本记录以下信息：
 
 ## 受支持的现代路径与归档反编译路径
 
-如 [`README.zh-Hans.md`](../../README.zh-Hans.md) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
+如 [`README.zh-Hans.md`](../../README.zh-Hans.md) 与 [`CONTRIBUTING.md`](CONTRIBUTING.md)
 所述，本仓库包含两条构建路径：
 
 - **受支持的现代路径** — `arm-none-eabi` GCC/AAPCS、`make expansion-modern-*` 目标、

@@ -5,7 +5,7 @@
 > 属于[文档索引](README.md)的一部分。本文档同时涵盖受支持的现代框架（默认）与
 > 归档 agbcc 路径（`--legacy`）的环境搭建指南 — 完整受支持主机/工具链/构建目标矩阵见
 > [`framework-support.md`](framework-support.md)，手动归档环境配置及反编译工作流详见
-> [`../archival-decomp.md`](../archival-decomp.md)。
+> [`archival-decomp.md`](archival-decomp.md)。
 
 使用仓库内置的 `scripts/quickstart.sh` 助手脚本，一条命令即可获得可工作的 ROM 改版开发构建环境。
 若运行在不受自动安装支持的包管理器环境中，请参阅下文“故障排查”中的“不支持的发行版”，或查阅
@@ -99,17 +99,17 @@ Git 忽略的工作树文件，`make distclean` 会将其与常规构建产物�
    默认发布路径使用 `release`。
 2. 持久化语言/入门特性选择通过 `./configure` 配置，高级身份设置或单次构建则遵循
    [`../config_identity.md`](../config_identity.md)、
-   [`../starter_features.md`](../starter_features.md) 与
-   [`../localization.md`](../localization.md) 使用 `config.mk` 或直接 `make` 覆盖。
+   [`starter_features.md`](starter_features.md) 与
+   [`localization.md`](localization.md) 使用 `config.mk` 或直接 `make` 覆盖。
    非法语言/开关/依赖组合会在编译前立即报错。
 3. 在 `src/data/` 下编写带类型游戏数据，在 `texts/expansion/` 下编写扩展 UI 文本；
    切勿手改 `build/generated/` 下的生成产物。具体操作见
-   [`../generated_data_tutorial.md`](../generated_data_tutorial.md)。
-4. 运行 [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) 中的主机快速检查，
+   [`generated_data_tutorial.md`](generated_data_tutorial.md)。
+4. 运行 [`CONTRIBUTING.md`](CONTRIBUTING.md) 中的主机快速检查，
    然后同时执行 debug 与 release 的 `expansion-modern-linker-check` 门禁，
    覆盖运行时、存档、内存预算、偏移链接、入门特性与本地化验证。
-5. 使用 [`../debugtools.md`](../debugtools.md) 与
-   [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) 中的场景测试套件
+5. 使用 [`debugtools.md`](debugtools.md) 与
+   [`gba-playtest.md`](gba-playtest.md) 中的场景测试套件
    定位问题。当需要寄存器、调用栈、符号、内存或控制流证据时，使用 `arm-none-eabi-gdb`
    （首选）或 `gdb-multiarch`。
 
