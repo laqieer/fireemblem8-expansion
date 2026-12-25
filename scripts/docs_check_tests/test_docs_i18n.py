@@ -962,6 +962,32 @@ class MultilingualDocsMutationTests(unittest.TestCase):
             findings,
         )
 
+    def test_rendered_showcase_table_escapes_pipes_and_rejects_wrong_locale_home_link(self) -> None:
+        orig = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+
+        # 1. Pipe character and newline inside a project name are escaped so table stays 5 columns wide.
+        mut_pipe = json.loads(json.dumps(orig))
+        mut_pipe["projects_list"][0]["name"] = {
+            "en": "Foo | Bar\nEdition",
+            "ja": "Foo | Bar\n日本語版",
+            "zh-Hans": "Foo | Bar\n中文版",
+        }
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_pipe, indent=2) + "\n")
+        self.assertEqual(self._run_check(), [])
+        rendered = docs_i18n.render_wiki_framework_pages(self.root)["Projects-Built-on-FE8-Expansion.md"]
+        self.assertIn("**Foo \\| Bar Edition**", rendered)
+        self.assertEqual(docs_i18n._extract_tables(rendered), [(5, (5,))])
+
+        # 2. Home-JA linking to English Projects slug outside the switcher fails closed.
+        mut_loc = json.loads(json.dumps(orig))
+        mut_loc["home_copy"]["ja"]["projects_link_note"] = "[プロジェクト](Projects-Built-on-FE8-Expansion)を参照。"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_loc, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("instead of localized projects page 'Projects-Built-on-FE8-Expansion-JA'" in f.message for f in findings),
+            findings,
+        )
+
     def test_workflow_dispatch_ci_diff_base_propagates_and_fails_closed(self) -> None:
         base_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
         # 1. Explicit CLASSIFIED_BASE_SHA succeeds.

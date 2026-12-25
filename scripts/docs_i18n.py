@@ -1554,6 +1554,11 @@ def _wiki_doc_url(
     return f"{repo_url.rstrip('/')}/blob/{branch}/{canonical_doc}", locale == CANONICAL_LOCALE
 
 
+def _esc_md_cell(text: str) -> str:
+    """Escape pipes and collapse embedded line breaks for safe GFM table cells."""
+    return re.sub(r"\s*\r?\n\s*", " ", text).replace("|", "\\|").strip()
+
+
 def _render_wiki_home_switcher(locale: str, home_pages: dict[str, str], locale_labels: dict[str, str]) -> str:
     parts = []
     for loc in SUPPORTED_LOCALES:
@@ -1606,9 +1611,9 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "| --- | --- | --- |",
         ]
         for gp in portal["grado_portals"]:
-            hl = " · ".join(f"[{lbl}]({slug})" for lbl, slug in gp["highlights"])
+            hl = " · ".join(f"[{_esc_md_cell(lbl)}]({slug})" for lbl, slug in gp["highlights"])
             lines.append(
-                f"| {gp['lang_label']} | [{gp['portal_title']}]({gp['portal_slug']}) | {hl} |"
+                f"| {_esc_md_cell(gp['lang_label'])} | [{_esc_md_cell(gp['portal_title'])}]({gp['portal_slug']}) | {hl} |"
             )
 
         lines.extend([
@@ -1641,8 +1646,8 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             for lk in row["links"]:
                 url, is_tr = _wiki_doc_url(lk["doc"], loc, canonical_to_locales, repo_url, branch)
                 suffix = "" if is_tr else en_suffix.get(loc, "")
-                rendered_links.append(f"[{lk['label'][loc]}{suffix}]({url})")
-            lines.append(f"| {row['goal'][loc]} | {c['joiner'].join(rendered_links)} |")
+                rendered_links.append(f"[{_esc_md_cell(lk['label'][loc] + suffix)}]({url})")
+            lines.append(f"| {_esc_md_cell(row['goal'][loc])} | {c['joiner'].join(rendered_links)} |")
 
         lines.extend([
             "",
@@ -1698,8 +1703,8 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             if proj.get("wiki_slugs"):
                 link_parts.append(f"[{pc['wiki_label']}]({proj['wiki_slugs'][loc]})")
             plines.append(
-                f"| **{proj['name'][loc]}** | {proj['kind'][loc]} | {proj['languages']} | "
-                f"{proj['summary'][loc]} | {' · '.join(link_parts)} |"
+                f"| **{_esc_md_cell(proj['name'][loc])}** | {_esc_md_cell(proj['kind'][loc])} | "
+                f"{_esc_md_cell(proj['languages'])} | {_esc_md_cell(proj['summary'][loc])} | {' · '.join(link_parts)} |"
             )
 
         plines.extend([
@@ -2021,6 +2026,19 @@ def _check_wiki_portal(
                         WIKI_PORTAL_PATH, 0,
                         f"generated wiki {tr_fn} section #{en_s.index} internal Wiki links diverge from {en_fn}",
                     ))
+                # Outside the reciprocal switcher, Home/Projects/project-wiki links must target locale `loc`.
+                for _ln, t in tr_wint:
+                    slug = t.split("#", 1)[0]
+                    if slug in projects_slug_set and slug != projects_pages[loc]:
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"generated wiki {tr_fn} links to {slug!r} instead of localized projects page {projects_pages[loc]!r}",
+                        ))
+                    elif slug in home_slug_set and slug != home_pages[loc]:
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"generated wiki {tr_fn} links to {slug!r} instead of localized home page {home_pages[loc]!r}",
+                        ))
                 en_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in en_wext)
                 tr_ext_set = Counter(_canonicalize_wiki_blob_url(u) for _ln, u in tr_wext)
                 if tr_ext_set != en_ext_set:
