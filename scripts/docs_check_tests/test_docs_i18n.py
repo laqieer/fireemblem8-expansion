@@ -1045,7 +1045,7 @@ class MultilingualDocsMutationTests(unittest.TestCase):
                 "ja": "フレームワーク上に構築されたコミュニティ作品です。",
                 "zh-Hans": "基于本框架构建的社区战役作品。",
             },
-            "url": "https://github.com/example/custom-campaign",
+            "url": "https://github.com/example/custom-campaign?a=1|2(v1)",
             "wiki_slugs": {
                 "en": "Custom-Campaign-EN",
                 "ja": "Custom-Campaign-JA",
@@ -1055,6 +1055,16 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_ds, indent=2) + "\n")
         self.assertEqual(self._run_check(), [])
         self.assertIn("Custom-Campaign-JA", docs_i18n.get_wiki_declared_project_slugs(self.root))
+        rendered_ds = docs_i18n.render_wiki_framework_pages(self.root)["Projects-Built-on-FE8-Expansion.md"]
+        self.assertIn("https://github.com/example/custom-campaign?a=1%7C2%28v1%29", rendered_ds)
+        self.assertEqual(docs_i18n._extract_tables(rendered_ds), [(5, (5, 5))])
+
+        # 2b. Whitespace in project URL fails closed.
+        mut_ws = json.loads(json.dumps(mut_ds))
+        mut_ws["projects_list"][1]["url"] = "https://github.com/example/custom campaign"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_ws, indent=2) + "\n")
+        ws_findings = self._run_check()
+        self.assertTrue(any("whitespace-free http/https URL" in f.message for f in ws_findings), ws_findings)
 
         # 3. Duplicate project wiki_slugs across locales fail closed.
         mut_dup = json.loads(json.dumps(mut_ds))

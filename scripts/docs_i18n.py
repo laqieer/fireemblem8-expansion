@@ -473,8 +473,12 @@ def load_wiki_portal(root: str):
             ext_url = proj.get("url")
             if src_doc is not None and (not isinstance(src_doc, str) or not src_doc.strip()):
                 findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].source_doc must be a non-empty string"))
-            if ext_url is not None and (not isinstance(ext_url, str) or not ext_url.startswith(("https://", "http://"))):
-                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].url must be an http/https URL"))
+            if ext_url is not None and (
+                not isinstance(ext_url, str)
+                or not ext_url.startswith(("https://", "http://"))
+                or any(ch.isspace() for ch in ext_url)
+            ):
+                findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}].url must be a whitespace-free http/https URL"))
             if src_doc is None and ext_url is None:
                 findings.append(Finding(WIKI_PORTAL_PATH, 0, f"projects_list[{i}] must specify source_doc or url"))
             wslugs = proj.get("wiki_slugs")
@@ -1642,6 +1646,11 @@ def _esc_md_cell(text: str) -> str:
     return re.sub(r"\s*\r?\n\s*", " ", text).replace("|", "\\|").strip()
 
 
+def _esc_md_table_url(url: str) -> str:
+    """Percent-encode characters that break Markdown link destinations or GFM table cells."""
+    return url.replace("|", "%7C").replace("(", "%28").replace(")", "%29")
+
+
 def _render_wiki_home_switcher(locale: str, home_pages: dict[str, str], locale_labels: dict[str, str]) -> str:
     parts = []
     for loc in SUPPORTED_LOCALES:
@@ -1730,7 +1739,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             for lk in row["links"]:
                 url, is_tr = _wiki_doc_url(lk["doc"], loc, canonical_to_locales, repo_url, branch)
                 suffix = "" if is_tr else en_suffix.get(loc, "")
-                rendered_links.append(f"[{_esc_md_cell(lk['label'][loc] + suffix)}]({url})")
+                rendered_links.append(f"[{_esc_md_cell(lk['label'][loc] + suffix)}]({_esc_md_table_url(url)})")
             lines.append(f"| {_esc_md_cell(row['goal'][loc])} | {joiner.join(rendered_links)} |")
 
         lines.extend([
@@ -1783,9 +1792,9 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             link_parts: list[str] = []
             if proj.get("source_doc"):
                 src_url, _ = _wiki_doc_url(proj["source_doc"], loc, canonical_to_locales, repo_url, branch)
-                link_parts.append(f"[{src_label}]({src_url})")
+                link_parts.append(f"[{src_label}]({_esc_md_table_url(src_url)})")
             if proj.get("url"):
-                link_parts.append(f"[{src_label}]({proj['url']})")
+                link_parts.append(f"[{src_label}]({_esc_md_table_url(proj['url'])})")
             if proj.get("wiki_slugs"):
                 link_parts.append(f"[{wiki_label}]({proj['wiki_slugs'][loc]})")
             plines.append(
