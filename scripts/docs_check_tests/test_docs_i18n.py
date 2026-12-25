@@ -824,6 +824,69 @@ class MultilingualDocsMutationTests(unittest.TestCase):
             findings,
         )
 
+        # 3. English Home page locale contamination (Japanese prose in home_copy.en) fails hygiene.
+        mut_en = json.loads(json.dumps(orig))
+        mut_en["home_copy"]["en"]["quickstart_body"] = "完了しました。"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_en, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("English document leaks unexpected CJK" in f.message for f in findings),
+            findings,
+        )
+
+        # 4. Home slug colliding case-insensitively with a Restoration of Grado Wiki slug fails closed.
+        mut_collide = json.loads(json.dumps(orig))
+        mut_collide["home_pages"]["en"] = "Restoration-of-Grado-EN"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_collide, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("collides with Restoration of Grado Wiki slug" in f.message for f in findings),
+            findings,
+        )
+
+    def test_workflow_dispatch_ci_diff_base_propagates_and_fails_closed(self) -> None:
+        base_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+        # 1. Explicit CLASSIFIED_BASE_SHA succeeds.
+        dispatch_env = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_WORKSPACE": self.root,
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "CLASSIFIED_BASE_SHA": base_sha,
+        }
+        detected, findings = docs_i18n.detect_ci_diff_base(self.root, environ=dispatch_env)
+        self.assertEqual(findings, [])
+        self.assertEqual(detected, base_sha)
+
+        # 2. Without CLASSIFIED_BASE_SHA and without origin/<default_branch>, fails closed.
+        missing_env = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_WORKSPACE": self.root,
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "CLASSIFIED_BASE_SHA": "",
+        }
+        bad_base, bad_findings = docs_i18n.detect_ci_diff_base(self.root, environ=missing_env)
+        self.assertIsNone(bad_base)
+        self.assertTrue(
+            any("cannot resolve authoritative workflow_dispatch diff base" in f.message for f in bad_findings),
+            bad_findings,
+        )
+
+        # 3. With origin/<default_branch> present (standard fetch-depth: 0 CI checkout), resolves from GITHUB_EVENT_PATH.
+        _git(self.root, "update-ref", "refs/remotes/origin/main", base_sha)
+        event_file = os.path.join(self.root, ".tmp-dispatch-event.json")
+        with open(event_file, "w", encoding="utf-8") as fh:
+            json.dump({"repository": {"default_branch": "main"}}, fh)
+        self.addCleanup(lambda: os.path.exists(event_file) and os.remove(event_file))
+        default_env = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_WORKSPACE": self.root,
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_EVENT_PATH": event_file,
+        }
+        ref_detected, ref_findings = docs_i18n.detect_ci_diff_base(self.root, environ=default_env)
+        self.assertEqual(ref_findings, [])
+        self.assertEqual(ref_detected, "origin/main")
+
 
 if __name__ == "__main__":
     unittest.main()

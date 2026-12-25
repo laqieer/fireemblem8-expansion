@@ -1677,6 +1677,10 @@ def validate_pages(
                 if bad_zh in content:
                     errors.append(f"{fn}: leaked Simplified Chinese token {bad_zh}")
 
+    # 6. Run shared framework-portal live-path, fragment, and Home-parity validation before publishing.
+    for finding in docs_i18n.validate_wiki_framework_portal(str(repo_root)):
+        errors.append(f"{finding.file}: {finding.message}")
+
     return errors
 
 

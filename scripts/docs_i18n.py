@@ -399,6 +399,7 @@ def load_wiki_portal(root: str):
             f"home_pages must map exactly {list(SUPPORTED_LOCALES)!r}",
         ))
     else:
+        grado_slugs_cf = {s.casefold() for s in _load_grado_wiki_slugs(root)}
         seen_slugs: dict[str, str] = {}
         for loc in SUPPORTED_LOCALES:
             slug = home_pages.get(loc)
@@ -413,6 +414,12 @@ def load_wiki_portal(root: str):
                 findings.append(Finding(
                     WIKI_PORTAL_PATH, 0,
                     f"home_pages[{loc!r}] slug {slug!r} collides with reserved _Sidebar",
+                ))
+                continue
+            if cf in grado_slugs_cf:
+                findings.append(Finding(
+                    WIKI_PORTAL_PATH, 0,
+                    f"home_pages[{loc!r}] slug {slug!r} collides with Restoration of Grado Wiki slug",
                 ))
                 continue
             if cf in seen_slugs:
@@ -1746,10 +1753,12 @@ def _check_wiki_portal(
                         f"generated wiki page {page_fn} references unknown `make {target}`",
                     ))
 
-    # 2. Verify complete structural & technical-fact parity across Home.md, Home-JA.md, and Home-ZH.md.
+    # 2. Verify complete structural, hygiene & technical-fact parity across Home.md, Home-JA.md, and Home-ZH.md.
     en_fn = f"{home_pages['en']}.md"
     if en_fn not in stripped_pages:
         return findings
+    # Check English Home page for locale contamination too (exact symmetry with _check_document_parity).
+    findings.extend(_check_locale_hygiene(f"wiki/{en_fn}", CANONICAL_LOCALE, stripped_pages[en_fn], switcher_line=3))
     en_home = pages[en_fn]
     en_secs = _split_sections(en_home)
     en_levels = [s.level for s in en_secs]
@@ -1957,13 +1966,41 @@ def _git_commit_exists(root: str, rev: str) -> bool:
         return False
 
 
+def validate_wiki_framework_portal(root: str) -> list[Finding]:
+    """Single shared entry point validating wiki_portal.json, live repo links/anchors, and Home parity.
+
+    Used by both ``check_multilingual_docs()`` and
+    ``examples/restoration-of-grado/wiki/generate_wiki.py:validate_pages()`` so
+    publishing validation and CI documentation validation share one authority.
+    """
+    cd = _load_check_docs()
+    manifest, m_findings = load_manifest(root)
+    portal, p_findings = load_wiki_portal(root)
+    findings = list(m_findings) + list(p_findings)
+    if findings or manifest is None or portal is None:
+        return findings
+    literal_targets, pattern_targets = None, None
+    makefile_path = _safe_resolve_under_root(root, "Makefile")
+    if makefile_path is not None and os.path.isfile(makefile_path):
+        literal_targets, pattern_targets = cd.parse_make_targets(root)
+    return _check_wiki_portal(
+        root=root,
+        manifest=manifest,
+        portal=portal,
+        literal_targets=literal_targets,
+        pattern_targets=pattern_targets,
+    )
+
+
 def detect_ci_diff_base(root: str, environ: dict[str, str] | None = None) -> tuple[str | None, list[Finding]]:
     """Detect the authoritative diff base ref when running inside GitHub Actions CI.
 
     Applies ONLY when ``GITHUB_ACTIONS=true`` and ``root`` matches the active
     ``GITHUB_WORKSPACE`` checkout so synthetic unit-test ``TempRepo`` fixtures
-    running inside CI are never misbound to the outer repository's PR event.
-    Fails closed when a CI pull_request event lacks a resolvable base commit.
+    running inside CI are never misbound to the outer repository's event.
+    Supports ``pull_request``, ``workflow_dispatch`` (review-first full Build),
+    and ``push`` events, failing closed when a PR or dispatch candidate lacks a
+    resolvable base commit.
     """
     env = os.environ if environ is None else environ
     if env.get("GITHUB_ACTIONS") != "true":
@@ -1974,6 +2011,7 @@ def detect_ci_diff_base(root: str, environ: dict[str, str] | None = None) -> tup
 
     event_name = env.get("GITHUB_EVENT_NAME", "")
     event_path = env.get("GITHUB_EVENT_PATH", "")
+    classified_base = env.get("CLASSIFIED_BASE_SHA", "").strip()
     payload = None
     if event_path and os.path.isfile(event_path):
         try:
@@ -1984,6 +2022,8 @@ def detect_ci_diff_base(root: str, environ: dict[str, str] | None = None) -> tup
                 return None, [Finding(MANIFEST_PATH, 0, f"cannot parse CI GITHUB_EVENT_PATH: {exc}")]
 
     if event_name == "pull_request":
+        if HEX40_RE.match(classified_base) and _git_commit_exists(root, classified_base):
+            return classified_base, []
         base_sha = None
         if isinstance(payload, dict):
             pr_obj = payload.get("pull_request")
@@ -2001,6 +2041,25 @@ def detect_ci_diff_base(root: str, environ: dict[str, str] | None = None) -> tup
         return None, [Finding(
             MANIFEST_PATH, 0,
             "cannot resolve authoritative pull_request diff base commit in CI for translation sync check",
+        )]
+
+    if event_name == "workflow_dispatch":
+        if HEX40_RE.match(classified_base) and _git_commit_exists(root, classified_base):
+            return classified_base, []
+        default_branch = None
+        if isinstance(payload, dict) and isinstance(payload.get("repository"), dict):
+            cand = payload["repository"].get("default_branch")
+            if isinstance(cand, str) and cand.strip():
+                default_branch = cand.strip()
+        for candidate_ref in (
+            f"origin/{default_branch}" if default_branch else None,
+            "origin/master",
+        ):
+            if candidate_ref and _git_commit_exists(root, candidate_ref):
+                return candidate_ref, []
+        return None, [Finding(
+            MANIFEST_PATH, 0,
+            "cannot resolve authoritative workflow_dispatch diff base commit in CI for translation sync check",
         )]
 
     if event_name == "push":

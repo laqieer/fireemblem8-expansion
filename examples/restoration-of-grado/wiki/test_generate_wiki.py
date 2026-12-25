@@ -50,21 +50,23 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake_root = Path(tmp)
             shutil.copytree(REPO_ROOT / "docs/i18n", fake_root / "docs/i18n")
-            for rel in (
-                "README.md",
-                "README.ja.md",
-                "README.zh-Hans.md",
-            ):
-                shutil.copy2(REPO_ROOT / rel, fake_root / rel)
-            for subdir in ("docs",):
-                manifest = json.loads((fake_root / "docs/i18n/manifest.json").read_text(encoding="utf-8"))
-                for doc in manifest["documents"]:
-                    for p in doc["locales"].values():
-                        dst = fake_root / p
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(REPO_ROOT / p, dst)
+            manifest = json.loads((fake_root / "docs/i18n/manifest.json").read_text(encoding="utf-8"))
             portal_path = fake_root / "docs/i18n/wiki_portal.json"
             portal = json.loads(portal_path.read_text(encoding="utf-8"))
+            needed_paths = {"Makefile"}
+            for doc in manifest["documents"]:
+                needed_paths.update(doc["locales"].values())
+            for field in ("quickstart_links", "governance_links", "sidebar_docs"):
+                for item in portal[field]:
+                    needed_paths.add(item["doc"])
+            for row in portal["contributor_paths"]:
+                for lk in row["links"]:
+                    needed_paths.add(lk["doc"])
+            for rel in needed_paths:
+                dst = fake_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO_ROOT / rel, dst)
+
             portal["home_pages"] = {"en": "Portal-EN", "ja": "Portal-JA", "zh-Hans": "Portal-ZH"}
             portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
 
@@ -77,6 +79,18 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("](Portal-ZH)", custom_pages["Restoration-of-Grado-ZH.md"])
             self.assertIn("](Portal-EN)", custom_pages["Restoration-of-Grado-EN.md"])
             self.assertEqual(generate_wiki.validate_pages(custom_pages, self.game, repo_root=fake_root), [])
+
+            # Negative control: broken repo file in wiki_portal.json fails generate_wiki.validate_pages before publishing.
+            portal["quickstart_links"].append(
+                {"doc": "docs/does-not-exist.md", "label": {"en": "Bad", "ja": "不正", "zh-Hans": "无效"}}
+            )
+            portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
+            broken_pages = generate_wiki.build_all_pages(self.game, repo_root=fake_root)
+            broken_errs = generate_wiki.validate_pages(broken_pages, self.game, repo_root=fake_root)
+            self.assertTrue(
+                any("links to missing repo file 'docs/does-not-exist.md'" in e for e in broken_errs),
+                broken_errs,
+            )
 
     def test_deterministic_regeneration(self) -> None:
         second = generate_wiki.build_all_pages(self.game)
