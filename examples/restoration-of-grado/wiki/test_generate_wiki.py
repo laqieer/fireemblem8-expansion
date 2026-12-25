@@ -110,6 +110,19 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 broken_errs,
             )
 
+    def test_validate_pages_rejects_mutated_supplied_showcase_page(self) -> None:
+        mutated = dict(self.pages)
+        # Drop the localized Restoration of Grado listing row while keeping switcher links intact.
+        ja_fn = "Projects-Built-on-FE8-Expansion-JA.md"
+        mutated[ja_fn] = "\n".join(
+            ln for ln in mutated[ja_fn].splitlines() if "Restoration-of-Grado-JA" not in ln
+        ) + "\n"
+        errs = generate_wiki.validate_pages(mutated, self.game)
+        self.assertTrue(
+            any(f"{ja_fn}: supplied framework page diverges" in e for e in errs),
+            errs,
+        )
+
     def test_deterministic_regeneration(self) -> None:
         second = generate_wiki.build_all_pages(self.game)
         self.assertEqual(self.pages, second)

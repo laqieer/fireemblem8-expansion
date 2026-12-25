@@ -1685,9 +1685,18 @@ def validate_pages(
                 if bad_zh in content:
                     errors.append(f"{fn}: leaked Simplified Chinese token {bad_zh}")
 
-    # 6. Run shared framework-portal live-path, fragment, and Home-parity validation before publishing.
-    for finding in docs_i18n.validate_wiki_framework_portal(str(repo_root)):
+    # 6. Run shared framework-portal live-path, fragment, and Home/Projects-parity validation,
+    #    and ensure caller-supplied framework pages match the canonical single-source rendering.
+    portal_findings = docs_i18n.validate_wiki_framework_portal(str(repo_root))
+    for finding in portal_findings:
         errors.append(f"{finding.file}: {finding.message}")
+    if not portal_findings:
+        expected_fw = render_framework_pages(repo_root)
+        for fw_fn, expected_content in sorted(expected_fw.items()):
+            if pages.get(fw_fn) != expected_content:
+                errors.append(
+                    f"{fw_fn}: supplied framework page diverges from canonical docs/i18n/wiki_portal.json rendering"
+                )
 
     return errors
 
