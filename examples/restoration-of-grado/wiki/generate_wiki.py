@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 109 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
+Generates 112 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
 26 playable character portrait PNGs modeled after fireemblem.net/fe/fe8/index.htm:
   - Emits trilingual framework navigation (`Home.md`, `Home-JA.md`, `Home-ZH.md`,
-    and `_Sidebar.md`) from the repository's single source of truth
-    (`docs/i18n/wiki_portal.json` + `docs/i18n/manifest.json` via `scripts/docs_i18n.py`).
+    `Projects-Built-on-FE8-Expansion.md`, `Projects-Built-on-FE8-Expansion-JA.md`,
+    `Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`) from the
+    repository's single source of truth (`docs/i18n/wiki_portal.json` +
+    `docs/i18n/manifest.json` via `scripts/docs_i18n.py`).
   - Emits 35 player-facing pages in each of the 3 game-supported languages:
       * Simplified Chinese (zh-Hans -> *-ZH*)
       * English (en -> *-EN*)
@@ -1437,7 +1439,7 @@ def render_play_guide(locale: str) -> str:
 
 
 def build_all_pages(g: data_loader.GradoGameData, repo_root: Path = REPO_ROOT) -> dict[str, str]:
-    """Generate the complete 109-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
+    """Generate the complete 112-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
     home_slugs = get_home_slugs(repo_root)
     pages: dict[str, str] = render_framework_pages(repo_root)
     for locale in LOCALES:
@@ -1503,12 +1505,16 @@ def validate_pages(
     resolved_homes = home_slugs if home_slugs is not None else get_home_slugs(repo_root)
 
     # 1. Exact page count & case-insensitive unique GitHub Wiki slugs
+    resolved_projects = docs_i18n.get_wiki_projects_pages(str(repo_root))
+    declared_project_slugs = docs_i18n.get_wiki_declared_project_slugs(str(repo_root))
+    projects_slug_set = set(resolved_projects.values())
     expected_per_locale = 1 + len(g.chapters) + len(DATA_PAGES)
-    expected_total = 4 + len(LOCALES) * expected_per_locale
+    expected_total = 7 + len(LOCALES) * expected_per_locale
     if len(pages) != expected_total:
         errors.append(f"Expected {expected_total} wiki pages, got {len(pages)}")
 
     slugs = {Path(fn).stem for fn in pages}
+    showcase_slugs = slugs | declared_project_slugs
     lower_counts = Counter(s.lower() for s in slugs)
     for low, cnt in lower_counts.items():
         if cnt > 1:
@@ -1546,6 +1552,7 @@ def validate_pages(
                 errors.append(f"{fn}: unexpected image link -> {img_target}")
 
         # Verify all internal links and fragment anchors resolve
+        allowed_targets = showcase_slugs if cur_slug in projects_slug_set else slugs
         for _lbl, target in link_pat.findall(content):
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
@@ -1556,9 +1563,9 @@ def validate_pages(
                 continue
             page_part, has_hash, frag_part = target.partition("#")
             slug = page_part[:-3] if page_part.endswith(".md") else page_part
-            if slug not in slugs:
+            if slug not in allowed_targets:
                 errors.append(f"{fn}: broken internal link target -> {target}")
-            elif has_hash:
+            elif has_hash and slug in anchors_by_slug:
                 frag = frag_part.strip().lower()
                 if not frag or frag not in anchors_by_slug.get(slug, set()):
                     errors.append(f"{fn}: broken fragment link -> {target}")
@@ -1573,18 +1580,19 @@ def validate_pages(
                 if not frag or frag not in anchors_by_slug.get(page_part, set()):
                     errors.append(f"{fn}: broken fragment wikilink -> [[{wl}]]")
 
-    # 3. Verify 3-language symmetry & language switcher on Home pages and every Grado page
-    for loc, slug in resolved_homes.items():
-        fn = f"{slug}.md"
-        if fn not in pages:
-            errors.append(f"Missing trilingual framework Home page: {fn}")
-            continue
-        content = pages[fn]
-        for other_loc, other_slug in resolved_homes.items():
-            if other_loc == loc:
+    # 3. Verify 3-language symmetry & language switcher on Home pages, Projects showcase pages, and every Grado page
+    for group_label, slug_map in (("framework Home", resolved_homes), ("projects showcase", resolved_projects)):
+        for loc, slug in slug_map.items():
+            fn = f"{slug}.md"
+            if fn not in pages:
+                errors.append(f"Missing trilingual {group_label} page: {fn}")
                 continue
-            if f"]({other_slug})" not in content:
-                errors.append(f"{fn}: missing framework Home switcher link to {other_slug}")
+            content = pages[fn]
+            for other_loc, other_slug in slug_map.items():
+                if other_loc == loc:
+                    continue
+                if f"]({other_slug})" not in content:
+                    errors.append(f"{fn}: missing {group_label} switcher link to {other_slug}")
 
     for suffix in [""] + [ch.slug for ch in g.chapters] + [dp[0] for dp in DATA_PAGES]:
         for loc in LOCALES:
@@ -1677,9 +1685,18 @@ def validate_pages(
                 if bad_zh in content:
                     errors.append(f"{fn}: leaked Simplified Chinese token {bad_zh}")
 
-    # 6. Run shared framework-portal live-path, fragment, and Home-parity validation before publishing.
-    for finding in docs_i18n.validate_wiki_framework_portal(str(repo_root)):
+    # 6. Run shared framework-portal live-path, fragment, and Home/Projects-parity validation,
+    #    and ensure caller-supplied framework pages match the canonical single-source rendering.
+    portal_findings = docs_i18n.validate_wiki_framework_portal(str(repo_root))
+    for finding in portal_findings:
         errors.append(f"{finding.file}: {finding.message}")
+    if not portal_findings:
+        expected_fw = render_framework_pages(repo_root)
+        for fw_fn, expected_content in sorted(expected_fw.items()):
+            if pages.get(fw_fn) != expected_content:
+                errors.append(
+                    f"{fw_fn}: supplied framework page diverges from canonical docs/i18n/wiki_portal.json rendering"
+                )
 
     return errors
 
@@ -1724,7 +1741,7 @@ def main(argv: list[str] | None = None) -> int:
             portrait_count = len(written_portraits)
         print(f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, and {portrait_count} portrait PNGs to {args.out_dir}")
     else:
-        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home/Home-JA/Home-ZH + _Sidebar)")
+        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home/Projects trilingual + _Sidebar)")
     return 0
 
 

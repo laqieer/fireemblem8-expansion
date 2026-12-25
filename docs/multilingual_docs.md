@@ -19,10 +19,12 @@ deterministically in CI without committing per-file content-hash ledgers.
   fail CI immediately.
 - **Trilingual Wiki framework portal:** `docs/i18n/wiki_portal.json` is the
   single source of truth for the framework Wiki pages (`Home.md`,
-  `Home-JA.md`, `Home-ZH.md`, and `_Sidebar.md`). Both
+  `Home-JA.md`, `Home-ZH.md`, `Projects-Built-on-FE8-Expansion.md`,
+  `Projects-Built-on-FE8-Expansion-JA.md`,
+  `Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`). Both
   `scripts/docs_i18n.py` and
   `examples/restoration-of-grado/wiki/generate_wiki.py` render those pages
-  from this same specification, ensuring all 109 generated Wiki pages stay
+  from this same specification, ensuring all 112 generated Wiki pages stay
   aligned with live repository documentation.
 - **No hash ledger:** sync verification is computed directly from the live
   working tree and Git diffs rather than a committed SHA-256 ledger.

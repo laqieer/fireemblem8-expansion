@@ -192,7 +192,8 @@ complete current-feature catalog coverage.
 ## TC-DOCS-I18N-001: Multilingual README, docs, and Wiki sync enforces trilingual parity
 
 - **Feature / originating issue:** `multilingual-documentation-sync` /
-  [issue #627](https://github.com/laqieer/fireemblem8-expansion/issues/627).
+  [issue #627](https://github.com/laqieer/fireemblem8-expansion/issues/627),
+  [issue #630](https://github.com/laqieer/fireemblem8-expansion/issues/630).
 - **Reference doc:** [`docs/multilingual_docs.md`](../multilingual_docs.md).
 - **Supported configuration or artifact:** clean source checkout with Python
   3; no ROM, emulator, artifact, optional feature profile, or save state.
@@ -217,14 +218,29 @@ complete current-feature catalog coverage.
 All registered `en`, `ja`, and `zh-Hans` document sets pass reciprocal
 language-switcher, heading-hierarchy, fenced-code, inline technical-token,
 table-geometry, canonical internal/external link, locale-preferred internal
-link, issue/case reference, and locale script-hygiene checks. All 109
+link, issue/case reference, and locale script-hygiene checks. All 112
 generated Wiki pages (including single-source `Home.md`, `Home-JA.md`,
-`Home-ZH.md`, and `_Sidebar.md`) resolve every repository blob link and
-internal Wiki target deterministically with zero findings.
+`Home-ZH.md`, `Projects-Built-on-FE8-Expansion.md`,
+`Projects-Built-on-FE8-Expansion-JA.md`,
+`Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`) resolve every
+repository blob link and internal Wiki target deterministically with zero
+findings.
 
 ### Negative control
 
-- **Negative controls:** `scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on temporary Git repositories and asserts each fails closed: missing/orphan translations under `docs/ja/` or root `README.<loc>.md`, untranslated docs referenced by `docs/i18n/wiki_portal.json`, broken/asymmetric language switchers, heading level/count drift, altered fenced code commands, altered inline technical tokens, table row/column mismatches, links falling back to English when a localized mirror exists, issue/case reference drift, untranslated or cross-script text leakage, placeholder tokens, broken Wiki portal repository blob links, local Wiki checkout drift (`--check-wiki`), and Git diffs touching canonical `en` docs without updating `ja`/`zh-Hans` (`--check-diff`).
+`scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on
+temporary Git repositories and asserts each fails closed: missing/orphan
+translations under `docs/ja/` or root `README.<loc>.md`, untranslated docs
+referenced by `docs/i18n/wiki_portal.json`, broken/asymmetric language
+switchers, heading level/count drift, altered fenced code commands, altered
+inline technical tokens, table row/column mismatches, unescaped pipe
+characters in rendered showcase table cells, links falling back to English
+when a localized mirror exists, wrong-language Wiki Home or Projects showcase
+links in README or Home pages, colliding `projects_pages` slugs or empty
+`projects_list`, issue/case reference drift, untranslated or cross-script text
+leakage, placeholder tokens, broken Wiki portal repository blob links, local
+Wiki checkout drift (`--check-wiki`), and Git diffs touching canonical `en`
+docs without updating `ja`/`zh-Hans` (`--check-diff`).
 
 ### Interactions and save compatibility
 

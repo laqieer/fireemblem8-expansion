@@ -28,16 +28,31 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         cls.pages = generate_wiki.build_all_pages(cls.game)
 
     def test_exact_page_count_and_validation_clean(self) -> None:
-        # Home + Home-JA + Home-ZH + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 109
-        self.assertEqual(len(self.pages), 109)
+        # Home* (3) + Projects* (3) + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 112
+        self.assertEqual(len(self.pages), 112)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
 
     def test_trilingual_framework_home_and_sidebar_parity(self) -> None:
-        for fn in ("Home.md", "Home-JA.md", "Home-ZH.md", "_Sidebar.md"):
+        for fn in (
+            "Home.md",
+            "Home-JA.md",
+            "Home-ZH.md",
+            "Projects-Built-on-FE8-Expansion.md",
+            "Projects-Built-on-FE8-Expansion-JA.md",
+            "Projects-Built-on-FE8-Expansion-ZH.md",
+            "_Sidebar.md",
+        ):
             self.assertIn(fn, self.pages)
         self.assertIn("[日本語](Home-JA)", self.pages["Home.md"])
         self.assertIn("[简体中文](Home-ZH)", self.pages["Home.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion", self.pages["Home.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion-JA", self.pages["Home-JA.md"])
+        self.assertIn("Projects-Built-on-FE8-Expansion-ZH", self.pages["Home-ZH.md"])
+        self.assertIn("Restoration of Grado", self.pages["Projects-Built-on-FE8-Expansion.md"])
+        self.assertIn("Restoration-of-Grado-EN", self.pages["Projects-Built-on-FE8-Expansion.md"])
+        self.assertIn("Restoration-of-Grado-JA", self.pages["Projects-Built-on-FE8-Expansion-JA.md"])
+        self.assertIn("Restoration-of-Grado-ZH", self.pages["Projects-Built-on-FE8-Expansion-ZH.md"])
         self.assertIn("blob/master/docs/ja/quickstart.md", self.pages["Home-JA.md"])
         self.assertIn("blob/master/docs/zh-Hans/quickstart.md", self.pages["Home-ZH.md"])
         self.assertIn("](Home-JA)", self.pages["Restoration-of-Grado-JA.md"])
@@ -62,6 +77,9 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             for row in portal["contributor_paths"]:
                 for lk in row["links"]:
                     needed_paths.add(lk["doc"])
+            for proj in portal["projects_list"]:
+                if proj.get("source_doc"):
+                    needed_paths.add(proj["source_doc"])
             for rel in needed_paths:
                 dst = fake_root / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -71,7 +89,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
 
             custom_pages = generate_wiki.build_all_pages(self.game, repo_root=fake_root)
-            self.assertEqual(len(custom_pages), 109)
+            self.assertEqual(len(custom_pages), 112)
             self.assertIn("Portal-EN.md", custom_pages)
             self.assertIn("Portal-JA.md", custom_pages)
             self.assertIn("Portal-ZH.md", custom_pages)
@@ -91,6 +109,19 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 any("links to missing repo file 'docs/does-not-exist.md'" in e for e in broken_errs),
                 broken_errs,
             )
+
+    def test_validate_pages_rejects_mutated_supplied_showcase_page(self) -> None:
+        mutated = dict(self.pages)
+        # Drop the localized Restoration of Grado listing row while keeping switcher links intact.
+        ja_fn = "Projects-Built-on-FE8-Expansion-JA.md"
+        mutated[ja_fn] = "\n".join(
+            ln for ln in mutated[ja_fn].splitlines() if "Restoration-of-Grado-JA" not in ln
+        ) + "\n"
+        errs = generate_wiki.validate_pages(mutated, self.game)
+        self.assertTrue(
+            any(f"{ja_fn}: supplied framework page diverges" in e for e in errs),
+            errs,
+        )
 
     def test_deterministic_regeneration(self) -> None:
         second = generate_wiki.build_all_pages(self.game)
@@ -119,10 +150,13 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             rc = generate_wiki.main(["--repo-root", str(REPO_ROOT), "--out-dir", str(out_dir), "--validate"])
             self.assertEqual(rc, 0)
             written = sorted(p.name for p in out_dir.glob("*.md"))
-            self.assertEqual(len(written), 109)
+            self.assertEqual(len(written), 112)
             self.assertIn("Home.md", written)
             self.assertIn("Home-JA.md", written)
             self.assertIn("Home-ZH.md", written)
+            self.assertIn("Projects-Built-on-FE8-Expansion.md", written)
+            self.assertIn("Projects-Built-on-FE8-Expansion-JA.md", written)
+            self.assertIn("Projects-Built-on-FE8-Expansion-ZH.md", written)
             self.assertIn("_Sidebar.md", written)
             for slug in ("ZH", "EN", "JA"):
                 self.assertIn(f"Restoration-of-Grado-{slug}.md", written)
@@ -692,7 +726,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], am_wrong_std))
 
     def test_all_generated_wiki_pages_free_of_drifted_terminology(self) -> None:
-        """TC-GRADO-TEXT-CONSISTENCY-001: all 109 generated wiki pages stay aligned with adapter.py terminology (#623)."""
+        """TC-GRADO-TEXT-CONSISTENCY-001: all 112 generated wiki pages stay aligned with adapter.py terminology (#623)."""
         adapter_spec = importlib.util.spec_from_file_location(
             "grado_text_adapter_wiki",
             REPO_ROOT / "examples/restoration-of-grado/text/adapter.py",

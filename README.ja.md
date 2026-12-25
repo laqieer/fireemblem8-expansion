@@ -121,6 +121,19 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 ビルド → ホスト/ROM ゲート実行 → デバッグツールと libmGBA シナリオハーネスによる検証」です。
 プロジェクト Wiki は任意のナビゲーション補助であり、開発フローに Wiki は不要です。
 
+## このフレームワークで構築されたプロジェクト
+
+`fireemblem8-expansion` を基盤に構築された作品の一覧は、同梱サンプルキャンペーン
+**[『グラド復興記』(Restoration of Grado)](examples/restoration-of-grado/README.md)**
+を含む
+**[Fire Emblem 8 Expansion 製プロジェクト一覧](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-JA)**
+Wiki ページをご覧ください。
+
+このフレームワークを使ってゲーム・キャンペーン・ツールを構築された方は、
+`docs/i18n/wiki_portal.json` への Pull Request または
+[GitHub Issue](https://github.com/laqieer/fireemblem8-expansion/issues/new/choose)
+を通じてぜひプロジェクトを追加してください。
+
 ## サポート・互換性・ガバナンス
 
 - **サポート範囲**: [`docs/ja/framework-support.md`](docs/ja/framework-support.md)

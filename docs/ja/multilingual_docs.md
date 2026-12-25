@@ -17,10 +17,12 @@
   `README.<locale>.md` にあるすべてのファイルはここへ登録する必要があり、未登録の
   孤立翻訳ファイルは CI で即座に失敗します。
 - **3言語 Wiki フレームワークポータル:** `docs/i18n/wiki_portal.json` は
-  フレームワーク Wiki ページ（`Home.md`、`Home-JA.md`、`Home-ZH.md`、`_Sidebar.md`）
+  フレームワーク Wiki ページ（`Home.md`、`Home-JA.md`、`Home-ZH.md`、
+  `Projects-Built-on-FE8-Expansion.md`、`Projects-Built-on-FE8-Expansion-JA.md`、
+  `Projects-Built-on-FE8-Expansion-ZH.md`、`_Sidebar.md`）
   の単一ソースです。`scripts/docs_i18n.py` と
   `examples/restoration-of-grado/wiki/generate_wiki.py` の双方がこの同じ仕様から
-  ページを生成し、全 109 ページの生成 Wiki がリポジトリの実ドキュメントと
+  ページを生成し、全 112 ページの生成 Wiki がリポジトリの実ドキュメントと
   常に一致することを保証します。
 - **ハッシュ台帳なし:** 同期検証はコミット済み SHA-256 台帳ではなく、
   現在の作業ツリーと Git 差分から直接計算されます。

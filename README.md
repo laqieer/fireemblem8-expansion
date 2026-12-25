@@ -123,6 +123,19 @@ JSON/content and locale catalogs -> build -> run host and ROM gates -> debug
 with the bounded debug-tools and libmGBA scenario harness. The project wiki is
 optional navigation; no wiki is required for that path.
 
+## Projects built on this framework
+
+See the
+**[Projects Built on Fire Emblem 8 Expansion](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion)**
+wiki showcase for projects built on `fireemblem8-expansion`, starting with the
+bundled **[Restoration of Grado](examples/restoration-of-grado/README.md)**
+example campaign.
+
+Built a game, campaign, or tool on this framework? You are warmly welcome to
+add your project to that wiki list by opening a Pull Request against
+`docs/i18n/wiki_portal.json` or filing a
+[GitHub Issue](https://github.com/laqieer/fireemblem8-expansion/issues/new/choose).
+
 ## Support, compatibility, and governance
 
 - **What's supported**: [`docs/framework-support.md`](docs/framework-support.md)

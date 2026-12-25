@@ -7,6 +7,88 @@
     "ja": "Home-JA",
     "zh-Hans": "Home-ZH"
   },
+  "projects_pages": {
+    "en": "Projects-Built-on-FE8-Expansion",
+    "ja": "Projects-Built-on-FE8-Expansion-JA",
+    "zh-Hans": "Projects-Built-on-FE8-Expansion-ZH"
+  },
+  "projects_list": [
+    {
+      "id": "restoration-of-grado",
+      "name": {
+        "en": "Restoration of Grado",
+        "ja": "『グラド復興記』(Restoration of Grado)",
+        "zh-Hans": "《古拉德复兴录》(Restoration of Grado)"
+      },
+      "kind": {
+        "en": "Bundled example campaign",
+        "ja": "同梱サンプルキャンペーン",
+        "zh-Hans": "内置示例战役"
+      },
+      "languages": "`en`, `ja`, `zh-Hans`",
+      "summary": {
+        "en": "22-chapter playable Fire Emblem 8 expansion campaign built directly on this framework with custom chapters, characters, supports, branching choices, and multiple endings.",
+        "ja": "本フレームワーク上で直接構築された全22章のプレイアブル拡張キャンペーン。独自章・新キャラクター・支援会話・分岐選択・マルチエンディングを収録。",
+        "zh-Hans": "直接基于本框架构建的 22 章完整可游玩扩展战役，包含原创章节、角色、支援对话、多线分支与多结局。"
+      },
+      "source_doc": "examples/restoration-of-grado/README.md",
+      "wiki_slugs": {
+        "en": "Restoration-of-Grado-EN",
+        "ja": "Restoration-of-Grado-JA",
+        "zh-Hans": "Restoration-of-Grado-ZH"
+      }
+    }
+  ],
+  "projects_copy": {
+    "en": {
+      "title": "Projects Built on Fire Emblem 8 Expansion",
+      "back_to_home": "Back to Wiki Home",
+      "intro": "This page collects projects built on [`fireemblem8-expansion`]({repo_url}). Whether you are building a full campaign, a mechanics showcase, or a localized ROM-hack base, we welcome you to share your project here.",
+      "list_heading": "Featured projects",
+      "table_headers": ["Project", "Type", "Languages", "Overview", "Links"],
+      "source_label": "Source overview",
+      "wiki_label": "Player Wiki",
+      "submit_heading": "Add your project",
+      "submit_intro": "Built a project on `fireemblem8-expansion`? You are warmly welcome to add it to this showcase:",
+      "submit_steps": [
+        "Open a Pull Request adding your project entry to `docs/i18n/wiki_portal.json` (in English, Japanese, and Simplified Chinese) and verify with `python3 scripts/check_docs.py --check`.",
+        "Or open a [GitHub Issue]({issues_url}) with your project name, short summary, supported languages, and public repository or homepage link, and maintainers will add it across all three languages."
+      ],
+      "legal_note": "**Legal reminder:** link only to source repositories, documentation, or project homepages — do not distribute copyrighted ROMs, saves, savestates, or unapproved game assets."
+    },
+    "ja": {
+      "title": "Fire Emblem 8 Expansion 製プロジェクト一覧",
+      "back_to_home": "Wiki トップへ戻る",
+      "intro": "このページでは [`fireemblem8-expansion`]({repo_url}) を基盤に構築されたプロジェクトをまとめています。完全キャンペーン、メカニクス実証作品、多言語対応ベースなど、本フレームワークで制作されたプロジェクトの登録を歓迎します。",
+      "list_heading": "登録プロジェクト",
+      "table_headers": ["プロジェクト", "種別", "対応言語", "概要", "リンク"],
+      "source_label": "ソース概要",
+      "wiki_label": "プレイヤー Wiki",
+      "submit_heading": "プロジェクトを掲載する",
+      "submit_intro": "`fireemblem8-expansion` を使ってプロジェクトを構築されましたか？ぜひこの一覧へ追加してください。",
+      "submit_steps": [
+        "`docs/i18n/wiki_portal.json` に英語・日本語・簡体字中国語のプロジェクト情報を追記して Pull Request を作成し、`python3 scripts/check_docs.py --check` で検証してください。",
+        "あるいはプロジェクト名・簡潔な概要・対応言語・公開リポジトリまたはホームページ URL を添えて [GitHub Issue]({issues_url}) を起票していただければ、メンテナが3言語すべてへ反映します。"
+      ],
+      "legal_note": "**法的注意:** ソースリポジトリ、ドキュメント、またはプロジェクトホームページのみを記載し、著作権のある ROM・セーブデータ・ステートセーブ・未承認ゲームアセットは配布しないでください。"
+    },
+    "zh-Hans": {
+      "title": "基于 Fire Emblem 8 Expansion 构建的项目列表",
+      "back_to_home": "返回 Wiki 首页",
+      "intro": "本页面汇总基于 [`fireemblem8-expansion`]({repo_url}) 构建的各类项目。无论你是开发完整战役、机制演示作品还是多语言改版基础，都欢迎将你的项目收录于此。",
+      "list_heading": "收录项目",
+      "table_headers": ["项目", "类型", "支持语言", "简介", "链接"],
+      "source_label": "源码概览",
+      "wiki_label": "玩家 Wiki",
+      "submit_heading": "提交你的项目",
+      "submit_intro": "如果你的作品基于 `fireemblem8-expansion` 构建，非常欢迎将它加入本展示列表：",
+      "submit_steps": [
+        "提交 Pull Request 将你的项目信息（英文、日文、简体中文）添加到 `docs/i18n/wiki_portal.json`，并运行 `python3 scripts/check_docs.py --check` 完成校验。",
+        "或者直接提交一个 [GitHub Issue]({issues_url})，附上项目名称、简介、支持语言与公开仓库或主页链接，维护者将协助同步到三语列表。"
+      ],
+      "legal_note": "**法律提醒：** 请仅链接源码仓库、文档或项目主页，切勿分发受版权保护的 ROM、存档、即时存档或未经批准的游戏资源。"
+    }
+  },
   "english_only_suffix": {
     "en": "",
     "ja": "（英語）",
@@ -317,6 +399,7 @@
       "lane_supported": "**Supported:** modern `arm-none-eabi` GCC with AAPCS. A bare `make` builds and boot-verifies this lane.",
       "lane_archival": "**Archival:** agbcc matching through `make legacy` or `./scripts/quickstart.sh --legacy`. It is not a release framework lane.",
       "index_note": "See the [documentation index]({docs_index_url}) for every maintained guide and subsystem reference.",
+      "projects_link_note": "Explore community and example works in [Projects Built on Fire Emblem 8 Expansion]({projects_page_slug}) — built something on this framework? Feel free to add your project!",
       "legal_heading": "Legal and release boundary",
       "legal_p1": "The build requires no original ROM. A legally obtained `baserom.gba` is optional and used only for archival disassembly comparison. Do not distribute ROMs, saves, savestates, patches, generated binary outputs, or unapproved game assets.",
       "legal_p2": "The repository currently publishes source development on `master`; a public versioned release remains subject to the repository's provenance and human approval gates."
@@ -338,6 +421,7 @@
       "lane_supported": "**サポート対象:** AAPCS を採用したモダン `arm-none-eabi` GCC。引数なしの `make` でこの経路をビルド・起動検証します。",
       "lane_archival": "**アーカイブ専用:** `make legacy` または `./scripts/quickstart.sh --legacy` による agbcc バイト一致ビルド。リリースフレームワーク経路ではありません。",
       "index_note": "管理されている全ガイドとサブシステムリファレンスの一覧は[ドキュメント目次]({docs_index_url})を参照してください。",
+      "projects_link_note": "同梱作品やコミュニティ制作プロジェクトは[Fire Emblem 8 Expansion 製プロジェクト一覧]({projects_page_slug})をご覧ください。本フレームワークで構築した作品の登録も歓迎しています！",
       "legal_heading": "法的・リリース境界",
       "legal_p1": "ビルドに元の ROM は不要です。合法的に入手した `baserom.gba` は任意であり、アーカイブ用途の逆アセンブル比較にのみ使用します。ROM・セーブデータ・ステートセーブ・パッチ・生成バイナリ・未承認ゲームアセットを配布しないでください。",
       "legal_p2": "現在このリポジトリは `master` ブランチでソース開発を公開しています。公式バージョンリリースは引き続き来歴検証および人的承認ゲートの対象です。"
@@ -359,6 +443,7 @@
       "lane_supported": "**受支持路径：** 采用 AAPCS 的现代 `arm-none-eabi` GCC。直接运行 `make` 即可构建并完成启动验证。",
       "lane_archival": "**归档路径：** 通过 `make legacy` 或 `./scripts/quickstart.sh --legacy` 执行 agbcc 字节匹配构建，不属于发布框架路径。",
       "index_note": "所有受维护指南与子系统参考请查阅[文档索引]({docs_index_url})。",
+      "projects_link_note": "查看内置示例与社区作品请访问[基于 Fire Emblem 8 Expansion 构建的项目列表]({projects_page_slug}) — 欢迎将你基于本框架构建的项目加入展示！",
       "legal_heading": "法律与发布边界",
       "legal_p1": "构建过程不需要原版 ROM。合法获取的 `baserom.gba` 为可选项，仅用于归档反汇编对比。请勿分发 ROM、存档、即时存档、补丁、生成二进制产物或未经批准的游戏资源。",
       "legal_p2": "本仓库当前在 `master` 分支进行源码开发；公开版本发布仍受仓库来源验证与人工审批门槛约束。"
