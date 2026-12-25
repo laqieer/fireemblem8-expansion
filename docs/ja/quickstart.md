@@ -6,7 +6,7 @@
 > （デフォルト）とアーカイブ agbcc 経路（`--legacy`）の両方を対象とした導入ガイドです —
 > 完全なサポート対象ホスト／ツールチェイン／ターゲット一覧は
 > [`framework-support.md`](framework-support.md)、手動のアーカイブ導入手順と
-> デコンパイル作業自体は [`../archival-decomp.md`](../archival-decomp.md) を参照してください。
+> デコンパイル作業自体は [`archival-decomp.md`](archival-decomp.md) を参照してください。
 
 同梱の `scripts/quickstart.sh` ヘルパーを使って1コマンドでビルド環境を構築できます。
 未対応パッケージマネージャ環境で実行する場合は下記トラブルシューティングの「未対応ディストリビューション」
@@ -106,17 +106,17 @@ Git 管理外の作業ツリーファイルであり、`make distclean` で通�
    デフォルト経路では `release` を選びます。
 2. 永続的なロケール／スターター機能選択は `./configure` で設定し、高度なアイデンティティ設定や
    単発ビルドでは [`../config_identity.md`](../config_identity.md)、
-   [`../starter_features.md`](../starter_features.md)、
-   [`../localization.md`](../localization.md) に従って `config.mk` または直接 `make`
+   [`starter_features.md`](starter_features.md)、
+   [`localization.md`](localization.md) に従って `config.mk` または直接 `make`
    上書きを使用します。不正なロケール／フラグ／依存組合せはコンパイル前に失敗します。
 3. 型付きゲームデータは `src/data/` 配下、拡張 UI テキストは `texts/expansion/` 配下で編集し、
    `build/generated/` 出力は手編集しないでください。手順は
-   [`../generated_data_tutorial.md`](../generated_data_tutorial.md) を参照してください。
-4. [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) の高速ホストチェックを実行し、
+   [`generated_data_tutorial.md`](generated_data_tutorial.md) を参照してください。
+4. [`CONTRIBUTING.md`](CONTRIBUTING.md) の高速ホストチェックを実行し、
    その後デバッグ・リリース両方の `expansion-modern-linker-check` ゲートで
    ランタイム・セーブ・予算・シフトリンク・スターター・ローカライズ網羅を検証します。
-5. 不具合診断には [`../debugtools.md`](../debugtools.md) および
-   [`../../tools/gba-playtest/README.md`](../../tools/gba-playtest/README.md) の
+5. 不具合診断には [`debugtools.md`](debugtools.md) および
+   [`gba-playtest.md`](gba-playtest.md) の
    シナリオハーネスを使用します。レジスタ・スタック・シンボル・メモリ・制御フローの証跡が
    必要な場合は `arm-none-eabi-gdb`（推奨）または `gdb-multiarch` を使用してください。
 

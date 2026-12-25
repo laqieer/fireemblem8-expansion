@@ -1,5 +1,7 @@
 # Contributing to Fire Emblem 8 Expansion
 
+🌐 **English** | [日本語](docs/ja/CONTRIBUTING.md) | [简体中文](docs/zh-Hans/CONTRIBUTING.md)
+
 This project's default, supported contribution path is the **modern
 `arm-none-eabi` GCC/AAPCS framework**. The original agbcc-based
 decompilation workflow is preserved as an explicit **archival** lane — see

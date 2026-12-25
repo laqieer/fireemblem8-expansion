@@ -381,6 +381,18 @@ class MultilingualDocsRealRepoTests(unittest.TestCase):
         self.assertIn("blob/master/README.ja.md", pages["_Sidebar.md"])
         self.assertIn("blob/master/README.zh-Hans.md", pages["_Sidebar.md"])
         self.assertIn("Projects-Built-on-FE8-Expansion", pages["_Sidebar.md"])
+        # Every sidebar doc must expose both 日本語 and 简体中文 links (100% Wiki portal coverage).
+        sidebar_doc_lines = [
+            ln for ln in pages["_Sidebar.md"].splitlines()
+            if "blob/master/" in ln
+        ]
+        self.assertEqual(len(sidebar_doc_lines), 12)
+        for ln in sidebar_doc_lines:
+            self.assertIn("[日本語](", ln, f"missing Japanese link on sidebar entry: {ln}")
+            self.assertIn("[简体中文](", ln, f"missing Simplified Chinese link on sidebar entry: {ln}")
+        # Zero English-only fallback labels on localized Home pages.
+        self.assertNotIn("（英語）", pages["Home-JA.md"])
+        self.assertNotIn("（英文）", pages["Home-ZH.md"])
 
 
 class MultilingualDocsMutationTests(unittest.TestCase):
@@ -935,6 +947,17 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_empty, indent=2) + "\n")
         findings = self._run_check()
         self.assertTrue(any("projects_list must be a non-empty list" in f.message for f in findings), findings)
+
+        # 6. Referencing an untranslated repo doc in wiki_portal.json fails closed (100% Wiki portal coverage).
+        _write(self.root, "docs/untranslated.md", "# Untranslated\n\nEnglish only.\n")
+        mut_untr = json.loads(json.dumps(orig))
+        mut_untr["sidebar_docs"].append({"doc": "docs/untranslated.md", "label": "Untranslated"})
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_untr, indent=2) + "\n")
+        findings = self._run_check()
+        self.assertTrue(
+            any("wiki portal references untranslated doc 'docs/untranslated.md'" in f.message for f in findings),
+            findings,
+        )
 
     def test_cross_locale_wiki_projects_link_in_readme_fails(self) -> None:
         _write(

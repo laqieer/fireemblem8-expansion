@@ -5,7 +5,7 @@
 本实用指南面向熟悉原有反编译基准/agbcc 工作流（`make fireemblem8.gba`、对照 `asm/`
 做字节匹配）、现希望转向**受支持的现代 GCC/AAPCS 框架**的贡献者。本文不替代
 [`docs/zh-Hans/quickstart.md`](quickstart.md) 或
-[`docs/archival-decomp.md`](../archival-decomp.md)，而是作为二者之间的迁移桥梁。
+[`docs/zh-Hans/archival-decomp.md`](archival-decomp.md)，而是作为二者之间的迁移桥梁。
 
 ## 为何提供此指南
 
@@ -32,7 +32,7 @@
    仅在实际进行反编译匹配工作时传入 `--legacy`/`--refresh-agbcc`。
 3. **将内容编写从手写 C 数据表转向生成数据平台。** 角色、职业、道具、支援与第 2 章切片
    均以受校验的 JSON 编写在 `src/data/` 下，再编译为带类型的 C89 — 参见
-   [`docs/generated_data_tutorial.md`](../generated_data_tutorial.md)。
+   [`docs/zh-Hans/generated_data_tutorial.md`](generated_data_tutorial.md)。
    在两条构建路径下，手动编辑 `build/generated/data/*.c` 均不受支持。
 4. **将验证标准从字节对比转向编译/链接/启动行为成功。** 现代路径的正确性由
    `expansion-modern-boot-check`/`expansion-modern-linker-check`（第 0/60/120 帧的
@@ -46,19 +46,19 @@
      分类器先检查格式再检查纪元，且主机侧迁移采用异地输出 — 参见
      [`docs/save_format.md`](../save_format.md)。
    - issue #6 的四个入门特性开关默认关闭并带依赖校验；扩展本地化文本使用独立于原版
-     `MSG_*` 的稳定 ID 与目录。参见 [`../starter_features.md`](../starter_features.md)
-     与 [`../localization.md`](../localization.md)。
+     `MSG_*` 的稳定 ID 与目录。参见 [`starter_features.md`](starter_features.md)
+     与 [`localization.md`](localization.md)。
 6. **同步切换编写与测试命令。** 修改数据后运行 `make generated-data-check`，
    修改目录/语言后运行 `make localization-test`。涉及运行时修改时，须同时运行 debug 与
    release 的现代链接器检查；切勿以归档字节对比代替现代行为证据。
 7. **选用正确的 Issue/PR 证据模板。** 明确标注变更面向哪条路径（现代/归档），并运行
-   [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) 快速检查/完整门禁章节中对应路径的命令。
+   [`CONTRIBUTING.md`](CONTRIBUTING.md) 快速检查/完整门禁章节中对应路径的命令。
 
 ## 保持不变的部分
 
 - 归档 agbcc 路径（`make legacy`）未被删除，依旧完整可用，适合字节匹配反编译工作。
 - 若你的目标仍是将单个 `asm/` 函数反编译至 `src/*.c`，流程完全依照
-  [`docs/archival-decomp.md`](../archival-decomp.md) 不变。
+  [`docs/zh-Hans/archival-decomp.md`](archival-decomp.md) 不变。
 - 无论最终构建哪条路径的 ROM，生成数据清单与索引（`reports/generated_data_*`）
   均由同一平台统一产出。
 

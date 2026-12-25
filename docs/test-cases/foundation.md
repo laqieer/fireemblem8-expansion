@@ -230,9 +230,10 @@ findings.
 
 `scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on
 temporary Git repositories and asserts each fails closed: missing/orphan
-translations under `docs/ja/` or root `README.<loc>.md`, broken/asymmetric
-language switchers, heading level/count drift, altered fenced code commands,
-altered inline technical tokens, table row/column mismatches, unescaped pipe
+translations under `docs/ja/` or root `README.<loc>.md`, untranslated docs
+referenced by `docs/i18n/wiki_portal.json`, broken/asymmetric language
+switchers, heading level/count drift, altered fenced code commands, altered
+inline technical tokens, table row/column mismatches, unescaped pipe
 characters in rendered showcase table cells, links falling back to English
 when a localized mirror exists, wrong-language Wiki Home or Projects showcase
 links in README or Home pages, colliding `projects_pages` slugs or empty

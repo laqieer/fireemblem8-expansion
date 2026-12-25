@@ -5,7 +5,7 @@
 従来のデコンパイルベース／agbcc ワークフロー（`make fireemblem8.gba`、`asm/` に対する
 バイト一致検証）に慣れたコントリビューターが、**サポート対象のモダン GCC/AAPCS
 フレームワーク**へ移行するための実践ガイドです。
-[`docs/ja/quickstart.md`](quickstart.md) や [`docs/archival-decomp.md`](../archival-decomp.md)
+[`docs/ja/quickstart.md`](quickstart.md) や [`docs/ja/archival-decomp.md`](archival-decomp.md)
 を置き換えるものではなく、両者の橋渡しを行います。
 
 ## このガイドの目的
@@ -37,7 +37,7 @@
 3. **コンテンツ作成を生 C テーブルではなく生成データへ切り替える。**
    キャラクター・クラス・アイテム・支援・第2章スライスは `src/data/` 配下の
    検証済み JSON として記述し、型付き C89 へコンパイルします —
-   [`docs/generated_data_tutorial.md`](../generated_data_tutorial.md) を参照してください。
+   [`docs/ja/generated_data_tutorial.md`](generated_data_tutorial.md) を参照してください。
    `build/generated/data/*.c` の手編集はいずれのビルド経路でもサポート対象外です。
 4. **検証基準をバイト差分ではなくコンパイル／リンク／起動成功へ切り替える。**
    モダン経路の正当性は原作 ROM との一致ではなく、
@@ -55,14 +55,14 @@
      [`docs/save_format.md`](../save_format.md) 参照。
    - issue #6 の4つのスタータースイッチはデフォルトオフで依存関係チェックを持ち、
      拡張ローカライズ文字列は原作の `MSG_*` から独立した安定 ID／カタログを使用します。
-     [`../starter_features.md`](../starter_features.md) および
-     [`../localization.md`](../localization.md) を参照してください。
+     [`starter_features.md`](starter_features.md) および
+     [`localization.md`](localization.md) を参照してください。
 6. **作成とテストをセットで切り替える。** データ編集後は `make generated-data-check`、
    カタログ／ロケール編集後は `make localization-test` を実行します。ランタイム変更時は
    デバッグ・リリース双方のモダンリンカチェックを実行し、アーカイブのバイト比較で
    モダン挙動証跡を代用しないでください。
 7. **適切な Issue／PR 証跡テンプレートを選ぶ。** 変更対象経路（モダン／アーカイブ）を明記し、
-   [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) の高速チェック／完全ゲート節にある
+   [`CONTRIBUTING.md`](CONTRIBUTING.md) の高速チェック／完全ゲート節にある
    該当経路のコマンドを実行してください。
 
 ## 変わらないこと
@@ -70,7 +70,7 @@
 - アーカイブ agbcc 経路（`make legacy`）は削除されておらず、デコンパイル一致作業向けに
   壊れずそのまま利用できます。
 - 個別の `asm/` 関数を `src/*.c` にデコンパイルする手順は、それが目的であれば引き続き
-  [`docs/archival-decomp.md`](../archival-decomp.md) のとおりです。
+  [`docs/ja/archival-decomp.md`](archival-decomp.md) のとおりです。
 - 生成データ一覧とマニフェスト（`reports/generated_data_*`）は最終的にどの ROM を
   ビルドするかに関わらず同じプラットフォームから生成されます。
 

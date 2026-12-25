@@ -1960,6 +1960,27 @@ def _check_wiki_portal(
             return f"blob:{canonical}#missing:{frag_part}"
         return f"blob:{canonical}#{frag_part}"
 
+    # 0. Enforce 100% Wiki-portal translation coverage: every document linked in
+    #    wiki_portal.json (`quickstart_links`, `contributor_paths`, `governance_links`,
+    #    `sidebar_docs`) MUST be registered in docs/i18n/manifest.json so no untranslated
+    #    English-only document can appear in the trilingual Wiki Home or _Sidebar.
+    referenced_portal_docs: set[str] = set()
+    for list_field in ("quickstart_links", "governance_links", "sidebar_docs"):
+        for item in portal.get(list_field, []):
+            if isinstance(item, dict) and isinstance(item.get("doc"), str):
+                referenced_portal_docs.add(item["doc"])
+    for row in portal.get("contributor_paths", []):
+        if isinstance(row, dict):
+            for lk in row.get("links", []):
+                if isinstance(lk, dict) and isinstance(lk.get("doc"), str):
+                    referenced_portal_docs.add(lk["doc"])
+    for doc_path in sorted(referenced_portal_docs):
+        if doc_path not in canonical_to_locales:
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"wiki portal references untranslated doc {doc_path!r}; register en/ja/zh-Hans mirrors in {MANIFEST_PATH}",
+            ))
+
     # 1. Verify every repo blob URL (+ fragment), internal Wiki link, and Make target in all 4 Wiki framework pages.
     stripped_pages: dict[str, str] = {}
     rendered_anchors: dict[str, set[str]] = {}

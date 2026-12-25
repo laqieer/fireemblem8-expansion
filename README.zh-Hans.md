@@ -8,7 +8,7 @@
 **《火焰之纹章：圣魔之光石》(GBA) 扩展开发框架**。
 扩展 ROM 完全由源码编译生成，**不要求**与原版游戏字节完全一致。
 原有基于 agbcc 的反编译构建仍作为显式、独立的**归档（archival）**支线完整保留，
-仅用于字节一致反编译匹配工作 — 参见 [`docs/archival-decomp.md`](docs/archival-decomp.md)。
+仅用于字节一致反编译匹配工作 — 参见 [`docs/zh-Hans/archival-decomp.md`](docs/zh-Hans/archival-decomp.md)。
 
 ## 支持的语言
 
@@ -20,7 +20,7 @@
 --with-rom-size=32M`；
 如需单次构建，可使用命名的 `expansion-modern-localization-profile-*` Make 目标。
 完整语言矩阵、文本编写流程、来源规范、运行时语言切换行为与验证命令详见
-[`docs/localization.md`](docs/localization.md)。
+[`docs/zh-Hans/localization.md`](docs/zh-Hans/localization.md)。
 
 📚 **[完整文档索引](docs/zh-Hans/README.md)** — 从这里快速进入架构说明、
 支持矩阵、治理策略与迁移指南。**[项目 Wiki](https://github.com/laqieer/fireemblem8-expansion/wiki/Home-ZH)**
@@ -60,8 +60,8 @@ make
 `configure` 会校验完整配置并生成被 Git 忽略的 `config.autotools.mk`/`GNUmakefile`；
 单次构建依然支持直接 `make VAR=value` 覆盖。启用可选内容或语言前，请先阅读
 [`docs/config_identity.md`](docs/config_identity.md)、
-[`docs/starter_features.md`](docs/starter_features.md) 与
-[`docs/localization.md`](docs/localization.md)。
+[`docs/zh-Hans/starter_features.md`](docs/zh-Hans/starter_features.md) 与
+[`docs/zh-Hans/localization.md`](docs/zh-Hans/localization.md)。
 
 ## 默认构建行为
 
@@ -94,16 +94,16 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 
 | 我想要…… | 前往文档 |
 | --- | --- |
-| 编写游戏数据（角色、职业、道具、章节） | [`docs/generated_data_tutorial.md`](docs/generated_data_tutorial.md) |
-| 启用或扩展带类型的入门内容与机制示例 | [`docs/starter_features.md`](docs/starter_features.md) |
-| 编写扩展 UI 文本或语言目录 | [`docs/localization.md`](docs/localization.md) |
+| 编写游戏数据（角色、职业、道具、章节） | [`docs/zh-Hans/generated_data_tutorial.md`](docs/zh-Hans/generated_data_tutorial.md) |
+| 启用或扩展带类型的入门内容与机制示例 | [`docs/zh-Hans/starter_features.md`](docs/zh-Hans/starter_features.md) |
+| 编写扩展 UI 文本或语言目录 | [`docs/zh-Hans/localization.md`](docs/zh-Hans/localization.md) |
 | 在现代框架下编写或修改 C 运行时代码 | [`docs/zh-Hans/architecture.md`](docs/zh-Hans/architecture.md), [`docs/zh-Hans/quickstart.md`](docs/zh-Hans/quickstart.md) |
-| 调试构建或排查运行时行为 | [`docs/debugtools.md`](docs/debugtools.md), `tools/gba-playtest/README.md` |
+| 调试构建或排查运行时行为 | [`docs/zh-Hans/debugtools.md`](docs/zh-Hans/debugtools.md), `tools/gba-playtest/README.md` |
 | 追踪或移植来自官方上游反编译的变更 | [`docs/upstream-porting.md`](docs/upstream-porting.md) |
-| 执行与原版 ROM 字节一致的反编译匹配 | [`docs/archival-decomp.md`](docs/archival-decomp.md) |
+| 执行与原版 ROM 字节一致的反编译匹配 | [`docs/zh-Hans/archival-decomp.md`](docs/zh-Hans/archival-decomp.md) |
 
 完整贡献流程（环境准备、快速检查、完整门槛、PR 证据记录）详见
-[`CONTRIBUTING.md`](CONTRIBUTING.md)。
+[`docs/zh-Hans/CONTRIBUTING.md`](docs/zh-Hans/CONTRIBUTING.md)。
 
 纯仓库内的完整工作流为：quickstart → configure → 编写 JSON/数据与语言目录 →
 构建 → 运行主机与 ROM 检查 → 使用有界调试工具与 libmGBA 场景测试套件排查问题。

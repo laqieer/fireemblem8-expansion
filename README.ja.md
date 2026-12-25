@@ -9,7 +9,7 @@
 拡張 ROM はソースからビルドされ、原作ゲームとバイト単位で一致する
 必要は**ありません**。従来の agbcc ベースのデコンパイルビルドは、
 バイト一致デコンパイル作業専用の明示的かつ分離された**アーカイブ**経路として
-維持されています — [`docs/archival-decomp.md`](docs/archival-decomp.md)
+維持されています — [`docs/ja/archival-decomp.md`](docs/ja/archival-decomp.md)
 を参照してください。
 
 ## 対応言語
@@ -25,7 +25,7 @@
 を使用し、単発ビルドには名前付きの `expansion-modern-localization-profile-*`
 Make ターゲットを使用します。完全なロケール対応表、テキスト作成手順、
 来歴ルール、ランタイム言語切替の挙動、検証コマンドは
-[`docs/localization.md`](docs/localization.md) を参照してください。
+[`docs/ja/localization.md`](docs/ja/localization.md) を参照してください。
 
 📚 **[ドキュメント完全目次](docs/ja/README.md)** — アーキテクチャ、
 サポート対象一覧、ガバナンス、移行ガイドはこちらから確認できます。
@@ -70,8 +70,8 @@ make
 `make VAR=value` 上書きも引き続き利用できます。オプションコンテンツや
 ロケールを有効化する前に
 [`docs/config_identity.md`](docs/config_identity.md)、
-[`docs/starter_features.md`](docs/starter_features.md)、
-[`docs/localization.md`](docs/localization.md) を確認してください。
+[`docs/ja/starter_features.md`](docs/ja/starter_features.md)、
+[`docs/ja/localization.md`](docs/ja/localization.md) を確認してください。
 
 ## デフォルトビルドの挙動
 
@@ -106,16 +106,16 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 
 | やりたいこと | 参照先 |
 | --- | --- |
-| ゲームデータを作成する（キャラクター・クラス・アイテム・章） | [`docs/generated_data_tutorial.md`](docs/generated_data_tutorial.md) |
-| 型付きスターターコンテンツやメカニクス例を有効化・拡張する | [`docs/starter_features.md`](docs/starter_features.md) |
-| 拡張 UI テキストやロケールカタログを作成する | [`docs/localization.md`](docs/localization.md) |
+| ゲームデータを作成する（キャラクター・クラス・アイテム・章） | [`docs/ja/generated_data_tutorial.md`](docs/ja/generated_data_tutorial.md) |
+| 型付きスターターコンテンツやメカニクス例を有効化・拡張する | [`docs/ja/starter_features.md`](docs/ja/starter_features.md) |
+| 拡張 UI テキストやロケールカタログを作成する | [`docs/ja/localization.md`](docs/ja/localization.md) |
 | モダンフレームワーク下で C ランタイムコードを書く・改修する | [`docs/ja/architecture.md`](docs/ja/architecture.md), [`docs/ja/quickstart.md`](docs/ja/quickstart.md) |
-| ビルドをデバッグする、またはランタイム挙動を調査する | [`docs/debugtools.md`](docs/debugtools.md), `tools/gba-playtest/README.md` |
+| ビルドをデバッグする、またはランタイム挙動を調査する | [`docs/ja/debugtools.md`](docs/ja/debugtools.md), `tools/gba-playtest/README.md` |
 | 正規アップストリームのデコンパイル変更を追跡・移植する | [`docs/upstream-porting.md`](docs/upstream-porting.md) |
-| 原作 ROM とバイト単位で一致するデコンパイル作業を行う | [`docs/archival-decomp.md`](docs/archival-decomp.md) |
+| 原作 ROM とバイト単位で一致するデコンパイル作業を行う | [`docs/ja/archival-decomp.md`](docs/ja/archival-decomp.md) |
 
 完全なコントリビューション手順（準備、高速チェック、完全ゲート、PR 証跡）は
-[`CONTRIBUTING.md`](CONTRIBUTING.md) を参照してください。
+[`docs/ja/CONTRIBUTING.md`](docs/ja/CONTRIBUTING.md) を参照してください。
 
 リポジトリ完結の開発フローは「quickstart → configure → JSON/コンテンツ・ロケールカタログ作成 →
 ビルド → ホスト/ROM ゲート実行 → デバッグツールと libmGBA シナリオハーネスによる検証」です。

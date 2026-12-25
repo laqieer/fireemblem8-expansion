@@ -94,7 +94,7 @@ Arch および macOS サポートは同一スクリプト経路で動作しま�
 | `arm-none-eabi` GCC (モダン、AAPCS) | **サポート対象リリース経路** | 既定の `make`/`make all` ターゲット、すべての `expansion-modern-*` ターゲット、および CI のリンカ／起動ゲート |
 | `arm-none-eabi-gdb` または `gdb-multiarch` | **サポート対象開発デバッガ** | レジスタ・スタック・シンボル・メモリ・制御フロー診断。quickstart で導入および ARM 検証されるが、無人の Build CI では不要 |
 | mGBA SDL GDB サーバー | **サポート対象デバッグターゲット** | `mgba --gdb` 下でクロスコンパイル済みデバッグ ROM を実行。`make expansion-modern-gdb-smoke` でリモート接続・レジスタ・シンボルブレークポイント・継続・バックトレースを実証 |
-| agbcc（旧 GBA 世代 GCC 2.95 フォーク） | **アーカイブ専用、サポート対象リリース経路ではない** | `make legacy`（`make fireemblem8.gba`）— バイト一致デコンパイル作業専用。[`docs/archival-decomp.md`](../archival-decomp.md) 参照 |
+| agbcc（旧 GBA 世代 GCC 2.95 フォーク） | **アーカイブ専用、サポート対象リリース経路ではない** | `make legacy`（`make fireemblem8.gba`）— バイト一致デコンパイル作業専用。[`docs/ja/archival-decomp.md`](archival-decomp.md) 参照 |
 
 引数なしの `make`/`make all` は `tools/agbcc` 実行ファイルやライブラリを決して要求・ビルド・参照しません
 （issue #15、`Makefile` の `all:` ターゲットおよび `docs/quickstart.md` の「Modern GCC compile-only object cohort」参照）。
@@ -117,8 +117,8 @@ agbcc が取得・ビルドされるのは `make legacy`、`make fireemblem8.gba
 | `make legacy` / `make fireemblem8.gba` | アーカイブ agbcc 版 `fireemblem8.gba` | はい | いいえ（初回利用時に agbcc を取得） |
 | `make clean` / `make clean_fast` | ビルド成果物を削除（[`README.ja.md`](../../README.ja.md) 参照） | — | — |
 | `make assets-validate` / `make assets-generate` / `make assets-check` / `make assets-test` | アセットマニフェスト作成・生成・ドリフト検査・ホストテスト（[`../asset_manifest.md`](../asset_manifest.md) 参照） | いいえ | いいえ |
-| `make generated-data-validate` / `-generate` / `-check` / `-test` | 構造化コンテンツ作成（[`docs/generated_data_tutorial.md`](../generated_data_tutorial.md) 参照） | いいえ | いいえ |
-| `make localization-validate` / `make localization-generate` / `make localization-check` / `make localization-test` | 拡張ロケールレジストリ／カタログ作成とホストテスト（[`../localization.md`](../localization.md) 参照） | いいえ | いいえ |
+| `make generated-data-validate` / `-generate` / `-check` / `-test` | 構造化コンテンツ作成（[`docs/ja/generated_data_tutorial.md`](generated_data_tutorial.md) 参照） | いいえ | いいえ |
+| `make localization-validate` / `make localization-generate` / `make localization-check` / `make localization-test` | 拡張ロケールレジストリ／カタログ作成とホストテスト（[`localization.md`](localization.md) 参照） | いいえ | いいえ |
 | `make expansion-modern-starter-runtime-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #6 の有効／無効メカニクス + 危険範囲ランタイムマトリクス | はい | はい |
 | `make expansion-modern-aoe-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #42 の型付き AoE 有効リファレンス + デフォルト無効セマンティックランタイムマトリクス | はい | はい |
 | `make expansion-modern-hq-mixer-check MODERN_CONFIG=... MODERN_ABI=aapcs` | Issue #83 の有効／無効 HQ PCM ミキサー、リンカ予算、libmGBA PCM／割込バッファマトリクス | はい | はい |
@@ -235,7 +235,7 @@ Issue **#6**、**#10**、**#11**、**#13**、**#18** の実装は現在のソー
   メカニクスレジストリは型付きコールバック、8スロット、キー／ラベルのコピー保持、決定論的順序、明示的エラーコード、
   再入ガードを備えます。debug・release 双方で有効時およびデフォルト無効時のランタイム負例を実行し、コンテンツ
   プロファイルは現行 `scripts/upstream_port/verify.py` 手順の `modern-itemexpansion-check-debug` と
-  `modern-itemexpansion-check-release` で検証されます。[`../starter_features.md`](../starter_features.md) 参照。
+  `modern-itemexpansion-check-release` で検証されます。[`starter_features.md`](starter_features.md) 参照。
 - **#10 型付き ID:** コミット済み DEFAULT とビルドローカル ACTIVE 契約、利用者棚卸し、モダン専用
   アイテム上限 `0xCE` パイロットがサポート対象であり、そのデバッグ／リリースランタイムコマンドは現行
   アップストリーム移植検証器の `modern-itemexpansion-check-debug` と `modern-itemexpansion-check-release` です。
@@ -245,7 +245,7 @@ Issue **#6**、**#10**、**#11**、**#13**、**#18** の実装は現在のソー
 - **#11 デバッグツール:** リリース安全な設定ゲート、固定容量アクション API、タイトル／マップ／進撃準備入口、
   5種の有界ツール、スカラー診断がサポート対象です。完全デバッグ出力プロトコル、任意メモリエディタ、ROM 内対話型
   デバッガは主張しません。外部 ARM GDB は quickstart が導入する別個のサポート対象開発ツールです。
-  [`../debugtools.md`](../debugtools.md) 参照。
+  [`debugtools.md`](debugtools.md) 参照。
 - **#13 ランタイムハーネス:** 決定論的 JSON シナリオ／フィンガープリント、`GBA_PLAYTEST_HOST_ONLY=1`、
   タイムアウト／リトライ／来歴ポリシー、実 ROM 検証がサポート対象です。CI マトリクスは Ubuntu + `arm-none-eabi`
   のみであり、macOS/Homebrew は CI 証跡ではなく文書化されたローカルサポートです。
@@ -253,7 +253,7 @@ Issue **#6**、**#10**、**#11**、**#13**、**#18** の実装は現在のソー
   リゾルバ／キャッシュ、独立チェックサム付き設定、セーブ形式／エポック 2 移行優先順位、初回起動選択／修復、
   設定画面およびソフトリセット永続化、ソース／リンカ予算、ホスト／デバッグ／リリース／シフト／セーブの
   ランタイムマトリクスがサポート対象です。予約ロケールスロットにカタログ内容はなく、疑似ロケールは翻訳ではありません。
-  [`../localization.md`](../localization.md) および [`../save_format.md`](../save_format.md) 参照。
+  [`localization.md`](localization.md) および [`../save_format.md`](../save_format.md) 参照。
 - **#42 型付き AoE:** 固定容量の形状／フィルタ対象選定、決定論的効果実行、共通のアイテム／行動／AI 経路レジストリ、
   明示的な経験値／アニメ／イベント／AI／セーブ契約、およびデフォルトオフのプロジェクト中立な範囲回復リファレンスが
   モダン AAPCS ビルドでサポートされます。[`../aoe.md`](../aoe.md) 参照。
