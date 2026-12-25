@@ -1,5 +1,7 @@
 # Issue resolution policy
 
+🌐 **English** | [日本語](ja/issue-resolution-policy.md) | [简体中文](zh-Hans/issue-resolution-policy.md)
+
 This is the general Wave 0 governance document for closing issues and
 reviewing changes in this repository. For feature requests and bug fixes, the
 project-scoped

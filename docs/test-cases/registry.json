@@ -6,6 +6,7 @@
       "grado-native-visuals",
       "tester-case-catalog",
       "meaningful-test-evidence-policy",
+      "multilingual-documentation-sync",
       "mechanics-hook-registry",
       "full-hp-guard-sample",
       "danger-overlay-menu",
@@ -223,6 +224,18 @@
       "status": "current",
       "required_cases": [
         "TC-ASSETS-MAP-LINT-001"
+      ]
+    },
+    {
+      "id": "multilingual-documentation-sync",
+      "title": "Trilingual (en, ja, zh-Hans) README, core docs, and GitHub Wiki synchronization",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/627"
+      ],
+      "reference": "docs/multilingual_docs.md",
+      "status": "current",
+      "required_cases": [
+        "TC-DOCS-I18N-001"
       ]
     },
     {
@@ -8036,6 +8049,42 @@
         {
           "command": "python3 -B -m unittest scripts.modernize.tests.test_expansion_config.ProjectBootFingerprintSelectionTests -v",
           "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DOCS-I18N-001",
+      "title": "Multilingual README, docs, and Wiki sync enforces trilingual parity",
+      "feature_id": "multilingual-documentation-sync",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/627"
+      ],
+      "document": "docs/test-cases/foundation.md",
+      "anchor": "tc-docs-i18n-001-multilingual-readme-docs-and-wiki-sync-enforces-trilingual-parity",
+      "profiles": [
+        "Host-only documentation governance checkout (Python 3 stdlib; no ROM or emulator required)"
+      ],
+      "purpose": "Verify English (en), Japanese (ja), and Simplified Chinese (zh-Hans) README, core docs, and single-source GitHub Wiki portal pages remain synchronized with zero cross-language structural, command, token, table, link, reference, or script-hygiene conflicts.",
+      "prerequisites": "Repository root checkout with Python 3, docs/i18n/manifest.json, docs/i18n/wiki_portal.json, scripts/docs_i18n.py, scripts/check_docs.py, and examples/restoration-of-grado/wiki/generate_wiki.py.",
+      "actions": "Run python3 scripts/docs_i18n.py --check, python3 -m unittest scripts.docs_check_tests.test_docs_i18n -v, python3 scripts/check_docs.py --check --check-examples, and python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v.",
+      "expected_result": "All registered en, ja, and zh-Hans document sets pass reciprocal switcher, heading, fenced-code, inline technical-token, table-geometry, canonical/locale-preferred link, issue/case reference, and script-hygiene parity checks, and all 109 generated Wiki pages (including Home.md, Home-JA.md, Home-ZH.md, and _Sidebar.md) resolve every repository blob link and internal Wiki slug cleanly.",
+      "negative_control": "test_docs_i18n.py injects orphan translations, missing/asymmetric language switchers, heading mismatches, altered fenced code commands, mismatched inline technical tokens, altered table row/column counts, English-fallback links when localized mirrors exist, issue/case reference drift, untranslated or mixed-script leakage, placeholders, broken Wiki blob links, stale local Wiki checkouts (--check-wiki), and canonical-only Git diffs (--check-diff), verifying each fails closed.",
+      "interactions": "Integrates directly into scripts/check_docs.py and shares single-source Wiki framework portal rendering with examples/restoration-of-grado/wiki/generate_wiki.py; conflicts: none.",
+      "save_compatibility": "Zero ROM, RAM, configuration, or save-format impact; EXPANSION_SAVE_COMPAT_EPOCH unchanged.",
+      "cleanup": "Temporary fixture repositories are removed automatically on test exit.",
+      "limitations": "Static parity and --check-diff enforce deterministic sync without committed hash ledgers; prose idiomaticity remains covered by normal PR review.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.docs_check_tests.test_docs_i18n -v",
+          "evidence": "scripts/docs_check_tests/test_docs_i18n.py"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check --check-examples",
+          "evidence": "scripts/check_docs.py"
+        },
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }

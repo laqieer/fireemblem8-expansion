@@ -1,5 +1,7 @@
 # Project governance
 
+🌐 **English** | [日本語](ja/project-governance.md) | [简体中文](zh-Hans/project-governance.md)
+
 This is the entry point for contribution governance, security reporting,
 copyright/provenance boundaries, credits, and the support/compatibility
 policy. It links to the deeper, single-source-of-truth documents rather

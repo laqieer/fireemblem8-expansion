@@ -1,5 +1,7 @@
 # Documentation index
 
+🌐 **English** | [日本語](ja/README.md) | [简体中文](zh-Hans/README.md)
+
 This is the authoritative entry point for this repository's documentation.
 The project's default, supported path is a **modern `arm-none-eabi`
 GCC/AAPCS release framework**; the original agbcc-based decompilation
@@ -40,6 +42,7 @@ and are checked by CI.
 | Author a safe Tiled chapter map layout | [`tmx_map_layouts.md`](tmx_map_layouts.md) |
 | Lint or auto-fix chapter map tile transitions, halos, and shadows | [`map_quality_lint.md`](map_quality_lint.md) |
 | Author expansion-localized UI text/locales | [`localization.md`](localization.md) |
+| Keep README, core docs, and GitHub Wiki synchronized across English, Japanese, and Simplified Chinese | [`multilingual_docs.md`](multilingual_docs.md) |
 | Build or verify the patch-only maximal profile artifact | [`patch_release.md`](patch_release.md) |
 | Generate or test localized full-game message catalogs | [`game_localization_catalog.md`](game_localization_catalog.md) |
 | Evaluate and deliver a feature request or bug fix with Copilot | [`development-workflow`](../.github/skills/development-workflow/SKILL.md) |
@@ -195,6 +198,7 @@ and
 | [`game_localization_catalog.md`](game_localization_catalog.md) | Current | Full-game FE8U-indexed CJK catalog generation, runtime bounds, and synthetic link gate |
 | [`documentation-inventory.md`](documentation-inventory.md) | Current | Exact recognized-Markdown inventory |
 | [`external-link-registry.md`](external-link-registry.md) | Current | Offline URL ownership/status coverage |
+| [`multilingual_docs.md`](multilingual_docs.md) | Current | Trilingual (`en`, `ja`, `zh-Hans`) README, core docs, and Wiki synchronization contract (issue #627) |
 | [`upstream-porting.md`](upstream-porting.md) | Current | Canonical upstream drift tooling (issue #12) |
 | [`issue-resolution-policy.md`](issue-resolution-policy.md) | Current, general policy | Issue evidence / review / legal-boundary governance; the development workflow skill overrides conflicts |
 | [`dump_extraction_plan.md`](dump_extraction_plan.md) | Archival | Raw-blob-to-source extraction workflow |

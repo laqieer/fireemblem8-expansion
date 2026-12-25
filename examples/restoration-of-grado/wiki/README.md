@@ -15,8 +15,10 @@ wiki with a direct language-switcher bar on every page:
 - **Simplified Chinese (`zh-Hans`)**: `Restoration-of-Grado-ZH` (35 pages)
 - **English (`en`)**: `Restoration-of-Grado-EN` (35 pages)
 - **Japanese (`ja`)**: `Restoration-of-Grado-JA` (35 pages)
-- Plus root navigation `Home.md` and `_Sidebar.md` (preserving all framework
-  portal links) — **107 Markdown pages + 22 rendered Live Game Map PNGs
+- Plus trilingual root framework navigation `Home.md`, `Home-JA.md`,
+  `Home-ZH.md`, and `_Sidebar.md` (rendered from the repository's single
+  source `docs/i18n/wiki_portal.json` + `docs/i18n/manifest.json` via
+  `scripts/docs_i18n.py`) — **109 Markdown pages + 22 rendered Live Game Map PNGs
   (`images/maps/CH00.png`..`CHFINAL.png`) + 26 playable character portrait PNGs
   (`images/portraits/<slug>.png`)**.
 
@@ -52,10 +54,10 @@ when publishing to the external wiki repository and are never committed to the m
 ## Usage
 
 ```bash
-# Validate all 107 trilingual wiki pages in memory
+# Validate all 109 trilingual wiki pages in memory
 python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate
 
-# Regenerate all 107 Markdown pages + 22 annotated Live Game Map PNGs
+# Regenerate all 109 Markdown pages + 22 annotated Live Game Map PNGs
 python3 examples/restoration-of-grado/wiki/generate_wiki.py \
     --out-dir /path/to/fireemblem8-expansion.wiki \
     --validate
@@ -79,9 +81,10 @@ No built ROM, emulator, save file, or network access is required.
 
 1. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v`.
 2. Run `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
-3. Confirm all 107 Markdown pages emit deterministically (`Home.md`,
-   `_Sidebar.md`, and 35 symmetric pages per locale: portal, 22 chapter
-   walkthroughs, and 12 detailed game-data/differences/story/play guides) plus
+3. Confirm all 109 Markdown pages emit deterministically (`Home.md`,
+   `Home-JA.md`, `Home-ZH.md`, `_Sidebar.md`, and 35 symmetric pages per
+   locale: portal, 22 chapter walkthroughs, and 12 detailed
+   game-data/differences/story/play guides) plus
    all 22 annotated Live Game Map PNGs (`images/maps/CH00.png`..`CHFINAL.png`)
    and all 26 playable character 80×72 RGBA portrait PNGs
    (`images/portraits/<slug>.png`).

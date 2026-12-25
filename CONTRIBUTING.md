@@ -114,7 +114,7 @@ ROM/RAM, generated-data, or localization changes.
 | **Localization** | `texts/expansion/registry.json`, `texts/expansion/catalog.<locale>.json` | `make localization-validate`, `make localization-generate`, `make localization-test` — see [`docs/localization.md`](docs/localization.md) |
 | **Shared text generation** | `scripts/texttools/textprocess.py`, `texts/` | `python3 -m unittest scripts.texttools.tests.test_textprocess_publication -v` — see [`docs/text_generation.md`](docs/text_generation.md) for atomic per-file publication and controlled reader/concurrency evidence |
 | **C/runtime code** (modern framework) | `src/`, `include/` | `make expansion-modern-toolchain-check`, `make expansion-modern-cohort` (or `-all`), `make expansion-modern-elf`, `make expansion-modern-rom`, `make expansion-modern-boot-check` — see [`docs/quickstart.md`](docs/quickstart.md) |
-| **Docs** | `README.md`, `CONTRIBUTING.md`, `docs/*.md` | Verify every relative link resolves and every referenced command actually exists |
+| **Docs** | `README*.md`, `CONTRIBUTING.md`, `docs/*.md`, `docs/{ja,zh-Hans}/*.md`, `docs/i18n/*.json` | Update `en`, `ja`, and `zh-Hans` together for any doc in `docs/i18n/manifest.json` and run `python3 scripts/docs_i18n.py --check --check-diff origin/master` plus `python3 scripts/check_docs.py --check --check-examples` — see [`docs/multilingual_docs.md`](docs/multilingual_docs.md) |
 | **Upstream-port tracking** | `config/upstream-port-state.json` (via CLI only) | `python3 -m scripts.upstream_port scan/drift/report/update-state/verify` — see [`docs/upstream-porting.md`](docs/upstream-porting.md) |
 | **Archival/decomp matching** | `asm/`, `src/` (agbcc-matched) | `make legacy` — see [`docs/archival-decomp.md`](docs/archival-decomp.md) |
 

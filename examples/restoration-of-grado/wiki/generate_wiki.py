@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 107 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
+Generates 109 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
 26 playable character portrait PNGs modeled after fireemblem.net/fe/fe8/index.htm:
-  - Preserves framework navigation in Home.md and _Sidebar.md while adding
-    Restoration of Grado trilingual portals.
+  - Emits trilingual framework navigation (`Home.md`, `Home-JA.md`, `Home-ZH.md`,
+    and `_Sidebar.md`) from the repository's single source of truth
+    (`docs/i18n/wiki_portal.json` + `docs/i18n/manifest.json` via `scripts/docs_i18n.py`).
   - Emits 35 player-facing pages in each of the 3 game-supported languages:
       * Simplified Chinese (zh-Hans -> *-ZH*)
       * English (en -> *-EN*)
@@ -41,25 +42,14 @@ import data_loader  # noqa: E402
 import i18n  # noqa: E402
 import render_maps  # noqa: E402
 import render_portraits  # noqa: E402
+import wiki_slugs  # noqa: E402
+from scripts import docs_i18n  # noqa: E402
 
-LOCALES = data_loader.LOCALES
-LOCALE_SLUG = data_loader.LOCALE_SLUG
+LOCALES = wiki_slugs.GRADO_LOCALES
+LOCALE_SLUG = wiki_slugs.GRADO_LOCALE_SLUG
 WPN_RANK_LETTER = data_loader.WPN_RANK_LETTER
 
-DATA_PAGES: tuple[tuple[str, str], ...] = (
-    ("Differences",            "page_differences"),
-    ("Characters-Recruitment", "page_recruit"),
-    ("Characters-Stats",       "page_stats"),
-    ("Characters-Growths",     "page_growths"),
-    ("Classes",                "page_classes"),
-    ("Items",                  "page_items"),
-    ("Shops-Chests",           "page_shops"),
-    ("Supports",               "page_supports"),
-    ("Mechanics",              "page_mechanics"),
-    ("Choices-Endings",        "page_choices"),
-    ("Bosses",                 "page_bosses"),
-    ("Play-Guide",             "page_play"),
-)
+DATA_PAGES: tuple[tuple[str, str], ...] = wiki_slugs.GRADO_DATA_PAGES
 
 # Compact ASCII tactical map glyphs (100% original data-derived, zero bitmap copyright issues)
 TERRAIN_CHAR: dict[str, str] = {
@@ -353,130 +343,41 @@ def compute_expected_stats(
     return stats
 
 
-def render_home_md() -> str:
-    """Render root Home.md preserving framework portal + adding trilingual Grado player wiki."""
-    return """# Fire Emblem 8 Expansion
-
-Welcome to the project wiki for
-[`fireemblem8-expansion`](https://github.com/laqieer/fireemblem8-expansion),
-a modern GCC/AAPCS framework for building Fire Emblem: The Sacred Stones
-expansions.
-
-> **Documentation policy:** for the core framework, the versioned Markdown files
-> in the repository (`docs/`) remain the authoritative technical documentation
-> and are checked by CI. For the playable example campaign (**Restoration of
-> Grado**), this wiki also hosts complete trilingual player walkthroughs and
-> game data generated directly from the repository's live game sources.
-
-## Example Project Player Wiki — Restoration of Grado
-
-Complete chapter-by-chapter walkthroughs (22 chapters), character recruitment,
-base stats, growth rates & Lv.20 averages, class caps & promotions, weapons &
-items, shops & chests, supports, combat formulas, branching choices, and all
-endings in all **3 supported in-game languages**:
-
-| Language | Player Wiki Portal | Direct Highlights |
-| --- | --- | --- |
-| **简体中文 (Simplified Chinese)** | [《古拉德复兴录》攻略与资料首页](Restoration-of-Grado-ZH) | [与原版区别](Restoration-of-Grado-ZH-Differences) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [全武器道具](Restoration-of-Grado-ZH-Items) · [分支与结局](Restoration-of-Grado-ZH-Choices-Endings) |
-| **English** | [Restoration of Grado — Walkthrough & Data Home](Restoration-of-Grado-EN) | [Differences vs FE8](Restoration-of-Grado-EN-Differences) · [Recruitment](Restoration-of-Grado-EN-Characters-Recruitment) · [Weapons & Items](Restoration-of-Grado-EN-Items) · [Choices & Endings](Restoration-of-Grado-EN-Choices-Endings) |
-| **日本語 (Japanese)** | [『グラド復興記』攻略＆データベース トップ](Restoration-of-Grado-JA) | [原作との違い](Restoration-of-Grado-JA-Differences) · [仲間加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [武器・アイテム](Restoration-of-Grado-JA-Items) · [分岐・ED一覧](Restoration-of-Grado-JA-Choices-Endings) |
-
-## Quick start (Framework)
-
-From a repository checkout:
-
-```bash
-./scripts/quickstart.sh
-```
-
-This installs or verifies the supported modern toolchain, builds the release
-ROM, and runs the deterministic boot check. The original agbcc build remains
-available only through the explicit archival path.
-
-- [Full quick-start guide](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/quickstart.md)
-- [Supported hosts, toolchains, and targets](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/framework-support.md)
-
-## Contributor paths
-
-| Goal | Authoritative guide |
-| --- | --- |
-| Understand the framework | [Architecture](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/architecture.md) |
-| Author characters, classes, items, chapters, and events | [Generated-data tutorial](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/generated_data_tutorial.md) |
-| Enable or extend starter mechanics and Threat Range | [Starter features](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/starter_features.md) |
-| Author expansion UI text and locale catalogs | [Localization](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/localization.md) |
-| Debug or add deterministic runtime scenarios | [Debug tools](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/debugtools.md) and [gba-playtest](https://github.com/laqieer/fireemblem8-expansion/blob/master/tools/gba-playtest/README.md) |
-| Contribute code or documentation | [Contribution guide](https://github.com/laqieer/fireemblem8-expansion/blob/master/CONTRIBUTING.md) |
-| Perform archival byte-matching work | [Archival decomp guide](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/archival-decomp.md) |
-
-## Supported and archival lanes
-
-- **Supported:** modern `arm-none-eabi` GCC with AAPCS. A bare `make` builds
-  and boot-verifies this lane.
-- **Archival:** agbcc matching through `make legacy` or
-  `./scripts/quickstart.sh --legacy`. It is not a release framework lane.
-
-See the
-[documentation index](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/README.md)
-for every maintained guide and subsystem reference.
-
-## Legal and release boundary
-
-The build requires no original ROM. A legally obtained `baserom.gba` is
-optional and used only for archival disassembly comparison. Do not distribute
-ROMs, saves, savestates, patches, generated binary outputs, or unapproved game
-assets.
-
-The repository currently publishes source development on `master`; a public
-versioned release remains subject to the repository's provenance and human
-approval gates.
-
-- [Project governance](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/project-governance.md)
-- [Issue resolution policy](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/issue-resolution-policy.md)
-"""
+def get_home_slugs(repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    """Read validated framework Home slugs from ``docs/i18n/wiki_portal.json``."""
+    return docs_i18n.get_wiki_home_pages(str(repo_root))
 
 
-def render_sidebar_md() -> str:
-    return """**Fire Emblem 8 Expansion**
-
-- [Home](Home)
-
-**Restoration of Grado Wiki**
-
-- 🇨🇳 [简体中文首页](Restoration-of-Grado-ZH)
-  - [与原版区别](Restoration-of-Grado-ZH-Differences) · [人物加入](Restoration-of-Grado-ZH-Characters-Recruitment) · [能力](Restoration-of-Grado-ZH-Characters-Stats) · [成长](Restoration-of-Grado-ZH-Characters-Growths)
-  - [职业](Restoration-of-Grado-ZH-Classes) · [道具](Restoration-of-Grado-ZH-Items) · [商店宝箱](Restoration-of-Grado-ZH-Shops-Chests)
-  - [支援](Restoration-of-Grado-ZH-Supports) · [公式](Restoration-of-Grado-ZH-Mechanics) · [结局](Restoration-of-Grado-ZH-Choices-Endings)
-- 🇬🇧 [English Home](Restoration-of-Grado-EN)
-  - [Diffs vs FE8](Restoration-of-Grado-EN-Differences) · [Recruits](Restoration-of-Grado-EN-Characters-Recruitment) · [Stats](Restoration-of-Grado-EN-Characters-Stats) · [Growths](Restoration-of-Grado-EN-Characters-Growths)
-  - [Classes](Restoration-of-Grado-EN-Classes) · [Items](Restoration-of-Grado-EN-Items) · [Shops/Chests](Restoration-of-Grado-EN-Shops-Chests)
-  - [Supports](Restoration-of-Grado-EN-Supports) · [Formulas](Restoration-of-Grado-EN-Mechanics) · [Endings](Restoration-of-Grado-EN-Choices-Endings)
-- 🇯🇵 [日本語トップ](Restoration-of-Grado-JA)
-  - [原作との違い](Restoration-of-Grado-JA-Differences) · [加入表](Restoration-of-Grado-JA-Characters-Recruitment) · [初期値](Restoration-of-Grado-JA-Characters-Stats) · [成長率](Restoration-of-Grado-JA-Characters-Growths)
-  - [クラス](Restoration-of-Grado-JA-Classes) · [武器道具](Restoration-of-Grado-JA-Items) · [店・宝箱](Restoration-of-Grado-JA-Shops-Chests)
-  - [支援](Restoration-of-Grado-JA-Supports) · [計算式](Restoration-of-Grado-JA-Mechanics) · [分岐・ED](Restoration-of-Grado-JA-Choices-Endings)
-
-**Authoritative repository docs**
-
-- [Documentation index](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/README.md)
-- [Quick start](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/quickstart.md)
-- [Architecture](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/architecture.md)
-- [Generated data](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/generated_data_tutorial.md)
-- [Starter features](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/starter_features.md)
-- [Localization](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/localization.md)
-- [Debug tools](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/debugtools.md)
-- [Contributing](https://github.com/laqieer/fireemblem8-expansion/blob/master/CONTRIBUTING.md)
-- [Governance](https://github.com/laqieer/fireemblem8-expansion/blob/master/docs/project-governance.md)
-"""
+def render_framework_pages(repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    """Render trilingual Home pages and _Sidebar.md from single source."""
+    return docs_i18n.render_wiki_framework_pages(str(repo_root))
 
 
-def render_portal(g: data_loader.GradoGameData, locale: str) -> str:
+def render_home_md(locale: str = "en", repo_root: Path = REPO_ROOT) -> str:
+    """Render localized root Home page from docs/i18n/wiki_portal.json."""
+    home_slugs = get_home_slugs(repo_root)
+    return render_framework_pages(repo_root)[f"{home_slugs[locale]}.md"]
+
+
+def render_sidebar_md(repo_root: Path = REPO_ROOT) -> str:
+    """Render trilingual _Sidebar.md from docs/i18n/wiki_portal.json."""
+    return render_framework_pages(repo_root)["_Sidebar.md"]
+
+
+def render_portal(
+    g: data_loader.GradoGameData,
+    locale: str,
+    home_slugs: dict[str, str] | None = None,
+) -> str:
     u = i18n.UI[locale]
+    resolved_homes = home_slugs if home_slugs is not None else get_home_slugs(REPO_ROOT)
+    home_slug = resolved_homes[locale]
     lines: list[str] = [
         f"# {u['game_title']}",
         "",
         f"*{u['game_subtitle']}*",
         "",
-        f"{lang_switcher(locale)} · [{u['back_to_framework']}](Home)",
+        f"{lang_switcher(locale)} · [{u['back_to_framework']}]({home_slug})",
         "",
         f"## {u['section_overview']}",
         "",
@@ -1535,14 +1436,12 @@ def render_play_guide(locale: str) -> str:
     ]) + "\n"
 
 
-def build_all_pages(g: data_loader.GradoGameData) -> dict[str, str]:
-    """Generate the complete 104-file GitHub Wiki dictionary (`filename.md -> content`)."""
-    pages: dict[str, str] = {
-        "Home.md": render_home_md(),
-        "_Sidebar.md": render_sidebar_md(),
-    }
+def build_all_pages(g: data_loader.GradoGameData, repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    """Generate the complete 109-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
+    home_slugs = get_home_slugs(repo_root)
+    pages: dict[str, str] = render_framework_pages(repo_root)
     for locale in LOCALES:
-        pages[f"{page_name(locale)}.md"] = render_portal(g, locale)
+        pages[f"{page_name(locale)}.md"] = render_portal(g, locale, home_slugs=home_slugs)
         for idx, ch in enumerate(g.chapters):
             pages[f"{page_name(locale, ch.slug)}.md"] = render_chapter(g, ch, idx, locale)
         pages[f"{page_name(locale, 'Differences')}.md"] = render_differences(g, locale)
@@ -1593,13 +1492,19 @@ def _extract_page_anchors(content: str) -> set[str]:
     return anchors
 
 
-def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[str]:
+def validate_pages(
+    pages: dict[str, str],
+    g: data_loader.GradoGameData,
+    repo_root: Path = REPO_ROOT,
+    home_slugs: dict[str, str] | None = None,
+) -> list[str]:
     """Run strict structural, link-closure, fragment-anchor, slug-uniqueness, and trilingual parity checks."""
     errors: list[str] = []
+    resolved_homes = home_slugs if home_slugs is not None else get_home_slugs(repo_root)
 
     # 1. Exact page count & case-insensitive unique GitHub Wiki slugs
     expected_per_locale = 1 + len(g.chapters) + len(DATA_PAGES)
-    expected_total = 2 + len(LOCALES) * expected_per_locale
+    expected_total = 4 + len(LOCALES) * expected_per_locale
     if len(pages) != expected_total:
         errors.append(f"Expected {expected_total} wiki pages, got {len(pages)}")
 
@@ -1668,7 +1573,19 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
                 if not frag or frag not in anchors_by_slug.get(page_part, set()):
                     errors.append(f"{fn}: broken fragment wikilink -> [[{wl}]]")
 
-    # 3. Verify 3-language symmetry & language switcher on every Grado page
+    # 3. Verify 3-language symmetry & language switcher on Home pages and every Grado page
+    for loc, slug in resolved_homes.items():
+        fn = f"{slug}.md"
+        if fn not in pages:
+            errors.append(f"Missing trilingual framework Home page: {fn}")
+            continue
+        content = pages[fn]
+        for other_loc, other_slug in resolved_homes.items():
+            if other_loc == loc:
+                continue
+            if f"]({other_slug})" not in content:
+                errors.append(f"{fn}: missing framework Home switcher link to {other_slug}")
+
     for suffix in [""] + [ch.slug for ch in g.chapters] + [dp[0] for dp in DATA_PAGES]:
         for loc in LOCALES:
             fn = f"{page_name(loc, suffix)}.md"
@@ -1760,6 +1677,10 @@ def validate_pages(pages: dict[str, str], g: data_loader.GradoGameData) -> list[
                 if bad_zh in content:
                     errors.append(f"{fn}: leaked Simplified Chinese token {bad_zh}")
 
+    # 6. Run shared framework-portal live-path, fragment, and Home-parity validation before publishing.
+    for finding in docs_i18n.validate_wiki_framework_portal(str(repo_root)):
+        errors.append(f"{finding.file}: {finding.message}")
+
     return errors
 
 
@@ -1779,10 +1700,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     g = data_loader.load_game_data(args.repo_root)
-    pages = build_all_pages(g)
+    pages = build_all_pages(g, repo_root=args.repo_root)
 
     if args.validate or args.out_dir is None:
-        errors = validate_pages(pages, g)
+        errors = validate_pages(pages, g, repo_root=args.repo_root)
         if errors:
             for err in errors[:30]:
                 print(f"ERROR: {err}", file=sys.stderr)
@@ -1803,7 +1724,7 @@ def main(argv: list[str] | None = None) -> int:
             portrait_count = len(written_portraits)
         print(f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, and {portrait_count} portrait PNGs to {args.out_dir}")
     else:
-        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home + _Sidebar)")
+        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home/Home-JA/Home-ZH + _Sidebar)")
     return 0
 
 

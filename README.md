@@ -1,5 +1,7 @@
 # Fire Emblem 8 Expansion
 
+🌐 **English** | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md)
+
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
 A **Fire Emblem: The Sacred Stones (GBA) expansion framework**, built and
@@ -127,6 +129,7 @@ optional navigation; no wiki is required for that path.
 - **Architecture overview**: [`docs/architecture.md`](docs/architecture.md)
 - **Contribution/security/copyright governance**: [`docs/project-governance.md`](docs/project-governance.md)
 - **Issue closure and review policy**: [`docs/issue-resolution-policy.md`](docs/issue-resolution-policy.md)
+- **Multilingual README / docs / wiki sync**: [`docs/multilingual_docs.md`](docs/multilingual_docs.md)
 
 ## Historical upstream `[historical upstream]`
 

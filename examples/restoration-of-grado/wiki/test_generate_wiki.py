@@ -28,10 +28,69 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         cls.pages = generate_wiki.build_all_pages(cls.game)
 
     def test_exact_page_count_and_validation_clean(self) -> None:
-        # Home + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 107
-        self.assertEqual(len(self.pages), 107)
+        # Home + Home-JA + Home-ZH + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 109
+        self.assertEqual(len(self.pages), 109)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
+
+    def test_trilingual_framework_home_and_sidebar_parity(self) -> None:
+        for fn in ("Home.md", "Home-JA.md", "Home-ZH.md", "_Sidebar.md"):
+            self.assertIn(fn, self.pages)
+        self.assertIn("[日本語](Home-JA)", self.pages["Home.md"])
+        self.assertIn("[简体中文](Home-ZH)", self.pages["Home.md"])
+        self.assertIn("blob/master/docs/ja/quickstart.md", self.pages["Home-JA.md"])
+        self.assertIn("blob/master/docs/zh-Hans/quickstart.md", self.pages["Home-ZH.md"])
+        self.assertIn("](Home-JA)", self.pages["Restoration-of-Grado-JA.md"])
+        self.assertIn("](Home-ZH)", self.pages["Restoration-of-Grado-ZH.md"])
+        self.assertIn("](Home)", self.pages["Restoration-of-Grado-EN.md"])
+
+    def test_custom_configured_home_slugs_propagate_to_portal_and_validation(self) -> None:
+        import json
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            shutil.copytree(REPO_ROOT / "docs/i18n", fake_root / "docs/i18n")
+            manifest = json.loads((fake_root / "docs/i18n/manifest.json").read_text(encoding="utf-8"))
+            portal_path = fake_root / "docs/i18n/wiki_portal.json"
+            portal = json.loads(portal_path.read_text(encoding="utf-8"))
+            needed_paths = {"Makefile"}
+            for doc in manifest["documents"]:
+                needed_paths.update(doc["locales"].values())
+            for field in ("quickstart_links", "governance_links", "sidebar_docs"):
+                for item in portal[field]:
+                    needed_paths.add(item["doc"])
+            for row in portal["contributor_paths"]:
+                for lk in row["links"]:
+                    needed_paths.add(lk["doc"])
+            for rel in needed_paths:
+                dst = fake_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO_ROOT / rel, dst)
+
+            portal["home_pages"] = {"en": "Portal-EN", "ja": "Portal-JA", "zh-Hans": "Portal-ZH"}
+            portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
+
+            custom_pages = generate_wiki.build_all_pages(self.game, repo_root=fake_root)
+            self.assertEqual(len(custom_pages), 109)
+            self.assertIn("Portal-EN.md", custom_pages)
+            self.assertIn("Portal-JA.md", custom_pages)
+            self.assertIn("Portal-ZH.md", custom_pages)
+            self.assertIn("](Portal-JA)", custom_pages["Restoration-of-Grado-JA.md"])
+            self.assertIn("](Portal-ZH)", custom_pages["Restoration-of-Grado-ZH.md"])
+            self.assertIn("](Portal-EN)", custom_pages["Restoration-of-Grado-EN.md"])
+            self.assertEqual(generate_wiki.validate_pages(custom_pages, self.game, repo_root=fake_root), [])
+
+            # Negative control: broken repo file in wiki_portal.json fails generate_wiki.validate_pages before publishing.
+            portal["quickstart_links"].append(
+                {"doc": "docs/does-not-exist.md", "label": {"en": "Bad", "ja": "不正", "zh-Hans": "无效"}}
+            )
+            portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
+            broken_pages = generate_wiki.build_all_pages(self.game, repo_root=fake_root)
+            broken_errs = generate_wiki.validate_pages(broken_pages, self.game, repo_root=fake_root)
+            self.assertTrue(
+                any("links to missing repo file 'docs/does-not-exist.md'" in e for e in broken_errs),
+                broken_errs,
+            )
 
     def test_deterministic_regeneration(self) -> None:
         second = generate_wiki.build_all_pages(self.game)
@@ -60,8 +119,10 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             rc = generate_wiki.main(["--repo-root", str(REPO_ROOT), "--out-dir", str(out_dir), "--validate"])
             self.assertEqual(rc, 0)
             written = sorted(p.name for p in out_dir.glob("*.md"))
-            self.assertEqual(len(written), 107)
+            self.assertEqual(len(written), 109)
             self.assertIn("Home.md", written)
+            self.assertIn("Home-JA.md", written)
+            self.assertIn("Home-ZH.md", written)
             self.assertIn("_Sidebar.md", written)
             for slug in ("ZH", "EN", "JA"):
                 self.assertIn(f"Restoration-of-Grado-{slug}.md", written)
@@ -631,7 +692,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], am_wrong_std))
 
     def test_all_generated_wiki_pages_free_of_drifted_terminology(self) -> None:
-        """TC-GRADO-TEXT-CONSISTENCY-001: all 107 generated wiki pages stay aligned with adapter.py terminology (#623)."""
+        """TC-GRADO-TEXT-CONSISTENCY-001: all 109 generated wiki pages stay aligned with adapter.py terminology (#623)."""
         adapter_spec = importlib.util.spec_from_file_location(
             "grado_text_adapter_wiki",
             REPO_ROOT / "examples/restoration-of-grado/text/adapter.py",
