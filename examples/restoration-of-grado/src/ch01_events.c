@@ -167,19 +167,19 @@ static const struct UnitDefinition sGradoCh01RevaJoin[] = {
 
 /* CH-01 Normal/Hard enemy formation (X1..X8 + Boss Garr). */
 static const struct UnitDefinition sGradoCh01EnemiesNormal[] = {
-    /* X1: Brigand Lv5 targeting Village 1 (5,4) */
+    /* X1: Brigand Lv5 targeting Village 1 (5,4); waits Turn 1 so player & Amelia can contest both villages */
     {
         .charIndex = GRADO_CHAR_CH01_BRIGAND,
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 5,
         .autolevel = TRUE,
-        .xPosition = 7,
-        .yPosition = 4,
+        .xPosition = 11,
+        .yPosition = 2,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_00, AI_B_04, 0, 0 },
+        .ai = { AI_A_00, AI_B_11, 0, 0 },
     },
-    /* X2: Brigand Lv4 Hand Axe targeting Village 2 (11,7) */
+    /* X2: Brigand Lv4 Hand Axe targeting Village 2 (11,7); waits Turn 1 so Amelia (4T) & Duessel (3T) can save Reva */
     {
         .charIndex = GRADO_CHAR_CH01_BRIGAND,
         .classIndex = CLASS_BRIGAND,
@@ -187,9 +187,9 @@ static const struct UnitDefinition sGradoCh01EnemiesNormal[] = {
         .level = 4,
         .autolevel = TRUE,
         .xPosition = 15,
-        .yPosition = 7,
+        .yPosition = 1,
         .items = { ITEM_AXE_HANDAXE },
-        .ai = { AI_A_00, AI_B_04, 0, 0 },
+        .ai = { AI_A_00, AI_B_11, 0, 0 },
     },
     /* X3: Deserter Mercenary Lv5 (drops Iron Sword) */
     {
@@ -287,10 +287,10 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .allegiance = FACTION_ID_RED,
         .level = 3,
         .autolevel = TRUE,
-        .xPosition = 7,
-        .yPosition = 4,
+        .xPosition = 11,
+        .yPosition = 2,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_00, AI_B_04, 0, 0 },
+        .ai = { AI_A_00, AI_B_11, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_CH01_BRIGAND,
@@ -299,9 +299,9 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .level = 2,
         .autolevel = TRUE,
         .xPosition = 15,
-        .yPosition = 7,
+        .yPosition = 1,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_00, AI_B_04, 0, 0 },
+        .ai = { AI_A_00, AI_B_11, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_CH01_DESERTER,

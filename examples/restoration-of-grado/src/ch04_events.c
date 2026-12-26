@@ -76,26 +76,26 @@ static const struct UnitDefinition sGradoCh04NpcUnits[] = {
 };
 
 static const struct UnitDefinition sGradoCh04EnemiesNormal[] = {
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 8,  .yPosition = 2, .items = { ITEM_AXE_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1, .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 16, .yPosition = 4, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 15, .yPosition = 6, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_MOGALL,    .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 14, .yPosition = 5, .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 10, .yPosition = 1, .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 8,  .yPosition = 2,  .items = { ITEM_AXE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 10, .yPosition = 2,  .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1,  .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 17, .yPosition = 3,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 17, .yPosition = 4,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 17, .yPosition = 11, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_MOGALL,    .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 17, .yPosition = 2,  .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 6, .autolevel = TRUE, .xPosition = 10, .yPosition = 1,  .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_CH04_HAGEN,    .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 9, .xPosition = 9, .yPosition = 1, .itemDrop = TRUE, .items = { ITEM_AXE_STEEL, ITEM_AXE_HANDAXE, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
 static const struct UnitDefinition sGradoCh04EnemiesEasy[] = {
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 8,  .yPosition = 2, .items = { ITEM_AXE_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1, .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 16, .yPosition = 4, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 15, .yPosition = 6, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 1, .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 8,  .yPosition = 2,  .items = { ITEM_AXE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 2,  .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1,  .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 17, .yPosition = 3,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 17, .yPosition = 4,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 17, .yPosition = 11, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 1,  .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_CH04_HAGEN,    .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 8, .xPosition = 9, .yPosition = 1, .itemDrop = TRUE, .items = { ITEM_AXE_STEEL, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };

@@ -58,9 +58,9 @@ static const struct UnitDefinition sGradoCh13Refugees[] = {
 };
 
 static const struct UnitDefinition sGradoCh13Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH13_WYVERN_OLD, .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 8,  .yPosition = 3, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH13_WYVERN_OLD, .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 10, .yPosition = 3, .items = { ITEM_LANCE_JAVELIN }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH13_MONSTER,    .classIndex = CLASS_GARGOYLE,     .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 12, .yPosition = 4, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH13_WYVERN_OLD, .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 8,  .yPosition = 3, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH13_WYVERN_OLD, .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 10, .yPosition = 3, .items = { ITEM_LANCE_JAVELIN }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH13_MONSTER,    .classIndex = CLASS_GARGOYLE,     .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 16, .yPosition = 2, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_BALDRIC,         .classIndex = CLASS_WYVERN_LORD,  .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 14, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_LANCE_SPEAR, ITEM_ORIONSBOLT }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };

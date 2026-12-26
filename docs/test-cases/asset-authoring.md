@@ -1083,6 +1083,83 @@ Temporary build and wiki-validation directories are removed automatically on
 test exit. Subjective map aesthetics remain supplementary visual inspection
 alongside deterministic subtile-seam, shadow-backing, runtime, and wiki checks.
 
+## TC-GRADO-CHAPTER-FEASIBILITY-001: 22-chapter mission feasibility, multi-turn village counterplay, and Turn-1 NPC survival
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #647](https://github.com/laqieer/fireemblem8-expansion/issues/647).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`)
+  across Easy, Normal, and Hard difficulties, plus default vanilla negative
+  control (`FE8_PROJECT=default`).
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  Pillow, host GCC, modern `arm-none-eabi` toolchain, and `libmGBA`.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`.
+2. Run native Grado slice checks covering modified chapters (`m1`, `m2`, `m4`,
+   `m5`, `m6`, `m9`).
+3. Build `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs`
+   and run live headless `libmGBA` verification on CH-01 (confirming Village 1
+   `(5,4)` and Village 2 `(11,7)` survive through Turn 3 / Turn 4 Player Phase
+   so Amelia can visit `(11,7)` and recruit Reva), CH-04 (`grado-m2-ch04-play-suspend`
+   and `resume-to-ch05`), and CH-13 (`grado-m5-ch13-baldric-equipable-live`).
+
+### Expected result
+
+Across all 22 Restoration of Grado chapters (`CH00`–`CHFINAL`):
+every `AI_B_04`/`AI_B_05`/`AI_B_11` village/chest pillager allows the chapter's
+actual starting player squad to reach or intercept every village before pillage
+(in CH-01, X1 at `(11,2)` and X2 at `(15,1)` with `AI_A_00, AI_B_11` wait Turn 1
+so Village 1 `(5,4)` cannot be pillaged before Turn 3 EP and Village 2 `(11,7)`
+cannot be pillaged before Turn 4 EP, allowing Amelia at 4 Mov to recruit Reva
+even if Duessel retired in CH-00); zero Green NPCs face a Turn-1 lethal (`>= HP`)
+attack on Easy, Normal, or Hard (and unreachable Turn-1 Green NPCs such as CH-04
+`CIV-02`/`CIV-03`/`Rein` take `< HP` combined Turn-1 damage); red persuadable
+`CHAR` targets on Green-NPC maps (`CH-13` Old-Guard Wyverns) hold defensive AI
+(`AI_A_03, AI_B_03`) rather than killing refugees on Turn 1; and all timed
+chapter objectives (`CH-09`, `CH-10`, `CH-15`, `CH-18`, `CH-18X`) and escort
+Rescue `Con <= Aid` constraints (`CH-11`, `CH-15`, `CH-16`) fit within chapter
+turn budgets.
+
+### Negative control
+
+`FE8_PROJECT=default` leaves vanilla FE8 chapters untouched. In
+`test_grado_maps_overhaul.py`, reverting any fixed chapter defect — CH-01 X2 to
+`(15,7)`/`AI_B_04` or X1 to `(7,4)`/`AI_B_04`, CH-04 Bael `(16,8)` or Mercenary
+`AI_A_00, AI_B_00` / `AI_A_00, AI_B_03`, CH-09 Brigand `(4,3)`, CH-10 Assassins
+`(2,6)`/`(14,6)`, CH-11 Brigand `(8,4)`, CH-13 Old-Guard Wyverns `AI_A_00, AI_B_00`
+/ `AI_A_00, AI_B_03` or Gargoyle `(12,4)`, CH-14 Cavalier `(11,5)` or Myrmidon
+`(14,7)`, CH-16 Gorgon `AI_A_00, AI_B_00`, CH-18 Paladin/Hero `(6,10)`/`(13,10)`,
+or CH-FINAL Draco Zombie `(6,5)` / Gorgon `(5,5)`/`AI_A_00, AI_B_00` (on Normal
+and Hard) / Paladin `(14,9)` — fails closed deterministically.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/src/ch*_events.c`.
+Dependencies and conflicts: none (`none`). Preserves Grado schema v1
+(`EXPANSION_SAVE_COMPAT_EPOCH=256`), zero ROM/RAM expansion, and default
+vanilla FE8 builds.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v`
+  verifies all 22 chapters' multi-turn pillage counterplay, Turn-1 Green NPC
+  survival across Easy/Normal/Hard (modeling FE8 promoted autolevel bonuses,
+  Hard non-autolevel enemy bonuses, stat caps, and `AI_A_03..05`/stay-flag
+  semantics), persuadable-squad safety, timed/escort budgets, and 20 pre-fix
+  failure-injection negative controls.
+- Grado M1/M2/M4/M5/M6/M9/M10 native harnesses and live `libmGBA` scenarios
+  (including M10's zero-cheat 22-chapter `legal_full` and 20-chapter
+  `legal_main` campaigns) prove compiled event and runtime behavior on the
+  built 32 MiB release ROM.
+
+### Cleanup and limitations
+
+Temporary build directories under `build/` are excluded from version control
+and removed cleanly. Deterministic tactical feasibility checks complement live
+`libmGBA` playthrough verification.
+
 ## TC-START-INFO-SCREEN-001: Modern start-game 1st info screen for default framework and Restoration of Grado
 
 - **Feature / originating issue:** `grado-title-opening-op` /

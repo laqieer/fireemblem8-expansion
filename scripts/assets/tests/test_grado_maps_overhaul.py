@@ -382,15 +382,22 @@ def parse_unit_arrays(ev_text: str) -> list[tuple[str, list[dict[str, object]]]]
                 # Sentinel terminator `{ 0 }`
                 continue
             cm = re.search(r"\.charIndex\s*=\s*([A-Za-z0-9_]+)", blk)
+            lm = re.search(r"\.level\s*=\s*(\d+)", blk)
+            alm = re.search(r"\.autolevel\s*=\s*TRUE", blk)
             aim = re.search(r"\.ai\s*=\s*\{([^}]*)\}", blk)
+            itm = re.search(r"\.items\s*=\s*\{([^}]*)\}", blk)
             ai_toks = [t.strip() for t in aim.group(1).split(",") if t.strip()] if aim else []
+            item_toks = [t.strip() for t in itm.group(1).split(",") if t.strip()] if itm else []
             units.append({
                 "char": cm.group(1) if cm else "0",
                 "class": clm.group(1),
                 "faction": fm.group(1),
+                "level": int(lm.group(1)) if lm else 1,
+                "autolevel": bool(alm),
                 "x": int(xm.group(1)),
                 "y": int(ym.group(1)),
                 "ai": ai_toks,
+                "items": item_toks,
             })
         arrays.append((arr_name, units))
     return arrays
@@ -1135,7 +1142,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             (
                 nm,
                 [
-                    {**u, "x": 11, "y": 8} if (nm == "sGradoCh01EnemiesNormal" and idx == 1) else dict(u)
+                    {**u, "x": 11, "y": 8, "ai": ["AI_A_00", "AI_B_04", "0", "0"]}
+                    if (nm == "sGradoCh01EnemiesNormal" and idx == 1)
+                    else dict(u)
                     for idx, u in enumerate(us)
                 ],
             )
@@ -1993,6 +2002,438 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_ch08_antiphase["CH08"][3][15] = 199
         ap_errs = _audit_maps_004(bad_ch08_antiphase)
         self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
+
+    def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
+        """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
+        zero Turn-1 uncounterable lethal Green NPC traps, persuadable-squad safety, and
+        timed/escort turn-budget feasibility across all 22 Restoration of Grado chapters."""
+        movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+        mov_by_sym: dict[str, dict[str, int]] = {
+            p["normal"]["symbol"]: p["normal"]["values"] for p in movecost_doc["profiles"]
+        }
+        classes_doc = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+        class_by_id: dict[str, dict] = {c["class"]: c for c in classes_doc["classes"]}
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_by_id: dict[str, dict] = {it["item"]: it for it in items_doc["items"]}
+        item_bonus_by_sym: dict[str, dict[str, int]] = {}
+        for bm in re.finditer(
+            r"struct\s+ItemStatBonuses\s+([A-Za-z0-9_]+)\s*=\s*\{([^}]+)\}",
+            (ROOT / "src/data_itembonus.c").read_text(encoding="utf-8"),
+            re.DOTALL,
+        ):
+            item_bonus_by_sym[bm.group(1)] = {
+                fm.group(1): int(fm.group(2), 0)
+                for fm in re.finditer(r"\.(powBonus|spdBonus)\s*=\s*(-?\d+)", bm.group(2))
+            }
+        char_ids = resolve_char_ids()
+        chars_doc = json.loads(CHARACTERS_JSON.read_text(encoding="utf-8"))
+        char_by_num: dict[int, dict] = {}
+        for c in chars_doc["characters"]:
+            if "characterId" in c:
+                char_by_num[int(c["characterId"])] = c
+            elif c.get("character") in char_ids:
+                char_by_num[char_ids[c["character"]]] = c
+
+        chdata_text = CHAPTERDATA_C.read_text(encoding="utf-8")
+        hard_bonus_by_ch: dict[str, int] = {}
+        end_turn_by_ch: dict[str, int] = {}
+        for m in re.finditer(
+            r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh([A-Za-z0-9]+)ChapterData\s*=\s*\{(.*?)\n\};",
+            chdata_text,
+            re.DOTALL,
+        ):
+            key = "CH" + m.group(1).upper()
+            body = m.group(2)
+            bm = re.search(r"\.difficultModeLevelBonus\s*=\s*(\d+)", body)
+            tm = re.search(r"\.goalWindowEndTurnNumber\s*=\s*(\d+)", body)
+            hard_bonus_by_ch[key] = int(bm.group(1)) if bm else 0
+            end_turn_by_ch[key] = int(tm.group(1)) if tm else 0
+
+        def _reachable_one_turn(
+            base_terrs: list[list[str]], cls_id: str, sx: int, sy: int
+        ) -> set[tuple[int, int]]:
+            cl = class_by_id[cls_id]
+            mov = int(cl["base"]["mov"])
+            costs = mov_by_sym[cl["movCostTable"][0]]
+            h, w = len(base_terrs), len(base_terrs[0])
+            best = {(sx, sy): 0}
+            pq = [(0, sx, sy)]
+            while pq:
+                d, x, y = heapq.heappop(pq)
+                if d > best[(x, y)]:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h:
+                        c = costs.get(base_terrs[ny][nx], -1)
+                        if c > 0:
+                            nd = d + c
+                            if nd <= mov and nd < best.get((nx, ny), 10**9):
+                                best[(nx, ny)] = nd
+                                heapq.heappush(pq, (nd, nx, ny))
+            return set(best.keys())
+
+        def _min_turns(
+            base_terrs: list[list[str]], cls_id: str, sx: int, sy: int, tx: int, ty: int
+        ) -> int | None:
+            if (sx, sy) == (tx, ty):
+                return 0
+            visited = {(sx, sy)}
+            frontier = {(sx, sy)}
+            for turn in range(1, 20):
+                next_frontier: set[tuple[int, int]] = set()
+                for fx, fy in frontier:
+                    for nx, ny in _reachable_one_turn(base_terrs, cls_id, fx, fy):
+                        if (nx, ny) == (tx, ty):
+                            return turn
+                        if (nx, ny) not in visited:
+                            visited.add((nx, ny))
+                            next_frontier.add((nx, ny))
+                if not next_frontier:
+                    break
+                frontier = next_frontier
+            return None
+
+        def _unit_stats(
+            u: dict[str, object], diff: str = "Normal", bonus_lv: int = 0
+        ) -> dict[str, int]:
+            cl = class_by_id[str(u["class"])]
+            cid = char_ids.get(str(u["char"]), 0)
+            ch = char_by_num.get(cid, {})
+            cb = ch.get("base", {})
+            base = cl["base"]
+            growth = cl["growth"]
+            caps = cl.get("max", {})
+            attrs = set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
+            lv = max(1, int(u["level"]))
+            autolv = bool(u.get("autolevel", False))
+            # Match src/bmunit.c:UnitAutolevel (+9 Easy/Normal, +19 Hard for CA_PROMOTED)
+            # and ch00_events.c:Grado_ApplyChapterDifficultyBonus (Hard bonus_lv applies to
+            # all FACTION_ID_RED units with charId >= 0x3C regardless of def->autolevel).
+            eff_lv = 0
+            if autolv:
+                eff_lv += lv - 1
+                if "CA_PROMOTED" in attrs:
+                    eff_lv += 19 if diff == "Hard" else 9
+            if diff == "Hard" and bonus_lv > 0 and u.get("faction") == "FACTION_ID_RED" and cid >= 0x3C:
+                eff_lv += bonus_lv
+            stats: dict[str, int] = {}
+            for k in ("hp", "pow", "skl", "spd", "def", "res", "con"):
+                v = int(base.get(k, 0)) + int(cb.get(k, 0))
+                if eff_lv > 0 and k != "con":
+                    v += int(int(growth.get(k, 0)) * eff_lv / 100)
+                if k in caps:
+                    v = min(v, int(caps[k]))
+                stats[k] = v
+            return stats
+
+        def _npc_min_hp(ch_key: str, u: dict[str, object]) -> int:
+            # Respect worst-case campaign-state HP overrides in CH-11/13/16
+            cname = str(u["char"])
+            if ch_key == "CH11" and cname == "GRADO_CHAR_CH11_GRAIN_WAGON":
+                return 15
+            if ch_key == "CH13" and cname == "GRADO_CHAR_CH13_REFUGEE":
+                return 16
+            if ch_key == "CH16" and cname == "GRADO_CHAR_CH16_EVACUEE":
+                return 16
+            return _unit_stats(u)["hp"]
+
+        def _attack_weapons(u: dict[str, object]) -> list[dict]:
+            out: list[dict] = []
+            for it_name in u.get("items", []):
+                it = item_by_id.get(str(it_name))
+                if it and "IA_WEAPON" in it.get("attributes", []):
+                    out.append(it)
+            return out
+
+        def _max_one_round_dmg(
+            ch_key: str,
+            attacker: dict[str, object],
+            defender: dict[str, object],
+            diff: str,
+            bonus_lv: int,
+        ) -> tuple[int, str]:
+            ast = _unit_stats(attacker, diff, bonus_lv)
+            dst = _unit_stats(defender, diff, 0)
+            best_dmg = 0
+            best_w = ""
+            for w in _attack_weapons(attacker):
+                attrs = set(w.get("attributes", []))
+                is_mag = bool(attrs & {"IA_MAGIC", "IA_MAGICDAMAGE"})
+                neg_def = "IA_NEGATE_DEFENSE" in attrs
+                mt = int(w.get("might", 0))
+                wt = int(w.get("weight") or 0)
+                bonus_tbl = item_bonus_by_sym.get(str(w.get("statBonuses") or ""), {})
+                pow_eff = ast["pow"] + bonus_tbl.get("powBonus", 0)
+                spd_eff = ast["spd"] + bonus_tbl.get("spdBonus", 0)
+                def_val = 0 if neg_def else (dst["res"] if is_mag else dst["def"])
+                per_hit = max(0, pow_eff + mt - def_val)
+                a_as = spd_eff - max(0, wt - ast["con"])
+                d_as = dst["spd"]
+                hits = 2 if (a_as - d_as) >= 4 else 1
+                tot = per_hit * hits
+                if tot > best_dmg:
+                    best_dmg = tot
+                    best_w = str(w["item"])
+            return best_dmg, best_w
+
+        def _can_reach_attack_turn1(
+            base_terrs: list[list[str]], attacker: dict[str, object], tx: int, ty: int
+        ) -> bool:
+            ai = list(attacker["ai"])
+            if len(ai) >= 1 and ai[0] == "AI_A_06":
+                return False
+            weapons = _attack_weapons(attacker)
+            if not weapons:
+                return False
+            ranges = [
+                (int(w.get("range", {}).get("min", 1)), int(w.get("range", {}).get("max", 1)))
+                for w in weapons
+            ]
+            ai0 = ai[0] if len(ai) >= 1 else ""
+            ai3 = int(ai[3], 0) if len(ai) >= 4 else 0
+            # Match src/cp_data.c / src/cp_script.c / src/cp_battle.c / include/cp_common.h:
+            # only AI_A_03..05 (AiScriptCmd_07_DoStandardActionNoMove) or AI_UNIT_CONFIG_FLAG_STAY
+            # (0x20 in ai[3]) restrict AI1 attack movement to the starting tile. AI_B_03 alone
+            # never suppresses AI1 movement when AI_A_00 finds a target in Mov + weapon range.
+            if ai0 in ("AI_A_03", "AI_A_04", "AI_A_05") or (ai3 & 0x20) != 0:
+                move_tiles = {(int(attacker["x"]), int(attacker["y"]))}
+            else:
+                move_tiles = _reachable_one_turn(
+                    base_terrs, str(attacker["class"]), int(attacker["x"]), int(attacker["y"])
+                )
+            for mx, my in move_tiles:
+                dist = abs(mx - tx) + abs(my - ty)
+                if any(rmin <= dist <= rmax for rmin, rmax in ranges):
+                    return True
+            return False
+
+        def _audit_chapter_feasibility(
+            ch_key: str,
+            base_terrs: list[list[str]],
+            unit_arrays: list[tuple[str, list[dict[str, object]]]],
+            loc_events: dict[tuple[int, int], set[str]],
+            ev_text: str,
+        ) -> list[str]:
+            errs: list[str] = []
+            villages = [xy for xy, kinds in loc_events.items() if "VILLAGE" in kinds]
+
+            # Actual initial player squad (CH-01 starts with Amelia/Duessel/Natasha only, not unrecruited deploy slots)
+            if ch_key == "CH01":
+                player_arrs = [us for nm, us in unit_arrays if nm == "sGradoCh01InitialPlayerUnits"]
+            else:
+                player_arrs = [
+                    us
+                    for nm, us in unit_arrays
+                    if nm.endswith("DeploySlots") or nm == "sGradoCh00PlayerUnits"
+                ]
+            init_players = [
+                u for us in player_arrs for u in us if u["faction"] == "FACTION_ID_BLUE"
+            ]
+            green_npcs = [
+                (nm, u)
+                for nm, us in unit_arrays
+                for u in us
+                if u["faction"] == "FACTION_ID_GREEN"
+            ]
+            turn1_reds = [
+                (nm, u)
+                for nm, us in unit_arrays
+                for u in us
+                if u["faction"] == "FACTION_ID_RED"
+                and not any(k in nm for k in ("R1", "R2", "Reinforce", "Summon", "Surge"))
+            ]
+
+            # 1. Multi-turn village pillage counterplay (AI_B_04 / AI_B_05 / AI_B_11)
+            for arr_name, u in turn1_reds:
+                ai = list(u["ai"])
+                if len(ai) < 2 or ai[1] not in ("AI_B_04", "AI_B_05", "AI_B_11"):
+                    continue
+                delay = 1 if ai[1] == "AI_B_11" else 0
+                for vx, vy in villages:
+                    et = _min_turns(base_terrs, str(u["class"]), int(u["x"]), int(u["y"]), vx, vy)
+                    if et is None:
+                        continue
+                    enemy_turn = et + delay
+                    player_turns = [
+                        _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
+                        for p in init_players
+                    ]
+                    valid_pt = [t for t in player_turns if t is not None]
+                    if not valid_pt or min(valid_pt) > enemy_turn:
+                        errs.append(
+                            f"{ch_key} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                            f"destroys village ({vx},{vy}) on Turn {enemy_turn} before any player "
+                            f"(min={min(valid_pt) if valid_pt else None})"
+                        )
+                    if enemy_turn < 2:
+                        errs.append(
+                            f"{ch_key} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                            f"destroys village ({vx},{vy}) on Turn 1 Enemy Phase"
+                        )
+                    # CH-01 Village 2 (11,7) requires Amelia specifically to recruit Reva & close the village
+                    if ch_key == "CH01" and (vx, vy) == (11, 7):
+                        amelia_u = next(p for p in init_players if p["char"] == "GRADO_CHAR_AMELIA")
+                        am_t = _min_turns(
+                            base_terrs, str(amelia_u["class"]), int(amelia_u["x"]), int(amelia_u["y"]), vx, vy
+                        )
+                        if am_t is None or am_t > enemy_turn:
+                            errs.append(
+                                f"{ch_key} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                                f"destroys Reva village (11,7) on Turn {enemy_turn} before Amelia ({am_t}T)"
+                            )
+
+            # 2. Zero Turn-1 lethal attacks against ANY Green NPC (Normal & Hard) + combined check for unreachable NPCs
+            hard_bonus = hard_bonus_by_ch.get(ch_key, 0)
+            for _gnm, g in green_npcs:
+                gx, gy = int(g["x"]), int(g["y"])
+                g_hp = _npc_min_hp(ch_key, g)
+                any_p_adj_t1 = any(
+                    any(
+                        abs(px - gx) + abs(py - gy) == 1
+                        for px, py in _reachable_one_turn(
+                            base_terrs, str(p["class"]), int(p["x"]), int(p["y"])
+                        )
+                    )
+                    for p in init_players
+                )
+                # Group red arrays into difficulty/variant cohorts so Easy + Normal aren't double-summed
+                non_easy_reds = [(nm, r) for nm, r in turn1_reds if "Easy" not in nm]
+                easy_reds = [(nm, r) for nm, r in turn1_reds if "Easy" in nm]
+                for cohort_name, cohort, bonus in (
+                    ("Normal", non_easy_reds, 0),
+                    ("Hard", non_easy_reds, hard_bonus),
+                    ("Easy", easy_reds, 0),
+                ):
+                    if not cohort:
+                        continue
+                    combined = 0
+                    for rnm, r in cohort:
+                        if _can_reach_attack_turn1(base_terrs, r, gx, gy):
+                            dmg, wname = _max_one_round_dmg(ch_key, r, g, cohort_name, bonus)
+                            combined += dmg
+                            if dmg >= g_hp:
+                                errs.append(
+                                    f"{ch_key} [{cohort_name}] {rnm} {r['char']}({r['class']}@{r['x']},{r['y']}) "
+                                    f"one-shots Green {g['char']}@({gx},{gy}) on Turn 1 ({dmg} >= {g_hp} HP w/ {wname})"
+                                )
+                    if not any_p_adj_t1 and combined >= g_hp:
+                        errs.append(
+                            f"{ch_key} [{cohort_name}] Turn-1 unreachable Green {g['char']}@({gx},{gy}) "
+                            f"faces combined lethal Turn-1 damage ({combined} >= {g_hp} HP)"
+                        )
+
+            # 3. Red CHAR talk targets on maps with Green NPCs must not attack Green NPCs on Turn 1
+            char_targets = set(
+                re.findall(r"\bCHAR\s*\([^,]+,[^,]+,[^,]+,\s*(GRADO_CHAR_[A-Z0-9_]+)\s*\)", ev_text)
+            )
+            for rnm, r in turn1_reds:
+                if str(r["char"]) in char_targets and green_npcs:
+                    for _gnm, g in green_npcs:
+                        if _can_reach_attack_turn1(base_terrs, r, int(g["x"]), int(g["y"])):
+                            errs.append(
+                                f"{ch_key} persuadable {rnm} {r['char']}@({r['x']},{r['y']}) "
+                                f"attacks Green {g['char']}@({g['x']},{g['y']}) on Turn 1"
+                            )
+
+            return errs
+
+        all_ch_data: dict[str, tuple[list[list[str]], list[tuple[str, list[dict[str, object]]]], dict[tuple[int, int], set[str]], str]] = {}
+        for ch_key, tup in EXPECTED_TILESETS.items():
+            tc_num = TILE_CONFIG_ID_TO_NUM[tup[3]]
+            terrains = self.tile_configs[tc_num]
+            grid = load_map_metatiles(ch_key)
+            w, h = CHAPTER_DIMS[ch_key]
+            base_terrs = [[terrains[grid[y][x]] for x in range(w)] for y in range(h)]
+            ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+            unit_arrays = parse_unit_arrays(ev_text)
+            loc_events = parse_location_events(ch_key)
+            all_ch_data[ch_key] = (base_terrs, unit_arrays, loc_events, ev_text)
+            with self.subTest(chapter=ch_key):
+                self.assertEqual(
+                    _audit_chapter_feasibility(ch_key, base_terrs, unit_arrays, loc_events, ev_text),
+                    [],
+                )
+
+        # 4. Timed objective turn budgets & Rescue Aid >= Con checks
+        def _unit_con_aid(cname: str, cls_id: str) -> tuple[int, int]:
+            cl = class_by_id[cls_id]
+            ch = char_by_num.get(char_ids[cname], {})
+            con = int(cl["base"]["con"]) + int(ch.get("base", {}).get("con", 0))
+            attrs = set(cl.get("attributes", [])) | set(ch.get("attributes", []))
+            if "CA_MOUNTEDAID" in attrs:
+                aid = (20 if "CA_FEMALE" in attrs else 25) - con
+            else:
+                aid = con - 1
+            return con, aid
+
+        timed_checks = [
+            ("CH09", "CLASS_RECRUIT", (7, 8), (8, 2), end_turn_by_ch["CH09"]),
+            ("CH09", "CLASS_GREAT_KNIGHT", (6, 9), (2, 3), end_turn_by_ch["CH09"]),
+            ("CH10", "CLASS_RECRUIT", (8, 5), (2, 1), end_turn_by_ch["CH10"]),
+            ("CH10", "CLASS_RECRUIT", (8, 5), (14, 1), end_turn_by_ch["CH10"]),
+            ("CH15", "CLASS_FALCON_KNIGHT", (6, 5), (15, 6), end_turn_by_ch["CH15"] - 1),
+            ("CH18", "CLASS_WYVERN_RIDER", (8, 4), (16, 10), end_turn_by_ch["CH18"]),
+            ("CH18X", "CLASS_RECRUIT", (9, 6), (9, 2), end_turn_by_ch["CH18X"]),
+            ("CH18X", "CLASS_RECRUIT", (9, 6), (9, 10), end_turn_by_ch["CH18X"]),
+        ]
+        for ch_key, cls_id, src_xy, dst_xy, budget in timed_checks:
+            t_req = _min_turns(all_ch_data[ch_key][0], cls_id, src_xy[0], src_xy[1], dst_xy[0], dst_xy[1])
+            self.assertIsNotNone(t_req, f"{ch_key} timed objective {src_xy}->{dst_xy} unreachable")
+            self.assertLessEqual(t_req, budget, f"{ch_key} timed objective {src_xy}->{dst_xy} takes {t_req}T > {budget}T")
+
+        # Escort units must be rescuable by deployed mounted/flying allies (Con <= Aid)
+        for esc_char, esc_cls, carrier_char, carrier_cls in (
+            ("GRADO_CHAR_CH11_GRAIN_WAGON", "CLASS_CIVILIAN_M1", "GRADO_CHAR_CORMAG", "CLASS_WYVERN_RIDER"),
+            ("GRADO_CHAR_CH15_ENVOY", "CLASS_BISHOP", "GRADO_CHAR_TANA", "CLASS_FALCON_KNIGHT"),
+            ("GRADO_CHAR_CH16_EVACUEE", "CLASS_CIVILIAN_M1", "GRADO_CHAR_CORMAG", "CLASS_WYVERN_RIDER"),
+        ):
+            con, _ = _unit_con_aid(esc_char, esc_cls)
+            _, aid = _unit_con_aid(carrier_char, carrier_cls)
+            self.assertLessEqual(con, aid, f"{esc_char} Con {con} exceeds {carrier_char} Aid {aid}")
+
+        # 5. Pre-fix negative controls proving every fixed chapter-design bug fails closed
+        def _mutate_unit(
+            ch_key: str, arr_name: str, idx: int, patch: dict[str, object]
+        ) -> list[str]:
+            bt, uas, le, txt = all_ch_data[ch_key]
+            mut = [
+                (nm, [{**u, **patch} if (nm == arr_name and i == idx) else dict(u) for i, u in enumerate(us)])
+                for nm, us in uas
+            ]
+            return _audit_chapter_feasibility(ch_key, bt, mut, le, txt)
+
+        # CH-01 reported bug: X2 at (15,7) AI_B_04 destroys Village 2 on Turn 2 before player/Amelia; X1 at (7,4) AI_B_04 destroys V1 Turn 1 & V2 Turn 2
+        e_ch01_x2 = _mutate_unit("CH01", "sGradoCh01EnemiesNormal", 1, {"x": 15, "y": 7, "ai": ["AI_A_00", "AI_B_04", "0", "0"]})
+        self.assertTrue(any("(11,7)" in e and "Turn 2" in e for e in e_ch01_x2), e_ch01_x2)
+        e_ch01_x1 = _mutate_unit("CH01", "sGradoCh01EnemiesNormal", 0, {"x": 7, "y": 4, "ai": ["AI_A_00", "AI_B_04", "0", "0"]})
+        self.assertTrue(any("(5,4)" in e and "Turn 1" in e for e in e_ch01_x1), e_ch01_x1)
+
+        # CH-04: Bael at (16,8) & Mercenary at (10,2) AI_A_00 (even with AI_B_03!) one-shot unreachable CIV-02/CIV-03/Rein on Turn 1
+        e_ch04_bael = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 5, {"x": 16, "y": 8})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_03" in e or "GRADO_CHAR_REIN" in e for e in e_ch04_bael), e_ch04_bael)
+        e_ch04_merc = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 1, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_02" in e for e in e_ch04_merc), e_ch04_merc)
+        e_ch04_merc_a0_b3 = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 1, {"ai": ["AI_A_00", "AI_B_03", "0", "0"]})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_02" in e for e in e_ch04_merc_a0_b3), e_ch04_merc_a0_b3)
+
+        # CH-09, CH-10, CH-11, CH-13, CH-14, CH-16, CH-18, CH-FINAL pre-fix regressions
+        self.assertTrue(_mutate_unit("CH09", "sGradoCh09Enemies", 0, {"x": 4, "y": 3}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 0, {"x": 2, "y": 6}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 1, {"x": 14, "y": 6}))
+        self.assertTrue(_mutate_unit("CH11", "sGradoCh11Enemies", 0, {"x": 8, "y": 4}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_03", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 2, {"x": 12, "y": 4}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14Enemies", 0, {"x": 11, "y": 5}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14HostileExtra", 0, {"x": 14, "y": 7}))
+        self.assertTrue(_mutate_unit("CH16", "sGradoCh16RetainedDataExtra", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 0, {"x": 6, "y": 10}))
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 1, {"x": 13, "y": 10}))
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5}))
+        e_chfinal_gorgon = _mutate_unit("CHFINAL", "sGradoChFinalWitnessWave", 0, {"x": 5, "y": 5, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+        self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_gorgon), e_chfinal_gorgon)
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalMartyrWave", 0, {"x": 14, "y": 9}))
 
 
 if __name__ == "__main__":

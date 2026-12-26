@@ -1693,7 +1693,7 @@ static int RunTestStatePairwise(int * outPairsCovered)
         else EXPECT(medNpc != NULL);
         chFinalRed = CountFactionUnits(FACTION_RED);
         EXPECT(chFinalRed == 3 + (truth == GRADO_TRUTH_SEALED) + (ration == GRADO_RATION_CAPITAL) + (data == GRADO_RAUSTEN_DATA_RETAIN));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON, 5, 5) == (truth == GRADO_TRUTH_SEALED));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON, 4, 2) == (truth == GRADO_TRUTH_SEALED));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT, 14, 5) == (ration == GRADO_RATION_CAPITAL));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL, 10, 4) == (data == GRADO_RAUSTEN_DATA_RETAIN));
 

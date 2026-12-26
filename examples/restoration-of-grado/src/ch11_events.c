@@ -52,7 +52,7 @@ static const struct UnitDefinition sGradoCh11GrainWagons[] = {
 };
 
 static const struct UnitDefinition sGradoCh11Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH11_RAIDER, .classIndex = CLASS_BRIGAND,  .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 8,  .yPosition = 4,  .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_RAIDER, .classIndex = CLASS_BRIGAND,  .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 8,  .yPosition = 3,  .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH01_MONSTER, .classIndex = CLASS_REVENANT, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 12, .yPosition = 9,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_KRAHL,       .classIndex = CLASS_WARRIOR,  .allegiance = FACTION_ID_RED, .level = 10, .xPosition = 11, .yPosition = 6, .itemDrop = TRUE, .items = { ITEM_AXE_STEEL, ITEM_BOW_LONGBOW, ITEM_KNIGHTCREST }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
