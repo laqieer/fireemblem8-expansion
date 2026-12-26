@@ -351,7 +351,16 @@ static void DebugToolsFace_ApplyEyeMode(struct DebugToolsFaceViewerProc* proc)
 
     case DEBUGTOOLS_FACE_EYE_WINK:
         blink->unk_32 = 4;
-        proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
+        if (proc->faceProc->pFaceInfo->blinkKind == 6)
+        {
+            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+            proc->blinkPulseRemaining = 10;
+        }
+        else
+        {
+            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
+            proc->blinkPulseRemaining = 0;
+        }
         Proc_Goto(blink, 4);
         break;
 
@@ -372,10 +381,18 @@ static void DebugToolsFace_TriggerBlinkNow(struct DebugToolsFaceViewerProc* proc
 
     if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
-        proc->blinkPulseRemaining = 0;
+        if (proc->faceProc->pFaceInfo->blinkKind == 6)
+        {
+            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+            proc->blinkPulseRemaining = 10;
+        }
+        else
+        {
+            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
+            proc->blinkPulseRemaining = 0;
+        }
         blink->unk_32 = 4;
         blink->unk_34 = 0;
-        proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
         Proc_Goto(blink, 4);
         return;
     }
@@ -425,7 +442,23 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
     {
         proc->blinkPulseRemaining--;
         if (proc->blinkPulseRemaining == 0)
-            DebugToolsFace_ApplyEyeMode(proc);
+        {
+            if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK
+                && proc->faceProc->pFaceInfo->blinkKind == 6)
+            {
+                /* Park FACE_BLINK_CLOSED portraits open at LABEL 1 tick 9
+                 * between wink pulses so FaceBlink_WinkLoop's LABEL 0 return
+                 * never sends them back to LABEL 97 (both eyes closed). */
+                blink->unk_32 = 0;
+                blink->unk_34 = 9;
+                blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
+                Proc_Goto(blink, 1);
+            }
+            else
+            {
+                DebugToolsFace_ApplyEyeMode(proc);
+            }
+        }
         return;
     }
 
@@ -463,13 +496,27 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
     }
     else if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
+        if (proc->faceProc->pFaceInfo->blinkKind == 6)
+        {
+            blink->unk_32 = 0;
+            blink->unk_34 = 9;
+            blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
+        }
         if (proc->winkTimer > 0)
         {
             proc->winkTimer--;
         }
         else
         {
-            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
+            if (proc->faceProc->pFaceInfo->blinkKind == 6)
+            {
+                proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+                proc->blinkPulseRemaining = 10;
+            }
+            else
+            {
+                proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
+            }
             blink->unk_32 = 4;
             blink->unk_34 = 0;
             Proc_Goto(blink, 4);

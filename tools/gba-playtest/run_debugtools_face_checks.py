@@ -170,23 +170,26 @@ def _build_title_face_viewer_scenario(
             {"start": 1140 + shift, "end": 1143 + shift, "keys": ["DOWN"]},
             {"start": 1170 + shift, "end": 1173 + shift, "keys": ["DOWN"]},
             # Sample FID 2 Auto blink across frames 1185..1245 (no keys pressed),
-            # then step RIGHT to FID 3 and sample FID 3 Auto blink across 1270..1330,
-            # then step LEFT back to FID 2 before resuming Mouth Smile -> Talk.
+            # then step RIGHT to FID 3 and sample FID 3 Auto blink across 1270..1337,
+            # switch UP to Wink (4) on FID 3 to verify wink pulse + Open inter-wink rest,
+            # switch DOWN back to Auto (0), then LEFT back to FID 2.
             {"start": 1255 + shift, "end": 1258 + shift, "keys": ["RIGHT"]},
-            {"start": 1340 + shift, "end": 1343 + shift, "keys": ["LEFT"]},
+            {"start": 1342 + shift, "end": 1345 + shift, "keys": ["UP"]},
+            {"start": 1375 + shift, "end": 1378 + shift, "keys": ["DOWN"]},
+            {"start": 1390 + shift, "end": 1393 + shift, "keys": ["LEFT"]},
             # Mouth Smile (3) -> Talk (0).
-            {"start": 1365 + shift, "end": 1368 + shift, "keys": ["A"]},
-            {"start": 1390 + shift, "end": 1393 + shift, "keys": ["A"]},
+            {"start": 1415 + shift, "end": 1418 + shift, "keys": ["A"]},
+            {"start": 1440 + shift, "end": 1443 + shift, "keys": ["A"]},
             # Step portraits: +1, +10, -1, -10, -1 (to ord 1), -1 (wrap to end).
-            {"start": 1415 + shift, "end": 1418 + shift, "keys": ["RIGHT"]},
-            {"start": 1440 + shift, "end": 1443 + shift, "keys": ["R"]},
-            {"start": 1465 + shift, "end": 1468 + shift, "keys": ["LEFT"]},
-            {"start": 1490 + shift, "end": 1493 + shift, "keys": ["L"]},
+            {"start": 1465 + shift, "end": 1468 + shift, "keys": ["RIGHT"]},
+            {"start": 1490 + shift, "end": 1493 + shift, "keys": ["R"]},
             {"start": 1515 + shift, "end": 1518 + shift, "keys": ["LEFT"]},
-            {"start": 1540 + shift, "end": 1543 + shift, "keys": ["LEFT"]},
+            {"start": 1540 + shift, "end": 1543 + shift, "keys": ["L"]},
+            {"start": 1565 + shift, "end": 1568 + shift, "keys": ["LEFT"]},
+            {"start": 1590 + shift, "end": 1593 + shift, "keys": ["LEFT"]},
             # Close Face Viewer (returns to Hub) then close Hub.
-            {"start": 1565 + shift, "end": 1569 + shift, "keys": ["B"]},
-            {"start": 1610 + shift, "end": 1614 + shift, "keys": ["B"]},
+            {"start": 1615 + shift, "end": 1619 + shift, "keys": ["B"]},
+            {"start": 1660 + shift, "end": 1664 + shift, "keys": ["B"]},
         ]
     )
 
@@ -266,15 +269,17 @@ def _build_title_face_viewer_scenario(
                 {"name": f"auto-fid3-{i}", "frame": 1268 + i * 3 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region}
                 for i in range(24)
             ],
-            {"name": "mouth-smile", "frame": 1380 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-talk-restored", "frame": 1405 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-plus-1", "frame": 1430 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-plus-10", "frame": 1455 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-minus-1", "frame": 1480 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-minus-10", "frame": 1505 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-wrap-last", "frame": 1555 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "after-viewer-close", "frame": 1595 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
-            {"name": "after-hub-close", "frame": 1645 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "fid3-wink-mid", "frame": 1346 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "fid3-wink-rest", "frame": 1365 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "mouth-smile", "frame": 1430 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-talk-restored", "frame": 1455 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-plus-1", "frame": 1480 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-plus-10", "frame": 1505 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-minus-1", "frame": 1530 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-minus-10", "frame": 1555 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-wrap-last", "frame": 1605 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "after-viewer-close", "frame": 1645 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "after-hub-close", "frame": 1695 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
         ]
     )
 
@@ -466,7 +471,8 @@ def _verify_debug_runtime(
     if h_static_unflipped != h_static_normal:
         raise FaceViewerCheckError("SELECT unflip did not restore exact frozen baseline portrait pixels")
 
-    # 4b. Prove FID 3 (FACE_BLINK_CLOSED) stays wide open in Open mode across 30 frames.
+    # 4b. Prove FID 3 (FACE_BLINK_CLOSED) stays wide open in Open mode across 30 frames,
+    #     and also winks then rests Open (not both eyes closed) in Wink mode.
     if (
         p["fid3-open-a"]["gDebugToolsFaceViewerProbe+0x10"] != 3
         or p["fid3-open-a"]["gDebugToolsFaceViewerProbe+0x1c"] != 1
@@ -479,6 +485,24 @@ def _verify_debug_runtime(
         raise FaceViewerCheckError(
             f"FACE_BLINK_CLOSED portrait (FID 3) spontaneously changed eyes in Open mode: "
             f"{h_fid3_a[:10]}, {h_fid3_b[:10]}, {h_fid3_c[:10]}"
+        )
+    if (
+        p["fid3-wink-mid"]["gDebugToolsFaceViewerProbe+0x10"] != 3
+        or p["fid3-wink-mid"]["gDebugToolsFaceViewerProbe+0x1c"] != 4
+        or p["fid3-wink-rest"]["gDebugToolsFaceViewerProbe+0x10"] != 3
+        or p["fid3-wink-rest"]["gDebugToolsFaceViewerProbe+0x1c"] != 4
+    ):
+        raise FaceViewerCheckError(
+            f"expected FID 3 in Wink mode: mid={p['fid3-wink-mid']} rest={p['fid3-wink-rest']}"
+        )
+    h_fid3_wink_mid = _region_hash(cps["fid3-wink-mid"], "eye_only")
+    h_fid3_wink_rest = _region_hash(cps["fid3-wink-rest"], "eye_only")
+    if h_fid3_wink_mid == h_fid3_a:
+        raise FaceViewerCheckError("FID 3 Wink pulse did not visually animate eye_only pixels")
+    if h_fid3_wink_rest != h_fid3_a:
+        raise FaceViewerCheckError(
+            f"FID 3 Wink mode did not return to Open between pulses: "
+            f"rest={h_fid3_wink_rest[:10]} open={h_fid3_a[:10]}"
         )
 
     # 5. Prove portrait stepping (+1, +10, -1, -10, -2 wrap to last) and pixel change.
@@ -544,6 +568,7 @@ def _verify_debug_runtime(
         "start_blink_closed_restored": True,
         "frozen_flip_changed_and_restored": True,
         "fid3_blink_closed_open_stable": True,
+        "fid3_wink_rests_open": True,
         "auto_blink_fid2_cycled_and_returned_open": True,
         "auto_blink_fid3_cycled_and_returned_open": True,
         "lcg_rn_restored_exact": True,

@@ -488,10 +488,24 @@ int main(void)
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_WINK
           && sLastBlinkGotoLabel == 4 && sFakeBlinkProc.unk_32 == 4,
           "DOWN #4 must select Wink eye mode (LABEL 4)");
+    /* fid 4 has blinkKind == 6: after the 10-frame wink pulse finishes, it must
+     * park open at LABEL 1 tick 9 rather than falling through to LABEL 97. */
+    for (i = 0; i < 10; ++i)
+        TickViewer(0, 0);
+    CHECK(sLastBlinkGotoLabel == 1 && sFakeBlinkProc.unk_32 == 0 && sFakeBlinkProc.unk_34 == 9,
+          "FACE_BLINK_CLOSED portrait in Wink mode must park open at LABEL 1 tick 9 after pulse");
+    sFakeBlinkProc.unk_34 = 10;
+    TickViewer(0, 0);
+    CHECK(sFakeBlinkProc.unk_34 == 9 && sFakeBlinkProc.unk_32 == 0,
+          "FACE_BLINK_CLOSED portrait must stay pinned open between wink pulses");
     TickViewer(START_BUTTON, 0);
     CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 3
           && sLastBlinkGotoLabel == 4,
           "START in Wink mode must trigger wink (LABEL 4)");
+    for (i = 0; i < 10; ++i)
+        TickViewer(0, 0);
+    CHECK(sLastBlinkGotoLabel == 1 && sFakeBlinkProc.unk_34 == 9,
+          "START wink pulse on FACE_BLINK_CLOSED portrait must also park open afterward");
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_AUTO,
           "DOWN #5 must wrap back to Auto");
