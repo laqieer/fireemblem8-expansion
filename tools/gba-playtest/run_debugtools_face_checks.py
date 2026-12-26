@@ -57,9 +57,16 @@ def _nm_symbols(elf_path: Path, nm_path: str) -> set[str]:
 
 def _verify_symbols(elf_path: Path, config: str, nm_path: str) -> None:
     syms = _nm_symbols(elf_path, nm_path)
+    forbidden_release = {
+        "gDebugToolsFaceViewerProbe",
+        "DebugTools_RegisterFaceViewerAction",
+        "DebugTools_CleanupFaceViewer",
+        "DebugToolsPrep_RestoreFaceViewerObjGfx",
+        "gPortraitDataCount",
+    }
     face_syms = sorted(
         s for s in syms
-        if s.startswith("DebugToolsFace_") or s == "gDebugToolsFaceViewerProbe"
+        if s.startswith("DebugToolsFace_") or s in forbidden_release
     )
     if config == "debug":
         required = {
@@ -68,6 +75,8 @@ def _verify_symbols(elf_path: Path, config: str, nm_path: str) -> None:
             "DebugToolsFace_StepPortrait",
             "DebugToolsFace_BuildDisplayBits",
             "DebugTools_RegisterFaceViewerAction",
+            "DebugTools_CleanupFaceViewer",
+            "DebugToolsPrep_RestoreFaceViewerObjGfx",
             "gPortraitDataCount",
         }
         missing = sorted(required - syms)
@@ -78,7 +87,7 @@ def _verify_symbols(elf_path: Path, config: str, nm_path: str) -> None:
     else:
         if face_syms:
             raise FaceViewerCheckError(
-                f"release ELF {elf_path} must omit Face Viewer symbols, found: {face_syms}"
+                f"release ELF {elf_path} must omit all Face Viewer symbols, found: {face_syms}"
             )
 
 
@@ -133,32 +142,38 @@ def _build_title_face_viewer_scenario(
             {"start": 710 + shift, "end": 713 + shift, "keys": ["DOWN"]},
             {"start": 730 + shift, "end": 733 + shift, "keys": ["DOWN"]},
             {"start": 750 + shift, "end": 754 + shift, "keys": ["A"]},
-            # START instant blink.
-            {"start": 825 + shift, "end": 828 + shift, "keys": ["START"]},
-            # Cycle eye modes: Open -> Half -> Closed -> Wink -> Auto.
-            {"start": 855 + shift, "end": 858 + shift, "keys": ["DOWN"]},
+            # After sampling Talk mouth VRAM (775..810), freeze mouth to Closed
+            # via A x2 (Talk -> Smile+T -> Closed) BEFORE testing eye modes and
+            # START blink pulses so mouth animation can never confound eye regions.
+            {"start": 825 + shift, "end": 828 + shift, "keys": ["A"]},
+            {"start": 845 + shift, "end": 848 + shift, "keys": ["A"]},
+            # Eye mode Open (1), then START instant blink pulse (before/mid/after).
             {"start": 880 + shift, "end": 883 + shift, "keys": ["DOWN"]},
-            {"start": 905 + shift, "end": 908 + shift, "keys": ["DOWN"]},
-            {"start": 930 + shift, "end": 933 + shift, "keys": ["DOWN"]},
-            {"start": 960 + shift, "end": 963 + shift, "keys": ["DOWN"]},
-            # Cycle mouth modes: Smile+T -> Closed -> Smile -> Talk.
-            {"start": 985 + shift, "end": 988 + shift, "keys": ["A"]},
-            {"start": 1010 + shift, "end": 1013 + shift, "keys": ["A"]},
-            {"start": 1040 + shift, "end": 1043 + shift, "keys": ["A"]},
-            {"start": 1065 + shift, "end": 1068 + shift, "keys": ["A"]},
+            {"start": 910 + shift, "end": 913 + shift, "keys": ["START"]},
+            # Eye mode Half (2).
+            {"start": 945 + shift, "end": 948 + shift, "keys": ["DOWN"]},
+            # Eye mode Closed (3), then START blink pulse verifying Closed restores.
+            {"start": 970 + shift, "end": 973 + shift, "keys": ["DOWN"]},
+            {"start": 995 + shift, "end": 998 + shift, "keys": ["START"]},
+            # Eye mode Wink (4), then Auto (0).
+            {"start": 1030 + shift, "end": 1033 + shift, "keys": ["DOWN"]},
+            {"start": 1060 + shift, "end": 1063 + shift, "keys": ["DOWN"]},
+            # Mouth Smile (3) -> Talk (0).
+            {"start": 1085 + shift, "end": 1088 + shift, "keys": ["A"]},
+            {"start": 1110 + shift, "end": 1113 + shift, "keys": ["A"]},
             # Flip toggle on -> off.
-            {"start": 1090 + shift, "end": 1093 + shift, "keys": ["SELECT"]},
-            {"start": 1115 + shift, "end": 1118 + shift, "keys": ["SELECT"]},
+            {"start": 1135 + shift, "end": 1138 + shift, "keys": ["SELECT"]},
+            {"start": 1160 + shift, "end": 1163 + shift, "keys": ["SELECT"]},
             # Step portraits: +1, +10, -1, -10, -1 (to ord 1), -1 (wrap to end).
-            {"start": 1140 + shift, "end": 1143 + shift, "keys": ["RIGHT"]},
-            {"start": 1165 + shift, "end": 1168 + shift, "keys": ["R"]},
-            {"start": 1190 + shift, "end": 1193 + shift, "keys": ["LEFT"]},
-            {"start": 1215 + shift, "end": 1218 + shift, "keys": ["L"]},
-            {"start": 1240 + shift, "end": 1243 + shift, "keys": ["LEFT"]},
-            {"start": 1265 + shift, "end": 1268 + shift, "keys": ["LEFT"]},
+            {"start": 1185 + shift, "end": 1188 + shift, "keys": ["RIGHT"]},
+            {"start": 1210 + shift, "end": 1213 + shift, "keys": ["R"]},
+            {"start": 1235 + shift, "end": 1238 + shift, "keys": ["LEFT"]},
+            {"start": 1260 + shift, "end": 1263 + shift, "keys": ["L"]},
+            {"start": 1285 + shift, "end": 1288 + shift, "keys": ["LEFT"]},
+            {"start": 1310 + shift, "end": 1313 + shift, "keys": ["LEFT"]},
             # Close Face Viewer (returns to Hub) then close Hub.
-            {"start": 1290 + shift, "end": 1294 + shift, "keys": ["B"]},
             {"start": 1335 + shift, "end": 1339 + shift, "keys": ["B"]},
+            {"start": 1380 + shift, "end": 1384 + shift, "keys": ["B"]},
         ]
     )
 
@@ -179,48 +194,57 @@ def _build_title_face_viewer_scenario(
     for pal_off in range(0x300, 0x320, 4):
         probe_defs.append({"address": f"gPaletteBuffer+0x{pal_off:03x}", "size": 4})
 
-    portrait_region = [{"name": "portrait_box", "x": 128, "y": 32, "width": 96, "height": 80}]
+    portrait_region = [
+        {"name": "portrait_box", "x": 128, "y": 32, "width": 96, "height": 80},
+    ]
+    # Eye-only strip strictly covering Eirika's eye rows (y=32+32=64..79) and
+    # strictly above her mouth rows (y=32+48=80..95).
+    eye_only_region = [
+        {"name": "eye_only", "x": 144, "y": 56, "width": 64, "height": 24},
+    ]
 
     checkpoints: list[dict[str, Any]] = [
         {"name": "before-open", "frame": 580 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
         {"name": "opened-initial", "frame": 770 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
     ]
-    # 8 talking-mouth VRAM & portrait-region samples spaced 5 frames apart.
+    # 8 talking-mouth VRAM samples spaced 5 frames apart.
     for idx in range(8):
         checkpoints.append(
             {
                 "name": f"talk-sample-{idx}",
                 "frame": 775 + idx * 5 + shift,
-                "framebuffer": True,
+                "framebuffer": False,
                 "sram_hash": False,
                 "probes": probe_defs,
-                "regions": portrait_region,
             }
         )
 
     checkpoints.extend(
         [
-            {"name": "blink-mid", "frame": 830 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "blink-after", "frame": 845 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "eye-open", "frame": 872 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "eye-half", "frame": 897 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "eye-closed", "frame": 922 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "eye-wink", "frame": 935 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "eye-auto-restored", "frame": 975 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-smile-talk", "frame": 1000 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-closed-a", "frame": 1020 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-closed-b", "frame": 1034 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-smile", "frame": 1055 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-talk-restored", "frame": 1080 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "flipped-on", "frame": 1105 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "flipped-off", "frame": 1130 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-plus-1", "frame": 1155 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-plus-10", "frame": 1180 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-minus-1", "frame": 1205 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-minus-10", "frame": 1230 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-wrap-last", "frame": 1280 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "after-viewer-close", "frame": 1320 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
-            {"name": "after-hub-close", "frame": 1370 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "mouth-smile-talk", "frame": 838 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-closed-a", "frame": 858 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-closed-b", "frame": 872 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            # Mouth is now frozen (Closed) through frame 1084: inspect eye_only exclusively.
+            {"name": "eye-open", "frame": 906 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "blink-open-mid", "frame": 914 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "blink-open-after", "frame": 932 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "eye-half", "frame": 962 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "eye-closed", "frame": 990 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "blink-closed-mid", "frame": 996 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "blink-closed-restored", "frame": 1020 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "eye-wink", "frame": 1034 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            {"name": "eye-auto-restored", "frame": 1075 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-smile", "frame": 1100 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-talk-restored", "frame": 1125 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "flipped-on", "frame": 1150 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "flipped-off", "frame": 1175 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-plus-1", "frame": 1200 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-plus-10", "frame": 1225 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-minus-1", "frame": 1250 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-minus-10", "frame": 1275 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-wrap-last", "frame": 1325 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "after-viewer-close", "frame": 1365 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "after-hub-close", "frame": 1415 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
         ]
     )
 
@@ -305,11 +329,36 @@ def _verify_debug_runtime(
             f"during Talk mode: observed {len(nonzero_talk)} unique samples"
         )
 
-    # 2. Prove START blink trigger and all 5 eye modes visibly render distinct eye states.
-    if p["blink-mid"]["gDebugToolsFaceViewerProbe+0x24"] != 1:
+    # 2. Prove mouth mode cycling and that Closed freezes mouth VRAM BEFORE eye checks.
+    if (
+        p["mouth-smile-talk"]["gDebugToolsFaceViewerProbe+0x18"] != 1
+        or p["mouth-closed-a"]["gDebugToolsFaceViewerProbe+0x18"] != 2
+        or p["mouth-smile"]["gDebugToolsFaceViewerProbe+0x18"] != 3
+        or p["mouth-talk-restored"]["gDebugToolsFaceViewerProbe+0x18"] != 0
+    ):
+        raise FaceViewerCheckError("mouthMode cycle via A failed")
+    frozen_mouth_vram = _vram_mouth_tuple(p["mouth-closed-a"])
+    if frozen_mouth_vram != _vram_mouth_tuple(p["mouth-closed-b"]):
         raise FaceViewerCheckError(
-            f"START did not increment blinkTriggerCount: {p['blink-mid']}"
+            "mouth VRAM unexpectedly changed while mouthMode == Closed"
         )
+    for eye_cp in (
+        "eye-open",
+        "blink-open-mid",
+        "blink-open-after",
+        "eye-half",
+        "eye-closed",
+        "blink-closed-mid",
+        "blink-closed-restored",
+        "eye-wink",
+    ):
+        if _vram_mouth_tuple(p[eye_cp]) != frozen_mouth_vram:
+            raise FaceViewerCheckError(
+                f"mouth VRAM unexpectedly changed during mouth-frozen eye check {eye_cp!r}"
+            )
+
+    # 3. With mouth completely frozen, prove all 4 static/animated eye modes
+    #    and START blink pulses visibly change the eye-only strip (y=56..79).
     if (
         p["eye-open"]["gDebugToolsFaceViewerProbe+0x1c"] != 1
         or p["eye-half"]["gDebugToolsFaceViewerProbe+0x1c"] != 2
@@ -319,32 +368,34 @@ def _verify_debug_runtime(
     ):
         raise FaceViewerCheckError("eyeMode cycle via DOWN failed")
 
-    # Compare rendered 96x80 portrait region hashes across eye states.
-    # Note: Talk mouth is still active while testing eyes? Wait: we only check
-    # blink/eye/flip distinctly; to guarantee mouth animation never masks an eye
-    # difference, check eye-open vs eye-half vs eye-closed AND flip AND portrait step.
-    h_open = _region_hash(cps["eye-open"], "portrait_box")
-    h_half = _region_hash(cps["eye-half"], "portrait_box")
-    h_closed = _region_hash(cps["eye-closed"], "portrait_box")
-    h_wink = _region_hash(cps["eye-wink"], "portrait_box")
-    distinct_eye_regions = len({h_open, h_half, h_closed, h_wink})
-    if distinct_eye_regions < 3:
-        raise FaceViewerCheckError(
-            f"eye modes did not visibly differentiate 96x80 portrait region: "
-            f"open={h_open[:10]} half={h_half[:10]} closed={h_closed[:10]} wink={h_wink[:10]}"
-        )
+    h_open = _region_hash(cps["eye-open"], "eye_only")
+    h_blink_open_mid = _region_hash(cps["blink-open-mid"], "eye_only")
+    h_blink_open_after = _region_hash(cps["blink-open-after"], "eye_only")
+    h_half = _region_hash(cps["eye-half"], "eye_only")
+    h_closed = _region_hash(cps["eye-closed"], "eye_only")
+    h_blink_closed_mid = _region_hash(cps["blink-closed-mid"], "eye_only")
+    h_blink_closed_restored = _region_hash(cps["blink-closed-restored"], "eye_only")
+    h_wink = _region_hash(cps["eye-wink"], "eye_only")
 
-    # 3. Prove mouth mode cycling and that Closed stops talking mouth VRAM updates.
-    if (
-        p["mouth-smile-talk"]["gDebugToolsFaceViewerProbe+0x18"] != 1
-        or p["mouth-closed-a"]["gDebugToolsFaceViewerProbe+0x18"] != 2
-        or p["mouth-smile"]["gDebugToolsFaceViewerProbe+0x18"] != 3
-        or p["mouth-talk-restored"]["gDebugToolsFaceViewerProbe+0x18"] != 0
-    ):
-        raise FaceViewerCheckError("mouthMode cycle via A failed")
-    if _vram_mouth_tuple(p["mouth-closed-a"]) != _vram_mouth_tuple(p["mouth-closed-b"]):
+    if p["blink-open-mid"]["gDebugToolsFaceViewerProbe+0x24"] != 1:
+        raise FaceViewerCheckError("START #1 in Open mode did not increment blinkTriggerCount")
+    if h_blink_open_mid == h_open:
+        raise FaceViewerCheckError("START blink pulse in Open mode did not visually change eye_only region")
+    if h_blink_open_after != h_open:
+        raise FaceViewerCheckError("START blink pulse in Open mode did not return to Open eye_only region")
+
+    if p["blink-closed-mid"]["gDebugToolsFaceViewerProbe+0x24"] != 2:
+        raise FaceViewerCheckError("START #2 in Closed mode did not increment blinkTriggerCount")
+    if h_blink_closed_mid == h_closed:
+        raise FaceViewerCheckError("START blink pulse in Closed mode did not visibly animate eye_only region")
+    if h_blink_closed_restored != h_closed:
+        raise FaceViewerCheckError("START blink pulse in Closed mode failed to restore Closed eye state")
+
+    distinct_eye_regions = len({h_open, h_half, h_closed, h_wink})
+    if distinct_eye_regions != 4:
         raise FaceViewerCheckError(
-            "mouth VRAM unexpectedly changed while mouthMode == Closed"
+            f"mouth-frozen eye_only region did not distinguish all 4 eye modes: "
+            f"open={h_open[:10]} half={h_half[:10]} closed={h_closed[:10]} wink={h_wink[:10]}"
         )
 
     # 4. Prove horizontal flip via SELECT.
@@ -407,11 +458,105 @@ def _verify_debug_runtime(
         "portrait_count": portrait_count,
         "first_face_id": first_fid,
         "distinct_talk_mouth_vram_frames": len(nonzero_talk),
-        "distinct_eye_mode_region_hashes": distinct_eye_regions,
-        "blink_trigger_count": p["blink-mid"]["gDebugToolsFaceViewerProbe+0x24"],
+        "distinct_eye_only_mode_hashes": distinct_eye_regions,
+        "start_blink_open_restored": True,
+        "start_blink_closed_restored": True,
+        "blink_trigger_count": p["blink-closed-mid"]["gDebugToolsFaceViewerProbe+0x24"],
         "step_count": p["step-wrap-last"]["gDebugToolsFaceViewerProbe+0x28"],
         "pal_obj8_restored_exact": True,
         "sram_hash_unchanged": cps["after-hub-close"]["sram_hash"],
+    }
+
+
+def _verify_prep_atmenu_restore(
+    rom_path: Path,
+    elf_path: Path,
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Prove Face Viewer on Prep AtMenu restores overwritten Start/B OBJ VRAM (0x06016000)."""
+    prep_base_path = PLAYTEST_DIR / "scenarios" / "debugtools-ch4-prep-positive-modern-debug.json"
+    prep_base = json.loads(prep_base_path.read_text(encoding="utf-8"))
+    frames = [f for f in prep_base["frames"] if f["start"] < 3520]
+    frames.extend(
+        [
+            {"start": 3560, "end": 3566, "keys": ["SELECT", "R"]},
+            {"start": 3600, "end": 3604, "keys": ["R"]},
+            {"start": 3630, "end": 3633, "keys": ["DOWN"]},
+            {"start": 3650, "end": 3653, "keys": ["DOWN"]},
+            {"start": 3670, "end": 3673, "keys": ["DOWN"]},
+            {"start": 3690, "end": 3693, "keys": ["DOWN"]},
+            {"start": 3710, "end": 3714, "keys": ["A"]},
+            {"start": 3760, "end": 3764, "keys": ["B"]},
+            {"start": 3805, "end": 3809, "keys": ["B"]},
+        ]
+    )
+    probes = [
+        {"address": "gDebugToolsFaceViewerProbe+0x00", "size": 4},
+        {"address": "gDebugToolsFaceViewerProbe+0x04", "size": 4},
+        {"address": "gDebugToolsFaceViewerProbe+0x08", "size": 4},
+        {"address": "sRegistryState+0x00", "size": 4},
+    ]
+    # Sample Prep Start/B button OBJ VRAM at 0x06016000..0x0601601F and banner at 0x06017000..0x0601700F.
+    for addr in (0x06016000, 0x06016004, 0x06016008, 0x0601600C, 0x06016010, 0x06016014, 0x06017000, 0x06017004):
+        probes.append({"address": f"0x{addr:08x}", "size": 4})
+    for pal_off in range(0x300, 0x320, 4):
+        probes.append({"address": f"gPaletteBuffer+0x{pal_off:03x}", "size": 4})
+
+    scenario_data = {
+        "schema_version": 1,
+        "name": "debugtools-face-viewer-prep-atmenu-restore",
+        "description": "Issue #635 Prep AtMenu Face Viewer OBJ VRAM restoration check.",
+        "frames": frames,
+        "checkpoints": [
+            {"name": "prep-before", "frame": 3520, "framebuffer": False, "sram_hash": True, "probes": probes},
+            {"name": "prep-viewer-open", "frame": 3740, "framebuffer": False, "sram_hash": False, "probes": probes},
+            {"name": "prep-after-close", "frame": 3840, "framebuffer": False, "sram_hash": True, "probes": probes},
+        ],
+    }
+    backend = out_dir / "gba-playtest-backend"
+    gba_playtest.build_backend(backend)
+    scenario = gba_playtest.parse_scenario_data(
+        scenario_data,
+        source=f"debugtools-face-viewer-prep:{rom_path.name}",
+        symbol_resolver=ElfSymbolResolver(elf_path),
+    )
+    capture = gba_playtest.capture(
+        rom_path,
+        scenario,
+        backend_path=backend,
+        work_dir=out_dir,
+    )
+    cps = {cp["name"]: cp for cp in capture["checkpoints"]}
+    p = {name: _probe_map(cp) for name, cp in cps.items()}
+    obj_addrs = [f"0x{a:08x}" for a in (0x06016000, 0x06016004, 0x06016008, 0x0601600C, 0x06016010, 0x06016014, 0x06017000, 0x06017004)]
+    before_vram = tuple(p["prep-before"][a] for a in obj_addrs)
+    open_vram = tuple(p["prep-viewer-open"][a] for a in obj_addrs)
+    after_vram = tuple(p["prep-after-close"][a] for a in obj_addrs)
+
+    if p["prep-viewer-open"]["gDebugToolsFaceViewerProbe+0x08"] != 1:
+        raise FaceViewerCheckError("Face Viewer did not open on Prep AtMenu")
+    if open_vram == before_vram:
+        raise FaceViewerCheckError("Face Viewer did not write portrait into Prep OBJ VRAM as expected")
+    if (
+        p["prep-after-close"]["gDebugToolsFaceViewerProbe+0x08"] != 0
+        or p["prep-after-close"]["gDebugToolsFaceViewerProbe+0x04"] != 1
+        or p["prep-after-close"]["sRegistryState+0x00"] != 0
+    ):
+        raise FaceViewerCheckError(f"Prep AtMenu Face Viewer close state unexpected: {p['prep-after-close']}")
+    if after_vram != before_vram:
+        raise FaceViewerCheckError(
+            f"Prep AtMenu OBJ VRAM (0x06016000/0x06017000) not restored after Face Viewer exit: "
+            f"before={before_vram} after={after_vram}"
+        )
+    if _pal_obj8_tuple(p["prep-before"]) != _pal_obj8_tuple(p["prep-after-close"]):
+        raise FaceViewerCheckError("Prep AtMenu PAL_OBJ(8) not restored after Face Viewer exit")
+    if cps["prep-before"]["sram_hash"] != cps["prep-after-close"]["sram_hash"]:
+        raise FaceViewerCheckError("Prep AtMenu Face Viewer mutated SRAM")
+
+    return {
+        "prep_atmenu_obj_vram_restored_exact": True,
+        "prep_atmenu_pal_obj8_restored_exact": True,
+        "prep_atmenu_sram_unchanged": cps["prep-after-close"]["sram_hash"],
     }
 
 
@@ -438,6 +583,12 @@ def main(argv: list[str] | None = None) -> int:
                 expected_portrait_count=args.expected_portrait_count,
                 title_open_frame=args.title_open_frame,
             )
+            if args.title_open_frame == 600:
+                summary["prep_atmenu_restore"] = _verify_prep_atmenu_restore(
+                    args.rom,
+                    args.elf,
+                    args.out_dir,
+                )
     except (FaceViewerCheckError, gba_playtest.PlaytestError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

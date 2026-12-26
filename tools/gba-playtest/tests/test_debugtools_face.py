@@ -105,11 +105,10 @@ class DebugToolsFaceViewerHostTests(unittest.TestCase):
                 ],
             )
             syms = _defined_symbols(obj)
-            self.assertNotIn("gDebugToolsFaceViewerProbe", syms)
             self.assertEqual(
                 syms,
-                {"DebugTools_RegisterFaceViewerAction", "DebugTools_CleanupFaceViewer"},
-                f"release build must emit only empty no-op stubs, got: {sorted(syms)}",
+                set(),
+                f"release build must physically emit zero symbols from debugtools_face.c, got: {sorted(syms)}",
             )
 
     def test_archival_build_emits_zero_symbols(self) -> None:

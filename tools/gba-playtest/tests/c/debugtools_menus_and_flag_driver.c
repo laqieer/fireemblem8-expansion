@@ -164,6 +164,10 @@ static const struct DebugToolsAction sLauncherStub = {
     1, "Fast Boot: Chapter 2", StubContribSelected
 };
 
+static const struct DebugToolsAction sFaceViewerStub = {
+    12, "Face Viewer", StubContribSelected
+};
+
 void DebugTools_RegisterBuiltinActions(void)
 {
     DebugTools_RegisterBuiltinAction(&sLauncherStub);
@@ -172,6 +176,15 @@ void DebugTools_RegisterBuiltinActions(void)
 void DebugTools_RegisterChapter4PrepAction(void)
 {
     DebugTools_RegisterChapterSelectorAction();
+}
+
+void DebugTools_RegisterFaceViewerAction(void)
+{
+    DebugTools_RegisterBuiltinAction(&sFaceViewerStub);
+}
+
+void DebugTools_CleanupFaceViewer(void)
+{
 }
 
 const struct ROMChapterData* GetROMChapterStruct(unsigned chIndex)

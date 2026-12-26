@@ -103,6 +103,7 @@ static int sSetupFaceNullCalls = 0;
 static int sSetupFaceCustomCalls = 0;
 static int sEnablePaletteSyncCalls = 0;
 static int sRefreshUnitSpritesCalls = 0;
+static int sPrepRestoreObjGfxCalls = 0;
 static int sReturnToHubCalls = 0;
 static int sQueuedBuilderCalls = 0;
 static void (*sQueuedBuilder)(void) = NULL;
@@ -236,6 +237,7 @@ void DrawUiFrame2(int x, int y, int w, int h, int style)
 void BG_EnableSyncByMask(int mask) { (void)mask; }
 void EnablePaletteSync(void) { sEnablePaletteSyncCalls++; }
 void RefreshUnitSprites(void) { sRefreshUnitSpritesCalls++; }
+void DebugToolsPrep_RestoreFaceViewerObjGfx(void) { sPrepRestoreObjGfxCalls++; }
 void m4aSongNumStart(u16 n) { (void)n; }
 void InitText(struct Text* text, int tileWidth)
 {
@@ -430,23 +432,47 @@ int main(void)
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_HALF
           && sLastBlinkGotoLabel == 3 && sFakeBlinkProc.unk_32 == 3,
           "DOWN #2 must select Half eye mode (LABEL 3)");
+    /* START in Half mode plays blink pulse (LABEL 1) then reapplies Half (LABEL 3). */
+    TickViewer(START_BUTTON, 0);
+    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 1
+          && sLastBlinkGotoLabel == 1,
+          "START in Half mode must trigger blink pulse (LABEL 1)");
+    sFakeBlinkProc.unk_32 = 0; /* simulate FaceBlink_Init reset at tick 10 */
+    for (i = 0; i < 11; ++i)
+        TickViewer(0, 0);
+    CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_HALF
+          && sLastBlinkGotoLabel == 3 && sFakeBlinkProc.unk_32 == 3,
+          "Half mode must be reapplied after START blink pulse completes");
+
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_CLOSED
           && sLastBlinkGotoLabel == 2 && sFakeBlinkProc.unk_32 == 2,
           "DOWN #3 must select Closed eye mode (LABEL 2)");
+    /* START in Closed mode plays blink pulse (LABEL 1) then reapplies Closed (LABEL 2). */
+    TickViewer(START_BUTTON, 0);
+    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 2
+          && sLastBlinkGotoLabel == 1,
+          "START in Closed mode must trigger blink pulse (LABEL 1)");
+    sFakeBlinkProc.unk_32 = 0; /* simulate FaceBlink_Init reset at tick 10 */
+    for (i = 0; i < 11; ++i)
+        TickViewer(0, 0);
+    CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_CLOSED
+          && sLastBlinkGotoLabel == 2 && sFakeBlinkProc.unk_32 == 2,
+          "Closed mode must be reapplied after START blink pulse completes");
+
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_WINK
           && sLastBlinkGotoLabel == 4 && sFakeBlinkProc.unk_32 == 4,
           "DOWN #4 must select Wink eye mode (LABEL 4)");
     TickViewer(START_BUTTON, 0);
-    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 1
+    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 3
           && sLastBlinkGotoLabel == 4,
           "START in Wink mode must trigger wink (LABEL 4)");
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_AUTO,
           "DOWN #5 must wrap back to Auto");
     TickViewer(START_BUTTON, 0);
-    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 2
+    CHECK(gDebugToolsFaceViewerProbe.blinkTriggerCount == 4
           && sLastBlinkGotoLabel == 1,
           "START in Auto mode must trigger instant blink (LABEL 1)");
 
@@ -488,8 +514,20 @@ int main(void)
     CHECK(sViewerProcActive == 0
           && gDebugToolsFaceViewerProbe.active == 0
           && gDebugToolsFaceViewerProbe.closeCount == 2
-          && sRefreshUnitSpritesCalls == 1,
+          && sRefreshUnitSpritesCalls == 1
+          && sPrepRestoreObjGfxCalls == 0,
           "forced cleanup must be idempotent and refresh unit sprites on Map");
+
+    /* 4b. Prep context teardown must reload overwritten Prep OBJ VRAM. */
+    sDiagContext = DEBUGTOOLS_DIAG_CONTEXT_PREP;
+    sQueuedBuilder();
+    CHECK(sViewerProcActive == 1 && gDebugToolsFaceViewerProbe.openCount == 3,
+          "opening viewer in Prep context must succeed");
+    DebugTools_CleanupFaceViewer();
+    CHECK(sViewerProcActive == 0
+          && gDebugToolsFaceViewerProbe.closeCount == 3
+          && sPrepRestoreObjGfxCalls == 1,
+          "Prep teardown must restore overwritten Prep AtMenu OBJ VRAM");
 
     /* 5. Empty portrait table must fail closed cleanly. */
     sSimulateEmptyTable = 1;

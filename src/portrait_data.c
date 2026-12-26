@@ -4,8 +4,11 @@
  * intentionally owns no hand-maintained FaceData initializers.
  */
 #include "global.h"
+#ifndef FE8_ARCHIVAL_BUILD
+#include "expansion_debugtools.h"
+#endif
 #include "portrait_data.inc"
 
-#ifndef FE8_ARCHIVAL_BUILD
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
 const u16 gPortraitDataCount = ARRAY_COUNT(portrait_data);
 #endif

@@ -467,6 +467,7 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
 #endif
         Proc_EndEach(gProcScr_DebugToolsMenuTransition);
     }
+    DebugTools_CleanupFaceViewer();
     DebugToolsActions_ForceCleanup();
     mismatch = DebugToolsDiagnostics_RestoreDisplay(owner);
 

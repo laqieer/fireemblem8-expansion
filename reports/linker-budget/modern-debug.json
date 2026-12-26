@@ -1071,7 +1071,7 @@
     },
     {
       "name": "__floating_end",
-      "address": 146001900,
+      "address": 146002044,
       "expression": ".",
       "region": "rom"
     },

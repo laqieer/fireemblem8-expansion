@@ -2,6 +2,10 @@
 
 #ifndef FE8_ARCHIVAL_BUILD
 
+#include "expansion_debugtools.h"
+
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+
 #include <stdio.h>
 #include <string.h>
 
@@ -15,10 +19,7 @@
 #include "bmudisp.h"
 #include "proc.h"
 #include "uimenu.h"
-#include "expansion_debugtools.h"
 #include "debugtools_internal.h"
-
-#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
 
 enum
 {
@@ -53,6 +54,7 @@ struct DebugToolsFaceViewerProc
     /* 60 */ u8 entryLatch;
     /* 61 */ u8 winkTimer;
     /* 62 */ u8 frameDrawn;
+    /* 63 */ u8 blinkPulseRemaining;
 };
 
 typedef char DebugToolsFaceViewerProcSizeCheck[
@@ -303,6 +305,7 @@ static void DebugToolsFace_ApplyEyeMode(struct DebugToolsFaceViewerProc* proc)
         return;
 
     blink = proc->faceProc->pBlinkProc;
+    proc->blinkPulseRemaining = 0;
 
     switch ((enum DebugToolsFaceEyeMode)proc->eyeMode)
     {
@@ -355,11 +358,24 @@ static void DebugToolsFace_TriggerBlinkNow(struct DebugToolsFaceViewerProc* proc
 
     if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
+        proc->blinkPulseRemaining = 0;
         blink->unk_32 = 4;
         blink->unk_34 = 0;
         proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
         Proc_Goto(blink, 4);
         return;
+    }
+
+    if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_HALF
+        || proc->eyeMode == DEBUGTOOLS_FACE_EYE_CLOSED)
+    {
+        /* FaceBlink_AnimLoop jumps to LABEL 0 (FaceBlink_Init) at tick 10,
+         * which resets unk_32 to 0; schedule reapplication after the pulse. */
+        proc->blinkPulseRemaining = 11;
+    }
+    else
+    {
+        proc->blinkPulseRemaining = 0;
     }
 
     blink->unk_34 = 0;
@@ -378,7 +394,16 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
     if (proc->eyeSyncPending)
     {
         proc->eyeSyncPending = 0;
+        proc->blinkPulseRemaining = 0;
         DebugToolsFace_ApplyEyeMode(proc);
+        return;
+    }
+
+    if (proc->blinkPulseRemaining > 0)
+    {
+        proc->blinkPulseRemaining--;
+        if (proc->blinkPulseRemaining == 0)
+            DebugToolsFace_ApplyEyeMode(proc);
         return;
     }
 
@@ -462,6 +487,8 @@ static void DebugToolsFace_CleanupProc(struct DebugToolsFaceViewerProc* proc)
 
     if (DebugToolsDiagnostics_GetSessionContext() == DEBUGTOOLS_DIAG_CONTEXT_MAP)
         RefreshUnitSprites();
+    else if (DebugToolsDiagnostics_GetSessionContext() == DEBUGTOOLS_DIAG_CONTEXT_PREP)
+        DebugToolsPrep_RestoreFaceViewerObjGfx();
 
     proc->active = 0;
     gDebugToolsFaceViewerProbe.active = 0;
@@ -640,6 +667,7 @@ static void DebugToolsFace_StartSession(void)
     proc->entryLatch = 1;
     proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
     proc->frameDrawn = 0;
+    proc->blinkPulseRemaining = 0;
 
     gLCDControlBuffer.dispcnt.obj_on = 1;
     gLCDControlBuffer.dispcnt.obj1dMap = 0;
@@ -680,16 +708,6 @@ void DebugTools_RegisterFaceViewerAction(void)
     };
 
     DebugTools_RegisterBuiltinAction(&sFaceViewerAction);
-}
-
-#else
-
-void DebugTools_RegisterFaceViewerAction(void)
-{
-}
-
-void DebugTools_CleanupFaceViewer(void)
-{
 }
 
 #endif /* FE8_EXPANSION_DEBUGTOOLS_ENABLED */

@@ -21,6 +21,10 @@
 #include "sysutil.h"
 #include "sio.h"
 #include "constants/songs.h"
+#ifndef FE8_ARCHIVAL_BUILD
+#include "expansion_debugtools.h"
+#include "debugtools_internal.h"
+#endif
 
 void PrepAtMenu_OnInit(struct ProcAtMenu * proc)
 {
@@ -595,3 +599,14 @@ PROC_LABEL(0x6),
     PROC_CALL(EndAllProcChildren),
     PROC_END
 };
+
+#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+void DebugToolsPrep_RestoreFaceViewerObjGfx(void)
+{
+    if (Proc_Find(ProcScr_AtMenu) != NULL || Proc_Find(ProcScr_PrepMenu) != NULL)
+    {
+        Decompress(gImg_PrepMenuStartButtonSprites, (void*)0x6016000);
+        LoadPrepBannerGfx(0x7000, 0x6);
+    }
+}
+#endif

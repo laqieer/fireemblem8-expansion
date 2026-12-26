@@ -155,7 +155,7 @@ void ApplyFacePalette(int pal, int fid);
 void PutFaceOnBackGround(u16* a, u16 b, s8 c);
 
 extern const struct FaceData portrait_data[];
-#ifndef FE8_ARCHIVAL_BUILD
+#if !defined(FE8_ARCHIVAL_BUILD) && defined(FE8_EXPANSION_DEBUG) && FE8_EXPANSION_DEBUG
 extern const u16 gPortraitDataCount;
 #endif
 extern struct FaceProc* gFaces[];

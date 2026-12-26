@@ -1544,7 +1544,6 @@ void DebugToolsDiagnostics_OnSessionRestored(void)
 {
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_CleanupMusicPreview();
-    DebugTools_CleanupFaceViewer();
 #endif
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     sPendingUnitStatEditorOpen = 0;

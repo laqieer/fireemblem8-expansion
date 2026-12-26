@@ -879,6 +879,7 @@ void DebugTools_RegisterMusicPreviewAction(void);
  * session cleanup, title/proc teardown, and chapter transitions. */
 void DebugTools_CleanupMusicPreview(void);
 
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
 /* Registers the bounded full-face viewer action (built-in id 12). Displays
  * any valid full 96x80 portrait from portrait_data[] through the real
  * StartFace / FaceMouth / FaceBlink engine procs with live eye-blink and
@@ -886,8 +887,9 @@ void DebugTools_CleanupMusicPreview(void);
 void DebugTools_RegisterFaceViewerAction(void);
 
 /* Idempotently ends an active Face Viewer modal session and restores the
- * captured OBJ palette and display control bits. */
+ * captured OBJ palette, display control bits, and Prep/Map sprite graphics. */
 void DebugTools_CleanupFaceViewer(void);
+#endif
 
 /* Forced lifecycle boundary for chapter/title/proc teardown. Restores any
  * music preview, cancels a queued debug-menu transition, and releases the

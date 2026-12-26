@@ -39,6 +39,7 @@ int DebugTools_ConsumePrepMenuRedrawPending(void);
 void DebugTools_ClearPrepMenuRedrawPending(void);
 void DebugToolsPrep_EnterAtMenuOverlay(u8* savedBgPrios, u8* savedBg2On);
 void DebugToolsPrep_ExitAtMenuOverlay(u8 savedBgPrios, u8 savedBg2On);
+void DebugToolsPrep_RestoreFaceViewerObjGfx(void);
 void DebugTools_RestorePrepMenuScreen(void);
 int DebugToolsDiagnostics_IsPrepAtMenuOverlayActive(void);
 #ifdef MODERN
